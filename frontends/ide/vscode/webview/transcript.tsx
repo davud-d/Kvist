@@ -561,6 +561,20 @@ function CopyMenu({ answerText, turnText }: { answerText: string; turnText: () =
   )
 }
 
+// The core streams the words that introduce a response's calls the same way it streams the answer,
+// so the feed holds them as an answer item. Calls after them in the same turn mean they were the
+// model's running commentary, which reads as a quiet line, not as a reply to copy.
+export function isInterim(items: readonly Item[], id: number): boolean {
+  const start = items.findIndex((item) => item.id === id)
+  for (const item of items.slice(start + 1)) {
+    if (item.kind === "tool" || item.kind === "explored" || item.kind === "job") return true
+    if (item.kind === "step") return !HIDDEN_STEPS.has(item.action)
+    if (item.kind === "thought" || item.kind === "note" || item.kind === "aside" || item.kind === "say") continue
+    return false
+  }
+  return false
+}
+
 function Answer({ item, items }: { item: Extract<Item, { kind: "answer" }>; items: Item[] }) {
   return (
     <div class="answer-block">
@@ -604,7 +618,8 @@ export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid:
     case "say":
       return <Say text={item.text} settled={settled} />
     case "answer":
-      return <Answer item={item} items={items} />
+      // The stream already showed these words as they came, so the line appears whole.
+      return isInterim(items, item.id) ? <Say text={item.text.trim()} settled /> : <Answer item={item} items={items} />
     case "aside":
       return <div class="note aside">· {item.text}</div>
     case "note":
