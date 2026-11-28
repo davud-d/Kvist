@@ -402,7 +402,7 @@ export function ClaudeItemView({ item, showDebug }: { item: Item; showDebug: boo
     case "answer":
       return <Message text={item.text} />
     case "aside":
-      return <Text color={color.dim}>· {item.text}</Text>
+      return <Text>{item.text}<Text color={color.dim}> · summary</Text></Text>
     case "done":
       return (
         <Box marginTop={1}>
@@ -504,7 +504,7 @@ export function ClaudeLiveBody({ state }: { state: State }) {
         </Text>
       ) : null}
       {state.running && !state.pending && state.live?.answer ? <Message text={state.live.answer} /> : null}
-      {state.running && state.aside ? <Text color={color.dim}>· {state.aside.text}</Text> : null}
+      {state.running && state.aside ? <Text>{state.aside.text}<Text color={color.dim}> · summary</Text></Text> : null}
     </>
   )
 }

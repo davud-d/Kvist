@@ -621,7 +621,7 @@ export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid:
       // The stream already showed these words as they came, so the line appears whole.
       return isInterim(items, item.id) ? <Say text={item.text.trim()} settled /> : <Answer item={item} items={items} />
     case "aside":
-      return <div class="note aside">· {item.text}</div>
+      return <div class="note aside">{item.text}<span class="aside-tag"> · summary</span></div>
     case "note":
       return <div class={`note ${item.tone}`}>{item.text}</div>
     case "job":

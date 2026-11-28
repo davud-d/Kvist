@@ -551,12 +551,12 @@ export function Notice(props: { tone: "info" | "warn" | "error" | "debug"; text:
   )
 }
 
-// A line a fast model said in the agent's voice; muted, so it reads as a side remark and not as an answer.
+// A line a fast model said in the agent's voice; the muted "· summary" tag marks it as not the agent's answer.
 export function Aside(props: { text: string }) {
   const theme = useTheme()
   return (
     <box paddingLeft={3}>
-      <text fg={theme.text.muted} wrapMode="word">· {props.text}</text>
+      <text fg={theme.text.base} wrapMode="word">{props.text}<span style={{ fg: theme.text.muted }}> · summary</span></text>
     </box>
   )
 }

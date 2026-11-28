@@ -109,6 +109,8 @@ button:disabled { opacity: .45; cursor: default; }
 .note { white-space: pre-wrap; font-size: .92em; color: var(--muted); }
 .note.error { color: var(--vscode-errorForeground); }
 .note.warn { color: var(--vscode-editorWarning-foreground); }
+.note.aside { color: var(--vscode-foreground); }
+.aside-tag { color: var(--muted); }
 .note.debug { font-family: var(--vscode-editor-font-family); font-size: .85em; }
 
 /* Work log: one rail, a node per step. The rail is real structure, because the steps are a sequence. */

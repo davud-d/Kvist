@@ -758,7 +758,7 @@ def test_classic_ui_prints_an_aside_whole_and_only_when_it_ends(capsys):
     ui.print_aside("a1", "нашла, где парсер теряет stage", True)
     ui.print_aside("a2", "   ", True)
 
-    assert capsys.readouterr().out.splitlines() == ["· нашла, где парсер теряет stage"]
+    assert capsys.readouterr().out.splitlines() == ["нашла, где парсер теряет stage · summary"]
 
 
 def test_classic_ui_marks_a_final_answer_that_is_not_done(capsys):

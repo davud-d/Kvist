@@ -125,7 +125,7 @@ export function ItemView({ item, showDebug }: { item: Item; showDebug: boolean }
     case "say":
       return <Text color={color.dim}>» {item.text}</Text>
     case "aside":
-      return <Text color={color.dim}>· {item.text}</Text>
+      return <Text>{item.text}<Text color={color.dim}> · summary</Text></Text>
     case "answer":
       return (
         <Box marginTop={1} marginBottom={1} paddingLeft={2}>

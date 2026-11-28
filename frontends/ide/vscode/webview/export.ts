@@ -114,7 +114,7 @@ function itemText(item: Item): string {
     case "answer":
       return item.text.trim()
     case "aside":
-      return `_· ${item.text}_`
+      return `${item.text} _· summary_`
     case "note":
       return item.tone === "debug" ? "" : item.text
     case "done":
