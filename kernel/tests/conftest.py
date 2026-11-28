@@ -203,6 +203,16 @@ def _isolate_home(request, monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _shared_tiktoken_cache(monkeypatch):
+    """Kvist keeps tiktoken's table under the config folder, which every test isolates; an empty one there would
+    send each run to the network. Tests share tiktoken's own default cache instead."""
+    monkeypatch.setenv(
+        "TIKTOKEN_CACHE_DIR",
+        os.environ.get("TIKTOKEN_CACHE_DIR") or os.path.join(tempfile.gettempdir(), "data-gym-cache"),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_trajectory_recording(monkeypatch):
     """A developer collecting training data sets KVIST_TRAJECTORY_DIR in their shell; fake runs must not land in it."""
     monkeypatch.delenv("KVIST_TRAJECTORY_DIR", raising=False)

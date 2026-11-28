@@ -113,7 +113,7 @@ def _resolve_symlink_chain(entry: Path) -> tuple[Path | None, bool]:
     return None, False
 
 
-def _unreachable_for_sandbox(directory: Path, info: os.stat_result) -> bool:
+def _unreachable_for_sandbox(directory: str, info: os.stat_result) -> bool:
     """True when nothing inside ``directory`` can be opened by a sandboxed child.
 
     The child runs as this same user without capabilities, so a directory this
@@ -182,21 +182,37 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
             "Cannot build a complete secret mask because the workspace "
             "cannot be resolved"
         ) from error
+    # The walk runs on plain strings and makes a Path only for what it
+    # returns: it visits every file of the workspace before each sandboxed
+    # command, and a Path per entry cost seconds on a large tree.
+    root = str(workspace)
     secret_files: list[Path] = []
     secret_dirs: list[Path] = []
     secret_inodes: set[tuple[int, int]] = set()
-    linked_paths: dict[tuple[int, int], list[Path]] = {}
+    linked_paths: dict[tuple[int, int], list[str]] = {}
     link_counts: dict[tuple[int, int], int] = {}
     visited_dir_inodes: set[tuple[int, int]] = set()
-    stack: list[tuple[Path, bool]] = [(workspace, False)]
+    try:
+        root_info = os.lstat(root)
+    except OSError as error:
+        raise UnsafeSecretPathError(
+            "Cannot build a complete secret mask because the workspace "
+            "cannot be inspected"
+        ) from error
+    # Each directory is queued with the inode it had when its parent listed
+    # it. Every queued path is the resolved root joined with names of real,
+    # non-symlink directories, so an ancestor swapped for a symlink in the
+    # meantime lands on another inode and is caught by the identity check
+    # below, without re-resolving every component of every directory.
+    stack: list[tuple[str, bool, tuple[int, int]]] = [
+        (root, False, (root_info.st_dev, root_info.st_ino))
+    ]
     while stack:
-        current, in_secret = stack.pop()
+        current, in_secret, expected_key = stack.pop()
         try:
-            current_real = current.resolve(strict=True)
-            current_info = current.lstat()
+            current_info = os.lstat(current)
             if (
-                current_real != current
-                or not _is_relative_to(current_real, workspace)
+                (current_info.st_dev, current_info.st_ino) != expected_key
                 or not stat.S_ISDIR(current_info.st_mode)
                 or stat.S_ISLNK(current_info.st_mode)
             ):
@@ -208,25 +224,28 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                 continue
             if not os.access(current, os.X_OK):
                 # The user's own closed directory: the child could chmod it open.
-                secret_dirs.append(current)
+                secret_dirs.append(Path(current))
                 continue
-            entries = list(current.iterdir())
+            with os.scandir(current) as listing:
+                names = [entry.name for entry in listing]
         except UnsafeSecretPathError:
             raise
         except PermissionError:
             # Traversable but not listable: a guessed name inside could still
             # be opened, so the whole directory is hidden instead of scanned.
-            secret_dirs.append(current)
+            secret_dirs.append(Path(current))
             continue
         except (OSError, RuntimeError) as error:
             raise UnsafeSecretPathError(
                 "Cannot build a complete secret mask because a workspace "
                 "directory cannot be scanned"
             ) from error
-        for entry in entries:
-            name = entry.name
+        for name in names:
+            entry = os.path.join(current, name)
             try:
-                info = entry.lstat()
+                # os.lstat, not DirEntry.stat: on Windows the latter reports
+                # zero inode and link count, which would hide hardlinks.
+                info = os.lstat(entry)
             except OSError as error:
                 raise UnsafeSecretPathError(
                     "Cannot build a complete secret mask because a workspace "
@@ -239,7 +258,7 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                     # target, if a real secret, is masked when the walk
                     # reaches the target's own real path.
                     continue
-                final, dangling = _resolve_symlink_chain(entry)
+                final, dangling = _resolve_symlink_chain(Path(entry))
                 if final is None:
                     raise UnsafeSecretPathError(
                         f"Protected path '{entry}' is a symlink loop or exceeds the "
@@ -276,7 +295,7 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                     visited_dir_inodes.add(key)
                     if final_real not in secret_dirs:
                         secret_dirs.append(final_real)
-                    stack.append((final_real, True))
+                    stack.append((str(final_real), True, key))
                 elif stat.S_ISREG(target_info.st_mode):
                     secret_inodes.add(key)
                     if final_real not in secret_files:
@@ -288,11 +307,11 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                 if not in_secret and name in _SKIPPED_DEPENDENCY_DIRS:
                     continue
                 if not in_secret and is_secret_dir_name(name):
-                    secret_dirs.append(entry)
+                    secret_dirs.append(Path(entry))
                     visited_dir_inodes.add((info.st_dev, info.st_ino))
-                    stack.append((entry, True))
+                    stack.append((entry, True, (info.st_dev, info.st_ino)))
                     continue
-                stack.append((entry, in_secret))
+                stack.append((entry, in_secret, (info.st_dev, info.st_ino)))
                 continue
             if not stat.S_ISREG(info.st_mode):
                 continue
@@ -301,7 +320,7 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
             if is_secret:
                 secret_inodes.add(key)
                 if not in_secret:
-                    secret_files.append(entry)
+                    secret_files.append(Path(entry))
             if info.st_nlink > 1:
                 linked_paths.setdefault(key, []).append(entry)
                 link_counts[key] = max(link_counts.get(key, 0), info.st_nlink)
@@ -316,9 +335,11 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
         if link_counts[key] > len(paths):
             protected_inodes.add(key)
     for key in protected_inodes:
-        for path in linked_paths.get(key, ()):
-            if path.resolve() not in masked:
-                masked.add(path.resolve())
+        for linked in linked_paths.get(key, ()):
+            path = Path(linked)
+            resolved = path.resolve()
+            if resolved not in masked:
+                masked.add(resolved)
                 secret_files.append(path)
 
     secret_files.sort()

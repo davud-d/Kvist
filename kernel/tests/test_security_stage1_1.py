@@ -200,14 +200,14 @@ def test_secret_mask_digest_changes_when_secret_added(tmp_path):
 
 
 def _fail_listing(monkeypatch, directory: Path, error: OSError) -> None:
-    original_iterdir = Path.iterdir
+    original_scandir = os.scandir
 
     def fail(path):
-        if path == directory:
+        if Path(path) == directory:
             raise error
-        return original_iterdir(path)
+        return original_scandir(path)
 
-    monkeypatch.setattr(Path, "iterdir", fail)
+    monkeypatch.setattr(os, "scandir", fail)
 
 
 def test_unlistable_directory_is_masked_whole(tmp_path, monkeypatch):

@@ -456,6 +456,7 @@ class TerminalExecutor(
             )
         self._validate_executable_boundaries(command, work_dir, bindings)
         self._hard_validate(command, work_dir, bindings)
+        initial_targets = self._secret_targets(sandbox_mode)
         initial_context = self._build_execution_context(
             command,
             work_dir,
@@ -465,6 +466,15 @@ class TerminalExecutor(
             sandbox_mode=sandbox_mode,
             network_allowed=network_allowed,
             bwrap_path=launcher,
+            secret_targets=initial_targets,
+        )
+        # The capability check below asks the person only about host or
+        # network runs; without either, nothing waits between this walk and
+        # the spawn, so the spawn may reuse it instead of walking again.
+        unasked_targets = (
+            initial_targets
+            if not self._run_network and self._run_sandbox != "host"
+            else None
         )
         assessment = self._assess_risk(command, role)
         if not self._confirm_run_capabilities(command, initial_context):
@@ -485,7 +495,10 @@ class TerminalExecutor(
         origin_approval = self._requires_executable_origin_approval(command, bindings)
         authorization_token = object()
 
-        def execute_authorized(expected_context: ExecutionContext) -> TerminalResult:
+        def execute_authorized(
+            expected_context: ExecutionContext,
+            secret_targets: tuple[list[Path], list[Path]] | None = None,
+        ) -> TerminalResult:
             """Mint a one-shot spawn capability inside this validated run only."""
             token_id = id(authorization_token)
             with self._authorization_lock:
@@ -499,6 +512,7 @@ class TerminalExecutor(
                     role,
                     expected_context=expected_context,
                     authorization_token=authorization_token,
+                    secret_targets=secret_targets,
                 )
             finally:
                 with self._authorization_lock:
@@ -543,7 +557,7 @@ class TerminalExecutor(
         # A project allow may suppress approval only after hard validation and
         # only for non-dangerous, non-fallback execution.
         if decision == "allow":
-            return execute_authorized(initial_context)
+            return execute_authorized(initial_context, unasked_targets)
 
         if allowlist_error is not None:
             return self._approve_or_deny(
@@ -561,7 +575,7 @@ class TerminalExecutor(
                 offer_rule=assessment.risk is RiskLevel.MODERATE,
             )
 
-        return execute_authorized(initial_context)
+        return execute_authorized(initial_context, unasked_targets)
 
     def _approve_or_deny(
         self,
@@ -887,6 +901,17 @@ class TerminalExecutor(
             )
         return worst
 
+    def _secret_targets(self, sandbox_mode: SandboxMode) -> tuple[list[Path], list[Path]]:
+        if sandbox_mode is SandboxMode.HOST:
+            # Nothing is masked on the host, so there is nothing to walk for.
+            return [], []
+        try:
+            return enumerate_secret_targets(self.workspace)
+        except UnsafeSecretPathError as error:
+            raise HardDenyError(
+                f"Hard security denial: cannot build a complete secret mask: {error}"
+            ) from error
+
     def _execute_validated(
         self,
         command: list[str],
@@ -897,8 +922,14 @@ class TerminalExecutor(
         *,
         expected_context: ExecutionContext,
         authorization_token: object,
+        secret_targets: tuple[list[Path], list[Path]] | None = None,
     ) -> TerminalResult:
-        """Repeat hard validation/context construction immediately before spawn."""
+        """Repeat hard validation/context construction immediately before spawn.
+
+        ``secret_targets`` is the walk the validation itself just made; it is
+        passed only when nobody was asked anything in between, so the tree is
+        as fresh as a second walk would be. Otherwise the tree is walked again.
+        """
         token_id = id(authorization_token)
         with self._authorization_lock:
             if token_id not in self._authorized_context_ids:
@@ -926,14 +957,8 @@ class TerminalExecutor(
         bindings = self._resolve_executable_bindings(command_snapshot, work_dir, env)
         self._validate_executable_boundaries(command_snapshot, work_dir, bindings)
         self._hard_validate(command_snapshot, work_dir, bindings)
-        try:
-            secret_targets = (
-                ([], []) if sandbox_mode is SandboxMode.HOST else enumerate_secret_targets(workspace)
-            )
-        except UnsafeSecretPathError as error:
-            raise HardDenyError(
-                f"Hard security denial: cannot build a complete secret mask: {error}"
-            ) from error
+        if secret_targets is None:
+            secret_targets = self._secret_targets(sandbox_mode)
         context = self._build_execution_context(
             command_snapshot,
             work_dir,

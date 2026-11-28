@@ -61,6 +61,7 @@ from kernel.agent.agent_model import (
     _emit_usage,
     count_tokens,
     init_tiktoken_encoding,
+    warm_token_encoding,
     _TOKEN_ENCODING_UNINITIALIZED,
     prefer_smart_model,
     safe_extract_completion_content,
@@ -335,9 +336,10 @@ class LocalAgent:
         self.scheduler = None if self.is_helper else Scheduler(executor.workspace)
         self.images = ImageJobs()
         # Loading tiktoken's rank table costs tens of MiB and is unnecessary
-        # for session recovery and chat-only runs. count_tokens initializes it
-        # on the first context-budget calculation.
+        # for session recovery. A run starts loading it in the background;
+        # count_tokens estimates until it lands.
         self._encoding = _TOKEN_ENCODING_UNINITIALIZED
+        self._encoding_loader = None
         self._current_step = 0
         self._context_ledger = ContextLedger()
         # Wall-clock of the last model call (performance log).
@@ -958,6 +960,7 @@ class LocalAgent:
             )
         )
         self._last_response_language = self._state.response_language
+        self._warm_token_encoding()
         self._set_environment_facts()
 
         # ── Role routing: either passed from outside or detected locally ─────
@@ -1134,6 +1137,7 @@ class LocalAgent:
 
         # Environment facts are recomputed for the current machine rather than
         # restored: run() sets them, resume() must too or the prompt shows blanks.
+        self._warm_token_encoding()
         self._set_environment_facts()
         # Re-detect for the current workspace like run() does; the restored
         # versions may be stale after an interrupted run.
@@ -1316,6 +1320,7 @@ class LocalAgent:
     _create_json_completion = _create_json_completion
     _init_tiktoken_encoding = staticmethod(init_tiktoken_encoding)
     _count_tokens = count_tokens
+    _warm_token_encoding = warm_token_encoding
     _trim_prompt_to_token_limit = trim_prompt_to_token_limit
     _trim_chat_messages_to_token_limit = trim_chat_messages_to_token_limit
     _prefer_smart_model = prefer_smart_model

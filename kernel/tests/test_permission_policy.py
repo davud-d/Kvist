@@ -42,6 +42,7 @@ def stub_execution(monkeypatch):
         *,
         expected_context=None,
         authorization_token=None,
+        secret_targets=None,
     ):
         executed.append(list(command))
         return TerminalResult(command=command, returncode=0, stdout="ran", stderr="")
@@ -454,6 +455,7 @@ def test_auto_fallback_policy_tamper_cannot_suppress_per_run_approval(
         *,
         expected_context,
         authorization_token,
+        secret_targets=None,
     ):
         nonlocal executions
         executions += 1

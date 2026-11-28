@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -79,6 +80,7 @@ from kernel.llm.reasoning_effort import (
     uses_anthropic_protocol,
 )
 from kernel.context.system_context import workspace_instructions_context
+from kernel.config.user_config import get_user_config_path
 from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER
 from kernel.session.agent_logging import session_root
 from kernel.sandbox.redaction import redact_text, redact_value
@@ -2011,9 +2013,19 @@ def _create_json_completion(
     return self.client.chat.completions.create(**fallback_kwargs)
 
 
+def _keep_tiktoken_cache_in_config() -> None:
+    # tiktoken downloads its rank table on first use and caches it in the
+    # system temp folder, which a reboot clears: the first request after
+    # every boot waited seconds on the network. The config folder keeps it.
+    os.environ.setdefault(
+        "TIKTOKEN_CACHE_DIR", str(get_user_config_path().parent / "cache" / "tiktoken")
+    )
+
+
 def init_tiktoken_encoding():
     if tiktoken is None:
         return None
+    _keep_tiktoken_cache_in_config()
     try:
         return tiktoken.encoding_for_model("gpt-4o")
     except Exception:
@@ -2023,11 +2035,31 @@ def init_tiktoken_encoding():
             return None
 
 
+def warm_token_encoding(self) -> None:
+    """Start loading the tokenizer in the background, once per agent.
+
+    Loading reads tens of MiB (or downloads them), which used to sit between
+    the person's message and the model request. Counting estimates until the
+    load lands instead of waiting for it.
+    """
+    if self._encoding_loader is not None:
+        return
+
+    def load() -> None:
+        self._encoding = self._init_tiktoken_encoding()
+
+    # Set here, on the caller's thread: changing the environment while
+    # another thread spawns a process is not safe.
+    _keep_tiktoken_cache_in_config()
+    self._encoding_loader = threading.Thread(target=load, name="kvist-token-encoding", daemon=True)
+    self._encoding_loader.start()
+
+
 def count_tokens(self, text: str) -> int:
     encoding = self._encoding
     if encoding is _TOKEN_ENCODING_UNINITIALIZED:
-        encoding = self._init_tiktoken_encoding()
-        self._encoding = encoding
+        self._warm_token_encoding()
+        encoding = None
     if encoding is None:
         return len(text) // 4
     return len(encoding.encode(text, disallowed_special=()))

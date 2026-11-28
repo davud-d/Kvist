@@ -72,6 +72,9 @@ def test_token_encoding_initializes_once_on_first_count(
     monkeypatch.setattr(agent, "_init_tiktoken_encoding", initialize)
 
     assert calls == 0
+    # The first count does not wait for the load: it estimates and starts it.
+    assert agent._count_tokens("one two three") == len("one two three") // 4
+    agent._encoding_loader.join(timeout=5)
     assert agent._count_tokens("one two three") == 3
     assert agent._count_tokens("four five") == 2
     assert calls == 1
