@@ -81,6 +81,7 @@ from kernel.llm.reasoning_effort import (
 )
 from kernel.context.system_context import workspace_instructions_context
 from kernel.config.user_config import get_user_config_path
+from kernel.llm import native_tools_cache
 from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER
 from kernel.session.agent_logging import session_root
 from kernel.sandbox.redaction import redact_text, redact_value
@@ -620,12 +621,19 @@ def native_tools_verdict(self, model: str) -> tuple[bool | None, str]:
     key = (self.config.provider, model)
     if key in _NATIVE_TOOL_SUPPORT:
         return _NATIVE_TOOL_SUPPORT[key]
+    remembered = _recall_native_tools(self, model)
+    if remembered is not None:
+        _NATIVE_TOOL_SUPPORT[key] = (remembered.supported, remembered.reason)
+        if remembered.stale:
+            _refresh_native_tools_in_background(self, model)
+        return remembered.supported, remembered.reason
     verdict, reason = _probe_native_tools(self, model)
     # Only the provider's own answer is remembered. A probe lost to a timeout
     # or the network says nothing about tool calling: this run uses the text
     # protocol and the next run asks again.
     if verdict is not None:
         _NATIVE_TOOL_SUPPORT[key] = (verdict, reason)
+        _remember_native_tools(self, model, verdict, reason)
     outcome = {True: "supported", False: "not supported", None: "probe failed, asking again next run"}[verdict]
     self._ui.debug_print(f"[native tools] {self.config.provider}/{model}: {outcome}")
     return verdict, reason
@@ -633,6 +641,36 @@ def native_tools_verdict(self, model: str) -> tuple[bool | None, str]:
 
 def forget_native_tools(self, model: str) -> None:
     _NATIVE_TOOL_SUPPORT[(self.config.provider, model)] = (False, "provider_rejected")
+    _remember_native_tools(self, model, False, "provider_rejected")
+
+
+def _recall_native_tools(self, model: str) -> native_tools_cache.RememberedVerdict | None:
+    try:
+        return native_tools_cache.recall(self.config.provider, model)
+    except (JsonStorageError, OSError) as error:
+        self._ui.debug_print(f"[native tools] remembered verdict unreadable, probing: {redact_text(str(error))}")
+        return None
+
+
+def _remember_native_tools(self, model: str, supported: bool, reason: str) -> None:
+    try:
+        native_tools_cache.remember(self.config.provider, model, supported, reason)
+    except (JsonStorageError, OSError) as error:
+        self._ui.debug_print(f"[native tools] verdict not saved: {redact_text(str(error))}")
+
+
+def _refresh_native_tools_in_background(self, model: str) -> None:
+    """Ask the provider again without holding the turn; the new answer serves the next launch.
+
+    This process keeps the verdict it started with, so a run never switches
+    between native and text tool calls halfway through.
+    """
+    def probe() -> None:
+        verdict, reason = _probe_native_tools(self, model)
+        if verdict is not None:
+            _remember_native_tools(self, model, verdict, reason)
+
+    threading.Thread(target=probe, name="kvist-native-tools-refresh", daemon=True).start()
 
 
 def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:

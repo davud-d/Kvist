@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -961,10 +962,16 @@ class LocalAgent:
         )
         self._last_response_language = self._state.response_language
         self._warm_token_encoding()
-        self._set_environment_facts()
 
         # ── Role routing: either passed from outside or detected locally ─────
-        self._state.current_agent_role = self._choose_role(user_goal, routed_role)
+        # The environment facts (git, the sandbox walk behind it) and the
+        # router's model call each take about a second and need nothing from
+        # each other, so they overlap instead of queueing before the first
+        # thought. The facts finish before the executor learns the role.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="kvist-facts") as pool:
+            facts = pool.submit(self._set_environment_facts)
+            self._state.current_agent_role = self._choose_role(user_goal, routed_role)
+            facts.result()
         # Shell risk assessment (command_policy) is role-aware; keep it in
         # sync with the routed role for this run.
         self.executor.set_active_role(self._state.current_agent_role)

@@ -7,6 +7,7 @@ import from kernel.sandbox.terminal are re-exported below.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import math
@@ -21,7 +22,7 @@ import threading
 import time
 from dataclasses import fields
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from kernel.sandbox.command_policy import (
     CommandAssessment,
@@ -191,6 +192,8 @@ class TerminalExecutor(
         self._resource_limits = resolve_resource_limits(self.profile)
         self._authorization_lock = threading.Lock()
         self._authorized_context_ids: set[int] = set()
+        # Per thread: one_secret_walk() on one thread never lends its walk to another.
+        self._shared_walk = threading.local()
         self._run_lock = threading.RLock()
         self._ask_user = True
         self._run_sandbox = "default"
@@ -456,7 +459,7 @@ class TerminalExecutor(
             )
         self._validate_executable_boundaries(command, work_dir, bindings)
         self._hard_validate(command, work_dir, bindings)
-        initial_targets = self._secret_targets(sandbox_mode)
+        initial_targets = self._validation_secret_targets(sandbox_mode)
         initial_context = self._build_execution_context(
             command,
             work_dir,
@@ -900,6 +903,33 @@ class TerminalExecutor(
                 requires_approval=True,
             )
         return worst
+
+    @contextlib.contextmanager
+    def one_secret_walk(self) -> Iterator[None]:
+        """Let back-to-back commands of this thread share one walk of the tree.
+
+        For a fixed pair of read-only commands run with nothing in between
+        (the prompt's git facts): the second validation reuses the first one's
+        walk, a few milliseconds old. A command that waits for the person
+        still walks again before it spawns, as everywhere else.
+        """
+        self._shared_walk.targets = None
+        self._shared_walk.active = True
+        try:
+            yield
+        finally:
+            self._shared_walk.active = False
+            self._shared_walk.targets = None
+
+    def _validation_secret_targets(self, sandbox_mode: SandboxMode) -> tuple[list[Path], list[Path]]:
+        if not getattr(self._shared_walk, "active", False):
+            return self._secret_targets(sandbox_mode)
+        # Keyed by mode: a host run's empty mask must never stand in for a sandboxed one.
+        shared = self._shared_walk.targets
+        if shared is None or shared[0] is not sandbox_mode:
+            shared = (sandbox_mode, self._secret_targets(sandbox_mode))
+            self._shared_walk.targets = shared
+        return shared[1]
 
     def _secret_targets(self, sandbox_mode: SandboxMode) -> tuple[list[Path], list[Path]]:
         if sandbox_mode is SandboxMode.HOST:

@@ -2244,16 +2244,19 @@ class SafeExecutor:
         (changed paths, recent commit subjects) come from the repository, so
         the caller must present them as untrusted data.
         """
-        result = self._git_status(ask_user=False)
-        if not result.data.get("git_available"):
-            return None
-        lines = [line for line in result.data.get("stdout", "").splitlines() if line.strip()]
-        if not lines:
-            return None
-        branch = lines[0].lstrip("#").strip().split("...")[0].strip() or "HEAD"
-        changed = lines[1:]
-        status = "clean" if not changed else f"{len(changed)} uncommitted"
-        return f"{branch} ({status})", self._git_context_details(changed)
+        # Both git commands run back to back with nothing between them, so
+        # they share one walk of the tree for the sandbox's secret mask.
+        with self._terminal.one_secret_walk():
+            result = self._git_status(ask_user=False)
+            if not result.data.get("git_available"):
+                return None
+            lines = [line for line in result.data.get("stdout", "").splitlines() if line.strip()]
+            if not lines:
+                return None
+            branch = lines[0].lstrip("#").strip().split("...")[0].strip() or "HEAD"
+            changed = lines[1:]
+            status = "clean" if not changed else f"{len(changed)} uncommitted"
+            return f"{branch} ({status})", self._git_context_details(changed)
 
     def _git_context_details(self, changed: list[str]) -> str:
         parts: list[str] = []
