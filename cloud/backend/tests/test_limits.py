@@ -48,15 +48,26 @@ def test_pro_runs_three_and_queues_the_fourth(client_factory, engine, fake_provi
         created = [client.post("/api/tasks", json={"goal": f"task {n}"}).json() for n in range(4)]
         assert [task["status"] for task in created] == ["starting", "starting", "starting", "queued"]
         assert sorted(ws.receive_json()["task_id"] for _ in range(3)) == [task["id"] for task in created[:3]]
-        relay(ws, created[1]["id"], {"type": "hello", "protocol_version": 1})
-        relay(ws, created[1]["id"], {"type": "task_state", "state": "awaiting_input", "reason": ""})
-        # Waiting for the person still holds the slot.
-        eventually(lambda: status(engine, created[1]["id"]) == TaskStatus.WAITING_FOR_USER)
-        assert status(engine, created[3]["id"]) == TaskStatus.QUEUED
         client.post(f"/api/tasks/{created[0]['id']}/cancel")
         assert ws.receive_json()["action"] == "cancel"
         relay(ws, created[0]["id"], {"type": "task_state", "state": "cancelled", "reason": ""})
         assert ws.receive_json()["task_id"] == created[3]["id"]
+
+
+def test_a_question_left_unanswered_does_not_hold_the_slot(client_factory, engine, fake_provider):
+    client = account(client_factory, engine, plan="start")
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        asking = client.post("/api/tasks", json={"goal": "ask me"}).json()
+        assert ws.receive_json()["task_id"] == asking["id"]
+        relay(ws, asking["id"], {"type": "hello", "protocol_version": 1})
+        queued = client.post("/api/tasks", json={"goal": "queued while it works"}).json()
+        assert queued["status"] == TaskStatus.QUEUED
+        relay(ws, asking["id"], {"type": "task_state", "state": "awaiting_input", "reason": ""})
+        # The question frees the slot: the queue moves at once, and a new session starts without waiting.
+        start = ws.receive_json()
+        assert (start["type"], start["task_id"]) == ("start_task", queued["id"])
+        assert status(engine, asking["id"]) == TaskStatus.WAITING_FOR_USER
 
 
 def test_cancelling_a_queued_task_keeps_the_others(client_factory, engine):

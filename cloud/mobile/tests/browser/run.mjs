@@ -406,6 +406,48 @@ scenario("the agent asks, the person answers", async (page) => {
   assert.deepEqual(page.problems, []);
 });
 
+scenario("a question left unanswered does not block a new session; quick back and forth leaves one stream open", async (page) => {
+  const streams = new Map();
+  page.on("websocket", (socket) => {
+    if (!socket.url().includes("/stream")) return;
+    streams.set(socket, socket.url());
+    socket.on("close", () => streams.delete(socket));
+  });
+  await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
+  // The trial has one slot; the question holds the session, not the slot.
+  await sendTask(page, "ask");
+  await visible(page, ".dialog");
+  const asking = new URL(page.url()).pathname.split("/").at(-1);
+  await page.locator(".glass-pill button").first().click();
+  await visible(page, ".home");
+  await sendTask(page, "quick");
+  await page.getByText("Done: wrote hello.txt").waitFor({ timeout: 20_000 });
+  // The first load of the asking session answers late: by then the person has been there, away and back again.
+  let late = true;
+  await page.route(`**/api/sessions/${asking}`, async (route) => {
+    if (late) {
+      late = false;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    await route.continue();
+  });
+  await page.goBack();
+  await page.goForward();
+  await page.getByText("Done: wrote hello.txt").waitFor();
+  await page.goBack();
+  await visible(page, ".dialog");
+  await page.waitForTimeout(2000);
+  await page.goForward();
+  await page.getByText("Done: wrote hello.txt").waitFor();
+  await page.waitForTimeout(500);
+  const open = [...streams.values()];
+  assert.equal(open.length, 1, `one stream on screen, not ${JSON.stringify(open)}`);
+  assert.equal(await page.locator(".dialog").count(), 0, "the asking session's question stays in its own session");
+  assert.deepEqual(page.problems, []);
+});
+
 scenario("the first message flies from the box to its place and the real one shows after it lands", async (page) => {
   await signIn(page);
   await startTrial(page);

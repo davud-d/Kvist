@@ -88,6 +88,8 @@ export function startShell(root, { go, onAuth }) {
 
   /** {kind: "new", projectId} or {kind: "session", publicId, task, feed, stream, link}. */
   let view = { kind: "new", projectId: "" };
+  // Every opening of a screen takes a number; an answer that arrives after a later opening is for a screen gone.
+  let opening = 0;
 
   const link = () => view.link ?? "up";
 
@@ -153,7 +155,9 @@ export function startShell(root, { go, onAuth }) {
   // -- showing -----------------------------------------------------------------------------------------
 
   function stop() {
+    opening += 1;
     view.stream?.close();
+    view.stream = null;
     chat.reset();
   }
 
@@ -185,35 +189,43 @@ export function startShell(root, { go, onAuth }) {
     homeEl.hidden = true;
     chat.column.hidden = false;
     const feed = createFeed();
+    const mine = opening;
     view = { kind: "session", publicId, feed, task: null, link: "up" };
     paint();
     let task;
     try {
       task = await api(`/api/sessions/${publicId}`);
     } catch (error) {
+      if (mine !== opening) return undefined;
       if (error.status === 401) return onAuth();
       toast(error.status === 404 ? t("session not found") : error.localized, "error");
       return go("/m/", true);
     }
-    if (view.publicId !== publicId) return undefined;
+    // Tapped away (or back to this very session) while it loaded: the later opening draws the screen, not this one.
+    if (mine !== opening) return undefined;
     attach(task, feed);
     return undefined;
   }
 
   /** Connects a task's stream to the feed on screen. */
   function attach(task, feed) {
+    view.stream?.close();
     view = { ...view, kind: "session", publicId: task.public_id, task, feed };
     feed.task = task;
     drawer.setCurrent(task.public_id);
     homeEl.hidden = true;
     chat.column.hidden = false;
     let refreshTimer = 0;
-    view.stream = openStream(task.id, feed, {
+    // A stream closed on leaving may still deliver what was already on its way: only the stream on screen draws.
+    const live = () => view.stream === stream;
+    const stream = openStream(task.id, feed, {
       onChange: (done) => {
+        if (!live()) return;
         done ? chat.renderNow(feed) : chat.render(feed);
         paintDock();
       },
       onTask: (next) => {
+        if (!live()) return;
         const finished = view.task?.status !== next.status;
         view.task = next;
         paint();
@@ -224,10 +236,12 @@ export function startShell(root, { go, onAuth }) {
       },
       onAuth,
       onLink: (state) => {
+        if (!live()) return;
         view.link = state;
         paintBanner();
       },
     });
+    view.stream = stream;
   }
 
   // -- doing ---------------------------------------------------------------------------------------------------
@@ -249,14 +263,17 @@ export function startShell(root, { go, onAuth }) {
         const leftFrom = composer.fieldBox();
         const homeWords = homeEl.firstElementChild;
         const homeBox = homeWords?.getBoundingClientRect();
+        const mine = opening;
         const task = await post("/api/tasks", body);
         composer.clear();
+        refresh("tasks", "machines");
+        // The person went elsewhere while it was being created: it is in the list, the screen they chose stays.
+        if (mine !== opening) return;
         const feed = createFeed();
         history.replaceState(null, "", `/m/s/${task.public_id}`);
         attach(task, feed);
         flyHomeAway(homeWords, homeBox);
         flyMessage({ text: rawText, from: leftFrom, column: chat.column });
-        refresh("tasks", "machines");
         return;
       }
       await post(`/api/tasks/${view.task.id}/messages`, { text });

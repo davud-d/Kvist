@@ -8,6 +8,7 @@ import { BY_ACTION, makeOrb, setOrb } from "./web/orb.js";
 import { coolDown, formatSeconds, spinnerWord } from "./web/spinner.js";
 import { h } from "./dom.js";
 import { inPhase } from "./web/phase.js";
+import { t } from "./i18n.js";
 
 const TICK_MS = 100;
 
@@ -58,7 +59,9 @@ export function createStatus() {
     const now = Date.now();
     const activity = feedActivity(feedRef);
     // The wait that warms the colour counts only while the model is silent: a running command is not the model's delay.
-    const target = activity.silentSince && !activity.running ? (now - activity.silentSince) / 1000 : 0;
+    // A queued task waits for the plan's slot, not for the model: that wait is said in words, not in colour.
+    const queued = feedRef.task?.status === "queued";
+    const target = activity.silentSince && !activity.running && !queued ? (now - activity.silentSince) / 1000 : 0;
     shownWait = coolDown(shownWait, target, (now - shownAt) / 1000);
     shownAt = now;
     const elapsed = (now - activity.startedAt) / 1000;
@@ -68,7 +71,7 @@ export function createStatus() {
       label = word + tone;
       row.replaceChildren(inPhase(h("span", { class: `shimmer${tone}` }, word), 2400), h("span", { class: "status-detail" }));
     }
-    const doing = activity.running?.label ?? feedRef.status.text ?? "";
+    const doing = queued ? t("queued for a slot") : activity.running?.label ?? feedRef.status.text ?? "";
     row.lastChild.textContent = [formatSeconds(elapsed), doing.slice(0, 60)].filter(Boolean).join(" · ");
   }
   setInterval(paint, TICK_MS);

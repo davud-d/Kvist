@@ -24,8 +24,14 @@ def user_plan(db: Session, user_id: int) -> plans.Plan:
     return plans.get_plan(subscription.plan) if subscription is not None else plans.TRIAL
 
 
+# A session waiting for the person's answer does no work and spends no hours: it does not hold a slot, or one
+# question left unanswered would keep every new session of a one-slot plan queued until the person found it.
+SLOT_HOLDERS = frozenset({TaskStatus.STARTING, TaskStatus.RUNNING})
+
+
 def active_count(db: Session, user_id: int, exclude: int | None = None) -> int:
-    query = select(func.count()).select_from(Task).where(Task.user_id == user_id, Task.status.in_(TaskStatus.ACTIVE))
+    """Tasks holding one of the plan's parallel slots."""
+    query = select(func.count()).select_from(Task).where(Task.user_id == user_id, Task.status.in_(SLOT_HOLDERS))
     if exclude is not None:
         query = query.where(Task.id != exclude)
     return int(db.scalar(query) or 0)

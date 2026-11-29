@@ -270,6 +270,10 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
                 # The runner restarted and its Kvist process with it; the checkpoint is on disk.
                 tasks.apply_exit(task, "machine_restarted")
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
+        machine = db.get(Machine, machine_id)
+        if machine is not None:
+            # Slots the server freed while this runner was away (a release that counts them differently, say).
+            limits.promote(db, machine.user_id)
     await updates.on_hello(app, machine_id, message)
     await dispatch(app, machine_id, known)
     await exports.send_pending(app, machine_id)
@@ -333,7 +337,7 @@ def _event(app: FastAPI, machine_id: int, message: dict) -> bool:
             log.warning("machine %s sent an event for a task it does not own", machine_id)
             return False
         before = tasks.ingest_event(app, db, task, event)
-        return before in TaskStatus.ACTIVE and task.status not in TaskStatus.ACTIVE
+        return before in limits.SLOT_HOLDERS and task.status not in limits.SLOT_HOLDERS
 
 
 def _screen_frame(app: FastAPI, machine_id: int, message: dict) -> None:
