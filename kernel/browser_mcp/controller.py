@@ -21,12 +21,13 @@ from urllib.parse import urlsplit
 from kernel.browser_mcp import endpoint
 from kernel.browser_mcp.drivers import DriverError, PageRefused
 from kernel.browser_mcp.keys import parse_chord
-from kernel.browser_mcp.motion import STEP_MS, path
+from kernel.browser_mcp.motion import STEP_MS, hold_twitch, path
 
 PAGE_JS = (Path(__file__).parent / "page" / "kvist_page.js").read_text(encoding="utf-8")
 PRELOAD_JS = PAGE_JS + "\nif (window === window.top) globalThis.__kvist.mount();\n"
 MAX_STEPS = 40
 MAX_WAIT_MS = 15000
+MAX_CLICK_HOLD_MS = 30000
 HUMAN_TYPING_LIMIT = 200  # longer text is inserted at once: a minute of typing would outlast the call
 SNAPSHOT_LIMIT = 30000
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)")
@@ -163,9 +164,9 @@ class Controller:
             pass  # the tab is closed or navigating; its overlay goes with it
         self._preload = ""
 
-    def _check_stop(self) -> None:
+    def _check_stop(self, timeout: float = 5.0) -> None:
         try:
-            stopped = self._eval(self.tab, "k.stopped", timeout=5.0)
+            stopped = self._eval(self.tab, "k.stopped", timeout=timeout)
         except DriverError:
             return  # mid-navigation: the next call looks again
         if stopped:
@@ -354,9 +355,14 @@ class Controller:
 
     def _move_to(self, x: float, y: float) -> None:
         points = path(self.cursor or (x, y), (x, y))
+        info = self._work("k.info()")
+        width, height = info["w"], info["h"]
+        points[:-1] = [(min(max(px, 0), width - 1), min(max(py, 0), height - 1)) for px, py in points[:-1]]
         rounded = [[round(px, 1), round(py, 1)] for px, py in points]
         self._work(f"k.glide({json.dumps(rounded)}, {STEP_MS})")
         self.driver.move(self.tab, points, self.cancel.is_set)
+        if self.cancel.is_set():
+            raise StepError("cancelled")
         self.cursor = (x, y)
 
     def _wheel_by(self, dx: float, dy: float) -> None:
@@ -373,24 +379,45 @@ class Controller:
 
     def _press_button(self, x: float, y: float, button: str, clicks: int, hold_ms: float) -> None:
         self._work(f"k.point({x}, {y}, true)")
-        self.driver.button(self.tab, x, y, True, button, clicks)
-        if hold_ms:
-            time.sleep(hold_ms / 1000)
-        else:
-            _pause(0.05, 0.11)
-        self.driver.button(self.tab, x, y, False, button, clicks)
-        self._work(f"k.point({x}, {y}, false)")
+        try:
+            self.driver.button(self.tab, x, y, True, button, clicks)
+            if button == "left" and hold_ms >= 250:
+                self._hold_left(x, y, hold_ms / 1000)
+            elif self.cancel.wait(hold_ms / 1000 if hold_ms else random.uniform(0.05, 0.11)):
+                raise StepError("cancelled")
+        finally:
+            self.driver.button(self.tab, x, y, False, button, clicks)
+            if not self.cancel.is_set() and not self.stopped:
+                self._work(f"k.point({x}, {y}, false)")
+
+    def _hold_left(self, x: float, y: float, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        info = self._work("k.info()")
+        while (remaining := deadline - time.monotonic()) > 0:
+            if self.cancel.wait(min(remaining, random.uniform(0.16, 0.42))):
+                raise StepError("cancelled")
+            self._check_stop(timeout=0.5)
+            points = hold_twitch(x, y, info["w"], info["h"])
+            if deadline - time.monotonic() > len(points) * STEP_MS / 1000:
+                self._work(f"k.glide({json.dumps(points)}, {STEP_MS}, false)")
+                # Finish the small return to the anchor before checking for cancellation again.
+                self.driver.move(self.tab, points, lambda: False)
+        if self.cancel.is_set():
+            raise StepError("cancelled")
 
     def _do_click(self, step: dict[str, Any]) -> str:
         button = step.get("button", "left")
         if button not in ("left", "middle", "right"):
             raise StepError("button is left, middle or right")
         count = int(step.get("count", 1))
-        hold_ms = min(float(step.get("hold_ms", 0)), MAX_WAIT_MS)
+        hold_ms = max(0, min(float(step.get("hold_ms", 0)), MAX_CLICK_HOLD_MS if count == 1 else MAX_WAIT_MS))
         if count not in (1, 2, 3):
             raise StepError("count is 1, 2 or 3")
         x, y, label = self._point(step["click"])
-        self.status(f"Clicking {label}", f"Нажимаю {label}")
+        if hold_ms >= 250:
+            self.status(f"Holding {label}", f"Удерживаю {label}")
+        else:
+            self.status(f"Clicking {label}", f"Нажимаю {label}")
         self._move_to(x, y)
         _pause(0.06, 0.14)
         for click in range(1, count + 1):
@@ -417,12 +444,17 @@ class Controller:
         self._move_to(x, y)
         _pause(0.06, 0.12)
         self._work(f"k.point({x}, {y}, true)")
-        self.driver.button(self.tab, x, y, True, "left", 1)
-        time.sleep(min(float(step.get("hold_ms", 150)), MAX_WAIT_MS) / 1000)
-        to_x, to_y, to_label = self._point(step["to"])
-        self._move_to(to_x, to_y)
-        _pause(0.08, 0.15)
-        self.driver.button(self.tab, to_x, to_y, False, "left", 1)
+        try:
+            self.driver.button(self.tab, x, y, True, "left", 1)
+            hold_ms = max(0, min(float(step.get("hold_ms", 150)), MAX_WAIT_MS))
+            if self.cancel.wait(hold_ms / 1000):
+                raise StepError("cancelled")
+            to_x, to_y, to_label = self._point(step["to"])
+            self._move_to(to_x, to_y)
+            _pause(0.08, 0.15)
+        finally:
+            release_x, release_y = self.cursor or (x, y)
+            self.driver.button(self.tab, release_x, release_y, False, "left", 1)
         self._work(f"k.point({to_x}, {to_y}, false)")
         self._after_input()
         return f"dragged {label} to {to_label} ({to_x:.0f}, {to_y:.0f})"

@@ -480,9 +480,9 @@
     busyTimer = setTimeout(() => css(ui.pill, { 'pointer-events': 'auto' }), 900);
   };
 
-  k.glide = (points, stepMs) => {
+  k.glide = (points, stepMs, busy = true) => {
     if (!ui || !points.length) return;
-    k.busy();
+    if (busy) k.busy();
     const id = ++glideId;
     const start = performance.now();
     const frame = now => {

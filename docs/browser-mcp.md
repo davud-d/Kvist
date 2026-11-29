@@ -85,6 +85,10 @@ Add tools to `confirm_tools` (for example `browser_act`) if you want to approve 
 | `browser_screenshot` | a picture of the page (the core passes it through the Vision model) |
 | `browser_act` | a batch of up to 40 steps: `click` (button, double/triple, `hold_ms`), `hover`, `drag`, `type` (into, clear), `press` (`Ctrl+Shift+T`, `hold_ms`, `repeat`), `scroll`, `wait`, `wait_for` text; `look: snapshot|screenshot` returns a look after the last step |
 
+Use `{"steps":[{"click":"e12","hold_ms":25000}]}` to hold the left button for 25 seconds.
+A single click can hold for up to 30 seconds. During a long left-button hold, the pointer
+occasionally moves about one pixel and returns to the press point before release.
+
 The model is told to plan from one look: steps it can already foresee go into one batch, and it
 looks again only after a step that changes the screen (a new page, a dialog, "Next"). A batch
 stops at the first failing step and reports which steps were not run.
@@ -96,7 +100,7 @@ see first: with DeepSeek, `deepseek-v4-pro` is blind and `deepseek-flash` descri
 ## How it is built
 
 `kernel/browser_mcp/`: a standard-library WebSocket client, a CDP and a BiDi driver, the pointer
-path (`motion.py`: bowed path, minimum-jerk speed, small overshoot on long reaches), the tools
+path (`motion.py`: a curved path, variable speed, small tremors and occasional corrections), the tools
 (`controller.py`, `server.py`) and `page/kvist_page.js`. The page script runs in an isolated world
 named `kvist`: it shares the DOM with the page but not its JavaScript, so page scripts cannot see
 or fake it; the overlay sits in a closed shadow root in the top layer. Only `http`, `https` and

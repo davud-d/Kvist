@@ -80,7 +80,8 @@ TOOLS: list[dict[str, Any]] = [
          "{\"press\": \"Enter\" | \"Ctrl+Shift+T\" | \"ArrowDown\" | \"a\", \"hold_ms\"?: n, \"repeat\"?: n}\n"
          "{\"scroll\": \"down|up|left|right\", \"screens\"?: 0.8, \"at\"?: T}\n"
          "{\"wait\": ms}   {\"wait_for\": \"text that should appear\", \"timeout_ms\"?: n}\n"
-         "T is a ref (\"e12\") or [x, y]. hold_ms holds a button or key down that long (up to 15000). "
+         "T is a ref (\"e12\") or [x, y]. hold_ms is up to 30000 for a single click and 15000 for other actions. "
+         "A long left click keeps the button down near the same spot with small pointer movements. "
          "A batch has at most 40 steps and must finish within a minute."),
      "inputSchema": {"type": "object", "properties": {
          "steps": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"type": "object", "properties": {
@@ -110,7 +111,18 @@ class Server:
         self._write = write
         self._calls: queue.Queue = queue.Queue()
         self._current: Any = None
+        self._closing = threading.Event()
+        self._idle = threading.Event()
+        self._idle.set()
         threading.Thread(target=self._work_loop, name="kvist-browser-calls", daemon=True).start()
+
+    def shutdown(self) -> None:
+        self._closing.set()
+        self.controller.cancel.set()
+        self._calls.put((None, {}))
+        # Give an active hold a chance to release the button before its transport closes.
+        self._idle.wait(0.8)
+        self.controller.shutdown()
 
     def handle(self, message: dict[str, Any]) -> None:
         method, request_id = message.get("method"), message.get("id")
@@ -141,15 +153,21 @@ class Server:
     def _work_loop(self) -> None:
         while True:
             request_id, params = self._calls.get()
-            self._current = request_id
+            self._idle.clear()
             self.controller.cancel.clear()
+            if self._closing.is_set():
+                self._idle.set()
+                return
+            self._current = request_id
             try:
                 result = self.call(str(params.get("name", "")), params.get("arguments") or {})
             except ToolError as error:
                 result = _text(str(error), error=True)
             except DriverError as error:
                 result = _text(f"The browser refused: {error}", error=True)
-            self._current = None
+            finally:
+                self._current = None
+                self._idle.set()
             self._reply(request_id, result)
 
     def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -213,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                 server.handle(message)
     finally:
         try:
-            controller.shutdown()
+            server.shutdown()
         except (DriverError, ToolError):
             pass  # the browser is gone already; nothing is left to clean up
     return 0

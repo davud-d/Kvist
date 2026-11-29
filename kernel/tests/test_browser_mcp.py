@@ -35,6 +35,7 @@ def test_the_pointer_ends_exactly_on_the_target_and_long_reaches_take_longer():
     assert len(points) > len(path((10, 10), (60, 40), random.Random(1)))
     assert travel_ms(1000) < 1100 and travel_ms(1000) > travel_ms(50)
     assert path((5, 5), (6, 5)) == [(6, 5)]
+    assert points != path((10, 10), (900, 500), random.Random(2))
 
 
 def test_chords_name_the_key_not_the_letter_it_would_type():
@@ -186,6 +187,58 @@ def test_a_batch_runs_in_order_with_held_keys_and_buttons(fake):
     assert "double-clicked button e1" in report and "held 10 ms" in report
 
 
+@pytest.mark.parametrize("stop_on_page", [False, True])
+def test_a_long_left_hold_twitches_near_the_anchor_and_releases_when_stopped(fake, monkeypatch, stop_on_page):
+    driver, control = fake
+    original_move = driver.move
+    twitches = []
+
+    def move(tab, points, cancelled):
+        original_move(tab, points, cancelled)
+        if driver.input[-2:-1] != [("down", "left", 1)]:
+            return
+        twitches.extend(points)
+        if stop_on_page:
+            driver.stopped = True
+        else:
+            control.cancel.set()
+
+    monkeypatch.setattr(driver, "move", move)
+    step = {"click": [0, 0], "hold_ms": 30000}
+    if stop_on_page:
+        with pytest.raises(ToolError, match="pressed Stop"):
+            control.act([step])
+    else:
+        report, ok = control.act([step])
+        assert not ok and "cancelled" in report
+
+    assert twitches[-1] == (0, 0)
+    assert any(point != (0, 0) for point in twitches)
+    assert all(0 <= x <= 1 and 0 <= y <= 1 for x, y in twitches)
+    assert driver.input[-1] == ("up", "left", 1)
+
+
+def test_server_shutdown_releases_an_active_left_hold_before_closing_the_driver(fake, monkeypatch):
+    driver, control = fake
+    pressed = threading.Event()
+    original_button = driver.button
+
+    def button(tab, x, y, down, name, clicks):
+        original_button(tab, x, y, down, name, clicks)
+        if down:
+            pressed.set()
+
+    monkeypatch.setattr(driver, "button", button)
+    monkeypatch.setattr(driver, "close", lambda: driver.input.append(("closed",)))
+    server = Server(control, lambda _message: None)
+    server.handle({"id": 1, "method": "tools/call", "params": {
+        "name": "browser_act", "arguments": {"steps": [{"click": "e1", "hold_ms": 30000}]},
+    }})
+    assert pressed.wait(2)
+    server.shutdown()
+    assert driver.input.index(("up", "left", 1)) < driver.input.index(("closed",))
+
+
 def test_a_batch_stops_at_the_first_failure_and_says_what_was_not_run(fake):
     driver, control = fake
 
@@ -252,6 +305,8 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Form</title>
 <div style="height:2000px"></div><button onclick="log('far')">Far</button><pre id="log"></pre>
 <script>function log(m){document.getElementById('log').textContent += m + '\\n'}
 addEventListener('mousedown', e => log('down ' + e.isTrusted));
+addEventListener('mouseup', e => log('up ' + e.isTrusted));
+addEventListener('mousemove', e => e.buttons === 1 && log('held move ' + e.isTrusted));
 addEventListener('keydown', e => e.key === 'Enter' && log('enter ' + e.isTrusted));</script>"""
 
 
@@ -287,6 +342,11 @@ def test_a_real_chromium_gets_trusted_input_and_scrolls_by_wheel(tmp_path):
         log = control.page_text(5000)
         assert "enter true" in log and "next" in log and "far" in log and "down false" not in log
         assert control._work("scrollY") > 0
+        before = time.monotonic()
+        report, ok = control.act([{"click": by_name["Far"], "hold_ms": 20000}])
+        assert ok and "held 20000 ms" in report
+        assert time.monotonic() - before >= 20
+        assert "held move true" in control.page_text(5000)
         control.shutdown()
     finally:
         browser.terminate()
