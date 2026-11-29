@@ -21,6 +21,7 @@ from .errors import ApiError, not_found
 from .funnel import record_step
 from .models import Export, Machine, MachineStatus, Task, TaskStatus, User
 from .providers import MachineProvider, MachineSpec, ProviderError, ProviderState
+from .validation import RowId
 
 log = logging.getLogger("kvist_cloud.machines")
 router = APIRouter()
@@ -376,7 +377,7 @@ async def connect_remote_machine(request: Request, user: User = Depends(current_
 
 @router.post("/api/machines/{machine_id}/wake", status_code=202)
 async def wake_machine(
-    machine_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    machine_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     _require_not_suspended(owned_machine(db, user, machine_id))
     _require_hours(request.app, db, user.id)
@@ -386,7 +387,7 @@ async def wake_machine(
 
 @router.post("/api/machines/{machine_id}/sleep", status_code=202)
 async def sleep_machine(
-    machine_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    machine_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     machine = owned_machine(db, user, machine_id)
     if _has_work(db, machine):
@@ -397,7 +398,7 @@ async def sleep_machine(
 
 @router.post("/api/machines/{machine_id}/reset")
 async def reset_machine(
-    machine_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    machine_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     """Start over with a clean machine: for one that broke, hung or is simply gone. Files on its disk are lost."""
     lock_account(db, user.id)

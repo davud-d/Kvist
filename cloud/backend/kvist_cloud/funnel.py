@@ -16,10 +16,10 @@ from sqlalchemy.orm import Session
 
 from . import ledger
 from .auth import admin_user
-from .db import get_db, utcnow
+from .db import get_db, lock_account, utcnow
 from .errors import ApiError, not_found
 from .models import Dispute, FunnelEvent, User
-from .validation import InputModel
+from .validation import InputModel, RowId
 
 STEPS = (
     "pricing_view",
@@ -107,14 +107,20 @@ def admin_disputes(_admin: User = Depends(admin_user), db: Session = Depends(get
 
 
 def _open_dispute(db: Session, dispute_id: int) -> Dispute:
-    dispute = db.get(Dispute, dispute_id)
+    """The dispute, read again under its account's lock: two clicks at once must not both find it open and both pay."""
+    owner = db.scalar(select(Dispute.user_id).where(Dispute.id == dispute_id))
+    if owner is None:
+        raise not_found("dispute")
+    lock_account(db, owner)
+    dispute = db.get(Dispute, dispute_id, populate_existing=True)
     if dispute is None or dispute.status != "open":
         raise not_found("dispute")
     return dispute
 
 
 @router.post("/api/admin/disputes/{dispute_id}/refund")
-def admin_refund(dispute_id: int, payload: RefundIn, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+def admin_refund(dispute_id: RowId, payload: RefundIn, admin: User = Depends(admin_user),
+                 db: Session = Depends(get_db)):
     """The correction is a new refund row with the reason; the charge itself is never edited."""
     dispute = _open_dispute(db, dispute_id)
     try:
@@ -129,7 +135,7 @@ def admin_refund(dispute_id: int, payload: RefundIn, admin: User = Depends(admin
 
 
 @router.post("/api/admin/disputes/{dispute_id}/close")
-def admin_close(dispute_id: int, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+def admin_close(dispute_id: RowId, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     dispute = _open_dispute(db, dispute_id)
     dispute.status = "closed"
     dispute.resolution = f"closed by {admin.github_login}"

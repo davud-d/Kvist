@@ -40,6 +40,7 @@ from . import (
     wallet,
     web,
 )
+from .bodylimit import BodyLimit
 from .config import Settings, load_settings
 from .db import make_engine, make_session_factory, upgrade
 from .errors import ApiError, api_error_handler, unhandled_error_handler, validation_error_handler
@@ -127,6 +128,7 @@ def create_app(
     app.add_exception_handler(ApiError, api_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(Exception, unhandled_error_handler)
+    app.add_middleware(BodyLimit)
 
     @app.middleware("http")
     async def require_client_header(request: Request, call_next):

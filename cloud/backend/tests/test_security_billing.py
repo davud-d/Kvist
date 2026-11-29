@@ -43,14 +43,6 @@ def balance(client, user_id=1) -> int:
         return ledger.balance_seconds(db, user_id)
 
 
-LOOP_BLOCK = (
-    "FINDING (CWE-833/400): `checkout` is an `async def` that waits for the database lock on the event loop, "
-    "while the request that holds the lock (it raised after lock_account) can only release it through that "
-    "same loop. A double click freezes the whole server for the SQLite busy timeout (30 s in production) and "
-    "most requests end in OperationalError. Fix: make these endpoints `def` (threadpool)."
-)
-
-
 def short_lock_wait(client, millis: int = 2000) -> None:
     """A short wait for the database lock keeps the test quick; the stall itself is the finding."""
     from sqlalchemy import event
@@ -84,11 +76,6 @@ def post_callback(client, content: bytes, headers=None):
 # -- hostile callback bodies (CWE-20, CWE-674, CWE-400) --------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING: a deeply nested JSON body raises RecursionError inside json.loads, "
-    "which the callback does not catch: answered 500 instead of 400 (CWE-674).",
-)
 def test_a_deeply_nested_callback_body_is_a_400_not_a_crash(client_factory):
     client, platega = paid_client(client_factory)
     nested = b"[" * 30_000 + b"]" * 30_000  # 60 KB: under the size limit, far over the recursion limit
@@ -267,19 +254,7 @@ def test_only_the_exact_word_confirmed_pays(client_factory, status):
 
 @pytest.mark.parametrize(
     "status",
-    [
-        pytest.param(
-            ["CONFIRMED"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="FINDING (low, CWE-754): a list as Platega's "
-                "status raises TypeError (unhashable) in apply_remote: 500, Platega retries forever.",
-            ),
-        ),
-        pytest.param(
-            {"a": "CONFIRMED"}, marks=pytest.mark.xfail(strict=True, reason="FINDING (low, CWE-754): same as above.")
-        ),
-    ],
+    [["CONFIRMED"], {"a": "CONFIRMED"}],
 )
 def test_a_structured_status_from_platega_is_not_a_crash(client_factory, status):
     client, platega = paid_client(client_factory)
@@ -292,11 +267,6 @@ def test_a_structured_status_from_platega_is_not_a_crash(client_factory, status)
 # -- money (CWE-682, CWE-190) ----------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (low, CWE-754): amount '1e999' is finite but too large to quantize: "
-    "InvalidOperation escapes _money, 500.",
-)
 def test_a_gigantic_amount_is_a_mismatch_not_a_crash(client_factory):
     client, platega = paid_client(client_factory)
     transaction_id = open_checkout(client, "start")
@@ -516,7 +486,6 @@ def test_a_strange_answer_from_platega_is_refused_and_leaves_no_checkout(client_
     assert not rows(client, BillingCheckout)
 
 
-@pytest.mark.xfail(strict=True, reason=LOOP_BLOCK)
 def test_parallel_checkout_clicks_neither_freeze_the_server_nor_fail(client_factory):
     client, platega = paid_client(client_factory)
     short_lock_wait(client)
@@ -550,7 +519,6 @@ def test_one_sync_call_asks_platega_about_a_bounded_number_of_payments(client_fa
 # -- the trial (CWE-799, CWE-837) ------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason=LOOP_BLOCK)
 def test_parallel_trial_requests_start_one_trial_and_never_stall_the_server(client_factory):
     client, platega = paid_client(client_factory)
     short_lock_wait(client)

@@ -29,6 +29,7 @@ from .auth import current_user
 from .db import get_db
 from .errors import ApiError
 from .models import User
+from .validation import RowId
 
 router = APIRouter()
 
@@ -144,7 +145,7 @@ def decode_frame(message: dict) -> bytes | None:
 
 @router.get("/api/tasks/{task_id}/screens")
 def list_screens(
-    task_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> list[dict]:
     from .tasks import owned_task
 
@@ -154,7 +155,7 @@ def list_screens(
 
 @router.get("/api/tasks/{task_id}/screens/{screen_id}/frame.jpg")
 async def get_frame(
-    task_id: int,
+    task_id: RowId,
     screen_id: str,
     request: Request,
     user: User = Depends(current_user),

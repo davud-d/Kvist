@@ -152,12 +152,6 @@ def test_admin_rights_value_must_be_a_real_boolean(owner, value):
         assert not db.get(User, target).is_admin
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING: ownership is the GitHub *login* from ADMIN_GITHUB_LOGINS; a login freed "
-    "by a rename can be registered by a stranger who then becomes owner (CWE-290). "
-    "Fix: pin owners by numeric GitHub id.",
-)
 def test_a_stranger_who_takes_a_freed_owner_login_is_not_the_owner(owner):
     settings = owner.app.state.settings
     with session_scope(owner.app.state.session_factory) as db:
@@ -406,24 +400,8 @@ def test_search_terms_are_data_not_syntax(owner, term):
     assert all(isinstance(row["id"], int) for row in response.json()["users"])
 
 
-BIG = [
-    pytest.param(
-        str(2**63),
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason="FINDING: an integer above 2**63 reaches SQLite and ends in an unhandled "
-            "OverflowError, answered 500 (CWE-190). Fix: bound the path/query integers (ge=1, le=2**31).",
-        ),
-    ),
-    pytest.param(
-        str(2**70),
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason="FINDING: an integer above 2**63 reaches SQLite and ends in an unhandled "
-            "OverflowError, answered 500 (CWE-190). Fix: bound the path/query integers (ge=1, le=2**31).",
-        ),
-    ),
-]
+# Past the database's integers (2**63): refused as input, never an OverflowError and a 500.
+BIG = [str(2**63), str(2**70)]
 
 
 @pytest.mark.parametrize("offset", ["-1", "0", "9999999999", *BIG, "abc", "1.5", ""])
@@ -528,12 +506,6 @@ def open_dispute(owner, user_id, task_of=None):
         return dispute.id
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (CWE-362): admin_refund checks `status == open` without lock_account, so "
-    "simultaneous clicks each pass the check and each pay out (3 refunds of 30 min seen for one dispute). "
-    "Fix: lock_account(db, dispute.user_id) and re-read the dispute before checking its status.",
-)
 def test_a_refund_pays_out_once_even_when_the_button_is_hammered(owner):
     target, _ = customer(owner, plan="start", machine=False)
     dispute = open_dispute(owner, target)

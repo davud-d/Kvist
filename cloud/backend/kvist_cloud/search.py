@@ -73,10 +73,11 @@ def _signature(settings: Settings, machine_id: int) -> str:
 
 def _user_for_token(db: Session, settings: Settings, token: str) -> int | None:
     machine_part, _, signature = token.partition(".")
-    if not machine_part.isdigit() or not signature:
+    # isascii: "²" is a digit to isdigit() and a ValueError to int().
+    if not (machine_part.isascii() and machine_part.isdigit()) or not signature:
         return None
     machine_id = int(machine_part)
-    if not hmac.compare_digest(signature, _signature(settings, machine_id)):
+    if not hmac.compare_digest(signature.encode(), _signature(settings, machine_id).encode()):
         return None
     machine = db.get(Machine, machine_id)
     if machine is None or machine.status == MachineStatus.DELETED:

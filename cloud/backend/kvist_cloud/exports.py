@@ -22,6 +22,7 @@ from .db import get_db, session_scope
 from .errors import ApiError, not_found
 from .machines import live_machine, owned_machine, spawn, wake
 from .models import Export, Machine, Project, Task, User
+from .validation import RowId
 
 log = logging.getLogger("kvist_cloud.exports")
 router = APIRouter()
@@ -107,7 +108,7 @@ async def _start(app: FastAPI, db: Session, user: User, machine: Machine, task_i
 
 @router.post("/api/machines/{machine_id}/export", status_code=202)
 async def export_machine(
-    machine_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    machine_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     machine = owned_machine(db, user, machine_id)
     return await _start(request.app, db, user, machine, None)
@@ -115,7 +116,7 @@ async def export_machine(
 
 @router.post("/api/tasks/{task_id}/export", status_code=202)
 async def export_task(
-    task_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     task = db.get(Task, task_id)
     if task is None or task.user_id != user.id:
@@ -134,13 +135,13 @@ def _owned_export(db: Session, user: User, export_id: int) -> Export:
 
 
 @router.get("/api/exports/{export_id}")
-def get_export(export_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_export(export_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return export_view(_owned_export(db, user, export_id))
 
 
 @router.get("/api/exports/{export_id}/download")
 def download_export(
-    export_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    export_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     export = _owned_export(db, user, export_id)
     path = archive_path(request.app, export.id)
@@ -151,7 +152,7 @@ def download_export(
 
 
 @router.put("/gateway/exports/{export_id}")
-async def upload_export(export_id: int, request: Request) -> dict[str, bool]:
+async def upload_export(export_id: RowId, request: Request) -> dict[str, bool]:
     """The runner's upload. Authorised by the one-time token of this export only."""
     app = request.app
     header = request.headers.get("authorization", "")

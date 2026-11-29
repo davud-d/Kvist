@@ -101,7 +101,7 @@ def _check_identity(claims: dict, client_id: str, nonce: str | None = None) -> N
     anonymous = not isinstance(subject, str) or not subject
     if claims.get("iss") != ISSUER or client_id not in audiences or expired or anonymous:
         raise ChatGPTError("identity")
-    if nonce is not None and not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+    if nonce is not None and not secrets.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
         raise ChatGPTError("identity")
 
 

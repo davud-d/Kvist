@@ -109,6 +109,9 @@ class User(Base):
     locale: Mapped[str] = mapped_column(String(5), default="en")
     # Admin rights given from the panel; the owners in ADMIN_GITHUB_LOGINS need no row.
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # The ADMIN_GITHUB_LOGINS name this account holds as owner (auth.is_owner): kept through a GitHub rename, so a
+    # stranger who registers the freed name is not the owner.
+    owner_login: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
     # A ban lasts until ban_until, or for good when ban_permanent; both empty = not banned.
     ban_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     ban_permanent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

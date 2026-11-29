@@ -418,7 +418,7 @@ def signature_valid(secret: str, header: str, body: bytes, now: float | None = N
     if abs((time.time() if now is None else now) - stamp) > WEBHOOK_TOLERANCE_SECONDS:
         return False
     expected = hmac.new(secret.encode(), f"{stamp}.".encode() + body, hashlib.sha256).hexdigest()
-    return any(hmac.compare_digest(expected, candidate) for candidate in parts.get("v1", []))
+    return any(hmac.compare_digest(expected.encode(), candidate.encode()) for candidate in parts.get("v1", []))
 
 
 def takes_back(kind: str, obj: dict) -> bool:

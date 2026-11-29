@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from .config import Settings
 from .db import get_db, utcnow
@@ -119,8 +119,24 @@ def signed_user(user: User | None = Depends(optional_user)) -> User:
 
 
 def is_owner(settings: Settings, user: User) -> bool:
-    """Listed in ADMIN_GITHUB_LOGINS: cannot be demoted or banned from the panel."""
-    return user.github_login.lower() in settings.admin_logins
+    """Listed in ADMIN_GITHUB_LOGINS: cannot be demoted or banned from the panel.
+
+    The name is pinned to the first account seen with it (claim_owner), not read from the login each time: GitHub
+    frees a name on a rename, and whoever registers it next must not become the owner."""
+    claim_owner(user, settings)
+    return user.owner_login is not None and user.owner_login in settings.admin_logins
+
+
+def claim_owner(user: User, settings: Settings) -> None:
+    """Pins a listed login to this account, unless another account holds it already."""
+    login = user.github_login.lower()
+    if user.owner_login is not None or user.github_id is None or login not in settings.admin_logins:
+        return
+    db = object_session(user)
+    if db is None or db.scalars(select(User.id).where(User.owner_login == login)).first() is not None:
+        return
+    user.owner_login = login
+    db.flush()
 
 
 def is_admin(settings: Settings, user: User) -> bool:
@@ -325,10 +341,12 @@ async def github_callback(
         saved = _serializer(settings, "oauth").loads(request.cookies.get(OAUTH_COOKIE, ""), max_age=OAUTH_MAX_AGE)
     except BadSignature as error:
         raise ApiError(400, "oauth_state", "The sign-in link expired, start again. / Ссылка входа устарела.") from error
-    if not code or not secrets.compare_digest(str(saved.get("s", "")), state):
+    # As bytes: compare_digest refuses a str with anything outside ASCII; a crafted state is a refusal, not a 500.
+    if not code or not secrets.compare_digest(str(saved.get("s", "")).encode(), state.encode()):
         raise ApiError(400, "oauth_state", "The sign-in link expired, start again. / Ссылка входа устарела.")
     profile, github_token = await _github_profile(request, code)
     user = _link_github(db, saved, profile) if saved.get("l") else _upsert_user(db, profile, request_locale(request))
+    claim_owner(user, settings)
     if github_token:
         # Encrypted at rest; used only for GitHub listing and authenticated clones.
         user.github_token_enc = request.app.state.vault.encrypt(github_token)
@@ -422,7 +440,12 @@ def accept_terms(
 
 
 @router.post("/auth/logout")
-async def logout() -> Response:
+def logout(user: User | None = Depends(optional_user), db: Session = Depends(get_db)) -> Response:
+    if user is not None:
+        # Every cookie issued so far dies with this one: a copy taken earlier (a stolen cookie, a proxy's) must not
+        # outlive the person's own sign-out. It signs out their other devices too, which is what "sign out" promises.
+        user.session_version += 1
+        db.commit()
     response = Response(status_code=204)
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.headers.append("set-cookie", _ide_cookie('""', 0))

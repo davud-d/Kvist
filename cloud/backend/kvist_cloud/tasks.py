@@ -21,7 +21,7 @@ from .funnel import record_step
 from .keys import has_model_access
 from .models import Machine, MachineStatus, Task, TaskEvent, TaskStatus, User
 from .secrets import redact_obj
-from .validation import InputModel
+from .validation import InputModel, Offset, RowId
 
 router = APIRouter()
 GOAL_LIMIT = 20_000
@@ -420,7 +420,7 @@ def get_session(
 
 
 @router.get("/api/tasks/{task_id}")
-def get_task(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
+def get_task(task_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     return task_payload(db, owned_task(db, user, task_id))
 
 
@@ -429,7 +429,7 @@ MAX_TITLE = 120
 
 @router.patch("/api/tasks/{task_id}")
 def rename_task(
-    task_id: int, payload: TitleIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, payload: TitleIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     """The person's own name for the task; empty goes back to the first line of the goal."""
     task = owned_task(db, user, task_id)
@@ -443,7 +443,7 @@ def rename_task(
 
 @router.get("/api/tasks/{task_id}/events")
 def get_events(
-    task_id: int, after: int = 0, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, after: Offset = 0, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     owned_task(db, user, task_id)
     rows = list(
@@ -458,7 +458,7 @@ def get_events(
 
 
 @router.get("/api/tasks/{task_id}/changes")
-def get_changes(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
     """Files the task changed, from the writes' own diffs, in the order they were first touched."""
     owned_task(db, user, task_id)
     files: dict[str, dict] = {}
@@ -485,7 +485,7 @@ async def _control(app: FastAPI, task: Task, action: str) -> bool:
 
 @router.post("/api/tasks/{task_id}/cancel")
 async def cancel_task(
-    task_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     lock_account(db, user.id)
     task = owned_task(db, user, task_id)
@@ -517,7 +517,7 @@ async def cancel_task(
 
 @router.post("/api/tasks/{task_id}/pause")
 async def pause_task(
-    task_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     lock_account(db, user.id)
     task = owned_task(db, user, task_id)
@@ -531,7 +531,7 @@ async def pause_task(
 
 @router.post("/api/tasks/{task_id}/resume")
 async def resume_task(
-    task_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     from .limits import admit
 
@@ -567,7 +567,7 @@ def restart_with(db: Session, task: Task, text: str, command: bool = False) -> N
 
 @router.post("/api/tasks/{task_id}/messages")
 async def post_message(
-    task_id: int,
+    task_id: RowId,
     payload: MessageIn,
     request: Request,
     user: User = Depends(current_user),
@@ -584,7 +584,7 @@ async def post_message(
 
 @router.post("/api/tasks/{task_id}/commands")
 async def post_command(
-    task_id: int,
+    task_id: RowId,
     payload: CommandIn,
     request: Request,
     user: User = Depends(current_user),
@@ -636,7 +636,7 @@ async def deliver(
 
 @router.post("/api/tasks/{task_id}/input")
 async def answer_input(
-    task_id: int,
+    task_id: RowId,
     payload: InputIn,
     request: Request,
     user: User = Depends(current_user),
@@ -671,7 +671,7 @@ def _same_origin(socket: WebSocket, public_url: str) -> bool:
 
 
 @router.websocket("/api/tasks/{task_id}/stream")
-async def stream(socket: WebSocket, task_id: int, after: int = 0) -> None:
+async def stream(socket: WebSocket, task_id: RowId, after: Offset = 0) -> None:
     """History after ``after``, then live events, until the browser goes away."""
     app = socket.app
     settings = app.state.settings

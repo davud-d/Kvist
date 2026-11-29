@@ -25,6 +25,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -122,7 +123,13 @@ def _money(raw: object) -> Decimal | None:
         value = Decimal(str(raw))
     except InvalidOperation:
         return None
-    return value.quantize(Decimal("0.01")) if value.is_finite() else None
+    if not value.is_finite():
+        return None
+    try:
+        return value.quantize(Decimal("0.01"))
+    except InvalidOperation:
+        # Finite but past the context's precision ("1e999"): no price we sell, so no match.
+        return None
 
 
 def remote_matches(checkout: BillingCheckout, remote: dict) -> bool:
@@ -293,6 +300,10 @@ def apply_remote(db: Session, checkout: BillingCheckout, remote: dict, now: date
     """Act on Platega's own record of a transaction; idempotent, so duplicates and any order are harmless."""
     now = now or utcnow()
     status = remote.get("status")
+    if not isinstance(status, str):
+        # Not a word Platega uses (a list, an object): nothing to act on, and no 500 that Platega would retry forever.
+        log.error("billing: a status that is not a string for checkout %s", checkout.id)
+        return
     if status == "CONFIRMED":
         if checkout.status != CheckoutStatus.PENDING:
             return
@@ -567,6 +578,39 @@ async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(c
     settings: Settings = request.app.state.settings
     if not settings.billing_enabled:
         raise ApiError(503, "billing_unavailable", "Billing is unavailable. / Оплата недоступна.")
+    # The database work waits for the account's lock: in a worker thread, never on the event loop, or a double
+    # click stalls the whole server until the lock's holder (whose release also needs the loop) times out.
+    prepared = await run_in_threadpool(_open_checkout, db, settings, user, payload)
+    if isinstance(prepared, dict):
+        return prepared
+    row = prepared
+    try:
+        created = await platega_request(request.app, "POST", "/transaction/process",
+                                        json=_transaction_body(settings, user, row))
+        transaction_id, url = str(created.get("transactionId") or ""), str(created.get("redirect") or "")
+        if not UUID_PATTERN.fullmatch(transaction_id) or not url.startswith("https://"):
+            log.error("billing: unexpected answer to a transaction request")
+            raise _unavailable()
+    except ApiError:
+        await run_in_threadpool(_drop_checkout, db, row)
+        raise
+    await run_in_threadpool(_checkout_created, db, row, transaction_id, url, request.cookies.get("kc_visitor", ""))
+    return {"redirect": url}
+
+
+def _open_checkout(db: Session, settings: Settings, user: User,
+                   payload: CheckoutIn) -> dict[str, str] | BillingCheckout:
+    """Under the account's lock: the trial started at once, a link to a payment already open, or a new pending row."""
+    try:
+        return _open_checkout_locked(db, settings, user, payload)
+    except ApiError:
+        # Let go of the lock here, in this thread, before the refusal travels back through the loop.
+        db.rollback()
+        raise
+
+
+def _open_checkout_locked(db: Session, settings: Settings, user: User,
+                          payload: CheckoutIn) -> dict[str, str] | BillingCheckout:
     lock_account(db, user.id)
     db.refresh(user)
     if payload.plan == "trial":
@@ -597,22 +641,19 @@ async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(c
                           payment_method=method, token=secrets.token_hex(24))
     db.add(row)
     db.commit()
-    try:
-        created = await platega_request(request.app, "POST", "/transaction/process",
-                                        json=_transaction_body(settings, user, row))
-        transaction_id, url = str(created.get("transactionId") or ""), str(created.get("redirect") or "")
-        if not UUID_PATTERN.fullmatch(transaction_id) or not url.startswith("https://"):
-            log.error("billing: unexpected answer to a transaction request")
-            raise _unavailable()
-    except ApiError:
-        db.delete(row)
-        db.commit()
-        raise
+    return row
+
+
+def _drop_checkout(db: Session, row: BillingCheckout) -> None:
+    db.delete(row)
+    db.commit()
+
+
+def _checkout_created(db: Session, row: BillingCheckout, transaction_id: str, url: str, visitor_id: str) -> None:
     row.transaction_id, row.pay_url = transaction_id.lower(), url[:500]
     db.commit()
-    record_step(db, "checkout_open", user_id=user.id, visitor_id=request.cookies.get("kc_visitor", ""))
+    record_step(db, "checkout_open", user_id=row.user_id, visitor_id=visitor_id)
     db.commit()
-    return {"redirect": url}
 
 
 def _dev_only(request: Request) -> None:
@@ -690,7 +731,8 @@ async def platega_callback(request: Request) -> dict[str, bool]:
         raise ApiError(413, "bad_payload", "Payload too large.")
     try:
         payload = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as error:
+        # RecursionError: a body nested deeper than the parser goes, small enough to pass the size limit.
         raise ApiError(400, "bad_payload", "Not JSON.") from error
     transaction_id = payload.get("id") if isinstance(payload, dict) else None
     if not isinstance(transaction_id, str) or not UUID_PATTERN.fullmatch(transaction_id):

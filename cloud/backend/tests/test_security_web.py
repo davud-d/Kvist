@@ -124,12 +124,6 @@ def test_bumping_the_session_version_kills_every_old_cookie(client_factory):
     assert client.get("/api/me").status_code == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (CWE-613): sign-out only asks the browser to forget the cookie; "
-    "session_version is never bumped, so a copy of the cookie (stolen, or kept by a proxy) stays valid for "
-    "30 days after the person signed out. Fix: bump user.session_version in /auth/logout.",
-)
 def test_a_cookie_captured_before_sign_out_is_dead_after_it(client_factory):
     client = client_factory(AUTH_DEV_LOGIN="true")
     captured = sign_in(client)
@@ -166,12 +160,6 @@ def planted_state_cookie(client) -> None:
     assert client.get("/auth/github/login", follow_redirects=False).status_code == 302
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (low, CWE-755): secrets.compare_digest(str, str) raises TypeError on a "
-    "non-ASCII `state`, so any visitor can make the callback answer 500 with one crafted URL. "
-    "Fix: compare .encode() bytes (as billing.callback_authentic already does).",
-)
 @pytest.mark.parametrize("state", ["é", "ÿ", "😀", "日本"])
 def test_a_non_ascii_state_is_a_clean_refusal(client_factory, state):
     client = client_factory(AUTH_DEV_LOGIN="true")
@@ -484,12 +472,6 @@ def test_the_database_and_the_sources_are_not_under_the_web_root(client_factory,
 # -- resource limits (CWE-770, CWE-400) ------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (CWE-770): only the payment callback limits its body. Every other JSON "
-    "endpoint reads whatever size arrives, so one signed-in person can make the app buffer and parse "
-    "tens of megabytes per request unless a reverse proxy caps it. Fix: a body-size middleware.",
-)
 def test_a_huge_body_is_refused_before_it_is_parsed(client_factory):
     client = client_factory(AUTH_DEV_LOGIN="true")
     sign_in(client)

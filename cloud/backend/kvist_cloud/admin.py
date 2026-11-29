@@ -21,7 +21,7 @@ from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
 from .models import AdminAction, LedgerEntry, Machine, MachineStatus, Task, TaskStatus, User
 from .notifications import notify
-from .validation import InputModel
+from .validation import MAX_ROW_NUMBER, InputModel, Offset, RowId
 
 router = APIRouter()
 PAGE_SIZE = 50
@@ -105,7 +105,7 @@ def _user_row(db: Session, app: FastAPI, user: User) -> dict[str, object]:
 
 
 @router.get("/api/admin/users")
-def list_users(request: Request, q: str = "", offset: int = 0, _admin: User = Depends(admin_user),
+def list_users(request: Request, q: str = "", offset: Offset = 0, _admin: User = Depends(admin_user),
                db: Session = Depends(get_db)) -> dict[str, object]:
     query = select(User).order_by(User.id.desc())
     term = q.strip()
@@ -113,7 +113,8 @@ def list_users(request: Request, q: str = "", offset: int = 0, _admin: User = De
         like = f"%{term.lower().replace('%', '').replace('_', '')}%"
         match = [func.lower(User.github_login).like(like), func.lower(User.name).like(like),
                  func.lower(User.email).like(like)]
-        if term.isdigit():
+        # isascii: "²" is a digit to isdigit() and a ValueError to int(); the bound keeps it in the database's range.
+        if term.isascii() and term.isdigit() and int(term) <= MAX_ROW_NUMBER:
             match.append(User.id == int(term))
         query = query.where(or_(*match))
     rows = list(db.scalars(query.offset(max(offset, 0)).limit(PAGE_SIZE + 1)))
@@ -122,7 +123,7 @@ def list_users(request: Request, q: str = "", offset: int = 0, _admin: User = De
 
 
 @router.get("/api/admin/users/{user_id}")
-def get_user(user_id: int, request: Request, _admin: User = Depends(admin_user),
+def get_user(user_id: RowId, request: Request, _admin: User = Depends(admin_user),
              db: Session = Depends(get_db)) -> dict[str, object]:
     user = _target(db, user_id)
     entries = db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user.id)
@@ -143,7 +144,7 @@ def get_user(user_id: int, request: Request, _admin: User = Depends(admin_user),
 
 
 @router.post("/api/admin/users/{user_id}/plan")
-def give_plan(user_id: int, payload: PlanIn, request: Request, background: BackgroundTasks,
+def give_plan(user_id: RowId, payload: PlanIn, request: Request, background: BackgroundTasks,
               admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
     user = _target(db, user_id)
     lock_account(db, user.id)
@@ -161,7 +162,7 @@ def give_plan(user_id: int, payload: PlanIn, request: Request, background: Backg
 
 
 @router.post("/api/admin/users/{user_id}/hours")
-def give_hours(user_id: int, payload: HoursIn, request: Request, background: BackgroundTasks,
+def give_hours(user_id: RowId, payload: HoursIn, request: Request, background: BackgroundTasks,
                admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
     if payload.minutes == 0:
         raise ApiError(400, "bad_request", "Minutes cannot be zero. / Минуты не могут быть нулём.")
@@ -182,7 +183,7 @@ def give_hours(user_id: int, payload: HoursIn, request: Request, background: Bac
 
 
 @router.post("/api/admin/users/{user_id}/searches")
-def give_searches(user_id: int, payload: SearchesIn, admin: User = Depends(admin_user),
+def give_searches(user_id: RowId, payload: SearchesIn, admin: User = Depends(admin_user),
                   db: Session = Depends(get_db)) -> dict[str, object]:
     if payload.searches == 0:
         raise ApiError(400, "bad_request", "Searches cannot be zero. / Количество не может быть нулём.")
@@ -199,7 +200,7 @@ def give_searches(user_id: int, payload: SearchesIn, admin: User = Depends(admin
 
 
 @router.post("/api/admin/users/{user_id}/admin")
-def set_admin(user_id: int, payload: AdminRightsIn, request: Request, admin: User = Depends(admin_user),
+def set_admin(user_id: RowId, payload: AdminRightsIn, request: Request, admin: User = Depends(admin_user),
               db: Session = Depends(get_db)) -> dict[str, object]:
     """Only the owners (ADMIN_GITHUB_LOGINS) hand out admin rights, so an admin cannot appoint a successor."""
     settings = request.app.state.settings
@@ -243,7 +244,7 @@ async def stop_work(app: FastAPI, machine_ids: list[int], sleep: bool) -> None:
 
 
 @router.post("/api/admin/users/{user_id}/machine/suspend")
-async def suspend_machine(user_id: int, request: Request, admin: User = Depends(admin_user),
+async def suspend_machine(user_id: RowId, request: Request, admin: User = Depends(admin_user),
                           db: Session = Depends(get_db)) -> dict[str, object]:
     user = _target(db, user_id)
     lock_account(db, user.id)
@@ -263,7 +264,7 @@ async def suspend_machine(user_id: int, request: Request, admin: User = Depends(
 
 
 @router.post("/api/admin/users/{user_id}/machine/resume")
-def resume_machine(user_id: int, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+def resume_machine(user_id: RowId, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     user = _target(db, user_id)
     lock_account(db, user.id)
     targets = [m for m in db.scalars(select(Machine).where(Machine.user_id == user.id, Machine.suspended.is_(True),
@@ -288,7 +289,7 @@ def _check_can_ban(settings, admin: User, user: User) -> None:
 
 
 @router.post("/api/admin/users/{user_id}/ban")
-async def ban(user_id: int, payload: BanIn, request: Request, admin: User = Depends(admin_user),
+async def ban(user_id: RowId, payload: BanIn, request: Request, admin: User = Depends(admin_user),
               db: Session = Depends(get_db)) -> dict[str, object]:
     """The account stops working at once: the API answers "banned", its machines stop, its tasks pause."""
     user = _target(db, user_id)
@@ -307,7 +308,7 @@ async def ban(user_id: int, payload: BanIn, request: Request, admin: User = Depe
 
 
 @router.post("/api/admin/users/{user_id}/unban")
-def unban(user_id: int, admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
+def unban(user_id: RowId, admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
     user = _target(db, user_id)
     if not (user.ban_permanent or user.ban_until):
         raise ApiError(409, "not_banned", "This account is not banned. / Аккаунт не заблокирован.")

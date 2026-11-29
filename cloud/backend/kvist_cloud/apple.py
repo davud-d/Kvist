@@ -114,7 +114,7 @@ def check_claims(claims: dict, audiences: set[str], nonce: str, now: float) -> N
         raise AppleError("expired")
     if not isinstance(claims.get("sub"), str) or not claims["sub"]:
         raise AppleError("subject")
-    if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+    if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
         raise AppleError("nonce")
 
 
@@ -293,7 +293,7 @@ async def web_callback(request: Request, db: Session = Depends(get_db)) -> Redir
     try:
         saved = _serializer(settings, "apple-state").loads(request.cookies.get(STATE_COOKIE, ""),
                                                             max_age=NONCE_MAX_AGE)
-        if not secrets.compare_digest(str(saved.get("s", "")), form.get("state", "")):
+        if not secrets.compare_digest(str(saved.get("s", "")).encode(), str(form.get("state", "")).encode()):
             raise AppleError("state")
         claims = await verify(request.app, form.get("id_token", ""), {apple.services_id}, str(saved["n"]))
     except (BadSignature, AppleError) as error:

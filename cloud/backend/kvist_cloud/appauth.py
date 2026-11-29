@@ -49,7 +49,7 @@ def _port(raw: str) -> int | None:
     """An IDE's loopback listener; none for the phone apps."""
     if not raw:
         return None
-    if not raw.isdigit() or not 1024 <= int(raw) <= 65535:
+    if not (raw.isascii() and raw.isdigit()) or not 1024 <= int(raw) <= 65535:
         raise ApiError(400, "bad_port", "Not a sign-in request from the IDE. / Это не запрос входа из IDE.")
     return int(raw)
 
@@ -82,7 +82,7 @@ def exchange(request: Request, code: str = "", nonce: str = "", next: str = "/m/
         raise ApiError(400, "bad_code", "The sign-in expired, start again. / Вход устарел, начни заново.") from error
     user = db.get(User, data.get("u"))
     if (user is None or user.session_version != data.get("v") or ban_active(user)
-            or not secrets.compare_digest(str(data.get("n", "")), nonce)):
+            or not secrets.compare_digest(str(data.get("n", "")).encode(), nonce.encode())):
         raise ApiError(400, "bad_code", "The sign-in expired, start again. / Вход устарел, начни заново.")
     response = RedirectResponse(safe_next(next, "/m/"), status_code=302)
     if data.get("ide"):

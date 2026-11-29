@@ -270,6 +270,8 @@ with a `reason`), `usage` (−, agent time). The balance of a period is the sum 
 
 Admins are the owners in `ADMIN_GITHUB_LOGINS` plus anyone an owner promoted (`users.is_admin`). Only an
 owner gives or takes admin rights; an owner's own rights and an owner's account cannot be touched from the panel.
+A listed login is pinned to the first GitHub account that signs in with it (`users.owner_login`), so ownership
+survives a rename and a stranger who registers the freed name is not an owner.
 
 * **People.** `GET /api/admin/users?q=` searches login, name, email or id; `/{id}` adds the ledger and the audit trail.
 * **Plan.** Starts now, replaces whatever runs and any queued renewal, no checkout row. Hours left on a paid plan
