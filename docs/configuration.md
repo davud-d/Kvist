@@ -209,8 +209,12 @@ refused and never matches. Network access stays a separate permission for a
 `/permissions auto on` (after a warning you must confirm) lets a second model, the
 fast model of the session, answer the approval questions instead of you: commands
 no rule allows or denies, file overwrites, host and network access, fetching a page
-from an unknown host, and the permissions of skills and MCP servers. For each
-question it answers *allow*, *deny* or *unsure*:
+from an unknown host, the permissions of skills and MCP servers, access a skill
+asks for during a task (opening a site in the agent's browser, describing a
+screenshot, uploading your image into a form), a skill's own yes/no question,
+closing a window on your desktop, installing a skill the agent built, and
+forgetting one of the agent's own memory records. For each question it answers
+*allow*, *deny* or *unsure*:
 
 - *allow* runs the action; nobody is asked.
 - *deny* does not run it, and the agent gets a long explanation that the refusal is
@@ -225,6 +229,13 @@ what the tools returned), besides the action itself. The question to you shows a
 countdown, red for the last 3 seconds (Ink and the classic terminal). When nobody
 can be asked (no terminal, no frontend) an unsure answer is a refusal at once, which
 is what you want for a run on a server that you read the report of in the evening.
+
+Some questions are always yours, auto mode or not: saving a memory record as your
+own words (a preference, "remember that I…"), forgetting a record you confirmed, a
+command that is dangerous in itself, sends through MCP tools listed in
+`confirm_tools`, the agent's own questions to you (`ask_user`), the first run of a
+one-file plugin, and "always allow this in the repo?" (in auto mode it is not asked:
+a rule is yours to add).
 
 To call the classifier less, two things hold for the session only (nothing is
 written to `permissions.json`) and both are listed in the run log: a command it

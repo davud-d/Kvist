@@ -18,7 +18,7 @@ from kernel.agent.image_generation import ImageError, generate as generate_image
 from kernel.plugins.builder import BuildError, check_draft, install_draft, scaffold_files
 from kernel.plugins.skills import SkillUseError
 from kernel.protocol.protocol import AgentCommand
-from kernel.sandbox.auto_approval import Background, Classifier, ClassifierError
+from kernel.sandbox.auto_approval import Background, Classifier, ClassifierError, refusal_note
 from kernel.sandbox.redaction import redact_text
 from kernel.agent.scheduler import ScheduleError
 from kernel.session.session_search import SessionSearchError, list_sessions, read_session, search_sessions
@@ -148,9 +148,10 @@ def _remember(agent: Any, memory: MemoryService, args: dict[str, Any]) -> dict[s
     kind = str(args.get("kind") or "project_fact")
     basis = str(args.get("basis") or "inferred")
     actor = "agent"
-    # A preference is about the person, so it is theirs to state, never the agent's guess.
+    # A preference is about the person, so it is theirs to state, never the agent's guess. Saved as the
+    # person's own words, so only the person can say they are: never auto mode's classifier.
     if basis == "person" or kind == "preference":
-        _confirm_with_person(agent, "remember", content)
+        _confirm(agent, "remember", content, person_only=True)
         actor, basis = "person", "person"
     sources = [Source(origin="agent", session=agent.current_session, run_id=str(getattr(agent, "_run_id", "") or ""))]
     sources += [Source(origin="agent", session=str(item["session"]), event_seq=int(item["seq"]))
@@ -161,13 +162,16 @@ def _remember(agent: Any, memory: MemoryService, args: dict[str, Any]) -> dict[s
 
 def _forget(agent: Any, memory: MemoryService, record_id: str) -> dict[str, Any]:
     record = memory.get(record_id)
-    _confirm_with_person(agent, "forget", record["content"])
-    # The person said yes in the dialog, so this is their act, including for a record they confirmed.
-    return memory.forget(record_id, actor="person")
+    # What the person confirmed is theirs to drop; the agent's own record is a question auto mode may answer.
+    theirs = record["trust"] == "person"
+    _confirm(agent, "forget", record["content"], person_only=theirs)
+    actor = "person" if theirs or not agent.auto_approval else "agent"
+    return memory.forget(record_id, actor=actor)
 
 
-def _confirm_with_person(agent: Any, purpose: str, content: str) -> None:
-    """Ask the person; refuse when nobody can answer, since a guess would outlive this conversation."""
+def _confirm(agent: Any, purpose: str, content: str, *, person_only: bool) -> None:
+    """Ask the person, or auto mode's classifier unless ``person_only``; refuse when nobody can answer,
+    since a guess would outlive this conversation."""
     if not getattr(agent.config, "interactive", False):
         raise MemoryPermissionError(_UNCONFIRMABLE[purpose])
     ru = agent._state.response_language == "ru"
@@ -175,13 +179,14 @@ def _confirm_with_person(agent: Any, purpose: str, content: str) -> None:
         "remember": ("Запомнить это как ваше для проекта?", "Remember this as yours for the project?"),
         "forget": ("Забыть эту запись навсегда?", "Forget this record for good?"),
     }
+    title, body = titles[purpose][0 if ru else 1], redact_text(content)
     agent.control.awaiting_input(True)
     try:
-        approved = bool(agent._ui.confirm(titles[purpose][0 if ru else 1], redact_text(content)))
+        approved = bool(agent._ui.confirm(title, body)) if person_only else agent.confirm_action(title, body)
     finally:
         agent.control.awaiting_input(False)
     if not approved:
-        raise MemoryPermissionError("the person said no; nothing was changed")
+        raise MemoryPermissionError(refusal_note(agent.executor.approvals) or "the person said no; nothing was changed")
 
 
 def _sessions(agent: Any, args: dict[str, Any]) -> dict[str, Any]:

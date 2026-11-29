@@ -1047,3 +1047,95 @@ def test_the_terminal_prompt_gives_up_when_the_deadline_passes(monkeypatch, caps
 def test_question_keys_ignore_the_wording_of_the_reason():
     assert command_question(["a", "b"], "one").key == command_question(["a", "b"], "two").key
     assert Question("fetch", "x").key == ""
+
+
+# -- questions that used to skip the classifier --------------------------------
+
+
+class _Asked:
+    """Records which way a question went: to the person's UI or through auto mode."""
+
+    def __init__(self, answer: bool = True) -> None:
+        self.answer = answer
+        self.person: list[str] = []
+        self.auto: list[tuple[str, str]] = []
+
+    def confirm(self, title, body):
+        self.person.append(title)
+        return self.answer
+
+    def confirm_action(self, title, body, identity=""):
+        self.auto.append((title, identity))
+        return self.answer
+
+
+def _fake_agent(asked: _Asked, *, auto: bool = True):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        _ui=asked, confirm_action=asked.confirm_action, auto_approval=auto,
+        control=SimpleNamespace(awaiting_input=lambda _flag: None),
+        _state=SimpleNamespace(response_language="en"), config=SimpleNamespace(interactive=True),
+        executor=SimpleNamespace(approvals=None), current_session="s1", _run_id="r1",
+    )
+
+
+def test_a_skill_asking_to_open_a_site_goes_through_auto_mode_as_that_host():
+    from types import SimpleNamespace
+
+    from kernel.plugins.services import CoreServices
+
+    asked = _Asked()
+    services = CoreServices.__new__(CoreServices)
+    services._agent = _fake_agent(asked)
+    skill = SimpleNamespace(allows=lambda _name: False, denied_requests=set(), task_grants={}, host=None,
+                            manifest=SimpleNamespace(label=lambda _lang: "Browser"))
+    call = SimpleNamespace(skill=skill, run_id="r1")
+
+    result = services._permissions_request(call, {"capability": "network.internet", "reason": "open docs",
+                                                  "scope": {"domains": ["docs.python.org"]}})
+
+    assert result["granted"] is True
+    assert asked.person == [] and asked.auto[0][1] == "web:docs.python.org"
+
+
+def test_forgetting_the_agents_own_record_may_be_answered_by_auto_mode():
+    from kernel.agent import agent_tools
+
+    asked, forgotten = _Asked(), []
+    memory = type("M", (), {
+        "get": lambda self, _id: {"content": "builds use make", "trust": "inferred"},
+        "forget": lambda self, record_id, actor: forgotten.append(actor) or {"forgotten": record_id},
+    })()
+
+    agent_tools._forget(_fake_agent(asked), memory, "mem_1")
+
+    assert asked.person == [] and len(asked.auto) == 1 and forgotten == ["agent"]
+
+
+def test_what_the_person_confirmed_stays_theirs_to_confirm_even_in_auto_mode():
+    from kernel.agent import agent_tools
+
+    asked, calls = _Asked(), []
+    memory = type("M", (), {
+        "get": lambda self, _id: {"content": "answers are short", "trust": "person"},
+        "forget": lambda self, record_id, actor: calls.append(("forget", actor)),
+        "remember": lambda self, content, **kw: calls.append(("remember", kw["actor"])),
+    })()
+    agent = _fake_agent(asked)
+
+    agent_tools._forget(agent, memory, "mem_1")
+    agent_tools._remember(agent, memory, {"content": "answers are short", "kind": "preference", "basis": "person"})
+
+    assert asked.auto == [] and len(asked.person) == 2
+    assert calls == [("forget", "person"), ("remember", "person")]
+
+
+def test_auto_mode_is_never_offered_an_always_allow_rule(monkeypatch):
+    import sys
+
+    terminal = TerminalExecutor.__new__(TerminalExecutor)
+    terminal._approvals = type("Gate", (), {"auto_active": True, "confirm": lambda *a, **k: pytest.fail("asked")})()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    terminal._offer_allow_rule(["npm", "test"])

@@ -458,7 +458,8 @@ def _services(ui, *, interactive=True):
     control = SimpleNamespace(awaiting_input=lambda _flag: None)
     services._agent = SimpleNamespace(
         _ui=ui, control=control, _state=SimpleNamespace(response_language="en", progress=0),
-        config=SimpleNamespace(interactive=interactive))
+        config=SimpleNamespace(interactive=interactive), executor=SimpleNamespace(approvals=None),
+        confirm_action=lambda title, body, identity="": ui.confirm(title, body))
     services._host_opens = {}
     return services
 

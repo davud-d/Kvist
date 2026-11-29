@@ -858,7 +858,8 @@ class TerminalExecutor(
 
     def _offer_allow_rule(self, command: list[str]) -> None:
         """After an interactive approval, offer "always allow in this repo"."""
-        if not sys.stdin.isatty() or "|" in command:
+        # In auto mode the classifier would answer it, and a rule is the person's to add, never its.
+        if not sys.stdin.isatty() or "|" in command or getattr(self._approvals, "auto_active", False):
             return
         pattern = _suggest_allow_pattern(command)
         try:

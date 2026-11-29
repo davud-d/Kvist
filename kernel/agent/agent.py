@@ -731,11 +731,12 @@ class LocalAgent:
     def auto_approval(self) -> bool:
         return bool(getattr(self.executor.approvals, "auto_active", False))
 
-    def confirm_capability(self, title: str, body: str, identity: str = "") -> bool:
-        """Ask for a skill's or tool server's permissions: the classifier first in auto mode, else the person.
+    def confirm_action(self, title: str, body: str, identity: str = "") -> bool:
+        """Ask for an approval auto mode may answer: the classifier first in auto mode, else the person.
 
-        ``identity`` names a first-time approval (a skill id or ``mcp:<server>``) so a choice made at the
-        start of the task can answer it; leave it empty when the content changed since an earlier approval.
+        For a skill's or tool server's permissions, a skill's own question, a window to close, a memory
+        record. ``identity`` names what a choice made at the start of the task can answer (a skill id,
+        ``mcp:<server>``, ``web:<host>``); leave it empty when the dialog itself must be judged.
         """
         if self.unattended:
             return False

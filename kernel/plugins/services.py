@@ -979,8 +979,20 @@ class CoreServices:
         details = redact_text(_str(params, "details", required=False, limit=8000))
         if not self._interactive():
             return {"status": "no_interactive_user", "approved": False}
-        approved = self._ask(lambda ui: ui.confirm(f"{self._label(call)}: {question}", details))
-        return {"status": "answered", "approved": bool(approved)}
+        if self._confirm(f"{self._label(call)}: {question}", details):
+            return {"status": "answered", "approved": True}
+        return {"status": "answered", "approved": False, **self._refusal()}
+
+    def _confirm(self, title: str, body: str, identity: str = "") -> bool:
+        """A yes/no auto mode's classifier may answer; the person when it is off or unsure."""
+        return bool(self._ask(lambda _ui: self._agent.confirm_action(title, body, identity)))
+
+    def _refusal(self) -> dict[str, str]:
+        """Auto mode's explanation of the last "no" on this thread, when it left one."""
+        from kernel.sandbox.auto_approval import refusal_note
+
+        note = refusal_note(self._agent.executor.approvals)
+        return {"note": note} if note else {}
 
     def _ask(self, ask: Callable[[Any], Any]) -> Any:
         control = self._agent.control
@@ -1258,10 +1270,13 @@ class CoreServices:
         title = (f"{self._label(call)} просит доступ на эту задачу" if language == "ru"
                  else f"{self._label(call)} asks for access for this task")
         body = f"{caps.describe(capability, scope, language)}\n\n{reason}"
-        approved = bool(self._ask(lambda ui: ui.confirm(title, body)))
-        if not approved:
+        domains = scope.get("domains") or []
+        # One host to open is the same question as fetching a page from it, so a host chosen at the
+        # start of an auto-mode task answers both.
+        identity = f"web:{domains[0]}" if capability == "network.internet" and len(domains) == 1 else ""
+        if not self._confirm(title, body, identity):
             call.skill.denied_requests.add(key)
-            return {"granted": False, "status": "denied"}
+            return {"granted": False, "status": "denied", **self._refusal()}
         call.skill.task_grants[capability] = scope
         if call.skill.host is not None and capability in ("network.internet", "network.task_services") \
                 and call.skill.host.broker is not None:
@@ -1375,8 +1390,8 @@ class CoreServices:
         title = redact_text(str(target["title"]))[:200]
         question = (f"Закрыть окно «{target['app']}: {title}»? Несохранённое может пропасть." if self._ru()
                     else f"Close the window “{target['app']}: {title}”? Unsaved work may be lost.")
-        if not self._ask(lambda ui: ui.confirm(f"{self._label(call)}: {question}", "")):
-            return {"closed": False, "reason": "the person declined"}
+        if not self._confirm(f"{self._label(call)}: {question}", ""):
+            return {"closed": False, "reason": self._refusal().get("note") or "the person declined"}
         host_actions.close_window(str(target["id"]))
         return {"closed": True}
 

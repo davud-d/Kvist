@@ -29,6 +29,7 @@ from kernel.plugins import capabilities as caps
 from kernel.plugins.checks import CheckReport, check_package
 from kernel.plugins.manifest import MAX_PACKAGE_BYTES, ManifestError, load_manifest, package_digest, package_files, read_package_file
 from kernel.plugins.registry import RegistryError, SkillRegistry
+from kernel.sandbox.auto_approval import refusal_note
 
 MAX_CHECKS_PER_TASK = 10
 MAX_DRAFTS_PER_TASK = 3
@@ -129,11 +130,12 @@ def install_draft(agent: Any, ledger: BuildLedger, relative: str) -> dict[str, A
         title, body = install_text(manifest, registry, checked.report, agent._state.response_language or "en")
         agent.control.awaiting_input(True)
         try:
-            approved = bool(agent._ui.confirm(title, body))
+            approved = agent.confirm_action(title, body)
         finally:
             agent.control.awaiting_input(False)
         if not approved:
-            raise BuildError("the person did not approve installing this skill; it was not installed")
+            raise BuildError(refusal_note(agent.executor.approvals)
+                             or "the person did not approve installing this skill; it was not installed")
         try:
             result = registry.install(package, origin="builder")
         except RegistryError as error:

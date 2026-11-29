@@ -153,7 +153,7 @@ def test_confirmed_tools_ask_every_time_and_never_use_auto_approval(mcp_agent, m
     agent.skills.attach("mcp:echo")
     server = agent.skills.mcp_attached["echo"]
     server.config = replace(server.config, confirm_tools=frozenset({"echo"}))
-    monkeypatch.setattr(agent, "confirm_capability", lambda *_: pytest.fail("Must ask the human directly"))
+    monkeypatch.setattr(agent, "confirm_action", lambda *_: pytest.fail("Must ask the human directly"))
     before = len(ui.dialogs)
     for text in ("first message", "second message"):
         assert agent.skills.call("mcp:echo", "echo", {"text": text}, "c1")["ok"]

@@ -319,7 +319,7 @@ class SkillManager:
         title, body = approval_text(entry, language, earlier)
         self._agent.control.awaiting_input(True)
         try:
-            approved = self._agent.confirm_capability(title, body, "" if earlier else entry.id)
+            approved = self._agent.confirm_action(title, body, "" if earlier else entry.id)
         finally:
             self._agent.control.awaiting_input(False)
         if not approved:
@@ -595,7 +595,7 @@ class SkillManager:
             agent.control.awaiting_input(True)
             try:
                 earlier = self.grants.granted_digests(f"mcp:{name}")
-                approved = agent.confirm_capability(title, body, "" if earlier else f"mcp:{name}")
+                approved = agent.confirm_action(title, body, "" if earlier else f"mcp:{name}")
             finally:
                 agent.control.awaiting_input(False)
             if not approved:

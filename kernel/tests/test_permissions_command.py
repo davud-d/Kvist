@@ -246,12 +246,12 @@ def test_capability_questions_go_to_the_classifier_in_auto_mode_and_to_the_perso
     agent = agent_factory()
     asked = []
     agent._ui.confirm = lambda title, body: asked.append(title) or False
-    assert agent.confirm_capability("Skill x", "wants the network") is False
+    assert agent.confirm_action("Skill x", "wants the network") is False
     assert asked == ["Skill x"]
 
     agent.executor.set_auto_approval(Classifier(lambda messages: verdicts(("allow", "ok")), lambda: "do x"))
 
-    assert agent.confirm_capability("Skill x", "wants the network") is True
+    assert agent.confirm_action("Skill x", "wants the network") is True
     assert asked == ["Skill x"]
 
 
