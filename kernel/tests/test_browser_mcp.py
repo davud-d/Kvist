@@ -342,11 +342,27 @@ def test_a_real_chromium_gets_trusted_input_and_scrolls_by_wheel(tmp_path):
         log = control.page_text(5000)
         assert "enter true" in log and "next" in log and "far" in log and "down false" not in log
         assert control._work("scrollY") > 0
+        control._work("""(() => {
+            const mark = globalThis.holdCheck = {first: null, last: null, angles: new Set()};
+            const set = CSSStyleDeclaration.prototype.setProperty;
+            CSSStyleDeclaration.prototype.setProperty = function(name, value, priority) {
+                if (name === 'transform' && value.startsWith('scale(.84) rotate(')) {
+                    mark.first ??= performance.now();
+                    mark.last = performance.now();
+                    mark.angles.add(value);
+                    mark.style = this;
+                }
+                return set.call(this, name, value, priority);
+            };
+        })()""")
         before = time.monotonic()
         report, ok = control.act([{"click": by_name["Far"], "hold_ms": 20000}])
         assert ok and "held 20000 ms" in report
         assert time.monotonic() - before >= 20
         assert "held move true" in control.page_text(5000)
+        span, angles, released = control._work(
+            "[holdCheck.last - holdCheck.first, holdCheck.angles.size, holdCheck.style?.transform === 'none']")
+        assert span >= 18500 and angles > 10 and released
         control.shutdown()
     finally:
         browser.terminate()

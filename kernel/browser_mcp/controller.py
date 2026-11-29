@@ -378,17 +378,22 @@ class Controller:
         time.sleep(0.2)
 
     def _press_button(self, x: float, y: float, button: str, clicks: int, hold_ms: float) -> None:
-        self._work(f"k.point({x}, {y}, true)")
+        holding = button == "left" and hold_ms >= 250
+        self._work(f"k.point({x}, {y}, true, {json.dumps(holding)})")
         try:
             self.driver.button(self.tab, x, y, True, button, clicks)
-            if button == "left" and hold_ms >= 250:
+            if holding:
                 self._hold_left(x, y, hold_ms / 1000)
             elif self.cancel.wait(hold_ms / 1000 if hold_ms else random.uniform(0.05, 0.11)):
                 raise StepError("cancelled")
         finally:
             self.driver.button(self.tab, x, y, False, button, clicks)
-            if not self.cancel.is_set() and not self.stopped:
-                self._work(f"k.point({x}, {y}, false)")
+            if not self.stopped:
+                try:
+                    self._work(f"k.point({x}, {y}, false)", timeout=0.5 if self.cancel.is_set() else 15.0)
+                except DriverError:
+                    if not self.cancel.is_set():
+                        raise
 
     def _hold_left(self, x: float, y: float, seconds: float) -> None:
         deadline = time.monotonic() + seconds

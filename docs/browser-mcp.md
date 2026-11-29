@@ -88,6 +88,7 @@ Add tools to `confirm_tools` (for example `browser_act`) if you want to approve 
 Use `{"steps":[{"click":"e12","hold_ms":25000}]}` to hold the left button for 25 seconds.
 A single click can hold for up to 30 seconds. During a long left-button hold, the pointer
 occasionally moves about one pixel and returns to the press point before release.
+The visible arrow tilts around its tip and a ring pulses while the button is down.
 
 The model is told to plan from one look: steps it can already foresee go into one batch, and it
 looks again only after a step that changes the screen (a new page, a dialog, "Next"). A batch

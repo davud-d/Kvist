@@ -301,6 +301,7 @@
   let busyTimer = 0;
   let glideId = 0;
   let stoppedTimer = 0;
+  let holdFrame = 0;
 
   const buildFrame = box => {
     // A ring of light running round the window's edge: a turning conic gradient, masked to a 3 px border.
@@ -358,6 +359,9 @@
     const cursor = div(box, { position: 'absolute', left: '0', top: '0', width: '26px', height: '30px', opacity: '0',
       'will-change': 'transform', transition: 'opacity .35s ease',
       filter: 'drop-shadow(0 0 7px rgba(56,189,248,.9)) drop-shadow(0 2px 3px rgba(2,6,23,.45))' });
+    const holdRing = div(cursor, { position: 'absolute', left: '-10px', top: '-10px',
+      width: '24px', height: '24px', 'box-sizing': 'border-box', 'border-radius': '50%',
+      border: '2px solid #7dd3fc', opacity: '0' });
     const arrow = svg('svg', { width: '26', height: '30', viewBox: '0 0 26 30' }, cursor);
     css(arrow, { display: 'block', 'transform-origin': '2px 2px', transition: 'transform .12s ease' });
     const gradient = svg('linearGradient', { id: 'kvist-cursor-fill', x1: '0', y1: '0', x2: '0.6', y2: '1' },
@@ -370,7 +374,7 @@
       'border-radius': '8px 8px 8px 3px', 'white-space': 'nowrap', font: `700 11px/1.5 ${FONT}`,
       background: 'linear-gradient(135deg, #2563eb, #0ea5e9)', 'box-shadow': '0 4px 14px -3px rgba(14,165,233,.7)' });
     tag.textContent = 'Kvist';
-    return { cursor, arrow };
+    return { cursor, arrow, holdRing };
   };
 
   const build = () => {
@@ -381,13 +385,14 @@
       transition: 'opacity .5s ease' });
     const [frame, glow] = buildFrame(box);
     const { pill, label, stop } = buildPill(box);
-    const { cursor, arrow } = buildCursor(box);
-    ui = { box, frame, glow, pill, label, stop, cursor, arrow };
+    const { cursor, arrow, holdRing } = buildCursor(box);
+    ui = { box, frame, glow, pill, label, stop, cursor, arrow, holdRing };
     stop.addEventListener('click', event => {
       if (!event.isTrusted) return;  // only the person's own click stops Kvist
       event.preventDefault();
       event.stopPropagation();
       k.stopped = true;
+      endHold();
       setLabel(say('Stopped', 'Остановлено'));
       css(stop, { display: 'none' });
       css(frame, { opacity: '0' });
@@ -420,6 +425,30 @@
   const moveCursor = (x, y) => {
     k.cx = x; k.cy = y;
     css(ui.cursor, { transform: `translate(${x - 2}px, ${y - 2}px)`, opacity: '1' });
+  };
+
+  const endHold = () => {
+    if (holdFrame) cancelAnimationFrame(holdFrame);
+    holdFrame = 0;
+    css(ui.holdRing, { opacity: '0' });
+    css(ui.arrow, { transform: 'none', transition: 'transform .12s ease' });
+  };
+
+  const showHold = () => {
+    css(ui.holdRing, { opacity: '.85' });
+    if (STILL) return;
+    css(ui.arrow, { transition: 'none' });
+    const start = performance.now();
+    const frame = now => {
+      const t = Math.max(0, now - start) / 1000;
+      // Rotate around the tip so the visible motion doesn't imply a different click point.
+      const tilt = 7 * Math.sin(12 * t) + 4 * Math.sin(23 * t);
+      const pulse = (1 - Math.cos(5 * t)) / 2;
+      css(ui.arrow, { transform: `scale(.84) rotate(${tilt}deg)` });
+      css(ui.holdRing, { opacity: String(.9 - .5 * pulse), transform: `scale(${1 + .35 * pulse})` });
+      holdFrame = requestAnimationFrame(frame);
+    };
+    holdFrame = requestAnimationFrame(frame);
   };
 
   k.mount = () => {
@@ -458,6 +487,7 @@
   k.unmount = () => {
     if (observer) { observer.disconnect(); observer = null; }
     clearTimeout(stoppedTimer);
+    if (ui) endHold();
     if (host && host.isConnected) {
       show(false);
       const gone = host;
@@ -495,13 +525,18 @@
     requestAnimationFrame(frame);
   };
 
-  k.point = (x, y, down) => {
+  k.point = (x, y, down, holding = false) => {
     if (!ui) return;
     k.busy();
     glideId += 1;
     moveCursor(x, y);
+    endHold();
     css(ui.arrow, { transform: down ? 'scale(.84)' : 'none' });
     if (!down) return;
+    if (holding) {
+      showHold();
+      return;
+    }
     const ring = div(ui.box, { position: 'absolute', left: x + 'px', top: y + 'px', width: '14px', height: '14px',
       margin: '-7px 0 0 -7px', 'border-radius': '50%', border: '2px solid #7dd3fc',
       'box-shadow': '0 0 14px #38bdf8, inset 0 0 6px #38bdf8' });
