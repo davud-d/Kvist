@@ -321,13 +321,19 @@ def test_a_real_chromium_gets_trusted_input_and_scrolls_by_wheel(tmp_path):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    browser = subprocess.Popen([binary, "--headless=new", f"--remote-debugging-port={port}",
-                                f"--user-data-dir={tmp_path / 'profile'}", "--no-first-run", "about:blank"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    chromium_log = tmp_path / "chromium.log"
+    # --password-store=basic: on a CI runner with no desktop session Chromium can wait on a keyring over D-Bus.
+    with chromium_log.open("wb") as log_file:
+        browser = subprocess.Popen([binary, "--headless=new", f"--remote-debugging-port={port}",
+                                    f"--user-data-dir={tmp_path / 'profile'}", "--no-first-run",
+                                    "--password-store=basic", "about:blank"],
+                                   stdout=log_file, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     try:
-        deadline = time.monotonic() + 20
+        # A cold first start on a shared CI runner took over 20 s.
+        deadline = time.monotonic() + 60
         while endpoint._cdp_version(endpoint.Candidate("127.0.0.1", port, "")) is None:
-            assert time.monotonic() < deadline, "Chromium did not open its debugging port"
+            started = browser.poll() is None and time.monotonic() < deadline
+            assert started, "Chromium did not open its debugging port:\n" + chromium_log.read_text(errors="replace")[-4000:]
             time.sleep(0.2)
         control = Controller(str(port))
         control.navigate(f"http://127.0.0.1:{site.server_address[1]}/", "")
@@ -366,7 +372,12 @@ def test_a_real_chromium_gets_trusted_input_and_scrolls_by_wheel(tmp_path):
         control.shutdown()
     finally:
         browser.terminate()
-        browser.wait(10)
+        try:
+            browser.wait(10)
+        except subprocess.TimeoutExpired:
+            # A hung Chromium must not replace the test's own failure with a teardown timeout.
+            browser.kill()
+            browser.wait(10)
         site.shutdown()
 
 
