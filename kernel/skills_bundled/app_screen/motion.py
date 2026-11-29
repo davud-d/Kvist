@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pointer paths that do not look like a script: no two are alike, the last point is exact.
+"""Variable pointer paths with an exact endpoint.
 
 Pure functions (no X11), so the shape of a movement can be tested without a screen. A path is a list of
 ``(x, y, delay)``: the pointer goes to ``(x, y)``, then the caller waits ``delay`` seconds.
@@ -38,27 +38,26 @@ def pointer_path(start: tuple[int, int], end: tuple[int, int], rng: random.Rando
     # The two control points sit at uneven fractions, so the curve is not a symmetric arc.
     c1 = _offset(x0, y0, x1, y1, rng.uniform(0.2, 0.4), normal, bend * rng.uniform(0.5, 1.2))
     c2 = _offset(x0, y0, x1, y1, rng.uniform(0.6, 0.85), normal, bend * rng.uniform(0.2, 0.9))
-    wobble = rng.uniform(0.4, 1.6)
+    wobble = min(distance * 0.05, rng.uniform(1.0, 3.0))
     phase = rng.uniform(0, math.tau)
+    frequency = rng.uniform(3.0, 6.0) * math.tau
+    speed_phase = rng.uniform(0, math.tau)
+    speed_variation = rng.uniform(0.15, 0.4)
     points: list[tuple[int, int, float]] = []
-    previous_time = 0.0
-    previous_clock = 0.0
-    for index in range(1, steps + 1):
+    # Let the hand speed up and hesitate over several samples, with small timing irregularities.
+    delays = [
+        (1 + speed_variation * math.sin(math.tau * index / steps + speed_phase)) * rng.uniform(0.85, 1.15)
+        for index in range(steps)
+    ]
+    tick = duration / sum(delays)
+    points.append((x0, y0, delays[0] * tick))
+    for index in range(1, steps):
         progress = index / steps
-        eased = _min_jerk(progress)
-        # Speed drifts: the clock is bent a little, never backwards.
-        drift = 0.015 * math.sin(progress * math.tau * rng.uniform(1.0, 2.0) + phase) * math.sin(math.pi * progress)
-        clock = min(max(eased + drift, previous_clock), 1.0)
-        previous_clock = clock
-        bx, by = _bezier((x0, y0), c1, c2, (x1, y1), clock)
-        fade = math.sin(math.pi * min(progress, 1.0)) ** 0.5 if progress < 1 else 0.0
-        bx += rng.gauss(0, 0.35) * wobble * fade
-        by += rng.gauss(0, 0.35) * wobble * fade
-        elapsed = duration * eased
-        delay = max(0.0, (elapsed - previous_time) * rng.uniform(0.7, 1.3))
-        previous_time = elapsed
-        points.append((round(bx), round(by), delay))
-    points[-1] = (x1, y1, 0.0)
+        bx, by = _bezier(start, c1, c2, end, _min_jerk(progress))
+        fade = math.sin(math.pi * progress) ** 2
+        tremor = wobble * fade * math.sin(frequency * progress + phase)
+        points.append((round(bx + normal[0] * tremor), round(by + normal[1] * tremor), delays[index] * tick))
+    points.append((x1, y1, 0.0))
     return _without_repeats(points)
 
 
@@ -102,17 +101,10 @@ def _offset(x0, y0, x1, y1, fraction: float, normal: tuple[float, float], bend: 
 def _without_repeats(points: list[tuple[int, int, float]]) -> list[tuple[int, int, float]]:
     """Drop a step that lands on the pixel before it, keeping its time so the pace does not change."""
     result: list[tuple[int, int, float]] = []
-    carried = 0.0
     for x, y, delay in points:
         if result and (x, y) == (result[-1][0], result[-1][1]):
-            carried += delay
-            continue
-        if result and carried:
             px, py, pd = result[-1]
-            result[-1] = (px, py, pd + carried)
-            carried = 0.0
-        result.append((x, y, delay))
-    if carried and result:
-        px, py, pd = result[-1]
-        result[-1] = (px, py, pd + carried)
+            result[-1] = (px, py, pd + delay)
+        else:
+            result.append((x, y, delay))
     return result

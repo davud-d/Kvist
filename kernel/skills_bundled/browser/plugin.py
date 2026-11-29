@@ -37,10 +37,6 @@ _CHROMIUM_CANDIDATES = ("/usr/lib/chromium/chromium", "/usr/bin/chromium", "/usr
                         "/usr/bin/google-chrome")
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
-# Travel time of the on-screen cursor: a slow start, a quick middle, a slow arrival. Each pair is
-# (milliseconds since the start, share of the distance covered by then).
-_GLIDE_CURVE = ((0, 0.0), (750, 0.4), (950, 0.62), (1400, 1.0))
-
 _CURSOR_JS = """
 () => {
   let cursor = document.getElementById('kvist-cursor');
@@ -68,28 +64,46 @@ _CURSOR_JS = """
 # A new document loses its overlay, including after a link click or redirect.
 _CURSOR_INIT_JS = f"if (window === window.top) document.addEventListener('DOMContentLoaded', ({_CURSOR_JS}), {{once:true}})"
 _GLIDE_JS = """
-([to, curve]) => {
+to => {
   const cursor = (CURSOR_FACTORY)();
   const rect = cursor.getBoundingClientRect();
   const from = [rect.left + 3, rect.top + 3];
-  // Monotone cubic Hermite through the curve points, resting at both ends, so speed never kinks or overshoots.
-  const t = curve.map(p => p[0]), y = curve.map(p => p[1]);
-  const secant = t.slice(1).map((_, i) => (y[i + 1] - y[i]) / (t[i + 1] - t[i]));
-  const slope = t.map((_, i) => i === 0 || i === t.length - 1 ? 0 : 2 / (1 / secant[i - 1] + 1 / secant[i]));
-  const share = ms => {
-    let i = 0;
-    while (i < t.length - 2 && ms > t[i + 1]) i += 1;
-    const h = t[i + 1] - t[i], s = Math.min(Math.max((ms - t[i]) / h, 0), 1);
-    return (2*s**3 - 3*s**2 + 1) * y[i] + (s**3 - 2*s**2 + s) * h * slope[i] +
-           (-2*s**3 + 3*s**2) * y[i + 1] + (s**3 - s**2) * h * slope[i + 1];
+  const draw = (x, y) => {
+    cursor.style.transform = `translate(${x - 3}px, ${y - 3}px)`;
   };
-  const total = t[t.length - 1];
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  const distance = Math.hypot(dx, dy);
+  if (distance < 1.5) return draw(...to);
+  const random = (min, max) => min + Math.random() * (max - min);
+  const total = Math.min(1100, Math.max(180, (120 + 110 * Math.log2(1 + distance / 24)) * random(0.8, 1.25)));
+  const tau = 2 * Math.PI;
+  const speedPhase = random(0, tau);
+  const speedVariation = random(0.15, 0.4);
+  const bend = distance * random(-0.12, 0.12);
+  const endBend = bend * random(-0.5, 1.2);
+  const wobble = Math.min(distance * 0.05, random(1, 3));
+  const phase = random(0, tau);
+  const frequency = random(3, 6) * tau;
   return new Promise(resolve => {
     const start = performance.now();
     const frame = now => {
-      const ms = Math.min(now - start, total), k = share(ms);
-      cursor.style.transform = `translate(${from[0] + (to[0] - from[0]) * k - 3}px, ${from[1] + (to[1] - from[1]) * k - 3}px)`;
-      ms < total ? requestAnimationFrame(frame) : resolve();
+      const t = Math.max(0, (now - start) / total);
+      if (t >= 1) {
+        draw(...to);
+        resolve();
+        return;
+      }
+      // Vary the speed without turning the trajectory back toward the start.
+      const clock = t + speedVariation * (Math.sin(tau * t + speedPhase) - Math.sin(speedPhase)) / tau;
+      const progress = clock ** 3 * (10 + clock * (-15 + 6 * clock));
+      const rest = 1 - progress;
+      const curve = 3 * progress * rest * (rest * bend + progress * endBend);
+      const tremor = wobble * Math.sin(Math.PI * t) ** 2 * Math.sin(frequency * t + phase);
+      const offset = (curve + tremor) / distance;
+      const x = from[0] + dx * progress - dy * offset;
+      const y = from[1] + dy * progress + dx * offset;
+      draw(Math.min(innerWidth, Math.max(0, x)), Math.min(innerHeight, Math.max(0, y)));
+      requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   });
@@ -495,7 +509,7 @@ def _glide_to(tab: _Tab, target: Any) -> None:
         if box is None:
             return
         end = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-    tab.page.evaluate(_GLIDE_JS, [end, _GLIDE_CURVE])
+    tab.page.evaluate(_GLIDE_JS, end)
     tab.page.mouse.move(*end)
 
 

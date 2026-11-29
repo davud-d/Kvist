@@ -46,7 +46,8 @@ def test_a_pointer_path_curves_starts_slowly_and_has_a_human_duration(motion):
     assert straight >= 3                      # it bends away from the straight line
     assert first_step < max(steps) / 3        # eased start, not a jump
     assert 0.15 <= sum(delay for *_, delay in path) <= 1.5
-    assert len({round(delay, 4) for *_, delay in path}) > len(path) * 0.8  # not a constant tick
+    middle = [delay for *_, delay in path[5:-5]]
+    assert max(middle) > 1.5 * min(middle)
 
 
 def test_no_move_when_already_there(motion):

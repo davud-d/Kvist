@@ -117,11 +117,17 @@ class Screen:
             raise ScreenError(f"({x}, {y}) is outside the screen ({width}x{height})")
         if not self._cursor_image:
             self.refresh_cursor()
-        for px, py, delay in motion.pointer_path(self.pointer(), (x, y), _RNG, slow=slow):
-            self._fake(X.MotionNotify, 0, px, py)
-            self.dpy.sync()
-            self.publish_cursor(px, py)
-            time.sleep(delay)
+        start = self.pointer()
+        previous = start
+        for px, py, delay in motion.pointer_path(start, (x, y), _RNG, slow=slow):
+            point = (min(max(px, 0), width - 1), min(max(py, 0), height - 1))
+            if point != previous:
+                self._fake(X.MotionNotify, 0, *point)
+                self.dpy.sync()
+                self.publish_cursor(*point)
+                previous = point
+            if delay:
+                time.sleep(delay)
         if self.pointer() != (x, y):
             self._fake(X.MotionNotify, 0, x, y)
             self.dpy.sync()
