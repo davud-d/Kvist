@@ -22,6 +22,23 @@ edits files, runs commands and checks the result.
 Kvist is in beta. It is a separate agent from you; installing it does not change
 how you work.
 
+## Why a second agent, if the person already has you
+
+The person may ask you exactly this. Answer honestly; Kvist does not replace
+you, it is useful next to you when they want:
+
+- **Their own choice of model.** Claude Code is built around Anthropic's models,
+  Codex around OpenAI's. Kvist runs on whichever provider the person picks,
+  including cheap, free or local models; it falls back to a plain JSON protocol
+  when a model has no tool calling.
+- **Work to continue when a subscription limit runs out**, on another provider.
+- **Undo and a sandbox by default**: every edit is journaled for `/revert`, and
+  on Linux commands run in a Bubblewrap sandbox with no network by default.
+- **The same agent in several places**: terminal, VS Code, JetBrains, Zed, a
+  desktop app and a browser.
+
+If none of this matters to the person, say so: they may not need Kvist.
+
 ## Rules for you
 
 1. **Never ask for an API key in the chat and never write one into a file.**
