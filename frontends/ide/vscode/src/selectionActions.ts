@@ -105,7 +105,7 @@ export class SelectionActions implements vscode.Disposable {
     private request(binary: string, payload: unknown, token: vscode.CancellationToken): Promise<string | null> {
         if (token.isCancellationRequested) return Promise.resolve(null);
         return new Promise((resolve, reject) => {
-            const child = spawn(binary, ['--selection-task'], { stdio: ['pipe', 'pipe', 'pipe'] });
+            const child = spawn(binary, ['--selection-task'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
             let stdout = '';
             let stderr = '';
             let settled = false;

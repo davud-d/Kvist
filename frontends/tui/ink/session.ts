@@ -24,7 +24,7 @@ function runOp<T extends { ok: boolean; error?: string }>(command: CoreCommand, 
   const program = command.session ?? command
   const args = [...program.prefixArgs, "--workspace", workspace, ...extra]
   return new Promise((resolve) => {
-    const child = execFile(program.command, args, { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+    const child = execFile(program.command, args, { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
       try {
         resolve(JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as T)
       } catch {

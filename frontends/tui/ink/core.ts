@@ -110,6 +110,8 @@ export class KvistCore extends EventEmitter {
       cwd: options.workspace,
       env: { ...process.env, ...options.env },
       stdio: ["pipe", "pipe", "pipe"],
+      // A console core started from a GUI (VS Code, Electron) on Windows otherwise opens its own console window.
+      windowsHide: true,
     })
     this.child = child
 

@@ -260,7 +260,8 @@ export class CompletionClient {
         if (this.server) { this.dropServer(this.server); }
         try {
             const child = this.spawnProcess(binaryPath, ['--workspace', workspaceDir, '--complete-server'], {
-                stdio: ['pipe', 'pipe', 'pipe']
+                stdio: ['pipe', 'pipe', 'pipe'],
+                windowsHide: true
             });
             const server: Server = { key, child, pending: new Map(), buffer: '' };
             child.stdout?.on('data', data => this.receive(server, data.toString()));

@@ -128,7 +128,8 @@ export class CommitMessageGenerator {
         let child: ChildProcess | undefined;
         return new Promise((resolve, reject) => {
             child = spawn(binaryPath, ['--commit-message'], {
-                stdio: ['pipe', 'pipe', 'pipe']
+                stdio: ['pipe', 'pipe', 'pipe'],
+                windowsHide: true
             });
 
             let stdout = '';
@@ -188,7 +189,7 @@ interface CommitFile {
 
 function runGit(cwd: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-        execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }, (error, stdout, stderr) => {
+        execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
             if (error && error.code !== 1) {
                 reject(new Error(stderr.trim() || error.message));
                 return;

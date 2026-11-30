@@ -18,6 +18,8 @@ const HISTORY_LIMIT = 1000;
 // The other ~35 manual-tier vendors and custom endpoints stay
 // reachable later through Settings once the panel is actually running.
 const FIRST_RUN_PROVIDERS = ['openai', 'anthropic', 'deepseek', 'openrouter', 'omniroute', 'freeflow', 'chatgpt'];
+// Enough for a Python traceback, the usual last words of a crashed core.
+const STDERR_TAIL = 4000;
 
 export class KvistChatView implements vscode.WebviewViewProvider {
     static readonly viewType = 'kvist.chat';
@@ -26,6 +28,9 @@ export class KvistChatView implements vscode.WebviewViewProvider {
     private webview: vscode.Webview | undefined;
     private describe: (title: string) => void = () => {};
     private core: KvistCore | undefined;
+    // Only this panel's first core opens a new session; a core started again (after a crash,
+    // a changed environment) goes on with the conversation already on the screen.
+    private launched = false;
     private panel: vscode.WebviewPanel | undefined;
     private screenPanel: vscode.WebviewPanel | undefined;
     private ready = false;
@@ -59,6 +64,7 @@ export class KvistChatView implements vscode.WebviewViewProvider {
         this.webview = webview;
         this.describe = describe;
         this.ready = false;
+        this.launched = false;
         const media = vscode.Uri.joinPath(this.context.extensionUri, 'out');
         const resources = vscode.Uri.joinPath(this.context.extensionUri, 'resources');
         webview.options = { enableScripts: true, localResourceRoots: [media, resources] };
@@ -102,7 +108,7 @@ export class KvistChatView implements vscode.WebviewViewProvider {
             case 'listModels':
                 return this.listModels(message.provider, message.apiKey);
             case 'submit':
-                return this.send(() => this.core?.send(message.text));
+                return this.submit(message.text);
             case 'command':
                 return this.send(() => this.core?.sendCommand(message.name, message.args));
             case 'respond':
@@ -144,9 +150,19 @@ export class KvistChatView implements vscode.WebviewViewProvider {
         }
     }
 
+    // A new message is the moment the person wants the core back, so a stopped one is started
+    // again here instead of asking for a window reload; the conversation is in its session on disk.
+    private async submit(text: string): Promise<void> {
+        if (!this.core?.running) {
+            this.core = undefined;
+            await this.checkAndStart();
+        }
+        this.send(() => this.core?.send(text));
+    }
+
     private send(action: () => void): void {
         if (!this.core?.running) {
-            this.post({ type: 'fault', message: 'The Kvist core is not running. Reload the window to restart it.' });
+            this.post({ type: 'fault', message: 'The Kvist core is not running; sending a message starts it again. / Ядро Kvist не запущено; отправь сообщение, чтобы запустить его снова.' });
             return;
         }
         try {
@@ -246,7 +262,7 @@ export class KvistChatView implements vscode.WebviewViewProvider {
             const child = execFile(
                 command.command,
                 [...command.prefixArgs, '--config-op', op],
-                { cwd: workspace, timeout: op === 'set-provider' && (payload as { provider?: string })?.provider === 'chatgpt' ? 190_000 : 30_000, maxBuffer: 8 * 1024 * 1024 },
+                { cwd: workspace, timeout: op === 'set-provider' && (payload as { provider?: string })?.provider === 'chatgpt' ? 190_000 : 30_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
                 (error, stdout) => {
                     try {
                         resolve(JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as T);
@@ -271,15 +287,26 @@ export class KvistChatView implements vscode.WebviewViewProvider {
 
         // A window opens its own session, so a new run is never planned against an older launch's history.
         // A core on a server is already working in its session, and a window that joins must not start another over it.
-        if (!command.prefixArgs.includes('--remote') && !command.prefixArgs.includes('--machine')) {
+        if (!this.launched && !command.prefixArgs.includes('--remote') && !command.prefixArgs.includes('--machine')) {
             await sessionOp(command, workspace, 'launch');
+            this.launched = true;
         }
 
         const core = new KvistCore(command);
+        // stderr is shown only under /debug, so a crash would otherwise say nothing about its cause.
+        let stderr = '';
         core.on('event', (event) => this.post({ type: 'event', event }));
-        core.on('diagnostic', (text: string) => this.post({ type: 'diagnostic', text }));
+        core.on('diagnostic', (text: string) => {
+            stderr = (stderr + text).slice(-STDERR_TAIL);
+            this.post({ type: 'diagnostic', text });
+        });
         core.on('fault', (error: Error) => this.post({ type: 'fault', message: error.message }));
-        core.on('exit', ({ code, expected }: { code: number | null; expected: boolean }) => this.post({ type: 'exit', expected, code }));
+        core.on('exit', ({ code, expected }: { code: number | null; expected: boolean }) => {
+            this.post({ type: 'exit', expected, code });
+            if (!expected && stderr.trim()) {
+                this.post({ type: 'fault', message: `The core said before stopping / Ядро перед остановкой написало:\n${stderr.trim()}` });
+            }
+        });
         core.start({ workspace, role: 'auto', approvalMode: 'ask', env: this.environment() });
         this.core = core;
     }
@@ -449,7 +476,7 @@ export class KvistChatView implements vscode.WebviewViewProvider {
 
 function readJson<T>(command: CoreCommand, workspace: string, args: string[]): Promise<T | undefined> {
     return new Promise((resolve) => {
-        execFile(command.command, [...command.prefixArgs, ...args], { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+        execFile(command.command, [...command.prefixArgs, ...args], { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
             try {
                 resolve(JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as T);
             } catch {
