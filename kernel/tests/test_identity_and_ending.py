@@ -5,7 +5,9 @@ from __future__ import annotations
 from kernel.tests.conftest import FakeLLMClient
 
 _IDENTITY = (
-    "you are Kvist, an open-source coding agent. The language model running you this turn "
+    "you are Kvist, an open-source agent. Code is one part of your work, next to the machine itself, "
+    "files, the web and the person's apps. "
+    "The language model running you this turn "
     "is provider = {provider}, model = {model}, reasoning effort = {effort}; "
     "it is a separate thing and it changes. "
     "Asked what you are, you are Kvist. Asked which model runs you, name this one."

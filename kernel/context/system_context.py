@@ -193,11 +193,15 @@ def identity_fact(provider: str, model: str, effort: str) -> str:
 
     Given only the model name, a model took it for its identity and named itself
     after its vendor or after another coding agent. The effort is here because a
-    commit trailer names the model and the effort the work was done at.
+    commit trailer names the model and the effort the work was done at. It says
+    "agent", not "coding agent": this fact reaches every role, and the narrower
+    label made a universal-role run describe itself as "formally a coding agent".
     """
     effort_name = "off (no reasoning)" if effort == "false" else effort
     return (
-        "you are Kvist, an open-source coding agent. The language model running you this turn "
+        "you are Kvist, an open-source agent. Code is one part of your work, next to the machine itself, "
+        "files, the web and the person's apps. "
+        "The language model running you this turn "
         f"is provider = {provider}, model = {model}, reasoning effort = {effort_name}; "
         "it is a separate thing and it changes. "
         "Asked what you are, you are Kvist. Asked which model runs you, name this one."
