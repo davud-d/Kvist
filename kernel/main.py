@@ -71,7 +71,9 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--frontend",
-        choices=("terminal", "tui", "claude", "glass", "voice", "opencode", "stdio", "stdio-multi"),
+        choices=(
+            "terminal", "tui", "claude", "glass", "voice", "opencode", "codex", "codex-full", "stdio", "stdio-multi",
+        ),
         default=None,
         help=(
             "Frontend (defaults to the saved /tui preference). Use 'tui' for "
@@ -79,7 +81,10 @@ def _build_cli_parser() -> argparse.ArgumentParser:
             "like Claude Code, 'glass' for Classic, the Rust interface over a photograph "
             "(frontends/tui/glass; kitty graphics only), 'voice' for the voice screen "
             "(frontends/voice; kitty graphics only), 'opencode' for the OpenCode-style "
-            "terminal UI (frontends/tui/opencode; runs on Bun), 'terminal' for the Classic Legacy UI, "
+            "terminal UI (frontends/tui/opencode; runs on Bun), 'codex' for Codex CLI "
+            "terminal UI (frontends/tui/codex; any terminal, the conversation stays in the "
+            "scrollback), 'codex-full' for the same full screen (best in kitty and Ghostty), "
+            "'terminal' for the Classic Legacy UI, "
             "'stdio' for the single-turn NDJSON event "
             "protocol, 'stdio-multi' for a long-lived process serving one goal "
             "per stdin line."
@@ -1105,7 +1110,7 @@ def parse_tui_choice(raw: str, current: str) -> str | None:
     value = parts[1].strip("<>").casefold()
     if value in {"true", "on", "1", "tui"}:
         return "tui"
-    if value in {"claude", "glass", "voice", "opencode"}:
+    if value in {"claude", "glass", "voice", "opencode", "codex", "codex-full"}:
         return value
     if value in {"false", "off", "0", "terminal"}:
         return "terminal"
@@ -1136,6 +1141,8 @@ _TUI_SAVED_NOTICE = {
     "glass": "Classic will open on the next launch (kitty or Ghostty).",
     "voice": "Voice will open on the next launch (kitty or Ghostty).",
     "opencode": "The OpenCode-style terminal UI will open on the next launch (needs Bun).",
+    "codex": "Codex CLI will open on the next launch.",
+    "codex-full": "Codex CLI full screen will open on the next launch (best in kitty or Ghostty).",
     "terminal": "Classic Legacy will open on the next launch.",
 }
 # Kvist Glass (frontends/tui/glass): a Rust program, built with `cargo build --release`.
@@ -1199,6 +1206,58 @@ def launch_glass(args: argparse.Namespace) -> int | None:
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
         env = _frontend_environment(args, core, KVIST_SWITCH_FILE=str(switch_file))
+        try:
+            code = subprocess.call(command, env=env)
+        except KeyboardInterrupt:
+            return 130
+        if code != _TUI_SWITCH_CODE:
+            return code
+        return _switch_frontend(switch_file, args)
+
+
+# Kvist Codex (frontends/tui/codex): a Rust program, built with `cargo build --release`.
+# One program draws both interfaces: `codex` inline over the scrollback, `codex-full` full screen.
+_CODEX_BUILD = (
+    _APP_ROOT / "frontends" / "tui" / "codex" / "target" / "release"
+    / ("kvist-codex.exe" if os.name == "nt" else "kvist-codex")
+)
+CODEX_FRONTENDS = ("codex", "codex-full")
+
+
+def find_codex() -> str | None:
+    """Codex CLI's program: ``KVIST_CODEX``, then ``kvist-codex`` on PATH, then a checkout's build."""
+    import shutil
+
+    for candidate in (os.environ.get("KVIST_CODEX"), shutil.which("kvist-codex"), str(_CODEX_BUILD)):
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def launch_codex(args: argparse.Namespace, frontend: str) -> int | None:
+    """Run the Codex-style interface (``codex`` or ``codex-full``) with this program as its core.
+
+    None when it cannot run here: the reason is printed and the caller falls back to the Ink UI.
+    Exit code 64 means the person picked another interface with ``/tui``.
+    """
+    import subprocess
+    import tempfile
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    program = find_codex()
+    if program is None:
+        print(
+            "Codex CLI is not built: run `cargo build --release` in frontends/tui/codex "
+            "(or set KVIST_CODEX). Using the Ink UI.",
+            file=sys.stderr,
+        )
+        return None
+    mode = "--full" if frontend == "codex-full" else "--inline"
+    command = [program, mode, "--workspace", str(_launch_workspace(args))]
+    with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
+        switch_file = Path(scratch) / "frontend"
+        env = _frontend_environment(args, _core_command(args), KVIST_SWITCH_FILE=str(switch_file))
         try:
             code = subprocess.call(command, env=env)
         except KeyboardInterrupt:
@@ -1647,7 +1706,7 @@ def _switch_frontend(switch_file: Path, args: argparse.Namespace) -> int | None:
     except ValueError:
         print(f"Unknown interface '{chosen}'; using Classic Legacy.", file=sys.stderr)
         return None
-    if chosen not in TUI_FRONTENDS + ("glass", "voice", "opencode"):
+    if chosen not in TUI_FRONTENDS + ("glass", "voice", "opencode") + CODEX_FRONTENDS:
         return None
     args.frontend = chosen
     # Setup has just saved a provider; the interface it chose is the agent itself.
@@ -1666,6 +1725,11 @@ def _switch_frontend(switch_file: Path, args: argparse.Namespace) -> int | None:
         args.frontend = "tui"
     if chosen == "opencode":
         code = launch_opencode(args)
+        if code is not None:
+            return code
+        args.frontend = "tui"
+    if chosen in CODEX_FRONTENDS:
+        code = launch_codex(args, chosen)
         if code is not None:
             return code
         args.frontend = "tui"
@@ -5258,6 +5322,13 @@ def main() -> None:
         if exit_code is not None:
             raise SystemExit(exit_code)
         # Bun or its packages are missing and the reason is printed; the Ink UI is the nearest interface.
+        args.frontend = "tui"
+    codex_frontend = args.frontend or get_saved_frontend()
+    if not first_run and codex_frontend in CODEX_FRONTENDS and not args.no_banner:
+        exit_code = launch_codex(args, codex_frontend)
+        if exit_code is not None:
+            raise SystemExit(exit_code)
+        # Not built here, and the reason is printed; the Ink UI is the nearest interface.
         args.frontend = "tui"
     if (first_run or (args.frontend or get_saved_frontend()) in TUI_FRONTENDS) and not args.no_banner:
         # The reason for falling back to the classic terminal is always printed: a machine

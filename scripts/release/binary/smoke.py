@@ -3,8 +3,8 @@
 
     python scripts/release/binary/smoke.py dist/kvist
 
-The binary must start, serve `--session-op`, hold the Node.js, the terminal UI bundle and the Rust
-session program in its archive, and (where a pseudo-terminal exists) open the first-run setup screen
+The binary must start, serve `--session-op`, hold the Node.js, the terminal UI bundle, the Rust
+session program and the Codex-style interface in its archive, and (where a pseudo-terminal exists) open the first-run setup screen
 with no Node.js on PATH, which only works if it runs the packed one.
 """
 from __future__ import annotations
@@ -18,7 +18,12 @@ import tempfile
 import time
 from pathlib import Path
 
-REQUIRED_IN_ARCHIVE = ("node/node", "frontends/tui/ink/dist-ui/kvist-tui.mjs", "kernel/session-rs/target/release/kvist-session")
+REQUIRED_IN_ARCHIVE = (
+    "node/node",
+    "frontends/tui/ink/dist-ui/kvist-tui.mjs",
+    "kernel/session-rs/target/release/kvist-session",
+    "frontends/tui/codex/target/release/kvist-codex",
+)
 ALTERNATE_SCREEN = b"\x1b[?1049h"
 SETUP_SECONDS = 15
 
@@ -45,7 +50,12 @@ def check_archive(binary: Path) -> None:
         capture_output=True, text=True, timeout=300, check=True,
     ).stdout
     # Windows lists entries with backslashes (doubled in the repr) and names its executables with an extension.
-    names = listing.replace("\\\\", "/").replace("node/node.exe", "node/node").replace("kvist-session.exe", "kvist-session")
+    names = (
+        listing.replace("\\\\", "/")
+        .replace("node/node.exe", "node/node")
+        .replace("kvist-session.exe", "kvist-session")
+        .replace("kvist-codex.exe", "kvist-codex")
+    )
     missing = [entry for entry in REQUIRED_IN_ARCHIVE if f"'{entry}'" not in names]
     assert not missing, f"the binary does not carry: {', '.join(missing)}"
     print("archive: carries", ", ".join(REQUIRED_IN_ARCHIVE))

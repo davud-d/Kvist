@@ -64,12 +64,14 @@ export const KEY_PAGES: Readonly<Record<string, string>> = {
 
 // The interfaces the launcher can save, newcomers' favourite first (Claude Code's look is the
 // one most people already know).
-export type InterfaceId = "claude" | "glass" | "tui" | "opencode" | "terminal"
+export type InterfaceId = "claude" | "glass" | "tui" | "opencode" | "codex" | "codex-full" | "terminal"
 
 // Classic (the Rust interface over a photograph, saved as "glass") draws with the kitty graphics protocol,
-// so it is offered only where this screen found a terminal that shows pictures.
+// so it is offered only where this screen found a terminal that shows pictures. The Codex-style pair
+// (one Rust program, inline and full screen) runs in any terminal and is always offered.
 export function interfaces(glass: boolean): readonly InterfaceId[] {
-  return glass ? ["claude", "glass", "tui", "opencode", "terminal"] : ["claude", "tui", "opencode", "terminal"]
+  const rest: InterfaceId[] = ["tui", "opencode", "codex", "codex-full", "terminal"]
+  return glass ? ["claude", "glass", ...rest] : ["claude", ...rest]
 }
 
 // "done" ends a provider-only setup: the provider is saved and there is no interface to choose.

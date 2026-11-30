@@ -355,6 +355,7 @@ def _check_frontends(say: _Say) -> list[Check]:
         for label, values, problem in (
             ("Ink / Claude-style", ("tui", "claude"), _ink_problem(say)),
             ("OpenCode", ("opencode",), _opencode_problem(say)),
+            ("Codex CLI (codex, codex-full)", ("codex", "codex-full"), _codex_problem(say)),
             ("Classic (glass)", ("glass",), _kitty_binary_problem(say, "glass")),
             ("Voice", ("voice",), _kitty_binary_problem(say, "voice")),
         )
@@ -402,6 +403,17 @@ def _opencode_problem(say: _Say) -> str:
         return say("not part of this build", "нет в этой сборке")
     if not (launcher._OPENCODE_DIR / "node_modules" / "@opentui").is_dir():
         return say("no packages: run `bun install` in frontends/tui/opencode", "нет пакетов: выполните `bun install` в frontends/tui/opencode")
+    return ""
+
+
+def _codex_problem(say: _Say) -> str:
+    from kernel import main as launcher
+
+    if launcher.find_codex() is None:
+        return say(
+            "not built: run `cargo build --release` in frontends/tui/codex",
+            "не собран: выполните `cargo build --release` в frontends/tui/codex",
+        )
     return ""
 
 

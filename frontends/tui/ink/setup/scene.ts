@@ -197,6 +197,9 @@ function previewLines(id: InterfaceId, strings: Strings, width: number): PanelLi
   if (id === "claude") return [text(` ${"─".repeat(span)}`, "dim"), text(` ${ask}`, "text"), text(` ${"─".repeat(span)}`, "dim")]
   if (id === "tui") return [text(` ╭${"─".repeat(span - 2)}╮`, "dim"), text(` │ ${ask.padEnd(span - 3)}│`, "text"), text(` ╰${"─".repeat(span - 2)}╯`, "dim")]
   if (id === "opencode") return [blank(), text(` ${strings.previewOpencode}`, "dim"), blank()]
+  // Codex's composer: a "›" prompt on a shaded row, its footer under it.
+  if (id === "codex") return [blank(), text(` › ${strings.previewCodexAsk}`, "text"), text(`   ${strings.previewCodexFooter}`, "dim")]
+  if (id === "codex-full") return [blank(), text(` ${strings.previewCodexFull}`, "dim"), blank()]
   if (id === "glass") return [blank(), text(` ${strings.previewGlass}`, "dim"), blank()]
   return [blank(), text(` ${strings.previewClassic}`, "dim"), blank()]
 }
@@ -677,6 +680,8 @@ function build(input: SceneInput, width: number, listRows: number): Built {
         glass: strings.interfaceGlass,
         tui: strings.interfaceInk,
         opencode: strings.interfaceOpencode,
+        codex: strings.interfaceCodex,
+        "codex-full": strings.interfaceCodexFull,
         terminal: strings.interfaceClassic,
       }
       const ids = interfaces(state.glass)
@@ -688,7 +693,7 @@ function build(input: SceneInput, width: number, listRows: number): Built {
       ]
       ids.forEach((id, index) => {
         const [label = "", blurb = ""] = labels[id]
-        lines.push(optionRow(index, state.interfaceIndex === index, label, blurb, "", width, 14))
+        lines.push(optionRow(index, state.interfaceIndex === index, label, blurb, "", width, 16))
       })
       // The preview is a luxury of tall windows; the list and the button come first.
       let video: Built["video"]

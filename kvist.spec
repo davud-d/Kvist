@@ -86,6 +86,13 @@ _glass_binaries = (
     if sys.platform != 'win32' and os.path.isfile(_GLASS_BIN) else []
 )
 
+# The Codex-style interface (frontends/tui/codex, `--frontend codex` and `codex-full`) is another
+# Rust program, packed the same way and optional too. It draws with plain terminal sequences, so
+# unlike Glass it goes into every system's binary, Windows included.
+_CODEX_EXE = 'kvist-codex.exe' if sys.platform == 'win32' else 'kvist-codex'
+_CODEX_BIN = os.path.join(SPECPATH, 'frontends', 'tui', 'codex', 'target', 'release', _CODEX_EXE)
+_codex_binaries = [(_CODEX_BIN, 'frontends/tui/codex/target/release')] if os.path.isfile(_CODEX_BIN) else []
+
 # The voice screen (frontends/voice/screen) is packed the same way, and the Python programs the
 # kvist-voice launcher starts with it (the ears and the voice) go along as plain files: they run
 # under their own interpreter, not inside this binary. Models are never packed (tts_setup.sh).
@@ -134,7 +141,7 @@ _node_datas = [(_NODE_BUNDLE, 'node')] if _NODE_BUNDLE else []
 a = Analysis(
     ['kernel/__main__.py'],
     pathex=[SPECPATH, _CLASSIC_DIR, _ZED_DIR, os.path.join(SPECPATH, 'frontends', 'web-local')],
-    binaries=_glass_binaries + _voice_binaries + _session_binaries + _opencode_binaries,
+    binaries=_glass_binaries + _codex_binaries + _voice_binaries + _session_binaries + _opencode_binaries,
     datas=[
         ('kernel/prompts', 'kernel/prompts'),
         ('kernel/llm/model_prices.json', 'kernel/llm'),

@@ -1,0 +1,421 @@
+// The app: Codex's event loop (codex-rs/tui/src/app.rs, rust-v0.57.0,
+// Apache-2.0) around the Kvist core. Three streams meet here: the terminal's
+// events, the widgets' requests and the core's events.
+//
+// Inline mode is Codex's own design: finished cells are written into the
+// terminal's scrollback above a small viewport, so it works in any terminal.
+// Full-screen mode keeps the conversation on the alternate screen in Codex's
+// pager view, scrolled with the wheel and PgUp/PgDn; kitty and Ghostty give it
+// the keyboard protocol (Shift+Enter), synchronized output and notifications.
+
+use std::io;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::Duration;
+
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
+use crossterm::event::KeyModifiers;
+use ratatui::layout::Rect;
+use ratatui::style::Stylize;
+use ratatui::text::Line;
+use ratatui::widgets::WidgetRef;
+use tokio::select;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::unbounded_channel;
+use tokio_stream::StreamExt;
+
+use crate::app_event::AppEvent;
+use crate::app_event_sender::AppEventSender;
+use crate::bottom_pane::SelectionItem;
+use crate::bottom_pane::SelectionViewParams;
+use crate::chat::Chat;
+use crate::chat::Local;
+use crate::core::Core;
+use crate::core::Message;
+use crate::history_cell::HistoryCell;
+use crate::pager_overlay::ConversationView;
+use crate::pager_overlay::Overlay;
+use crate::render::renderable::Renderable;
+use crate::strings::strings;
+use crate::tui;
+use crate::tui::Tui;
+use crate::tui::TuiEvent;
+
+/// Exit code that tells the launcher to start the interface named in `KVIST_SWITCH_FILE`.
+const SWITCH_FRONTEND: u8 = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Inline,
+    Full,
+}
+
+impl Mode {
+    /// The launcher's name for this interface (`kvist --frontend …`).
+    fn frontend(self) -> &'static str {
+        match self {
+            Mode::Inline => "codex",
+            Mode::Full => "codex-full",
+        }
+    }
+}
+
+pub async fn run(mode: Mode, workspace: &Path) -> io::Result<u8> {
+    let argv = crate::core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref()).map_err(io::Error::other)?;
+    // Before the terminal changes, so a core that cannot start says so plainly.
+    let (core, core_rx) = Core::spawn(&argv, workspace)?;
+    core.request_input_history();
+    let terminal = tui::init(mode == Mode::Full)?;
+    let pet_shown = crate::mascot::shown();
+    if pet_shown {
+        // Before the event reader starts, as the colour probe; a terminal that
+        // cannot take them shows nothing worse than empty cells.
+        crate::mascot::upload_pictures(&mut std::io::stdout())?;
+    }
+    let mut tui = Tui::new(terminal);
+    let result = App::run(&mut tui, core, core_rx, mode, workspace.to_path_buf(), pet_shown).await;
+    if mode == Mode::Inline {
+        // The composer leaves; the conversation stays in the scrollback.
+        let _ = tui.terminal.clear();
+    }
+    tui::restore_after_run()?;
+    result
+}
+
+struct App {
+    mode: Mode,
+    chat: Chat,
+    core: Core,
+    core_alive: bool,
+    app_event_tx: AppEventSender,
+    transcript_cells: Vec<Arc<dyn HistoryCell>>,
+    overlay: Option<Overlay>,
+    /// Lines that reach the scrollback once the overlay closes (inline mode).
+    deferred_history_lines: Vec<Line<'static>>,
+    has_emitted_history_lines: bool,
+    conversation: ConversationView,
+    commit_anim_running: Arc<AtomicBool>,
+    exit_code: Option<u8>,
+}
+
+impl App {
+    async fn run(
+        tui: &mut Tui,
+        core: Core,
+        mut core_rx: UnboundedReceiver<Message>,
+        mode: Mode,
+        workspace: PathBuf,
+        pet_shown: bool,
+    ) -> io::Result<u8> {
+        let (tx, mut app_event_rx) = unbounded_channel();
+        let app_event_tx = AppEventSender::new(tx);
+        let chat = Chat::new(
+            app_event_tx.clone(),
+            tui.frame_requester(),
+            tui.enhanced_keys_supported(),
+            mode == Mode::Full,
+            workspace,
+            pet_shown,
+        );
+        let mut app = App {
+            mode,
+            chat,
+            core,
+            core_alive: true,
+            app_event_tx,
+            transcript_cells: Vec::new(),
+            overlay: None,
+            deferred_history_lines: Vec::new(),
+            has_emitted_history_lines: false,
+            conversation: ConversationView::new(),
+            commit_anim_running: Arc::new(AtomicBool::new(false)),
+            exit_code: None,
+        };
+
+        let tui_events = tui.event_stream();
+        tokio::pin!(tui_events);
+        tui.frame_requester().schedule_frame();
+
+        while app.exit_code.is_none() {
+            select! {
+                Some(event) = app_event_rx.recv() => app.handle_event(tui, event)?,
+                Some(event) = tui_events.next() => app.handle_tui_event(tui, event)?,
+                Some(message) = core_rx.recv() => app.handle_core_message(message),
+            }
+        }
+        app.commit_anim_running.store(false, Ordering::Release);
+        Ok(app.exit_code.unwrap_or(0))
+    }
+
+    fn handle_core_message(&mut self, message: Message) {
+        match message {
+            Message::Event(event) => self.chat.on_core_event(&event),
+            Message::InputHistory(entries) => self.chat.bottom_pane().set_persistent_history(entries),
+            Message::Gone(why) => {
+                if self.core_alive {
+                    self.core_alive = false;
+                    self.chat.on_core_gone(&why, &self.core.log);
+                }
+            }
+        }
+    }
+
+    fn handle_event(&mut self, tui: &mut Tui, event: AppEvent) -> io::Result<()> {
+        match event {
+            AppEvent::InsertHistoryCell(cell) => self.insert_history_cell(tui, cell),
+            AppEvent::SendToCore(message) => self.send_to_core(&message),
+            AppEvent::RememberInput(text) => self.core.remember_input(&text),
+            AppEvent::Interrupt => self.chat.interrupt(),
+            AppEvent::StartCommitAnimation => self.start_commit_animation(),
+            AppEvent::StopCommitAnimation => self.commit_anim_running.store(false, Ordering::Release),
+            AppEvent::CommitTick => self.chat.on_commit_tick(),
+            AppEvent::ShowPager { title, lines } => self.open_overlay(tui, Overlay::new_static_with_lines(lines, title)),
+            AppEvent::SwitchFrontend(name) => self.switch_frontend(&name),
+            AppEvent::ExitRequest => self.exit_code = Some(0),
+        }
+        tui.frame_requester().schedule_frame();
+        Ok(())
+    }
+
+    fn send_to_core(&mut self, message: &serde_json::Value) {
+        if !self.core_alive {
+            return;
+        }
+        if let Err(error) = self.core.send(message) {
+            self.core_alive = false;
+            self.chat.on_core_gone(&error.to_string(), &self.core.log);
+        }
+    }
+
+    /// Codex's commit animation: a thread ticks while lines wait to be shown.
+    fn start_commit_animation(&mut self) {
+        if self
+            .commit_anim_running
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let tx = self.app_event_tx.clone();
+        let running = self.commit_anim_running.clone();
+        thread::spawn(move || {
+            while running.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(50));
+                tx.send(AppEvent::CommitTick);
+            }
+        });
+    }
+
+    fn insert_history_cell(&mut self, tui: &mut Tui, cell: Box<dyn HistoryCell>) {
+        let cell: Arc<dyn HistoryCell> = cell.into();
+        if let Some(overlay) = &mut self.overlay {
+            overlay.insert_cell(cell.clone());
+        }
+        self.transcript_cells.push(cell.clone());
+        if self.mode == Mode::Full {
+            if !cell.display_lines(u16::MAX).is_empty() {
+                self.conversation.insert_cell(cell);
+            }
+            return;
+        }
+        let mut display = cell.display_lines(tui.terminal.last_known_screen_size.width);
+        if display.is_empty() {
+            return;
+        }
+        // Only insert a separating blank line for new cells that are not
+        // part of an ongoing stream. Streaming continuations should not
+        // accrue extra blank lines between chunks.
+        if !cell.is_stream_continuation() {
+            if self.has_emitted_history_lines {
+                display.insert(0, Line::from(""));
+            } else {
+                self.has_emitted_history_lines = true;
+            }
+        }
+        if self.overlay.is_some() {
+            self.deferred_history_lines.extend(display);
+        } else {
+            tui.insert_history_lines(display);
+        }
+    }
+
+    fn open_overlay(&mut self, tui: &mut Tui, overlay: Overlay) {
+        if self.mode == Mode::Inline {
+            let _ = tui.enter_alt_screen();
+        }
+        self.overlay = Some(overlay);
+    }
+
+    fn close_overlay(&mut self, tui: &mut Tui) {
+        self.overlay = None;
+        if self.mode == Mode::Inline {
+            let _ = tui.leave_alt_screen();
+            let lines = std::mem::take(&mut self.deferred_history_lines);
+            if !lines.is_empty() {
+                tui.insert_history_lines(lines);
+            }
+        }
+        tui.frame_requester().schedule_frame();
+    }
+
+    fn handle_tui_event(&mut self, tui: &mut Tui, event: TuiEvent) -> io::Result<()> {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.handle_event(tui, event)?;
+            if overlay.is_done() {
+                self.close_overlay(tui);
+            }
+            return Ok(());
+        }
+        match event {
+            TuiEvent::Key(key_event) => self.handle_key_event(tui, key_event),
+            // Many terminals turn newlines into \r when pasting.
+            TuiEvent::Paste(pasted) => self.chat.handle_paste(pasted.replace('\r', "\n")),
+            TuiEvent::Mouse(mouse) if self.mode == Mode::Full => self.conversation.handle_mouse_event(tui, mouse),
+            TuiEvent::Mouse(_) => {}
+            TuiEvent::Draw => self.draw(tui)?,
+        }
+        Ok(())
+    }
+
+    fn handle_key_event(&mut self, tui: &mut Tui, key_event: KeyEvent) {
+        // The kitty keyboard protocol reports releases too.
+        if key_event.kind == KeyEventKind::Release {
+            return;
+        }
+        self.chat.note_key();
+        let ctrl = key_event.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key_event.code == KeyCode::Char('t') {
+            let overlay = Overlay::new_transcript(self.transcript_cells.clone());
+            self.open_overlay(tui, overlay);
+            tui.frame_requester().schedule_frame();
+            return;
+        }
+        if ctrl && key_event.code == KeyCode::Char('c') {
+            if self.chat.on_ctrl_c() {
+                self.exit_code = Some(0);
+            }
+            tui.frame_requester().schedule_frame();
+            return;
+        }
+        if self.mode == Mode::Full && self.conversation.handle_key_event(tui, key_event) {
+            return;
+        }
+        if self.mode == Mode::Full && key_event.code == KeyCode::End && self.conversation.scrolled_back().is_some() {
+            self.conversation.scroll_to_end();
+            tui.frame_requester().schedule_frame();
+            return;
+        }
+        match self.chat.handle_key_event(key_event) {
+            Local::None => {}
+            Local::Quit => self.exit_code = Some(0),
+            Local::ChooseFrontend => self.choose_frontend(),
+        }
+        tui.frame_requester().schedule_frame();
+    }
+
+    /// `/tui`: Kvist's interfaces, this one marked; the launcher starts the pick.
+    fn choose_frontend(&mut self) {
+        let s = strings();
+        let current = self.mode.frontend();
+        let choices = [
+            ("codex", "Codex CLI", s.frontend_codex),
+            ("codex-full", "Codex CLI full screen", s.frontend_codex_full),
+            ("glass", "Classic", s.frontend_glass),
+            ("tui", "Ink", s.frontend_ink),
+            ("claude", "Claude-style", s.frontend_claude),
+            ("opencode", "OpenCode", s.frontend_opencode),
+            ("voice", "Voice", s.frontend_voice),
+            ("terminal", "Classic Legacy", s.frontend_classic),
+        ];
+        let items = choices
+            .iter()
+            .map(|&(value, label, description)| SelectionItem {
+                name: label.to_string(),
+                description: Some(description.to_string()),
+                is_current: value == current,
+                actions: vec![Box::new(move |tx: &AppEventSender| tx.send(AppEvent::SwitchFrontend(value.to_string())))],
+                dismiss_on_select: true,
+                ..Default::default()
+            })
+            .collect();
+        self.chat.bottom_pane().show_selection_view(SelectionViewParams {
+            title: Some(s.frontend_title.to_string()),
+            footer_hint: Some(crate::bottom_pane::popup_consts::standard_popup_hint_line()),
+            items,
+            ..Default::default()
+        });
+    }
+
+    /// Leaves for another interface: the launcher reads its name from
+    /// `KVIST_SWITCH_FILE` when this program exits with code 64.
+    fn switch_frontend(&mut self, chosen: &str) {
+        if chosen == self.mode.frontend() {
+            return;
+        }
+        let Some(path) = std::env::var_os("KVIST_SWITCH_FILE") else {
+            self.chat.on_core_event(&serde_json::json!({"type": "notice", "level": "warn", "text": strings().frontend_needs_launcher}));
+            return;
+        };
+        match std::fs::write(&path, format!("{chosen}\n")) {
+            Ok(()) => self.exit_code = Some(SWITCH_FRONTEND),
+            Err(error) => self.chat.on_core_event(&serde_json::json!({"type": "notice", "level": "error", "text": error.to_string()})),
+        }
+    }
+
+    fn draw(&mut self, tui: &mut Tui) -> io::Result<()> {
+        if let Some(message) = self.chat.take_notification() {
+            tui.notify(message);
+        }
+        if self.chat.flush_paste_burst_if_due() {
+            tui.frame_requester().schedule_frame();
+            return Ok(());
+        }
+        match self.mode {
+            Mode::Inline => self.draw_inline(tui),
+            Mode::Full => self.draw_full(tui),
+        }
+    }
+
+    fn draw_inline(&mut self, tui: &mut Tui) -> io::Result<()> {
+        let width = tui.terminal.size()?.width;
+        let chat = &self.chat;
+        tui.draw(chat.desired_height(width), |frame| {
+            chat.render(frame.area(), frame.buffer);
+            if let Some((x, y)) = chat.cursor_pos(frame.area()) {
+                frame.set_cursor_position((x, y));
+            }
+        })
+    }
+
+    /// The conversation above, the active cells and the composer below.
+    fn draw_full(&mut self, tui: &mut Tui) -> io::Result<()> {
+        let size = tui.terminal.size()?;
+        let chat = &self.chat;
+        let conversation = &mut self.conversation;
+        tui.draw(size.height, |frame| {
+            let area = frame.area();
+            let bottom_height = chat.desired_height(area.width).min(area.height.saturating_sub(1));
+            let top = Rect::new(area.x, area.y, area.width, area.height - bottom_height);
+            let bottom = Rect::new(area.x, top.bottom(), area.width, bottom_height);
+            conversation.render(top, frame.buffer);
+            if let Some(rows) = conversation.scrolled_back()
+                && top.height > 0
+            {
+                let note = strings().scrolled_back.replace("{n}", &rows.to_string());
+                let row = Rect::new(top.x, top.bottom() - 1, top.width, 1);
+                Line::from(note.dim()).render_ref(row, frame.buffer);
+            }
+            chat.render(bottom, frame.buffer);
+            if let Some((x, y)) = chat.cursor_pos(bottom) {
+                frame.set_cursor_position((x, y));
+            }
+        })
+    }
+}
+

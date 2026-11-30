@@ -84,6 +84,11 @@ jobs:
         working-directory: kernel/session-rs
         run: cargo build --release --locked
 
+      # `--frontend codex` / `codex-full`: plain terminal sequences, so every system gets it.
+      - name: Build the Codex-style interface
+        working-directory: frontends/tui/codex
+        run: cargo build --release --locked
+
       - name: Name the Node.js to pack
         run: echo "KVIST_BUNDLE_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
 

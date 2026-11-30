@@ -1,0 +1,23 @@
+Kvist Codex-style terminal interface (frontends/tui/codex)
+
+This program contains code derived from OpenAI Codex
+(https://github.com/openai/codex, tag rust-v0.57.0, codex-rs/tui and small
+parts of codex-rs/ansi-escape, codex-rs/common and codex-rs/protocol),
+licensed under the Apache License, Version 2.0. The license is in
+licenses/LICENSE-codex-Apache-2.0.txt. Every file derived from Codex starts
+with a notice naming its source file and saying how Kvist changed it.
+
+Codex's own NOTICE follows, as section 4(d) of the license requires:
+
+----------------------------------------------------------------------
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+----------------------------------------------------------------------
+
+"Codex" and "OpenAI" are trademarks of OpenAI. The names are used here only
+to say where the code comes from; this program is not made, endorsed or
+supported by OpenAI.

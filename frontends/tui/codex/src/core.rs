@@ -1,0 +1,270 @@
+// The Kvist core as a child process speaking `--frontend stdio-multi`
+// (docs/UI_API.md §8, §8c): one JSON object per line each way. Events are read
+// on a thread and handed to the async app. Taken from Kvist Glass
+// (frontends/tui/glass/src/core.rs), with a tokio channel for Codex's loop.
+
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::thread;
+
+use serde_json::Value;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+/// A checkout's interpreter and entry point, for running from the source tree.
+const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+
+pub enum Message {
+    Event(Value),
+    /// The workspace's earlier inputs arrived (`--session-op input-history`).
+    InputHistory(Vec<String>),
+    /// The core's stdout closed; the text says how it ended.
+    Gone(String),
+}
+
+pub struct Core {
+    child: Child,
+    /// What runs the one-shot session operations (`session_command`).
+    session_argv: Vec<String>,
+    workspace: PathBuf,
+    /// `None` once closed, which tells the core to finish.
+    stdin: Option<ChildStdin>,
+    sender: UnboundedSender<Message>,
+    pub log: PathBuf,
+}
+
+/// The command that starts the core: `KVIST_CORE_CMD` (a JSON array of
+/// strings, as the launcher passes it) or the checkout's
+/// `.venv/bin/python kernel/__main__.py`.
+pub fn command(env_value: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(raw) = env_value else {
+        let root = Path::new(CHECKOUT);
+        return Ok(vec![
+            root.join(".venv/bin/python").display().to_string(),
+            root.join("kernel/__main__.py").display().to_string(),
+        ]);
+    };
+    match serde_json::from_str::<Vec<String>>(raw) {
+        Ok(argv) if !argv.is_empty() && argv.iter().all(|a| !a.is_empty()) => Ok(argv),
+        _ => Err(format!("KVIST_CORE_CMD must be a non-empty JSON array of strings, got {raw}")),
+    }
+}
+
+/// The command for one-shot session operations: `KVIST_SESSION_CMD` (the native session
+/// program, which the launcher names only for a core on this machine) or the core itself.
+pub fn session_command(env_value: Option<&str>, core: &[String]) -> Vec<String> {
+    match env_value.map(serde_json::from_str::<Vec<String>>) {
+        Some(Ok(argv)) if !argv.is_empty() && argv.iter().all(|a| !a.is_empty()) => argv,
+        // Nothing usable was named: the core serves these operations as it always has.
+        _ => core.to_vec(),
+    }
+}
+
+/// Each app launch owns a fresh session; earlier conversations remain in the store.
+fn prepare_session(argv: &[String], workspace: &Path) -> io::Result<()> {
+    let output = Command::new(&argv[0])
+        .args(&argv[1..])
+        .args(["--workspace", &workspace.display().to_string(), "--session-op", "launch"])
+        .stdin(Stdio::null())
+        .output()?;
+    check_launch(output.status.success(), &String::from_utf8_lossy(&output.stdout))
+}
+
+fn check_launch(success: bool, stdout: &str) -> io::Result<()> {
+    let reply = stdout.trim().lines().next_back().and_then(|line| serde_json::from_str::<Value>(line).ok());
+    if success && reply.as_ref().and_then(|reply| reply["ok"].as_bool()) == Some(true) {
+        return Ok(());
+    }
+    let error = reply.as_ref().and_then(|reply| reply["error"].as_str()).unwrap_or("could not create a session for this launch");
+    Err(io::Error::other(error))
+}
+
+impl Core {
+    pub fn spawn(argv: &[String], workspace: &Path) -> io::Result<(Core, UnboundedReceiver<Message>)> {
+        let session_argv = session_command(std::env::var("KVIST_SESSION_CMD").ok().as_deref(), argv);
+        prepare_session(&session_argv, workspace)?;
+        let log = std::env::temp_dir().join(format!("kvist-codex-core-{}.log", std::process::id()));
+        let mut child = Command::new(&argv[0])
+            .args(&argv[1..])
+            // `--wake`: this interface shows turns the core starts by itself, so
+            // helpers and background jobs may outlive an answer.
+            .args(["--workspace", &workspace.display().to_string(), "--frontend", "stdio-multi", "--wake"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(File::create(&log)?)
+            .spawn()?;
+        let stdin = child.stdin.take().ok_or_else(|| io::Error::other("the core has no stdin"))?;
+        let stdout = child.stdout.take().ok_or_else(|| io::Error::other("the core has no stdout"))?;
+        let (sender, messages) = unbounded_channel();
+        let reader = sender.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let message = match line {
+                    Ok(line) if line.trim().is_empty() => continue,
+                    Ok(line) => match serde_json::from_str::<Value>(&line) {
+                        Ok(event) => Message::Event(event),
+                        Err(error) => Message::Gone(format!("unreadable line from the core ({error})")),
+                    },
+                    Err(error) => Message::Gone(format!("reading the core failed ({error})")),
+                };
+                let gone = matches!(message, Message::Gone(_));
+                if reader.send(message).is_err() || gone {
+                    return;
+                }
+            }
+            // The receiver may already be gone when the interface quits first.
+            let _ = reader.send(Message::Gone("the core exited".to_string()));
+        });
+        let core = Core { child, session_argv, workspace: workspace.to_path_buf(), stdin: Some(stdin), sender, log };
+        Ok((core, messages))
+    }
+
+    /// Runs a one-shot core process (`--session-op …`) on a thread; its
+    /// stdout goes to `done`. The running core is busy with its own stream,
+    /// and these operations are not part of it.
+    fn operation(&self, extra: Vec<String>, input: Option<String>, done: impl FnOnce(Result<String, String>) + Send + 'static) {
+        let argv = self.session_argv.clone();
+        let workspace = self.workspace.clone();
+        thread::spawn(move || {
+            let mut command = Command::new(&argv[0]);
+            command
+                .args(&argv[1..])
+                .args(["--workspace", &workspace.display().to_string()])
+                .args(&extra)
+                .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let stdout = command.spawn().map_err(|error| error.to_string()).and_then(|mut child| {
+                if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+                    stdin.write_all(text.as_bytes()).map_err(|error| error.to_string())?;
+                }
+                let output = child.wait_with_output().map_err(|error| error.to_string())?;
+                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            });
+            done(stdout);
+        });
+    }
+
+    /// Asks for the workspace's earlier inputs; they arrive as `Message::InputHistory`.
+    pub fn request_input_history(&self) {
+        let sender = self.sender.clone();
+        self.operation(vec!["--session-op".into(), "input-history".into()], None, move |stdout| {
+            match stdout.and_then(|text| parse_entries(&text)) {
+                // The receiver is gone only when the interface already quit.
+                Ok(entries) => drop(sender.send(Message::InputHistory(entries))),
+                Err(error) => tracing::debug!("no input history: {error}"),
+            }
+        });
+    }
+
+    /// Records an input in the workspace's history; nothing waits for it.
+    pub fn remember_input(&self, text: &str) {
+        self.operation(vec!["--session-op".into(), "input-history-add".into()], Some(text.to_string()), |result| {
+            if let Err(error) = result {
+                tracing::debug!("input not recorded: {error}");
+            }
+        });
+    }
+
+    pub fn send(&mut self, message: &Value) -> io::Result<()> {
+        let stdin = self.stdin.as_mut().ok_or_else(|| io::Error::other("the core's input is closed"))?;
+        let mut line = serde_json::to_vec(message)?;
+        line.push(b'\n');
+        stdin.write_all(&line)?;
+        stdin.flush()
+    }
+}
+
+impl Drop for Core {
+    /// Closing stdin is the core's signal to finish (it cancels an open dialog
+    /// and exits); a core that does not is killed. The log is removed after a
+    /// clean exit and kept after any other, for whoever looks into it.
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        while std::time::Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success()
+                        && let Err(error) = std::fs::remove_file(&self.log)
+                    {
+                        eprintln!("kvist-codex: could not remove {}: {error}", self.log.display());
+                    }
+                    return;
+                }
+                Ok(None) => thread::sleep(std::time::Duration::from_millis(30)),
+                Err(error) => {
+                    eprintln!("kvist-codex: could not wait for the core: {error}");
+                    break;
+                }
+            }
+        }
+        if let Err(error) = self.child.kill() {
+            eprintln!("kvist-codex: could not stop the core: {error}");
+        }
+    }
+}
+
+/// The reply of `--session-op input-history`: `{"ok":true,"entries":[…]}`.
+fn parse_entries(stdout: &str) -> Result<Vec<String>, String> {
+    let line = stdout.trim().lines().next_back().unwrap_or("");
+    let reply: Value = serde_json::from_str(line).map_err(|error| format!("unreadable input history ({error})"))?;
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(reply.get("error").and_then(Value::as_str).unwrap_or("no input history").to_string());
+    }
+    let entries = reply.get("entries").and_then(Value::as_array);
+    Ok(entries.map(|all| all.iter().filter_map(|entry| entry.as_str().map(str::to_string)).collect()).unwrap_or_default())
+}
+
+/// `message` of a `command_result` is "English / Русский"; this picks one half.
+pub fn localized(message: &str, russian: bool) -> &str {
+    match message.split_once(" / ") {
+        Some((english, russian_text)) => if russian { russian_text } else { english },
+        None => message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_core_command_comes_from_the_launcher_or_the_checkout() {
+        assert_eq!(command(Some(r#"["kvist-core"]"#)), Ok(vec!["kvist-core".to_string()]));
+        assert!(command(Some("[]")).is_err());
+        assert!(command(Some("kvist-core")).is_err());
+        let default = command(None).unwrap();
+        assert!(default[0].ends_with(".venv/bin/python") && default[1].ends_with("kernel/__main__.py"));
+    }
+
+    #[test]
+    fn session_operations_go_to_the_program_the_launcher_names_or_to_the_core() {
+        let core = vec!["python".to_string(), "kernel/__main__.py".to_string()];
+        assert_eq!(session_command(Some(r#"["/opt/kvist-session"]"#), &core), ["/opt/kvist-session"]);
+        for unusable in [None, Some("[]"), Some(r#"[""]"#), Some("/opt/kvist-session")] {
+            assert_eq!(session_command(unusable, &core), core);
+        }
+    }
+
+    #[test]
+    fn launch_requires_a_successful_session_operation() {
+        assert!(check_launch(true, "noise\n{\"ok\":true}").is_ok());
+        assert!(check_launch(false, r#"{"ok":true}"#).is_err());
+        assert!(check_launch(true, "").is_err());
+        assert!(check_launch(true, r#"{"ok":false,"error":"storage unavailable"}"#).unwrap_err().to_string().contains("storage unavailable"));
+    }
+
+    #[test]
+    fn the_input_history_reply_lists_entries_oldest_first() {
+        assert_eq!(parse_entries(r#"{"ok": true, "entries": ["a", "b"]}"#).unwrap(), ["a", "b"]);
+        assert!(parse_entries(r#"{"ok": false, "error": "x"}"#).is_err());
+    }
+
+    #[test]
+    fn a_bilingual_message_shows_one_language() {
+        assert_eq!(localized("Role set to: coder / Роль: coder", true), "Роль: coder");
+        assert_eq!(localized("Role set to: coder / Роль: coder", false), "Role set to: coder");
+        assert_eq!(localized("Cancelled.", true), "Cancelled.");
+    }
+}

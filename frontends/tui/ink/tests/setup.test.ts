@@ -158,9 +158,18 @@ test("Classic is offered after Claude-style only where the terminal shows pictur
   const second = send(atInterface(true), key("down")).state
   assert.deepEqual(send(second, key("enter")).effect, { type: "finish", outcome: { kind: "frontend", value: "glass" } })
   assert.deepEqual(send(atInterface(true), key("char", "4")).effect, { type: "finish", outcome: { kind: "frontend", value: "opencode" } })
-  assert.deepEqual(send(atInterface(true), key("char", "5")).effect, { type: "finish", outcome: { kind: "frontend", value: "terminal" } })
+  assert.deepEqual(send(atInterface(true), key("char", "7")).effect, { type: "finish", outcome: { kind: "frontend", value: "terminal" } })
   assert.deepEqual(send(atInterface(false), key("char", "3")).effect, { type: "finish", outcome: { kind: "frontend", value: "opencode" } })
-  assert.deepEqual(send(atInterface(false), key("char", "4")).effect, { type: "finish", outcome: { kind: "frontend", value: "terminal" } })
+  assert.deepEqual(send(atInterface(false), key("char", "6")).effect, { type: "finish", outcome: { kind: "frontend", value: "terminal" } })
+})
+
+test("both Codex CLI modes are offered in any terminal and chosen by their saved names", () => {
+  const atInterface = (glass: boolean): SetupState => ({ ...ready(), step: "interface", connected: "openai", glass })
+  const shown = renderScene({ state: atInterface(false), strings, cols: 100, rows: 30, level: "truecolor", brightness: 0.55, panel: 1, tick: 0, workspace: "", hover: null, pressed: null, icons: "plain", ghost: null, picture: "cells" }).rows.map(plain).join("\n")
+  assert.match(shown, /4 {2}Codex CLI {2,}Any terminal/)
+  assert.match(shown, /5 {2}Codex CLI full {2,}Full screen/)
+  assert.deepEqual(send(atInterface(false), key("char", "4")).effect, { type: "finish", outcome: { kind: "frontend", value: "codex" } })
+  assert.deepEqual(send(atInterface(true), key("char", "6")).effect, { type: "finish", outcome: { kind: "frontend", value: "codex-full" } })
 })
 
 test("sessions of other agents are offered after the interface and before Kvist starts", () => {

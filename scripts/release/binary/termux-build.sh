@@ -31,6 +31,7 @@ python -c "import cryptography.hazmat.bindings._rust, pydantic_core, jiter, bcry
 
 (cd frontends/tui/ink && npm ci && npm run build)
 (cd kernel/session-rs && cargo build --release --locked)
+(cd frontends/tui/codex && cargo build --release --locked)
 
 KVIST_BUNDLE_NODE="$(command -v node)"
 export KVIST_BUNDLE_NODE

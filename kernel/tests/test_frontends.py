@@ -478,6 +478,8 @@ def test_installer_switch_starts_the_agent_instead_of_reopening_setup(monkeypatc
         ("/tui glass", "terminal", "glass"),
         ("/tui voice", "terminal", "voice"),
         ("/tui opencode", "terminal", "opencode"),
+        ("/tui codex", "terminal", "codex"),
+        ("/tui codex-full", "terminal", "codex-full"),
         ("/tui", "opencode", "tui"),
         ("/tui", "voice", "tui"),
         ("/tui", "glass", "tui"),
@@ -954,5 +956,74 @@ def test_tui_switch_to_opencode_starts_it_and_falls_back_to_ink_when_it_cannot(m
     assert main._switch_frontend(switch, _tui_args(frontend="tui")) == 7
 
     monkeypatch.setattr(main, "launch_opencode", lambda args: None)
+    monkeypatch.setattr(main, "launch_tui", lambda args: f"launched {args.frontend}")
+    assert main._switch_frontend(switch, _tui_args(frontend="tui")) == "launched tui"
+
+
+def _codex(monkeypatch, tmp_path):
+    program = tmp_path / "kvist-codex"
+    program.write_text("")
+    program.chmod(0o755)
+    monkeypatch.setenv("KVIST_CODEX", str(program))
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(main.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(main, "resolve_workspace_path", lambda raw: raw)
+    return program
+
+
+@pytest.mark.parametrize(("frontend", "mode"), [("codex", "--inline"), ("codex-full", "--full")])
+def test_codex_runs_in_its_mode_with_this_program_as_its_core(monkeypatch, tmp_path, frontend, mode):
+    program = _codex(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(subprocess, "call", lambda command, env: calls.append((command, env)) or 0)
+
+    assert main.launch_codex(_tui_args(frontend=frontend), frontend) == 0
+
+    command, env = calls[0]
+    assert command == [str(program), mode, "--workspace", "ws"]
+    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert "KVIST_SWITCH_FILE" in env
+
+
+def test_codex_without_a_build_or_a_tty_falls_back(monkeypatch, tmp_path, capsys):
+    _codex(monkeypatch, tmp_path)
+    monkeypatch.setattr(subprocess, "call", lambda command, env: pytest.fail("must not start"))
+    monkeypatch.setattr(main.sys.stdout, "isatty", lambda: False)
+    assert main.launch_codex(_tui_args(frontend="codex"), "codex") is None
+
+    monkeypatch.setattr(main.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("KVIST_CODEX", str(tmp_path / "missing"))
+    monkeypatch.setattr(main, "_CODEX_BUILD", tmp_path / "missing")
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert main.launch_codex(_tui_args(frontend="codex"), "codex") is None
+    assert "cargo build --release" in capsys.readouterr().err
+
+
+def test_tui_inside_codex_starts_the_chosen_interface(monkeypatch, tmp_path):
+    _codex(monkeypatch, tmp_path)
+    saved = []
+    monkeypatch.setattr(main, "save_frontend", saved.append)
+    monkeypatch.setattr(main, "launch_tui", lambda args: f"launched {args.frontend}")
+
+    def choose_ink(command, env):
+        Path(env["KVIST_SWITCH_FILE"]).write_text("tui\n", encoding="utf-8")
+        return main._TUI_SWITCH_CODE
+
+    monkeypatch.setattr(subprocess, "call", choose_ink)
+
+    assert main.launch_codex(_tui_args(frontend="codex"), "codex") == "launched tui"
+    assert saved == ["tui"]
+
+
+def test_tui_switch_to_codex_starts_the_chosen_mode_and_falls_back_to_ink_when_it_cannot(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "save_frontend", lambda value: None)
+    switch = tmp_path / "frontend"
+    switch.write_text("codex-full\n", encoding="utf-8")
+    started = []
+    monkeypatch.setattr(main, "launch_codex", lambda args, frontend: started.append(frontend) or 7)
+    assert main._switch_frontend(switch, _tui_args(frontend="tui")) == 7
+    assert started == ["codex-full"]
+
+    monkeypatch.setattr(main, "launch_codex", lambda args, frontend: None)
     monkeypatch.setattr(main, "launch_tui", lambda args: f"launched {args.frontend}")
     assert main._switch_frontend(switch, _tui_args(frontend="tui")) == "launched tui"

@@ -13,7 +13,7 @@ from kernel.ssh.machines import Machine
 from kernel.ssh.paths import RemoteError
 
 # Frontends that start this program as their core and talk to it over stdio.
-_FRONTENDS_WITH_A_CORE = ("tui", "claude", "glass", "voice", "opencode", "stdio-multi")
+_FRONTENDS_WITH_A_CORE = ("tui", "claude", "glass", "voice", "opencode", "codex", "codex-full", "stdio-multi")
 
 
 def _server_workspace(args: argparse.Namespace) -> str:
@@ -83,7 +83,7 @@ def _starts_a_frontend(args: argparse.Namespace) -> bool:
         return False
     if not _has_terminal():
         return False  # a frontend needs one; without it Kvist falls back to the local terminal anyway
-    return (args.frontend or get_saved_frontend()) in ("tui", "claude", "glass", "voice", "opencode")
+    return (args.frontend or get_saved_frontend()) in ("tui", "claude", "glass", "voice", "opencode", "codex", "codex-full")
 
 
 def resolve_machine(args: argparse.Namespace) -> None:
@@ -147,5 +147,5 @@ def refuse_unsupported_frontend(frontend: str) -> None:
     if frontend not in _FRONTENDS_WITH_A_CORE:
         raise RemoteError(
             "--remote needs a frontend that starts a core: choose one with --frontend "
-            "(tui, claude, glass, voice, opencode)."
+            "(tui, claude, glass, voice, opencode, codex, codex-full)."
         )

@@ -73,6 +73,9 @@ STEPS = {
     "build_glass": "Building Kvist Glass",
     "glass_no_cargo": "[yellow]Rust not found — Kvist Glass will not be included (install Rust from the installer)[/yellow]",
     "glass_failed": "[yellow]Kvist Glass build failed — it will not be included (see the log)[/yellow]",
+    "build_codex": "Building Kvist CLI",
+    "codex_no_cargo": "[yellow]Rust not found — Kvist CLI will not be included (install Rust from the installer)[/yellow]",
+    "codex_failed": "[yellow]Kvist CLI build failed — it will not be included (see the log)[/yellow]",
     "build_voice": "Building the Kvist voice screen",
     "voice_no_cargo": "[yellow]Rust not found — the Kvist voice screen will not be included (install Rust from the installer)[/yellow]",
     "voice_failed": "[yellow]Kvist voice screen build failed — it will not be included (see the log)[/yellow]",
@@ -101,6 +104,9 @@ UI_BUNDLE = UI_DIR / "dist-ui" / "kvist-tui.mjs"
 # Kvist Glass, a Rust program; kvist.spec packs the release build into the binary when present.
 GLASS_DIR = PROJECT_ROOT / "frontends" / "tui" / "glass"
 GLASS_BINARY = GLASS_DIR / "target" / "release" / "kvist-glass"
+# The Codex-style interface (`--frontend codex` / `codex-full`), a Rust program packed the same way.
+CODEX_DIR = PROJECT_ROOT / "frontends" / "tui" / "codex"
+CODEX_BINARY = CODEX_DIR / "target" / "release" / ("kvist-codex.exe" if IS_WINDOWS else "kvist-codex")
 # The voice screen, another Rust program of its own; kvist.spec packs it the same way.
 VOICE_SCREEN_DIR = PROJECT_ROOT / "frontends" / "voice" / "screen"
 VOICE_SCREEN_BINARY = VOICE_SCREEN_DIR / "target" / "release" / "kvist-voice-screen"
@@ -431,6 +437,16 @@ def build_glass(status: Status | None = None) -> bool:
     )
 
 
+def build_codex(status: Status | None = None) -> bool:
+    """Build the Codex-style interface (``--frontend codex`` and ``codex-full``), which kvist.spec packs.
+
+    Optional like Glass, but built on every system, Windows included: it needs no
+    kitty graphics. No Rust or a failed build only costs the binary this interface
+    (the launcher then opens the Ink UI). Returns whether a build exists.
+    """
+    return _build_rust_screen(status, CODEX_DIR, CODEX_BINARY, ("build_codex", "codex_no_cargo", "codex_failed"))
+
+
 def build_voice_screen(status: Status | None = None) -> bool:
     """Build the voice screen (``--frontend voice``), which kvist.spec packs into the binary.
 
@@ -506,6 +522,7 @@ def build_binary(status: Status | None = None) -> Path:
     python_path = ensure_build_venv(status)
     build_terminal_ui(status)
     build_glass(status)
+    build_codex(status)
     build_voice_screen(status)
     build_session_program(status)
     build_opencode(status)

@@ -17,7 +17,7 @@ back, and repeats until done. Several frontends drive the same Python core.
   `prompts/` (data), `tests/`.
 - `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op` without starting Python (Linux/macOS/BSD/Windows, optional;
   `kernel/session/native.py` hands requests to it, Python serves them when it is missing).
-- `frontends/` — `tui/{classic,ink,opencode,glass}`, `gui/{electron,tauri}`, `ide/{vscode,jetbrains}`, `android` and `ios` (iPhone/iPad; phone windows onto a computer's `kvist-web --lan`, one `/m/` page that turns into a three-pane tablet layout), `zed`,
+- `frontends/` — `tui/{classic,ink,opencode,glass,codex}` (`codex`: "Codex CLI" in the interface choosers, Codex CLI's Rust TUI code, Apache-2.0, on the stdio-multi protocol; one binary, frontends `codex` inline and `codex-full`; its squirrel pet is read at build time from the Ink skin's generated mascot-*-images.ts), `gui/{electron,tauri}`, `ide/{vscode,jetbrains}`, `android` and `ios` (iPhone/iPad; phone windows onto a computer's `kvist-web --lan`, one `/m/` page that turns into a three-pane tablet layout), `zed`,
   `voice`, `kvide`, `tray`, `cloud-android` and `cloud-ios` (the Kvist Cloud phone app: a WebView on `cloud/mobile`, served at the cloud's `/m`,
   plus the OS's own Google Pay / Apple Pay sheets; the cloud's side of paying is `cloud/backend/kvist_cloud/wallet.py`).
   Ink's TS modules are also imported by VS Code and OpenCode: check both sides.
@@ -65,6 +65,7 @@ cd frontends/cloud-android && ./gradlew :app:testDebugUnitTest :app:assembleDebu
 cd frontends/cloud-ios && swift test   # the core (Linux ok); the app itself builds only on macOS: xcodegen generate
 cd frontends/gui/electron-legacy && npm test
 cd frontends/gui/tauri && node --test "tests/*.test.mjs" && (cd src-tauri && cargo test)
+cd frontends/tui/codex && cargo test && cargo clippy --all-targets && cargo build --release
 ```
 
 ## Things that bite
