@@ -6,6 +6,7 @@ import { api, post } from "./api.js";
 import { h, icon } from "./dom.js";
 import { lang, t } from "./i18n.js";
 import * as native from "./native.js";
+import { closePopover } from "./popover.js";
 import { closeTop, toast } from "./sheet.js";
 import { startShell } from "./shell.js";
 import { startStars } from "./stars.js";
@@ -181,7 +182,7 @@ async function sayIfDeletionCancelled() {
 
 // The phone's back key (the app calls this): a sheet closes first, then the drawer, then a session goes home.
 window.kvistBack = () => {
-  if (closeTop() || shell?.back()) return true;
+  if (closePopover() || closeTop() || shell?.back()) return true;
   if (shell && parsePath(location.pathname).kind !== "new") {
     go("/m/");
     return true;

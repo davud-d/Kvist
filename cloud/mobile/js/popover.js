@@ -6,7 +6,9 @@ import { h } from "./dom.js";
 let open = null;
 
 export function closePopover() {
-  open?.close();
+  if (!open) return false;
+  open.close();
+  return true;
 }
 
 /** items: [{icon: Node, label, detail?, onSelect}]; `anchor` is the button the menu stands above. */
@@ -35,6 +37,7 @@ export function openPopover(anchor, items, { below = false, content = null, wide
   if (below) card.style.left = `${Math.min(Math.max(12, box.left + box.width / 2 - card.offsetWidth / 2), window.innerWidth - 12 - card.offsetWidth)}px`;
   requestAnimationFrame(() => card.classList.add("in"));
   function close() {
+    if (open?.close !== close) return;
     card.classList.remove("in");
     setTimeout(() => {
       card.remove();
@@ -45,3 +48,7 @@ export function openPopover(anchor, items, { below = false, content = null, wide
   open = { close };
   return close;
 }
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && closePopover()) event.stopImmediatePropagation();
+}, true);

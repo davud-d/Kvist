@@ -211,6 +211,22 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   assert.ok(Math.abs(menu.x + menu.width / 2 - width / 2) < 2, `menu centred: ${menu.x + menu.width / 2} of ${width}`);
   await shot(page, "project-menu");
   await page.locator(".pop-scrim").click();
+  await page.locator(".popover").waitFor({ state: "detached" });
+  await page.locator(".title-btn").click();
+  assert.equal(await page.evaluate(() => window.kvistBack()), true, "back closes the popover");
+  await page.locator(".popover").waitFor({ state: "detached" });
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    const height = viewport.height;
+    Object.defineProperty(viewport, "height", { configurable: true, value: height - 200 });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await page.locator(".title-btn").click();
+  await page.evaluate(() => {
+    delete window.visualViewport.height;
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await page.locator(".popover").waitFor({ state: "detached" });
   assert.equal(await page.locator(".glass-pill").isVisible(), true, "a session has its new-session and more buttons");
   // The address is the session: a reload comes back to it with its history.
   await page.reload();
