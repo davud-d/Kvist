@@ -521,6 +521,27 @@
 .tk-pipe { color: var(--ansi-5); font-weight: 700; }
 .cmd-text::before { content: "$ "; color: var(--faint); user-select: none; }
 .cmd-row .chip { flex-shrink: 0; min-width: 6.4em; text-align: center; }
+/* A sentence for an AI agent, not a shell line: no prompt sign, and it wraps
+   even on a phone, where a command would scroll. */
+.cmd-prompt .cmd-text::before { content: none; }
+@media (max-width: 620px) {
+  .cmd-prompt .cmd-row { flex-wrap: wrap; }
+  .cmd-prompt .cmd-text { flex-basis: 100%; white-space: pre-wrap; overflow-x: visible; }
+}
+
+/* The shortcut for people who already work with an AI agent: above the manual
+   steps, framed like the commands so it reads as something to copy. */
+.agent-ask {
+  margin-top: var(--s-5);
+  max-width: 60rem;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+}
+.agent-ask .term { display: block; color: var(--tx); }
+.agent-ask p { margin: var(--s-2) 0 0; color: var(--dim); font-size: var(--t-15); max-width: var(--measure); }
+.agent-ask .cmd { margin-top: var(--s-3); }
+.agent-ask .linkout { display: inline-block; margin-top: var(--s-3); font-size: var(--t-15); }
 .step .cmd { margin-top: var(--s-2); }
 
 /* A screenshot with numbered outlines. The image is always a dark terminal, so

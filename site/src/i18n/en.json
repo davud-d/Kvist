@@ -208,7 +208,14 @@
       "Linux and Windows; macOS without guarantees"
     ],
     "alt": "Running from source requires Python 3.11+: clone the repository, install requirements.txt in a venv, and run main.py --workspace <path>. See the repository README for details.",
-    "more": "Step-by-step guide with screenshots"
+    "more": "Step-by-step guide with screenshots",
+    "agent": {
+      "term": "Using Claude Code or Codex?",
+      "text": "Hand your agent this request: it reads instructions written for an AI and installs Kvist itself. It will not ask for your model key — you enter that yourself on the first run.",
+      "prompt": "Install Kvist for me, a coding agent for the terminal. Instructions for you: https://kvist.site/install.md — read them in full and follow them.",
+      "copyLabel": "Copy request",
+      "link": "Open the instructions"
+    }
   },
   "footer": {
     "license": "MIT, © 2026 Davud",

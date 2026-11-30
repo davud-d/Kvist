@@ -34,6 +34,8 @@ web/
     template.mjs         both pages, rendered once per locale; the outlined
                          boxes of each screenshot are the SHOTS table there
     i18n/*.json          copy; installPage drives /install/
+    agent-install.md     /install.md: install steps for an AI agent (Claude
+                         Code, Codex) that the install.agent request points to
     font5x7.json         the terminal's bitmap font, exported from banner.py
     js/hero-frames.js    the banner animation, ported from banner_frames.py
     js/hero.js           draws those frames into the hero canvas

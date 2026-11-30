@@ -116,6 +116,8 @@ async function main() {
     recursive: true,
     dereference: true,
   });
+  // The install instructions an AI agent is pointed at from both install sections.
+  cpSync(resolve(here, "src/agent-install.md"), join(dist, "install.md"));
   execFileSync(process.execPath, [
     resolve(here, "tools/og.mjs"),
     join(dist, "assets/og.png"),
@@ -318,6 +320,7 @@ const TYPES = {
   ".mp4": "video/mp4",
   ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
 };
 
 function serve(port = 4173) {

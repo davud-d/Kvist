@@ -123,6 +123,25 @@ function cmdBlock(t, { label, cmd }) {
         </div>`;
 }
 
+/** The request to hand an AI agent (Claude Code, Codex) so it installs Kvist from
+    /install.md. It is prose, not a shell line, so no highlighting and no "$". */
+function agentBlock(t) {
+  const agent = t.install.agent;
+  return `<div class="agent-ask">
+        <span class="term">${esc(agent.term)}</span>
+        <p>${esc(agent.text)}</p>
+        <div class="cmd cmd-prompt">
+          <div class="cmd-row">
+            <code class="cmd-text" tabindex="0">${esc(agent.prompt)}</code>
+            <button class="chip" type="button" data-copy="${esc(agent.prompt)}"
+                    data-done="${esc(t.installPage.copied)}"
+                    aria-label="${esc(agent.copyLabel)}" hidden>${esc(t.installPage.copy)}</button>
+          </div>
+        </div>
+        <a class="linkout" href="/install.md">${esc(agent.link)}</a>
+      </div>`;
+}
+
 /** Where to look in each screenshot: its size in pixels and the outlined boxes as
     [x, y, width, height, side?] in that size, in the order the legend lists them.
     `side` "r" puts the number on the right edge, for boxes at the image's left
@@ -337,6 +356,7 @@ ${header({ t, home: t.dir, rail })}
       <p class="kicker">${esc(t.install.kicker)}</p>
       <h2 class="h2">${esc(t.install.h2)}</h2>
       <p class="lede">${esc(t.install.lede)}</p>
+      ${agentBlock(t)}
 
       <ol class="steps reveal">
         ${t.install.steps
@@ -413,6 +433,7 @@ ${header({ t, home: t.dir, rail, label: page.meta.title })}
       <p class="kicker">${esc(page.kicker)}</p>
       <h1 class="h1-page">${esc(page.h1)}</h1>
       <p class="lede">${esc(page.lede)}</p>
+      ${agentBlock(t)}
       <h2 class="term" style="margin-top:var(--s-5)">${esc(page.needTitle)}</h2>
       <ul class="req" style="margin-top:var(--s-3)">
         ${page.need.map((item) => `<li>${esc(item)}</li>`).join("\n        ")}
