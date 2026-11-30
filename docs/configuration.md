@@ -7,6 +7,11 @@ Global settings live in `~/.kvist/config.json`. Set `KVIST_CONFIG_DIR` to keep t
 file in another folder. Per-project state is under `<workspace>/.kvist/`
 (sessions, change journal, logs, `permissions.json`). Do not commit either one.
 
+`KVIST_STYLE=<style>` picks the working style for the run (`Default`, `Senior-dev`,
+`Done-for-you`, ... as `/style` names them) and wins over the one saved by `/style`;
+an unknown name is ignored. Kvist Cloud starts every task with `KVIST_STYLE=Done-for-you`,
+a style for work that is handed over whole, often to run unattended.
+
 ## Providers
 
 `/provider` selects and configures a provider. Available:

@@ -29,6 +29,7 @@ _PAIRS = {
     "Explainer": "Friendly",
     "Minimalist": "No-Friendly",
     "Fast-and-dirty": "Energetic",
+    "Done-for-you": "Friendly",
 }
 
 
@@ -118,3 +119,18 @@ def test_an_older_config_does_not_stop_a_session_from_starting(agent_factory):
     agent._restore_session_document({})
 
     assert agent._session_styles == {"agents": "Default", "chat": "Default"}
+
+
+def test_the_style_from_the_environment_wins_over_the_saved_one(monkeypatch):
+    save_style_configuration("Minimalist")
+    monkeypatch.setenv("KVIST_STYLE", "Done-for-you")
+
+    assert get_saved_style("agents") == "Done-for-you"
+    assert get_saved_style("chat") == "Friendly"
+
+
+def test_an_unknown_style_in_the_environment_is_ignored(monkeypatch):
+    save_style_configuration("Minimalist")
+    monkeypatch.setenv("KVIST_STYLE", "No-Such-Style")
+
+    assert get_saved_style("agents") == "Minimalist"

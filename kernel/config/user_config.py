@@ -108,6 +108,8 @@ StyleType = Literal["chat", "agents"]
 
 STYLES_KEY = "styles"
 DEFAULT_STYLE = "Default"
+# An agent style name here overrides the saved one; Kvist Cloud starts every task with it set.
+STYLE_ENV = "KVIST_STYLE"
 
 # One-line summaries shown in the `/style` picker. The keys are the agent style
 # names; each one has a prompt file under prompts/styles/agents/.
@@ -121,6 +123,7 @@ _STYLE_DESCRIPTIONS = {
     "Explainer": "A fix it cannot explain is no different from a wrong one. Finds the cause.",
     "Fast-and-dirty": "A prototype may be bad if it is honestly called one. Says so first.",
     "Architect": "A change that blurs the structure is negative even when the task is done.",
+    "Done-for-you": "The work is handed over, often unattended. Carries it to a usable result on its own.",
 }
 
 # The one choice is the agent style; the chat style is derived from it here and
@@ -135,6 +138,7 @@ _CHAT_STYLE_FOR_AGENT_STYLE = {
     "Explainer": "Friendly",
     "Minimalist": "No-Friendly",
     "Fast-and-dirty": "Energetic",
+    "Done-for-you": "Friendly",
 }
 
 # The system-prompt text for each style lives in its own file under
@@ -168,9 +172,13 @@ def get_style_options() -> dict[str, str]:
 def get_saved_style(style_type: StyleType, config_path: Path | None = None) -> str:
     """The saved agent style, or the chat style that goes with it.
 
+    A known name in `KVIST_STYLE` wins over the file; an unknown one is ignored.
     Only `styles.agents` is read: a `styles.chat` left in the file by an older
-    build is ignored. "Default" when nothing valid is saved.
+    build is ignored. "Default" when nothing valid is set.
     """
+    from_env = os.environ.get(STYLE_ENV, "").strip()
+    if from_env in _STYLE_DESCRIPTIONS:
+        return from_env if style_type == "agents" else chat_style_for(from_env)
     payload = load_user_config(config_path)
     styles = payload.get(STYLES_KEY)
     agent_style = DEFAULT_STYLE

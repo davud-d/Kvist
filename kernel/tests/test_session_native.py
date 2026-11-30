@@ -574,14 +574,16 @@ def test_a_missing_workspace_is_refused_identically(tmp_path, binary):
         assert native_op(binary)(missing, op) == python_op(missing, op)
 
 
-def test_a_new_session_takes_the_saved_style_of_every_style_python_knows(tmp_path, binary, monkeypatch):
+@pytest.mark.parametrize("from_env", ["", "Done-for-you", " Paranoid ", "No such style"])
+def test_a_new_session_takes_the_saved_style_of_every_style_python_knows(tmp_path, binary, monkeypatch, from_env):
     config = tmp_path / "config"
     config.mkdir()
     monkeypatch.setenv("KVIST_CONFIG_DIR", str(config))
-    styles = [*user_config._STYLE_DESCRIPTIONS, "No such style"]
+    monkeypatch.setenv("KVIST_STYLE", from_env)
+    styles = [*user_config._STYLE_DESCRIPTIONS, "No such style", None]
 
     for number, style in enumerate(styles):
-        _write_json(config / "config.json", {"styles": {"agents": style, "chat": "ignored"}})
+        _write_json(config / "config.json", {} if style is None else {"styles": {"agents": style, "chat": "ignored"}})
         workspace = tmp_path / f"work-{number}"
         workspace.mkdir()
         native_op(binary)(workspace, "create", "styled")

@@ -375,6 +375,7 @@ Where the brief left a choice open, the simple option was taken and written down
     dangerous command still asks the person (status `waiting_for_user`, meter stopped), file
     writes inside the task folder do not. Network inside the sandbox is allowed
     (`AGENT_SANDBOX_NET=allow`): a cloud machine without network cannot install dependencies.
+    The working style is `KVIST_STYLE=Done-for-you`: customers hand the work over, often to run unattended.
 11. **Provider errors are recognised from Kvist's error text** (401/403, 429, 5xx patterns).
     A structured event would be better; see "Core changes wanted".
 12. **Dev sign-in.** With `AUTH_DEV_LOGIN=true` and no GitHub app configured, the GitHub button

@@ -229,6 +229,8 @@ class TaskProcess:
                 "HOME": str(home),
                 "KVIST_CONFIG_DIR": str(home / ".kvist"),
                 "KVIST_CLOUD_WORKSPACE": "1",
+                # Cloud customers hand the work over, often to run unattended, and pay to have it done for them.
+                "KVIST_STYLE": "Done-for-you",
                 "LANG": "C.UTF-8",
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONUTF8": "1",

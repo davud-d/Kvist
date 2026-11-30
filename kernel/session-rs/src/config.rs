@@ -9,12 +9,14 @@ use crate::json::{Object, Value};
 
 const CONFIG_DIR_ENV: &str = "KVIST_CONFIG_DIR";
 const DEFAULT_STYLE: &str = "Default";
+/// An agent style name here overrides the saved one (`STYLE_ENV` in Python).
+const STYLE_ENV: &str = "KVIST_STYLE";
 
 /// Agent style -> the chat style that goes with it. A style missing here is
 /// one this program does not know, and reads as the default, exactly as an
 /// unknown name does in Python; `test_session_native.py` checks the two tables
 /// name the same styles.
-const CHAT_STYLE_FOR_AGENT_STYLE: [(&str, &str); 9] = [
+const CHAT_STYLE_FOR_AGENT_STYLE: [(&str, &str); 10] = [
     ("Default", "Default"),
     ("Architect", "Default"),
     ("Senior-dev", "Honest"),
@@ -24,6 +26,7 @@ const CHAT_STYLE_FOR_AGENT_STYLE: [(&str, &str); 9] = [
     ("Explainer", "Friendly"),
     ("Minimalist", "No-Friendly"),
     ("Fast-and-dirty", "Energetic"),
+    ("Done-for-you", "Friendly"),
 ];
 
 pub use crate::sys::home_directory;
@@ -65,10 +68,10 @@ pub fn saved_styles() -> Result<Object> {
         OpError::Storage(text.to_string())
     })?;
     let saved = config.get("styles").and_then(Value::as_object).and_then(|styles| styles.get("agents")?.as_str());
-    let (agents, chat) = CHAT_STYLE_FOR_AGENT_STYLE
-        .iter()
-        .find(|(name, _)| Some(*name) == saved)
-        .copied()
+    let pair = |wanted: &str| CHAT_STYLE_FOR_AGENT_STYLE.iter().find(|(name, _)| *name == wanted).copied();
+    let from_env = std::env::var(STYLE_ENV).unwrap_or_default();
+    let (agents, chat) = pair(from_env.trim())
+        .or_else(|| saved.and_then(pair))
         .unwrap_or((DEFAULT_STYLE, DEFAULT_STYLE));
     Ok(Object::from_pairs(vec![
         ("agents".to_string(), Value::from(agents)),
