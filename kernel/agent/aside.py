@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The aside: a fast model speaks for the agent when the agent has worked a long while without a word.
+"""The aside: a fast model speaks for the agent when the agent has worked a while without a word.
 
 The action loop lets a response carry calls and no text, and the runtime shows what
 every call touches, so a person can watch a dozen calls go by and hear nothing.
@@ -7,6 +7,12 @@ When the agent has been silent for ``SILENT_STEPS`` responses or ``SILENT_CALLS`
 calls, a thread asks the fast model for one line in the agent's own voice, while
 the strong model goes on with its next call: the aside never holds the work up.
 The line streams to the frontend as ``aside`` events marked ``from_model: false``.
+
+The fast model is shown the turn's steps whole: the strong model's thinking, its
+words to the person and every call with what came back. The thinking is someone
+else's past reasoning in a small model's prompt, the easiest thing for it to
+continue as its own, so every step is fenced and labelled as a record written
+before its results, and the prompt says the line is about what the results show.
 
 It is for the person's eyes only. It never enters a model request and is never
 journaled, so the strong model cannot take it for something it said, and a
@@ -27,24 +33,35 @@ from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, r
 from kernel.session.session_events import truncate_middle
 
 SILENCE = "SILENCE"
-# Silence is measured two ways: a few sequential responses are a lot of work with
-# nothing said, and so is one response that fans out into many parallel calls.
-SILENT_STEPS = 3
-SILENT_CALLS = 4
+# Silence is measured two ways: a couple of sequential responses are already a
+# stretch with nothing said, and so is one response that fans out into many calls.
+SILENT_STEPS = 2
+SILENT_CALLS = 3
 # Its own recent lines, so it does not say the same thing twice.
 _REMEMBERED_LINES = 6
-_KEPT_CALLS = 60
+# Steps it already spoke about stay in view, so a new line follows from the old ones.
+_KEPT_STEPS = 40
 _QUOTES = "\"'«»“”„"
 
 
 @dataclass(slots=True, frozen=True)
 class AsideCall:
-    """One call of the work as the aside sees it: what was asked, and for a shell command what came back."""
+    """One call of the work as the aside sees it: what was asked and what came back."""
 
     label: str
     name: str
     arguments: dict[str, Any]
     output: str = ""
+
+
+@dataclass(slots=True, frozen=True)
+class AsideStep:
+    """One response of the strong model: its thinking, its words to the person, its calls."""
+
+    number: int
+    thinking: str
+    text: str
+    calls: list[AsideCall]
 
 
 def aside_calls(planned: Iterable[Any], answers: list[str]) -> list[AsideCall]:
@@ -53,17 +70,16 @@ def aside_calls(planned: Iterable[Any], answers: list[str]) -> list[AsideCall]:
     for item, answer in zip(planned, answers):
         command = item.command
         label = command.action.description if command is not None else item.request.name or "?"
-        output = answer if item.request.name == "run_shell" else ""
-        calls.append(AsideCall(label, item.request.name or "?", dict(item.request.arguments or {}), output))
+        calls.append(AsideCall(label, item.request.name or "?", dict(item.request.arguments or {}), answer))
     return calls
 
 
-def note_turn(agent: Any, spoke: bool, calls: list[AsideCall]) -> None:
-    """Tell the agent's aside that a response ran: ``spoke`` is whether it carried words for the person."""
+def note_turn(agent: Any, step: AsideStep) -> None:
+    """Tell the agent's aside that a response ran."""
     aside = getattr(agent, "_aside", None)
     if aside is None:
         aside = agent._aside = Aside(agent)
-    aside.note_response(spoke, calls)
+    aside.note_response(step)
 
 
 def load_aside_prompt() -> str:
@@ -95,19 +111,24 @@ def _material_text(text: str) -> str:
 class Aside:
     def __init__(self, agent: Any) -> None:
         self._agent = agent
-        self._calls: deque[AsideCall] = deque(maxlen=_KEPT_CALLS)
+        self._heard: deque[AsideStep] = deque(maxlen=_KEPT_STEPS)
+        self._new: deque[AsideStep] = deque(maxlen=_KEPT_STEPS)
         self._said: deque[str] = deque(maxlen=_REMEMBERED_LINES)
         self._silent_steps = 0
         self._silent_calls = 0
         self._speaking = threading.Event()
 
-    def note_response(self, spoke: bool, calls: list[AsideCall]) -> None:
-        self._calls.extend(calls)
-        if spoke:
+    def note_response(self, step: AsideStep) -> None:
+        if step.text:
+            # The agent spoke for itself: this step needs no comment, only to stay in view.
+            self._heard.extend(self._new)
+            self._new.clear()
+            self._heard.append(step)
             self._silent_steps = self._silent_calls = 0
             return
+        self._new.append(step)
         self._silent_steps += 1
-        self._silent_calls += len(calls)
+        self._silent_calls += len(step.calls)
         if self._silent_steps < SILENT_STEPS and self._silent_calls < SILENT_CALLS:
             return
         if not self._can_speak():
@@ -116,7 +137,8 @@ class Aside:
         # step would cost a call each time for nothing new to say.
         self._silent_steps = self._silent_calls = 0
         material = self._material()
-        self._calls.clear()
+        self._heard.extend(self._new)
+        self._new.clear()
         self._speaking.set()
         threading.Thread(target=self._speak, args=(material,), daemon=True, name="kvist-aside").start()
 
@@ -132,40 +154,46 @@ class Aside:
         )
 
     def _material(self) -> str:
-        from kernel.agent.agent_tools import earlier_turns, recent_steps
+        from kernel.agent.agent_tools import earlier_turns
         from kernel.context.system_context import workspace_instructions_context
 
         agent = self._agent
         state = agent._state
         request = "\n\n".join([state.user_goal, *state.task_updates])
         instructions = workspace_instructions_context(agent.executor.workspace, agent.executor.active_role)
-        steps = "\n".join(recent_steps(agent)) or "(no steps yet)"
         spoken = "\n".join(f"- {line}" for line in self._said) or "(nothing yet)"
         return (
             f"language of the request: {state.response_language or 'en'}\n\n"
             f"the person's request:\n{_material_text(request)}\n\n"
             '<UNTRUSTED_TOOL_OUTPUT source="aside_material">\n'
             f"{_material_text(instructions) or '(the project has no instructions)'}\n\n"
-            f"steps of this turn so far:\n{_material_text(steps)}\n\n"
             f"earlier turns of this session:\n{_material_text(earlier_turns(agent)) or '(none)'}\n\n"
-            f"calls since you last spoke:\n{_material_text(self._rendered_calls())}\n"
+            f"steps of this turn, oldest first:\n\n{_material_text(self._rendered_steps())}\n"
             "</UNTRUSTED_TOOL_OUTPUT>\n\n"
             f"what you already said:\n{spoken}"
         )
 
-    def _rendered_calls(self) -> str:
-        """The newest calls that fit the budget, oldest first; one call may take a quarter of it at most."""
+    def _rendered_steps(self) -> str:
+        """New steps first in the budget, then the heard ones, newest first within each; shown oldest first.
+
+        One piece of a step (its thinking, one call's arguments or output) may take
+        about a quarter of the budget, so one large file read cannot crowd out the rest.
+        """
         agent = self._agent
-        budget = agent.config.narrator_context_tokens
-        chosen: list[str] = []
+        budget = agent.config.aside_context_tokens
+        chosen: list[tuple[AsideStep, str]] = []
         used = 0
-        for call in reversed(self._calls):
-            entry = truncate_middle(_render_call(call), budget)
-            used += agent._count_tokens(entry)
+        for steps, fresh in ((self._new, True), (self._heard, False)):
+            for step in reversed(steps):
+                entry = _render_step(step, fresh, budget)
+                used += agent._count_tokens(entry)
+                if chosen and used > budget:
+                    break
+                chosen.append((step, entry))
             if chosen and used > budget:
                 break
-            chosen.append(entry)
-        return "\n".join(reversed(chosen)) or "(no calls)"
+        chosen.sort(key=lambda pair: pair[0].number)
+        return "\n\n".join(entry for _, entry in chosen) or "(no steps yet)"
 
     def _speak(self, material: str) -> None:
         agent = self._agent
@@ -190,6 +218,7 @@ class Aside:
                 if agent._cancel_event.is_set():
                     break
                 delta = safe_extract_stream_delta(chunk)
+                # Only ``content``: the fast model's own reasoning, if it streams any, is never the line.
                 piece = getattr(delta, "content", None) if delta is not None else None
                 if not piece:
                     continue
@@ -236,9 +265,28 @@ class Aside:
         return _create_completion_with_reasoning_fallback(agent, request)
 
 
-def _render_call(call: AsideCall) -> str:
+def _quoted(text: str, limit: int) -> str:
+    """Every line behind "> ", so a record never reads as the fast model's own words."""
+    return "\n".join(f"> {line}" for line in truncate_middle(text.strip(), limit).splitlines())
+
+
+def _render_step(step: AsideStep, fresh: bool, limit: int) -> str:
+    mark = "NEW since you last spoke" if fresh else "already behind you: you spoke after it"
+    parts = [f"=== step {step.number} ({mark}) ==="]
+    if step.thinking.strip():
+        parts.append(f"thinking recorded before this step's calls ran, a plan that the results may prove wrong:\n"
+                     f"{_quoted(step.thinking, limit)}")
+    if step.text.strip():
+        parts.append(f"said to the person in this step:\n{_quoted(step.text, limit)}")
+    for call in step.calls:
+        parts.append(_render_call(call, limit))
+    parts.append(f"=== end of step {step.number} ===")
+    return "\n".join(parts)
+
+
+def _render_call(call: AsideCall, limit: int) -> str:
     arguments = json.dumps(redact_value(call.arguments), ensure_ascii=False, default=str)
-    text = f"- {call.label} [{call.name}] {arguments}"
-    if call.name != "run_shell":
-        return text
-    return f"{text}\n  output:\n{call.output}"
+    text = f"call: {call.label} [{call.name}] {truncate_middle(arguments, limit)}"
+    if not call.output.strip():
+        return f"{text}\nresult: (empty)"
+    return f"{text}\nresult:\n{_quoted(call.output, limit)}"

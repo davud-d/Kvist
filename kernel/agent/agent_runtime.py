@@ -915,7 +915,8 @@ def _run_turn(
         }
         for item, answer in zip(planned, answers)
     ])
-    aside.note_turn(self, bool(response.text), aside.aside_calls(planned, answers))
+    thinking = turn.reasoning if turn is not None else ""
+    aside.note_turn(self, aside.AsideStep(step, thinking, response.text, aside.aside_calls(planned, answers)))
     if turn is not None:
         for item, answer in zip(planned, answers):
             self._state.native_messages.append(tool_message(item.request.call_id, answer))

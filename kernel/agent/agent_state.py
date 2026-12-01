@@ -91,6 +91,10 @@ class AgentConfig:
     narrator_interval_seconds: float = 6.0
     # How much of the work so far the narrator is shown, newest steps first.
     narrator_context_tokens: int = 2000
+    # How much of this turn's work the aside is shown: the strong model's
+    # thinking, its words and every call with what came back. Fast models
+    # have large windows, and a line that misses what the work showed is noise.
+    aside_context_tokens: int = 15000
 
 
 PLAN_OFFERED = "offered"

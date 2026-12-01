@@ -5,7 +5,7 @@ import time
 from types import SimpleNamespace
 
 from kernel.agent import aside
-from kernel.agent.aside import SILENT_CALLS, SILENT_STEPS, AsideCall, may_become_silence, spoken_line
+from kernel.agent.aside import SILENT_CALLS, SILENT_STEPS, AsideCall, AsideStep, may_become_silence, spoken_line
 from kernel.protocol.frontend_protocol import AsideEvent
 from kernel.session import session_events
 from kernel.tests.conftest import FakeLLMClient, NullUI
@@ -49,8 +49,13 @@ def _shell(command, output):
     return AsideCall("runs the tests", "run_shell", {"command": command}, output)
 
 
-def _quiet_step(agent, calls=None):
-    aside.note_turn(agent, False, calls or [_read()])
+def _step(agent, calls=None, thinking="", text=""):
+    agent._aside_steps = getattr(agent, "_aside_steps", 0) + 1
+    aside.note_turn(agent, AsideStep(agent._aside_steps, thinking, text, calls or [_read()]))
+
+
+def _quiet_step(agent, calls=None, thinking=""):
+    _step(agent, calls, thinking)
 
 
 def test_the_aside_waits_for_three_silent_steps(agent_factory):
@@ -75,11 +80,11 @@ def test_one_response_with_many_parallel_calls_is_enough(agent_factory):
 def test_words_of_the_agent_start_the_count_again(agent_factory):
     agent = _agent(agent_factory, ["i found it"])
 
-    _quiet_step(agent)
-    _quiet_step(agent)
-    aside.note_turn(agent, True, [_read()])
-    _quiet_step(agent)
-    _quiet_step(agent)
+    for _ in range(SILENT_STEPS - 1):
+        _quiet_step(agent)
+    _step(agent, text="looking at the parser")
+    for _ in range(SILENT_STEPS - 1):
+        _quiet_step(agent)
     time.sleep(0.05)
 
     assert agent.client.requests == []
@@ -147,7 +152,7 @@ def test_it_stays_out_of_voice_mode_headless_runs_and_frontends_without_it(agent
     assert voice.client.requests == headless.client.requests == bare.client.requests == []
 
 
-def test_material_has_the_task_the_tool_inputs_and_the_shell_output_only(agent_factory):
+def test_material_has_the_task_the_tool_inputs_and_the_shell_output(agent_factory):
     agent = _agent(agent_factory, ["x"])
     (agent.executor.workspace / "KVIST.md").write_text("Run tests with pytest -q.\n", encoding="utf-8")
     calls = [
@@ -170,6 +175,56 @@ def test_material_has_the_task_the_tool_inputs_and_the_shell_output_only(agent_f
     assert '"command": ["pytest", "-q"]' in material
     assert "2 failed" in material
     assert material.count("</UNTRUSTED_TOOL_OUTPUT>") == 1
+
+
+def _material_after(agent):
+    assert _wait_for(lambda: agent.client.requests)
+    return agent.client.requests[-1]["messages"][1]["content"]
+
+
+def test_material_shows_the_thinking_as_a_quoted_record_and_every_result(agent_factory):
+    agent = _agent(agent_factory, ["x"])
+    read = AsideCall("reads parser.py", "read_file", {"path": "parser.py"}, "def parse(stage):\n    return None")
+    write = AsideCall("writes fix.py", "write_file", {"path": "fix.py", "content": "STAGE = 2"}, "ok")
+
+    _quiet_step(agent, [read], thinking="maybe the stage is dropped in parse()\nis it?")
+    _quiet_step(agent, [write])
+    material = _material_after(agent)
+
+    assert "> maybe the stage is dropped in parse()\n> is it?" in material
+    assert "thinking recorded before this step's calls ran" in material
+    assert "> def parse(stage):\n>     return None" in material
+    assert '"content": "STAGE = 2"' in material
+    assert material.index("=== step 1 (NEW") < material.index("=== step 2 (NEW")
+
+
+def test_steps_already_spoken_about_stay_in_view_marked_as_behind(agent_factory):
+    agent = _agent(agent_factory, ["i found it"])
+
+    _quiet_step(agent, [_read("old.py")])
+    _quiet_step(agent, [_read("older.py")])
+    assert _wait_for(lambda: agent._ui.events and agent._ui.events[-1][2])
+    _quiet_step(agent, [_read("new.py")])
+    _quiet_step(agent, [_read("newer.py")])
+    assert _wait_for(lambda: len(agent.client.requests) == 2)
+    material = agent.client.requests[1]["messages"][1]["content"]
+
+    assert "=== step 1 (already behind you" in material
+    assert "=== step 3 (NEW since you last spoke)" in material
+    assert "- i found it" in material
+
+
+def test_a_huge_result_cannot_crowd_out_the_newest_step(agent_factory):
+    agent = _agent(agent_factory, ["x"], aside_context_tokens=400)
+    huge = AsideCall("reads big.py", "read_file", {"path": "big.py"}, "BEGIN" + "x" * 50_000 + "END")
+
+    _quiet_step(agent, [huge])
+    _quiet_step(agent, [_read("tail.py")])
+    material = _material_after(agent)
+
+    assert '"path": "tail.py"' in material
+    assert "BEGIN" in material and "END" in material
+    assert len(material) < 10_000
 
 
 def test_the_aside_asks_for_low_reasoning(agent_factory):
@@ -211,7 +266,7 @@ def test_the_event_says_the_words_are_not_the_models_and_is_never_journaled():
     assert "aside" in session_events._TRANSIENT_EVENTS
 
 
-def test_calls_pair_with_answers_and_only_shell_keeps_its_output():
+def test_calls_pair_with_answers_and_every_call_keeps_its_output():
     planned = [
         SimpleNamespace(
             request=SimpleNamespace(name="read_file", arguments={"path": "a.py"}),
@@ -222,5 +277,5 @@ def test_calls_pair_with_answers_and_only_shell_keeps_its_output():
 
     calls = aside.aside_calls(planned, ["file text", "a.py"])
 
-    assert calls[0] == AsideCall("reads a.py", "read_file", {"path": "a.py"}, "")
+    assert calls[0] == AsideCall("reads a.py", "read_file", {"path": "a.py"}, "file text")
     assert calls[1] == AsideCall("run_shell", "run_shell", {"command": ["ls"]}, "a.py")
