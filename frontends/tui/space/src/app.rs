@@ -1250,4 +1250,42 @@ mod tests {
         app.on_key(key(KeyCode::Up), Instant::now());
         assert_eq!(app.chosen(), app.menu().len() - 1, "up from the first row goes round to the last");
     }
+
+    /// Whatever the core sends and however small the window, a frame is drawn without a panic: a
+    /// write past the buffer is a crash of the whole interface (it once happened with /permissions).
+    #[test]
+    fn oversized_content_never_runs_past_the_screen() {
+        let sizes = [(1, 1), (4, 3), (12, 5), (20, 8), (30, 9), (40, 12), (80, 24), (109, 20), (110, 30), (160, 45), (250, 15)];
+        let long_line = "word ".repeat(400);
+        let tall = (0..300).map(|n| format!("line {n} of a long rule")).collect::<Vec<_>>().join("\n");
+        let options: Vec<Value> = (0..40).map(|n| json!({"value": n.to_string(), "label": format!("choice {n} {long_line}"), "description": long_line})).collect();
+        let asks = [
+            json!({"type": "input_request", "request_id": "c", "kind": "choice", "title": long_line, "body": tall, "help_text": tall, "options": options}),
+            json!({"type": "input_request", "request_id": "y", "kind": "confirm", "title": tall, "body": tall, "help_text": tall, "remember_pattern": "x"}),
+            json!({"type": "input_request", "request_id": "t", "kind": "text", "title": tall, "body": tall, "help_text": tall}),
+            json!({"type": "input_request", "request_id": "s", "kind": "secret", "title": long_line, "help_text": long_line}),
+        ];
+        let mut screens: Vec<App> = Vec::new();
+        screens.push(App::new(Palette::new(crate::palette::Depth::True), Instant::now()));
+        screens.push(app());
+        let mut busy = app();
+        busy.input.set(&tall);
+        busy.session.apply(&json!({"type": "message", "markdown": format!("{long_line}\n\n```\n{tall}\n```")}), Instant::now(), false);
+        busy.toast(long_line.clone(), true, Instant::now());
+        busy.toast(tall.clone(), false, Instant::now());
+        screens.push(busy);
+        for ask in &asks {
+            let mut asking = app();
+            asking.session.apply(&json!({"type": "message", "markdown": "hi"}), Instant::now(), false);
+            asking.session.apply(ask, Instant::now(), false);
+            asking.prepare_dialog();
+            screens.push(asking);
+        }
+        for app in &mut screens {
+            for (width, height) in sizes {
+                let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| app.draw(frame)).unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
+            }
+        }
+    }
 }

@@ -53,6 +53,14 @@ pub fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, width: usize, style: St
     }
 }
 
+/// A styled line at (`x`, `y`), at most `width` cells; off the screen it is skipped, as a
+/// write past the buffer would bring the whole interface down.
+pub fn put_line(buf: &mut Buffer, x: u16, y: u16, line: &Line, width: u16) {
+    if width > 0 && y < buf.area.bottom() && x < buf.area.right() {
+        buf.set_line(x, y, line, (buf.area.right() - x).min(width));
+    }
+}
+
 pub fn fill(buf: &mut Buffer, area: Rect, style: Style) {
     let area = area.intersection(buf.area);
     for y in area.top()..area.bottom() {
@@ -264,7 +272,7 @@ impl App {
             {
                 first.content = format!("{spin} ").into();
             }
-            buf.set_line(x, y, &line, area.width.saturating_sub(row.x));
+            put_line(buf, x, y, &line, area.width.saturating_sub(row.x));
             if let Some(target) = row.target {
                 self.hits.push((Rect::new(area.x, y, area.width, 1), crate::view::Hit::Item(target)));
             }
@@ -462,7 +470,7 @@ impl App {
         let x = area.x + 2;
         let mut y = area.y + 1;
         for line in &title {
-            buf.set_line(x, y, line, inner as u16);
+            put_line(buf, x, y, line, inner as u16);
             y += 1;
         }
         y += 1;
@@ -470,7 +478,7 @@ impl App {
             let most = body.len().saturating_sub(usize::from(body_room));
             self.dialog_scroll = self.dialog_scroll.min(most);
             for line in body.iter().skip(self.dialog_scroll).take(usize::from(body_room)) {
-                buf.set_line(x, y, line, inner as u16);
+                put_line(buf, x, y, line, inner as u16);
                 y += 1;
             }
             y += 1;
@@ -528,7 +536,7 @@ impl App {
             }
         }
         for line in &help {
-            buf.set_line(x, y, line, inner as u16);
+            put_line(buf, x, y, line, inner as u16);
             y += 1;
         }
         let keys = match ask.kind {
@@ -599,7 +607,7 @@ impl App {
             fill(buf, area, Style::default().bg(p.black));
             frame_box(buf, area, Style::default().fg(if toast.error { p.red } else { p.gray }).bg(p.black));
             for (n, line) in lines.iter().enumerate() {
-                buf.set_line(area.x + 2, area.y + 1 + n as u16, line, width - 4);
+                put_line(buf, area.x + 2, area.y + 1 + n as u16, line, width - 4);
             }
             y = area.bottom();
         }
@@ -617,7 +625,7 @@ impl App {
         let most = lines.len().saturating_sub(usize::from(inner.height));
         viewer.scroll = viewer.scroll.min(most);
         for (n, line) in lines.iter().skip(viewer.scroll).take(usize::from(inner.height)).enumerate() {
-            buf.set_line(inner.x, inner.y + n as u16, line, inner.width);
+            put_line(buf, inner.x, inner.y + n as u16, line, inner.width);
         }
         put(buf, inner.x, area.bottom() - 2, strings().viewer_keys, usize::from(inner.width), Style::default().fg(p.faint));
     }
