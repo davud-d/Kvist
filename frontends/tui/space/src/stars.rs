@@ -1,0 +1,202 @@
+// The backdrop: a field of stars drifting right to left in three layers, the
+// far ones slow and faint, the near ones faster and brighter (parallax), each
+// twinkling on its own beat, and now and then a falling star. Everything is
+// ordinary text cells, so it shows in any terminal; anything drawn later
+// covers it.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+
+use crate::glyphs::glyphs;
+use crate::palette::Palette;
+
+struct Layer {
+    /// Stars per cell of the screen.
+    density: f32,
+    /// Cells per second.
+    speed: f32,
+    /// Brightness range, 0..=255.
+    low: u8,
+    high: u8,
+}
+
+const LAYERS: [Layer; 3] = [
+    Layer { density: 0.010, speed: 0.22, low: 55, high: 95 },
+    Layer { density: 0.005, speed: 0.55, low: 100, high: 160 },
+    Layer { density: 0.0016, speed: 1.3, low: 170, high: 235 },
+];
+
+fn layer_glyphs(layer: usize) -> &'static [&'static str] {
+    let g = glyphs();
+    match layer {
+        0 => g.star_far,
+        1 => g.star_mid,
+        _ => g.star_near,
+    }
+}
+
+/// Seconds between falling stars, and how long one takes to cross.
+const METEOR_EVERY: f32 = 14.0;
+const METEOR_TIME: f32 = 1.1;
+const METEOR_TAIL: usize = 6;
+
+struct Star {
+    x: f32,
+    y: u16,
+    layer: usize,
+    glyph: &'static str,
+    base: f32,
+    phase: f32,
+    rate: f32,
+}
+
+pub struct Field {
+    size: (u16, u16),
+    stars: Vec<Star>,
+    seed: u64,
+}
+
+/// A small xorshift generator: the field only has to look random.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn unit(&mut self) -> f32 {
+        (self.next() % 1_000_000) as f32 / 1_000_000.0
+    }
+}
+
+impl Field {
+    pub fn new(seed: u64) -> Field {
+        Field { size: (0, 0), stars: Vec::new(), seed: seed | 1 }
+    }
+
+    fn scatter(&mut self, width: u16, height: u16) {
+        let mut rng = Rng(self.seed);
+        let cells = f32::from(width) * f32::from(height);
+        self.stars.clear();
+        for (index, layer) in LAYERS.iter().enumerate() {
+            let count = (cells * layer.density).round() as usize;
+            for _ in 0..count {
+                self.stars.push(Star {
+                    x: rng.unit() * f32::from(width),
+                    y: (rng.next() % u64::from(height.max(1))) as u16,
+                    layer: index,
+                    glyph: pick(&mut rng, layer_glyphs(index)),
+                    base: rng.unit(),
+                    phase: rng.unit() * std::f32::consts::TAU,
+                    rate: 0.6 + rng.unit() * 1.8,
+                });
+            }
+        }
+        self.size = (width, height);
+    }
+
+    /// Paints the whole `area` black with the stars at time `t` (seconds).
+    pub fn draw(&mut self, buf: &mut Buffer, area: Rect, t: f32, palette: &Palette) {
+        if self.size != (area.width, area.height) {
+            self.scatter(area.width, area.height);
+        }
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.reset();
+                    cell.set_bg(palette.black);
+                }
+            }
+        }
+        let width = f32::from(area.width.max(1));
+        for star in &self.stars {
+            let layer = &LAYERS[star.layer];
+            let x = (star.x - layer.speed * t).rem_euclid(width) as u16;
+            let twinkle = 0.5 + 0.5 * (t * star.rate + star.phase).sin();
+            let level = mix(layer.low, layer.high, 0.35 * star.base + 0.65 * twinkle);
+            put(buf, area.x + x.min(area.width - 1), area.y + star.y, star.glyph, palette.grey(level), palette);
+        }
+        self.meteor(buf, area, t, palette);
+    }
+
+    /// One falling star every METEOR_EVERY seconds, from a place picked by its number.
+    fn meteor(&self, buf: &mut Buffer, area: Rect, t: f32, palette: &Palette) {
+        let number = (t / METEOR_EVERY) as u64;
+        let progress = (t - number as f32 * METEOR_EVERY) / METEOR_TIME;
+        if !(0.0..1.0).contains(&progress) || area.width < 20 || area.height < 8 {
+            return;
+        }
+        let mut rng = Rng(self.seed ^ (number.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1));
+        let start_x = f32::from(area.width) * (0.3 + 0.7 * rng.unit());
+        let start_y = f32::from(area.height) * 0.4 * rng.unit();
+        let length = f32::from(area.width.min(area.height * 2)) * 0.6;
+        // Down and to the left, two cells across for each one down (cells are tall).
+        let head = progress * length;
+        for step in 0..METEOR_TAIL {
+            let along = head - step as f32 * 1.5;
+            if along < 0.0 {
+                break;
+            }
+            let x = start_x - along;
+            let y = start_y + along / 2.0;
+            if x < 0.0 || y >= f32::from(area.height) {
+                continue;
+            }
+            let fade = 1.0 - step as f32 / METEOR_TAIL as f32;
+            let glyph = if step == 0 { glyphs().meteor } else { glyphs().meteor_tail };
+            put(buf, area.x + x as u16, area.y + y as u16, glyph, palette.grey(mix(60, 250, fade)), palette);
+        }
+    }
+}
+
+fn pick(rng: &mut Rng, from: &'static [&'static str]) -> &'static str {
+    from[(rng.next() % from.len() as u64) as usize]
+}
+
+fn mix(low: u8, high: u8, amount: f32) -> u8 {
+    (f32::from(low) + (f32::from(high) - f32::from(low)) * amount.clamp(0.0, 1.0)) as u8
+}
+
+fn put(buf: &mut Buffer, x: u16, y: u16, glyph: &str, fg: ratatui::style::Color, palette: &Palette) {
+    if let Some(cell) = buf.cell_mut((x, y)) {
+        cell.set_symbol(glyph);
+        cell.set_fg(fg);
+        cell.set_bg(palette.black);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::Depth;
+
+    fn lit(buf: &Buffer) -> Vec<(u16, u16)> {
+        let area = buf.area;
+        let mut out = Vec::new();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if buf[(x, y)].symbol() != " " {
+                    out.push((x, y));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_field_fills_the_screen_and_drifts() {
+        let palette = Palette::new(Depth::True);
+        let area = Rect::new(0, 0, 120, 40);
+        let mut field = Field::new(7);
+        let mut first = Buffer::empty(area);
+        field.draw(&mut first, area, 0.5, &palette);
+        let mut later = Buffer::empty(area);
+        field.draw(&mut later, area, 6.5, &palette);
+        assert!(lit(&first).len() > 50, "a sky, not a few dots");
+        assert_ne!(lit(&first), lit(&later), "the stars move");
+        assert_eq!(first[(0, 0)].bg, palette.black);
+    }
+}

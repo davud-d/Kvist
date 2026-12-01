@@ -89,6 +89,11 @@ jobs:
         working-directory: frontends/tui/codex
         run: cargo build --release --locked
 
+      # `--frontend space`: plain text cells, so every system gets it; the fallback of the kitty-only interfaces.
+      - name: Build Kvist Space
+        working-directory: frontends/tui/space
+        run: cargo build --release --locked
+
       - name: Name the Node.js to pack
         run: echo "KVIST_BUNDLE_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
 

@@ -1,0 +1,105 @@
+# Kvist Space
+
+A full-screen terminal interface for Kvist: the conversation as a chat over a
+field of drifting stars, in black, white and grey, with a side panel of what the
+session cost, used and changed. It is ordinary text cells, so it runs in any
+terminal emulator, over ssh, in tmux, and on the Linux console (TTY). Written
+in Rust (ratatui + crossterm); it runs the Kvist core as a child process
+speaking `--frontend stdio-multi` (`docs/UI_API.md` §8c).
+
+## Run
+
+```bash
+cd frontends/tui/space && cargo build --release   # the launcher finds target/release/kvist-space
+kvist --frontend space                              # or /tui space, saved for the next launches
+```
+
+The launcher looks for `KVIST_SPACE`, then `kvist-space` on PATH, then this
+checkout's build, and passes its own core in `KVIST_CORE_CMD`. Run directly,
+`kvist-space --workspace /path/to/project` starts the checkout's core. The
+core's stderr goes to `kvist-glass-core-<pid>.log` in the temporary folder
+(the core connection is Classic's `core.rs`, shared).
+
+## What is on the screen
+
+- **The first screen**: until the first message there is no side panel; the
+  Kvist wordmark (the one Kvist prints when it exits, as the OpenCode interface
+  shows it: full blocks only, so the console draws it too) sits in the middle with
+  the input under it. A new session comes back to it.
+- **Stars**: three layers drifting right to left at different speeds, each star
+  twinkling on its own, and a falling star every fourteen seconds.
+- **The conversation**, in the middle as in OpenCode: your messages are blue
+  bubbles on the right; the agent's words, thinking and calls run down the
+  left. Removed lines of a diff are red, added ones green. A call is one row (`→` read, `←` write with `+N −M`, `$` command, `◈`
+  search, `%` page, `◉` browser); a click opens its command output or diff. A
+  helper is drawn like OpenCode's subagent Task: `Reader Task — what it does`,
+  and under it `↳` the call it makes now, then `↳ 3 toolcalls · 12s` when it is
+  done; a click lists its calls. A line the fast model says about the work
+  (`aside`) is in the text colour with a grey `· summary` after it: it is a
+  summary, not the agent speaking.
+- **The side panel** (from 110 columns): the session's title and model; the
+  money spent by the whole session so far, every call summed with the cache
+  priced at its own rate (`≈` when a call was estimated or had no price), and
+  the tokens in, from the cache and out; how full the context is; the sources
+  (web searches, pages, the browser); the files made (`new`) or changed with
+  their `+/−` lines (a click shows the diff).
+- **The squirrel** in the panel's lower right corner, the Claude-style skin's,
+  with all its habits: the greeting, the winter blanket (January, February;
+  `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
+  after two idle minutes it sits and thinks, with a thought in a bubble.
+
+Grey is the hover colour: whatever can be clicked turns grey under the pointer.
+
+**Notices of the core** (a command's result, `notice`, background jobs, "copied")
+appear at the top right, left of the side panel, newest on top, and go after five
+seconds; the conversation keeps only what the agent said and did.
+
+**Selecting text** works as in Claude Code's fullscreen mode: drag to select (the
+text keeps its colour on a `#264F78` ground, from where the drag began to the
+right edge, whole rows between), double-click a word, triple-click a row. The
+selection is copied when the button is released, through the terminal (OSC 52;
+the Linux console has no clipboard), and stays until a key other than Esc,
+paging or a modified arrow; the footer then says `ctrl+c to copy`.
+
+## How sharp the squirrel is
+
+It is drawn as sharp as the terminal allows (`KVIST_MASCOT` picks by hand:
+`pictures`, `octants`, `quadrants`, `halves` or `off`):
+
+| Terminal | Squirrel |
+|---|---|
+| kitty, Ghostty (not inside tmux) | the real picture, through Unicode placeholders |
+| Windows Terminal, or `KVIST_GLYPHS=octants` | octants, 2×4 pixels a cell |
+| any other emulator | quadrants, 2×2 pixels a cell |
+| Linux console (`TERM=linux`) | half blocks `▀▄█` in the console's 16 colours |
+
+The text cells come from `assets/squirrel.json`, made from the skin's PNGs by
+`mascot/make_squirrel.py` (it reuses Ink's `make_mascot_frames.py`; needs a
+Python with Unicode 16, 3.14+). The pictures and the idle thoughts are read
+from the Ink skin at build time (`build.rs`).
+
+## The Linux console
+
+With `TERM=linux` every symbol has a stand-in from the CP437 set the console
+fonts carry (`|/-\` spinner, `√`, `└`, square corners), colours are the 16
+VGA ones, and a half block whose lower colour is bright is turned over,
+because the console's backgrounds are the 8 dark colours only.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| Enter | send (a `/command` the core serves runs as a command) |
+| Alt+Enter, Ctrl+J (Shift+Enter where the terminal reports it) | new line |
+| ↑ ↓ | lines of the message, then earlier messages |
+| `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
+| Shift+↑ / Shift+↓ | reasoning effort one level up / down (between turns) |
+| Esc Esc | stop the turn |
+| Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
+| PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |
+| Ctrl+N | new session |
+| `/tui` | another interface |
+
+Dialogs: ↑↓ or ←→ and Enter, `y` / `a` (always) / `n` for approvals, digits for
+choices, Esc to cancel. The footer names no keys: Enter, new lines and quitting
+need no words.

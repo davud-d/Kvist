@@ -1,0 +1,336 @@
+// The conversation laid out as rows of a column, the way OpenCode lays out a
+// session, but as a chat: the person's messages are blue bubbles on the
+// right, the agent's words and work run down the left. A call is one inline
+// row (an icon and what it does), a helper is a Task row with its current
+// call under it, and anything with more to show opens with a click.
+
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
+
+use crate::glyphs::glyphs;
+use crate::markdown::{self, wrap};
+use crate::palette::Palette;
+use crate::state::{Agent, Item, Run, Session, Tone, Tool, titlecase};
+use crate::strings::{self, strings};
+
+/// One row of the column.
+pub struct Row {
+    pub line: Line<'static>,
+    /// Cells from the column's left edge.
+    pub x: u16,
+    /// A background over this many cells from `x` (the bubble).
+    pub fill: Option<(u16, ratatui::style::Color)>,
+    /// The item a click on this row opens or closes.
+    pub target: Option<usize>,
+    /// The first span is a spinner to turn while drawing.
+    pub spin: bool,
+}
+
+impl Row {
+    fn plain(line: Line<'static>) -> Row {
+        Row { line, x: 0, fill: None, target: None, spin: false }
+    }
+
+    fn blank() -> Row {
+        Row::plain(Line::default())
+    }
+}
+
+/// How many cells a line takes.
+pub fn line_width(line: &Line) -> usize {
+    line.spans.iter().map(|s| s.content.width()).sum()
+}
+
+fn icon_of(action: &str) -> &'static str {
+    let g = glyphs();
+    match action {
+        "read_file" | "read_multiple_files" | "list_dir" | "list_tree" | "git_status" | "git_diff" => g.read,
+        "find_files" | "search_code" => g.search,
+        "write_file" | "append_file" | "replace_in_file" => g.write,
+        "run_shell" | "job_output" | "job_stop" => g.shell,
+        "web_search" => g.web_search,
+        "fetch_url" => g.page,
+        "skill_call" => g.browser,
+        _ => g.other,
+    }
+}
+
+pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut previous: Option<&Item> = None;
+    for (index, item) in session.items.iter().enumerate() {
+        let tight = matches!((previous, item), (Some(Item::Tool(_)), Item::Tool(_)));
+        if previous.is_some() && !tight {
+            rows.push(Row::blank());
+        }
+        match item {
+            Item::User(text) => bubble(&mut rows, text, width, palette),
+            Item::Said { text, tone, .. } => said(&mut rows, text, *tone, width, palette),
+            Item::Thought { text, seconds, open } => thought(&mut rows, index, text, *seconds, *open, width, palette),
+            Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette),
+            Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
+            Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
+            Item::Aside { text, .. } => aside(&mut rows, text, width, palette),
+        }
+        previous = Some(item);
+    }
+    rows
+}
+
+/// The person's message: a blue bubble against the right edge, its corners
+/// softened by half blocks above and below.
+fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette) {
+    let most = (usize::from(width) * 3 / 4).max(12);
+    let style = Style::default().fg(palette.white).bg(palette.blue);
+    let lines = wrap(&[(text.to_string(), style)], most - 4, &[], &[]);
+    let inner = lines.iter().map(line_width).max().unwrap_or(0);
+    let outer = (inner + 4) as u16;
+    let x = width.saturating_sub(outer);
+    let edge = Style::default().fg(palette.blue);
+    rows.push(Row { line: Line::from(Span::styled("▄".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
+    for line in lines {
+        let mut spans = vec![Span::styled("  ", style)];
+        spans.extend(line.spans);
+        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, palette.blue)), target: None, spin: false });
+    }
+    rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
+}
+
+fn said(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palette) {
+    let base = match tone {
+        Tone::Muted => Style::default().fg(palette.gray),
+        _ => Style::default().fg(palette.white),
+    };
+    rows.extend(markdown::render(text, width, palette, base).into_iter().map(Row::plain));
+}
+
+/// The aside in the text's own colour, with a grey "· summary" after it: a summary of the work, not the agent speaking.
+fn aside(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette) {
+    let spans = [
+        (text.trim().to_string(), Style::default().fg(palette.white)),
+        (" · summary".to_string(), Style::default().fg(palette.gray)),
+    ];
+    rows.extend(wrap(&spans, usize::from(width), &[], &[]).into_iter().map(Row::plain));
+}
+
+fn note(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palette) {
+    let (prefix, style) = match tone {
+        Tone::Error => (format!("{} ", glyphs().error), Style::default().fg(palette.white).add_modifier(Modifier::BOLD)),
+        _ => (String::new(), Style::default().fg(palette.gray)),
+    };
+    let pad = " ".repeat(prefix.width());
+    let lines = wrap(&[(text.to_string(), style)], usize::from(width), &[(prefix, style)], &[(pad, style)]);
+    rows.extend(lines.into_iter().map(Row::plain));
+}
+
+fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, open: bool, width: u16, palette: &Palette) {
+    let s = strings();
+    let muted = Style::default().fg(palette.gray).add_modifier(Modifier::ITALIC);
+    let bar = (format!("{} ", glyphs().thought), Style::default().fg(palette.faint));
+    let head = match seconds {
+        None => {
+            rows.push(Row { line: Line::from(vec![Span::styled("⠋ ", muted), Span::styled(s.thinking, muted)]), x: 0, fill: None, target: Some(index), spin: true });
+            // The last few lines of the thought as it is written.
+            let lines = wrap(&[(text.to_string(), muted)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar));
+            let tail = lines.len().saturating_sub(3);
+            rows.extend(lines.into_iter().skip(tail).map(Row::plain));
+            return;
+        }
+        Some(seconds) => format!("{} {}", s.thought_for, duration(seconds as f64)),
+    };
+    let marker = if text.trim().is_empty() { String::new() } else { format!(" {}", if open { glyphs().opened } else { glyphs().closed }) };
+    let target = (!text.trim().is_empty()).then_some(index);
+    rows.push(Row { line: Line::from(vec![Span::styled(bar.0.clone(), bar.1), Span::styled(format!("{head}{marker}"), muted)]), x: 0, fill: None, target, spin: false });
+    if open {
+        let lines = wrap(&[(text.to_string(), muted)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar));
+        rows.extend(lines.into_iter().map(Row::plain));
+    }
+}
+
+pub fn duration(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    match total {
+        0..=59 => format!("{}s", total.max(1)),
+        60..=3599 => format!("{}m {}s", total / 60, total % 60),
+        _ => format!("{}h {}m", total / 3600, (total % 3600) / 60),
+    }
+}
+
+fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette: &Palette) {
+    let g = glyphs();
+    let running = tool.run == Run::Running;
+    let text_style = Style::default().fg(if running { palette.white } else { palette.gray });
+    let icon = match tool.run {
+        Run::Running => "⠋",
+        Run::Failed => g.failed,
+        Run::Done => icon_of(&tool.action),
+    };
+    let mut spans = vec![Span::styled(format!("{icon} "), text_style), Span::styled(titlecase(&tool.label), text_style)];
+    if let Some((added, removed)) = tool.lines {
+        spans.push(Span::styled(format!("  +{added}"), Style::default().fg(palette.added)));
+        spans.push(Span::styled(format!(" {}{removed}", g.minus), Style::default().fg(palette.red)));
+    }
+    if tool.run == Run::Failed && !tool.summary.is_empty() {
+        spans.push(Span::styled(format!(" · {}", tool.summary), Style::default().fg(palette.white)));
+    }
+    let has_more = !tool.output.trim().is_empty() || tool.patch.is_some() || tool.input.contains('\n');
+    if has_more {
+        spans.push(Span::styled(format!(" {}", if tool.open { g.opened } else { g.closed }), Style::default().fg(palette.faint)));
+    }
+    let first = Line::from(spans);
+    // Long labels wrap under the icon.
+    let flat: Vec<(String, Style)> = first.spans.iter().skip(1).map(|s| (s.content.to_string(), s.style)).collect();
+    let lines = wrap(&flat, usize::from(width), &[(format!("{icon} "), text_style)], &[("  ".into(), text_style)]);
+    for (n, line) in lines.into_iter().enumerate() {
+        rows.push(Row { line, x: 0, fill: None, target: has_more.then_some(index), spin: n == 0 && running });
+    }
+    // A running command shows its last lines as they come.
+    if running && !tool.output.trim().is_empty() && !tool.open {
+        let tail: Vec<&str> = tool.output.trim_end().lines().rev().take(3).collect();
+        for line in tail.into_iter().rev() {
+            block_line(rows, line, Style::default().fg(palette.faint), width, palette);
+        }
+    }
+    if !tool.open {
+        return;
+    }
+    if !tool.input.is_empty() && tool.action == "run_shell" {
+        block_line(rows, &format!("$ {}", tool.input), Style::default().fg(palette.white), width, palette);
+    }
+    if let Some(patch) = &tool.patch {
+        for line in patch.lines() {
+            block_line(rows, line, patch_style(line, palette), width, palette);
+        }
+        return;
+    }
+    for line in tool.output.lines() {
+        block_line(rows, line, Style::default().fg(palette.gray), width, palette);
+    }
+}
+
+pub fn patch_style(line: &str, palette: &Palette) -> Style {
+    if line.starts_with("+++") || line.starts_with("---") {
+        Style::default().fg(palette.gray).add_modifier(Modifier::BOLD)
+    } else if line.starts_with('+') {
+        Style::default().fg(palette.added)
+    } else if line.starts_with('-') {
+        Style::default().fg(palette.red)
+    } else if line.starts_with("@@") {
+        Style::default().fg(palette.faint)
+    } else {
+        Style::default().fg(palette.gray)
+    }
+}
+
+/// A line of a call's opened content, behind a faint bar.
+fn block_line(rows: &mut Vec<Row>, text: &str, style: Style, width: u16, palette: &Palette) {
+    let bar = (format!("  {} ", glyphs().thought), Style::default().fg(palette.faint));
+    for line in wrap(&[(markdown::keep_indent(text), style)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar)) {
+        rows.push(Row::plain(line));
+    }
+}
+
+/// OpenCode's Task row: "Reader Task — what it does", and under it the call it
+/// makes now, or when it is over how many calls it made and how long it took.
+fn agent_rows(rows: &mut Vec<Row>, index: usize, agent: &Agent, width: u16, palette: &Palette) {
+    let g = glyphs();
+    let s = strings();
+    let running = agent.run == Run::Running;
+    let main = Style::default().fg(if running { palette.white } else { palette.gray });
+    let icon = match agent.run {
+        Run::Running => "⠋",
+        Run::Done => g.done,
+        Run::Failed => g.failed,
+    };
+    let title = format!("{} {} {} {}", titlecase(&agent.role), s.task, g.dash, agent.task.lines().next().unwrap_or(""));
+    let lines = wrap(&[(title, main)], usize::from(width), &[(format!("{icon} "), main)], &[("  ".into(), main)]);
+    for (n, line) in lines.into_iter().enumerate() {
+        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: n == 0 && running });
+    }
+    let detail = Style::default().fg(palette.gray);
+    let calls = strings::toolcalls(agent.calls.len());
+    let under = match agent.run {
+        Run::Running => agent.calls.last().map_or_else(|| s.delegating.to_string(), |call| titlecase(&call.label)),
+        Run::Done => match agent.took {
+            Some(took) => format!("{calls} · {}", duration(took.as_secs_f64())),
+            None => calls,
+        },
+        Run::Failed => {
+            let why = if agent.summary.is_empty() { s.failed.to_string() } else { agent.summary.clone() };
+            format!("{calls} · {why}")
+        }
+    };
+    let prefix = format!("  {} ", g.nested);
+    let pad = " ".repeat(prefix.width());
+    for line in wrap(&[(under.trim_end().to_string(), detail)], usize::from(width), &[(prefix, detail)], &[(pad, detail)]) {
+        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false });
+    }
+    if agent.open {
+        for call in &agent.calls {
+            let mark = match call.run {
+                Run::Running => "·",
+                Run::Done => icon_of(&call.action),
+                Run::Failed => g.failed,
+            };
+            let text = format!("{mark} {}", titlecase(&call.label));
+            for line in wrap(&[(text, detail)], usize::from(width), &[("    ".into(), detail)], &[("      ".into(), detail)]) {
+                rows.push(Row::plain(line));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::Depth;
+    use serde_json::json;
+    use std::time::Instant;
+
+    fn text(rows: &[Row]) -> Vec<String> {
+        rows.iter().map(|r| r.line.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn the_persons_message_sits_right_and_the_agents_left() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        let now = Instant::now();
+        session.apply(&json!({"type": "user", "text": "hello there"}), now, false);
+        session.apply(&json!({"type": "message", "markdown": "Hi!"}), now, false);
+        let rows = layout(&session, 60, &palette);
+        assert_eq!(rows[1].x, 60 - 15, "the bubble ends at the right edge");
+        assert_eq!(rows[1].fill, Some((15, palette.blue)));
+        assert_eq!(text(&rows).last().map(String::as_str), Some("Hi!"));
+        assert_eq!(rows.last().map(|r| r.x), Some(0));
+    }
+
+    #[test]
+    fn an_aside_ends_with_a_grey_summary_mark() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        session.apply(&json!({"type": "aside", "aside_id": "a", "text": "checking the tests next", "done": true}), Instant::now(), false);
+        let rows = layout(&session, 60, &palette);
+        assert_eq!(text(&rows), ["checking the tests next · summary"]);
+        assert_eq!(rows[0].line.spans.last().map(|s| s.style.fg), Some(Some(palette.gray)));
+    }
+
+    #[test]
+    fn a_helper_reads_like_opencodes_task() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        let now = Instant::now();
+        session.apply(&json!({"type": "step", "call_id": "h", "action_type": "helper", "action_args": {"op": "start", "role": "reader"}}), now, false);
+        session.apply(&json!({"type": "helper", "agent_id": "h1", "state": "running", "task": "map the parser"}), now, false);
+        session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "1", "action_type": "read_file", "label": "reads parser.rs"}), now, false);
+        let rows = text(&layout(&session, 60, &palette));
+        assert!(rows[0].ends_with("Reader Task — map the parser"), "{rows:?}");
+        assert!(rows[1].contains("↳ Reads parser.rs"), "{rows:?}");
+        session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "1", "ok": true}), now, false);
+        session.apply(&json!({"type": "helper", "agent_id": "h1", "state": "done"}), now + std::time::Duration::from_secs(12), false);
+        let rows = text(&layout(&session, 60, &palette));
+        assert!(rows[0].starts_with('✓'));
+        assert!(rows[1].ends_with("1 toolcall · 12s"), "{rows:?}");
+    }
+}

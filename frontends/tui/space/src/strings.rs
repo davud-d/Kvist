@@ -1,0 +1,188 @@
+// Every word of the interface in English and Russian. The language follows
+// KVIST_LANG, then LC_ALL / LANG.
+
+use std::sync::OnceLock;
+
+pub struct Strings {
+    pub russian: bool,
+    pub placeholder: &'static str,
+    pub placeholder_busy: &'static str,
+    pub working: &'static str,
+    pub stop_hint: &'static str,
+    pub stop_again: &'static str,
+    pub quit_again: &'static str,
+    pub copy_hint: &'static str,
+    pub copied: &'static str,
+    pub effort_busy: &'static str,
+    pub help_title: &'static str,
+    pub core_gone: &'static str,
+    pub thinking: &'static str,
+    pub thought_for: &'static str,
+    pub delegating: &'static str,
+    pub task: &'static str,
+    pub toolcall: &'static str,
+    pub toolcalls: &'static str,
+    pub failed: &'static str,
+    pub new_session: &'static str,
+    pub spent: &'static str,
+    pub spent_unknown: &'static str,
+    pub tokens_in: &'static str,
+    pub tokens_cached: &'static str,
+    pub tokens_out: &'static str,
+    pub context: &'static str,
+    pub of: &'static str,
+    pub sources: &'static str,
+    pub no_sources: &'static str,
+    pub files: &'static str,
+    pub no_files: &'static str,
+    pub created: &'static str,
+    pub yes: &'static str,
+    pub no: &'static str,
+    pub always: &'static str,
+    pub dialog_keys: &'static str,
+    pub text_keys: &'static str,
+    pub viewer_keys: &'static str,
+    pub interface_title: &'static str,
+    pub needs_launcher: &'static str,
+    pub session_closed: &'static str,
+    pub stopped: &'static str,
+    pub welcome: &'static str,
+    pub heist_line: &'static str,
+}
+
+const EN: Strings = Strings {
+    russian: false,
+    placeholder: "Ask anything…  \"/\" for commands",
+    placeholder_busy: "Write the next message: it waits for this turn",
+    working: "Working",
+    stop_hint: "esc stop",
+    stop_again: "esc again to stop",
+    quit_again: "Press Ctrl+C again to quit",
+    copy_hint: "ctrl+c to copy",
+    copied: "Copied to the clipboard",
+    effort_busy: "The effort changes between turns: wait for this one or stop it",
+    help_title: "Commands",
+    core_gone: "The core stopped",
+    thinking: "Thinking…",
+    thought_for: "Thought for",
+    delegating: "Delegating…",
+    task: "Task",
+    toolcall: "toolcall",
+    toolcalls: "toolcalls",
+    failed: "failed",
+    new_session: "New session",
+    spent: "Spent",
+    spent_unknown: "no price for this model",
+    tokens_in: "in",
+    tokens_cached: "cached",
+    tokens_out: "out",
+    context: "Context",
+    of: "of",
+    sources: "Sources",
+    no_sources: "nothing looked up yet",
+    files: "Files",
+    no_files: "nothing changed yet",
+    created: "new",
+    yes: "Yes",
+    no: "No",
+    always: "Always",
+    dialog_keys: "←→ ↑↓ choose · enter pick · esc cancel",
+    text_keys: "enter answer · esc cancel",
+    viewer_keys: "↑↓ pgup pgdn scroll · esc close",
+    interface_title: "Terminal interface",
+    needs_launcher: "Start it with `kvist` to switch interfaces",
+    session_closed: "This session is closed",
+    stopped: "Stopped",
+    welcome: "an agent over your files, the web and your terminal",
+    heist_line: "Not my keys. Don't ask where I got them.",
+};
+
+const RU: Strings = Strings {
+    russian: true,
+    placeholder: "Спроси что угодно…  «/» — команды",
+    placeholder_busy: "Пиши следующее: оно подождёт этот ход",
+    working: "Работаю",
+    stop_hint: "esc стоп",
+    stop_again: "esc ещё раз — остановить",
+    quit_again: "Нажми Ctrl+C ещё раз, чтобы выйти",
+    copy_hint: "ctrl+c — копировать",
+    copied: "Скопировано в буфер обмена",
+    effort_busy: "Effort меняется между ходами: дождись конца или останови",
+    help_title: "Команды",
+    core_gone: "Ядро остановилось",
+    thinking: "Думаю…",
+    thought_for: "Думала",
+    delegating: "Передаю…",
+    task: "Task",
+    toolcall: "вызов",
+    toolcalls: "вызовов",
+    failed: "не вышло",
+    new_session: "Новая сессия",
+    spent: "Потрачено",
+    spent_unknown: "у этой модели нет цены",
+    tokens_in: "вход",
+    tokens_cached: "кэш",
+    tokens_out: "выход",
+    context: "Контекст",
+    of: "из",
+    sources: "Источники",
+    no_sources: "пока ничего не искала",
+    files: "Файлы",
+    no_files: "пока ничего не меняла",
+    created: "новый",
+    yes: "Да",
+    no: "Нет",
+    always: "Всегда",
+    dialog_keys: "←→ ↑↓ выбор · enter взять · esc отмена",
+    text_keys: "enter ответить · esc отмена",
+    viewer_keys: "↑↓ pgup pgdn прокрутка · esc закрыть",
+    interface_title: "Интерфейс терминала",
+    needs_launcher: "Запусти через `kvist`, чтобы сменить интерфейс",
+    session_closed: "Эта сессия закрыта",
+    stopped: "Остановлено",
+    welcome: "агент для твоих файлов, интернета и терминала",
+    heist_line: "Ключи не мои. Не спрашивай, откуда.",
+};
+
+pub fn russian_from(values: &[Option<String>]) -> bool {
+    values.iter().flatten().find(|v| !v.is_empty()).is_some_and(|v| v.to_lowercase().starts_with("ru"))
+}
+
+/// The interface speaks Russian (Glass's slash.rs asks this).
+pub fn russian() -> bool {
+    strings().russian
+}
+
+pub fn strings() -> &'static Strings {
+    static CHOSEN: OnceLock<bool> = OnceLock::new();
+    let russian = *CHOSEN.get_or_init(|| {
+        russian_from(&["KVIST_LANG", "LC_ALL", "LANG"].map(|name| std::env::var(name).ok()))
+    });
+    if russian { &RU } else { &EN }
+}
+
+/// "1 toolcall", "3 toolcalls"; Russian picks the form by the number.
+pub fn toolcalls(count: usize) -> String {
+    let s = strings();
+    if !s.russian {
+        return format!("{count} {}", if count == 1 { s.toolcall } else { s.toolcalls });
+    }
+    let word = match (count % 10, count % 100) {
+        (1, n) if n != 11 => "вызов",
+        (2..=4, n) if !(12..=14).contains(&n) => "вызова",
+        _ => "вызовов",
+    };
+    format!("{count} {word}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_set_variable_picks_the_language() {
+        assert!(russian_from(&[None, Some("ru_RU.UTF-8".into()), Some("en_US".into())]));
+        assert!(!russian_from(&[Some("en".into()), Some("ru_RU".into())]));
+        assert!(!russian_from(&[None, None]));
+    }
+}

@@ -72,7 +72,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--frontend",
         choices=(
-            "terminal", "tui", "claude", "glass", "voice", "opencode", "codex", "codex-full", "stdio", "stdio-multi",
+            "terminal", "tui", "claude", "glass", "voice", "opencode", "codex", "codex-full", "space", "stdio",
+            "stdio-multi",
         ),
         default=None,
         help=(
@@ -84,6 +85,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
             "terminal UI (frontends/tui/opencode; runs on Bun), 'codex' for Codex CLI "
             "terminal UI (frontends/tui/codex; any terminal, the conversation stays in the "
             "scrollback), 'codex-full' for the same full screen (best in kitty and Ghostty), "
+            "'space' for Space, a full-screen chat over moving stars with a side panel "
+            "(frontends/tui/space; any terminal and the Linux console), "
             "'terminal' for the Classic Legacy UI, "
             "'stdio' for the single-turn NDJSON event "
             "protocol, 'stdio-multi' for a long-lived process serving one goal "
@@ -1110,7 +1113,7 @@ def parse_tui_choice(raw: str, current: str) -> str | None:
     value = parts[1].strip("<>").casefold()
     if value in {"true", "on", "1", "tui"}:
         return "tui"
-    if value in {"claude", "glass", "voice", "opencode", "codex", "codex-full"}:
+    if value in {"claude", "glass", "voice", "opencode", "codex", "codex-full", "space"}:
         return value
     if value in {"false", "off", "0", "terminal"}:
         return "terminal"
@@ -1143,6 +1146,7 @@ _TUI_SAVED_NOTICE = {
     "opencode": "The OpenCode-style terminal UI will open on the next launch (needs Bun).",
     "codex": "Codex CLI will open on the next launch.",
     "codex-full": "Codex CLI full screen will open on the next launch (best in kitty or Ghostty).",
+    "space": "Space will open on the next launch.",
     "terminal": "Classic Legacy will open on the next launch.",
 }
 # Kvist Glass (frontends/tui/glass): a Rust program, built with `cargo build --release`.
@@ -1161,11 +1165,40 @@ def find_glass() -> str | None:
     return None
 
 
+# How long the note about a terminal too plain for the chosen interface stays before Space opens.
+_FALLBACK_SECONDS = 3
+
+
+def _fall_back_to_space(args: argparse.Namespace, interface: str, reason: str) -> int | None:
+    """The terminal cannot draw ``interface`` (Classic, Voice): say so, wait a moment, open Space.
+
+    Space is plain text cells and runs in any terminal, so the person gets something a little simpler
+    instead of nothing. None when Space is not here either: the caller then opens the Ink UI.
+    """
+    import time
+
+    if find_space() is None:
+        print(f"{reason}\nUsing the Ink UI.", file=sys.stderr)
+        return None
+    print(
+        f"Sorry, {interface} can't run in this terminal.\n{reason}\n\n"
+        f"Space will open in {_FALLBACK_SECONDS} seconds instead: a simpler interface that works in any terminal.\n"
+        "Press Ctrl+C to cancel.",
+        file=sys.stderr,
+    )
+    try:
+        time.sleep(_FALLBACK_SECONDS)
+    except KeyboardInterrupt:
+        return 130
+    return launch_space(args)
+
+
 def launch_glass(args: argparse.Namespace) -> int | None:
     """Run Kvist Glass with this program as its core; None when it cannot run here.
 
     Glass draws with the kitty graphics protocol and refuses any other terminal itself
-    (``--check``), so the reason is printed and the caller falls back to the Ink UI.
+    (``--check``): the reason is printed and Space opens after a few seconds (the Ink UI
+    when Space is not built either).
     Exit code 64 means the person picked another interface with ``/tui``.
     """
     import json
@@ -1176,11 +1209,7 @@ def launch_glass(args: argparse.Namespace) -> int | None:
     if not force and not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
     if not force and os.name == "nt":
-        print(
-            "Classic needs kitty graphics, which Windows terminals do not have. Using the Ink UI.",
-            file=sys.stderr,
-        )
-        return None
+        return _fall_back_to_space(args, "Classic", "it needs kitty graphics, which Windows terminals do not have.")
     glass = find_glass()
     if glass is None:
         if force:
@@ -1197,8 +1226,7 @@ def launch_glass(args: argparse.Namespace) -> int | None:
         check = subprocess.run([glass, "--check"], stderr=subprocess.PIPE, text=True)
         if check.returncode != 0:
             reason = check.stderr.strip() or f"kvist-glass --check exited with {check.returncode}"
-            print(f"{reason}\nUsing the Ink UI.", file=sys.stderr)
-            return None
+            return _fall_back_to_space(args, "Classic", reason)
     core = _core_command(args)
     command = [glass, "--workspace", str(_launch_workspace(args))]
     if force:
@@ -1267,6 +1295,55 @@ def launch_codex(args: argparse.Namespace, frontend: str) -> int | None:
         return _switch_frontend(switch_file, args)
 
 
+# Kvist Space (frontends/tui/space): a Rust program, built with `cargo build --release`.
+_SPACE_BUILD = (
+    _APP_ROOT / "frontends" / "tui" / "space" / "target" / "release"
+    / ("kvist-space.exe" if os.name == "nt" else "kvist-space")
+)
+
+
+def find_space() -> str | None:
+    """Space's program: ``KVIST_SPACE``, then ``kvist-space`` on PATH, then a checkout's build."""
+    import shutil
+
+    for candidate in (os.environ.get("KVIST_SPACE"), shutil.which("kvist-space"), str(_SPACE_BUILD)):
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def launch_space(args: argparse.Namespace) -> int | None:
+    """Run Space with this program as its core.
+
+    None when it cannot run here: the reason is printed and the caller falls back to the Ink UI.
+    Exit code 64 means the person picked another interface with ``/tui``.
+    """
+    import subprocess
+    import tempfile
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    program = find_space()
+    if program is None:
+        print(
+            "Space is not built: run `cargo build --release` in frontends/tui/space "
+            "(or set KVIST_SPACE). Using the Ink UI.",
+            file=sys.stderr,
+        )
+        return None
+    command = [program, "--workspace", str(_launch_workspace(args))]
+    with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
+        switch_file = Path(scratch) / "frontend"
+        env = _frontend_environment(args, _core_command(args), KVIST_SWITCH_FILE=str(switch_file))
+        try:
+            code = subprocess.call(command, env=env)
+        except KeyboardInterrupt:
+            return 130
+        if code != _TUI_SWITCH_CODE:
+            return code
+        return _switch_frontend(switch_file, args)
+
+
 # The voice screen (frontends/voice/screen): a Rust program, built with `cargo build --release`.
 # frontends/voice/kvist-voice starts it together with the ears and the voice when it is present.
 _VOICE_DIR = _APP_ROOT / "frontends" / "voice"
@@ -1291,7 +1368,8 @@ def launch_voice(args: argparse.Namespace) -> int | None:
     """Run the voice screen with this program as its core; None when it cannot run here.
 
     The screen draws with the kitty graphics protocol and refuses any other terminal itself
-    (``--check``), so the reason is printed and the caller falls back to the Ink UI. The
+    (``--check``): the reason is printed and Space opens after a few seconds (the Ink UI
+    when Space is not built either). The
     ``kvist-voice`` launcher, when it ships beside the screen, adds the ears and the voice.
     Exit code 64 means the person picked another interface with ``/tui``.
     """
@@ -1302,11 +1380,7 @@ def launch_voice(args: argparse.Namespace) -> int | None:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
     if os.name == "nt":
-        print(
-            "Voice needs kitty graphics, which Windows terminals do not have. Using the Ink UI.",
-            file=sys.stderr,
-        )
-        return None
+        return _fall_back_to_space(args, "Voice", "it needs kitty graphics, which Windows terminals do not have.")
     screen = find_voice_screen()
     if screen is None:
         print(
@@ -1318,8 +1392,7 @@ def launch_voice(args: argparse.Namespace) -> int | None:
     check = subprocess.run([screen, "--check"], stderr=subprocess.PIPE, text=True)
     if check.returncode != 0:
         reason = check.stderr.strip() or f"kvist-voice-screen --check exited with {check.returncode}"
-        print(f"{reason}\nUsing the Ink UI.", file=sys.stderr)
-        return None
+        return _fall_back_to_space(args, "Voice", reason)
     core = _core_command(args)
     launcher = _VOICE_DIR / "kvist-voice"
     program = str(launcher) if launcher.is_file() and os.access(launcher, os.X_OK) else screen
@@ -1706,7 +1779,7 @@ def _switch_frontend(switch_file: Path, args: argparse.Namespace) -> int | None:
     except ValueError:
         print(f"Unknown interface '{chosen}'; using Classic Legacy.", file=sys.stderr)
         return None
-    if chosen not in TUI_FRONTENDS + ("glass", "voice", "opencode") + CODEX_FRONTENDS:
+    if chosen not in TUI_FRONTENDS + ("glass", "voice", "opencode", "space") + CODEX_FRONTENDS:
         return None
     args.frontend = chosen
     # Setup has just saved a provider; the interface it chose is the agent itself.
@@ -1725,6 +1798,11 @@ def _switch_frontend(switch_file: Path, args: argparse.Namespace) -> int | None:
         args.frontend = "tui"
     if chosen == "opencode":
         code = launch_opencode(args)
+        if code is not None:
+            return code
+        args.frontend = "tui"
+    if chosen == "space":
+        code = launch_space(args)
         if code is not None:
             return code
         args.frontend = "tui"
@@ -5322,6 +5400,12 @@ def main() -> None:
         if exit_code is not None:
             raise SystemExit(exit_code)
         # Bun or its packages are missing and the reason is printed; the Ink UI is the nearest interface.
+        args.frontend = "tui"
+    if not first_run and (args.frontend or get_saved_frontend()) == "space" and not args.no_banner:
+        exit_code = launch_space(args)
+        if exit_code is not None:
+            raise SystemExit(exit_code)
+        # Not built here, and the reason is printed; the Ink UI is the nearest interface.
         args.frontend = "tui"
     codex_frontend = args.frontend or get_saved_frontend()
     if not first_run and codex_frontend in CODEX_FRONTENDS and not args.no_banner:

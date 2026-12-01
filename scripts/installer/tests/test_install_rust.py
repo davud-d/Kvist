@@ -125,6 +125,32 @@ def test_the_codex_style_interface_is_skipped_without_rust_and_says_so(monkeypat
     assert steps == [cli.STEPS["codex_no_cargo"]]
 
 
+@pytest.mark.parametrize("windows", [False, True])
+def test_the_cli_build_includes_space_on_every_system(monkeypatch, tmp_path, windows):
+    built = tmp_path / "kvist-space"
+    monkeypatch.setattr(cli, "IS_WINDOWS", windows)
+    monkeypatch.setattr(cli, "SPACE_BINARY", built)
+    monkeypatch.setattr(cli, "find_cargo", lambda: "/usr/bin/cargo")
+    commands = []
+
+    def build(command, cwd=None):
+        commands.append((command, cwd))
+        built.write_text("")
+
+    monkeypatch.setattr(cli, "run_logged", build)
+    assert cli.build_space() is True
+    assert commands == [(["/usr/bin/cargo", "build", "--release", "--locked"], cli.SPACE_DIR)]
+
+
+def test_space_is_skipped_without_rust_and_says_so(monkeypatch, tmp_path):
+    steps = []
+    monkeypatch.setattr(cli, "SPACE_BINARY", tmp_path / "missing")
+    monkeypatch.setattr(cli, "find_cargo", lambda: None)
+    monkeypatch.setattr(cli, "show_step", lambda status, text: steps.append(text))
+    assert cli.build_space() is False
+    assert steps == [cli.STEPS["space_no_cargo"]]
+
+
 def test_windows_builds_no_glass(monkeypatch):
     monkeypatch.setattr(cli, "IS_WINDOWS", True)
     monkeypatch.setattr(cli, "find_cargo", lambda: pytest.fail("must not look for cargo"))

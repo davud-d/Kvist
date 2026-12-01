@@ -480,6 +480,7 @@ def test_installer_switch_starts_the_agent_instead_of_reopening_setup(monkeypatc
         ("/tui opencode", "terminal", "opencode"),
         ("/tui codex", "terminal", "codex"),
         ("/tui codex-full", "terminal", "codex-full"),
+        ("/tui space", "terminal", "space"),
         ("/tui", "opencode", "tui"),
         ("/tui", "voice", "tui"),
         ("/tui", "glass", "tui"),
@@ -661,6 +662,8 @@ def _glass(monkeypatch, tmp_path, check_code=0, check_err=""):
     glass.write_text("")
     glass.chmod(0o755)
     monkeypatch.setenv("KVIST_GLASS", str(glass))
+    # The fallback to Space is its own test; here a refusal leads to the Ink UI.
+    monkeypatch.setattr(main, "find_space", lambda: None)
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main.sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(main, "resolve_workspace_path", lambda raw: raw)
@@ -731,6 +734,7 @@ def _voice(monkeypatch, tmp_path, check_code=0, check_err=""):
     screen.chmod(0o755)
     monkeypatch.setenv("KVIST_VOICE_SCREEN", str(screen))
     monkeypatch.setattr(main, "_VOICE_DIR", tmp_path / "no-launcher")
+    monkeypatch.setattr(main, "find_space", lambda: None)
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main.sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(main, "resolve_workspace_path", lambda raw: raw)
@@ -826,9 +830,29 @@ def test_glass_and_voice_refuse_windows_terminals(monkeypatch, tmp_path, capsys,
         result = getattr(main, launch)(_tui_args(frontend=frontend))
 
     assert result is None
-    assert capsys.readouterr().err == (
-        f"{name} needs kitty graphics, which Windows terminals do not have. Using the Ink UI.\n"
-    )
+    assert capsys.readouterr().err == "it needs kitty graphics, which Windows terminals do not have.\nUsing the Ink UI.\n"
+
+
+@kitty_terminals_only
+@pytest.mark.parametrize(
+    ("frontend", "launch", "name"), [("glass", "launch_glass", "Classic"), ("voice", "launch_voice", "Voice")]
+)
+def test_a_terminal_too_plain_for_glass_or_voice_gets_space_after_a_pause(monkeypatch, tmp_path, capsys, frontend, launch, name):
+    _glass(monkeypatch, tmp_path, check_code=3, check_err="no kitty graphics here")
+    _voice(monkeypatch, tmp_path, check_code=3, check_err="no kitty graphics here")
+    monkeypatch.setattr(main, "find_space", lambda: "/opt/kvist-space")
+    waited = []
+    monkeypatch.setattr("time.sleep", waited.append)
+    monkeypatch.setattr(main, "launch_space", lambda args: 5)
+    monkeypatch.setattr(subprocess, "call", lambda *a, **kw: pytest.fail(f"{name} must not start"))
+
+    assert getattr(main, launch)(_tui_args(frontend=frontend)) == 5
+
+    said = capsys.readouterr().err
+    assert said.startswith(f"Sorry, {name} can't run in this terminal.\nno kitty graphics here\n")
+    assert "Space will open in 3 seconds" in said and "Ctrl+C to cancel" in said
+    assert waited == [main._FALLBACK_SECONDS]
+
 
 
 def test_tui_switch_to_voice_starts_it(monkeypatch, tmp_path):
@@ -1025,5 +1049,51 @@ def test_tui_switch_to_codex_starts_the_chosen_mode_and_falls_back_to_ink_when_i
     assert started == ["codex-full"]
 
     monkeypatch.setattr(main, "launch_codex", lambda args, frontend: None)
+    monkeypatch.setattr(main, "launch_tui", lambda args: f"launched {args.frontend}")
+    assert main._switch_frontend(switch, _tui_args(frontend="tui")) == "launched tui"
+
+
+def _space(monkeypatch, tmp_path):
+    program = tmp_path / "kvist-space"
+    program.write_text("")
+    program.chmod(0o755)
+    monkeypatch.setenv("KVIST_SPACE", str(program))
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(main.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(main, "resolve_workspace_path", lambda raw: raw)
+    return program
+
+
+def test_space_runs_with_this_program_as_its_core(monkeypatch, tmp_path):
+    program = _space(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(subprocess, "call", lambda command, env: calls.append((command, env)) or 0)
+
+    assert main.launch_space(_tui_args(frontend="space")) == 0
+
+    command, env = calls[0]
+    assert command == [str(program), "--workspace", "ws"]
+    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert "KVIST_SWITCH_FILE" in env
+
+
+def test_space_without_a_build_falls_back_and_says_why(monkeypatch, tmp_path, capsys):
+    _space(monkeypatch, tmp_path)
+    monkeypatch.setattr(subprocess, "call", lambda command, env: pytest.fail("must not start"))
+    monkeypatch.setenv("KVIST_SPACE", str(tmp_path / "missing"))
+    monkeypatch.setattr(main, "_SPACE_BUILD", tmp_path / "missing")
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert main.launch_space(_tui_args(frontend="space")) is None
+    assert "frontends/tui/space" in capsys.readouterr().err
+
+
+def test_tui_switch_to_space_starts_it_and_falls_back_to_ink_when_it_cannot(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "save_frontend", lambda value: None)
+    switch = tmp_path / "frontend"
+    switch.write_text("space\n", encoding="utf-8")
+    monkeypatch.setattr(main, "launch_space", lambda args: 7)
+    assert main._switch_frontend(switch, _tui_args(frontend="tui")) == 7
+
+    monkeypatch.setattr(main, "launch_space", lambda args: None)
     monkeypatch.setattr(main, "launch_tui", lambda args: f"launched {args.frontend}")
     assert main._switch_frontend(switch, _tui_args(frontend="tui")) == "launched tui"

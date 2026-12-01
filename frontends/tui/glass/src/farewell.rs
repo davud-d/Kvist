@@ -1,7 +1,8 @@
 // What stays on the terminal after the alternate screen is left: the Kvist mark, "Kvist agent
 // stopped." and the session to come back to. The same words as the Ink app's farewell.ts and
 // the classic terminal's `render_exit_message`. Kept as a copy in frontends/tui/glass and
-// frontends/voice/screen; a change here is made in the other by hand.
+// frontends/voice/screen; a change here is made in the other by hand. Space
+// (frontends/tui/space) compiles this very file (`#[path]`), so it changes with it.
 
 use std::path::Path;
 use std::process::Command;

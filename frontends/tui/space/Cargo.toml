@@ -1,0 +1,22 @@
+[package]
+name = "kvist-space"
+version = "0.1.0"
+edition = "2024"
+description = "Kvist Space: a full-screen terminal interface over a moving star field, for any terminal"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+crossterm = "0.29.0"
+pulldown-cmark = { version = "0.13.4", default-features = false }
+ratatui = "0.30.2"
+serde_json = "1.0.154"
+unicode-width = "0.2.2"
+
+[build-dependencies]
+serde_json = "1.0.154"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"

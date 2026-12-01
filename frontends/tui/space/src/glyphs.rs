@@ -1,0 +1,150 @@
+// The symbols of the interface. A terminal emulator's font has them all; the
+// Linux console's font has about the CP437 set (arrows, single box lines,
+// shades, half blocks, √), so there every symbol outside it has a stand-in.
+
+use std::sync::OnceLock;
+
+pub struct Glyphs {
+    pub spinner: &'static [&'static str],
+    pub done: &'static str,
+    pub failed: &'static str,
+    pub nested: &'static str,
+    pub read: &'static str,
+    pub write: &'static str,
+    pub shell: &'static str,
+    pub search: &'static str,
+    pub web_search: &'static str,
+    pub page: &'static str,
+    pub browser: &'static str,
+    pub other: &'static str,
+    pub thought: &'static str,
+    pub error: &'static str,
+    pub bullet: &'static str,
+    pub ellipsis: &'static str,
+    pub rule: &'static str,
+    pub bar_full: &'static str,
+    pub bar_empty: &'static str,
+    pub corners: [&'static str; 4],
+    /// The thought bubble's frame: top left, top, top right, left, right, bottom left, bottom, bottom right.
+    pub bubble: [&'static str; 8],
+    pub line_v: &'static str,
+    pub closed: &'static str,
+    pub opened: &'static str,
+    pub pointer: &'static str,
+    pub star_far: &'static [&'static str],
+    pub star_mid: &'static [&'static str],
+    pub star_near: &'static [&'static str],
+    pub meteor: &'static str,
+    pub meteor_tail: &'static str,
+    pub wanted: &'static str,
+    pub minus: &'static str,
+    pub approx: &'static str,
+    pub dash: &'static str,
+}
+
+const UNICODE: Glyphs = Glyphs {
+    spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+    done: "✓",
+    failed: "✗",
+    nested: "↳",
+    read: "→",
+    write: "←",
+    shell: "$",
+    search: "✱",
+    web_search: "◈",
+    page: "%",
+    browser: "◉",
+    other: "⚙",
+    thought: "┃",
+    error: "✗",
+    bullet: "•",
+    ellipsis: "…",
+    rule: "─",
+    bar_full: "█",
+    bar_empty: "░",
+    corners: ["╭", "╮", "╰", "╯"],
+    bubble: ["▛", "▀", "▜", "▌", "▐", "▙", "▄", "▟"],
+    line_v: "│",
+    closed: "▸",
+    opened: "▾",
+    pointer: "›",
+    star_far: &["."],
+    star_mid: &["·", "·", "∙"],
+    star_near: &["*", "+", "✦"],
+    meteor: "✦",
+    meteor_tail: "·",
+    wanted: "★★★★★",
+    minus: "−",
+    approx: "≈",
+    dash: "—",
+};
+
+const CONSOLE: Glyphs = Glyphs {
+    spinner: &["|", "/", "-", "\\"],
+    done: "√",
+    failed: "x",
+    nested: "└",
+    read: "→",
+    write: "←",
+    shell: "$",
+    search: "*",
+    web_search: "?",
+    page: "%",
+    browser: "@",
+    other: "·",
+    thought: "│",
+    error: "x",
+    bullet: "-",
+    ellipsis: "...",
+    rule: "─",
+    bar_full: "█",
+    bar_empty: "░",
+    corners: ["┌", "┐", "└", "┘"],
+    bubble: ["┌", "─", "┐", "│", "│", "└", "─", "┘"],
+    line_v: "│",
+    closed: "►",
+    opened: "▼",
+    pointer: ">",
+    star_far: &["."],
+    star_mid: &["·", "∙"],
+    star_near: &["*", "+"],
+    meteor: "*",
+    meteor_tail: "·",
+    wanted: "*****",
+    minus: "-",
+    approx: "~",
+    dash: "-",
+};
+
+pub fn for_term(term: &str) -> &'static Glyphs {
+    if term == "linux" { &CONSOLE } else { &UNICODE }
+}
+
+pub fn glyphs() -> &'static Glyphs {
+    static CHOSEN: OnceLock<&'static Glyphs> = OnceLock::new();
+    CHOSEN.get_or_init(|| for_term(&std::env::var("TERM").unwrap_or_default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every symbol of the console set is in CP437 (plus ASCII), which the console fonts carry.
+    #[test]
+    fn the_console_set_stays_inside_cp437() {
+        const CP437: &str = "→←↑↓│─┌┐└┘├┤┬┴┼░▒▓█▀▄▌▐■►▼√·∙≈±°";
+        let g = for_term("linux");
+        let mut all: Vec<&str> = vec![
+            g.done, g.failed, g.nested, g.read, g.write, g.shell, g.search, g.web_search, g.page, g.browser,
+            g.other, g.thought, g.error, g.bullet, g.ellipsis, g.rule, g.bar_full, g.bar_empty, g.meteor, g.meteor_tail,
+            g.wanted, g.minus, g.approx, g.dash, g.line_v, g.closed, g.opened, g.pointer,
+        ];
+        all.extend(g.spinner);
+        all.extend(g.corners);
+        all.extend(g.bubble);
+        all.extend(g.star_far.iter().chain(g.star_mid).chain(g.star_near));
+        for symbol in all {
+            assert!(symbol.chars().all(|c| c.is_ascii() || CP437.contains(c)), "{symbol}");
+        }
+    }
+}

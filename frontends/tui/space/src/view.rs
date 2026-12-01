@@ -1,0 +1,619 @@
+// Drawing a frame: the stars first, then the conversation column, the input
+// with its status and footer, the side panel, and on top whatever is open (a
+// dialog, the command list, a file's changes). Everything clickable is
+// recorded as a hit rectangle; the one under the pointer gets a grey
+// background at the end, which is the interface's whole hover effect.
+
+use std::time::Instant;
+
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Line;
+use unicode_width::UnicodeWidthStr;
+
+use crate::app::{App, Viewer};
+use crate::chat::{self, line_width};
+use crate::glyphs::glyphs;
+use crate::logo;
+use crate::slash;
+use crate::markdown::{keep_indent, wrap};
+use crate::palette::Palette;
+use crate::sidebar::{self, Panel, fit};
+use crate::state::AskKind;
+use crate::strings::strings;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// Open or close a conversation item.
+    Item(usize),
+    /// Show a file's changes.
+    File(usize),
+    /// A dialog's choice.
+    Choice(usize),
+    Yes,
+    Always,
+    No,
+    /// An entry of the command list.
+    Slash(usize),
+    /// Stop the turn.
+    Stop,
+    /// Back to the newest message.
+    Bottom,
+}
+
+pub type Hits = Vec<(Rect, Hit)>;
+
+/// Text at (`x`, `y`), at most `width` cells.
+pub fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, width: usize, style: Style) {
+    if width > 0 && y < buf.area.bottom() && x < buf.area.right() {
+        let room = usize::from(buf.area.right() - x).min(width);
+        buf.set_stringn(x, y, text, room, style);
+    }
+}
+
+pub fn fill(buf: &mut Buffer, area: Rect, style: Style) {
+    let area = area.intersection(buf.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.reset();
+                cell.set_style(style);
+            }
+        }
+    }
+}
+
+/// A box outline in `style` with rounded corners (square ones on the console).
+fn frame_box(buf: &mut Buffer, area: Rect, style: Style) {
+    if area.width < 2 || area.height < 2 {
+        return;
+    }
+    let g = glyphs();
+    let inner = usize::from(area.width - 2);
+    put(buf, area.x, area.y, &format!("{}{}{}", g.corners[0], g.rule.repeat(inner), g.corners[1]), usize::from(area.width), style);
+    put(buf, area.x, area.bottom() - 1, &format!("{}{}{}", g.corners[2], g.rule.repeat(inner), g.corners[3]), usize::from(area.width), style);
+    for y in area.y + 1..area.bottom() - 1 {
+        put(buf, area.x, y, g.line_v, 1, style);
+        put(buf, area.right() - 1, y, g.line_v, 1, style);
+    }
+}
+
+pub struct Areas {
+    pub main: Rect,
+    /// The conversation, or on the first screen the logo and the lines under it.
+    pub chat: Rect,
+    pub status: Rect,
+    pub input: Rect,
+    pub footer: Rect,
+    pub sidebar: Option<Rect>,
+    /// The first screen: no conversation yet, the input in the middle under the logo.
+    pub home: bool,
+}
+
+/// Rows of the first screen above the input: the logo, a gap, the tagline, the folder, a gap.
+fn home_rows(screen: Rect) -> u16 {
+    logo::Size::for_room(screen.width, screen.height).rows() + 4
+}
+
+/// Where everything goes. `home`: nothing was said yet, so there is no side panel and the
+/// input sits in the middle under the logo, as OpenCode's first screen has it.
+pub fn areas(screen: Rect, input_rows: u16, home: bool) -> Areas {
+    let sidebar = (!home && screen.width >= 110 && screen.height >= 16)
+        .then(|| Rect::new(screen.right() - sidebar::WIDTH, screen.y, sidebar::WIDTH, screen.height));
+    let main_width = screen.width - sidebar.map_or(0, |s| s.width);
+    let main = Rect::new(screen.x, screen.y, main_width, screen.height);
+    let most = if home { 76 } else { 100 };
+    let width = main.width.saturating_sub(4).min(most).max(10.min(main.width));
+    let x = main.x + (main.width - width) / 2;
+    let input_height = (input_rows.clamp(1, 8) + 2).min(main.height.saturating_sub(4).max(3));
+    if home {
+        let block = home_rows(screen) + input_height + 1;
+        let top = main.y + main.height.saturating_sub(block) / 2;
+        let chat = Rect::new(main.x, top, main.width, home_rows(screen));
+        let input = Rect::new(x, top + home_rows(screen), width, input_height);
+        let footer = Rect::new(x, input.bottom(), width, 1);
+        let status = Rect::new(x, input.y.saturating_sub(1), width, 1);
+        return Areas { main, chat, status, input, footer, sidebar, home };
+    }
+    let footer = Rect::new(x, main.bottom().saturating_sub(1), width, 1);
+    let input = Rect::new(x, footer.y.saturating_sub(input_height), width, input_height);
+    let status = Rect::new(x, input.y.saturating_sub(1), width, 1);
+    let chat = Rect::new(x, main.y + 1, width, status.y.saturating_sub(main.y + 2));
+    Areas { main, chat, status, input, footer, sidebar, home }
+}
+
+fn spinner(now: Instant, start: Instant) -> &'static str {
+    let frames = glyphs().spinner;
+    let tick = (now.saturating_duration_since(start).as_millis() / 80) as usize;
+    frames[tick % frames.len()]
+}
+
+impl App {
+    pub fn draw(&mut self, frame: &mut Frame) {
+        let now = Instant::now();
+        let screen = frame.area();
+        self.hits.clear();
+        let palette = self.palette;
+        let home = self.session.items.is_empty();
+        let inner = areas(screen, 1, home).input.width.saturating_sub(4);
+        let (input_rows, _) = self.input.rows(inner, false);
+        let areas = areas(screen, input_rows.len() as u16, home);
+        let t = now.saturating_duration_since(self.start).as_secs_f32();
+        self.field.draw(frame.buffer_mut(), screen, t, &palette);
+        if home {
+            self.chat_area = None;
+            self.welcome(frame.buffer_mut(), areas.chat);
+        } else {
+            self.conversation(frame.buffer_mut(), areas.chat, now);
+        }
+        self.status_line(frame.buffer_mut(), areas.status, now);
+        let cursor = self.input_box(frame.buffer_mut(), areas.input, now);
+        self.footer(frame.buffer_mut(), areas.footer, now);
+        if let Some(area) = areas.sidebar {
+            let panel = Panel {
+                session: &self.session,
+                palette: &palette,
+                elapsed: now.saturating_duration_since(self.start),
+                idle_for: now.saturating_duration_since(self.last_key),
+                thought_seed: self.thought_seed,
+            };
+            panel.draw(frame.buffer_mut(), area, &mut self.hits);
+        }
+        let mut cursor = cursor;
+        if self.session.asks.front().is_some() {
+            cursor = self.dialog(frame.buffer_mut(), areas.main);
+        } else if self.viewer.is_some() {
+            self.viewer_overlay(frame.buffer_mut(), areas.main);
+            cursor = None;
+        } else {
+            self.slash_list(frame.buffer_mut(), areas.input, areas.main, areas.home);
+        }
+        self.toasts(frame.buffer_mut(), areas.main, now);
+        self.hover(frame.buffer_mut());
+        if let Some(position) = cursor {
+            frame.set_cursor_position(position);
+        }
+    }
+
+    /// The grey under whatever the pointer is over.
+    fn hover(&self, buf: &mut Buffer) {
+        let Some((x, y)) = self.mouse else { return };
+        // A selection is what the pointer made; the grey would hide it.
+        if self.selection.is_some() && self.chat_area.is_some_and(|a| a.contains(Position { x, y })) {
+            return;
+        }
+        let Some((rect, _)) = self.hits.iter().rev().find(|(rect, _)| rect.contains(Position { x, y })) else { return };
+        let rect = rect.intersection(buf.area);
+        for cy in rect.top()..rect.bottom() {
+            for cx in rect.left()..rect.right() {
+                if let Some(cell) = buf.cell_mut((cx, cy)) {
+                    cell.set_bg(self.palette.hover);
+                    // Whatever is under the pointer reads white on the grey.
+                    let p = &self.palette;
+                    if [p.black, p.gray, p.faint].contains(&cell.fg) {
+                        cell.set_fg(self.palette.white);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn hit_at(&self, x: u16, y: u16) -> Option<Hit> {
+        self.hits.iter().rev().find(|(rect, _)| rect.contains(Position { x, y })).map(|(_, hit)| *hit)
+    }
+
+    /// The first screen above the input: the Kvist logo, what Kvist is, and the folder.
+    fn welcome(&self, buf: &mut Buffer, area: Rect) {
+        let p = &self.palette;
+        let s = strings();
+        let size = logo::Size::for_room(area.width, buf.area.height);
+        let top = area.y;
+        let width = logo::width(size);
+        let x = area.x + area.width.saturating_sub(width) / 2;
+        fill(buf, Rect::new(x, top, width.min(area.width), size.rows()), Style::default().bg(p.black));
+        logo::draw(buf, x, top, size, p);
+        let lines: [(String, Style); 2] = [
+            (s.welcome.to_string(), Style::default().fg(p.gray).bg(p.black)),
+            (
+                self.session.location.clone(),
+                Style::default().fg(p.faint).bg(p.black),
+            ),
+        ];
+        for (i, (text, style)) in lines.iter().enumerate() {
+            let text = fit(text, usize::from(area.width), false);
+            let w = text.width() as u16;
+            put(buf, area.x + area.width.saturating_sub(w) / 2, top + size.rows() + 1 + i as u16, &text, usize::from(area.width), *style);
+        }
+    }
+
+    fn conversation(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
+        let key = (self.session.revision, area.width);
+        if self.layout_key != key {
+            self.rows = chat::layout(&self.session, area.width, &self.palette);
+            self.layout_key = key;
+        }
+        let total = self.rows.len();
+        let height = usize::from(area.height);
+        self.scroll = self.scroll.min(total.saturating_sub(height));
+        let end = total - self.scroll;
+        // Short conversations start at the top, like a chat.
+        let start = end.saturating_sub(height);
+        self.chat_area = Some(area);
+        self.view_start = start;
+        let spin = spinner(now, self.start);
+        for (n, row) in self.rows[start..end].iter().enumerate() {
+            let y = area.y + n as u16;
+            let x = area.x + row.x;
+            let width = line_width(&row.line) as u16;
+            let clear = row.fill.map_or(width, |(w, _)| w);
+            fill(buf, Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1), Style::default().bg(self.palette.black));
+            if let Some((w, color)) = row.fill {
+                fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
+            }
+            let mut line = row.line.clone();
+            if row.spin
+                && let Some(first) = line.spans.first_mut()
+            {
+                first.content = format!("{spin} ").into();
+            }
+            buf.set_line(x, y, &line, area.width.saturating_sub(row.x));
+            if let Some(target) = row.target {
+                self.hits.push((Rect::new(area.x, y, area.width, 1), crate::view::Hit::Item(target)));
+            }
+        }
+        self.paint_selection(buf, area, start, end);
+        if self.scroll > 0 {
+            let label = format!(" {} ", "↓");
+            let x = area.right().saturating_sub(4);
+            put(buf, x, area.bottom().saturating_sub(1), &label, 3, Style::default().fg(self.palette.black).bg(self.palette.white));
+            self.hits.push((Rect::new(x, area.bottom().saturating_sub(1), 3, 1), Hit::Bottom));
+        }
+    }
+
+    /// Claude Code's selection: the text keeps its colour on a blue ground, running from where the drag
+    /// began to the right edge, whole rows between, and from the left edge to where it ends.
+    fn paint_selection(&self, buf: &mut Buffer, area: Rect, start: usize, end: usize) {
+        let Some(selection) = self.selection else { return };
+        let ((top_row, top_col), (bottom_row, bottom_col)) = selection.ordered();
+        for row in top_row.max(start)..=bottom_row.min(end.saturating_sub(1)) {
+            if row < start || row >= end {
+                continue;
+            }
+            let from = if row == top_row { top_col } else { 0 };
+            let to = if row == bottom_row { bottom_col } else { area.width.saturating_sub(1) };
+            let y = area.y + (row - start) as u16;
+            let text_end = self.rows.get(row).map_or(0, |r| r.x + line_width(&r.line) as u16);
+            for x in from..=to.min(area.width.saturating_sub(1)) {
+                if let Some(cell) = buf.cell_mut((area.x + x, y)) {
+                    // Past the row's text the stars are the backdrop, not something selected.
+                    if x >= text_end {
+                        cell.set_symbol(" ");
+                    }
+                    cell.set_bg(self.palette.selection);
+                }
+            }
+        }
+    }
+
+    fn status_line(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
+        let p = self.palette;
+        let s = strings();
+        if let Some(notice) = &self.session.closed {
+            put(buf, area.x, area.y, &fit(if notice.is_empty() { s.session_closed } else { notice }, usize::from(area.width), false), usize::from(area.width), Style::default().fg(p.gray).bg(p.black));
+            return;
+        }
+        if !self.session.busy {
+            return;
+        }
+        let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
+        let text = format!("{} {}{}  {}", spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since));
+        put(buf, area.x, area.y, &text, usize::from(area.width), Style::default().fg(p.white).bg(p.black));
+        let hint = if self.stop_armed(now) { s.stop_again } else { s.stop_hint };
+        let w = hint.width() as u16 + 2;
+        let x = area.right().saturating_sub(w);
+        put(buf, x, area.y, &format!(" {hint} "), usize::from(w), Style::default().fg(p.gray).bg(p.black));
+        self.hits.push((Rect::new(x, area.y, w, 1), Hit::Stop));
+    }
+
+    /// The input box; returns where the cursor goes.
+    fn input_box(&self, buf: &mut Buffer, area: Rect, now: Instant) -> Option<Position> {
+        let p = self.palette;
+        fill(buf, area, Style::default().bg(p.black));
+        if !self.session.ready {
+            self.starting_box(buf, area, now);
+            return None;
+        }
+        let border = if self.session.busy { p.faint } else { p.gray };
+        frame_box(buf, area, Style::default().fg(border).bg(p.black));
+        let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
+        if self.input.is_empty() {
+            let s = strings();
+            let hint = if self.session.busy { s.placeholder_busy } else { s.placeholder };
+            put(buf, inner.x, inner.y, &fit(hint, usize::from(inner.width), false), usize::from(inner.width), Style::default().fg(p.faint));
+            return Some(Position::new(inner.x, inner.y));
+        }
+        let (rows, (cursor_row, cursor_col)) = self.input.rows(inner.width, false);
+        let visible = usize::from(inner.height);
+        let first = (cursor_row + 1).saturating_sub(visible);
+        for (n, row) in rows.iter().skip(first).take(visible).enumerate() {
+            put(buf, inner.x, inner.y + n as u16, row, usize::from(inner.width), Style::default().fg(p.white));
+        }
+        Some(Position::new(inner.x + cursor_col, inner.y + (cursor_row - first) as u16))
+    }
+
+    /// In the input's place while the core starts (it takes a few seconds), or why it could not.
+    fn starting_box(&self, buf: &mut Buffer, area: Rect, now: Instant) {
+        let p = self.palette;
+        frame_box(buf, area, Style::default().fg(p.faint).bg(p.black));
+        let inner = usize::from(area.width.saturating_sub(4));
+        let (text, style) = match &self.core_error {
+            Some(error) => (format!("Kvist couldn't start: {error}"), Style::default().fg(p.red)),
+            None => (format!("{} Kvist is starting up, just a moment{}", spinner(now, self.start), glyphs().ellipsis), Style::default().fg(p.gray)),
+        };
+        put(buf, area.x + 2, area.y + 1, &fit(&text, inner, false), inner, style);
+    }
+
+    fn footer(&self, buf: &mut Buffer, area: Rect, now: Instant) {
+        let p = self.palette;
+        let s = strings();
+        let left = [self.session.role.as_str(), self.session.model.as_str(), self.session.effort.as_str()]
+            .iter()
+            .filter(|x| !x.is_empty() && **x != "false")
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        // Enter, new lines and quitting need no words; only a selection says how to copy it, as Claude Code does.
+        let right = if self.selection.is_some() { s.copy_hint.to_string() } else { String::new() };
+        let _ = now;
+        let right_width = right.width() as u16;
+        let left = fit(&left, usize::from(area.width.saturating_sub(right_width + 2)), false);
+        put(buf, area.x + 1, area.y, &left, usize::from(area.width), Style::default().fg(p.gray).bg(p.black));
+        if right_width + 2 + left.width() as u16 <= area.width {
+            put(buf, area.right() - right_width - 1, area.y, &right, usize::from(right_width), Style::default().fg(p.faint).bg(p.black));
+        }
+    }
+
+    /// The commands that start with what is typed, above the input.
+    fn slash_list(&mut self, buf: &mut Buffer, input: Rect, main: Rect, home: bool) {
+        let matches = self.menu();
+        if matches.is_empty() {
+            return;
+        }
+        let p = self.palette;
+        let chosen = self.chosen();
+        let (below, shown) = list_place(matches.len(), input, main, home);
+        if shown == 0 {
+            return;
+        }
+        let start = slash::window_start(matches.len(), chosen, shown);
+        let height = shown as u16 + 2;
+        let y = if below { input.bottom() } else { input.y.saturating_sub(height) };
+        let area = Rect::new(input.x, y, input.width, height);
+        let russian = strings().russian;
+        fill(buf, area, Style::default().bg(p.black));
+        frame_box(buf, area, Style::default().fg(p.gray).bg(p.black));
+        let name_width = slash::name_width().min(24) + 1;
+        for (n, command) in matches.iter().enumerate().skip(start).take(shown) {
+            let y = area.y + 1 + (n - start) as u16;
+            let selected = n == chosen;
+            let row = Rect::new(area.x + 1, y, area.width - 2, 1);
+            if selected {
+                fill(buf, row, Style::default().bg(p.white));
+            }
+            let (fg, dim) = if selected { (p.black, p.black) } else { (p.white, p.gray) };
+            let bg = if selected { p.white } else { p.black };
+            put(buf, row.x + 1, y, &format!("/{}", command.name), name_width, Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD));
+            let detail = fit(command.hint(russian), usize::from(row.width).saturating_sub(name_width + 4), false);
+            put(buf, row.x + 3 + name_width as u16, y, &detail, usize::from(row.width), Style::default().fg(dim).bg(bg));
+            self.hits.push((row, Hit::Slash(n)));
+        }
+    }
+
+    /// The front question: a box in the middle of the conversation. Returns the cursor of a text answer.
+    fn dialog(&mut self, buf: &mut Buffer, main: Rect) -> Option<Position> {
+        let p = self.palette;
+        let s = strings();
+        let ask = self.session.asks.front()?.clone();
+        let width = main.width.saturating_sub(6).min(76).max(20.min(main.width));
+        let inner = usize::from(width.saturating_sub(4));
+        let bold = Style::default().fg(p.white).add_modifier(Modifier::BOLD);
+        let title = wrap(&[(ask.title.clone(), bold)], inner, &[], &[]);
+        let body_style = Style::default().fg(p.gray);
+        let body: Vec<Line> = ask
+            .body
+            .lines()
+            .flat_map(|line| {
+                let style = if looks_like_patch(&ask.body) { chat::patch_style(line, &p) } else { body_style };
+                wrap(&[(keep_indent(line), style)], inner, &[], &[])
+            })
+            .collect();
+        let help = if ask.help.is_empty() { Vec::new() } else { wrap(&[(ask.help.clone(), Style::default().fg(p.faint))], inner, &[], &[]) };
+        let choices_rows = match ask.kind {
+            AskKind::Choice => ask.choices.len().min(10) as u16,
+            AskKind::Confirm => 1,
+            AskKind::Text | AskKind::Secret => 3,
+        };
+        let fixed = title.len() as u16 + help.len() as u16 + choices_rows + 5;
+        let body_room = main.height.saturating_sub(fixed + 2).min(body.len() as u16);
+        let height = fixed + body_room + u16::from(body_room > 0);
+        let area = Rect::new(main.x + (main.width - width) / 2, main.y + main.height.saturating_sub(height) / 2, width, height.min(main.height));
+        fill(buf, area, Style::default().bg(p.black));
+        frame_box(buf, area, Style::default().fg(p.white).bg(p.black));
+        let x = area.x + 2;
+        let mut y = area.y + 1;
+        for line in &title {
+            buf.set_line(x, y, line, inner as u16);
+            y += 1;
+        }
+        y += 1;
+        if body_room > 0 {
+            let most = body.len().saturating_sub(usize::from(body_room));
+            self.dialog_scroll = self.dialog_scroll.min(most);
+            for line in body.iter().skip(self.dialog_scroll).take(usize::from(body_room)) {
+                buf.set_line(x, y, line, inner as u16);
+                y += 1;
+            }
+            y += 1;
+        }
+        let mut cursor = None;
+        match ask.kind {
+            AskKind::Choice => {
+                let shown = ask.choices.len().min(10);
+                let start = self.dialog_selected.saturating_sub(shown.saturating_sub(1)).min(ask.choices.len() - shown);
+                for (n, choice) in ask.choices.iter().enumerate().skip(start).take(shown) {
+                    let row = Rect::new(area.x + 1, y, area.width - 2, 1);
+                    let selected = n == self.dialog_selected;
+                    let (fg, bg) = if selected { (p.black, p.white) } else { (p.white, p.black) };
+                    if selected {
+                        fill(buf, row, Style::default().bg(bg));
+                    }
+                    let mark = if selected { glyphs().pointer } else { " " };
+                    let label = format!("{mark} {}", choice.label);
+                    put(buf, row.x + 1, y, &label, usize::from(row.width - 2), Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD));
+                    let used = label.width() as u16 + 3;
+                    if !choice.detail.is_empty() && used < row.width {
+                        let detail = fit(&choice.detail, usize::from(row.width - used - 1), false);
+                        put(buf, row.x + used, y, &detail, usize::from(row.width - used), Style::default().fg(if selected { p.black } else { p.gray }).bg(bg));
+                    }
+                    self.hits.push((row, Hit::Choice(n)));
+                    y += 1;
+                }
+            }
+            AskKind::Confirm => {
+                let mut bx = x;
+                for (n, hit) in crate::app::confirm_buttons(&ask).into_iter().enumerate() {
+                    let label = match hit {
+                        Hit::Yes => s.yes,
+                        Hit::Always => s.always,
+                        _ => s.no,
+                    };
+                    let text = format!("  {label}  ");
+                    let w = text.width() as u16;
+                    let selected = self.dialog_selected == n;
+                    let style = if selected { Style::default().fg(p.black).bg(p.white).add_modifier(Modifier::BOLD) } else { Style::default().fg(p.white).bg(p.raised) };
+                    put(buf, bx, y, &text, usize::from(w), style);
+                    self.hits.push((Rect::new(bx, y, w, 1), hit));
+                    bx += w + 2;
+                }
+                y += 1;
+            }
+            AskKind::Text | AskKind::Secret => {
+                let field = Rect::new(x, y, inner as u16, 3);
+                frame_box(buf, field, Style::default().fg(p.gray).bg(p.black));
+                let (rows, (row, col)) = self.answer.rows(field.width.saturating_sub(4), ask.kind == AskKind::Secret);
+                let shown = rows.get(row).cloned().unwrap_or_default();
+                put(buf, field.x + 2, y + 1, &shown, usize::from(field.width.saturating_sub(4)), Style::default().fg(p.white));
+                cursor = Some(Position::new(field.x + 2 + col, y + 1));
+                y += 3;
+            }
+        }
+        for line in &help {
+            buf.set_line(x, y, line, inner as u16);
+            y += 1;
+        }
+        let keys = match ask.kind {
+            AskKind::Text | AskKind::Secret => s.text_keys,
+            _ => s.dialog_keys,
+        };
+        put(buf, x, area.bottom() - 2, keys, inner, Style::default().fg(p.faint));
+        self.dialog_area = Some(area);
+        cursor
+    }
+
+    /// The core's notices, top right of the conversation (left of the side panel), newest on top.
+    fn toasts(&self, buf: &mut Buffer, main: Rect, now: Instant) {
+        let p = self.palette;
+        let width = main.width.saturating_sub(4).min(44);
+        if width < 12 {
+            return;
+        }
+        let mut y = main.y + 1;
+        for toast in self.live_toasts(now).iter().rev().take(4) {
+            let style = Style::default().fg(if toast.error { p.red } else { p.white });
+            let lines = wrap(&[(toast.text.clone(), style)], usize::from(width - 4), &[], &[]);
+            let lines = &lines[..lines.len().min(4)];
+            let area = Rect::new(main.right() - width - 2, y, width, lines.len() as u16 + 2);
+            if area.bottom() > main.bottom() {
+                break;
+            }
+            fill(buf, area, Style::default().bg(p.black));
+            frame_box(buf, area, Style::default().fg(if toast.error { p.red } else { p.gray }).bg(p.black));
+            for (n, line) in lines.iter().enumerate() {
+                buf.set_line(area.x + 2, area.y + 1 + n as u16, line, width - 4);
+            }
+            y = area.bottom();
+        }
+    }
+
+    fn viewer_overlay(&mut self, buf: &mut Buffer, main: Rect) {
+        let p = self.palette;
+        let Some(viewer) = self.viewer.as_mut() else { return };
+        let area = Rect::new(main.x + 2, main.y + 1, main.width.saturating_sub(4), main.height.saturating_sub(2));
+        fill(buf, area, Style::default().bg(p.black));
+        frame_box(buf, area, Style::default().fg(p.white).bg(p.black));
+        let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(3));
+        put(buf, inner.x, area.y, &format!(" {} ", viewer.title), usize::from(inner.width), Style::default().fg(p.white).bg(p.black).add_modifier(Modifier::BOLD));
+        let lines = viewer_lines(viewer, inner.width, &p);
+        let most = lines.len().saturating_sub(usize::from(inner.height));
+        viewer.scroll = viewer.scroll.min(most);
+        for (n, line) in lines.iter().skip(viewer.scroll).take(usize::from(inner.height)).enumerate() {
+            buf.set_line(inner.x, inner.y + n as u16, line, inner.width);
+        }
+        put(buf, inner.x, area.bottom() - 2, strings().viewer_keys, usize::from(inner.width), Style::default().fg(p.faint));
+    }
+}
+
+/// Where the command list opens and how many rows it shows, always all inside the screen. On the first
+/// screen it opens under the input; when fewer than five commands fit there and above has more room, above.
+fn list_place(count: usize, input: Rect, main: Rect, home: bool) -> (bool, usize) {
+    const MOST: usize = 8;
+    const ENOUGH: usize = 5;
+    let want = count.min(MOST);
+    let below = usize::from(main.bottom().saturating_sub(input.bottom())).saturating_sub(2);
+    let above = usize::from(input.y.saturating_sub(main.y)).saturating_sub(2);
+    let under = home && (below >= want.min(ENOUGH) || below >= above);
+    let room = if under { below } else { above };
+    (under, want.min(room))
+}
+
+fn viewer_lines(viewer: &Viewer, width: u16, palette: &Palette) -> Vec<Line<'static>> {
+    viewer.text.lines().flat_map(|line| wrap(&[(keep_indent(line), chat::patch_style(line, palette))], usize::from(width), &[], &[])).collect()
+}
+
+fn looks_like_patch(text: &str) -> bool {
+    text.lines().any(|l| l.starts_with("@@")) || text.starts_with("--- ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_side_panel_appears_on_wide_screens_only() {
+        assert!(areas(Rect::new(0, 0, 160, 50), 1, false).sidebar.is_some());
+        let narrow = areas(Rect::new(0, 0, 80, 25), 1, false);
+        assert!(narrow.sidebar.is_none());
+        assert!(narrow.chat.bottom() <= narrow.status.y && narrow.status.y < narrow.input.y && narrow.input.bottom() <= narrow.footer.y);
+    }
+
+    #[test]
+    fn the_command_list_stays_on_screen_and_moves_up_when_below_is_short() {
+        let main = Rect::new(0, 0, 120, 40);
+        assert_eq!(list_place(30, Rect::new(10, 20, 80, 3), main, true), (true, 8), "room below");
+        assert_eq!(list_place(30, Rect::new(10, 30, 80, 3), main, true), (true, 5), "five fit below");
+        assert_eq!(list_place(30, Rect::new(10, 33, 80, 3), main, true), (false, 8), "too short below, above it goes");
+        assert_eq!(list_place(3, Rect::new(10, 33, 80, 3), main, true), (false, 3), "a short list that does not fit below goes up whole");
+        assert_eq!(list_place(30, Rect::new(10, 36, 80, 3), main, false), (false, 8), "in a conversation it opens above");
+    }
+
+    #[test]
+    fn the_first_screen_has_no_panel_and_the_input_in_the_middle() {
+        let home = areas(Rect::new(0, 0, 160, 50), 1, true);
+        assert!(home.sidebar.is_none());
+        assert!(home.input.y > 15 && home.input.bottom() < 35, "{:?}", home.input);
+        assert_eq!(home.footer.y, home.input.bottom());
+        assert_eq!(home.chat.bottom(), home.input.y);
+    }
+}

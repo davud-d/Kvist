@@ -868,6 +868,7 @@ impl Voice {
             ("opencode", "OpenCode", others.frontend_opencode),
             ("codex", "Codex CLI", others.frontend_codex),
             ("codex-full", "Codex CLI full screen", others.frontend_codex_full),
+            ("space", "Space", others.frontend_space),
             ("voice", "Voice", s.voice_frontend_here),
             ("terminal", "Classic Legacy", others.frontend_classic),
         ]
@@ -3060,7 +3061,7 @@ mod tests {
         let ask = voice.ask.as_ref().expect("the picker opens");
         assert_eq!(ask.request_id, FRONTEND_REQUEST);
         let crate::dialog::Body::Choice { choices, .. } = &ask.body else { panic!("expected choices") };
-        assert_eq!(choices.len(), 8);
+        assert_eq!(choices.len(), 9);
         assert!(choices.iter().any(|choice| choice.value == "opencode" && choice.label == "OpenCode"));
         assert!(choices.iter().any(|choice| choice.value == "codex-full"));
         assert_ne!(voice.resolve(now), OrbState::Approval, "the picker is not an approval");

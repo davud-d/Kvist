@@ -74,6 +74,7 @@ export const FRONTENDS = [
   { value: "opencode", label: "OpenCode terminal", description: "OpenCode's interface on Kvist: tool blocks, diffs, themes (needs Bun)" },
   { value: "codex", label: "Codex CLI", description: "Any terminal; the conversation stays in the scrollback" },
   { value: "codex-full", label: "Codex CLI full screen", description: "Full screen, scrolled with the wheel (kitty, Ghostty)" },
+  { value: "space", label: "Space", description: "A chat over moving stars with a side panel (any terminal, the Linux console)" },
   { value: "glass", label: "Classic", description: "Over a photograph, glass cards and a live browser (kitty, Ghostty)" },
   { value: "voice", label: "Voice", description: "Talk to Kvist: an orb, a microphone and a voice (kitty, Ghostty)" },
   { value: "terminal", label: "Classic Legacy", description: "The original prompt_toolkit interface" },

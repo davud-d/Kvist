@@ -1,0 +1,1152 @@
+// The program's loop: start the core, turn its events into the session, draw
+// about fifteen frames a second (the stars never stop), and turn keys and the
+// mouse into messages for the core.
+
+use std::io;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Position, Rect};
+use serde_json::{Value, json};
+
+use crate::chat::Row;
+use crate::core::{self, Core, History, Message};
+use crate::input::Input;
+use crate::mascot;
+use crate::palette::Palette;
+use crate::stars::Field;
+use crate::slash::{self, Enter};
+use crate::state::{Ask, AskKind, Choice, Effect, Item, Session};
+use crate::strings::strings;
+use crate::term;
+use crate::view::Hit;
+
+/// Exit status that asks the launcher for another interface (`KVIST_SWITCH_FILE`).
+const SWITCH_FRONTEND: u8 = 64;
+const FRAME: Duration = Duration::from_millis(66);
+/// Esc a second time within this long stops the turn.
+const CONFIRM: Duration = Duration::from_secs(3);
+/// How long a notice stays, and how long Ctrl+C waits for its second press.
+const TOAST: Duration = Duration::from_secs(5);
+/// Clicks closer together than this make a double or triple click.
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+/// The id of the interface picker, which is answered here, not by the core.
+const INTERFACE_REQUEST: &str = "local:tui";
+const WHEEL_ROWS: usize = 3;
+/// The reasoning-effort levels, lowest first (the core's `effort` command, docs/UI_API.md §8c).
+const EFFORTS: [&str; 6] = ["false", "low", "medium", "high", "xhigh", "max"];
+
+pub struct Toast {
+    pub text: String,
+    pub error: bool,
+    at: Instant,
+}
+
+/// Text selected in the conversation, from where the drag began to where it is: (row, column).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: (usize, u16),
+    pub head: (usize, u16),
+}
+
+impl Selection {
+    /// The start and the end in reading order.
+    pub fn ordered(&self) -> ((usize, u16), (usize, u16)) {
+        if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) }
+    }
+}
+
+/// A left button held down in the conversation.
+#[derive(Clone, Copy)]
+struct Press {
+    at: (usize, u16),
+    dragged: bool,
+}
+
+pub struct Viewer {
+    pub title: String,
+    pub text: String,
+    pub scroll: usize,
+}
+
+pub struct App {
+    pub palette: Palette,
+    pub session: Session,
+    pub input: Input,
+    /// The answer being typed into a text dialog.
+    pub answer: Input,
+    pub core: Option<Core>,
+    pub core_error: Option<String>,
+    starting: Option<Receiver<Result<Core, String>>>,
+    history: Option<Receiver<Result<History, String>>>,
+    input_history: Option<Receiver<Result<Vec<String>, String>>>,
+    pub field: Field,
+    pub start: Instant,
+    pub last_key: Instant,
+    pub mouse: Option<(u16, u16)>,
+    pub hits: Vec<(Rect, Hit)>,
+    pub rows: Vec<Row>,
+    pub layout_key: (u64, u16),
+    /// Rows from the bottom of the conversation.
+    pub scroll: usize,
+    pub dialog_selected: usize,
+    pub dialog_scroll: usize,
+    pub dialog_area: Option<Rect>,
+    dialog_id: String,
+    /// The command list's chosen row.
+    pub pick: usize,
+    pub viewer: Option<Viewer>,
+    stop_at: Option<Instant>,
+    quit_at: Option<Instant>,
+    toasts: Vec<Toast>,
+    /// Where the conversation was drawn and its first visible row, to find what a click points at.
+    pub chat_area: Option<Rect>,
+    pub view_start: usize,
+    pub selection: Option<Selection>,
+    press: Option<Press>,
+    /// The last click: when, where and how many in a row.
+    last_click: Option<(Instant, (u16, u16), u8)>,
+    pub thought_seed: usize,
+    quit: bool,
+    exit_code: u8,
+}
+
+impl App {
+    fn new(palette: Palette, now: Instant) -> App {
+        App {
+            palette,
+            session: Session::new(),
+            input: Input::default(),
+            answer: Input::default(),
+            core: None,
+            core_error: None,
+            starting: None,
+            history: None,
+            input_history: None,
+            field: Field::new(now.elapsed().as_nanos() as u64 ^ u64::from(std::process::id())),
+            start: now,
+            last_key: now,
+            mouse: None,
+            hits: Vec::new(),
+            rows: Vec::new(),
+            layout_key: (u64::MAX, 0),
+            scroll: 0,
+            dialog_selected: 0,
+            dialog_scroll: 0,
+            dialog_area: None,
+            dialog_id: String::new(),
+            pick: 0,
+            viewer: None,
+            stop_at: None,
+            quit_at: None,
+            toasts: Vec::new(),
+            chat_area: None,
+            view_start: 0,
+            selection: None,
+            press: None,
+            last_click: None,
+            thought_seed: std::process::id() as usize,
+            quit: false,
+            exit_code: 0,
+        }
+    }
+
+    pub fn stop_armed(&self, now: Instant) -> bool {
+        self.stop_at.is_some_and(|at| now.saturating_duration_since(at) < CONFIRM)
+    }
+
+    pub fn quit_armed(&self, now: Instant) -> bool {
+        self.quit_at.is_some_and(|at| now.saturating_duration_since(at) < TOAST)
+    }
+
+    /// The notices still on screen, oldest first.
+    pub fn live_toasts(&self, now: Instant) -> Vec<&Toast> {
+        self.toasts.iter().filter(|t| now.saturating_duration_since(t.at) < TOAST).collect()
+    }
+
+    fn notify(&mut self, text: String, now: Instant) {
+        self.toast(text, false, now);
+    }
+
+    fn toast(&mut self, text: String, error: bool, now: Instant) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.toasts.retain(|t| now.saturating_duration_since(t.at) < TOAST);
+        self.toasts.push(Toast { text, error, at: now });
+    }
+
+    /// The commands the input is asking for: Glass's list, while no dialog is open and ↑ is not walking the history.
+    pub fn menu(&self) -> Vec<&'static slash::Command> {
+        if self.session.asks.front().is_some() || self.viewer.is_some() || self.input.browsing() {
+            return Vec::new();
+        }
+        slash::suggest(&self.input.text)
+    }
+
+    pub fn chosen(&self) -> usize {
+        self.pick.min(self.menu().len().saturating_sub(1))
+    }
+
+    fn send(&mut self, message: &Value, now: Instant) {
+        let Some(core) = self.core.as_mut() else {
+            self.notify(strings().core_gone.to_string(), now);
+            return;
+        };
+        if let Err(error) = core.send(message) {
+            self.notify(format!("{}: {error}", strings().core_gone), now);
+        }
+    }
+
+    // ---- the core ----
+
+    fn poll_core(&mut self, now: Instant) {
+        if let Some(starting) = &self.starting {
+            match starting.try_recv() {
+                Ok(Ok(core)) => {
+                    self.input_history = Some(core.input_history());
+                    self.core = Some(core);
+                    self.starting = None;
+                }
+                Ok(Err(error)) => {
+                    self.core_error = Some(error);
+                    self.starting = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.starting = None,
+            }
+        }
+        if let Some(Ok(entries)) = self.input_history.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.input.set_history(entries);
+            self.input_history = None;
+        }
+        if let Some(reply) = self.history.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.history = None;
+            match reply {
+                Ok(history) => self.replay(history, now),
+                Err(error) => self.notify(error, now),
+            }
+        }
+        let mut events = Vec::new();
+        let mut gone = None;
+        if let Some(core) = &self.core {
+            loop {
+                match core.messages.try_recv() {
+                    Ok(Message::Event(event)) => events.push(event),
+                    Ok(Message::Gone(why)) => {
+                        gone = Some(why);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        for event in events {
+            self.on_core(&event, now);
+        }
+        if let Some(why) = gone {
+            let log = self.core.as_ref().map(|c| c.log.display().to_string()).unwrap_or_default();
+            self.core = None;
+            self.session.busy = false;
+            let text = format!("{}: {why} ({log})", strings().core_gone);
+            self.session.items.push(Item::Note { text: text.clone(), tone: crate::state::Tone::Error });
+            self.session.revision += 1;
+            self.core_error = Some(text);
+        }
+    }
+
+    fn on_core(&mut self, event: &Value, now: Instant) {
+        let russian = strings().russian;
+        for effect in self.session.apply(event, now, russian) {
+            match effect {
+                Effect::Switched(name) => {
+                    self.scroll = 0;
+                    self.history = self.core.as_ref().map(|core| core.history(&name));
+                }
+                Effect::Toast(text, error) => self.toast(text, error, now),
+            }
+        }
+        if event.get("type").and_then(Value::as_str) == Some("manifest") {
+            take_manifest(event);
+        }
+        // A relaunch elsewhere (§8g) is the launcher's to do.
+        if let Some(choice) = event.get("effects").and_then(|e| e.get("relaunch")).and_then(Value::as_str) {
+            self.write_switch(format!("space\n\n{choice}"), now);
+        }
+    }
+
+    /// Shows a session's journal: the events go through the same `apply` as live ones.
+    fn replay(&mut self, history: History, now: Instant) {
+        let name = self.session.name.clone();
+        self.session.clear();
+        self.session.name = name;
+        let russian = strings().russian;
+        for event in &history.events {
+            // A journal holds no dialogs that are still open.
+            if event.get("type").and_then(Value::as_str) == Some("input_request") {
+                continue;
+            }
+            self.session.apply(event, now, russian);
+        }
+        if history.has_more {
+            self.session.items.insert(0, Item::Note { text: crate::glyphs::glyphs().ellipsis.to_string(), tone: crate::state::Tone::Muted });
+        }
+        self.session.busy = false;
+        self.session.busy_since = None;
+    }
+
+    // ---- input ----
+
+    fn on_event(&mut self, event: Event, now: Instant) {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                self.last_key = now;
+                self.on_key(key, now);
+            }
+            Event::Paste(text) => {
+                self.last_key = now;
+                if self.text_dialog() { self.answer.insert(&text) } else { self.input.insert(&text) }
+            }
+            Event::Mouse(mouse) => self.on_mouse(mouse, now),
+            _ => {}
+        }
+    }
+
+    fn text_dialog(&self) -> bool {
+        self.session.asks.front().is_some_and(|a| matches!(a.kind, AskKind::Text | AskKind::Secret))
+    }
+
+    fn on_mouse(&mut self, mouse: MouseEvent, now: Instant) {
+        self.mouse = Some((mouse.column, mouse.row));
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.wheel(mouse.column, mouse.row, true),
+            MouseEventKind::ScrollDown => self.wheel(mouse.column, mouse.row, false),
+            MouseEventKind::Down(MouseButton::Left) => self.mouse_down(mouse.column, mouse.row, now),
+            MouseEventKind::Drag(MouseButton::Left) => self.mouse_drag(mouse.column, mouse.row),
+            MouseEventKind::Up(MouseButton::Left) => self.mouse_up(mouse.column, mouse.row, now),
+            _ => {}
+        }
+    }
+
+    /// The conversation's (row, column) under a point, clamped into it; `None` outside it.
+    fn chat_point(&self, x: u16, y: u16, clamp: bool) -> Option<(usize, u16)> {
+        let area = self.chat_area?;
+        if !clamp && !area.contains(Position { x, y }) {
+            return None;
+        }
+        let y = y.clamp(area.top(), area.bottom().saturating_sub(1));
+        let x = x.clamp(area.left(), area.right().saturating_sub(1));
+        let row = self.view_start + usize::from(y - area.y);
+        (row < self.rows.len()).then_some((row, x - area.x))
+    }
+
+    /// Anything clickable but the conversation acts at once; in the conversation a press may
+    /// start a selection, so a click there acts on release. Two clicks select a word, three a line.
+    fn mouse_down(&mut self, x: u16, y: u16, now: Instant) {
+        self.last_key = now;
+        let hit = self.hit_at(x, y);
+        if let Some(hit) = hit.filter(|h| !matches!(h, Hit::Item(_))) {
+            return self.click(hit, now);
+        }
+        let Some(point) = self.chat_point(x, y, false) else {
+            self.selection = None;
+            return;
+        };
+        let count = match self.last_click {
+            Some((at, (lx, ly), n)) if now.saturating_duration_since(at) < MULTI_CLICK && (lx, ly) == (x, y) => n % 3 + 1,
+            _ => 1,
+        };
+        self.last_click = Some((now, (x, y), count));
+        self.press = Some(Press { at: point, dragged: false });
+        match count {
+            2 => self.select_word(point, now),
+            3 => self.select_line(point.0, now),
+            _ => self.selection = None,
+        }
+    }
+
+    fn mouse_drag(&mut self, x: u16, y: u16) {
+        if self.press.is_some() {
+            self.drag_to(x, y);
+        }
+    }
+
+    fn drag_to(&mut self, x: u16, y: u16) {
+        let Some(point) = self.chat_point(x, y, true) else { return };
+        let Some(press) = self.press.as_mut() else { return };
+        press.dragged = true;
+        self.selection = Some(Selection { anchor: press.at, head: point });
+    }
+
+    fn mouse_up(&mut self, x: u16, y: u16, now: Instant) {
+        let Some(press) = self.press.take() else { return };
+        if press.dragged {
+            return self.copy_selection(now);
+        }
+        if self.last_click.is_some_and(|(_, _, n)| n > 1) {
+            return;
+        }
+        if let Some(hit) = self.hit_at(x, y) {
+            self.click(hit, now);
+        }
+    }
+
+    /// The characters of a conversation row by column, as drawn.
+    fn row_cells(&self, row: usize) -> Vec<(u16, char)> {
+        let Some(row) = self.rows.get(row) else { return Vec::new() };
+        let mut col = row.x;
+        let mut out = Vec::new();
+        for span in &row.line.spans {
+            for ch in span.content.chars() {
+                out.push((col, ch));
+                col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) as u16;
+            }
+        }
+        out
+    }
+
+    /// The selected text, one line per row, without the spaces that end a row.
+    pub fn selected_text(&self) -> String {
+        let Some(selection) = self.selection else { return String::new() };
+        let ((top_row, top_col), (bottom_row, bottom_col)) = selection.ordered();
+        let mut lines = Vec::new();
+        for row in top_row..=bottom_row.min(self.rows.len().saturating_sub(1)) {
+            let from = if row == top_row { top_col } else { 0 };
+            let to = if row == bottom_row { bottom_col } else { u16::MAX };
+            let text: String = self.row_cells(row).into_iter().filter(|(c, _)| *c >= from && *c <= to).map(|(_, ch)| ch).collect();
+            lines.push(text.replace('\u{a0}', " ").trim_end().to_string());
+        }
+        lines.join("\n")
+    }
+
+    fn select_word(&mut self, (row, col): (usize, u16), now: Instant) {
+        let cells = self.row_cells(row);
+        let Some(at) = cells.iter().rposition(|(c, _)| *c <= col) else { return };
+        let word = |ch: char| !ch.is_whitespace() && ch != '\u{a0}';
+        if !word(cells[at].1) {
+            return;
+        }
+        let start = (0..=at).rev().take_while(|i| word(cells[*i].1)).last().unwrap_or(at);
+        let end = (at..cells.len()).take_while(|i| word(cells[*i].1)).last().unwrap_or(at);
+        self.selection = Some(Selection { anchor: (row, cells[start].0), head: (row, cells[end].0) });
+        self.copy_selection(now);
+    }
+
+    fn select_line(&mut self, row: usize, now: Instant) {
+        let width = self.chat_area.map_or(u16::MAX, |a| a.width.saturating_sub(1));
+        self.selection = Some(Selection { anchor: (row, 0), head: (row, width) });
+        self.copy_selection(now);
+    }
+
+    /// Claude Code copies a selection when the mouse is released (and on Ctrl+C), through the terminal (OSC 52).
+    fn copy_selection(&mut self, now: Instant) {
+        let text = self.selected_text();
+        if text.trim().is_empty() {
+            return;
+        }
+        match term::copy(&text) {
+            Ok(()) => self.notify(strings().copied.to_string(), now),
+            Err(error) => self.toast(error.to_string(), true, now),
+        }
+    }
+
+    fn wheel(&mut self, x: u16, y: u16, up: bool) {
+        let step = |value: usize| if up { value + WHEEL_ROWS } else { value.saturating_sub(WHEEL_ROWS) };
+        if let Some(viewer) = self.viewer.as_mut() {
+            viewer.scroll = if up { viewer.scroll.saturating_sub(WHEEL_ROWS) } else { viewer.scroll + WHEEL_ROWS };
+            return;
+        }
+        if self.session.asks.front().is_some() && self.dialog_area.is_some_and(|a| a.contains(Position { x, y })) {
+            self.dialog_scroll = if up { self.dialog_scroll.saturating_sub(WHEEL_ROWS) } else { self.dialog_scroll + WHEEL_ROWS };
+            return;
+        }
+        self.scroll = step(self.scroll);
+    }
+
+    fn click(&mut self, hit: Hit, now: Instant) {
+        match hit {
+            Hit::Item(index) => self.toggle(index),
+            Hit::File(index) => self.show_file(index),
+            Hit::Choice(index) => {
+                self.dialog_selected = index;
+                self.answer_front(true, now);
+            }
+            Hit::Yes => {
+                self.dialog_selected = 0;
+                self.answer_front(true, now);
+            }
+            Hit::No | Hit::Always => {
+                let buttons = self.session.asks.front().map(confirm_buttons).unwrap_or_default();
+                self.dialog_selected = buttons.iter().position(|b| *b == hit).unwrap_or(0);
+                self.answer_front(true, now);
+            }
+            Hit::Slash(index) => {
+                self.pick = index;
+                self.enter(now);
+            }
+            Hit::Stop => {
+                self.stop_at = None;
+                self.send(&json!({"type": "cancel"}), now);
+            }
+            Hit::Bottom => self.scroll = 0,
+        }
+    }
+
+    fn toggle(&mut self, index: usize) {
+        match self.session.items.get_mut(index) {
+            Some(Item::Tool(tool)) => tool.open = !tool.open,
+            Some(Item::Agent(agent)) => agent.open = !agent.open,
+            Some(Item::Thought { open, .. }) => *open = !*open,
+            _ => return,
+        }
+        self.session.revision += 1;
+    }
+
+    fn show_file(&mut self, index: usize) {
+        let Some(file) = self.session.files.get(index) else { return };
+        let text = if file.patches.is_empty() {
+            format!("+{} {}{}", file.added, crate::glyphs::glyphs().minus, file.removed)
+        } else {
+            file.patches.join("\n")
+        };
+        self.viewer = Some(Viewer { title: file.path.clone(), text, scroll: 0 });
+    }
+
+    fn on_key(&mut self, key: KeyEvent, now: Instant) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        if ctrl && key.code == KeyCode::Char('c') {
+            return self.interrupt(now);
+        }
+        // Until the core says hello there is no input to type into.
+        if !self.session.ready {
+            return;
+        }
+        if !keeps_selection(&key) {
+            self.selection = None;
+        }
+        if self.viewer.is_some() {
+            return self.viewer_key(key);
+        }
+        if self.session.asks.front().is_some() {
+            return self.dialog_key(key, now);
+        }
+        if shift && !ctrl && !alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
+            return self.step_effort(key.code == KeyCode::Up, now);
+        }
+        // Glass's command list: the arrows walk it round, Tab completes the name, Enter runs the chosen one.
+        let shown = self.menu().len();
+        if shown > 0 && !ctrl && !alt {
+            match key.code {
+                KeyCode::Up | KeyCode::Down => {
+                    self.pick = slash::step(shown, self.chosen(), if key.code == KeyCode::Up { -1 } else { 1 });
+                    return;
+                }
+                KeyCode::Tab => {
+                    let name = self.menu()[self.chosen()].name;
+                    self.input.set(&format!("/{name} "));
+                    self.pick = 0;
+                    return;
+                }
+                KeyCode::Esc => {
+                    self.input.take();
+                    self.pick = 0;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match key.code {
+            KeyCode::Esc => self.stop(now),
+            KeyCode::Enter if alt || shift || ctrl => self.input.insert("\n"),
+            KeyCode::Char('j') if ctrl => self.input.insert("\n"),
+            KeyCode::Enter => self.enter(now),
+            KeyCode::Up => self.input.up(),
+            KeyCode::Down => self.input.down(),
+            KeyCode::PageUp => self.scroll += 10,
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
+            KeyCode::End if ctrl => self.scroll = 0,
+            KeyCode::Home if ctrl => self.scroll = usize::MAX / 2,
+            KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
+            KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
+            _ => edit(&mut self.input, key),
+        }
+        if matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete) {
+            self.pick = 0;
+        }
+    }
+
+    /// Shift+↑ / Shift+↓: one reasoning-effort level up or down (the core's `effort` command). The new
+    /// level shows at once, so quick presses add up; the core's answer confirms or corrects it.
+    fn step_effort(&mut self, up: bool, now: Instant) {
+        // The core takes commands between turns only.
+        if self.session.busy {
+            return self.toast(strings().effort_busy.to_string(), true, now);
+        }
+        let at = EFFORTS.iter().position(|e| *e == self.session.effort).unwrap_or(2);
+        let next = if up { (at + 1).min(EFFORTS.len() - 1) } else { at.saturating_sub(1) };
+        if next == at {
+            return;
+        }
+        self.session.effort = EFFORTS[next].to_string();
+        self.run_slash("effort", vec![EFFORTS[next].to_string()], now);
+    }
+
+    /// Enter: while the command list is open it runs (or completes) the chosen command; otherwise it sends.
+    fn enter(&mut self, now: Instant) {
+        match slash::resolve_enter(&self.input.text, self.chosen()) {
+            Enter::Fill(text) => {
+                self.input.set(&text);
+                self.pick = 0;
+            }
+            Enter::Submit(text) => {
+                self.input.set(&text);
+                self.pick = 0;
+                self.submit(now);
+            }
+        }
+    }
+
+    /// Ctrl+C, as in Claude Code: a selection is copied; otherwise an open dialog or file is closed,
+    /// text in the input is cleared, and an empty input asks for a second press within five seconds to quit.
+    fn interrupt(&mut self, now: Instant) {
+        if self.selection.is_some() {
+            return self.copy_selection(now);
+        }
+        if self.viewer.take().is_some() {
+            return;
+        }
+        if self.session.asks.front().is_some() {
+            return self.answer_front(false, now);
+        }
+        if !self.input.is_empty() {
+            self.input.take();
+            self.pick = 0;
+            return;
+        }
+        if self.quit_armed(now) {
+            self.quit = true;
+            return;
+        }
+        self.quit_at = Some(now);
+        self.notify(strings().quit_again.to_string(), now);
+    }
+
+    /// Esc once arms the stop; Esc again within a few seconds stops the turn and all it started.
+    fn stop(&mut self, now: Instant) {
+        if !self.session.busy {
+            return;
+        }
+        if self.stop_armed(now) {
+            self.stop_at = None;
+            self.send(&json!({"type": "cancel"}), now);
+            self.notify(strings().stopped.to_string(), now);
+        } else {
+            self.stop_at = Some(now);
+        }
+    }
+
+    fn viewer_key(&mut self, key: KeyEvent) {
+        let Some(viewer) = self.viewer.as_mut() else { return };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => self.viewer = None,
+            KeyCode::Up => viewer.scroll = viewer.scroll.saturating_sub(1),
+            KeyCode::Down => viewer.scroll += 1,
+            KeyCode::PageUp => viewer.scroll = viewer.scroll.saturating_sub(20),
+            KeyCode::PageDown | KeyCode::Char(' ') => viewer.scroll += 20,
+            KeyCode::Home => viewer.scroll = 0,
+            KeyCode::End => viewer.scroll = usize::MAX / 2,
+            _ => {}
+        }
+    }
+
+    fn dialog_key(&mut self, key: KeyEvent, now: Instant) {
+        let Some(ask) = self.session.asks.front() else { return };
+        let kind = ask.kind;
+        let count = match kind {
+            AskKind::Choice => ask.choices.len(),
+            AskKind::Confirm => confirm_buttons(ask).len(),
+            _ => 0,
+        };
+        match key.code {
+            KeyCode::Esc => self.answer_front(false, now),
+            KeyCode::Enter => self.answer_front(true, now),
+            KeyCode::PageUp => self.dialog_scroll = self.dialog_scroll.saturating_sub(10),
+            KeyCode::PageDown => self.dialog_scroll += 10,
+            KeyCode::Up | KeyCode::Left | KeyCode::BackTab if count > 0 => {
+                self.dialog_selected = (self.dialog_selected + count - 1) % count;
+            }
+            KeyCode::Down | KeyCode::Right | KeyCode::Tab if count > 0 => {
+                self.dialog_selected = (self.dialog_selected + 1) % count;
+            }
+            KeyCode::Char('y') if kind == AskKind::Confirm => {
+                self.dialog_selected = 0;
+                self.answer_front(true, now);
+            }
+            KeyCode::Char('a') if kind == AskKind::Confirm && count == 3 => {
+                self.dialog_selected = 1;
+                self.answer_front(true, now);
+            }
+            KeyCode::Char('n') if kind == AskKind::Confirm => {
+                self.dialog_selected = count - 1;
+                self.answer_front(true, now);
+            }
+            KeyCode::Char(c) if kind == AskKind::Choice && c.is_ascii_digit() => {
+                let index = c.to_digit(10).unwrap_or(0) as usize;
+                if (1..=count).contains(&index) {
+                    self.dialog_selected = index - 1;
+                    self.answer_front(true, now);
+                }
+            }
+            _ if matches!(kind, AskKind::Text | AskKind::Secret) => edit(&mut self.answer, key),
+            _ => {}
+        }
+    }
+
+    /// Opens the front question fresh when it changed: the cursor on its current value.
+    fn prepare_dialog(&mut self) {
+        let Some(ask) = self.session.asks.front() else {
+            self.dialog_id.clear();
+            return;
+        };
+        if ask.id == self.dialog_id {
+            return;
+        }
+        self.dialog_id = ask.id.clone();
+        self.dialog_scroll = 0;
+        self.dialog_selected = ask.choices.iter().position(|c| c.value == ask.current).unwrap_or(0);
+        self.answer = Input::default();
+        if ask.kind == AskKind::Text {
+            self.answer.set(&ask.current);
+        }
+    }
+
+    /// Answers the front question: with the selection (`take`) or as cancelled.
+    fn answer_front(&mut self, take: bool, now: Instant) {
+        let Some(ask) = self.session.asks.pop_front() else { return };
+        self.session.revision += 1;
+        if ask.id == INTERFACE_REQUEST {
+            let chosen = take.then(|| ask.choices.get(self.dialog_selected).map(|c| c.value.clone())).flatten();
+            if let Some(chosen) = chosen.filter(|c| c != "space") {
+                self.write_switch(format!("{chosen}\n"), now);
+            }
+            return;
+        }
+        let reply = match (ask.kind, take) {
+            (AskKind::Confirm, take) => {
+                let answer = confirm_buttons(&ask).get(self.dialog_selected).copied().filter(|_| take).unwrap_or(Hit::No);
+                json!({"request_id": ask.id, "approved": answer != Hit::No, "remember": answer == Hit::Always})
+            }
+            (AskKind::Choice, true) => json!({"request_id": ask.id, "value": ask.choices.get(self.dialog_selected).map(|c| c.value.clone())}),
+            (AskKind::Text | AskKind::Secret, true) => json!({"request_id": ask.id, "value": self.answer.take()}),
+            (_, false) => json!({"request_id": ask.id, "value": Value::Null}),
+        };
+        self.answer = Input::default();
+        self.send(&reply, now);
+    }
+
+    fn submit(&mut self, now: Instant) {
+        let text = self.input.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.input.take();
+        self.input.remember(&text);
+        if let Some(core) = &self.core {
+            core.remember_input(&text);
+        }
+        self.scroll = 0;
+        if let Some(command) = text.strip_prefix('/') {
+            let mut words = command.split_whitespace();
+            let name = slash::canonical(words.next().unwrap_or(""));
+            let args: Vec<String> = words.map(str::to_string).collect();
+            // `council`, `best-of`, `/website` and the plugins are turns: their line goes as a request,
+            // which shows it as asked.
+            let goal = matches!(name.as_str(), "council" | "best-of") || slash::is_goal(&name);
+            if !goal && self.local_or_core(&name, &args, now) {
+                return;
+            }
+        }
+        self.session.items.push(Item::User(text.clone()));
+        self.session.busy = true;
+        self.session.busy_since.get_or_insert(now);
+        self.session.revision += 1;
+        self.send(&json!({"type": "goal", "text": text}), now);
+    }
+
+    /// A command this interface or the core carries out; false when the line is a request after all.
+    fn local_or_core(&mut self, name: &str, args: &[String], now: Instant) -> bool {
+        match name {
+            "quit" => {
+                self.quit = true;
+                true
+            }
+            "help" => {
+                self.session.items.push(Item::Said { text: slash::help_text(), stream: None, tone: crate::state::Tone::Muted });
+                self.session.revision += 1;
+                true
+            }
+            "copy" => {
+                self.copy_answer(args, now);
+                true
+            }
+            "clear" => {
+                self.session.items.clear();
+                self.session.revision += 1;
+                self.selection = None;
+                self.scroll = 0;
+                true
+            }
+            "tui" => {
+                match args.first() {
+                    Some(chosen) if chosen != "space" => self.write_switch(format!("{chosen}\n"), now),
+                    Some(_) => {}
+                    None => self.ask_interface(),
+                }
+                true
+            }
+            _ if self.session.serves(name) => {
+                self.run_slash(name, args.to_vec(), now);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `/copy [N]`: the last answer of the agent, or the Nth from the end.
+    fn copy_answer(&mut self, args: &[String], now: Instant) {
+        let back = args.first().and_then(|n| n.parse::<usize>().ok()).unwrap_or(1).max(1);
+        let answers: Vec<&str> = self
+            .session
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Said { text, tone: crate::state::Tone::Plain, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let Some(text) = answers.len().checked_sub(back).and_then(|i| answers.get(i)).map(|t| t.to_string()) else { return };
+        match term::copy(&text) {
+            Ok(()) => self.notify(strings().copied.to_string(), now),
+            Err(error) => self.toast(error.to_string(), true, now),
+        }
+    }
+
+    fn run_slash(&mut self, name: &str, args: Vec<String>, now: Instant) {
+        self.send(&json!({"type": "command", "name": name, "args": args}), now);
+    }
+
+    /// `/tui`: the terminal interfaces the launcher can start, this one first.
+    fn ask_interface(&mut self) {
+        let ru = strings().russian;
+        let choices = [
+            ("space", "Space", if ru { "звёзды, чат и панель справа; любой терминал и TTY" } else { "stars, a chat and a side panel; any terminal and the TTY" }),
+            ("glass", "Classic", if ru { "фото и стекло; kitty или Ghostty" } else { "a photo and glass; kitty or Ghostty" }),
+            ("tui", "Ink", if ru { "терминал на Node.js" } else { "the Node.js terminal" }),
+            ("claude", "Claude-style", if ru { "как Claude Code, с белкой" } else { "like Claude Code, with the squirrel" }),
+            ("opencode", "OpenCode", if ru { "интерфейс OpenCode; нужен Bun" } else { "OpenCode's interface; needs Bun" }),
+            ("codex", "Codex CLI", if ru { "в прокрутке терминала" } else { "in the terminal's scrollback" }),
+            ("codex-full", "Codex CLI full screen", if ru { "на весь экран" } else { "full screen" }),
+            ("voice", "Voice", if ru { "голос; kitty или Ghostty" } else { "voice; kitty or Ghostty" }),
+            ("terminal", "Classic Legacy", if ru { "старый терминал на Python" } else { "the old Python terminal" }),
+        ];
+        let ask = Ask {
+            id: INTERFACE_REQUEST.into(),
+            kind: AskKind::Choice,
+            title: strings().interface_title.into(),
+            body: String::new(),
+            choices: choices.iter().map(|&(value, label, detail)| Choice { value: value.into(), label: label.into(), detail: detail.into() }).collect(),
+            current: "space".into(),
+            help: String::new(),
+            remember: false,
+        };
+        self.session.asks.push_front(ask);
+    }
+
+    fn write_switch(&mut self, contents: String, now: Instant) {
+        let Some(path) = std::env::var_os("KVIST_SWITCH_FILE") else {
+            return self.notify(strings().needs_launcher.to_string(), now);
+        };
+        match std::fs::write(&path, contents) {
+            Ok(()) => {
+                self.exit_code = SWITCH_FRONTEND;
+                self.quit = true;
+            }
+            Err(error) => self.notify(error.to_string(), now),
+        }
+    }
+}
+
+/// The core names the commands it carries out (`via: "core"`) and the plugins; the list offers those.
+fn take_manifest(manifest: &Value) {
+    let list = |key: &str| manifest.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let field = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let core: Vec<(String, String)> = list("slash_commands")
+        .iter()
+        .filter(|entry| field(entry, "via") == "core")
+        .map(|entry| (field(entry, "name"), field(entry, "description")))
+        .collect();
+    slash::set_core(&core);
+    let plugins: Vec<(String, String)> = list("plugin_commands").iter().map(|entry| (field(entry, "name"), field(entry, "description"))).collect();
+    slash::set_plugins(&plugins);
+}
+
+/// Claude Code keeps a selection through Esc, paging, jumping and modified arrows; any other key clears it.
+fn keeps_selection(key: &KeyEvent) -> bool {
+    let modified = key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::SUPER);
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Esc | KeyCode::PageUp | KeyCode::PageDown => true,
+        KeyCode::Home | KeyCode::End => ctrl || modified,
+        KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => modified,
+        _ => false,
+    }
+}
+
+/// The buttons of a confirmation: yes, "always" when the core offers it, no.
+pub fn confirm_buttons(ask: &Ask) -> Vec<Hit> {
+    if ask.remember { vec![Hit::Yes, Hit::Always, Hit::No] } else { vec![Hit::Yes, Hit::No] }
+}
+
+/// The editing keys shared by the message and a dialog's text answer.
+fn edit(input: &mut Input, key: KeyEvent) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Char('a') if ctrl => input.home(),
+        KeyCode::Char('e') if ctrl => input.end(),
+        KeyCode::Char('u') if ctrl => input.kill_to_start(),
+        KeyCode::Char('k') if ctrl => input.kill_to_end(),
+        KeyCode::Char('w') if ctrl => input.delete_word(),
+        KeyCode::Backspace if ctrl || alt => input.delete_word(),
+        KeyCode::Char('h') if ctrl => input.backspace(),
+        KeyCode::Char('b') if alt => input.word_left(),
+        KeyCode::Char('f') if alt => input.word_right(),
+        KeyCode::Left if ctrl || alt => input.word_left(),
+        KeyCode::Right if ctrl || alt => input.word_right(),
+        KeyCode::Char(c) if !ctrl => {
+            let mut buffer = [0u8; 4];
+            input.insert(c.encode_utf8(&mut buffer));
+        }
+        KeyCode::Backspace => input.backspace(),
+        KeyCode::Delete => input.delete(),
+        KeyCode::Left => input.left(),
+        KeyCode::Right => input.right(),
+        KeyCode::Home => input.home(),
+        KeyCode::End => input.end(),
+        _ => {}
+    }
+}
+
+pub fn run(workspace: &Path) -> io::Result<u8> {
+    let argv = core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref()).map_err(io::Error::other)?;
+    let now = Instant::now();
+    let mut app = App::new(Palette::from_env(), now);
+    let (sender, starting) = mpsc::channel();
+    let (core_argv, folder) = (argv.clone(), workspace.to_path_buf());
+    std::thread::spawn(move || {
+        let _ = sender.send(Core::spawn(&core_argv, &folder).map_err(|error| error.to_string()));
+    });
+    app.starting = Some(starting);
+
+    term::enter()?;
+    let mut out = io::stdout();
+    if let Err(error) = mascot::squirrel().upload(&mut out) {
+        app.notify(error.to_string(), now);
+    }
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    terminal.clear()?;
+    let result = run_loop(&mut app, &mut terminal);
+    drop(app.core.take());
+    mascot::forget(&mut out)?;
+    term::leave()?;
+    result?;
+    // Switching interfaces keeps the terminal busy; only a real exit says goodbye, as every Kvist
+    // interface does: the wordmark, "Kvist agent stopped." and the session to come back to.
+    if app.exit_code != SWITCH_FRONTEND {
+        crate::farewell::print(&core::session_command_for(&argv), workspace);
+    }
+    Ok(app.exit_code)
+}
+
+/// One frame. The stars change cells all over the screen every frame, and the terminal moves its
+/// cursor to each changed cell while drawing, so a visible cursor flickered across the screen: it is
+/// hidden while the frame is written (ratatui shows it again in the input at the end), and the frame
+/// is one synchronized update, which terminals that know mode 2026 show whole.
+fn draw_frame(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> io::Result<()> {
+    crossterm::execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate, crossterm::cursor::Hide)?;
+    terminal.draw(|frame| app.draw(frame))?;
+    crossterm::execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)
+}
+
+fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    let mut next_frame = Instant::now();
+    while !app.quit {
+        let now = Instant::now();
+        app.poll_core(now);
+        app.prepare_dialog();
+        if now >= next_frame {
+            draw_frame(terminal, app)?;
+            next_frame = now + FRAME;
+        }
+        let wait = next_frame.saturating_duration_since(Instant::now()).min(FRAME);
+        if event::poll(wait)? {
+            // Everything waiting is taken before the next frame, so a paste or a fast typist is not drawn key by key.
+            loop {
+                let event = event::read()?;
+                app.on_event(event, Instant::now());
+                app.prepare_dialog();
+                if !event::poll(Duration::ZERO)? {
+                    break;
+                }
+            }
+            // Input shows at once rather than at the next star frame.
+            next_frame = Instant::now();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
+        app.session.apply(&json!({"type": "hello", "session": "s", "commands": ["new", "role"]}), Instant::now(), false);
+        app
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn keys_wait_for_the_core_but_ctrl_c_still_works() {
+        let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
+        app.on_key(key(KeyCode::Char('x')), Instant::now());
+        assert!(app.input.is_empty(), "nothing to type into while the core starts");
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        app.on_key(ctrl_c, Instant::now());
+        app.on_key(ctrl_c, Instant::now());
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn a_typed_message_is_shown_and_the_turn_starts() {
+        let mut app = app();
+        for c in "hi".chars() {
+            app.on_key(key(KeyCode::Char(c)), Instant::now());
+        }
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(matches!(&app.session.items[0], Item::User(t) if t == "hi"));
+        assert!(app.session.busy);
+        assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn a_command_the_core_serves_is_not_a_message() {
+        let mut app = app();
+        app.input.set("/role coder");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(app.session.items.is_empty());
+        app.input.set("/council what now");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert_eq!(app.session.items.len(), 1, "a council is a turn");
+    }
+
+    #[test]
+    fn a_confirm_dialog_answers_with_y_and_closes() {
+        let mut app = app();
+        app.session.apply(&json!({"type": "input_request", "request_id": "r", "kind": "confirm", "title": "Run?"}), Instant::now(), false);
+        app.prepare_dialog();
+        app.on_key(key(KeyCode::Char('y')), Instant::now());
+        assert!(app.session.asks.is_empty());
+    }
+
+    #[test]
+    fn the_interface_picker_is_answered_here() {
+        let mut app = app();
+        app.input.set("/tui");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert_eq!(app.session.asks.front().map(|a| a.id.as_str()), Some(INTERFACE_REQUEST));
+        app.on_key(key(KeyCode::Esc), Instant::now());
+        assert!(app.session.asks.is_empty() && !app.quit);
+    }
+
+    #[test]
+    fn ctrl_c_copies_then_clears_then_asks_before_it_quits() {
+        let mut app = app();
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let start = Instant::now();
+        app.input.set("draft");
+        app.on_key(ctrl_c, start);
+        assert!(app.input.is_empty() && !app.quit, "text in the input is cleared");
+        app.on_key(ctrl_c, start);
+        assert!(!app.quit && app.live_toasts(start).iter().any(|t| t.text == strings().quit_again), "an empty input asks first");
+        app.on_key(ctrl_c, start + Duration::from_secs(6));
+        assert!(!app.quit, "the question went away after five seconds, so this press asks again");
+        app.on_key(ctrl_c, start + Duration::from_secs(7));
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn a_drag_in_the_conversation_selects_text_as_it_reads() {
+        let mut app = app();
+        app.session.apply(&json!({"type": "message", "markdown": "first line\n\nsecond line"}), Instant::now(), false);
+        app.rows = crate::chat::layout(&app.session, 40, &app.palette);
+        app.chat_area = Some(Rect::new(10, 2, 40, 20));
+        let now = Instant::now();
+        app.mouse_down(16, 2, now);
+        app.mouse_drag(15, 4);
+        assert_eq!(app.selected_text(), "line\n\nsecond");
+        app.mouse_up(15, 4, now);
+        assert!(app.selection.is_some(), "the selection stays after the release");
+        app.on_key(key(KeyCode::Esc), now);
+        assert!(app.selection.is_some(), "Esc keeps it");
+        app.on_key(key(KeyCode::Char('x')), now);
+        assert!(app.selection.is_none(), "typing clears it");
+    }
+
+    #[test]
+    fn two_clicks_select_a_word() {
+        let mut app = app();
+        app.session.apply(&json!({"type": "message", "markdown": "open src/main.rs now"}), Instant::now(), false);
+        app.rows = crate::chat::layout(&app.session, 40, &app.palette);
+        app.chat_area = Some(Rect::new(0, 0, 40, 10));
+        let now = Instant::now();
+        app.mouse_down(8, 0, now);
+        app.mouse_up(8, 0, now);
+        app.mouse_down(8, 0, now + Duration::from_millis(100));
+        assert_eq!(app.selected_text(), "src/main.rs");
+    }
+
+    #[test]
+    fn shift_arrows_step_the_effort_and_stop_at_the_ends() {
+        let mut app = app();
+        app.session.effort = "high".into();
+        let shift = |code| KeyEvent::new(code, KeyModifiers::SHIFT);
+        app.on_key(shift(KeyCode::Up), Instant::now());
+        app.on_key(shift(KeyCode::Up), Instant::now());
+        app.on_key(shift(KeyCode::Up), Instant::now());
+        assert_eq!(app.session.effort, "max");
+        for _ in 0..7 {
+            app.on_key(shift(KeyCode::Down), Instant::now());
+        }
+        assert_eq!(app.session.effort, "false");
+    }
+
+    #[test]
+    fn the_command_list_walks_round_and_enter_runs_the_chosen_one() {
+        let mut app = app();
+        app.input.set("/ne");
+        assert_eq!(app.menu().first().map(|c| c.name), Some("new"));
+        app.on_key(key(KeyCode::Up), Instant::now());
+        assert_eq!(app.chosen(), app.menu().len() - 1, "up from the first row goes round to the last");
+    }
+}

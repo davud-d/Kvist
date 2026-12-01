@@ -1719,6 +1719,7 @@ impl App {
             ("opencode", "OpenCode", s.frontend_opencode),
             ("codex", "Codex CLI", s.frontend_codex),
             ("codex-full", "Codex CLI full screen", s.frontend_codex_full),
+            ("space", "Space", s.frontend_space),
             ("voice", "Voice", s.frontend_voice),
             ("terminal", "Classic Legacy", s.frontend_classic),
         ]

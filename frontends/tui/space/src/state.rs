@@ -1,0 +1,849 @@
+// What the screen shows, built from the core's events (docs/UI_API.md §7):
+// the conversation as a list of items, the side panel's figures (money, the
+// context, sources, files), the open dialogs, and who is talking to the core.
+// Nothing here draws; `apply` is the only way an event changes it, so a live
+// session and a replayed journal end up the same.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+/// Steps that end a turn rather than work; their words come with `final`.
+const ENDINGS: [&str; 4] = ["final_answer", "report_to_user", "refuse", "end_session"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Muted,
+    Error,
+}
+
+#[derive(Debug)]
+pub struct Tool {
+    pub call: String,
+    pub action: String,
+    pub label: String,
+    pub input: String,
+    pub run: Run,
+    pub summary: String,
+    /// The command's output, live while it runs, or a failure's text.
+    pub output: String,
+    pub lines: Option<(u32, u32)>,
+    pub patch: Option<String>,
+    pub open: bool,
+}
+
+#[derive(Debug)]
+pub struct AgentCall {
+    pub call: String,
+    pub action: String,
+    pub label: String,
+    pub run: Run,
+}
+
+/// A helper agent, drawn as OpenCode draws a subagent's Task.
+#[derive(Debug)]
+pub struct Agent {
+    pub id: String,
+    pub role: String,
+    pub task: String,
+    pub run: Run,
+    pub calls: Vec<AgentCall>,
+    pub summary: String,
+    pub started: Option<Instant>,
+    pub took: Option<Duration>,
+    pub open: bool,
+}
+
+#[derive(Debug)]
+pub enum Item {
+    User(String),
+    /// The agent's words (Markdown); `stream` names a reply still being written.
+    Said { text: String, stream: Option<String>, tone: Tone },
+    Thought { text: String, seconds: Option<f32>, open: bool },
+    /// A line a fast model says about the work in the agent's voice (`aside`): not the agent's own words.
+    Aside { id: String, text: String },
+    Tool(Tool),
+    Agent(Agent),
+    Note { text: String, tone: Tone },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spend {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub cost: f64,
+    /// Some call had a price.
+    pub priced: bool,
+    /// Some call was estimated, or had no price while others had one.
+    pub approx: bool,
+    pub calls: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Search,
+    Page,
+    Browser,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub kind: SourceKind,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStat {
+    pub path: String,
+    pub created: bool,
+    pub added: u32,
+    pub removed: u32,
+    /// Every patch of the session for this file, oldest first.
+    pub patches: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskKind {
+    Choice,
+    Text,
+    Secret,
+    Confirm,
+}
+
+/// An `input_request` waiting for the person.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub id: String,
+    pub kind: AskKind,
+    pub title: String,
+    pub body: String,
+    pub choices: Vec<Choice>,
+    pub current: String,
+    pub help: String,
+    /// A command approval that may be remembered ("Always").
+    pub remember: bool,
+}
+
+#[derive(Default)]
+pub struct Session {
+    pub items: Vec<Item>,
+    pub spend: Spend,
+    pub context: (u64, u64),
+    pub sources: Vec<Source>,
+    pub files: Vec<FileStat>,
+    pub asks: VecDeque<Ask>,
+    pub busy: bool,
+    pub busy_since: Option<Instant>,
+    pub name: String,
+    pub title: String,
+    pub provider: String,
+    pub model: String,
+    pub role: String,
+    pub effort: String,
+    pub location: String,
+    pub commands: Vec<String>,
+    pub closed: Option<String>,
+    pub ready: bool,
+    /// Roles asked for by `helper start` calls whose helper has not appeared yet.
+    pending_roles: VecDeque<String>,
+    /// Bumped on every change, so the drawing knows when to lay out again.
+    pub revision: u64,
+}
+
+/// What an event asks of the program beyond the screen.
+#[derive(Debug, PartialEq)]
+pub enum Effect {
+    /// The active session changed: its journal should be shown.
+    Switched(String),
+    /// A notice of the core: shown at the top right, never in the conversation. `true`: it reports a failure.
+    Toast(String, bool),
+}
+
+fn text_of(value: &Value, key: &str) -> String {
+    value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn count(value: &Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(Value::as_u64)
+}
+
+/// A call's id, or its step number for a core that sends none.
+fn call_id(event: &Value) -> String {
+    match event.get("call_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        Some(id) => id.to_string(),
+        None => format!("step-{}", event.get("step").and_then(Value::as_i64).unwrap_or(0)),
+    }
+}
+
+/// What a call says it does, or its action's name.
+fn label_of(event: &Value, action: &str) -> String {
+    ["action_description", "label", "description"]
+        .iter()
+        .filter_map(|key| event.get(*key).and_then(Value::as_str))
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or(action)
+        .to_string()
+}
+
+/// What the model sent with a call: a command as it is, other arguments as `name: value` lines.
+fn input_text(action: &str, args: Option<&Value>) -> String {
+    let Some(Value::Object(args)) = args else { return String::new() };
+    if action == "run_shell"
+        && let Some(command) = args.get("command").and_then(Value::as_str)
+    {
+        return command.to_string();
+    }
+    args.iter()
+        .map(|(name, value)| match value {
+            Value::String(text) => format!("{name}: {text}"),
+            other => format!("{name}: {other}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn titlecase(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+impl Session {
+    pub fn new() -> Session {
+        Session::default()
+    }
+
+    /// Forgets the conversation and its figures, keeping who the core is.
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.spend = Spend::default();
+        self.context = (0, 0);
+        self.sources.clear();
+        self.files.clear();
+        self.closed = None;
+        self.title.clear();
+        self.pending_roles.clear();
+        self.revision += 1;
+    }
+
+    pub fn apply(&mut self, event: &Value, now: Instant, russian: bool) -> Vec<Effect> {
+        self.revision += 1;
+        let text = |key: &str| text_of(event, key);
+        match event.get("type").and_then(Value::as_str).unwrap_or("") {
+            "hello" => self.hello(event),
+            "manifest" => {}
+            "user" if !text("text").is_empty() => {
+                self.items.push(Item::User(text("text")));
+                self.start_turn(now);
+            }
+            "wake" => self.start_turn(now),
+            "stream_start" => {}
+            "reasoning_start" => self.items.push(Item::Thought { text: String::new(), seconds: None, open: false }),
+            "reasoning_chunk" => self.thinking(&text("text"), event.get("append").and_then(Value::as_bool).unwrap_or(false)),
+            "reasoning_commit" => {
+                let seconds = event.get("duration_seconds").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                if let Some(Item::Thought { seconds: slot, .. }) = self.last_thought() {
+                    *slot = Some(seconds);
+                }
+            }
+            "stream_chunk" => self.stream(&text("stream_id"), &text("text"), event.get("append").and_then(Value::as_bool).unwrap_or(false)),
+            "stream_commit" => self.commit(&text("stream_id"), &text("text")),
+            "message" => {
+                let tone = if text("source") == "notice" { Tone::Muted } else { Tone::Plain };
+                self.say(text("markdown"), tone);
+            }
+            "plan" => self.say(text("markdown"), Tone::Plain),
+            "aside" => self.aside(&text("aside_id"), &text("text"), event.get("done").and_then(Value::as_bool) == Some(true)),
+            "final" => self.final_answer(event),
+            "step" => self.step(event),
+            "call_begin" if !ENDINGS.contains(&text("tool").as_str()) && text("tool") != "helper" => {
+                let call = text("call_id");
+                if self.tool_mut(&call).is_none() {
+                    self.items.push(Item::Tool(new_tool(call, text("tool"), label_of(event, &text("tool")), String::new())));
+                }
+            }
+            "action_output" => {
+                if let Some(tool) = self.tool_mut(&call_id(event)) {
+                    tool.output = text("output");
+                }
+            }
+            "action_result" => self.result(event),
+            "helper" => self.helper(event, now),
+            "helper_activity" => self.helper_activity(event),
+            "screen" => {
+                let url = text("url");
+                if !url.is_empty() {
+                    self.add_source(SourceKind::Browser, url);
+                }
+            }
+            "usage" => self.usage(event),
+            "context" => {
+                self.context = (count(event, "context_tokens").unwrap_or(0), count(event, "context_limit").unwrap_or(self.context.1));
+            }
+            "error" => self.items.push(Item::Note { text: text("message"), tone: Tone::Error }),
+            "job_notice" => return vec![Effect::Toast(text("text"), false)],
+            "turn_end" => self.end_turn(),
+            "session" => return self.session(event),
+            "session_title" if text("session") == self.name || self.name.is_empty() => self.title = text("title"),
+            "session_ended" => self.closed = Some(text("closed_notice")),
+            "command_result" => return self.command_result(event, russian),
+            "notice" => return vec![Effect::Toast(text("text"), text("level") == "error")],
+            "input_request" => self.asks.push_back(ask_of(event)),
+            "input_closed" => {
+                let id = text("request_id");
+                self.asks.retain(|ask| ask.id != id);
+            }
+            "route" if !text("role").is_empty() => self.role = text("role"),
+            _ => self.revision -= 1,
+        }
+        Vec::new()
+    }
+
+    fn hello(&mut self, event: &Value) {
+        self.ready = true;
+        self.provider = text_of(event, "provider");
+        // A session starts on the fast model; each `usage` then names the model that really answered.
+        if let Some(fast) = event.get("models").and_then(|m| m.get("fast")).and_then(Value::as_str) {
+            self.model = fast.to_string();
+        }
+        self.role = text_of(event, "role");
+        self.effort = text_of(event, "effort");
+        self.name = text_of(event, "session");
+        self.location = text_of(event, "location");
+        self.commands = event
+            .get("commands")
+            .and_then(Value::as_array)
+            .map(|all| all.iter().filter_map(|c| c.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+    }
+
+    fn start_turn(&mut self, now: Instant) {
+        self.busy = true;
+        self.busy_since = Some(now);
+    }
+
+    fn end_turn(&mut self) {
+        self.busy = false;
+        self.busy_since = None;
+        // A stopped turn leaves calls that will never get a result.
+        for item in &mut self.items {
+            if let Item::Tool(tool) = item
+                && tool.run == Run::Running
+            {
+                tool.run = Run::Failed;
+            }
+        }
+        for item in &mut self.items {
+            if let Item::Said { stream, .. } = item {
+                *stream = None;
+            }
+        }
+    }
+
+    fn last_thought(&mut self) -> Option<&mut Item> {
+        self.items.iter_mut().rev().find(|item| matches!(item, Item::Thought { seconds: None, .. }))
+    }
+
+    fn thinking(&mut self, piece: &str, append: bool) {
+        if self.last_thought().is_none() {
+            self.items.push(Item::Thought { text: String::new(), seconds: None, open: false });
+        }
+        if let Some(Item::Thought { text, .. }) = self.last_thought() {
+            if !append {
+                text.clear();
+            }
+            text.push_str(piece);
+        }
+    }
+
+    fn stream_mut(&mut self, id: &str) -> Option<&mut String> {
+        self.items.iter_mut().rev().find_map(|item| match item {
+            Item::Said { text, stream: Some(s), .. } if s == id => Some(text),
+            _ => None,
+        })
+    }
+
+    fn stream(&mut self, id: &str, piece: &str, append: bool) {
+        if self.stream_mut(id).is_none() {
+            self.items.push(Item::Said { text: String::new(), stream: Some(id.to_string()), tone: Tone::Plain });
+        }
+        if let Some(text) = self.stream_mut(id) {
+            if !append {
+                text.clear();
+            }
+            text.push_str(piece);
+        }
+    }
+
+    /// The whole answer; an empty one takes back what the stream showed.
+    fn commit(&mut self, id: &str, whole: &str) {
+        let at = self.items.iter().rposition(|item| matches!(item, Item::Said { stream: Some(s), .. } if s == id));
+        match (at, whole.trim().is_empty()) {
+            (Some(at), true) => {
+                self.items.remove(at);
+            }
+            (Some(at), false) => {
+                self.items[at] = Item::Said { text: whole.to_string(), stream: None, tone: Tone::Plain };
+            }
+            (None, false) => self.say(whole.to_string(), Tone::Plain),
+            (None, true) => {}
+        }
+    }
+
+    fn say(&mut self, text: String, tone: Tone) {
+        if !text.trim().is_empty() {
+            self.items.push(Item::Said { text, stream: None, tone });
+        }
+    }
+
+    /// Pieces are added while it streams; the closing event carries the whole line.
+    fn aside(&mut self, id: &str, piece: &str, done: bool) {
+        let found = self.items.iter_mut().rev().find_map(|item| match item {
+            Item::Aside { id: own, text } if own == id => Some(text),
+            _ => None,
+        });
+        match found {
+            Some(text) if done => *text = piece.to_string(),
+            Some(text) => text.push_str(piece),
+            None => self.items.push(Item::Aside { id: id.to_string(), text: piece.to_string() }),
+        }
+    }
+
+    fn final_answer(&mut self, event: &Value) {
+        if event.get("shown").and_then(Value::as_bool) == Some(true) {
+            return;
+        }
+        self.say(text_of(event, "message"), Tone::Plain);
+    }
+
+    fn tool_mut(&mut self, call: &str) -> Option<&mut Tool> {
+        self.items.iter_mut().rev().find_map(|item| match item {
+            Item::Tool(tool) if tool.call == call => Some(tool),
+            _ => None,
+        })
+    }
+
+    fn step(&mut self, event: &Value) {
+        let action = text_of(event, "action_type");
+        self.say(text_of(event, "user_message"), Tone::Plain);
+        if ENDINGS.contains(&action.as_str()) {
+            return;
+        }
+        let args = event.get("action_args");
+        self.note_source(&action, args);
+        let arg = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str).unwrap_or("").to_string();
+        if action == "helper" && arg("op") == "start" {
+            // The helper itself appears with its `helper` event, as a Task.
+            self.pending_roles.push_back(arg("role"));
+            return;
+        }
+        let call = call_id(event);
+        let label = label_of(event, &action);
+        let input = input_text(&action, args);
+        match self.tool_mut(&call) {
+            Some(tool) => {
+                tool.action = action;
+                tool.label = label;
+                tool.input = input;
+            }
+            None => self.items.push(Item::Tool(new_tool(call, action, label, input))),
+        }
+    }
+
+    fn note_source(&mut self, action: &str, args: Option<&Value>) {
+        let arg = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str).unwrap_or("").to_string();
+        match action {
+            "web_search" if !arg("query").is_empty() => self.add_source(SourceKind::Search, arg("query")),
+            "fetch_url" if !arg("url").is_empty() => self.add_source(SourceKind::Page, arg("url")),
+            "skill_call" if arg("skill") == "browser" => {
+                let url = args.and_then(|a| a.get("arguments")).and_then(|a| a.get("url")).and_then(Value::as_str);
+                let what = url.map(str::to_string).unwrap_or_else(|| arg("tool"));
+                self.add_source(SourceKind::Browser, what);
+            }
+            _ => {}
+        }
+    }
+
+    fn add_source(&mut self, kind: SourceKind, text: String) {
+        let source = Source { kind, text };
+        if !self.sources.contains(&source) {
+            self.sources.push(source);
+        }
+    }
+
+    fn result(&mut self, event: &Value) {
+        let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let lines = match (count(event, "lines_added"), count(event, "lines_removed")) {
+            (Some(a), Some(r)) if ok => Some((a as u32, r as u32)),
+            _ => None,
+        };
+        let patch = event.get("patch").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_string);
+        if let Some(tool) = self.tool_mut(&call_id(event)) {
+            tool.run = if ok { Run::Done } else { Run::Failed };
+            tool.summary = text_of(event, "summary");
+            tool.output = text_of(event, "output");
+            tool.lines = lines;
+            tool.patch = patch.clone();
+        }
+        let path = text_of(event, "path");
+        if let (Some((added, removed)), false) = (lines, path.is_empty()) {
+            self.file_changed(path, added, removed, patch);
+        }
+    }
+
+    fn file_changed(&mut self, path: String, added: u32, removed: u32, patch: Option<String>) {
+        let created = patch.as_deref().is_some_and(|p| p.starts_with("--- /dev/null") || p.contains("\n--- /dev/null"));
+        let at = match self.files.iter().position(|f| f.path == path) {
+            Some(at) => at,
+            None => {
+                self.files.push(FileStat { path, created, added: 0, removed: 0, patches: Vec::new() });
+                self.files.len() - 1
+            }
+        };
+        let file = &mut self.files[at];
+        file.added += added;
+        file.removed += removed;
+        file.patches.extend(patch);
+    }
+
+    fn agent_mut(&mut self, id: &str) -> Option<&mut Agent> {
+        self.items.iter_mut().rev().find_map(|item| match item {
+            Item::Agent(agent) if agent.id == id => Some(agent),
+            _ => None,
+        })
+    }
+
+    fn helper(&mut self, event: &Value, now: Instant) {
+        let id = text_of(event, "agent_id");
+        let state = text_of(event, "state");
+        let run = match state.as_str() {
+            "done" => Run::Done,
+            "failed" | "stopped" => Run::Failed,
+            _ => Run::Running,
+        };
+        if self.agent_mut(&id).is_none() {
+            let role = self.pending_roles.pop_front().filter(|r| !r.is_empty()).unwrap_or_else(|| "general".into());
+            self.items.push(Item::Agent(Agent {
+                id: id.clone(),
+                role,
+                task: text_of(event, "task"),
+                run: Run::Running,
+                calls: Vec::new(),
+                summary: String::new(),
+                started: Some(now),
+                took: None,
+                open: false,
+            }));
+        }
+        let Some(agent) = self.agent_mut(&id) else { return };
+        if agent.task.is_empty() {
+            agent.task = text_of(event, "task");
+        }
+        if run != Run::Running && agent.run == Run::Running {
+            agent.took = agent.started.map(|at| now.saturating_duration_since(at));
+            agent.summary = text_of(event, "summary");
+        }
+        agent.run = run;
+    }
+
+    fn helper_activity(&mut self, event: &Value) {
+        let action = text_of(event, "action_type");
+        let call = text_of(event, "call_id");
+        let phase = text_of(event, "phase");
+        let label = label_of(event, &action);
+        if phase == "step" {
+            self.note_source(&action, None);
+        }
+        let Some(agent) = self.agent_mut(&text_of(event, "agent_id")) else { return };
+        match phase.as_str() {
+            "step" => agent.calls.push(AgentCall { call, action, label, run: Run::Running }),
+            "result" => {
+                let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(found) = agent.calls.iter_mut().rev().find(|c| c.call == call) {
+                    found.run = if ok { Run::Done } else { Run::Failed };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn usage(&mut self, event: &Value) {
+        let spend = &mut self.spend;
+        spend.calls += 1;
+        spend.input += count(event, "input_tokens").unwrap_or(0);
+        spend.output += count(event, "output_tokens").unwrap_or(0);
+        spend.cache_read += count(event, "cache_read_tokens").unwrap_or(0);
+        spend.cache_write += count(event, "cache_write_tokens").unwrap_or(0);
+        match event.get("cost_usd").and_then(Value::as_f64) {
+            Some(cost) => {
+                spend.cost += cost;
+                spend.priced = true;
+                spend.approx |= event.get("cost_approx").and_then(Value::as_bool) == Some(true);
+            }
+            // A call without a price makes the total a lower bound.
+            None => spend.approx = true,
+        }
+        if let Some(tokens) = count(event, "context_tokens") {
+            self.context = (tokens, count(event, "context_limit").unwrap_or(self.context.1));
+        }
+        if let Some(model) = event.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+            self.model = model.to_string();
+        }
+    }
+
+    fn session(&mut self, event: &Value) -> Vec<Effect> {
+        let name = text_of(event, "session");
+        let switched = !name.is_empty() && name != self.name;
+        if switched {
+            self.clear();
+            self.name = name.clone();
+        }
+        if event.get("closed").and_then(Value::as_bool) == Some(true) {
+            self.closed = Some(text_of(event, "closed_notice"));
+        }
+        if !text_of(event, "title").is_empty() {
+            self.title = text_of(event, "title");
+        }
+        if switched { vec![Effect::Switched(name)] } else { Vec::new() }
+    }
+
+    fn command_result(&mut self, event: &Value, russian: bool) -> Vec<Effect> {
+        let effects = event.get("effects").cloned().unwrap_or(Value::Null);
+        if let Some(provider) = effects.get("provider").and_then(Value::as_str) {
+            self.provider = provider.to_string();
+        }
+        if let Some(fast) = effects.get("models").and_then(|m| m.get("fast")).and_then(Value::as_str) {
+            self.model = fast.to_string();
+        }
+        if let Some(role) = effects.get("role").and_then(Value::as_str) {
+            self.role = role.to_string();
+        }
+        if let Some(effort) = effects.get("effort").and_then(Value::as_str) {
+            self.effort = effort.to_string();
+        }
+        if let Some(title) = effects.get("title").and_then(Value::as_str) {
+            self.title = title.to_string();
+        }
+        let message = crate::core::localized(&text_of(event, "message"), russian).trim().to_string();
+        if effects.get("cancelled").and_then(Value::as_bool) == Some(true) || message.is_empty() {
+            return Vec::new();
+        }
+        let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        vec![Effect::Toast(message, !ok)]
+    }
+
+    /// `/name args` for the core, when it serves that command.
+    pub fn serves(&self, name: &str) -> bool {
+        self.commands.iter().any(|c| c.eq_ignore_ascii_case(name))
+    }
+}
+
+fn new_tool(call: String, action: String, label: String, input: String) -> Tool {
+    Tool { call, action, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false }
+}
+
+/// What an approval is about: the command and its reason, or the file of an overwrite and its diff.
+fn subject_text(subject: Option<&Value>) -> Option<String> {
+    let subject = subject?;
+    let field = |key: &str| text_of(subject, key);
+    match field("kind").as_str() {
+        "command" => Some(format!("$ {}\n{}", field("command"), field("reason")).trim_end().to_string()),
+        "overwrite" => Some(format!("{}\n{}", field("path"), field("diff")).trim_end().to_string()),
+        _ => None,
+    }
+}
+
+fn ask_of(event: &Value) -> Ask {
+    let kind = match text_of(event, "kind").as_str() {
+        "text" => AskKind::Text,
+        "secret" => AskKind::Secret,
+        "confirm" => AskKind::Confirm,
+        _ => AskKind::Choice,
+    };
+    let choices = event
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|all| {
+            all.iter()
+                .map(|o| Choice { value: text_of(o, "value"), label: text_of(o, "label"), detail: text_of(o, "description") })
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = match subject_text(event.get("subject")) {
+        Some(subject) => subject,
+        None => text_of(event, "body"),
+    };
+    Ask {
+        id: text_of(event, "request_id"),
+        kind,
+        title: text_of(event, "title"),
+        body,
+        remember: event.get("remember_pattern").and_then(Value::as_str).is_some_and(|p| !p.is_empty()),
+        choices,
+        current: text_of(event, "current_value"),
+        help: text_of(event, "help_text"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn feed(session: &mut Session, events: &[Value]) {
+        let now = Instant::now();
+        for event in events {
+            session.apply(event, now, false);
+        }
+    }
+
+    #[test]
+    fn a_turn_streams_its_answer_and_its_calls() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "user", "text": "fix it"}),
+            json!({"type": "reasoning_start", "stream_id": "a"}),
+            json!({"type": "reasoning_chunk", "stream_id": "a", "text": "hm", "append": true}),
+            json!({"type": "reasoning_commit", "stream_id": "a", "duration_seconds": 2.5}),
+            json!({"type": "step", "call_id": "c1", "action_type": "read_file", "action_description": "reads a.rs", "user_message": "Looking."}),
+            json!({"type": "action_result", "call_id": "c1", "ok": true, "summary": "40 lines"}),
+            json!({"type": "stream_chunk", "stream_id": "b", "text": "Do", "append": true}),
+            json!({"type": "stream_chunk", "stream_id": "b", "text": "ne", "append": true}),
+            json!({"type": "stream_commit", "stream_id": "b", "text": "Done."}),
+            json!({"type": "final", "message": "Done.", "shown": true}),
+            json!({"type": "turn_end"}),
+        ]);
+        assert!(!s.busy);
+        assert!(matches!(&s.items[0], Item::User(t) if t == "fix it"));
+        assert!(matches!(&s.items[1], Item::Thought { text, seconds: Some(_), .. } if text == "hm"));
+        assert!(matches!(&s.items[2], Item::Said { text, .. } if text == "Looking."));
+        assert!(matches!(&s.items[3], Item::Tool(t) if t.run == Run::Done && t.label == "reads a.rs"));
+        assert!(matches!(&s.items[4], Item::Said { text, stream: None, .. } if text == "Done."));
+        assert_eq!(s.items.len(), 5);
+    }
+
+    #[test]
+    fn money_adds_every_call_and_cache_and_a_missing_price_makes_it_approximate() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "usage", "input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 800, "context_tokens": 1100, "context_limit": 200000, "cost_usd": 0.01, "cost_approx": false}),
+            json!({"type": "usage", "input_tokens": 1200, "output_tokens": 50, "cache_read_tokens": 1000, "cache_write_tokens": 100, "context_tokens": 1250, "context_limit": 200000, "cost_usd": 0.02, "cost_approx": false}),
+        ]);
+        assert_eq!((s.spend.input, s.spend.output, s.spend.cache_read, s.spend.cache_write), (2200, 150, 1800, 100));
+        assert!((s.spend.cost - 0.03).abs() < 1e-9 && !s.spend.approx && s.spend.priced);
+        assert_eq!(s.context, (1250, 200000), "the context is replaced, not summed");
+        feed(&mut s, &[json!({"type": "usage", "input_tokens": 10, "output_tokens": 1, "context_tokens": 11, "context_limit": 200000})]);
+        assert!(s.spend.approx);
+    }
+
+    #[test]
+    fn the_shown_model_starts_fast_and_follows_the_model_that_answered() {
+        let mut s = Session::new();
+        feed(&mut s, &[json!({"type": "hello", "models": {"fast": "flash", "smart": "pro"}})]);
+        assert_eq!(s.model, "flash");
+        feed(&mut s, &[json!({"type": "usage", "input_tokens": 1, "output_tokens": 1, "model": "pro"})]);
+        assert_eq!(s.model, "pro");
+        feed(&mut s, &[json!({"type": "command_result", "name": "models", "ok": true, "message": "x / y", "effects": {"models": {"fast": "mini", "smart": "max"}}})]);
+        assert_eq!(s.model, "mini");
+    }
+
+    #[test]
+    fn sources_and_files_are_collected_once_each() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "step", "call_id": "1", "action_type": "web_search", "action_args": {"query": "ratatui"}}),
+            json!({"type": "step", "call_id": "2", "action_type": "web_search", "action_args": {"query": "ratatui"}}),
+            json!({"type": "step", "call_id": "3", "action_type": "fetch_url", "action_args": {"url": "https://docs.rs"}}),
+            json!({"type": "step", "call_id": "4", "action_type": "skill_call", "action_args": {"skill": "browser", "tool": "open", "arguments": {"url": "https://example.com"}}}),
+            json!({"type": "step", "call_id": "5", "action_type": "write_file", "action_args": {"path": "new.rs"}}),
+            json!({"type": "action_result", "call_id": "5", "ok": true, "path": "new.rs", "lines_added": 3, "lines_removed": 0, "patch": "--- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n"}),
+            json!({"type": "step", "call_id": "6", "action_type": "replace_in_file"}),
+            json!({"type": "action_result", "call_id": "6", "ok": true, "path": "old.rs", "lines_added": 2, "lines_removed": 1, "patch": "--- a/old.rs\n+++ b/old.rs\n"}),
+            json!({"type": "step", "call_id": "7", "action_type": "replace_in_file"}),
+            json!({"type": "action_result", "call_id": "7", "ok": true, "path": "old.rs", "lines_added": 1, "lines_removed": 4}),
+        ]);
+        let kinds: Vec<SourceKind> = s.sources.iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [SourceKind::Search, SourceKind::Page, SourceKind::Browser]);
+        assert_eq!(s.files.len(), 2);
+        assert!(s.files[0].created && s.files[0].added == 3);
+        assert_eq!((s.files[1].created, s.files[1].added, s.files[1].removed), (false, 3, 5));
+    }
+
+    #[test]
+    fn a_helper_becomes_a_task_with_its_calls() {
+        let mut s = Session::new();
+        let start = Instant::now();
+        s.apply(&json!({"type": "step", "call_id": "h", "action_type": "helper", "action_args": {"op": "start", "role": "reader", "task": "look"}}), start, false);
+        s.apply(&json!({"type": "helper", "agent_id": "h1", "event": "started", "state": "running", "task": "look around"}), start, false);
+        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "action_type": "read_file", "label": "reads a"}), start, false);
+        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "x", "ok": true}), start, false);
+        s.apply(&json!({"type": "helper", "agent_id": "h1", "event": "done", "state": "done", "summary": "ok"}), start + Duration::from_secs(5), false);
+        assert_eq!(s.items.len(), 1, "the start call is the Task itself");
+        let Item::Agent(agent) = &s.items[0] else { panic!("an agent") };
+        assert_eq!((agent.role.as_str(), agent.run, agent.calls.len()), ("reader", Run::Done, 1));
+        assert_eq!(agent.took, Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn dialogs_queue_and_close_and_a_switch_clears_the_conversation() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "hello", "session": "a", "commands": ["new", "role"]}),
+            json!({"type": "user", "text": "hi"}),
+            json!({"type": "input_request", "request_id": "r1", "kind": "confirm", "title": "Run?"}),
+            json!({"type": "input_request", "request_id": "r2", "kind": "choice", "options": [{"value": "x", "label": "X"}]}),
+            json!({"type": "input_closed", "request_id": "r1"}),
+        ]);
+        assert_eq!(s.asks.len(), 1);
+        assert_eq!(s.asks[0].choices[0].label, "X");
+        s.apply(&json!({"type": "input_request", "request_id": "r3", "kind": "confirm", "title": "Run?",
+            "subject": {"kind": "command", "command": "ls", "reason": "look"}, "remember_pattern": "ls *"}), Instant::now(), false);
+        assert_eq!((s.asks[1].body.as_str(), s.asks[1].remember), ("$ ls\nlook", true));
+        assert!(s.serves("NEW"));
+        let effects = s.apply(&json!({"type": "session", "session": "b"}), Instant::now(), false);
+        assert_eq!(effects, [Effect::Switched("b".into())]);
+        assert!(s.items.is_empty());
+    }
+
+    #[test]
+    fn an_aside_streams_into_one_line_and_the_end_replaces_it() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "aside", "aside_id": "a", "text": "looking ", "done": false, "from_model": false}),
+            json!({"type": "aside", "aside_id": "a", "text": "arou", "done": false, "from_model": false}),
+            json!({"type": "aside", "aside_id": "a", "text": "looking around the parser", "done": true, "from_model": false}),
+        ]);
+        assert_eq!(s.items.len(), 1);
+        assert!(matches!(&s.items[0], Item::Aside { text, .. } if text == "looking around the parser"));
+    }
+
+    #[test]
+    fn a_taken_back_stream_disappears_and_a_stopped_call_fails() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "stream_chunk", "stream_id": "b", "text": "oops", "append": true}),
+            json!({"type": "stream_commit", "stream_id": "b", "text": ""}),
+            json!({"type": "call_begin", "call_id": "c", "tool": "run_shell", "description": "runs tests"}),
+            json!({"type": "turn_end"}),
+        ]);
+        assert_eq!(s.items.len(), 1);
+        assert!(matches!(&s.items[0], Item::Tool(t) if t.run == Run::Failed));
+    }
+}

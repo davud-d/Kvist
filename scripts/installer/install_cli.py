@@ -76,6 +76,9 @@ STEPS = {
     "build_codex": "Building Kvist CLI",
     "codex_no_cargo": "[yellow]Rust not found — Kvist CLI will not be included (install Rust from the installer)[/yellow]",
     "codex_failed": "[yellow]Kvist CLI build failed — it will not be included (see the log)[/yellow]",
+    "build_space": "Building Kvist Space",
+    "space_no_cargo": "[yellow]Rust not found — Kvist Space will not be included (install Rust from the installer)[/yellow]",
+    "space_failed": "[yellow]Kvist Space build failed — it will not be included (see the log)[/yellow]",
     "build_voice": "Building the Kvist voice screen",
     "voice_no_cargo": "[yellow]Rust not found — the Kvist voice screen will not be included (install Rust from the installer)[/yellow]",
     "voice_failed": "[yellow]Kvist voice screen build failed — it will not be included (see the log)[/yellow]",
@@ -107,6 +110,9 @@ GLASS_BINARY = GLASS_DIR / "target" / "release" / "kvist-glass"
 # The Codex-style interface (`--frontend codex` / `codex-full`), a Rust program packed the same way.
 CODEX_DIR = PROJECT_ROOT / "frontends" / "tui" / "codex"
 CODEX_BINARY = CODEX_DIR / "target" / "release" / ("kvist-codex.exe" if IS_WINDOWS else "kvist-codex")
+# Space (`--frontend space`), a Rust program packed the same way.
+SPACE_DIR = PROJECT_ROOT / "frontends" / "tui" / "space"
+SPACE_BINARY = SPACE_DIR / "target" / "release" / ("kvist-space.exe" if IS_WINDOWS else "kvist-space")
 # The voice screen, another Rust program of its own; kvist.spec packs it the same way.
 VOICE_SCREEN_DIR = PROJECT_ROOT / "frontends" / "voice" / "screen"
 VOICE_SCREEN_BINARY = VOICE_SCREEN_DIR / "target" / "release" / "kvist-voice-screen"
@@ -447,6 +453,16 @@ def build_codex(status: Status | None = None) -> bool:
     return _build_rust_screen(status, CODEX_DIR, CODEX_BINARY, ("build_codex", "codex_no_cargo", "codex_failed"))
 
 
+def build_space(status: Status | None = None) -> bool:
+    """Build Space (``--frontend space``), which kvist.spec packs.
+
+    Built on every system, Windows included: it is plain text cells. It is also where an
+    interface the terminal cannot draw falls back to. No Rust or a failed build only costs
+    the binary this interface (the launcher then opens the Ink UI). Returns whether a build exists.
+    """
+    return _build_rust_screen(status, SPACE_DIR, SPACE_BINARY, ("build_space", "space_no_cargo", "space_failed"))
+
+
 def build_voice_screen(status: Status | None = None) -> bool:
     """Build the voice screen (``--frontend voice``), which kvist.spec packs into the binary.
 
@@ -523,6 +539,7 @@ def build_binary(status: Status | None = None) -> Path:
     build_terminal_ui(status)
     build_glass(status)
     build_codex(status)
+    build_space(status)
     build_voice_screen(status)
     build_session_program(status)
     build_opencode(status)
