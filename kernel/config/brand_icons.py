@@ -15,6 +15,7 @@ import re
 # brand: the models behind it get theirs from ``model_icon``.
 _PROVIDER_BRANDS: dict[str, str] = {
     "anymodel": "anymodel",
+    "relay": "relay",
     "openai": "openai",
     "chatgpt": "openai",
     "anthropic": "anthropic",

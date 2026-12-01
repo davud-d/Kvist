@@ -209,6 +209,12 @@ MANUAL_OPENAI_PROVIDERS: dict[str, dict[str, str]] = {
         "base_url_key": "anymodel_base_url",
         "default_base_url": "https://anymodel.org/v1",
     },
+    "relay": {
+        "label": "Relay",
+        "api_key_key": "relay_api_key",
+        "base_url_key": "relay_base_url",
+        "default_base_url": "https://codex-relay.codes/v1",
+    },
     "sambanova": {
         "label": "SambaNova",
         "api_key_key": "sambanova_api_key",

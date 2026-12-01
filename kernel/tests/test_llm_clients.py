@@ -923,6 +923,22 @@ def test_anymodel_stays_a_manual_provider_in_the_middle_of_the_list():
     assert llm_clients.MANUAL_OPENAI_PROVIDERS["anymodel"]["api_key_key"] == "anymodel_api_key"
 
 
+def test_relay_follows_anymodel_and_uses_its_own_endpoint():
+    providers = list(llm_clients.SUPPORTED_LLM_PROVIDERS)
+    assert providers.index("relay") == providers.index("anymodel") + 1
+    assert llm_clients.MANUAL_OPENAI_PROVIDERS["relay"] == {
+        "label": "Relay",
+        "api_key_key": "relay_api_key",
+        "base_url_key": "relay_base_url",
+        "default_base_url": "https://codex-relay.codes/v1",
+    }
+    assert llm_clients.get_model_options("relay") == []
+    assert llm_clients.required_secret_keys_for_provider("relay", []) == ("relay_api_key",)
+    assert llm_clients._discovery_endpoints("relay", {"relay_api_key": "test-key"}) == [
+        {"kind": "openai", "base_url": "https://codex-relay.codes/v1", "api_key": "test-key", "label": "Relay"}
+    ]
+
+
 def test_anymodel_streams_unlike_the_rest_of_the_manual_tier():
     """Verified against the live endpoint; a first run must not be stream-less."""
     assert llm_clients.provider_supports_streaming("anymodel") is True
