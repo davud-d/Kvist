@@ -13,6 +13,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Position, Rect};
 use serde_json::{Value, json};
 
+use crate::attach::{self, Attachment};
 use crate::chat::Row;
 use crate::core::{self, Core, History, Message};
 use crate::input::Input;
@@ -110,6 +111,11 @@ pub struct App {
     press: Option<Press>,
     /// The last click: when, where and how many in a row.
     last_click: Option<(Instant, (u16, u16), u8)>,
+    /// Pictures pasted into the input; each is named by an `[Image #N]` marker in it.
+    pub attachments: Vec<Attachment>,
+    next_image: u32,
+    /// The terminal draws pictures (kitty, Ghostty): attachments show as picture tiles.
+    pub pictures: bool,
     pub thought_seed: usize,
     quit: bool,
     exit_code: u8,
@@ -149,6 +155,9 @@ impl App {
             selection: None,
             press: None,
             last_click: None,
+            attachments: Vec::new(),
+            next_image: 1,
+            pictures: mascot::Look::from_env() == mascot::Look::Pictures,
             thought_seed: std::process::id() as usize,
             quit: false,
             exit_code: 0,
@@ -309,11 +318,77 @@ impl App {
             }
             Event::Paste(text) => {
                 self.last_key = now;
-                if self.text_dialog() { self.answer.insert(&text) } else { self.input.insert(&text) }
+                self.paste(&text, now);
             }
             Event::Mouse(mouse) => self.on_mouse(mouse, now),
             _ => {}
         }
+    }
+
+    /// A paste: into a text dialog as it is; into the input a dropped picture's path becomes an
+    /// attachment, and a paste that brings no text (the terminal had only a picture) reads the clipboard.
+    fn paste(&mut self, text: &str, now: Instant) {
+        if self.text_dialog() {
+            return self.answer.insert(text);
+        }
+        if self.session.asks.front().is_some() || !self.session.ready {
+            return;
+        }
+        if text.is_empty() {
+            return self.paste_from_clipboard(now);
+        }
+        match attach::from_paste(self.next_image, text) {
+            Some(made) => made.into_iter().for_each(|one| self.put_attachment(one, now)),
+            None => self.input.insert(text),
+        }
+    }
+
+    /// Ctrl+V: a picture on the clipboard is attached; otherwise its text is pasted.
+    fn paste_from_clipboard(&mut self, now: Instant) {
+        match attach::from_clipboard(self.next_image) {
+            attach::Clipboard::Pictures(made) => made.into_iter().for_each(|one| self.put_attachment(one, now)),
+            attach::Clipboard::Text(text) => self.paste(&text, now),
+            attach::Clipboard::Empty => self.toast(strings().no_clipboard.to_string(), true, now),
+        }
+    }
+
+    fn put_attachment(&mut self, made: Result<Attachment, String>, now: Instant) {
+        let attachment = match made {
+            Ok(attachment) => attachment,
+            Err(error) => return self.toast(error, true, now),
+        };
+        if self.attached().len() >= attach::MAX_IMAGES {
+            return self.toast(strings().too_many_images.to_string(), true, now);
+        }
+        if self.pictures
+            && let Err(error) = attachment.upload(&mut io::stdout())
+        {
+            self.toast(error.to_string(), true, now);
+        }
+        self.input.insert(&format!("[Image #{}] ", attachment.id));
+        self.next_image = self.next_image.max(attachment.id + 1);
+        self.attachments.push(attachment);
+    }
+
+    /// The attachments whose markers are still in the input, in the input's order.
+    pub fn attached(&self) -> Vec<&Attachment> {
+        attach::markers(&self.input.text).into_iter().filter_map(|id| self.attachments.iter().find(|a| a.id == id)).collect()
+    }
+
+    fn attached_in(&self, text: &str) -> Vec<&Attachment> {
+        attach::markers(text).into_iter().filter_map(|id| self.attachments.iter().find(|a| a.id == id)).collect()
+    }
+
+    /// After a request is sent its pictures leave the terminal too.
+    fn drop_attachments(&mut self) {
+        if self.pictures {
+            for attachment in &self.attachments {
+                if let Err(error) = attachment.forget(&mut io::stdout()) {
+                    eprintln!("kvist-space: could not remove a picture: {error}");
+                }
+            }
+        }
+        self.attachments.clear();
     }
 
     fn text_dialog(&self) -> bool {
@@ -563,6 +638,12 @@ impl App {
         }
         match key.code {
             KeyCode::Esc => self.stop(now),
+            KeyCode::Char('v') if ctrl => self.paste_from_clipboard(now),
+            KeyCode::Backspace if !ctrl && !alt && attach::marker_before(&self.input.text, self.input.cursor).is_some() => {
+                let start = attach::marker_before(&self.input.text, self.input.cursor).unwrap_or(self.input.cursor);
+                self.input.text.replace_range(start..self.input.cursor, "");
+                self.input.cursor = start;
+            }
             KeyCode::Enter if alt || shift || ctrl => self.input.insert("\n"),
             KeyCode::Char('j') if ctrl => self.input.insert("\n"),
             KeyCode::Enter => self.enter(now),
@@ -772,11 +853,13 @@ impl App {
                 return;
             }
         }
+        let goal = attach::pack(&text, &self.attached_in(&text));
         self.session.items.push(Item::User(text.clone()));
         self.session.busy = true;
         self.session.busy_since.get_or_insert(now);
         self.session.revision += 1;
-        self.send(&json!({"type": "goal", "text": text}), now);
+        self.send(&json!({"type": "goal", "text": goal}), now);
+        self.drop_attachments();
     }
 
     /// A command this interface or the core carries out; false when the line is a request after all.
@@ -1139,6 +1222,24 @@ mod tests {
             app.on_key(shift(KeyCode::Down), Instant::now());
         }
         assert_eq!(app.session.effort, "false");
+    }
+
+    #[test]
+    fn a_dropped_picture_path_becomes_a_marker_sent_in_the_image_envelope() {
+        let mut app = app();
+        let path = std::env::temp_dir().join(format!("kvist-space-app-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 255, 255])).save(&path).expect("a temporary picture");
+        app.paste(&path.display().to_string(), Instant::now());
+        assert_eq!(app.input.text, "[Image #1] ");
+        assert_eq!(app.attached().len(), 1);
+        app.on_key(key(KeyCode::Backspace), Instant::now());
+        app.on_key(key(KeyCode::Backspace), Instant::now());
+        assert!(app.input.text.is_empty() && app.attached().is_empty(), "one Backspace after the space takes the marker");
+        app.paste(&path.display().to_string(), Instant::now());
+        app.input.insert("what is this?");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(matches!(&app.session.items[0], Item::User(t) if t == "[Image #2] what is this?"));
+        assert!(app.attachments.is_empty(), "sent pictures are let go");
     }
 
     #[test]

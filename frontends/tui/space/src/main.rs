@@ -16,6 +16,7 @@ mod farewell;
 mod slash;
 
 mod app;
+mod attach;
 mod chat;
 mod glyphs;
 mod input;

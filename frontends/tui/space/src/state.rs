@@ -157,6 +157,9 @@ pub struct Session {
     pub asks: VecDeque<Ask>,
     pub busy: bool,
     pub busy_since: Option<Instant>,
+    /// The agent's words (an answer or an aside) are arriving right now; the "working" spinner
+    /// is only for the silent work between them.
+    pub talking: bool,
     pub name: String,
     pub title: String,
     pub provider: String,
@@ -251,6 +254,7 @@ impl Session {
     pub fn apply(&mut self, event: &Value, now: Instant, russian: bool) -> Vec<Effect> {
         self.revision += 1;
         let text = |key: &str| text_of(event, key);
+        self.note_talking(event);
         match event.get("type").and_then(Value::as_str).unwrap_or("") {
             "hello" => self.hello(event),
             "manifest" => {}
@@ -319,6 +323,19 @@ impl Session {
             _ => self.revision -= 1,
         }
         Vec::new()
+    }
+
+    /// Words streaming in start the talking; anything the agent does instead (thinks, calls a tool,
+    /// finishes) ends it.
+    fn note_talking(&mut self, event: &Value) {
+        let done = event.get("done").and_then(Value::as_bool) == Some(true);
+        match event.get("type").and_then(Value::as_str).unwrap_or("") {
+            "stream_chunk" if !text_of(event, "text").is_empty() => self.talking = true,
+            "aside" => self.talking = !done,
+            "stream_commit" | "reasoning_start" | "step" | "call_begin" | "action_result" | "helper" | "final" | "turn_end"
+            | "input_request" => self.talking = false,
+            _ => {}
+        }
     }
 
     fn hello(&mut self, event: &Value) {
@@ -776,6 +793,21 @@ mod tests {
         assert_eq!(s.model, "pro");
         feed(&mut s, &[json!({"type": "command_result", "name": "models", "ok": true, "message": "x / y", "effects": {"models": {"fast": "mini", "smart": "max"}}})]);
         assert_eq!(s.model, "mini");
+    }
+
+    #[test]
+    fn the_agent_talks_while_words_stream_and_works_between_them() {
+        let mut s = Session::new();
+        feed(&mut s, &[json!({"type": "user", "text": "hi"})]);
+        assert!(s.busy && !s.talking);
+        feed(&mut s, &[json!({"type": "stream_chunk", "stream_id": "a", "text": "Let me", "append": true})]);
+        assert!(s.talking);
+        feed(&mut s, &[json!({"type": "step", "call_id": "1", "action_type": "read_file"})]);
+        assert!(!s.talking, "a tool call is silent work");
+        feed(&mut s, &[json!({"type": "aside", "aside_id": "x", "text": "looking", "done": false})]);
+        assert!(s.talking);
+        feed(&mut s, &[json!({"type": "aside", "aside_id": "x", "text": "looking around", "done": true})]);
+        assert!(!s.talking);
     }
 
     #[test]

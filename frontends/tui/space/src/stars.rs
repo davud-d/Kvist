@@ -1,6 +1,6 @@
-// The backdrop: a field of stars drifting right to left in three layers, the
-// far ones slow and faint, the near ones faster and brighter (parallax), each
-// twinkling on its own beat, and now and then a falling star. Everything is
+// The backdrop: small stars falling like snow in three layers, the far ones
+// slow and faint, the near ones faster and brighter (parallax), each swaying
+// and twinkling on its own beat, and now and then a shooting star. Everything is
 // ordinary text cells, so it shows in any terminal; anything drawn later
 // covers it.
 
@@ -13,17 +13,19 @@ use crate::palette::Palette;
 struct Layer {
     /// Stars per cell of the screen.
     density: f32,
-    /// Cells per second.
+    /// Rows per second downwards.
     speed: f32,
+    /// How far a star sways sideways, in cells.
+    sway: f32,
     /// Brightness range, 0..=255.
     low: u8,
     high: u8,
 }
 
 const LAYERS: [Layer; 3] = [
-    Layer { density: 0.010, speed: 0.22, low: 55, high: 95 },
-    Layer { density: 0.005, speed: 0.55, low: 100, high: 160 },
-    Layer { density: 0.0016, speed: 1.3, low: 170, high: 235 },
+    Layer { density: 0.011, speed: 0.45, sway: 0.8, low: 60, high: 110 },
+    Layer { density: 0.006, speed: 0.9, sway: 1.4, low: 110, high: 180 },
+    Layer { density: 0.0025, speed: 1.6, sway: 2.2, low: 170, high: 245 },
 ];
 
 fn layer_glyphs(layer: usize) -> &'static [&'static str] {
@@ -42,7 +44,7 @@ const METEOR_TAIL: usize = 6;
 
 struct Star {
     x: f32,
-    y: u16,
+    y: f32,
     layer: usize,
     glyph: &'static str,
     base: f32,
@@ -86,7 +88,7 @@ impl Field {
             for _ in 0..count {
                 self.stars.push(Star {
                     x: rng.unit() * f32::from(width),
-                    y: (rng.next() % u64::from(height.max(1))) as u16,
+                    y: rng.unit() * f32::from(height.max(1)),
                     layer: index,
                     glyph: pick(&mut rng, layer_glyphs(index)),
                     base: rng.unit(),
@@ -112,12 +114,15 @@ impl Field {
             }
         }
         let width = f32::from(area.width.max(1));
+        let height = f32::from(area.height.max(1));
         for star in &self.stars {
             let layer = &LAYERS[star.layer];
-            let x = (star.x - layer.speed * t).rem_euclid(width) as u16;
-            let twinkle = 0.5 + 0.5 * (t * star.rate + star.phase).sin();
-            let level = mix(layer.low, layer.high, 0.35 * star.base + 0.65 * twinkle);
-            put(buf, area.x + x.min(area.width - 1), area.y + star.y, star.glyph, palette.grey(level), palette);
+            // Down like snow, swaying from side to side; a star that leaves the bottom comes back at the top.
+            let y = (star.y + layer.speed * t).rem_euclid(height) as u16;
+            let x = (star.x + layer.sway * (t * 0.5 * star.rate + star.phase).sin()).rem_euclid(width) as u16;
+            let twinkle = 0.5 + 0.5 * (t * 2.0 * star.rate + star.phase).sin();
+            let level = mix(layer.low, layer.high, 0.3 * star.base + 0.7 * twinkle);
+            put(buf, area.x + x.min(area.width - 1), area.y + y.min(area.height - 1), star.glyph, palette.grey(level), palette);
         }
         self.meteor(buf, area, t, palette);
     }

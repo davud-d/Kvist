@@ -31,6 +31,8 @@ pub struct Glyphs {
     pub closed: &'static str,
     pub opened: &'static str,
     pub pointer: &'static str,
+    /// An attached picture's square, where pictures are not drawn.
+    pub image: &'static str,
     pub star_far: &'static [&'static str],
     pub star_mid: &'static [&'static str],
     pub star_near: &'static [&'static str],
@@ -68,9 +70,10 @@ const UNICODE: Glyphs = Glyphs {
     closed: "▸",
     opened: "▾",
     pointer: "›",
+    image: "▣",
     star_far: &["."],
-    star_mid: &["·", "·", "∙"],
-    star_near: &["*", "+", "✦"],
+    star_mid: &["·"],
+    star_near: &["·", "∙"],
     meteor: "✦",
     meteor_tail: "·",
     wanted: "★★★★★",
@@ -105,9 +108,10 @@ const CONSOLE: Glyphs = Glyphs {
     closed: "►",
     opened: "▼",
     pointer: ">",
+    image: "■",
     star_far: &["."],
-    star_mid: &["·", "∙"],
-    star_near: &["*", "+"],
+    star_mid: &["·"],
+    star_near: &["∙"],
     meteor: "*",
     meteor_tail: "·",
     wanted: "*****",
@@ -137,7 +141,7 @@ mod tests {
         let mut all: Vec<&str> = vec![
             g.done, g.failed, g.nested, g.read, g.write, g.shell, g.search, g.web_search, g.page, g.browser,
             g.other, g.thought, g.error, g.bullet, g.ellipsis, g.rule, g.bar_full, g.bar_empty, g.meteor, g.meteor_tail,
-            g.wanted, g.minus, g.approx, g.dash, g.line_v, g.closed, g.opened, g.pointer,
+            g.wanted, g.minus, g.approx, g.dash, g.line_v, g.closed, g.opened, g.pointer, g.image,
         ];
         all.extend(g.spinner);
         all.extend(g.corners);

@@ -26,8 +26,17 @@ core's stderr goes to `kvist-glass-core-<pid>.log` in the temporary folder
   Kvist wordmark (the one Kvist prints when it exits, as the OpenCode interface
   shows it: full blocks only, so the console draws it too) sits in the middle with
   the input under it. A new session comes back to it.
-- **Stars**: three layers drifting right to left at different speeds, each star
-  twinkling on its own, and a falling star every fourteen seconds.
+- **Stars**: small ones falling like snow in three layers at different speeds,
+  each swaying and twinkling on its own, and a shooting star every fourteen seconds.
+- **Pictures**: Ctrl+V pastes a picture from the clipboard, or picture files copied in
+  the file manager (Linux: wl-paste or xclip; macOS: osascript and pbpaste; Windows:
+  PowerShell), and dropping PNG or JPEG files on the terminal attaches them (quoted,
+  escaped, several at once, Windows paths too); each is an `[Image #N]` marker in the
+  input (one Backspace removes it) and goes to the core with the request. Over the
+  input they show as tiles of the pictures themselves in kitty and Ghostty, else as
+  small labelled squares.
+- **"Working…"** shows only while the agent works silently (thinks, calls tools, waits
+  for a command); while its words or a summary stream in, they are the sign of life.
 - **The conversation**, in the middle as in OpenCode: your messages are blue
   bubbles on the right; the agent's words, thinking and calls run down the
   left. Removed lines of a diff are red, added ones green. A call is one row (`→` read, `←` write with `+N −M`, `$` command, `◈`

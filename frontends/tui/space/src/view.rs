@@ -85,6 +85,8 @@ pub struct Areas {
     /// The conversation, or on the first screen the logo and the lines under it.
     pub chat: Rect,
     pub status: Rect,
+    /// The attached pictures, over the input (empty when there are none).
+    pub strip: Rect,
     pub input: Rect,
     pub footer: Rect,
     pub sidebar: Option<Rect>,
@@ -99,7 +101,7 @@ fn home_rows(screen: Rect) -> u16 {
 
 /// Where everything goes. `home`: nothing was said yet, so there is no side panel and the
 /// input sits in the middle under the logo, as OpenCode's first screen has it.
-pub fn areas(screen: Rect, input_rows: u16, home: bool) -> Areas {
+pub fn areas(screen: Rect, input_rows: u16, home: bool, strip: u16) -> Areas {
     let sidebar = (!home && screen.width >= 110 && screen.height >= 16)
         .then(|| Rect::new(screen.right() - sidebar::WIDTH, screen.y, sidebar::WIDTH, screen.height));
     let main_width = screen.width - sidebar.map_or(0, |s| s.width);
@@ -109,19 +111,21 @@ pub fn areas(screen: Rect, input_rows: u16, home: bool) -> Areas {
     let x = main.x + (main.width - width) / 2;
     let input_height = (input_rows.clamp(1, 8) + 2).min(main.height.saturating_sub(4).max(3));
     if home {
-        let block = home_rows(screen) + input_height + 1;
+        let block = home_rows(screen) + strip + input_height + 1;
         let top = main.y + main.height.saturating_sub(block) / 2;
         let chat = Rect::new(main.x, top, main.width, home_rows(screen));
-        let input = Rect::new(x, top + home_rows(screen), width, input_height);
+        let strip = Rect::new(x, chat.bottom(), width, strip);
+        let input = Rect::new(x, strip.bottom(), width, input_height);
         let footer = Rect::new(x, input.bottom(), width, 1);
         let status = Rect::new(x, input.y.saturating_sub(1), width, 1);
-        return Areas { main, chat, status, input, footer, sidebar, home };
+        return Areas { main, chat, status, strip, input, footer, sidebar, home };
     }
     let footer = Rect::new(x, main.bottom().saturating_sub(1), width, 1);
     let input = Rect::new(x, footer.y.saturating_sub(input_height), width, input_height);
     let status = Rect::new(x, input.y.saturating_sub(1), width, 1);
-    let chat = Rect::new(x, main.y + 1, width, status.y.saturating_sub(main.y + 2));
-    Areas { main, chat, status, input, footer, sidebar, home }
+    let strip = Rect::new(x, status.y.saturating_sub(strip), width, strip);
+    let chat = Rect::new(x, main.y + 1, width, strip.y.saturating_sub(main.y + 2));
+    Areas { main, chat, status, strip, input, footer, sidebar, home }
 }
 
 fn spinner(now: Instant, start: Instant) -> &'static str {
@@ -137,9 +141,10 @@ impl App {
         self.hits.clear();
         let palette = self.palette;
         let home = self.session.items.is_empty();
-        let inner = areas(screen, 1, home).input.width.saturating_sub(4);
+        let strip = self.strip_height();
+        let inner = areas(screen, 1, home, strip).input.width.saturating_sub(4);
         let (input_rows, _) = self.input.rows(inner, false);
-        let areas = areas(screen, input_rows.len() as u16, home);
+        let areas = areas(screen, input_rows.len() as u16, home, strip);
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         self.field.draw(frame.buffer_mut(), screen, t, &palette);
         if home {
@@ -149,6 +154,7 @@ impl App {
             self.conversation(frame.buffer_mut(), areas.chat, now);
         }
         self.status_line(frame.buffer_mut(), areas.status, now);
+        self.attachment_strip(frame.buffer_mut(), areas.strip);
         let cursor = self.input_box(frame.buffer_mut(), areas.input, now);
         self.footer(frame.buffer_mut(), areas.footer, now);
         if let Some(area) = areas.sidebar {
@@ -304,7 +310,8 @@ impl App {
             put(buf, area.x, area.y, &fit(if notice.is_empty() { s.session_closed } else { notice }, usize::from(area.width), false), usize::from(area.width), Style::default().fg(p.gray).bg(p.black));
             return;
         }
-        if !self.session.busy {
+        // While the agent's words arrive they are the sign of life; the spinner is for the silent work.
+        if !self.session.busy || self.session.talking {
             return;
         }
         let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
@@ -522,6 +529,46 @@ impl App {
         cursor
     }
 
+    /// Rows the attached pictures take: a tile and its caption where pictures are drawn, else one row of squares.
+    fn strip_height(&self) -> u16 {
+        match (self.attached().is_empty(), self.pictures) {
+            (true, _) => 0,
+            (false, true) => crate::attach::TILE_ROWS + 1,
+            (false, false) => 1,
+        }
+    }
+
+    /// The pictures attached to the message being written: tiles of the pictures themselves in a
+    /// terminal that draws them, else small labelled squares.
+    fn attachment_strip(&self, buf: &mut Buffer, area: Rect) {
+        if area.height == 0 {
+            return;
+        }
+        let p = self.palette;
+        fill(buf, area, Style::default().bg(p.black));
+        let mut x = area.x;
+        for attachment in self.attached() {
+            if self.pictures {
+                let columns = crate::attach::TILE_COLUMNS;
+                if x + columns > area.right() {
+                    break;
+                }
+                crate::mascot::placeholders(buf, x, area.y, attachment.image_id(), columns, crate::attach::TILE_ROWS);
+                let caption = fit(&format!("#{} {}", attachment.id, attachment.name), usize::from(columns), false);
+                put(buf, x, area.y + crate::attach::TILE_ROWS, &caption, usize::from(columns), Style::default().fg(p.gray));
+                x += columns + 2;
+                continue;
+            }
+            let chip = format!(" {} #{} {} ", glyphs().image, attachment.id, attachment.name);
+            let width = chip.width() as u16;
+            if x + width > area.right() {
+                break;
+            }
+            put(buf, x, area.y, &chip, usize::from(width), Style::default().fg(p.white).bg(p.raised));
+            x += width + 1;
+        }
+    }
+
     /// The core's notices, top right of the conversation (left of the side panel), newest on top.
     fn toasts(&self, buf: &mut Buffer, main: Rect, now: Instant) {
         let p = self.palette;
@@ -592,8 +639,8 @@ mod tests {
 
     #[test]
     fn the_side_panel_appears_on_wide_screens_only() {
-        assert!(areas(Rect::new(0, 0, 160, 50), 1, false).sidebar.is_some());
-        let narrow = areas(Rect::new(0, 0, 80, 25), 1, false);
+        assert!(areas(Rect::new(0, 0, 160, 50), 1, false, 0).sidebar.is_some());
+        let narrow = areas(Rect::new(0, 0, 80, 25), 1, false, 0);
         assert!(narrow.sidebar.is_none());
         assert!(narrow.chat.bottom() <= narrow.status.y && narrow.status.y < narrow.input.y && narrow.input.bottom() <= narrow.footer.y);
     }
@@ -610,7 +657,7 @@ mod tests {
 
     #[test]
     fn the_first_screen_has_no_panel_and_the_input_in_the_middle() {
-        let home = areas(Rect::new(0, 0, 160, 50), 1, true);
+        let home = areas(Rect::new(0, 0, 160, 50), 1, true, 0);
         assert!(home.sidebar.is_none());
         assert!(home.input.y > 15 && home.input.bottom() < 35, "{:?}", home.input);
         assert_eq!(home.footer.y, home.input.bottom());

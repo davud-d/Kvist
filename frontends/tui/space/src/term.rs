@@ -44,7 +44,7 @@ pub fn copy(text: &str) -> io::Result<()> {
     out.flush()
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -54,6 +54,33 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Standard base64 back to bytes; `None` for anything that is not (whitespace is skipped).
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !clean.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks(4) {
+        let pad = chunk.iter().rev().take_while(|b| **b == b'=').count();
+        let mut n = 0u32;
+        for (i, b) in chunk.iter().enumerate() {
+            let bits = if i >= 4 - pad { 0 } else { value(*b)? };
+            n |= u32::from(bits) << (18 - 6 * i);
+        }
+        out.extend(n.to_be_bytes()[1..4 - pad].iter());
+    }
+    Some(out)
 }
 
 fn install_panic_restore() {
@@ -74,5 +101,14 @@ mod tests {
         assert_eq!(super::base64(b"abc"), "YWJj");
         assert_eq!(super::base64(b"a"), "YQ==");
         assert_eq!(super::base64("ё".as_bytes()), "0ZE=");
+    }
+
+    #[test]
+    fn base64_goes_back_to_the_bytes() {
+        for bytes in [&b""[..], b"a", b"hi", b"abc", "ёжик".as_bytes()] {
+            assert_eq!(super::base64_decode(&super::base64(bytes)).as_deref(), Some(bytes));
+        }
+        assert_eq!(super::base64_decode("aGk=\r\n").as_deref(), Some(&b"hi"[..]), "PowerShell's line end");
+        assert_eq!(super::base64_decode("a*=="), None);
     }
 }
