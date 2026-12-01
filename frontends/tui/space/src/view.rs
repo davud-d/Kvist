@@ -423,6 +423,10 @@ impl App {
         let p = self.palette;
         let s = strings();
         let ask = self.session.asks.front()?.clone();
+        if main.height < 9 {
+            // Too short for any box: a text answer alone needs its 3-row field inside the frame.
+            return None;
+        }
         let width = main.width.saturating_sub(6).min(76).max(20.min(main.width));
         let inner = usize::from(width.saturating_sub(4));
         let bold = Style::default().fg(p.white).add_modifier(Modifier::BOLD);
@@ -436,12 +440,19 @@ impl App {
                 wrap(&[(keep_indent(line), style)], inner, &[], &[])
             })
             .collect();
-        let help = if ask.help.is_empty() { Vec::new() } else { wrap(&[(ask.help.clone(), Style::default().fg(p.faint))], inner, &[], &[]) };
-        let choices_rows = match ask.kind {
-            AskKind::Choice => ask.choices.len().min(10) as u16,
+        let mut help = if ask.help.is_empty() { Vec::new() } else { wrap(&[(ask.help.clone(), Style::default().fg(p.faint))], inner, &[], &[]) };
+        // Frame, the gap under the title and the keys row take 5 rows; the rest is shared out so the
+        // box never runs past the screen: the answer first, then the title, then the help.
+        let room = usize::from(main.height.saturating_sub(5));
+        let answer_rows = match ask.kind {
+            AskKind::Choice => ask.choices.len().min(10).min(room.max(1)),
             AskKind::Confirm => 1,
             AskKind::Text | AskKind::Secret => 3,
         };
+        let mut title = title;
+        title.truncate(room.saturating_sub(answer_rows).max(1));
+        help.truncate(room.saturating_sub(answer_rows + title.len()));
+        let choices_rows = answer_rows as u16;
         let fixed = title.len() as u16 + help.len() as u16 + choices_rows + 5;
         let body_room = main.height.saturating_sub(fixed + 2).min(body.len() as u16);
         let height = fixed + body_room + u16::from(body_room > 0);
@@ -467,7 +478,7 @@ impl App {
         let mut cursor = None;
         match ask.kind {
             AskKind::Choice => {
-                let shown = ask.choices.len().min(10);
+                let shown = usize::from(choices_rows);
                 let start = self.dialog_selected.saturating_sub(shown.saturating_sub(1)).min(ask.choices.len() - shown);
                 for (n, choice) in ask.choices.iter().enumerate().skip(start).take(shown) {
                     let row = Rect::new(area.x + 1, y, area.width - 2, 1);
