@@ -68,7 +68,7 @@ from kernel.agent.native_tools import (
     native_role_prompt,
     request_messages,
 )
-from kernel.llm.pricing import call_cost
+from kernel.llm.pricing import api_equivalent_cost, call_cost, plan_of
 from kernel.providers.chatgpt_client import UsageLimitReached
 from kernel.llm.reasoning_effort import (
     THINKING_STYLE_KEY,
@@ -1343,11 +1343,15 @@ def _emit_usage(
         for key, value in (("cache_read_tokens", cache_read_tokens), ("cache_write_tokens", cache_write_tokens))
         if value is not None
     }
-    cost, cost_approx = call_cost(
-        str(getattr(getattr(self, "config", None), "provider", "")), str(model), normalized_input,
-        max(0, int(output_tokens)), cache.get("cache_read_tokens"), cache.get("cache_write_tokens"),
-        usage_source == "estimated",
+    provider = str(getattr(getattr(self, "config", None), "provider", ""))
+    priced = (
+        str(model), normalized_input, max(0, int(output_tokens)), cache.get("cache_read_tokens"),
+        cache.get("cache_write_tokens"), usage_source == "estimated",
     )
+    cost, cost_approx = call_cost(provider, *priced)
+    # A call spent from a subscription (ChatGPT) has no bill; what it would cost at the API is shown instead.
+    plan = plan_of(provider)
+    api_cost, api_approx = api_equivalent_cost(provider, *priced)
     # The session's running totals count every call, with or without a UI that listens.
     totals = getattr(self, "_usage_totals", None)
     if totals is not None:
@@ -1364,6 +1368,8 @@ def _emit_usage(
         {
             **cache,
             **({} if cost is None else {"cost_usd": cost, "cost_approx": cost_approx}),
+            **({} if plan is None else {"plan": plan}),
+            **({} if api_cost is None else {"api_equivalent_usd": api_cost, "api_equivalent_approx": api_approx}),
             "usage_source": usage_source,
             "input_tokens": normalized_input,
             "output_tokens": max(0, int(output_tokens)),

@@ -89,6 +89,17 @@ def test_usage_event_carries_the_same_numbers(agent_factory):
     assert seen[-1]["context_limit"] == 50_000
 
 
+def test_a_chatgpt_plan_call_reports_its_plan_and_api_price_instead_of_a_bill(agent_factory):
+    agent = agent_factory(max_context_tokens=50_000)
+    agent.config.provider = "chatgpt"
+    seen = []
+    agent._ui.print_usage = seen.append
+    _emit_usage(agent, model="gpt-5", input_tokens=1200, output_tokens=300, kind="step")
+    assert seen[-1]["plan"] == "chatgpt"
+    assert "cost_usd" not in seen[-1]
+    assert seen[-1]["api_equivalent_usd"] > 0
+
+
 def test_fraction_is_clamped_and_safe_for_zero_limit():
     assert ContextUsage(limit=100, used=250).fraction == 1.0
     assert ContextUsage(limit=100, used=250).free == 0

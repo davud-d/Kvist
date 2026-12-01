@@ -175,6 +175,9 @@ impl Panel<'_> {
         let spend = &self.session.spend;
         self.heading(pen, s.spent, None);
         let gray = Style::default().fg(p.gray);
+        if let Some(plan) = &spend.plan {
+            return self.plan_spent(pen, plan, spend);
+        }
         match money(spend) {
             Some(total) => pen.text(&total, Style::default().fg(p.white).add_modifier(Modifier::BOLD)),
             None if spend.calls == 0 => pen.text("$0", Style::default().fg(p.white).add_modifier(Modifier::BOLD)),
@@ -183,6 +186,11 @@ impl Panel<'_> {
         if spend.calls == 0 {
             return;
         }
+        self.token_line(pen, spend);
+    }
+
+    fn token_line(&self, pen: &mut Pen, spend: &Spend) {
+        let s = strings();
         let fresh = spend.input.saturating_sub(spend.cache_read);
         let line = format!(
             "{} {} · {} {} · {} {}",
@@ -193,7 +201,28 @@ impl Panel<'_> {
             s.tokens_out,
             tokens(spend.output)
         );
-        pen.text(&fit(&line, usize::from(pen.width), false), gray);
+        pen.text(&fit(&line, usize::from(pen.width), false), Style::default().fg(self.palette.gray));
+    }
+
+    /// A subscription has no bill and its allowance cannot be read (docs/UI_API.md, `usage`): the plan, the
+    /// tokens Kvist spent from it, and in grey what they would have cost at the API's list price.
+    fn plan_spent(&self, pen: &mut Pen, plan: &str, spend: &Spend) {
+        let s = strings();
+        let p = self.palette;
+        let name = if plan == "chatgpt" { "ChatGPT".to_string() } else { crate::state::titlecase(plan) };
+        pen.text(&s.plan.replace("{plan}", &name), Style::default().fg(p.white).add_modifier(Modifier::BOLD));
+        self.token_line(pen, spend);
+        // An API price of plan usage is an estimate by nature, so it always reads "about".
+        if spend.api_priced {
+            let places = if spend.api_cost >= 1.0 { 2 } else if spend.api_cost >= 0.01 { 3 } else { 4 };
+            let line = s.at_api_prices.replace("{money}", &format!("{} ${:.*}", glyphs().approx, places, spend.api_cost));
+            pen.text(&fit(&line, usize::from(pen.width), false), Style::default().fg(p.faint));
+        }
+        if spend.priced
+            && let Some(total) = money(spend)
+        {
+            pen.text(&total, Style::default().fg(p.white).add_modifier(Modifier::BOLD));
+        }
     }
 
     fn context(&self, pen: &mut Pen) {
@@ -318,6 +347,25 @@ mod tests {
         spend.cost = 2.5;
         assert_eq!(money(&spend).as_deref(), Some("≈$2.50"));
         assert_eq!(money(&Spend::default()), None);
+    }
+
+    #[test]
+    fn a_plan_session_shows_the_plan_tokens_and_the_api_price_in_grey() {
+        use crate::palette::{Depth, Palette};
+        use std::time::{Duration, Instant};
+        let mut session = Session::new();
+        session.apply(&serde_json::json!({"type": "usage", "input_tokens": 12000, "output_tokens": 400, "cache_read_tokens": 9000,
+            "plan": "chatgpt", "api_equivalent_usd": 0.0421}), Instant::now(), false);
+        let palette = Palette::new(Depth::True);
+        let panel = Panel { session: &session, palette: &palette, elapsed: Duration::ZERO, idle_for: Duration::ZERO, thought_seed: 0 };
+        let area = Rect::new(0, 0, WIDTH, 40);
+        let mut buf = Buffer::empty(area);
+        panel.draw(&mut buf, area, &mut Vec::new());
+        let text: Vec<String> = (0..40).map(|y| (0..WIDTH).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
+        let at = text.iter().position(|row| row.contains("ChatGPT plan")).expect("the plan is named");
+        assert!(text[at + 1].contains("in 3.0k") && text[at + 1].contains("cached 9.0k"));
+        assert!(text[at + 2].contains("≈ $0.042 at API prices"), "{:?}", &text[at..at + 3]);
+        assert!(!text.iter().any(|row| row.contains("no price")));
     }
 
     #[test]

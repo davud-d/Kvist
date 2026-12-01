@@ -261,6 +261,9 @@ class EventStreamUI:
                 usage_source="estimated" if usage.get("usage_source") == "estimated" else "provider",
                 cost_usd=usage.get("cost_usd"),
                 cost_approx=bool(usage.get("cost_approx", False)),
+                plan=str(usage["plan"]) if usage.get("plan") else None,
+                api_equivalent_usd=usage.get("api_equivalent_usd"),
+                api_equivalent_approx=bool(usage.get("api_equivalent_approx", False)),
             )
         )
 

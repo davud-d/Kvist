@@ -581,3 +581,10 @@ def test_print_usage_carries_cost_only_when_the_call_was_priced():
 
     assert (priced["cost_usd"], priced["cost_approx"]) == (0.002, True)
     assert "cost_usd" not in unpriced and "cost_approx" not in unpriced
+
+
+def test_print_usage_passes_the_plan_and_its_api_equivalent_on():
+    ch = FrontendChannel()
+    EventStreamUI(ch).print_usage({"input_tokens": 5, "output_tokens": 1, "plan": "chatgpt", "api_equivalent_usd": 0.01})
+    payload = ch.drain()[0].to_dict()
+    assert (payload["plan"], payload["api_equivalent_usd"], payload["api_equivalent_approx"]) == ("chatgpt", 0.01, False)

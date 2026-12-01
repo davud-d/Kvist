@@ -28,6 +28,11 @@ _TABLE_PROVIDER = {
     "sambanova": "sambanova", "minimax": "minimax", "qwen": "dashscope", "doubao": "volcengine",
 }
 
+# Subscriptions whose models the vendor also sells by the token: the plan's name, and the API that
+# prices the same model. A call spent from such a plan has no bill, but what it would have cost at
+# that API's list price is a fact a person may want to see ("what the plan saved").
+_PLAN_API = {"chatgpt": "openai"}
+
 # OpenRouter ids look like "vendor/model". For these vendors it bills the vendor's own list
 # price; for open-weight models it routes to hosts with different prices, so those stay None.
 _OPENROUTER_VENDORS = {"anthropic": "anthropic", "openai": "openai", "deepseek": "deepseek"}
@@ -127,3 +132,25 @@ def call_cost(
         + write * rates["cache_write"] + output_tokens * price["output"]
     )
     return dollars / 1_000_000, approximate
+
+
+def plan_of(provider: str) -> str | None:
+    """The subscription plan a call to ``provider`` is spent from, or None for one billed per token."""
+    return provider if provider in _PLAN_API else None
+
+
+def api_equivalent_cost(
+    provider: str,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_read_tokens: int | None,
+    cache_write_tokens: int | None,
+    estimated: bool,
+) -> tuple[float | None, bool]:
+    """(USD, approximate) the call would have cost at the plan's API list price; (None, False) for a
+    provider that is not such a plan, or a model that API does not price."""
+    api = _PLAN_API.get(provider)
+    if api is None:
+        return None, False
+    return call_cost(api, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated)

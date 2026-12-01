@@ -76,7 +76,7 @@ pub enum Item {
     Note { text: String, tone: Tone },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spend {
     pub input: u64,
     pub output: u64,
@@ -88,6 +88,11 @@ pub struct Spend {
     /// Some call was estimated, or had no price while others had one.
     pub approx: bool,
     pub calls: u32,
+    /// The subscription calls were spent from ("chatgpt"): they have no bill.
+    pub plan: Option<String>,
+    /// What the plan's calls would have cost at the vendor's API list price.
+    pub api_cost: f64,
+    pub api_priced: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,13 +596,22 @@ impl Session {
         spend.output += count(event, "output_tokens").unwrap_or(0);
         spend.cache_read += count(event, "cache_read_tokens").unwrap_or(0);
         spend.cache_write += count(event, "cache_write_tokens").unwrap_or(0);
+        let plan = event.get("plan").and_then(Value::as_str).filter(|p| !p.is_empty());
+        if let Some(plan) = plan {
+            spend.plan = Some(plan.to_string());
+            if let Some(cost) = event.get("api_equivalent_usd").and_then(Value::as_f64) {
+                spend.api_cost += cost;
+                spend.api_priced = true;
+            }
+        }
         match event.get("cost_usd").and_then(Value::as_f64) {
             Some(cost) => {
                 spend.cost += cost;
                 spend.priced = true;
                 spend.approx |= event.get("cost_approx").and_then(Value::as_bool) == Some(true);
             }
-            // A call without a price makes the total a lower bound.
+            // A plan's call has no bill; any other call without a price makes the total a lower bound.
+            None if plan.is_some() => {}
             None => spend.approx = true,
         }
         if let Some(tokens) = count(event, "context_tokens") {
@@ -762,6 +776,19 @@ mod tests {
         assert_eq!(s.model, "pro");
         feed(&mut s, &[json!({"type": "command_result", "name": "models", "ok": true, "message": "x / y", "effects": {"models": {"fast": "mini", "smart": "max"}}})]);
         assert_eq!(s.model, "mini");
+    }
+
+    #[test]
+    fn a_plan_call_adds_its_api_price_and_no_bill() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "usage", "input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 600, "plan": "chatgpt", "api_equivalent_usd": 0.02, "api_equivalent_approx": false}),
+            json!({"type": "usage", "input_tokens": 1000, "output_tokens": 100, "plan": "chatgpt", "api_equivalent_usd": 0.03, "api_equivalent_approx": false}),
+        ]);
+        assert_eq!(s.spend.plan.as_deref(), Some("chatgpt"));
+        assert!((s.spend.api_cost - 0.05).abs() < 1e-9 && s.spend.api_priced);
+        assert!(!s.spend.priced && !s.spend.approx, "a plan is not a bill, nor an unknown one");
+        assert_eq!((s.spend.input, s.spend.cache_read, s.spend.output), (2000, 600, 200));
     }
 
     #[test]

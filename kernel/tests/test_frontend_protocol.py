@@ -338,6 +338,14 @@ def test_usage_event_defaults_context_to_zero():
     assert payload["context_limit"] == 0
 
 
+def test_usage_event_names_the_plan_and_its_api_equivalent_only_when_known():
+    plain = UsageEvent(input_tokens=10, output_tokens=2).to_dict()
+    assert "plan" not in plain and "api_equivalent_usd" not in plain
+    payload = UsageEvent(input_tokens=10, output_tokens=2, plan="chatgpt", api_equivalent_usd=0.25).to_dict()
+    assert payload["plan"] == "chatgpt" and "cost_usd" not in payload
+    assert (payload["api_equivalent_usd"], payload["api_equivalent_approx"]) == (0.25, False)
+
+
 def test_usage_event_cache_fields_are_optional_and_additive():
     plain = UsageEvent(input_tokens=10, output_tokens=2).to_dict()
     assert "cache_read_tokens" not in plain and "cache_write_tokens" not in plain

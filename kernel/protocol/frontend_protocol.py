@@ -751,6 +751,10 @@ class UsageEvent:
     ``input_tokens`` served from / written to the provider's prompt cache, so
     ``input_tokens >= cache_read_tokens + cache_write_tokens``. None means the
     provider did not report it; the keys are then left out of the payload.
+
+    ``plan`` names the subscription the call was spent from ("chatgpt"); such a call has no
+    ``cost_usd``. ``api_equivalent_usd`` is what it would have cost at that vendor's API list
+    price (never a bill), left out when the API does not price the model.
     """
 
     input_tokens: int
@@ -765,6 +769,9 @@ class UsageEvent:
     usage_source: UsageSource = "provider"
     cost_usd: float | None = None
     cost_approx: bool = False
+    plan: str | None = None
+    api_equivalent_usd: float | None = None
+    api_equivalent_approx: bool = False
     type: ClassVar[str] = "usage"
 
     def to_dict(self) -> dict:
@@ -786,6 +793,11 @@ class UsageEvent:
         if self.cost_usd is not None:
             payload["cost_usd"] = self.cost_usd
             payload["cost_approx"] = self.cost_approx
+        if self.plan:
+            payload["plan"] = self.plan
+        if self.api_equivalent_usd is not None:
+            payload["api_equivalent_usd"] = self.api_equivalent_usd
+            payload["api_equivalent_approx"] = self.api_equivalent_approx
         return payload
 
 

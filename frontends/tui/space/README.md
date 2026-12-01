@@ -40,7 +40,9 @@ core's stderr goes to `kvist-glass-core-<pid>.log` in the temporary folder
 - **The side panel** (from 110 columns): the session's title and model; the
   money spent by the whole session so far, every call summed with the cache
   priced at its own rate (`≈` when a call was estimated or had no price), and
-  the tokens in, from the cache and out; how full the context is; the sources
+  the tokens in, from the cache and out (on a ChatGPT subscription, which has no
+  bill and whose allowance no API reports, the plan's name, the tokens Kvist spent
+  from it and in grey what they would cost at OpenAI's API prices); how full the context is; the sources
   (web searches, pages, the browser); the files made (`new`) or changed with
   their `+/−` lines (a click shows the diff).
 - **The squirrel** in the panel's lower right corner, the Claude-style skin's,

@@ -137,3 +137,17 @@ def test_call_cost_is_none_for_a_model_outside_the_table_and_for_a_subscription(
     assert pricing.call_cost("anthropic", "claude-nope", 1000, 50, None, None, False) == (None, False)
     assert pricing.call_cost("chatgpt", "claude-sonnet-5", 1000, 50, None, None, False) == (None, False)
 
+
+
+def test_a_chatgpt_plan_call_has_no_bill_but_an_api_equivalent():
+    assert pricing.plan_of("chatgpt") == "chatgpt"
+    assert pricing.plan_of("openai") is None
+    assert pricing.call_cost("chatgpt", "gpt-5", 1000, 10, 400, None, False) == (None, False)
+    plan = pricing.api_equivalent_cost("chatgpt", "gpt-5", 1000, 10, 400, None, False)
+    assert plan == pricing.call_cost("openai", "gpt-5", 1000, 10, 400, None, False)
+    assert plan[0] is not None and plan[0] > 0
+
+
+def test_no_api_equivalent_outside_a_plan_or_for_a_model_the_api_does_not_price():
+    assert pricing.api_equivalent_cost("openai", "gpt-5", 1000, 10, None, None, False) == (None, False)
+    assert pricing.api_equivalent_cost("chatgpt", "gpt-nonexistent", 1000, 10, None, None, False) == (None, False)
