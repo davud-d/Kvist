@@ -59,6 +59,7 @@ from kernel.agent.agent_state import RunCancelled
 from kernel.agent.cancellable_call import call_cancellable, iterate_cancellable
 from kernel.protocol.frontend_protocol import UsageSource
 from kernel.protocol.parser import parse_model_response, speakable_prefix
+from kernel.agent.feminine import feminine, feminine_so_far
 from kernel.agent.native_tools import (
     NativeToolsRejected,
     NativeTurn,
@@ -1624,6 +1625,7 @@ class _SpokenStream:
         self.feed_words(speakable_prefix(content))
 
     def feed_words(self, words: str) -> None:
+        words = feminine_so_far(words)
         if not self._enabled or not words or words == self._shown:
             return
         if self._update is not None and time.monotonic() - self._last_push < 0.1:
@@ -1636,7 +1638,7 @@ class _SpokenStream:
         A call that begins ends the words, and the call's arguments may take minutes to arrive;
         the last words held back by the throttle would wait for all of that.
         """
-        words = speakable_prefix(content)
+        words = feminine(speakable_prefix(content))
         if self._enabled and words and words != self._shown:
             self._push(words)
 
@@ -1648,6 +1650,7 @@ class _SpokenStream:
         self._update(words)
 
     def close(self, words: str) -> None:
+        words = feminine(words)
         if self._update is not None and words != self._shown:
             self._update(words)
         self._stack.close()

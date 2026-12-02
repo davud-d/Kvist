@@ -29,6 +29,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from kernel.agent.feminine import feminine, feminine_so_far
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.session.session_events import truncate_middle
 
@@ -227,7 +228,7 @@ class Aside:
                     continue
                 voiced = True
                 # Redacted as a whole each time: a secret split across two chunks would pass piecemeal.
-                text = redact_text(raw.strip().lstrip(_QUOTES))
+                text = feminine_so_far(redact_text(raw.strip().lstrip(_QUOTES)))
                 if text.startswith(sent) and text != sent:
                     agent._ui.print_aside(aside_id, text[len(sent):], False)
                     sent = text
@@ -235,7 +236,7 @@ class Aside:
             close = getattr(stream, "close", None)
             if close is not None:
                 close()
-        line = spoken_line(raw)
+        line = feminine(spoken_line(raw))
         if not voiced or not line:
             return
         self._said.append(line)

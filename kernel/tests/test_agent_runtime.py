@@ -1863,14 +1863,14 @@ def test_the_words_of_a_response_whose_calls_were_all_refused_are_kept(agent_fac
     agent._state.read_only_goal = True
     agent._state.current_agent_role = "reader"
     responses = iter([
-        _v2("Нашёл причину: счётчик не сбрасывается.", _tool("write_file", path="a.py", content="x")),
+        _v2("Нашла причину: счётчик не сбрасывается.", _tool("write_file", path="a.py", content="x")),
         "Готово.",
     ])
     agent._call_action_model = lambda prompt: next(responses)
 
     agent._run_loop("Посмотри, почему растёт счётчик", start_step=1)
 
-    assert "Нашёл причину: счётчик не сбрасывается." in agent._state.rolling_summaries.values()
+    assert "Нашла причину: счётчик не сбрасывается." in agent._state.rolling_summaries.values()
 
 
 def test_a_response_of_only_calls_leaves_their_labels_as_the_step_note(agent_factory):

@@ -92,6 +92,7 @@ from kernel.protocol.parser import (
 from kernel.protocol.protocol import Action, AgentCommand, ModelResponse, ToolCallRequest
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.agent import aside, image_generation, trajectory
+from kernel.agent.feminine import feminine
 from kernel.plan import end_session
 from kernel.plan import plan_mode
 from kernel.agent.role_router import has_change_verb, has_deferred_write_marker, has_no_write_marker, mentions_any
@@ -397,6 +398,8 @@ def run_loop(self, user_goal: str, start_step: int) -> str:
             try:
                 if self._state.native_tools:
                     turn = _call_native_turn(self, user_goal, step)
+                    # Corrected before anything keeps it: the screen, the journal and the history agree.
+                    turn.content = feminine(turn.content)
                     response = ModelResponse(text=turn.content.strip(), calls=calls_from_turn(turn))
                 else:
                     prompt = self._build_runtime_prompt(user_goal, step)
@@ -404,6 +407,7 @@ def run_loop(self, user_goal: str, start_step: int) -> str:
                         prompt = f"{prompt}\n\n{self._state.job_note}"
                     _note_run_context(self, action="waiting for the model")
                     response = parse_model_response(self._call_action_model(prompt))
+                    response.text = feminine(response.text)
             except RunCancelled:
                 # Cancelled mid-generation: the stream was closed and no action
                 # ran, so exit through the same safe-stop finalization as a
