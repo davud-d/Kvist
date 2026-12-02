@@ -605,11 +605,17 @@ def test_a_probe_lost_to_the_network_is_asked_again_next_run(agent_factory, erro
 
 def test_an_explicit_refusal_of_tools_is_remembered(agent_factory):
     agent = agent_factory(max_steps=1)
-    agent.client = _FlakyProbeClient(RuntimeError("Error code: 400 - tools is not supported for this model"))
+    requests: list[dict] = []
+
+    def refuse(**kwargs):
+        requests.append(kwargs)
+        raise RuntimeError("Error code: 400 - tools is not supported for this model")
+
+    agent.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=refuse)))
 
     assert agent_model.native_tools_supported(agent, "m") is False
     assert agent_model.native_tools_supported(agent, "m") is False
-    assert len(agent.client.requests) == 1
+    assert len(requests) == 2  # forced, then without tool_choice; nothing on the second ask
 
 
 @pytest.mark.parametrize(

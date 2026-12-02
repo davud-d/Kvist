@@ -686,11 +686,11 @@ def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
     ``auto``, a model that answers correctly with prose (a fair choice given how
     little the probe tells it) failed the probe and was wrongly written off as
     "no native tools" for the rest of the process, falling back to the more
-    fragile text protocol for the whole run. A provider that rejects the
-    ``tool_choice`` parameter itself (but still takes ``tools``) gets one retry
-    without it, so it is not penalized for a parameter this probe does not
-    need. A wrapper client that drops ``tools`` entirely still fails the same
-    way.
+    fragile text protocol for the whole run. A provider
+    that refuses the forced choice (but still takes ``tools``) gets one retry
+    without it, whatever its error says: gateways answer with a bare "the
+    request is invalid" that never names the parameter. A wrapper client that
+    drops ``tools`` entirely still fails the same way.
 
     The request carries no reasoning controls: the probe asks whether the
     channel works, and the answer must not depend on the run's effort (Anthropic
@@ -707,9 +707,10 @@ def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
     try:
         response = _create_completion_with_reasoning_fallback(self, request)
     except Exception as error:
-        if "tool_choice" not in str(error).casefold():
+        if _is_transient_error(error):
             return _failed_probe_verdict(self, error)
-        request.pop("tool_choice", None)
+        self._ui.debug_print(f"[native tools] forced probe refused, asking without tool_choice: {redact_text(str(error))}")
+        request.pop("tool_choice")
         try:
             response = _create_completion_with_reasoning_fallback(self, request)
         except Exception as retry_error:

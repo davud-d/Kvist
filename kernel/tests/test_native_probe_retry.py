@@ -108,6 +108,23 @@ def test_through_the_anthropic_adapter_the_probe_has_thinking_off_and_the_tool_f
     assert sent["tool_choice"] == {"type": "tool", "name": "ping"}
 
 
+def test_a_refusal_that_does_not_name_tool_choice_is_asked_again_without_it(agent_factory):
+    refusal = RuntimeError("Error code: 400 - Upstream request failed: [invalid_request] the request is invalid")
+    agent = _agent(agent_factory, _Provider([refusal, True]), [])
+
+    assert agent_model.native_tools_verdict(agent, "m") == (True, "probe_ok")
+
+    assert ["tool_choice" in request for request in agent.client.requests] == [True, False]
+
+
+def test_a_provider_that_refuses_both_probes_is_rejected(agent_factory):
+    agent = _agent(agent_factory, _Provider([RuntimeError("400 invalid"), RuntimeError("400 invalid")]), [])
+
+    assert agent_model.native_tools_verdict(agent, "m") == (False, "provider_rejected")
+
+    assert agent.client.probe_count == 2
+
+
 # ── asking again within the run ────────────────────────────────────────────
 
 
