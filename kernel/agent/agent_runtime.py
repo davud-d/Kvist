@@ -742,7 +742,7 @@ def _native_tool_defs(self, role: str) -> list[dict[str, Any]]:
         offered = {tool["function"]["name"] for tool in state.native_tool_defs}
         attached = [tool for tool in self.skills.tool_definitions() if tool["function"]["name"] not in offered]
         return state.native_tool_defs + attached
-    from kernel.agent.agent_model import _load_role_prompt
+    from kernel.agent.system_prompt import _load_role_prompt
 
     tools = tools_for_role(_load_role_prompt(role))
     if end_session.available(self, role):
@@ -761,7 +761,8 @@ def _native_tool_defs(self, role: str) -> list[dict[str, Any]]:
 
 
 def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
-    from kernel.agent.agent_model import build_role_system_prompt, call_native_action_model
+    from kernel.agent.agent_model import call_native_action_model
+    from kernel.agent.system_prompt import build_role_system_prompt
 
     state = self._state
     role = state.current_agent_role

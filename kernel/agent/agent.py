@@ -53,26 +53,7 @@ from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import memory_model, memory_prompt_section
 from kernel.memory.auto import AutoProcessor
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
-from kernel.agent.agent_model import (
-    call_action_model,
-    call_model,
-    call_model_streaming,
-    _create_completion_with_reasoning_fallback,
-    _create_json_completion,
-    _emit_usage,
-    count_tokens,
-    init_tiktoken_encoding,
-    warm_token_encoding,
-    _TOKEN_ENCODING_UNINITIALIZED,
-    prefer_smart_model,
-    safe_extract_completion_content,
-    append_reasoning_delta,
-    safe_extract_reasoning_delta,
-    safe_extract_stream_delta,
-    select_action_model_for_run,
-    trim_prompt_to_token_limit,
-    trim_chat_messages_to_token_limit,
-)
+from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, _emit_usage, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
 from kernel.agent.agent_runtime import (
     action_signature,
     build_cancellation_message,
@@ -1427,7 +1408,7 @@ class LocalAgent:
 
     def _run_chat(self, user_goal: str) -> str:
         """Lightweight chat mode: direct markdown streaming, no JSON protocol."""
-        from kernel.agent.agent_model import build_role_system_prompt
+        from kernel.agent.system_prompt import build_role_system_prompt
         from kernel.llm.llm_clients import fallback_candidates_for_model
 
         system_prompt = build_role_system_prompt(self, "chat")
@@ -1709,7 +1690,7 @@ class LocalAgent:
 
     def _chat_words_history(self) -> list:
         """The first call's conversation without the tool: its system prompt, earlier turns, this message."""
-        from kernel.agent.agent_model import build_role_system_prompt
+        from kernel.agent.system_prompt import build_role_system_prompt
 
         system_prompt = build_role_system_prompt(self, "chat", offer_end_session=False)
         earlier = [message for message in self._chat_history[:-1] if message["role"] != "system"]

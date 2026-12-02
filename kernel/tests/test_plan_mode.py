@@ -7,7 +7,7 @@ import pytest
 from kernel.plan import plan_mode
 from kernel.agent.agent import LocalAgent
 from kernel.agent.agent_context import render_session_history
-from kernel.agent.agent_model import build_role_system_prompt
+from kernel.agent.system_prompt import build_role_system_prompt
 from kernel.agent.agent_state import PLAN_APPROVED, PLAN_OFFERED, PLAN_PLANNING, AgentConfig
 from kernel.sandbox.executor import SafeExecutor
 from kernel.protocol.parser import CommandValidationError, validate_action_args
@@ -202,7 +202,7 @@ def test_a_plan_outside_plan_mode_is_turned_away(tmp_path):
 
 
 def _tool_names(agent):
-    from kernel.agent.agent_model import _load_role_prompt
+    from kernel.agent.system_prompt import _load_role_prompt
     from kernel.agent.native_tools import tools_for_role
 
     tools = plan_mode.tools_for_run(tools_for_role(_load_role_prompt("coder")), agent)
@@ -232,7 +232,7 @@ def test_the_plan_guidance_is_in_the_system_prompt_only_where_a_plan_can_happen(
     asked = build_role_system_prompt(_agent(tmp_path), "coder")
     headless = build_role_system_prompt(_agent(tmp_path, NullUI()), "coder")
 
-    assert "== plan mode ==" in asked
+    assert "<plan_mode>" in asked
     assert "== PLAN MODE ==" not in headless
 
 

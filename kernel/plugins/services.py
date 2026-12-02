@@ -1615,14 +1615,7 @@ def _request_kwargs(agent: Any, model: str, messages: list[dict[str, Any]], max_
 
 
 def _complete(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens: int, *, owner: str) -> tuple[str, dict[str, int]]:
-    from kernel.agent.agent_model import (
-        _cache_token_counts,
-        _create_completion_with_reasoning_fallback,
-        _emit_usage,
-        _should_retry_model_error,
-        _throttle_request_rate,
-        safe_extract_completion_content,
-    )
+    from kernel.agent.agent_model import _cache_token_counts, _create_completion_with_reasoning_fallback, _emit_usage, _should_retry_model_error, _throttle_request_rate, safe_extract_completion_content
 
     attempts = max(1, int(agent.config.max_retries) + 1)
     started = time.monotonic()
@@ -1653,12 +1646,7 @@ def _complete(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens
 
 
 def _stream(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens: int, *, owner: str):
-    from kernel.agent.agent_model import (
-        _create_completion_with_reasoning_fallback,
-        _emit_usage,
-        _throttle_request_rate,
-        safe_extract_stream_delta,
-    )
+    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _emit_usage, _throttle_request_rate, safe_extract_stream_delta
 
     started = time.monotonic()
     _throttle_request_rate(agent)

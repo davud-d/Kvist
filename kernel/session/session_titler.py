@@ -187,11 +187,7 @@ def generate_session_title(
     always left with *some* title once this returns.
     """
     # Session listings only need display titles, without loading provider SDKs.
-    from kernel.agent.agent_model import (
-        _create_json_completion,
-        _format_llm_error,
-        safe_extract_completion_content,
-    )
+    from kernel.agent.agent_model import _create_json_completion, _format_llm_error, safe_extract_completion_content
 
     fallback = fallback_session_title(user_goal)
     model = config.title_model or config.fast_model

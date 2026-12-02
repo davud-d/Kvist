@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from kernel.agent.agent_model import _STYLES_DIR
+from kernel.agent.system_prompt import _STYLES_DIR
 from kernel.bestof.styles import (
     DEFAULT_EXECUTORS,
     MAX_EXECUTORS,

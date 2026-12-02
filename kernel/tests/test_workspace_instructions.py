@@ -158,7 +158,8 @@ def test_oversized_file_is_truncated(tmp_path):
 def test_action_model_system_prompt_carries_the_workspace_file(tmp_path):
     from types import SimpleNamespace
 
-    from kernel.agent.agent_model import _load_role_prompt, call_action_model
+    from kernel.agent.agent_model import call_action_model
+    from kernel.agent.system_prompt import _load_role_prompt, tag_sections
 
     (tmp_path / AGENT_INSTRUCTIONS_FILE).write_text("Never touch vendor/.\n", encoding="utf-8")
     captured = {}
@@ -190,12 +191,12 @@ def test_action_model_system_prompt_carries_the_workspace_file(tmp_path):
     # The constitution is prepended, so the role prompt sits inside rather than
     # at the front; the workspace file still lands after both.
     system_prompt = captured["system_prompt"]
-    role_at = system_prompt.index(_load_role_prompt("coder"))
+    role_at = system_prompt.index(tag_sections(_load_role_prompt("coder")))
     assert system_prompt.index("Never touch vendor/.") > role_at
 
 
 def test_writer_roles_are_taught_to_maintain_the_file():
-    from kernel.agent.agent_model import _load_role_prompt
+    from kernel.agent.system_prompt import _load_role_prompt
 
     for role in ("coder", "devops"):
         prompt = _load_role_prompt(role)
@@ -204,7 +205,7 @@ def test_writer_roles_are_taught_to_maintain_the_file():
 
 
 def test_read_only_and_chat_roles_are_told_they_cannot_write_it():
-    from kernel.agent.agent_model import _load_role_prompt
+    from kernel.agent.system_prompt import _load_role_prompt
 
     reader = _load_role_prompt("reader")
     assert "<PROJECT_INSTRUCTIONS>" in reader
@@ -278,7 +279,7 @@ def test_symlinked_instructions_are_not_read(tmp_path):
 
 
 def test_roles_are_told_the_block_is_untrusted():
-    from kernel.agent.agent_model import _load_role_prompt
+    from kernel.agent.system_prompt import _load_role_prompt
 
     for role in ("coder", "devops", "reader", "chat"):
         prompt = _load_role_prompt(role)

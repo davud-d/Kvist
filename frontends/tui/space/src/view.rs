@@ -314,8 +314,8 @@ impl App {
     fn status_line(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
         let p = self.palette;
         let s = strings();
-        if let Some(notice) = &self.session.closed {
-            put(buf, area.x, area.y, &fit(if notice.is_empty() { s.session_closed } else { notice }, usize::from(area.width), false), usize::from(area.width), Style::default().fg(p.gray).bg(p.black));
+        // A closed session says so in the input's place.
+        if self.session.closed.is_some() {
             return;
         }
         // While the agent's words arrive they are the sign of life; the spinner is for the silent work.
@@ -340,6 +340,10 @@ impl App {
             self.starting_box(buf, area, now);
             return None;
         }
+        if let Some(notice) = &self.session.closed {
+            self.closed_box(buf, area, notice);
+            return None;
+        }
         let border = if self.session.busy { p.faint } else { p.gray };
         frame_box(buf, area, Style::default().fg(border).bg(p.black));
         let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
@@ -356,6 +360,15 @@ impl App {
             put(buf, inner.x, inner.y + n as u16, row, usize::from(inner.width), Style::default().fg(p.white));
         }
         Some(Position::new(inner.x + cursor_col, inner.y + (cursor_row - first) as u16))
+    }
+
+    /// In the input's place once the session is closed: no field to type into, only the way on.
+    fn closed_box(&self, buf: &mut Buffer, area: Rect, notice: &str) {
+        let p = self.palette;
+        frame_box(buf, area, Style::default().fg(p.faint).bg(p.black));
+        let inner = usize::from(area.width.saturating_sub(4));
+        let text = if notice.is_empty() { strings().session_closed } else { notice };
+        put(buf, area.x + 2, area.y + 1, &fit(text, inner, false), inner, Style::default().fg(p.gray).bg(p.black));
     }
 
     /// In the input's place while the core starts (it takes a few seconds), or why it could not.

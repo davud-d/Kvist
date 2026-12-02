@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from kernel.agent.agent_model import _load_role_prompt
+from kernel.agent.system_prompt import _load_role_prompt
 from kernel.protocol.parser import ALLOWED_ACTIONS
 from kernel.tests.conftest import commands_from_response
 

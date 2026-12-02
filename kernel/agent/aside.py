@@ -3,8 +3,8 @@
 
 The action loop lets a response carry calls and no text, and the runtime shows what
 every call touches, so a person can watch a dozen calls go by and hear nothing.
-When the agent has been silent for ``SILENT_STEPS`` responses or ``SILENT_CALLS``
-calls, a thread asks the fast model for one line in the agent's own voice, while
+When the agent has been silent for ``SILENT_CALLS`` calls of one turn, however many
+responses carried them, a thread asks the fast model for one line in the agent's own voice, while
 the strong model goes on with its next call: the aside never holds the work up.
 The line streams to the frontend as ``aside`` events marked ``from_model: false``.
 
@@ -18,6 +18,9 @@ It is for the person's eyes only. It never enters a model request and is never
 journaled, so the strong model cannot take it for something it said, and a
 resumed session has nothing to reconcile. Like the narrator, it may answer
 ``SILENCE``; nothing is sent for that, not even an empty line.
+
+It has no part in ``end_session``: the call is the agent's own business with the
+person, and a closed conversation takes no more words.
 """
 from __future__ import annotations
 
@@ -30,14 +33,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from kernel.agent.feminine import feminine, feminine_so_far
+from kernel.plan import end_session
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.session.session_events import truncate_middle
 
 SILENCE = "SILENCE"
-# Silence is measured two ways: a couple of sequential responses are already a
-# stretch with nothing said, and so is one response that fans out into many calls.
-SILENT_STEPS = 2
-SILENT_CALLS = 3
+# More than three calls without a word. Responses are not counted: two of them
+# with a call each are not yet a silence worth filling.
+SILENT_CALLS = 4
+# How the material renders its records; a reply opening like one is the fast model copying them.
+_RECORD_STARTS = ("CALL:", "RESULT:", "===", ">")
 # Its own recent lines, so it does not say the same thing twice.
 _REMEMBERED_LINES = 6
 # Steps it already spoke about stay in view, so a new line follows from the old ones.
@@ -84,7 +89,7 @@ def note_turn(agent: Any, step: AsideStep) -> None:
 
 
 def load_aside_prompt() -> str:
-    from kernel.agent.agent_model import _PROMPT_CACHE, _PROMPT_DIR
+    from kernel.agent.system_prompt import _PROMPT_CACHE, _PROMPT_DIR
 
     if "aside" not in _PROMPT_CACHE:
         _PROMPT_CACHE["aside"] = (_PROMPT_DIR / "aside_prompt.txt").read_text(encoding="utf-8").strip()
@@ -92,17 +97,19 @@ def load_aside_prompt() -> str:
 
 
 def spoken_line(reply: str) -> str:
-    """The line to say, or "" when the model chose silence."""
+    """The line to say, or "" when the model chose silence or copied a record."""
     line = reply.strip().strip(_QUOTES).strip()
-    if line.upper().rstrip(".!…") == SILENCE:
+    if line.upper().rstrip(".!…") == SILENCE or line.upper().startswith(_RECORD_STARTS):
         return ""
     return line
 
 
-def may_become_silence(reply: str) -> bool:
-    """Whether what has streamed so far could still turn out to be the word SILENCE."""
-    start = reply.strip().upper().rstrip(".!…")
-    return SILENCE.startswith(start)
+def may_be_withheld(reply: str) -> bool:
+    """Whether what has streamed so far could still turn out to be nothing to show."""
+    start = reply.strip().lstrip(_QUOTES).upper()
+    if SILENCE.startswith(start.rstrip(".!…")):
+        return True
+    return any(record.startswith(start) or start.startswith(record) for record in _RECORD_STARTS)
 
 
 def _material_text(text: str) -> str:
@@ -115,28 +122,36 @@ class Aside:
         self._heard: deque[AsideStep] = deque(maxlen=_KEPT_STEPS)
         self._new: deque[AsideStep] = deque(maxlen=_KEPT_STEPS)
         self._said: deque[str] = deque(maxlen=_REMEMBERED_LINES)
-        self._silent_steps = 0
         self._silent_calls = 0
+        self._run_id: str | None = None
         self._speaking = threading.Event()
 
     def note_response(self, step: AsideStep) -> None:
+        run_id = getattr(self._agent, "_run_id", None)
+        if run_id != self._run_id:
+            # A new turn: calls of an earlier one are not part of this silence.
+            self._run_id = run_id
+            self._heard.clear()
+            self._new.clear()
+            self._silent_calls = 0
+        if any(call.name == end_session.ACTION for call in step.calls):
+            return
         if step.text:
             # The agent spoke for itself: this step needs no comment, only to stay in view.
             self._heard.extend(self._new)
             self._new.clear()
             self._heard.append(step)
-            self._silent_steps = self._silent_calls = 0
+            self._silent_calls = 0
             return
         self._new.append(step)
-        self._silent_steps += 1
         self._silent_calls += len(step.calls)
-        if self._silent_steps < SILENT_STEPS and self._silent_calls < SILENT_CALLS:
+        if self._silent_calls < SILENT_CALLS:
             return
         if not self._can_speak():
             return
         # Counted from here even when the model answers SILENCE: asking again on every
         # step would cost a call each time for nothing new to say.
-        self._silent_steps = self._silent_calls = 0
+        self._silent_calls = 0
         material = self._material()
         self._heard.extend(self._new)
         self._new.clear()
@@ -216,7 +231,7 @@ class Aside:
         voiced = False
         try:
             for chunk in stream:
-                if agent._cancel_event.is_set():
+                if agent._cancel_event.is_set() or end_session.is_closed(agent):
                     break
                 delta = safe_extract_stream_delta(chunk)
                 # Only ``content``: the fast model's own reasoning, if it streams any, is never the line.
@@ -224,7 +239,7 @@ class Aside:
                 if not piece:
                     continue
                 raw += piece
-                if not voiced and may_become_silence(raw):
+                if not voiced and may_be_withheld(raw):
                     continue
                 voiced = True
                 # Redacted as a whole each time: a secret split across two chunks would pass piecemeal.
@@ -237,7 +252,7 @@ class Aside:
             if close is not None:
                 close()
         line = feminine(spoken_line(raw))
-        if not voiced or not line:
+        if not voiced or not line or end_session.is_closed(agent):
             return
         self._said.append(line)
         # The whole line, so a frontend that missed or mis-added a piece ends up right.

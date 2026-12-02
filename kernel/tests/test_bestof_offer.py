@@ -562,7 +562,7 @@ def test_the_offer_in_a_headless_run_is_turned_away_and_the_run_goes_on(repo):
 
 
 def test_the_guidance_is_in_the_system_prompt_where_the_tool_is(repo):
-    from kernel.agent.agent_model import build_role_system_prompt
+    from kernel.agent.system_prompt import build_role_system_prompt
 
     asked = build_role_system_prompt(make_agent(repo), "coder")
     headless = build_role_system_prompt(make_agent(repo, NullUI()), "coder")

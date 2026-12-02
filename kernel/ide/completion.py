@@ -27,12 +27,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from kernel.agent.agent_model import (
-    _format_llm_error,
-    _load_role_prompt,
-    safe_extract_completion_content,
-    safe_extract_stream_delta,
-)
+from kernel.agent.agent_model import _format_llm_error, safe_extract_completion_content, safe_extract_stream_delta
+from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.llm.api_settings import apply_api_settings
 from kernel.session.change_journal import journal_path_violation

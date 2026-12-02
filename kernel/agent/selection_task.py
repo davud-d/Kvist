@@ -16,11 +16,7 @@ from __future__ import annotations
 
 import json
 
-from kernel.agent.agent_model import (
-    _create_json_completion,
-    _format_llm_error,
-    safe_extract_completion_content,
-)
+from kernel.agent.agent_model import _create_json_completion, _format_llm_error, safe_extract_completion_content
 from kernel.ide.completion import CompletionError, _build_caller
 
 # Defensive ceilings, independent of whatever cap the IDE already applied.

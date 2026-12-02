@@ -114,3 +114,6 @@ because the console's backgrounds are the 8 dark colours only.
 Dialogs: ↑↓ or ←→ and Enter, `y` / `a` (always) / `n` for approvals, digits for
 choices, Esc to cancel. The footer names no keys: Enter, new lines and quitting
 need no words.
+
+A closed session (`end_session`) has no input field: its place says the
+conversation is over, typing is ignored and Enter opens a new session.

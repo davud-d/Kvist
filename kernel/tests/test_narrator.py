@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 from kernel.session import session_events
-from kernel.agent.agent_model import build_role_system_prompt
+from kernel.agent.system_prompt import build_role_system_prompt
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.frontend_protocol import FrontendChannel
 from kernel.agent.narrator import narrating, narration_material, spoken_line
@@ -55,13 +55,13 @@ def test_voice_section_reaches_the_action_roles_only_in_voice_mode(agent_factory
     voice = agent_factory(voice_mode=True)
 
     for role in ("coder", "reader", "devops"):
-        assert "== VOICE MODE ==" not in build_role_system_prompt(quiet, role)
-        assert "== voice mode ==" in build_role_system_prompt(voice, role)
-        assert "== voice mode ==" in build_role_system_prompt(voice, role, native_tools=True)
+        assert "<voice_mode>" not in build_role_system_prompt(quiet, role)
+        assert "<voice_mode>" in build_role_system_prompt(voice, role)
+        assert "<voice_mode>" in build_role_system_prompt(voice, role, native_tools=True)
 
 
 def test_chat_role_is_left_alone_in_voice_mode(agent_factory):
-    assert "== VOICE MODE ==" not in build_role_system_prompt(agent_factory(voice_mode=True), "chat")
+    assert "<voice_mode>" not in build_role_system_prompt(agent_factory(voice_mode=True), "chat")
 
 
 def test_material_carries_the_work_as_untrusted_data():

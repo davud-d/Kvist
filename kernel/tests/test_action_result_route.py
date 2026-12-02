@@ -433,7 +433,7 @@ def test_run_emits_a_single_explicit_route_event(agent_factory, monkeypatch):
     agent = agent_factory(stream=False)
     agent._ui = ui = RecordingUI()
     agent.client = FakeLLMClient(content="hi")
-    monkeypatch.setattr("kernel.agent.agent_model._load_role_prompt", lambda role: "chat prompt")
+    monkeypatch.setattr("kernel.agent.system_prompt._load_role_prompt", lambda role: "chat prompt")
 
     agent.run("hello", routed_role="chat")
 
@@ -444,7 +444,7 @@ def test_run_reports_the_routers_own_source(agent_factory, monkeypatch):
     agent = agent_factory(stream=False)
     agent._ui = ui = RecordingUI()
     agent.client = FakeLLMClient(content="hi")
-    monkeypatch.setattr("kernel.agent.agent_model._load_role_prompt", lambda role: "chat prompt")
+    monkeypatch.setattr("kernel.agent.system_prompt._load_role_prompt", lambda role: "chat prompt")
     monkeypatch.setattr(
         "kernel.agent.agent.route_role_decision_with_llm",
         lambda **kwargs: RoleRouteResult(role="chat", source="llm"),

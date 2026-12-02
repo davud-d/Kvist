@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from kernel.agent.agent import LocalAgent
-from kernel.agent.agent_model import build_role_system_prompt
+from kernel.agent.system_prompt import build_role_system_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.context.system_context import instructions_filename
 from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER, split_style_tail
@@ -71,10 +71,10 @@ def test_the_style_follows_the_project_instructions_and_voice_follows_the_style(
     prompt = build_role_system_prompt(agent, role)
 
     # The role prompts mention the header earlier in passing, so the section is the last occurrence.
-    positions = [prompt.index(_RULE), prompt.rindex("## response style"), prompt.index(SELECTED_STYLE_MARKER)]
+    positions = [prompt.index(_RULE), prompt.rindex("<response_style>"), prompt.index(SELECTED_STYLE_MARKER)]
     assert positions == sorted(positions)
     if role != "chat":
-        assert prompt.index("voice mode") > positions[-1]
+        assert prompt.index("<voice_mode>") > positions[-1]
 
 
 @pytest.mark.parametrize("role", ["coder", "reader", "chat"])
@@ -88,19 +88,19 @@ def test_two_styles_share_everything_before_the_selected_style(tmp_path, role):
 
     assert shared_plain == shared_other
     assert tail_plain != tail_other
-    assert "== something the person can use ==" in shared_plain
+    assert "<something_the_person_can_use>" in shared_plain
     assert _RULE in shared_plain
 
 
 @pytest.mark.parametrize("role", ["coder", "reader", "chat"])
 def test_the_selected_style_stays_inside_the_response_style_section(tmp_path, role):
-    # The role prompts' injection guard names the block "quoted under ## response style".
+    # The role prompts' injection guard names the block <response_style>.
     prompt = build_role_system_prompt(_agent(tmp_path, style="Paranoid", chat_style="Honest"), role)
 
-    section = prompt[prompt.rindex("## response style"):]
+    section = prompt[prompt.rindex("<response_style>"):]
 
     assert SELECTED_STYLE_MARKER in section
-    assert "\n## " not in section
+    assert section.index(SELECTED_STYLE_MARKER) < section.index("</selected_style>") < section.index("</response_style>")
 
 
 def test_the_tail_of_the_working_roles_holds_the_voice_mode_section_after_the_style(tmp_path):
@@ -108,7 +108,7 @@ def test_the_tail_of_the_working_roles_holds_the_voice_mode_section_after_the_st
 
     _, tail = split_style_tail(prompt)
 
-    assert tail.index("voice mode") > len(SELECTED_STYLE_MARKER)
+    assert tail.index("<voice_mode>") > len(SELECTED_STYLE_MARKER)
 
 
 # ── Best-of executors ────────────────────────────────────────────────────────

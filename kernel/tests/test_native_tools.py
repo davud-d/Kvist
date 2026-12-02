@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from kernel.agent import system_prompt
+
 import json
 import time
 from types import SimpleNamespace
@@ -104,8 +106,8 @@ def test_every_action_has_a_tool_definition():
 
 
 def test_tools_follow_the_role_prompt_allowed_actions():
-    coder = {tool["function"]["name"] for tool in tools_for_role(agent_model._load_role_prompt("coder"))}
-    reader = {tool["function"]["name"] for tool in tools_for_role(agent_model._load_role_prompt("reader"))}
+    coder = {tool["function"]["name"] for tool in tools_for_role(system_prompt._load_role_prompt("coder"))}
+    reader = {tool["function"]["name"] for tool in tools_for_role(system_prompt._load_role_prompt("reader"))}
 
     assert {"write_file", "replace_in_file", "run_shell", "refuse"} <= coder
     # Plain text ends the turn; there is no finishing tool.
@@ -116,8 +118,8 @@ def test_tools_follow_the_role_prompt_allowed_actions():
 
 @pytest.mark.parametrize("role", ["coder", "devops", "reader"])
 def test_native_role_prompt_drops_the_json_protocol(role):
-    original = agent_model._load_role_prompt(role)
-    native = native_role_prompt(original, agent_model._load_native_channel_section())
+    original = system_prompt._load_role_prompt(role)
+    native = native_role_prompt(original, system_prompt._load_native_channel_section())
 
     assert "response channel: tool calls" in native
     assert "Return only one valid JSON object" not in native
@@ -157,7 +159,7 @@ def test_calls_become_call_requests_in_order():
 
 
 def test_read_file_offers_a_line_range_and_passes_it_on():
-    tools = {tool["function"]["name"]: tool["function"] for tool in tools_for_role(agent_model._load_role_prompt("coder"))}
+    tools = {tool["function"]["name"]: tool["function"] for tool in tools_for_role(system_prompt._load_role_prompt("coder"))}
     parameters = tools["read_file"]["parameters"]
 
     assert set(parameters["properties"]) == {"path", "start_line", "end_line", "stage"}
@@ -171,7 +173,7 @@ def test_read_file_offers_a_line_range_and_passes_it_on():
 
 
 def test_argumentless_tools_ask_for_a_purpose_and_drop_it_before_running():
-    tools = {tool["function"]["name"]: tool["function"] for tool in tools_for_role(agent_model._load_role_prompt("coder"))}
+    tools = {tool["function"]["name"]: tool["function"] for tool in tools_for_role(system_prompt._load_role_prompt("coder"))}
 
     assert tools["git_status"]["parameters"]["required"] == ["purpose"]
     assert tools["git_diff"]["parameters"]["required"] == ["purpose"]
@@ -183,7 +185,7 @@ def test_argumentless_tools_ask_for_a_purpose_and_drop_it_before_running():
 
 
 def test_shell_asks_for_a_purpose_that_becomes_its_label():
-    tools = {tool["function"]["name"]: tool["function"] for tool in tools_for_role(agent_model._load_role_prompt("coder"))}
+    tools = {tool["function"]["name"]: tool["function"] for tool in tools_for_role(system_prompt._load_role_prompt("coder"))}
 
     assert tools["run_shell"]["parameters"]["required"] == ["command", "purpose"]
     turn = NativeTurn("", tool_calls=[ToolCall("c1", "run_shell", json.dumps({"command": ["pytest"], "purpose": "run the parser tests"}))])
@@ -322,7 +324,7 @@ def test_native_run_keeps_one_conversation_and_answers_every_call(agent_factory)
 
     assert result == "Done reading."
     second_call = agent.client.requests[-1]["messages"]
-    assert second_call[0]["role"] == "system" and "response channel: tool calls" in second_call[0]["content"]
+    assert second_call[0]["role"] == "system" and "<response_channel_tool_calls>" in second_call[0]["content"]
     assert second_call[1]["content"].endswith(OPENING_NOTE)
     assert second_call[2]["tool_calls"][0]["id"] == "c1"
     assert second_call[2]["reasoning_content"] == "think one"
@@ -425,7 +427,7 @@ def test_native_usage_prefers_provider_totals_including_reasoning(agent_factory,
     agent._ui.print_usage = records.append
 
     agent_model.call_native_action_model(agent, [{"role": "user", "content": "task"}], tools_for_role(
-        agent_model._load_role_prompt("coder")))
+        system_prompt._load_role_prompt("coder")))
 
     assert len(records) == 1
     assert records[0]["input_tokens"] == 1234
@@ -439,7 +441,7 @@ def test_native_usage_fallback_counts_reasoning_and_tool_definitions(agent_facto
     records = []
     agent._ui.print_usage = records.append
     messages = [{"role": "user", "content": "task"}]
-    tools = tools_for_role(agent_model._load_role_prompt("coder"))
+    tools = tools_for_role(system_prompt._load_role_prompt("coder"))
 
     agent_model.call_native_action_model(agent, messages, tools)
 
@@ -536,7 +538,7 @@ def _native_usage_records(agent_factory, usage) -> list[dict]:
     records: list[dict] = []
     agent._ui.print_usage = records.append
     agent_model.call_native_action_model(
-        agent, [{"role": "user", "content": "task"}], tools_for_role(agent_model._load_role_prompt("coder"))
+        agent, [{"role": "user", "content": "task"}], tools_for_role(system_prompt._load_role_prompt("coder"))
     )
     return records
 
@@ -953,7 +955,7 @@ def test_a_stage_that_is_not_a_whole_number_from_zero_is_an_error_of_that_call(s
 
 
 def test_every_tool_offers_the_stage():
-    tools = tools_for_role(agent_model._load_role_prompt("coder"))
+    tools = tools_for_role(system_prompt._load_role_prompt("coder"))
 
     assert tools and all("stage" in tool["function"]["parameters"]["properties"] for tool in tools)
     assert all("stage" not in tool["function"]["parameters"]["required"] for tool in tools)

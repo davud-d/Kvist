@@ -13,7 +13,7 @@ from kernel.tests.conftest import FakeLLMClient
 def test_local_agent_run_chat_path_uses_router_result(agent_factory, monkeypatch):
     agent = agent_factory(stream=False)
     agent.client = FakeLLMClient(content="Hello **world**")
-    monkeypatch.setattr("kernel.agent.agent_model._load_role_prompt", lambda role: "chat prompt")
+    monkeypatch.setattr("kernel.agent.system_prompt._load_role_prompt", lambda role: "chat prompt")
 
     result = agent.run("hello", routed_role="chat")
 
@@ -29,7 +29,7 @@ def test_chat_redacts_credentials_before_provider_request(
     agent = agent_factory(stream=False)
     client = FakeLLMClient(content="safe response")
     agent.client = client
-    monkeypatch.setattr("kernel.agent.agent_model._load_role_prompt", lambda role: "chat prompt")
+    monkeypatch.setattr("kernel.agent.system_prompt._load_role_prompt", lambda role: "chat prompt")
 
     result = agent.run(
         f"neutral conversation api_key={synthetic}",
@@ -131,7 +131,7 @@ def _chat_agent(agent_factory, monkeypatch, *, stream: bool):
 
     agent._ui.live_markdown = live_markdown
     agent.rendered_chunks = rendered
-    monkeypatch.setattr("kernel.agent.agent_model._load_role_prompt", lambda role: "chat prompt")
+    monkeypatch.setattr("kernel.agent.system_prompt._load_role_prompt", lambda role: "chat prompt")
     monkeypatch.setattr(
         "kernel.llm.llm_clients.fallback_candidates_for_model",
         lambda *args, **kwargs: [],

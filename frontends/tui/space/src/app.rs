@@ -191,7 +191,7 @@ impl App {
 
     /// The commands the input is asking for: Glass's list, while no dialog is open and ↑ is not walking the history.
     pub fn menu(&self) -> Vec<&'static slash::Command> {
-        if self.session.asks.front().is_some() || self.viewer.is_some() || self.input.browsing() {
+        if self.session.asks.front().is_some() || self.viewer.is_some() || self.input.browsing() || self.session.closed.is_some() {
             return Vec::new();
         }
         slash::suggest(&self.input.text)
@@ -331,7 +331,7 @@ impl App {
         if self.text_dialog() {
             return self.answer.insert(text);
         }
-        if self.session.asks.front().is_some() || !self.session.ready {
+        if self.session.asks.front().is_some() || !self.session.ready || self.session.closed.is_some() {
             return;
         }
         if text.is_empty() {
@@ -611,6 +611,9 @@ impl App {
         if self.session.asks.front().is_some() {
             return self.dialog_key(key, now);
         }
+        if self.session.closed.is_some() {
+            return self.closed_key(key, now);
+        }
         if shift && !ctrl && !alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
             return self.step_effort(key.code == KeyCode::Up, now);
         }
@@ -659,6 +662,21 @@ impl App {
         }
         if matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete) {
             self.pick = 0;
+        }
+    }
+
+    /// A closed session takes no typing: Enter opens a new one, the conversation can still be read.
+    fn closed_key(&mut self, key: KeyEvent, now: Instant) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Enter => self.run_slash("new", Vec::new(), now),
+            KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
+            KeyCode::Char('d') if ctrl => self.quit = true,
+            KeyCode::PageUp => self.scroll += 10,
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
+            KeyCode::End if ctrl => self.scroll = 0,
+            KeyCode::Home if ctrl => self.scroll = usize::MAX / 2,
+            _ => {}
         }
     }
 
@@ -1130,6 +1148,16 @@ mod tests {
         assert!(matches!(&app.session.items[0], Item::User(t) if t == "hi"));
         assert!(app.session.busy);
         assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn a_closed_session_takes_no_typing() {
+        let mut app = app();
+        app.session.apply(&json!({"type": "session_ended", "closed_notice": "over"}), Instant::now(), false);
+        app.on_key(key(KeyCode::Char('x')), Instant::now());
+        app.paste("pasted", Instant::now());
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(app.input.is_empty() && app.session.items.is_empty() && !app.session.busy);
     }
 
     #[test]

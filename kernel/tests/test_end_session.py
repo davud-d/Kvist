@@ -16,7 +16,7 @@ from kernel.plan import end_session
 from kernel.protocol import event_stdio
 from kernel.agent.agent import LocalAgent
 from kernel.session.agent_logging import find_resumable_session, get_journal_path, read_session_document
-from kernel.agent.agent_model import build_role_system_prompt
+from kernel.agent.system_prompt import build_role_system_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.protocol.event_session import EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI

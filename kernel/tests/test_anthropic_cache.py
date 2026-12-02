@@ -7,6 +7,8 @@ system prompt must be the same bytes on every step of a run.
 """
 from __future__ import annotations
 
+from kernel.agent import system_prompt
+
 import json
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -15,7 +17,8 @@ import pytest
 
 from kernel.agent import agent_model
 from kernel.agent.agent import LocalAgent
-from kernel.agent.agent_model import build_role_system_prompt, call_action_model, call_native_action_model
+from kernel.agent.agent_model import call_action_model, call_native_action_model
+from kernel.agent.system_prompt import build_role_system_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.context.system_context import instructions_filename
 from kernel.llm.llm_clients import AnthropicCompatibleClient, _cached_system_blocks, _with_prompt_cache
@@ -275,7 +278,8 @@ def _vision(agent, tmp_path):
 
 
 def _commit_message(agent, tmp_path):
-    from kernel.agent.agent_model import _create_json_completion, _load_role_prompt
+    from kernel.agent.agent_model import _create_json_completion
+    from kernel.agent.system_prompt import _load_role_prompt
 
     messages = [{"role": "system", "content": _load_role_prompt("commit")}, {"role": "user", "content": "diff"}]
     _create_json_completion(agent, MODEL, messages, stream=False, json_mode=False)
@@ -444,7 +448,7 @@ def test_leaving_the_native_channel_builds_the_text_system_once_and_it_stays_the
     agent._state.native_tools = True
     agent._state.native_messages = [{"role": "system", "content": native_system}]
     built: list[bool] = []
-    real = agent_model.build_role_system_prompt
+    real = system_prompt.build_role_system_prompt
     monkeypatch.setattr(
         agent_model, "build_role_system_prompt",
         lambda self, role, **kw: built.append(kw.get("native_tools", False)) or real(self, role, **kw),

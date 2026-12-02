@@ -34,6 +34,9 @@ from kernel.context.context_budget import (
     note_input_overflow,
 )
 from kernel.context.context_utils import trim_history
+from kernel.agent.system_prompt import (
+    build_role_system_prompt,
+)
 from kernel.llm.provider_headers import SESSION_PLACEHOLDER, demanded_session_header, set_header
 from kernel.llm.llm_clients import (
     request_session_headers,
@@ -83,7 +86,6 @@ from kernel.llm.reasoning_effort import (
 from kernel.context.system_context import workspace_instructions_context
 from kernel.config.user_config import get_user_config_path
 from kernel.llm import native_tools_cache
-from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER
 from kernel.session.agent_logging import session_root
 from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.session.durable_json import JsonStorageError, append_private_bytes
@@ -95,42 +97,6 @@ except ImportError:
     tiktoken = None  # type: ignore[assignment]
 
 _TOKEN_ENCODING_UNINITIALIZED = object()
-_PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts"
-# Role prompts and user-selectable styles are different kinds of text and live
-# apart: prompts/system/ is ours, prompts/styles/ is the user's choice.
-_PROMPT_DIR = _PROMPTS_ROOT / "system"
-_STYLES_DIR = _PROMPTS_ROOT / "styles"
-
-# ── Safety: detect stale prompts/prompts/ duplicate ──────────────────────
-_STALE_PROMPT_DIR = _PROMPTS_ROOT / "prompts"
-if _STALE_PROMPT_DIR.is_dir():
-    import sys as _sys
-
-    print(
-        f"[kvist] WARNING: Stale prompt directory detected at {_STALE_PROMPT_DIR}.",
-        "Code loads prompts from", _PROMPT_DIR,
-        "— the duplicate is NOT used. Remove it to avoid confusion.",
-        file=_sys.stderr,
-    )
-
-_PROMPT_CACHE: dict[str, str] = {}
-
-# Not a role, so it can never collide with a _ROLE_PROMPT_FILES key.
-_CONSTITUTION_KEY = "\x00constitution"
-_PLAN_MODE_KEY = "\x00plan_mode"
-
-_ROLE_PROMPT_FILES: dict[str, str] = {
-    "coder": "coder_prompt.txt",
-    "devops": "devops_prompt.txt",
-    "reader": "reader_prompt.txt",
-    "chat": "chat_prompt.txt",
-    "universal": "universal_prompt.txt",
-    "judge": "judge_prompt.txt",
-    "commit": "commit_prompt.txt",
-    "complete": "complete_prompt.txt",
-    "complete_replace": "complete_replace_prompt.txt",
-}
-
 # Direct official-API providers (OpenAI, ChatGPT, Anthropic, DeepSeek) and
 # AnyModel are never paced by default. Other relay and aggregator providers
 # (OpenRouter, FreeFlow, OmniRoute, custom endpoints) are paced by the table
@@ -351,179 +317,6 @@ def _format_llm_error(error: Exception, provider: str | None = None) -> str:
 
     # Fallback
     return error_msg
-
-
-def _load_role_prompt(role: str) -> str:
-    """Load and cache system prompt for the given role."""
-    if role in _PROMPT_CACHE:
-        return _PROMPT_CACHE[role]
-    filename = _ROLE_PROMPT_FILES.get(role, "coder_prompt.txt")
-    text = (_PROMPT_DIR / filename).read_text(encoding="utf-8").strip()
-    _PROMPT_CACHE[role] = text
-    return text
-
-
-def _session_style_name(self, style_type: str) -> str:
-    """The style this session was opened with, not the current global pick.
-
-    One session, one style: `agent_logging.restore_session_document` stamps the
-    choice when a session starts, so a plan built on step 0 and the steps that
-    follow it always come from the same beliefs.
-    """
-    styles = getattr(self, "_session_styles", None)
-    if isinstance(styles, dict):
-        name = styles.get(style_type)
-        if isinstance(name, str) and name.strip():
-            return name
-
-    from kernel.config.user_config import get_saved_style
-
-    return get_saved_style(style_type)
-
-
-def _read_style_prompt(self, style_type: str) -> str:
-    """Text of this session's style for that family, "" when none.
-
-    The prompt for each style lives in its own file under
-    `prompts/styles/<chat|agents>/<slug>.txt`; a missing or empty file means
-    "no style instruction". The file is read per call rather than cached, so an
-    edit to the selected file lands on the next step; which file is selected is
-    fixed for the session.
-    """
-    from kernel.config.user_config import style_slug
-
-    slug = style_slug(_session_style_name(self, style_type))
-    path = _STYLES_DIR / style_type / f"{slug}.txt"
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except (FileNotFoundError, NotADirectoryError):
-        return ""
-
-
-def _style_sections(self, role: str) -> tuple[str, str]:
-    """The voice every style shares, and this session's style with its conversational accent.
-
-    Read per call, like the style files. Chat inherits only the working
-    style's voice section, never its instructions for carrying out work.
-    """
-    common = (_STYLES_DIR / "common.txt").read_text(encoding="utf-8").strip()
-    prompt = _read_style_prompt(self, "chat" if role == "chat" else "agents")
-    parts = [prompt]
-    if role == "chat":
-        working_style = _read_style_prompt(self, "agents")
-        _, _, voice = working_style.partition("== how it sounds ==")
-        voice = voice.split("\n== ", 1)[0].strip()
-        if voice:
-            parts.append(
-                "== selected style's conversation accent ==\n\n"
-                "this adds the selected working style's emphasis to conversation. "
-                "it shapes explanation, not access or permission to act.\n\n"
-                + voice
-            )
-    return "## response style\n\n" + common, "\n\n".join(part for part in parts if part)
-
-
-def _load_plan_mode_section() -> str:
-    """The PLAN MODE guidance shared by every role that changes files."""
-    if _PLAN_MODE_KEY not in _PROMPT_CACHE:
-        _PROMPT_CACHE[_PLAN_MODE_KEY] = (_PROMPT_DIR / "plan_mode.txt").read_text(encoding="utf-8").strip()
-    return _PROMPT_CACHE[_PLAN_MODE_KEY]
-
-
-_VOICE_MODE_KEY = "\x00voice_mode"
-_NARRATOR_KEY = "\x00narrator"
-
-
-def _load_voice_mode_section() -> str:
-    """The VOICE MODE guidance for the roles whose answers are spoken."""
-    if _VOICE_MODE_KEY not in _PROMPT_CACHE:
-        _PROMPT_CACHE[_VOICE_MODE_KEY] = (_PROMPT_DIR / "voice_mode.txt").read_text(encoding="utf-8").strip()
-    return _PROMPT_CACHE[_VOICE_MODE_KEY]
-
-
-def load_narrator_prompt() -> str:
-    """The narrator's own system prompt: it is not a role and never sees the role prompts."""
-    if _NARRATOR_KEY not in _PROMPT_CACHE:
-        _PROMPT_CACHE[_NARRATOR_KEY] = (_PROMPT_DIR / "narrator_prompt.txt").read_text(encoding="utf-8").strip()
-    return _PROMPT_CACHE[_NARRATOR_KEY]
-
-
-def _load_constitution() -> str:
-    """The layer above every role: what the work is, what outranks what.
-
-    Cached like a role prompt. The commit prompt, which `_load_role_prompt`
-    serves directly, deliberately goes without it: it turns a diff into a
-    commit message and never speaks to the person.
-    """
-    if _CONSTITUTION_KEY in _PROMPT_CACHE:
-        return _PROMPT_CACHE[_CONSTITUTION_KEY]
-    text = (_PROMPT_DIR / "constitution.txt").read_text(encoding="utf-8").strip()
-    _PROMPT_CACHE[_CONSTITUTION_KEY] = text
-    return text
-
-
-def _load_native_channel_section() -> str:
-    if _NATIVE_CHANNEL_KEY not in _PROMPT_CACHE:
-        _PROMPT_CACHE[_NATIVE_CHANNEL_KEY] = (_PROMPT_DIR / "native_tools.txt").read_text(encoding="utf-8").strip()
-    return _PROMPT_CACHE[_NATIVE_CHANNEL_KEY]
-
-
-_NATIVE_CHANNEL_KEY = "__native_tools__"
-_EXTENSIONS_KEY = "__extensions__"
-
-
-def _load_extensions_section() -> str:
-    """Skills, notes, past conversations, helpers, pause and questions: shared by the action roles."""
-    if _EXTENSIONS_KEY not in _PROMPT_CACHE:
-        _PROMPT_CACHE[_EXTENSIONS_KEY] = (_PROMPT_DIR / "extensions.txt").read_text(encoding="utf-8").strip()
-    return _PROMPT_CACHE[_EXTENSIONS_KEY]
-
-
-def build_role_system_prompt(
-    self, role: str, *, native_tools: bool = False, offer_end_session: bool = True
-) -> str:
-    """The constitution, the role prompt, this workspace's own instruction file,
-    then the user's response style — each read per call so edits land on the
-    next step. The style comes last so runs that differ only in style share
-    the longest prefix (``prompt_prefix.split_style_tail`` finds the boundary).
-
-    ``native_tools`` swaps the role prompt's text-mode protocol sections for the
-    tool-call channel (``native_tools.native_role_prompt``). ``offer_end_session``
-    false leaves the end_session block out even where the tool is available:
-    chat's answer after the tool already acted in the turn.
-    """
-    role_prompt = _load_role_prompt(role)
-    if offer_end_session and end_session.available(self, role):
-        role_prompt = end_session.offer_in_prompt(role_prompt, role)
-    if image_generation.available(self, role):
-        role_prompt = image_generation.with_tool_in_prompt(role_prompt)
-    if native_tools:
-        role_prompt = native_role_prompt(role_prompt, _load_native_channel_section())
-    from kernel.protocol.slash_commands import slash_commands_context
-    base = f"{_load_constitution()}\n\n{role_prompt}\n\n{slash_commands_context()}"
-    if plan_mode.offer_available(self) or self._state.plan_phase:
-        base = f"{base}\n\n{_load_plan_mode_section()}"
-    if role != "chat":
-        base = f"{base}\n\n{_load_extensions_section()}"
-    from kernel.vision.vision import vision_instruction
-    base = f"{base}\n\n{vision_instruction(self)}"
-    # Read from the session root, not the executor's workspace: a best-of executor
-    # works in a git worktree that has no instruction file, and every executor
-    # has to carry the same text.
-    project = workspace_instructions_context(session_root(self), role)
-    if project:
-        base = f"{base}\n\n{project}"
-    # The style is the only thing best-of executors differ in, so it goes last
-    # and everything before it stays byte-identical for the provider's prompt cache.
-    shared_style, selected_style = _style_sections(self, role)
-    base = f"{base}\n\n{shared_style}"
-    if selected_style:
-        base = f"{base}\n\n{SELECTED_STYLE_MARKER}\n\n{selected_style}"
-    # Last: a fast model weighs the end of a long prompt most, and this section has to
-    # outrank the style rules of the final answer that come before it.
-    if role != "chat" and self.config.voice_mode:
-        base = f"{base}\n\n{_load_voice_mode_section()}"
-    return base
 
 
 def resolve_action_model(self) -> str:

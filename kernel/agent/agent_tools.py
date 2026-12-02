@@ -315,12 +315,7 @@ _HANDLERS = {
 
 def memory_model(agent: Any) -> ModelAccess:
     """The session's fast model, as the memory extractor reaches it."""
-    from kernel.agent.agent_model import (
-        _create_completion_with_reasoning_fallback,
-        _format_llm_error,
-        _sends_temperature,
-        safe_extract_completion_content,
-    )
+    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _format_llm_error, _sends_temperature, safe_extract_completion_content
     from kernel.llm.llm_clients import provider_supports_json_mode
     from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
@@ -347,12 +342,7 @@ def memory_model(agent: Any) -> ModelAccess:
 
 def auto_classifier(agent: Any) -> Classifier:
     """The auto-mode classifier: the session's fast model, low effort, one JSON answer per call."""
-    from kernel.agent.agent_model import (
-        _create_completion_with_reasoning_fallback,
-        _format_llm_error,
-        _sends_temperature,
-        safe_extract_completion_content,
-    )
+    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _format_llm_error, _sends_temperature, safe_extract_completion_content
     from kernel.llm.llm_clients import provider_supports_json_mode, request_session_headers
     from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 

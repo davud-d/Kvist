@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from kernel.agent.agent_model import _load_role_prompt
+from kernel.agent.system_prompt import _load_role_prompt
 from kernel.protocol.parser import ALLOWED_ACTIONS
 from kernel.agent.native_tools import native_role_prompt
 from kernel.tests.conftest import commands_from_response
@@ -125,7 +125,7 @@ def test_end_session_block_is_the_agreed_text():
 
 @pytest.mark.parametrize("role", ["coder", "reader", "devops", "universal"])
 def test_both_transports_describe_model_owned_completion(role):
-    from kernel.agent.agent_model import _load_native_channel_section
+    from kernel.agent.system_prompt import _load_native_channel_section
 
     original = _load_role_prompt(role)
     native = native_role_prompt(original, _load_native_channel_section())
@@ -166,7 +166,7 @@ def test_every_example_of_the_reviewer_prompt_passes_the_parser_with_the_actions
 
 
 def test_the_native_reviewer_prompt_keeps_its_action_list_and_drops_the_text_protocol():
-    from kernel.agent.agent_model import _load_native_channel_section
+    from kernel.agent.system_prompt import _load_native_channel_section
 
     native = native_role_prompt(_load_role_prompt("judge"), _load_native_channel_section())
 

@@ -9,7 +9,7 @@ import pytest
 
 from kernel.agent import image_generation
 from kernel.agent.agent_tools import run_agent_tool
-from kernel.agent.agent_model import _load_role_prompt
+from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.native_tools import tool_definition
 from kernel.protocol.parser import ALLOWED_ACTIONS
 from kernel.sandbox.executor import SafeExecutor

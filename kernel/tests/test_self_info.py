@@ -291,7 +291,7 @@ def test_chat_turn_carries_the_host_fact(agent_factory, monkeypatch):
     from kernel.tests.conftest import FakeLLMClient
 
     agent = agent_factory(stream=False)
-    monkeypatch.setattr("kernel.agent.agent_model._load_role_prompt", lambda role: "chat prompt")
+    monkeypatch.setattr("kernel.agent.system_prompt._load_role_prompt", lambda role: "chat prompt")
     monkeypatch.setattr(
         "kernel.llm.llm_clients.fallback_candidates_for_model", lambda *args, **kwargs: []
     )

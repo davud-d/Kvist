@@ -100,11 +100,7 @@ def probe_model(make_caller: Callable[[], tuple[Any, str]], ask: Callable[[str, 
     ``_create_json_completion`` reads from an agent: ``client``, ``config`` and ``_ui``.
     ``ask(title, body)`` is the frontend's yes/no question; nothing is sent on a no.
     """
-    from kernel.agent.agent_model import (
-        _create_json_completion,
-        _format_llm_error,
-        safe_extract_completion_content,
-    )
+    from kernel.agent.agent_model import _create_json_completion, _format_llm_error, safe_extract_completion_content
 
     say = _Say(ru)
     group = say("Model", "Модель")

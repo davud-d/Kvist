@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-from kernel.agent.agent_model import _load_role_prompt
+from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.call_labels import call_label
 from kernel.agent.native_tools import ACTION_TOOLS, tool_definition, tools_for_role
 from kernel.bestof import worktrees
