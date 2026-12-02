@@ -21,8 +21,9 @@ use crate::slash;
 use crate::markdown::{keep_indent, wrap};
 use crate::palette::Palette;
 use crate::sidebar::{self, Panel, fit};
-use crate::state::AskKind;
+use crate::state::{AskKind, Item, Session};
 use crate::strings::strings;
+use crate::typing::{self, Typewriter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -140,6 +141,19 @@ fn spinner(now: Instant, start: Instant) -> &'static str {
     let frames = glyphs().spinner;
     let tick = (now.saturating_duration_since(start).as_millis() / 80) as usize;
     frames[tick % frames.len()]
+}
+
+/// Puts the latest heading of a thought still being written in place of "Thinking…".
+fn retype(writer: &mut Typewriter, session: &Session, palette: &Palette, target: Option<usize>, line: &mut Line, now: Instant) {
+    let Some(index) = target else { return };
+    let Some(Item::Thought { text, seconds: None, .. }) = session.items.get(index) else { return };
+    let title = text.lines().rev().find_map(typing::heading);
+    let (shown, bright) = writer.show(index, title.unwrap_or(strings().thinking), title.is_some(), now);
+    let Some(label) = line.spans.get_mut(1) else { return };
+    label.content = shown.to_string().into();
+    if bright {
+        label.style = Style::default().fg(palette.white).add_modifier(Modifier::BOLD);
+    }
 }
 
 impl App {
@@ -260,17 +274,18 @@ impl App {
         for (n, row) in self.rows[start..end].iter().enumerate() {
             let y = area.y + n as u16;
             let x = area.x + row.x;
-            let width = line_width(&row.line) as u16;
-            let clear = row.fill.map_or(width, |(w, _)| w);
-            fill(buf, Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1), Style::default().bg(self.palette.black));
-            if let Some((w, color)) = row.fill {
-                fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
-            }
             let mut line = row.line.clone();
             if row.spin
                 && let Some(first) = line.spans.first_mut()
             {
                 first.content = format!("{spin} ").into();
+                retype(&mut self.typewriter, &self.session, &self.palette, row.target, &mut line, now);
+            }
+            let width = line_width(&line) as u16;
+            let clear = row.fill.map_or(width, |(w, _)| w);
+            fill(buf, Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1), Style::default().bg(self.palette.black));
+            if let Some((w, color)) = row.fill {
+                fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
             }
             put_line(buf, x, y, &line, area.width.saturating_sub(row.x));
             if let Some(target) = row.target {

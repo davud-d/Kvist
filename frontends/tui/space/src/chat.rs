@@ -13,6 +13,7 @@ use crate::markdown::{self, wrap};
 use crate::palette::Palette;
 use crate::state::{Agent, Item, Run, Session, Tone, Tool, titlecase};
 use crate::strings::{self, strings};
+use crate::typing::heading;
 
 /// One row of the column.
 pub struct Row {
@@ -132,7 +133,12 @@ fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, 
         None => {
             rows.push(Row { line: Line::from(vec![Span::styled("⠋ ", muted), Span::styled(s.thinking, muted)]), x: 0, fill: None, target: Some(index), spin: true });
             // The last few lines of the thought as it is written.
-            let lines = wrap(&[(text.to_string(), muted)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar));
+            // The headings are shown on the line above, one at a time.
+            let body: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && heading(l).is_none()).collect();
+            if body.is_empty() {
+                return;
+            }
+            let lines = wrap(&[(body.join("\n"), muted)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar));
             let tail = lines.len().saturating_sub(3);
             rows.extend(lines.into_iter().skip(tail).map(Row::plain));
             return;
@@ -142,8 +148,13 @@ fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, 
     let marker = if text.trim().is_empty() { String::new() } else { format!(" {}", if open { glyphs().opened } else { glyphs().closed }) };
     let target = (!text.trim().is_empty()).then_some(index);
     rows.push(Row { line: Line::from(vec![Span::styled(bar.0.clone(), bar.1), Span::styled(format!("{head}{marker}"), muted)]), x: 0, fill: None, target, spin: false });
-    if open {
-        let lines = wrap(&[(text.to_string(), muted)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar));
+    if !open {
+        return;
+    }
+    let bright = Style::default().fg(palette.white).add_modifier(Modifier::BOLD);
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let span = heading(line).map_or_else(|| (line.to_string(), muted), |title| (title.to_string(), bright));
+        let lines = wrap(&[span], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&bar));
         rows.extend(lines.into_iter().map(Row::plain));
     }
 }

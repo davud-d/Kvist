@@ -35,6 +35,9 @@ core's stderr goes to `kvist-glass-core-<pid>.log` in the temporary folder
   input (one Backspace removes it) and goes to the core with the request. Over the
   input they show as tiles of the pictures themselves in kitty and Ghostty, else as
   small labelled squares.
+- **The live thought**: the model's latest `**heading**` stands in place of
+  "Thinking…", bright and without the asterisks. It is typed in as by quick fingers,
+  and rubbed out as by a held Backspace when the next one comes.
 - **"Working…"** shows only while the agent works silently (thinks, calls tools, waits
   for a command); while its words or a summary stream in, they are the sign of life.
 - **The conversation**, in the middle as in OpenCode: your messages are blue

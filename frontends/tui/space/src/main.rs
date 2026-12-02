@@ -29,6 +29,7 @@ mod stars;
 mod state;
 mod strings;
 mod term;
+mod typing;
 mod view;
 
 use std::path::PathBuf;

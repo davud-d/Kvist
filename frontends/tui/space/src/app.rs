@@ -24,6 +24,7 @@ use crate::slash::{self, Enter};
 use crate::state::{Ask, AskKind, Choice, Effect, Item, Session};
 use crate::strings::strings;
 use crate::term;
+use crate::typing::Typewriter;
 use crate::view::Hit;
 
 /// Exit status that asks the launcher for another interface (`KVIST_SWITCH_FILE`).
@@ -92,6 +93,7 @@ pub struct App {
     pub hits: Vec<(Rect, Hit)>,
     pub rows: Vec<Row>,
     pub layout_key: (u64, u16),
+    pub typewriter: Typewriter,
     /// Rows from the bottom of the conversation.
     pub scroll: usize,
     pub dialog_selected: usize,
@@ -140,6 +142,7 @@ impl App {
             hits: Vec::new(),
             rows: Vec::new(),
             layout_key: (u64::MAX, 0),
+            typewriter: Typewriter::default(),
             scroll: 0,
             dialog_selected: 0,
             dialog_scroll: 0,
