@@ -24,6 +24,7 @@ mod logo;
 mod markdown;
 mod mascot;
 mod palette;
+mod scanner;
 mod sidebar;
 mod stars;
 mod state;

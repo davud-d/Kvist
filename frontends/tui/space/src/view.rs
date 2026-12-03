@@ -17,6 +17,7 @@ use crate::app::{App, Viewer};
 use crate::chat::{self, line_width};
 use crate::glyphs::glyphs;
 use crate::logo;
+use crate::scanner;
 use crate::slash;
 use crate::markdown::{keep_indent, wrap};
 use crate::palette::Palette;
@@ -142,6 +143,9 @@ fn spinner(now: Instant, start: Instant) -> &'static str {
     let tick = (now.saturating_duration_since(start).as_millis() / 80) as usize;
     frames[tick % frames.len()]
 }
+
+/// Cells from the footer's right edge to the scanner's first one.
+const SCANNER_INSET: u16 = scanner::WIDTH + 5;
 
 /// Puts the latest heading of a thought still being written in place of "Thinking…".
 fn retype(writer: &mut Typewriter, session: &Session, palette: &Palette, target: Option<usize>, line: &mut Line, now: Instant) {
@@ -409,12 +413,23 @@ impl App {
             .join(" · ");
         // Enter, new lines and quitting need no words; only a selection says how to copy it, as Claude Code does.
         let right = if self.selection.is_some() { s.copy_hint.to_string() } else { String::new() };
-        let _ = now;
+        // The scanner stands a little in from the right edge; the copy hint takes its place.
+        let scanning = self.session.busy && right.is_empty() && area.width > SCANNER_INSET * 2;
         let right_width = right.width() as u16;
-        let left = fit(&left, usize::from(area.width.saturating_sub(right_width + 2)), false);
+        let taken = if scanning { SCANNER_INSET + 1 } else { right_width };
+        let left = fit(&left, usize::from(area.width.saturating_sub(taken + 2)), false);
         put(buf, area.x + 1, area.y, &left, usize::from(area.width), Style::default().fg(p.gray).bg(p.black));
         if right_width + 2 + left.width() as u16 <= area.width {
             put(buf, area.right() - right_width - 1, area.y, &right, usize::from(right_width), Style::default().fg(p.faint).bg(p.black));
+        }
+        if !scanning {
+            return;
+        }
+        let g = glyphs();
+        let from = area.right() - SCANNER_INSET;
+        for (x, (lit, level)) in (from..).zip(scanner::cells(now.saturating_duration_since(self.start))) {
+            let symbol = if lit { g.scan_on } else { g.scan_off };
+            put(buf, x, area.y, symbol, 1, Style::default().fg(p.grey(level)).bg(p.black));
         }
     }
 

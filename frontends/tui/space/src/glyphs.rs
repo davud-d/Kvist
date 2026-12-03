@@ -6,6 +6,9 @@ use std::sync::OnceLock;
 
 pub struct Glyphs {
     pub spinner: &'static [&'static str],
+    /// The scanner's cell under its trail, and at rest.
+    pub scan_on: &'static str,
+    pub scan_off: &'static str,
     pub done: &'static str,
     pub failed: &'static str,
     pub nested: &'static str,
@@ -46,6 +49,8 @@ pub struct Glyphs {
 
 const UNICODE: Glyphs = Glyphs {
     spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+    scan_on: "■",
+    scan_off: "⬝",
     done: "✓",
     failed: "✗",
     nested: "↳",
@@ -84,6 +89,8 @@ const UNICODE: Glyphs = Glyphs {
 
 const CONSOLE: Glyphs = Glyphs {
     spinner: &["|", "/", "-", "\\"],
+    scan_on: "■",
+    scan_off: "·",
     done: "√",
     failed: "x",
     nested: "└",
@@ -141,7 +148,7 @@ mod tests {
         let mut all: Vec<&str> = vec![
             g.done, g.failed, g.nested, g.read, g.write, g.shell, g.search, g.web_search, g.page, g.browser,
             g.other, g.thought, g.error, g.bullet, g.ellipsis, g.rule, g.bar_full, g.bar_empty, g.meteor, g.meteor_tail,
-            g.wanted, g.minus, g.approx, g.dash, g.line_v, g.closed, g.opened, g.pointer, g.image,
+            g.wanted, g.minus, g.approx, g.dash, g.scan_on, g.scan_off, g.line_v, g.closed, g.opened, g.pointer, g.image,
         ];
         all.extend(g.spinner);
         all.extend(g.corners);

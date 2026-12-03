@@ -38,6 +38,8 @@ core's stderr goes to `kvist-glass-core-<pid>.log` in the temporary folder
 - **The live thought**: the model's latest `**heading**` stands in place of
   "Thinking…", bright and without the asterisks. It is typed in as by quick fingers,
   and rubbed out as by a held Backspace when the next one comes.
+- **The scanner**: while a turn runs, OpenCode's running squares go back and
+  forth under the input, near its right end, in white and grey.
 - **"Working…"** shows only while the agent works silently (thinks, calls tools, waits
   for a command); while its words or a summary stream in, they are the sign of life.
 - **The conversation**, in the middle as in OpenCode: your messages are blue
