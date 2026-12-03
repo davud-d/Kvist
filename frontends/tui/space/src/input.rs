@@ -12,6 +12,15 @@ pub struct Input {
     /// Where ↑/↓ is in the history; `None` while writing a new message.
     browsing: Option<usize>,
     draft: String,
+    /// The width the message was last drawn at, so ↑/↓ move by the rows on screen; 0 before that.
+    pub width: u16,
+}
+
+/// A row on screen: the bytes it shows, `start..end`, and where the following row begins.
+struct Row {
+    start: usize,
+    end: usize,
+    next: usize,
 }
 
 impl Input {
@@ -132,13 +141,16 @@ impl Input {
         self.text.replace_range(self.cursor..end, "");
     }
 
-    /// ↑: the line above, or from the first line the previous message.
+    /// ↑: the row above; from the first row the start of the message; from there the previous message.
     pub fn up(&mut self) {
-        let start = self.line_start();
-        if start > 0 {
-            let column = self.text[start..self.cursor].chars().count();
-            let above = self.text[..start - 1].rfind('\n').map_or(0, |i| i + 1);
-            self.cursor = offset_at(&self.text, above, start - 1, column);
+        let rows = self.layout(self.width, false);
+        let at = self.row_of(&rows);
+        if at > 0 {
+            self.cursor = self.move_to(&rows, at, at - 1);
+            return;
+        }
+        if self.cursor > 0 {
+            self.cursor = 0;
             return;
         }
         let next = match self.browsing {
@@ -151,15 +163,20 @@ impl Input {
         };
         self.browsing = Some(next);
         self.set(&self.history[next].clone());
+        // At the start, so the next ↑ goes on to the message before.
+        self.cursor = 0;
     }
 
-    /// ↓: the line below, or from the last line the next message (and then the draft).
+    /// ↓: the row below; from the last row the end of the message; from there the next message (and then the draft).
     pub fn down(&mut self) {
-        let end = self.line_end();
-        if end < self.text.len() {
-            let column = self.text[self.line_start()..self.cursor].chars().count();
-            let below_end = self.text[end + 1..].find('\n').map_or(self.text.len(), |i| end + 1 + i);
-            self.cursor = offset_at(&self.text, end + 1, below_end, column);
+        let rows = self.layout(self.width, false);
+        let at = self.row_of(&rows);
+        if at + 1 < rows.len() {
+            self.cursor = self.move_to(&rows, at, at + 1);
+            return;
+        }
+        if self.cursor < self.text.len() {
+            self.cursor = self.text.len();
             return;
         }
         let Some(at) = self.browsing else { return };
@@ -175,44 +192,82 @@ impl Input {
 
     /// The text cut into rows of `width` cells, and the cursor's row and column.
     pub fn rows(&self, width: u16, mask: bool) -> (Vec<String>, (usize, u16)) {
-        let width = usize::from(width.max(2));
-        let mut rows = vec![String::new()];
-        let mut used = 0;
-        let mut cursor = (0, 0u16);
+        let layout = self.layout(width, mask);
+        let row = self.row_of(&layout);
+        let column = cells(&self.text[layout[row].start..self.cursor], mask);
+        let rows = layout
+            .iter()
+            .map(|r| self.text[r.start..r.end].chars().map(|c| if mask { '•' } else { c }).collect())
+            .collect();
+        (rows, (row, column as u16))
+    }
+
+    /// Wraps between words; only a word wider than a row is cut. The space that does not fit
+    /// ends its row unseen, so no row starts with it.
+    fn layout(&self, width: u16, mask: bool) -> Vec<Row> {
+        let width = if width == 0 { usize::MAX } else { usize::from(width.max(2)) };
+        let mut rows = Vec::new();
+        let (mut start, mut used) = (0, 0);
+        let mut word = None;
         for (at, ch) in self.text.char_indices() {
-            if at == self.cursor {
-                cursor = (rows.len() - 1, used as u16);
-            }
-            if ch == '\n' {
-                rows.push(String::new());
-                used = 0;
+            let w = cell(ch, mask);
+            if ch == '\n' || (ch == ' ' && used + w > width) {
+                rows.push(Row { start, end: at, next: at + 1 });
+                (start, used, word) = (at + 1, 0, None);
                 continue;
             }
-            let shown = if mask { '•' } else { ch };
-            let w = shown.width().unwrap_or(0);
             if used + w > width {
-                rows.push(String::new());
-                used = 0;
-            }
-            if let Some(row) = rows.last_mut() {
-                row.push(shown);
+                if let Some(from) = word.take() {
+                    rows.push(Row { start, end: from, next: from });
+                    start = from;
+                    used = cells(&self.text[from..at], mask);
+                }
+                if used + w > width {
+                    rows.push(Row { start, end: at, next: at });
+                    (start, used) = (at, 0);
+                }
             }
             used += w;
-        }
-        if self.cursor >= self.text.len() {
-            if used >= width {
-                rows.push(String::new());
-                used = 0;
+            if ch == ' ' {
+                word = Some(at + 1);
             }
-            cursor = (rows.len() - 1, used as u16);
         }
-        (rows, cursor)
+        let len = self.text.len();
+        rows.push(Row { start, end: len, next: len });
+        // A full last row leaves the cursor after it nowhere to stand.
+        if self.cursor >= len && used >= width {
+            rows.push(Row { start: len, end: len, next: len });
+        }
+        rows
+    }
+
+    fn row_of(&self, rows: &[Row]) -> usize {
+        rows.iter().rposition(|row| row.start <= self.cursor).unwrap_or(0)
+    }
+
+    /// The offset in row `to` under the cursor's column in row `from`, or the row's last position.
+    fn move_to(&self, rows: &[Row], from: usize, to: usize) -> usize {
+        let column = cells(&self.text[rows[from].start..self.cursor], false);
+        let row = &rows[to];
+        // Where a row runs straight into the next, its end is already the next row's start.
+        let last = if row.end == row.next && to + 1 < rows.len() { self.prev_boundary(row.end) } else { row.end };
+        let mut used = 0;
+        for (at, ch) in self.text[row.start..last].char_indices() {
+            used += cell(ch, false);
+            if used > column {
+                return row.start + at;
+            }
+        }
+        last
     }
 }
 
-/// The offset `column` characters into the line `start..end`, or its end.
-fn offset_at(text: &str, start: usize, end: usize, column: usize) -> usize {
-    text[start..end].char_indices().nth(column).map_or(end, |(i, _)| start + i)
+fn cell(ch: char, mask: bool) -> usize {
+    if mask { 1 } else { ch.width().unwrap_or(0) }
+}
+
+fn cells(text: &str, mask: bool) -> usize {
+    text.chars().map(|ch| cell(ch, mask)).sum()
 }
 
 #[cfg(test)]
@@ -242,9 +297,35 @@ mod tests {
         input.up();
         assert_eq!(input.cursor, 1, "same column on the line above");
         input.up();
-        assert_eq!(input.text, "old");
+        assert_eq!((input.text.as_str(), input.cursor), ("a\nbc", 0), "first to the very start");
+        input.up();
+        assert_eq!((input.text.as_str(), input.cursor), ("old", 0));
+        input.down();
+        assert_eq!((input.text.as_str(), input.cursor), ("old", 3), "first to the very end");
         input.down();
         assert_eq!(input.text, "a\nbc", "the draft comes back");
+    }
+
+    #[test]
+    fn up_and_down_move_by_wrapped_rows() {
+        let mut input = Input { width: 8, ..Input::default() };
+        input.set_history(vec!["old".into()]);
+        input.insert("один два три");
+        assert_eq!(input.rows(8, false), (vec!["один два".into(), "три".into()], (1, 3)));
+        input.up();
+        assert_eq!(input.rows(8, false).1, (0, 3));
+        input.down();
+        assert_eq!(input.rows(8, false).1, (1, 3));
+        input.up();
+        input.up();
+        assert_eq!((input.text.as_str(), input.cursor), ("один два три", 0));
+    }
+
+    #[test]
+    fn rows_break_between_words() {
+        let mut input = Input::default();
+        input.insert("ab cde fghijkl");
+        assert_eq!(input.rows(5, false).0, ["ab ", "cde ", "fghij", "kl"]);
     }
 
     #[test]

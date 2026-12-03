@@ -107,7 +107,7 @@ because the console's backgrounds are the 8 dark colours only.
 |---|---|
 | Enter | send (a `/command` the core serves runs as a command) |
 | Alt+Enter, Ctrl+J (Shift+Enter where the terminal reports it) | new line |
-| ↑ ↓ | lines of the message, then earlier messages |
+| ↑ ↓ | rows of the message; on the first / last row to its start / end; pressed again there, earlier / later messages |
 | `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
 | Shift+↑ / Shift+↓ | reasoning effort one level up / down (between turns) |
 | Esc Esc | stop the turn |

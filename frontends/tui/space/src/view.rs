@@ -169,6 +169,7 @@ impl App {
         let home = self.session.items.is_empty();
         let strip = self.strip_height();
         let inner = areas(screen, 1, home, strip).input.width.saturating_sub(4);
+        self.input.width = inner;
         let (input_rows, _) = self.input.rows(inner, false);
         let areas = areas(screen, input_rows.len() as u16, home, strip);
         let t = now.saturating_duration_since(self.start).as_secs_f32();
