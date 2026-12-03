@@ -41,7 +41,7 @@ async function loadModels(redraw) {
 
 async function switchModel(model, close) {
   const name = model.trim();
-  if (!name || name === account.key?.model) return close();
+  if (name === account.key?.model) return close();
   // A refused model is said in words and nothing changes.
   const reply = await api("/api/model", { method: "PUT", body: { model: name } }).catch((error) => ({ ok: false, text: error.localized }));
   if (!reply.ok) {
@@ -63,12 +63,16 @@ export function openModelMenu(anchor) {
     const key = account.key;
     if (key?.set && key.provider === provider.id) {
       if (provider.sign_in) return [h("p", { class: "model-note" }, t("chatgpt models note"))];
-      if (!provider.needs_model) return [h("p", { class: "model-note" }, t("kvist picks models"))];
       loadModels(paint);
       const models = (catalog.models ?? []).filter((id) => matches(id, query));
       const manual = h("input", { class: "field model-manual", type: "text", placeholder: t("type model"), spellcheck: "false", autocapitalize: "off", enterkeyhint: "done", value: query && !models.includes(query) ? query : "" });
-      manual.addEventListener("keydown", (event) => event.key === "Enter" && switchModel(manual.value, close));
+      manual.addEventListener("keydown", (event) => event.key === "Enter" && manual.value.trim() && switchModel(manual.value, close));
+      // Where Kvist can choose by itself, that choice is the first row.
+      const auto = provider.needs_model || query ? null : h("button", { class: `model-row${key.model ? "" : " on"}`, type: "button", role: "treeitem", onclick: () => switchModel("", close) },
+        h("span", { class: "model-names" }, h("span", {}, t("auto model")), h("small", {}, t("kvist picks models"))),
+        key.model ? null : icon("check", 16));
       return [
+        auto,
         catalog.loading ? h("p", { class: "model-note" }, t("loading")) : null,
         ...models.map((id) => h("button", { class: `model-row${id === key.model ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => switchModel(id, close) },
           h("span", { class: "model-names" }, h("span", {}, modelName(id)), modelName(id) !== id ? h("small", {}, id) : null),

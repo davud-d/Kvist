@@ -118,7 +118,11 @@ h1, h2, h3, h4, h5, h6, p { margin: 0; }
 
 /* -- the gate (sign in, terms, trouble) ---------------------------------------------------------------------------- */
 
-.gate { padding-top: env(safe-area-inset-top); flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; padding: 24px 24px calc(24px + env(safe-area-inset-bottom)); max-width: 460px; width: 100%; margin: 0 auto; }
+.gate { padding-top: env(safe-area-inset-top); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 24px 24px calc(24px + env(safe-area-inset-bottom)); max-width: 460px; width: 100%; margin: 0 auto; }
+/* Auto margins center it while it fits and, unlike justify-content, keep the top reachable when it does not. */
+.gate > * { flex: none; }
+.gate > :first-child { margin-top: auto; }
+.gate > :last-child { margin-bottom: auto; }
 .gate h1 { font-size: 28px; line-height: 1.2; letter-spacing: -.02em; font-weight: 600; }
 .lead { color: var(--text2); font-size: 16px; line-height: 1.55; }
 .wordmark { font-weight: 600; letter-spacing: -.01em; }

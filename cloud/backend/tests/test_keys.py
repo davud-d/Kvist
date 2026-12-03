@@ -382,12 +382,37 @@ def test_the_saved_key_lists_its_models_and_switches_between_them_with_a_check(c
     assert set(seen) == {f"Bearer {KEY}"}, "the saved key is the one used, and it never comes back to the page"
 
 
-def test_a_provider_that_picks_its_own_models_has_nothing_to_switch(client_factory):
+def test_a_provider_that_picks_by_itself_still_lets_the_person_pick(client_factory):
     from conftest import dev_login
 
-    client = client_factory(lambda request: httpx.Response(200, json={"is_available": True}), AUTH_DEV_LOGIN="true")
+    def deepseek(request):
+        if request.url.path == "/user/balance":
+            return httpx.Response(200, json={"is_available": True})
+        return httpx.Response(200, json={"data": [{"id": "deepseek-flash"}, {"id": "deepseek-v4-pro"}]})
+
+    client = client_factory(deepseek, AUTH_DEV_LOGIN="true")
     dev_login(client)
     assert client.get("/api/model-catalog/saved").json() == {"models": []}
     client.post("/api/model-key", json={"provider": "deepseek", "key": KEY})
-    assert client.get("/api/model-catalog/saved").json() == {"models": []}
-    assert client.put("/api/model", json={"model": "deepseek-chat"}).json() == {"ok": False, "code": "model_fixed"}
+    assert client.get("/api/model-catalog/saved").json() == {"models": ["deepseek-flash", "deepseek-v4-pro"]}
+    assert client.put("/api/model", json={"model": "deepseek-v4-pro"}).json()["key"]["model"] == "deepseek-v4-pro"
+    assert client.put("/api/model", json={"model": "nope"}).json() == {"ok": False, "code": "model_not_found"}
+    assert client.put("/api/model", json={"model": ""}).json()["key"]["model"] == "", "back to Kvist's choice"
+
+
+def test_a_picked_model_reaches_kvist_and_auto_sets_none():
+    picked = kvist_environment(User(model_provider="deepseek", model_name="deepseek-v4-pro"), KEY)
+    assert picked["AGENT_FAST_MODEL"] == picked["AGENT_SMART_MODEL"] == "deepseek-v4-pro"
+    assert "AGENT_FAST_MODEL" not in kvist_environment(User(model_provider="deepseek", model_name=""), KEY)
+
+
+def test_openai_lists_only_its_chat_models(client_factory):
+    from conftest import dev_login
+
+    ids = ["gpt-6-astra", "o4-mini", "gpt-4o-realtime-preview", "text-embedding-3-large", "tts-1", "gpt-image-1"]
+    client = client_factory(lambda request: httpx.Response(200, json={"data": [{"id": i} for i in ids]}),
+                            AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    client.post("/api/model-key", json={"provider": "openai", "key": KEY})
+    assert client.get("/api/model-catalog/saved").json() == {"models": ["gpt-6-astra", "o4-mini"]}
+

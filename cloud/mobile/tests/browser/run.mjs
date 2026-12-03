@@ -381,6 +381,15 @@ scenario("typing folds the composer to one row and letting go brings back its si
   await visible(page, ".model-menu");
   assert.equal(await page.locator(".sheet").count(), 0, "a dropdown, not a bottom sheet");
   await shot(page, "model-menu");
+  // On the narrowest phone (a large "display size" makes one) the menu still stands whole on the screen.
+  await page.evaluate(() => window.kvistBack());
+  await page.locator(".popover").waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 260, height: 480 });
+  await page.locator(".chip.small").first().click();
+  await visible(page, ".popover.in");
+  await page.waitForTimeout(300);
+  const menu = await page.locator(".popover").boundingBox();
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 260, `menu on screen: ${menu.x}..${menu.x + menu.width}`);
   assert.deepEqual(page.problems, []);
 });
 
@@ -669,6 +678,26 @@ scenario("Russian: every word is Russian and nothing is left unfilled", async (p
   assert.match(text, /Новая сессия/);
   assert.doesNotMatch(text, /undefined|\{\w+\}|\[object/);
   await shot(page, "home-ru");
+});
+
+scenario("large text on a short phone: the first screen scrolls to its button and back to its top", async (page) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto(`${page.base}/m/`);
+  await visible(page, ".gate h1");
+  await page.addStyleTag({ content: ".gate h1 { font-size: 56px } .gate p, .gate .btn { font-size: 30px }" });
+  const inside = async (locator) => {
+    const box = await locator.boundingBox();
+    return box.y >= 0 && box.y + box.height <= 480;
+  };
+  const button = page.getByText("Continue with GitHub");
+  await button.scrollIntoViewIfNeeded();
+  await shot(page, "gate-large");
+  // scrollIntoView also moves a clipped box, so ask that a finger could have done it.
+  assert.equal(await page.locator(".gate").evaluate((el) => getComputedStyle(el).overflowY), "auto");
+  assert.ok(await inside(button), "the whole sign-in button can be brought on screen");
+  await page.locator(".gate").evaluate((el) => el.scrollTo(0, 0));
+  assert.ok((await page.locator(".gate > :first-child").boundingBox()).y >= 0, "the top is not cut off");
+  assert.deepEqual(page.problems, []);
 });
 
 scenario("it fits every phone: no sideways scroll, nothing wider than the screen", async (page, profile) => {

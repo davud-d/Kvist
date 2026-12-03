@@ -51,6 +51,10 @@ import java.io.IOException
  * makes it look like `window.KvistHost`); GitHub's sign-in page and anything else loaded here get nothing.
  */
 class MainActivity : ComponentActivity() {
+    private companion object {
+        const val MAX_TEXT_ZOOM = 120
+    }
+
     private lateinit var webView: WebView
     private lateinit var root: FrameLayout
     private lateinit var offline: View
@@ -79,6 +83,8 @@ class MainActivity : ComponentActivity() {
             allowContentAccess = false
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportMultipleWindows(false)
+            // The system's font size is followed only this far: past it the page's controls no longer fit the screen.
+            textZoom = (resources.configuration.fontScale * 100).toInt().coerceAtMost(MAX_TEXT_ZOOM)
             userAgentString = "$userAgentString KvistCloudApp/1"
         }
         webView.setBackgroundColor(getColor(R.color.kvist_bg))

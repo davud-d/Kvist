@@ -28,13 +28,13 @@ export function openPopover(anchor, items, { below = false, content = null, wide
     card.style.top = `${box.bottom + 8}px`;
     card.style.left = "12px";
   } else {
-    // Above the button, as far left as the screen lets it stand.
-    card.style.left = `${Math.min(Math.max(12, box.left), window.innerWidth - (wide ? 372 : content ? 316 : 12))}px`;
+    // Above the button.
     card.style.bottom = `${window.innerHeight - box.top + 10}px`;
   }
   document.getElementById("layer").append(scrim, card);
   // Centred on the title by its real width (a long project name widens the card), never past the screen's edges.
-  if (below) card.style.left = `${Math.min(Math.max(12, box.left + box.width / 2 - card.offsetWidth / 2), window.innerWidth - 12 - card.offsetWidth)}px`;
+  const wanted = below ? box.left + box.width / 2 - card.offsetWidth / 2 : box.left;
+  card.style.left = `${Math.max(12, Math.min(wanted, window.innerWidth - 12 - card.offsetWidth))}px`;
   requestAnimationFrame(() => card.classList.add("in"));
   function close() {
     if (open?.close !== close) return;

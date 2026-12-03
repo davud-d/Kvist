@@ -45,6 +45,7 @@ class ModelProvider:
     needs_base_url: bool = False
     base_url_env: str = ""
     # Vendors that change model ids too often for Kvist to guess: the customer types one.
+    # The others pick by themselves unless the customer picks a model from the list.
     needs_model: bool = False
     # No key to paste: the customer signs in with their ChatGPT plan (chatgpt.py).
     sign_in: bool = False
@@ -69,11 +70,16 @@ def _registry_provider(provider_id: str, config: dict[str, str]) -> ModelProvide
 # customer's own endpoint.
 PROVIDERS: dict[str, ModelProvider] = {
     "deepseek": ModelProvider(
-        "deepseek", "DeepSeek", "https://platform.deepseek.com/api_keys", "deepseek", "DEEPSEEK_API_KEY"
+        "deepseek", "DeepSeek", "https://platform.deepseek.com/api_keys", "deepseek", "DEEPSEEK_API_KEY",
+        default_base_url="https://api.deepseek.com",
     ),
-    "openai": ModelProvider("openai", "OpenAI", "https://platform.openai.com/api-keys", "openai", "OPENAI_API_KEY"),
+    "openai": ModelProvider(
+        "openai", "OpenAI", "https://platform.openai.com/api-keys", "openai", "OPENAI_API_KEY",
+        default_base_url="https://api.openai.com/v1",
+    ),
     "anthropic": ModelProvider(
-        "anthropic", "Anthropic", "https://console.anthropic.com/settings/keys", "anthropic", "ANTHROPIC_API_KEY"
+        "anthropic", "Anthropic", "https://console.anthropic.com/settings/keys", "anthropic", "ANTHROPIC_API_KEY",
+        default_base_url="https://api.anthropic.com/v1",
     ),
     "chatgpt": ModelProvider("chatgpt", "ChatGPT", "", "chatgpt", "", sign_in=True),
     **{
@@ -121,6 +127,9 @@ FORBIDDEN_HEADERS = frozenset({
     "trailer", "cookie", "accept-encoding",
 })
 SESSION_PLACEHOLDER = "{session}"
+# OpenAI lists everything it serves; the agent can only work with the chat models among them.
+OPENAI_CHAT_MODEL = re.compile(r"^(gpt-|o\d)")
+OPENAI_NOT_CHAT = re.compile(r"audio|realtime|tts|transcribe|image|search|instruct")
 BAD_HEADERS = ApiError(400, "bad_headers", "Check the extra headers: a name, a colon, a value; at most eight. "
                        "/ Проверь заголовки: имя, двоеточие, значение; не больше восьми.")
 
@@ -255,7 +264,7 @@ def kvist_environment(user: User, key: str, headers: dict[str, str] | None = Non
             env["OMNIROUTE_HEADERS"] = json.dumps(headers)
         if user.model_stream:
             env["OMNIROUTE_STREAM"] = "1"
-    if provider.needs_model:
+    if user.model_name:
         env["AGENT_FAST_MODEL"] = user.model_name
         env["AGENT_SMART_MODEL"] = user.model_name
     if user.effort:
@@ -343,23 +352,30 @@ async def _list_models(
     request: Request, provider: ModelProvider, key: str, base_url: str, headers: dict[str, str]
 ) -> list[str]:
     """The ids the provider's /models lists; empty when it lists none or does not answer."""
+    auth = {"Authorization": f"Bearer {key}"}
+    if provider.id == "anthropic":
+        # Anthropic pages its list (20 by default) and takes its own key header.
+        auth = {"x-api-key": key, "anthropic-version": "2023-06-01"}
     try:
         async with await _provider_client(request, provider) as client:
             response = await client.get(
                 f"{base_url.rstrip('/')}/models",
-                headers={**with_session(headers), "Authorization": f"Bearer {key}"})
+                params={"limit": 1000} if provider.id == "anthropic" else None,
+                headers={**with_session(headers), **auth})
         data = response.json().get("data", []) if response.status_code == 200 else []
     except (httpx.HTTPError, ValueError, AttributeError):
         return []
     # Some vendors list ids as "models/<id>".
     ids = {str(item.get("id")).removeprefix("models/") for item in data if isinstance(item, dict) and item.get("id")}
+    if provider.id == "openai":
+        ids = {model for model in ids if OPENAI_CHAT_MODEL.match(model) and not OPENAI_NOT_CHAT.search(model)}
     return sorted(ids)
 
 
 def _saved_access(request: Request, user: User) -> tuple[ModelProvider, str, str, dict[str, str]] | None:
-    """The saved provider, key, address and headers, when the saved provider lets the person pick a model."""
+    """The saved provider, key, address and headers, when there is a key to pick a model with."""
     provider = PROVIDERS.get(user.model_provider)
-    if provider is None or provider.sign_in or not provider.needs_model or not user.model_key_enc:
+    if provider is None or provider.sign_in or not user.model_key_enc:
         return None
     vault: Vault = request.app.state.vault
     key = vault.decrypt(user.model_key_enc)
@@ -381,7 +397,8 @@ async def saved_model_catalog(request: Request, user: User = Depends(current_use
 
 
 class ModelIn(InputModel):
-    model: str = Field(min_length=1, max_length=200)
+    # "" gives the choice back to Kvist, where the provider allows that.
+    model: str = Field(max_length=200)
 
 
 @router.put("/api/model")
@@ -398,10 +415,18 @@ async def set_model(
     if problem:
         return {"ok": False, "code": problem}
     model = payload.model.strip()
-    async with await _provider_client(request, provider) as client:
-        result = await check_key(client, user.model_provider, key, base_url, model, headers)
-    if not result.ok:
-        return {"ok": False, "code": result.code}
+    if not model and provider.needs_model:
+        return {"ok": False, "code": "model_missing"}
+    if model:
+        async with await _provider_client(request, provider) as client:
+            result = await check_key(client, user.model_provider, key, base_url, model, headers)
+        if not result.ok:
+            return {"ok": False, "code": result.code}
+        # The key check of these providers does not look at the model: their list does.
+        if not provider.needs_model:
+            served = await _list_models(request, provider, key, base_url, headers)
+            if model not in served:
+                return {"ok": False, "code": "model_not_found" if served else "provider_down"}
     user.model_name = model
     db.commit()
     return {"ok": True, "code": "", "key": key_summary(user)}
