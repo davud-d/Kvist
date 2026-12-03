@@ -30,6 +30,8 @@ use crate::view::Hit;
 /// Exit status that asks the launcher for another interface (`KVIST_SWITCH_FILE`).
 const SWITCH_FRONTEND: u8 = 64;
 const FRAME: Duration = Duration::from_millis(66);
+/// The loop sleeps on the terminal, so the core is looked at this often between frames.
+const CORE_POLL: Duration = Duration::from_millis(8);
 /// Esc a second time within this long stops the turn.
 const CONFIRM: Duration = Duration::from_secs(3);
 /// How long a notice stays, and how long Ctrl+C waits for its second press.
@@ -216,7 +218,9 @@ impl App {
 
     // ---- the core ----
 
-    fn poll_core(&mut self, now: Instant) {
+    /// Applies what the core sent. True when it answered the person (a command's result or a question),
+    /// which is shown at once; a streaming reply is drawn at the frame pace.
+    fn poll_core(&mut self, now: Instant) -> bool {
         if let Some(starting) = &self.starting {
             match starting.try_recv() {
                 Ok(Ok(core)) => {
@@ -257,6 +261,7 @@ impl App {
                 }
             }
         }
+        let answered = events.iter().any(is_answer);
         for event in events {
             self.on_core(&event, now);
         }
@@ -269,6 +274,7 @@ impl App {
             self.session.revision += 1;
             self.core_error = Some(text);
         }
+        answered
     }
 
     fn on_core(&mut self, event: &Value, now: Instant) {
@@ -1088,17 +1094,21 @@ fn draw_frame(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut A
     crossterm::execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)
 }
 
+fn is_answer(event: &Value) -> bool {
+    matches!(event.get("type").and_then(Value::as_str), Some("command_result" | "input_request"))
+}
+
 fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
     let mut next_frame = Instant::now();
     while !app.quit {
         let now = Instant::now();
-        app.poll_core(now);
+        let answered = app.poll_core(now);
         app.prepare_dialog();
-        if now >= next_frame {
+        if answered || now >= next_frame {
             draw_frame(terminal, app)?;
             next_frame = now + FRAME;
         }
-        let wait = next_frame.saturating_duration_since(Instant::now()).min(FRAME);
+        let wait = next_frame.saturating_duration_since(Instant::now()).min(CORE_POLL);
         if event::poll(wait)? {
             // Everything waiting is taken before the next frame, so a paste or a fast typist is not drawn key by key.
             loop {

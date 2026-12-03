@@ -964,7 +964,7 @@
     {
       "key": "dynamic_models",
       "label": "Dynamic model loading",
-      "description": "Discover the model catalog from the provider's /v1/models on every launch. Off keeps the built-in catalog and never calls the endpoint.",
+      "description": "Discover the model catalog from the provider's /v1/models: the last answer is used at once and refreshed in the background. Off keeps the built-in catalog and never calls the endpoint.",
       "kind": "bool",
       "default": true,
       "minimum": 0.0,

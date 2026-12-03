@@ -38,6 +38,7 @@ from kernel.protocol.frontend_protocol import (
 from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.config.user_config import get_saved_provider_or_none
 from kernel.config.version import kvist_version
+from kernel.llm.llm_clients import preload_sdks_in_background
 
 
 def _read_responses(session: EventSession, in_reader) -> None:
@@ -635,6 +636,8 @@ def serve_session_multi(
     out_stream.write(json.dumps(hello.to_dict()) + "\n")
     out_stream.flush()
     _write_manifest(out_stream, served, workspace=_workspace_of(session.agent))
+    # After hello: the interface is up, and a later provider switch need not wait for an SDK.
+    preload_sdks_in_background()
 
     goal_queue: queue.Queue = queue.Queue()
     if resume:

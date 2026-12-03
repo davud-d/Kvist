@@ -149,6 +149,7 @@ class EventSession:
         # Read through self so a rebuilt agent (replace_agent) is the one that reports.
         channel.on_waiting = lambda waiting: self._agent.control.awaiting_input(waiting)
         self._worker: threading.Thread | None = None
+        self._worker_done = threading.Event()
         self.result: str | None = None
         self.error: Exception | None = None
 
@@ -204,8 +205,19 @@ class EventSession:
             raise RuntimeError("A run is already active on this session.")
         self.result = None
         self.error = None
-        worker = threading.Thread(target=target, args=args, daemon=True)
+        done = threading.Event()
+
+        def work() -> None:
+            try:
+                target(*args)
+            finally:
+                done.set()
+                # Without it ``events`` notices the end only at its next poll, 50 ms later.
+                self._channel.wake()
+
+        worker = threading.Thread(target=work, daemon=True)
         self._worker = worker
+        self._worker_done = done
         worker.start()
 
     def _run(self, user_goal: str, routed_role: str | None) -> None:
@@ -237,16 +249,19 @@ class EventSession:
         self.result = result
 
     def events(self) -> Iterator:
+        """Every event until the current run (or command) has ended, then whatever is queued."""
         while True:
+            worker = self._worker
+            # Checked before waiting: a run already over must not cost a poll interval.
+            if worker is None or self._worker_done.is_set() or not worker.is_alive():
+                break
             event = self._channel.get(timeout=0.05)
             if event is not None:
                 yield event
-                continue
-            worker = self._worker
-            if worker is None or not worker.is_alive():
-                for remaining in self._channel.drain():
-                    yield remaining
-                return
+        if worker is not None:
+            # Only its own wind-down can be left; a caller may start the next worker on return.
+            worker.join()
+        yield from self._channel.drain()
 
     def respond(
         self, request_id: str, *, value=None, approved=None, remember: bool = False

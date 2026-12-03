@@ -1167,7 +1167,7 @@ def test_build_agent_collects_a_missing_secret_through_the_interactive_ui(home, 
 
     for name in ("DEEPSEEK_API_KEY", "AGENT_LLM_PROVIDER"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials: ({}, "offline"))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ({}, "offline"))
     secret = "sk-interactive-secret"
     ui = _ScriptedUI([secret])
     agent, config, _ = main.build_agent(

@@ -2,25 +2,29 @@
 """
 This module configures LLM clients and model lists for Kvist.
 
-Model availability is discovered live from each provider's ``/v1/models``
-endpoint on every launch (see :func:`fetch_available_models`). The static
-lists below are only offline fallbacks used when discovery is unavailable.
+Model availability is discovered from each provider's ``/v1/models`` endpoint
+(see :func:`fetch_available_models`); the last answer is used at once and asked
+again in the background (``model_list_cache``). The static lists below are only
+offline fallbacks used when discovery is unavailable.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib
 import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from typing import Any
 from urllib.parse import urlparse
 
 from kernel.context.language_utils import choose_localized_text
-from kernel.llm import model_facts
+from kernel.llm import model_facts, model_list_cache
 from kernel.llm.catalog import CATALOG
 from kernel.llm.prompt_prefix import split_style_tail
 from kernel.llm.provider_registry import ANYMODEL_PROVIDER, KIMI_PROVIDER, MANUAL_OPENAI_PROVIDERS
@@ -427,22 +431,14 @@ def resolve_models_for_provider(
 
 # ── Live model discovery (/v1/models) ════════════════════════════════════════
 
-# How long a /v1/models discovery result stays fresh within one process. Every
-# fresh launch rediscovers; the cache only prevents duplicate hits when the
-# same process asks for the catalog several times (e.g. /models wizards).
-_MODEL_DISCOVERY_TTL_SECONDS = 300.0
-
 # Gemini exposes an OpenAI-compatible layer, so both FreeFlow backends can be
 # discovered with the same OpenAI client against their /models endpoints.
 _GEMINI_OPENAI_BASE_URL: str = CATALOG["freeflow"]["gemini_base_url"]
 _GROQ_OPENAI_BASE_URL: str = CATALOG["freeflow"]["groq_base_url"]
 
-_MODEL_DISCOVERY_CACHE: dict[str, tuple[float, tuple[str, ...]]] = {}
-
-
 def clear_model_discovery_cache() -> None:
-    """Drop cached /v1/models discovery results (tests, key rotation)."""
-    _MODEL_DISCOVERY_CACHE.clear()
+    """Drop the discovery results this process holds (tests)."""
+    model_list_cache.forget_memory()
     model_facts.forget_all()
 
 
@@ -457,6 +453,38 @@ def _extract_model_ids(data: Any) -> list[str]:
         if candidate:
             ids.append(candidate)
     return ids
+
+
+def preload_sdks_in_background() -> threading.Thread:
+    """Import the SDKs the connected providers need before a switch has to wait for them (about 0.5 s each)."""
+    thread = threading.Thread(target=_preload_sdks, name="kvist-sdk-preload", daemon=True)
+    thread.start()
+    return thread
+
+
+def _preload_sdks() -> None:
+    # The resource modules are what each SDK imports on first use.
+    modules = ["openai", "openai.resources.chat", "openai.resources.models", "openai.resources.responses"]
+    if _anthropic_connected():
+        modules += ["anthropic", "anthropic.resources.messages", "anthropic.resources.models"]
+    for module in modules:
+        try:
+            importlib.import_module(module)
+        except ImportError as error:
+            # The provider that needs it reports the missing package when it is picked.
+            logging.getLogger(__name__).debug("could not preload %s: %s", module, error)
+
+
+def _anthropic_connected() -> bool:
+    from kernel.config.user_config import get_custom_providers, load_available_credentials
+
+    try:
+        if load_available_credentials((ANTHROPIC_API_KEY_KEY,)):
+            return True
+        return any(info.get("protocol") == "anthropic" for info in get_custom_providers().values())
+    except RuntimeError as error:
+        logging.getLogger(__name__).debug("could not read the connected providers: %s", error)
+        return False
 
 
 def _list_models_via_openai(api_key: str, base_url: str | None) -> list[Any]:
@@ -559,35 +587,45 @@ def fetch_available_models(
     provider: str,
     credentials: dict[str, str],
     force_refresh: bool = False,
+    on_change: model_list_cache.OnChange | None = None,
 ) -> tuple[list[str], str | None]:
-    """Ask the provider's /v1/models endpoint which models it currently serves.
+    """Which models the provider's /v1/models endpoint says it serves.
 
-    Returns ``(sorted_model_ids, error_message)`` where ``error_message`` is
-    ``None`` on success (including an empty but reachable catalog). When every
-    endpoint fails, returns an empty list plus a human-readable reason so the
-    caller can degrade gracefully to configured/static models.
+    A list seen before is returned at once and refreshed in the background
+    (``model_list_cache``); ``on_change`` hears of a refresh that changed it, and
+    ``force_refresh`` asks the provider now. Returns ``(sorted_model_ids,
+    error_message)`` where ``error_message`` is ``None`` on success (including an
+    empty but reachable catalog). When every endpoint fails and nothing is kept,
+    returns an empty list plus a human-readable reason so the caller can degrade
+    gracefully to configured/static models.
     """
     normalized_provider = normalize_provider(provider)
     if normalized_provider == CHATGPT_PROVIDER:
+        from kernel.providers.chatgpt_auth import account_status
         from kernel.providers.chatgpt_client import fetch_models
         try:
-            return fetch_models(), None
+            key = f"chatgpt:{account_status()['active']}"
+            return model_list_cache.get(normalized_provider, key, fetch_models, force_refresh=force_refresh, on_change=on_change), None
         except RuntimeError as error:
             return [], str(error)
     endpoints = _discovery_endpoints(normalized_provider, credentials)
     if not endpoints:
         return [], None
 
-    fingerprint = hashlib.sha256(
+    key = hashlib.sha256(
         "\n".join(
             f"{item['kind']}|{item['base_url']}|{item['api_key']}" for item in endpoints
         ).encode("utf-8")
     ).hexdigest()
-    now = time.monotonic()
-    cached = _MODEL_DISCOVERY_CACHE.get(fingerprint)
-    if not force_refresh and cached is not None and now - cached[0] < _MODEL_DISCOVERY_TTL_SECONDS:
-        return list(cached[1]), None
+    discover = functools.partial(_discover_models, normalized_provider, endpoints)
+    try:
+        return model_list_cache.get(normalized_provider, key, discover, force_refresh=force_refresh, on_change=on_change), None
+    except RuntimeError as error:
+        return [], str(error)
 
+
+def _discover_models(provider: str, endpoints: list[dict[str, str]]) -> list[str]:
+    """Ask every endpoint now; ``RuntimeError`` when none answers."""
     collected: set[str] = set()
     errors: list[str] = []
     succeeded = False
@@ -597,20 +635,18 @@ def fetch_available_models(
                 entries = _list_models_via_anthropic(endpoint["api_key"], endpoint["base_url"])
             else:
                 entries = _list_models_via_openai(endpoint["api_key"], endpoint["base_url"])
-            model_facts.remember(normalized_provider, entries)
+            model_facts.remember(provider, entries)
             collected.update(_extract_model_ids(entries))
             succeeded = True
         except Exception as error:
             errors.append(f"{endpoint['label']}: {redact_text(str(error))}")
 
     if succeeded:
-        ordered = tuple(sorted(collected))
-        _MODEL_DISCOVERY_CACHE[fingerprint] = (now, ordered)
-        return list(ordered), None
+        return sorted(collected)
 
     detail = "; ".join(errors) if errors else "unknown error"
-    return [], (
-        f"Could not fetch the model catalog from {provider_label(normalized_provider)} "
+    raise RuntimeError(
+        f"Could not fetch the model catalog from {provider_label(provider)} "
         f"({detail}). Using configured models."
     )
 

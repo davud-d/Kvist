@@ -2043,6 +2043,34 @@ def resolve_startup_provider(
     return prompt_provider_choice()
 
 
+def _retired_model_notice(provider: str, models: dict[str, str], ui: AgentUI | None, language_hint: str | None):
+    """Say so when a background refresh finds a model in use gone from the catalog.
+
+    The start or switch has already gone ahead on the kept list; the next one
+    substitutes a successor (``resolve_accessible_models``).
+    """
+    notify = getattr(ui, "print_notice", None)
+    if notify is None:
+        return None
+    in_use = dict(models)
+    locale = "ru" if os.environ.get("LANG", "").lower().startswith("ru") else "en"
+
+    def heard(old: list[str], new: list[str]) -> None:
+        gone = sorted({model for model in in_use.values() if model in old and model not in new})
+        for model in gone:
+            notify(
+                choose_localized_text(
+                    f"Модели '{model}' больше нет в каталоге {provider_label(provider)}. Выбери другую в /models.",
+                    f"Model '{model}' is gone from the {provider_label(provider)} catalog. Pick another with /models.",
+                    language_hint,
+                    fallback=locale,
+                ),
+                "warn",
+            )
+
+    return heard
+
+
 def build_agent(
     executor: SafeExecutor,
     max_steps: int,
@@ -2259,9 +2287,9 @@ def build_agent(
         credentials.update(
             load_available_credentials(("gemini_api_key", "groq_api_key"))
         )
-    # Discover the live model catalog from the provider's /v1/models endpoint
-    # on every launch, then reconcile configured models against it. Discovery
-    # is best-effort: on failure we keep configured/static models and warn.
+    # Reconcile configured models against the provider's /v1/models catalog: the
+    # kept one at once, refreshed in the background. Discovery is best-effort:
+    # on failure we keep configured/static models and warn.
     # /settings-api can turn it off entirely, for a gateway that has no
     # catalog endpoint or a user who does not want the extra launch call.
     if not dynamic_model_loading_enabled():
@@ -2270,7 +2298,9 @@ def build_agent(
             "asking the provider. Re-enable it with /settings-api."
         )
     else:
-        live_models, discovery_error = fetch_available_models(provider, credentials)
+        live_models, discovery_error = fetch_available_models(
+            provider, credentials, on_change=_retired_model_notice(provider, models, ui, language_hint)
+        )
         if discovery_error:
             warnings.append(discovery_error)
         else:

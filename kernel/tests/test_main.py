@@ -99,7 +99,7 @@ def test_build_agent_wires_config_without_real_credentials(tmp_path, monkeypatch
     monkeypatch.setattr(main, "get_saved_provider_or_none", lambda: "openai")
     monkeypatch.setattr(main, "get_saved_models", lambda provider: {})
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"openai_api_key": "key"})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: (["gpt-test"], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: (["gpt-test"], None))
     monkeypatch.setattr(
         main,
         "resolve_accessible_models",
@@ -128,7 +128,7 @@ def test_build_agent_says_when_commands_cannot_be_cut_off_the_network(tmp_path, 
     monkeypatch.setattr(main, "get_saved_provider_or_none", lambda: "openai")
     monkeypatch.setattr(main, "get_saved_models", lambda provider: {})
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"openai_api_key": "key"})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: (["gpt-test"], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: (["gpt-test"], None))
     monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
 
     def warnings_with(isolation: bool) -> list[str]:
@@ -148,7 +148,7 @@ def test_build_agent_wires_manual_tier_provider(tmp_path, monkeypatch):
         main, "get_saved_models", lambda provider: {"fast": "qwen-flash", "smart": "qwen-max"}
     )
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"qwen_api_key": "key"})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: ([], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
     monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
 
     agent, config, warnings = main.build_agent(
@@ -169,7 +169,7 @@ def test_build_agent_wires_ui_backed_secret_prompt(tmp_path, monkeypatch):
     feedback at all) the way it used to for any first-time key entry."""
     monkeypatch.setattr(main, "get_saved_provider_or_none", lambda: "openai")
     monkeypatch.setattr(main, "get_saved_models", lambda provider: {})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: (["gpt-test"], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: (["gpt-test"], None))
     monkeypatch.setattr(
         main, "resolve_accessible_models",
         lambda provider, models, available, language_hint=None: (models, []),
@@ -228,7 +228,7 @@ def test_build_agent_confirms_base_url_on_first_time_manual_provider_setup(tmp_p
     )
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: ([], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
     monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
 
     saved_secrets = {}
@@ -282,7 +282,7 @@ def test_build_agent_races_regional_endpoints_authenticated_and_suggests_the_fas
     )
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: ([], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
     monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"xiaomi_tokenplan_api_key": "typed-key"})
 
@@ -409,7 +409,7 @@ def test_build_agent_skips_base_url_prompt_when_provider_already_configured(tmp_
     )
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {"xiaomi_tokenplan_api_key": "already-set"})
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: ([], None))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
     monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
     monkeypatch.setattr(
         main, "ensure_provider_credentials",
@@ -1226,7 +1226,7 @@ def test_list_models_op_returns_the_sorted_id_list(monkeypatch):
 
 
 def test_list_models_op_reports_a_failed_catalog(monkeypatch):
-    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, force_refresh=False: ([], "unreachable"))
+    monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],"unreachable"))
 
     reply = main._run_list_models_op({"provider": "anymodel", "api_key": "test-key"})
 

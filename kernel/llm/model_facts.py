@@ -97,6 +97,22 @@ def remember(provider: str, items: Any) -> None:
             _FACTS[(provider, model_id)] = facts
 
 
+def snapshot(provider: str, models: list[str]) -> dict[str, dict[str, Any]]:
+    """The recorded facts of ``models``, as JSON for ``restore``."""
+    found = {model: _FACTS.get((provider, model)) for model in models}
+    return {model: {"context_window": fact.context_window, "sees_images": fact.sees_images} for model, fact in found.items() if fact}
+
+
+def restore(provider: str, stored: Any) -> None:
+    """Record the facts a ``snapshot`` kept."""
+    for model, entry in _as_dict(stored).items():
+        sees = _as_dict(entry).get("sees_images")
+        _FACTS[(provider, model)] = ModelFacts(
+            context_window=_positive_int(_as_dict(entry).get("context_window")),
+            sees_images=sees if isinstance(sees, bool) else None,
+        )
+
+
 def facts_for(provider: str, model: str) -> ModelFacts | None:
     return _FACTS.get((provider, (model or "").strip()))
 

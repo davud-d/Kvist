@@ -1263,6 +1263,10 @@ class _Waiter:
 PURPOSE_BESTOF_DECISION = "bestof_decision"
 
 
+# Put on the out-queue by ``FrontendChannel.wake``; never handed to a consumer.
+_WAKE = object()
+
+
 class FrontendChannel:
     """Thread-safe bridge between the agent worker thread and a frontend transport.
 
@@ -1288,16 +1292,24 @@ class FrontendChannel:
         events: list = []
         while True:
             try:
-                events.append(self._out.get_nowait())
+                event = self._out.get_nowait()
             except queue.Empty:
                 break
+            if event is not _WAKE:
+                events.append(event)
         return events
 
     def get(self, timeout=None):
+        """The next event, or None after ``timeout`` or a ``wake``."""
         try:
-            return self._out.get(timeout=timeout)
+            event = self._out.get(timeout=timeout)
         except queue.Empty:
             return None
+        return None if event is _WAKE else event
+
+    def wake(self) -> None:
+        """End a waiting ``get`` now: there may be nothing more to wait for."""
+        self._out.put(_WAKE)
 
     def request(
         self,

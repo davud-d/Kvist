@@ -196,6 +196,12 @@ def _config_path_and_boundary(config_path: Path | None) -> tuple[Path, Path]:
     return boundary / unresolved.relative_to(ancestor), boundary
 
 
+def beside_user_config(name: str) -> tuple[Path, Path]:
+    """A file kept in the config folder, and the storage boundary that goes with it."""
+    path, boundary = _config_path_and_boundary(None)
+    return path.with_name(name), boundary
+
+
 # A core that serves someone else's frontend (kernel/ssh) works with that person's provider, key and models, and must
 # never write them to this machine's disk. While they are held, those keys live here and nowhere else: reads take them
 # from memory (whatever the file says about a provider is ignored), writes put them back into memory, and the file keeps

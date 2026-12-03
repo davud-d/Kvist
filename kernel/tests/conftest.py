@@ -203,6 +203,16 @@ def _isolate_home(request, monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_model_lists():
+    """A model list this process kept for one test must not answer the next one."""
+    from kernel.llm import model_list_cache
+
+    model_list_cache.forget_memory()
+    yield
+    model_list_cache.forget_memory()
+
+
+@pytest.fixture(autouse=True)
 def _shared_tiktoken_cache(monkeypatch):
     """Kvist keeps tiktoken's table under the config folder, which every test isolates; an empty one there would
     send each run to the network. Tests share tiktoken's own default cache instead."""

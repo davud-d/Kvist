@@ -42,7 +42,7 @@ def test_kimi_code_has_documented_defaults_and_model_options(monkeypatch):
 
 
 def test_kimi_loads_live_models_beyond_the_static_catalog(monkeypatch):
-    monkeypatch.setattr(llm, "_MODEL_DISCOVERY_CACHE", {})
+    llm.clear_model_discovery_cache()
     calls = []
 
     def fake_list_models(api_key, base_url):
@@ -134,7 +134,7 @@ def test_kimi_config_info_exposes_models_and_moonshot_brand(monkeypatch):
 def test_kimi_model_picker_selects_a_new_live_model(monkeypatch):
     from kernel import main
 
-    monkeypatch.setattr(llm, "_MODEL_DISCOVERY_CACHE", {})
+    llm.clear_model_discovery_cache()
     monkeypatch.setattr(main, "dynamic_model_loading_enabled", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {"kimi_api_key": "[REDACTED]"})
     monkeypatch.setattr(llm, "_list_models_via_openai", lambda key, url: ["k4-future-model"])
