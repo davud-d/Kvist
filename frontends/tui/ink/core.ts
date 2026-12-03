@@ -9,7 +9,7 @@ import { PROTOCOL_VERSION, type CoreEvent, type InputKind, type Reply } from "./
 export interface CoreCommand {
   command: string
   prefixArgs: string[]
-  // What runs the one-shot session operations instead of the core: the native session
+  // What runs the one-shot session and config operations instead of the core: the native
   // program, when the launcher named it (KVIST_SESSION_CMD, only for a core on this machine).
   session?: { command: string; prefixArgs: string[] }
 }

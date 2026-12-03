@@ -6,7 +6,7 @@ const os = require("node:os")
 const path = require("node:path")
 const test = require("node:test")
 
-const { lastJsonLine, runCoreJson, runCoreOk } = require("../src/core-ops")
+const { lastJsonLine, runCoreJson, runCoreOk, runConfigOk } = require("../src/core-ops")
 const { listWorkspaceFiles, rank } = require("../src/workspace-files")
 
 // A stand-in for the core: prints noise, echoes stdin back in its last JSON line.
@@ -67,4 +67,16 @@ test("without git the walk skips dependencies and Kvist's own folder", async () 
   fs.writeFileSync(path.join(dir, "README.md"), "")
   assert.deepEqual((await listWorkspaceFiles(dir, "")).sort(), ["README.md", "src/main.py"])
   assert.deepEqual(await listWorkspaceFiles(dir, "main"), ["src/main.py"])
+})
+
+test("a config request goes to the program first and to the core for what it cannot answer", async () => {
+  const says = (reply, code = 0) => fakeCore(`console.log(${JSON.stringify(JSON.stringify(reply))});process.exitCode=${code}`)
+  const core = () => says({ ok: true, from: "core" })
+  const ask = (program) => runConfigOk(program, core, [], { failure: "failed" })
+  assert.equal((await ask(says({ ok: true, from: "program" }))).from, "program")
+  assert.equal((await ask(fakeCore("process.exitCode=3"))).from, "core")
+  assert.equal((await ask(says({ ok: false, error: "unrecognized arguments: --config-op" }, 1))).from, "core")
+  assert.equal((await ask({ command: "/no/such/kvist-session", prefixArgs: [] })).from, "core")
+  assert.equal((await ask(null)).from, "core")
+  await assert.rejects(ask(says({ ok: false, error: "Bad key." }, 1)), /Bad key/)
 })

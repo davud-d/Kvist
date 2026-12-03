@@ -29,7 +29,23 @@ export interface ImportReply { imported: number; message: string }
 export const LOGIN_TIMEOUT_MS = 190_000
 const DEFAULT_TIMEOUT_MS = 30_000
 
-export function configOp<T>(command: CoreCommand, op: string, payload: unknown = null, timeoutMs = DEFAULT_TIMEOUT_MS, signal?: AbortSignal): Promise<OpReply<T>> {
+// The native program's exit code for a request only the core serves, and what a program
+// too old to serve config operations answers.
+const SERVED_BY_CORE = 3
+const OUTDATED_PROGRAM = "unrecognized arguments: --config-"
+
+// The native program (the launcher names it) answers in milliseconds; the core serves what
+// it hands back, and everything when there is no program.
+export async function configOp<T>(command: CoreCommand, op: string, payload: unknown = null, timeoutMs = DEFAULT_TIMEOUT_MS, signal?: AbortSignal): Promise<OpReply<T>> {
+  if (command.session) {
+    const reply = await run<T>(command.session, op, payload, timeoutMs, signal, true)
+    if (reply && !(reply.ok === false && reply.error.startsWith(OUTDATED_PROGRAM))) return reply
+  }
+  return (await run<T>(command, op, payload, timeoutMs, signal, false)) as OpReply<T>
+}
+
+// null only with `handBack`: this program is not the one to answer.
+function run<T>(command: CoreCommand, op: string, payload: unknown, timeoutMs: number, signal: AbortSignal | undefined, handBack: boolean): Promise<OpReply<T> | null> {
   return new Promise((resolve) => {
     let out = ""
     const child = spawn(command.command, [...command.prefixArgs, "--config-op", op], { stdio: ["pipe", "pipe", "ignore"] })
@@ -45,10 +61,11 @@ export function configOp<T>(command: CoreCommand, op: string, payload: unknown =
     child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()))
     child.on("error", (error) => {
       clearTimeout(timer)
-      resolve({ ok: false, error: error.message })
+      resolve(handBack ? null : { ok: false, error: error.message })
     })
-    child.on("close", () => {
+    child.on("close", (code) => {
       clearTimeout(timer)
+      if (handBack && code === SERVED_BY_CORE) return resolve(null)
       try {
         resolve(JSON.parse(out.trim().split("\n").at(-1) ?? "") as OpReply<T>)
       } catch {

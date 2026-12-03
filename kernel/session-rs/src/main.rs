@@ -10,8 +10,9 @@
 //! It answers `--config-op` and `--config-info` the same way (`config_ops.rs`), on
 //! `~/.kvist/config.json` and the tables of `kernel/llm/catalog.json`; there
 //! `kernel/tests/test_config_native.py` holds the two implementations together.
-//! A request only the Python core can serve (a ChatGPT sign-in) exits with code 3
-//! and prints nothing, and the core serves it.
+//! A request only the Python core can serve (a ChatGPT sign-in, an operation not
+//! listed in `config_ops.rs`) exits with code 3 and prints nothing, and the core
+//! serves it.
 //!
 //! It runs on Linux, macOS, the BSDs and Windows. What differs between them (locking
 //! details, owners, link counts, permissions, listing a folder) is in `sys.rs`, with the
@@ -116,8 +117,10 @@ fn run_config_request(arguments: Vec<String>) -> Result<Served> {
     }
     // As in main.py, `--config-info` is served before any `--config-op`.
     let op = if info { "get-config".to_string() } else { op.ok_or_else(|| OpError::Invalid("A config operation requires --config-op".to_string()))? };
+    // Every other operation is the core's (it also words the refusal of an unknown one), so a
+    // frontend needs no list of its own: it asks here first and follows exit code 3.
     if !config_ops::CONFIG_OPS.contains(&op.as_str()) {
-        return Err(OpError::Invalid(format!("Unknown config operation: {}", pytext::repr(&op))));
+        return Ok(Served::Python);
     }
     // The payload can carry an API key, so frontends pipe it on stdin rather than argv.
     let payload = match payload {

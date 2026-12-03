@@ -10,6 +10,10 @@ const { redactDiagnostic } = require("./kvist-process")
 
 const DEFAULT_TIMEOUT_MS = 30000
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024
+// The native program's exit code for a config request only the core serves.
+const SERVED_BY_CORE = 3
+// What a program too old to serve config operations answers.
+const OUTDATED_PROGRAM = "unrecognized arguments: --config-"
 
 function lastJsonLine(stdout) {
   const line = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1)
@@ -18,7 +22,7 @@ function lastJsonLine(stdout) {
 
 // Resolves with the parsed payload even when the core exits non-zero: a refusal
 // is `{ok: false, error}` and the caller decides what to show.
-function runCoreJson(command, args, { cwd, stdin = "", timeout = DEFAULT_TIMEOUT_MS, failure }) {
+function runCoreJson(command, args, { cwd, stdin = "", timeout = DEFAULT_TIMEOUT_MS, failure, handBack = false }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command.command, [...command.prefixArgs, ...args], {
       cwd,
@@ -42,10 +46,15 @@ function runCoreJson(command, args, { cwd, stdin = "", timeout = DEFAULT_TIMEOUT
     child.stderr.on("data", (chunk) => { stderr = redactDiagnostic(stderr + chunk) })
     child.on("error", () => {
       clearTimeout(timer)
-      reject(new Error(failure))
+      if (handBack) resolve(null)
+      else reject(new Error(failure))
     })
-    child.on("close", () => {
+    child.on("close", (code) => {
       clearTimeout(timer)
+      if (handBack && code === SERVED_BY_CORE) {
+        resolve(null)
+        return
+      }
       if (overflow) {
         reject(new Error(`${failure} (the answer was too large)`))
         return
@@ -67,4 +76,17 @@ async function runCoreOk(command, args, options) {
   return payload
 }
 
-module.exports = { runCoreJson, runCoreOk, lastJsonLine }
+// A `--config-op` / `--config-info` request: the native program first, when there is one,
+// and the core for what the program hands back, cannot start for, or is too old to know.
+async function runConfigOk(program, core, args, options) {
+  if (program) {
+    const payload = await runCoreJson(program, args, { ...options, handBack: true })
+    if (payload && !String(payload.error || "").startsWith(OUTDATED_PROGRAM)) {
+      if (!payload.ok) throw new Error(payload.error || options.failure)
+      return payload
+    }
+  }
+  return runCoreOk(core(), args, options)
+}
+
+module.exports = { runCoreJson, runCoreOk, runConfigOk, lastJsonLine }

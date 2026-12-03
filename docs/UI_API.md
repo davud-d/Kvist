@@ -1216,6 +1216,13 @@ milliseconds instead of the half second to several seconds the core takes to sta
 `/models` request and the OpenAI key check itself. The core hands such a request to it before importing
 anything, so `kvist --config-op …` needs no change. A ChatGPT sign-in (`set-provider` or `list-models` for
 `chatgpt`) opens a browser and stays with the core: the program exits with code 3 and prints nothing, and the
-core serves the request. `chatgpt-login`, `chatgpt-logout`, `chatgpt-accounts`, `list-imports` and
-`import-sessions` are served by the core only. `kernel/tests/test_config_native.py` runs both on the same
+core serves the request. Every operation outside the table (`chatgpt-login`, `chatgpt-logout`,
+`chatgpt-accounts`, `list-imports`, `import-sessions`) gets the same code 3.
+
+**A frontend that has the program asks it directly**, as it does for sessions: Electron, VS Code,
+JetBrains and the first-run screen (`KVIST_SESSION_CMD`) do, because through a frozen core the request
+still pays about 1.5 s of unpacking. The rule: run the program with the same arguments and stdin; run the
+core instead when the program exits with code 3, cannot be started, or answers
+`unrecognized arguments: --config-…` (a build older than these operations). Never with a remote core:
+the configuration in question is the server's. `kernel/tests/test_config_native.py` runs both on the same
 configs.

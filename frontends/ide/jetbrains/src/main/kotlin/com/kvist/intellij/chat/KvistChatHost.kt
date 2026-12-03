@@ -240,7 +240,7 @@ internal class KvistChatHost(
     // run is caught here, before spawning it, rather than shown as a startup crash.
     private fun checkAndStart() {
         val target = target() ?: return
-        val info = KvistCli.readJson(target, listOf("--config-info"))
+        val info = KvistCli.configInfo(target)
         if (info != null) {
             val providers = info.objectList("providers")
             // The person's own providers (`custom:<name>`) are listed apart from the built-in ones.
@@ -355,7 +355,7 @@ internal class KvistChatHost(
 
     private fun sendConfig() {
         val target = target() ?: return
-        val info = KvistCli.readJson(target, listOf("--config-info")) ?: return
+        val info = KvistCli.configInfo(target) ?: return
         post(message("config") { add("info", info) })
     }
 

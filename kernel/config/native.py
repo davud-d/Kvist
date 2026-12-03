@@ -11,7 +11,9 @@ the program answers exactly as ``kernel/main.py`` does, and
 ``kernel/tests/test_config_native.py`` holds the two together.
 
 The program hands a request back (exit code 3, nothing printed) when only the
-core can serve it: a ChatGPT sign-in opens a browser and runs an OAuth exchange.
+core can serve it: a ChatGPT sign-in opens a browser and runs an OAuth exchange,
+and an operation the program does not list is the core's. Frontends that find the
+program themselves ask it first and follow the same rule (docs/UI_API.md, 8i).
 """
 from __future__ import annotations
 
@@ -28,6 +30,9 @@ NATIVE_CONFIG_OPS = frozenset(
     }
 )
 SERVED_BY_PYTHON = 3
+# What a program built before it served config operations answers: a checkout or an
+# installed copy that was not rebuilt. The frontends test the same text.
+OUTDATED_PROGRAM = b'"error": "unrecognized arguments: --config-'
 _VALUE_OPTIONS = frozenset({"--config-op", "--config-payload", "--workspace"})
 
 
@@ -70,7 +75,7 @@ def hand_over_config_request(arguments: list[str]) -> None:
     except OSError:
         # The file is there but cannot run on this machine (another architecture, a broken build).
         completed = None
-    if completed is None or completed.returncode == SERVED_BY_PYTHON:
+    if completed is None or completed.returncode == SERVED_BY_PYTHON or OUTDATED_PROGRAM in completed.stdout:
         if payload is not None and "--config-payload" not in given:
             sys.argv += ["--config-payload", payload]
         return

@@ -6,7 +6,7 @@ const path = require("node:path")
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require("electron")
 
 const { resolveKvistCommand, resolveSessionCommand: resolveNativeSessionCommand } = require("./command-resolver")
-const { runCoreJson, runCoreOk } = require("./core-ops")
+const { runCoreJson, runCoreOk, runConfigOk } = require("./core-ops")
 const { gitInfo, gitDiff, gitCommit, splitPatchByFile } = require("./git")
 const { KvistProcess } = require("./kvist-process")
 const { ProjectStore } = require("./project-store")
@@ -41,11 +41,16 @@ function resolveCommand() {
 // What runs the one-shot session operations: the native session program when there is
 // one, else the core.
 function resolveSessionCommand() {
+  return nativeCommand() || resolveCommand()
+}
+
+// The native program also answers the config operations; null without one.
+function nativeCommand() {
   return resolveNativeSessionCommand({
     appIsPackaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
     projectRoot: path.resolve(__dirname, "../../../.."),
-  }) || resolveCommand()
+  })
 }
 
 function validateWorkspace(value) {
@@ -102,18 +107,26 @@ function coreOp(flag, op, { extraArgs = [], payload = null, timeout, failure }) 
   )
 }
 
-const configInfo = () => runCoreOk(
-  resolveCommand(),
+// The core is resolved only if it is needed: a missing one must not stop the native program.
+const configInfo = () => runConfigOk(
+  nativeCommand(),
+  resolveCommand,
   ["--workspace", workspace, "--config-info"],
   { cwd: workspace, failure: "Kvist could not read its configuration." },
 )
 
 // The payload can hold an API key, so it goes in on stdin: never argv.
-const configOp = (op, payload) => coreOp("--config-op", op, {
-  payload: payload ?? {},
-  timeout: op === "chatgpt-login" ? 190000 : 30000,
-  failure: "Kvist could not update its configuration.",
-})
+const configOp = (op, payload) => runConfigOk(
+  nativeCommand(),
+  resolveCommand,
+  ["--workspace", workspace, "--config-op", op],
+  {
+    cwd: workspace,
+    stdin: JSON.stringify(payload ?? {}),
+    timeout: op === "chatgpt-login" ? 190000 : 30000,
+    failure: "Kvist could not update its configuration.",
+  },
+)
 
 const journalOp = (op) => coreOp("--journal-op", op, {
   failure: "Kvist could not read its change journal.",

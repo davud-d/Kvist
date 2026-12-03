@@ -370,6 +370,23 @@ def test_python_hands_a_config_request_to_the_program(tmp_path, binary):
     assert config_file(tmp_path) == {"reasoning_effort": "low"}
 
 
+@pytest.mark.parametrize("op", ["chatgpt-login", "chatgpt-accounts", "list-imports", "no-such-op"])
+def test_the_program_hands_back_every_operation_it_does_not_serve(tmp_path, binary, op):
+    completed = subprocess.run([binary, "--config-op", op], input=b"{}", capture_output=True, env=clean_environment(tmp_path), timeout=60)
+    assert (completed.returncode, completed.stdout) == (config_native.SERVED_BY_PYTHON, b"")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
+def test_a_program_older_than_config_operations_leaves_the_request_to_python(tmp_path):
+    old = tmp_path / "kvist-session"
+    old.write_text('#!/bin/sh\necho \'{"ok": false, "error": "unrecognized arguments: --config-op"}\'\nexit 1\n', encoding="utf-8")
+    old.chmod(0o755)
+    env = clean_environment(tmp_path, **{native.SESSION_BIN_ENV: str(old)})
+    command = [sys.executable, "-m", "kernel", "--config-op", "set-effort"]
+    completed = subprocess.run(command, input=b'{"level": "low"}', capture_output=True, cwd=ROOT, env=env, timeout=120)
+    assert json.loads(completed.stdout) == {"ok": True, "effort": "low"}
+
+
 def test_a_chatgpt_request_comes_back_to_python_with_its_payload(tmp_path, binary):
     env = clean_environment(tmp_path, **{native.SESSION_BIN_ENV: binary})
     handed_back = subprocess.run([binary, "--config-op", "list-models"], input=b'{"provider": "chatgpt"}', capture_output=True, env=env, timeout=60)

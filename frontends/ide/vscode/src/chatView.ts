@@ -3,6 +3,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { KvistCore, type CoreCommand } from '../../../tui/ink/core';
 import { sessionOp } from '../../../tui/ink/session';
+import { runConfig } from './configRunner';
 import { BinaryResolver } from './binaryResolver';
 import { signInToCloud } from './cloudSignIn';
 import { splitEnvironment } from './environment';
@@ -219,7 +220,7 @@ export class KvistChatView implements vscode.WebviewViewProvider {
         if (!command || !workspace) {
             return;
         }
-        const info = await readJson<ConfigInfo>(command, workspace, ['--config-info']);
+        const info = await readConfig(command, workspace);
         const current = info && findProvider(info, info.saved_provider);
         if (info && !current?.has_credentials) {
             // FIRST_RUN_PROVIDERS' own order is the display order; the source list isn't
@@ -258,21 +259,8 @@ export class KvistChatView implements vscode.WebviewViewProvider {
         if (!command || !workspace) {
             return { ok: false, error: 'Kvist is not ready.' } as T;
         }
-        return new Promise<T>((resolve) => {
-            const child = execFile(
-                command.command,
-                [...command.prefixArgs, '--config-op', op],
-                { cwd: workspace, timeout: op === 'set-provider' && (payload as { provider?: string })?.provider === 'chatgpt' ? 190_000 : 30_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-                (error, stdout) => {
-                    try {
-                        resolve(JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as T);
-                    } catch {
-                        resolve({ ok: false, error: error?.message ?? 'Kvist returned an unreadable reply.' } as T);
-                    }
-                }
-            );
-            child.stdin?.end(JSON.stringify(payload));
-        });
+        const chatgpt = op === 'set-provider' && (payload as { provider?: string })?.provider === 'chatgpt';
+        return runConfig<T>(command, workspace, ['--config-op', op], JSON.stringify(payload), chatgpt ? 190_000 : 30_000);
     }
 
     private async startCore(): Promise<void> {
@@ -355,7 +343,7 @@ export class KvistChatView implements vscode.WebviewViewProvider {
         if (!command || !workspace) {
             return;
         }
-        const info = await readJson<ConfigInfo>(command, workspace, ['--config-info']);
+        const info = await readConfig(command, workspace);
         if (info) {
             this.post({ type: 'config', info });
         }
@@ -485,6 +473,15 @@ function readJson<T>(command: CoreCommand, workspace: string, args: string[]): P
             }
         });
     });
+}
+
+async function readConfig(command: CoreCommand, workspace: string): Promise<ConfigInfo | undefined> {
+    const info = await runConfig<ConfigInfo & { ok: boolean; error?: string }>(command, workspace, ['--config-info'], '', 20_000);
+    if (!info.ok) {
+        console.error('Kvist could not read its configuration', info.error);
+        return undefined;
+    }
+    return info;
 }
 
 function escapeHtml(text: string): string {
