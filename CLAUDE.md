@@ -15,8 +15,11 @@ back, and repeats until done. Several frontends drive the same Python core.
   `protocol/` (action protocol, parser, frontend events), `sandbox/` (executor, terminal, policies, approvals),
   `session/`, `context/`, `llm/`, `plan/`, `memory/`, `plugins/` (skills), `browser_mcp/` (MCP server for the person's own browser), `ssh/` (remote core), `config/`,
   `prompts/` (data), `tests/`.
-- `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op` without starting Python (Linux/macOS/BSD/Windows, optional;
-  `kernel/session/native.py` hands requests to it, Python serves them when it is missing).
+- `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op`, `--config-op` and `--config-info` without starting Python
+  (Linux/macOS/BSD/Windows, optional; `kernel/session/native.py` and `kernel/config/native.py` hand requests to it, Python
+  serves them when it is missing).
+- `kernel/llm/catalog.json` — the provider, model, role, effort and API-setting tables, as data: Python loads it
+  (`kernel/llm/catalog.py`), the Rust crate builds it in. Change the tables there, not in code.
 - `frontends/` — `tui/{classic,ink,opencode,glass,codex,space}` (`space`: "Space", a chat over drifting stars with a side panel of cost/context/sources/files and the Claude-skin squirrel, plain text cells for any terminal and the Linux console; reuses Classic's `core.rs` by `#[path]`; `codex`: "Codex CLI" in the interface choosers, Codex CLI's Rust TUI code, Apache-2.0, on the stdio-multi protocol; one binary, frontends `codex` inline and `codex-full`; its squirrel pet is read at build time from the Ink skin's generated mascot-*-images.ts), `gui/{electron,tauri}`, `ide/{vscode,jetbrains}`, `android` and `ios` (iPhone/iPad; phone windows onto a computer's `kvist-web --lan`, one `/m/` page that turns into a three-pane tablet layout), `zed`,
   `voice`, `kvide`, `tray`, `cloud-android` and `cloud-ios` (the Kvist Cloud phone app: a WebView on `cloud/mobile`, served at the cloud's `/m`,
   plus the OS's own Google Pay / Apple Pay sheets; the cloud's side of paying is `cloud/backend/kvist_cloud/wallet.py`).
@@ -81,6 +84,8 @@ cd frontends/tui/space && cargo test && cargo clippy --all-targets && cargo buil
 - `--session-op` has two implementations: `session_store.py` (+ the storage half of `agent_logging.py`,
   `durable_json.py`, `sandbox/redaction.py`) and `kernel/session-rs`. A change to one is a change to both;
   `test_session_native.py` fails until they agree again, and is skipped when the crate is not built.
+- `--config-op`/`--config-info` likewise: `main.py` + `kernel/config/` and `kernel/session-rs/src/config_ops.rs`;
+  `test_config_native.py` holds them together. A new op is added to both and to `config/native.NATIVE_CONFIG_OPS`.
 - Adding an action type: update `protocol/protocol.py`, the parser schema, the executor dispatch and the role
   prompts in `kernel/prompts/system/` (`test_prompt_protocol_sync.py` enforces it).
 - Editing a bundled skill means raising its version and updating `kernel/tests/bundled_skill_digests.json`.

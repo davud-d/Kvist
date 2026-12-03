@@ -151,6 +151,7 @@ a = Analysis(
     datas=[
         ('kernel/prompts', 'kernel/prompts'),
         ('kernel/llm/model_prices.json', 'kernel/llm'),
+        ('kernel/llm/catalog.json', 'kernel/llm'),
         ('kernel/themes', 'kernel/themes'),
         # Mounted into skill sandboxes as files, run by the system python3.
         ('kernel/plugins/runner', 'kernel/plugins/runner'),

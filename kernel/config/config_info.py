@@ -14,50 +14,34 @@ from __future__ import annotations
 from typing import Any
 
 from kernel.config.brand_icons import model_icon, provider_icon
+from kernel.llm.catalog import CATALOG
 from kernel.llm.llm_clients import (
-    ANTHROPIC_PROVIDER,
     CUSTOM_PROVIDER_PREFIX,
-    DEEPSEEK_PROVIDER,
-    FREEFLOW_PROVIDER,
     MANUAL_OPENAI_PROVIDERS,
     MODEL_ROLES,
-    OMNIROUTE_PROVIDER,
-    OPENAI_PROVIDER,
-    OPENCODE_GO_PROVIDER,
-    OPENCODE_ZEN_PROVIDER,
-    OPENROUTER_PROVIDER,
     get_model_options,
     normalize_provider,
     provider_label,
     required_secret_keys_for_provider,
     resolve_models_for_provider,
 )
+from kernel.llm.reasoning_effort import normalize_effort
 from kernel.config.user_config import (
     get_custom_providers,
     get_saved_models,
     get_saved_provider,
+    get_saved_reasoning_effort,
     get_saved_role,
     load_available_credentials,
     secret_label_for_key,
 )
 
-# The providers the GUI offers as first-class choices. Custom providers are appended
-# separately because their credentials and models live in their own config block
-# rather than in the shared secret/model keys.
-_BUILTIN_PROVIDERS = (
-    OPENAI_PROVIDER,
-    ANTHROPIC_PROVIDER,
-    DEEPSEEK_PROVIDER,
-    OPENCODE_GO_PROVIDER,
-    OPENCODE_ZEN_PROVIDER,
-    OPENROUTER_PROVIDER,
-    OMNIROUTE_PROVIDER,
-    FREEFLOW_PROVIDER,
-    "chatgpt",
-) + tuple(
-    provider
-    for provider in MANUAL_OPENAI_PROVIDERS
-    if provider not in (OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER)
+# The providers the GUI offers as first-class choices, in catalog order, then the
+# rest of the manual tier. Custom providers are appended separately because their
+# credentials and models live in their own config block rather than in the shared
+# secret/model keys.
+_BUILTIN_PROVIDERS: tuple[str, ...] = tuple(CATALOG["listed_first"]) + tuple(
+    provider for provider in MANUAL_OPENAI_PROVIDERS if provider not in CATALOG["listed_first"]
 )
 
 
@@ -148,6 +132,7 @@ def build_config_info() -> dict[str, Any]:
         "ok": True,
         "saved_provider": get_saved_provider(),
         "saved_role": get_saved_role() or "auto",
+        "saved_effort": normalize_effort(get_saved_reasoning_effort()),
         "providers": providers,
         "custom_providers": custom,
     }

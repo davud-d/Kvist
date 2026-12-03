@@ -28,6 +28,7 @@ doing it.
 import re
 from typing import Any
 
+from kernel.llm.catalog import CATALOG
 from kernel.llm.llm_clients import (
     ANTHROPIC_PROVIDER,
     DEEPSEEK_PROVIDER,
@@ -40,25 +41,12 @@ from kernel.llm.llm_clients import (
     normalize_provider,
 )
 
-EFFORT_LEVELS: tuple[str, ...] = (
-    "false",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-)
+# The scale, its default and the one-line descriptions are catalog.json data.
+EFFORT_LEVELS: tuple[str, ...] = tuple(CATALOG["effort"]["levels"])
 
-DEFAULT_EFFORT = "medium"
+DEFAULT_EFFORT: str = CATALOG["effort"]["default"]
 
-EFFORT_DESCRIPTIONS: dict[str, str] = {
-    "false": "Reasoning off where supported — less inference overhead",
-    "low": "Light reasoning — a smaller reasoning budget",
-    "medium": "Balanced reasoning — the default trade-off",
-    "high": "Deep reasoning — more inference work for complex tasks",
-    "xhigh": "Extended reasoning — noticeably slower, for the hardest tasks",
-    "max": "Maximum reasoning the provider allows — slowest",
-}
+EFFORT_DESCRIPTIONS: dict[str, str] = CATALOG["effort"]["descriptions"]
 
 
 def normalize_effort(value: str | None) -> str:

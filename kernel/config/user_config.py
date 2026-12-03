@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 
 from kernel.lazy import lazy_import
+from kernel.llm.catalog import CATALOG
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
@@ -63,46 +64,15 @@ EXA_API_KEY_KEY = "exa_api_key"
 GEMINI_SEARCH_API_KEY_KEY = "gemini_search_api_key"
 WEB_SEARCH_PROVIDERS = ("auto", "tavily", "brave", "exa", "gemini", "searxng")
 
-_ENV_KEY_ALIASES = {
-    USER_CONFIG_KEY: ("OPENAI_API_KEY",),
-    GEMINI_API_KEY_KEY: ("GEMINI_API_KEY",),
-    GROQ_API_KEY_KEY: ("GROQ_API_KEY",),
-    OMNIROUTE_API_KEY_KEY: ("OMNIROUTE_API_KEY",),
-    OMNIROUTE_BASE_URL_KEY: ("OMNIROUTE_BASE_URL",),
-    OMNIROUTE_HEADERS_KEY: ("OMNIROUTE_HEADERS",),
-    OPENROUTER_API_KEY_KEY: ("OPENROUTER_API_KEY",),
-    OPENROUTER_BASE_URL_KEY: ("OPENROUTER_BASE_URL",),
-    ANTHROPIC_API_KEY_KEY: ("ANTHROPIC_API_KEY",),
-    ANTHROPIC_BASE_URL_KEY: ("ANTHROPIC_BASE_URL",),
-    DEEPSEEK_API_KEY_KEY: ("DEEPSEEK_API_KEY",),
-    DEEPSEEK_BASE_URL_KEY: ("DEEPSEEK_BASE_URL",),
-    TAVILY_API_KEY_KEY: ("TAVILY_API_KEY",),
-    BRAVE_API_KEY_KEY: ("BRAVE_SEARCH_API_KEY",),
-    SEARXNG_BASE_URL_KEY: ("SEARXNG_BASE_URL",),
-    EXA_API_KEY_KEY: ("EXA_API_KEY",),
-    GEMINI_SEARCH_API_KEY_KEY: ("GEMINI_SEARCH_API_KEY",),
-}
-for _manual_provider, _manual_config in MANUAL_OPENAI_PROVIDERS.items():
+# Config key -> the environment variables that supply it, and the name a person
+# is shown for each secret (catalog.json); every manual-tier provider adds its own.
+_ENV_KEY_ALIASES: dict[str, tuple[str, ...]] = {key: tuple(names) for key, names in CATALOG["secret_env"].items()}
+_SECRET_LABELS: dict[str, str] = dict(CATALOG["secret_labels"])
+for _manual_config in MANUAL_OPENAI_PROVIDERS.values():
     _ENV_KEY_ALIASES[_manual_config["api_key_key"]] = (_manual_config["api_key_key"].upper(),)
     _ENV_KEY_ALIASES[_manual_config["base_url_key"]] = (_manual_config["base_url_key"].upper(),)
-del _manual_provider, _manual_config
-
-_SECRET_LABELS = {
-    USER_CONFIG_KEY: "OpenAI API key",
-    GEMINI_API_KEY_KEY: "Gemini API key",
-    GROQ_API_KEY_KEY: "Groq API key",
-    OMNIROUTE_API_KEY_KEY: "OmniRoute API key",
-    OPENROUTER_API_KEY_KEY: "OpenRouter API key",
-    ANTHROPIC_API_KEY_KEY: "Anthropic API key",
-    DEEPSEEK_API_KEY_KEY: "DeepSeek API key",
-    TAVILY_API_KEY_KEY: "Tavily API key",
-    BRAVE_API_KEY_KEY: "Brave Search API key",
-    EXA_API_KEY_KEY: "Exa API key",
-    GEMINI_SEARCH_API_KEY_KEY: "Gemini API key (Google AI Studio)",
-}
-for _manual_provider, _manual_config in MANUAL_OPENAI_PROVIDERS.items():
     _SECRET_LABELS[_manual_config["api_key_key"]] = f"{_manual_config['label']} API key"
-del _manual_provider, _manual_config
+del _manual_config
 
 StyleType = Literal["chat", "agents"]
 

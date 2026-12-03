@@ -4,11 +4,13 @@ version = "0.1.0"
 edition = "2024"
 # File::lock, the cross-platform file lock, is stable from 1.89.
 rust-version = "1.89"
-description = "Kvist's headless session operations (--session-op) as a native program"
+description = "Kvist's headless session and config operations (--session-op, --config-op) as a native program"
 publish = false
 
 [dependencies]
 regex = "1.13.1"
+# A provider's /models list and the OpenAI key check; rustls with its own roots, as the SDKs use certifi.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

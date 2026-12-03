@@ -1186,4 +1186,36 @@ Tests: `kernel/tests/test_frontend_protocol.py`, `kernel/tests/test_event_stream
 (the models it offers, each `{value, label, description, icon}`). For a frontend that draws logos, `icon` names the
 brand as a short slug (`anthropic`, `openai`, ...; empty for a custom provider) and `model_icons` maps each
 model id the provider mentions to the brand of its maker, so a gateway's `cc/claude-opus-5` shows Anthropic's
-mark. The slugs come from `kernel/config/brand_icons.py`; a frontend with no artwork for a slug draws a monogram.
+mark. The slugs come from `kernel/llm/catalog.json`; a frontend with no artwork for a slug draws a monogram.
+Before the lists come the saved choices: `saved_provider`, `saved_role` (`auto` when none) and `saved_effort`.
+
+## 8i. Changing the saved configuration: `--config-op`
+
+`kvist --config-op OP` runs one change or query and prints one JSON object (`ok`, and `error` when it is
+false, exit code 1). The payload is a JSON object on stdin, or in `--config-payload` when it carries no secret:
+
+| Operation | Payload | Answer |
+|---|---|---|
+| `get-config` | none | the object of `--config-info` |
+| `set-provider` | `{provider, api_key, model?}` | saves the provider as the main one and its key (an OpenAI key is checked first); `model` is required for a provider without default models; `{provider, models, warnings, info}` |
+| `list-models` | `{provider, api_key}` | the provider's live `/models` with a key not saved yet: `{provider, models, error}`, `error` null on success |
+| `set-models` | `{provider, models: {fast, smart}}` | the model per role; an empty role goes back to the default; `{provider, models, info}` |
+| `set-effort` | `{level}` | one of `effort_levels`; `{effort}` |
+| `set-role` | `{role}` | `auto` or a role; `{role}` |
+| `add-custom-provider` | `{name, base_url, api_key, models, protocol?, label?, headers?, streaming?}` | `{provider_id, info}` |
+| `delete-custom-provider` | `{name}` | `{provider_id, info}` |
+| `get-api-settings`, `update-api-settings` | none, `{key: value}` | the `/settings-api` knobs |
+| `full-reset` | none | empties the config |
+
+The provider, model, role, effort and API-setting tables are data, in `kernel/llm/catalog.json`: the core
+loads it and the native program below builds it in.
+
+**The native program serves these too.** `kvist-session` (section 8a) answers `--config-info` and every
+operation of the table with the same JSON on the same `config.json`, under the same lock, in a few
+milliseconds instead of the half second to several seconds the core takes to start; it makes the
+`/models` request and the OpenAI key check itself. The core hands such a request to it before importing
+anything, so `kvist --config-op …` needs no change. A ChatGPT sign-in (`set-provider` or `list-models` for
+`chatgpt`) opens a browser and stays with the core: the program exits with code 3 and prints nothing, and the
+core serves the request. `chatgpt-login`, `chatgpt-logout`, `chatgpt-accounts`, `list-imports` and
+`import-sessions` are served by the core only. `kernel/tests/test_config_native.py` runs both on the same
+configs.

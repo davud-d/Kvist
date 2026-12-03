@@ -11,86 +11,16 @@ from __future__ import annotations
 
 import re
 
-# Provider id -> brand slug. A gateway (OpenRouter, OmniRoute, ...) is its own
-# brand: the models behind it get theirs from ``model_icon``.
-_PROVIDER_BRANDS: dict[str, str] = {
-    "anymodel": "anymodel",
-    "relay": "relay",
-    "openai": "openai",
-    "chatgpt": "openai",
-    "anthropic": "anthropic",
-    "deepseek": "deepseek",
-    "opencode-go": "opencode",
-    "opencode-zen": "opencode",
-    "openrouter": "openrouter",
-    "omniroute": "omniroute",
-    "freeflow": "freeflow",
-    "qwen": "qwen",
-    "moonshot": "moonshot",
-    "kimi": "moonshot",
-    "zhipu": "zhipu",
-    "zai": "zai",
-    "xiaomi": "xiaomi",
-    "xiaomi-tokenplan": "xiaomi",
-    "minimax": "minimax",
-    "lingyiwanwu": "01ai",
-    "stepfun": "stepfun",
-    "siliconflow": "siliconflow",
-    "baichuan": "baichuan",
-    "qianfan": "baidu",
-    "hunyuan": "tencent",
-    "modelscope": "modelscope",
-    "mistral": "mistral",
-    "groq": "groq",
-    "together": "together",
-    "fireworks": "fireworks",
-    "xai": "xai",
-    "perplexity": "perplexity",
-    "cerebras": "cerebras",
-    "deepinfra": "deepinfra",
-    "novita": "novita",
-    "vercel": "vercel",
-    "baseten": "baseten",
-    "sambanova": "sambanova",
-    "nebius": "nebius",
-    "friendli": "friendli",
-    "databricks": "databricks",
-    "gemini": "google",
-    "cohere": "cohere",
-    "ai21": "ai21",
-    "doubao": "bytedance",
-    "github-models": "github",
-    "iflytek-spark": "iflytek",
-    "scaleway": "scaleway",
-    "inception": "inception",
-}
+from kernel.llm.catalog import CATALOG
 
-# First match wins, so the specific patterns come before the general ones.
+# Provider id -> brand slug (catalog.json). A gateway (OpenRouter, OmniRoute,
+# ...) is its own brand: the models behind it get theirs from ``model_icon``.
+_PROVIDER_BRANDS: dict[str, str] = CATALOG["provider_brands"]
+
+# First match wins, so the specific patterns come before the general ones. The
+# patterns use no lookaround: the native program reads them with Rust's regex.
 _MODEL_BRANDS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
-    (re.compile(pattern), brand)
-    for pattern, brand in (
-        (r"claude|fable|opus|sonnet|haiku", "anthropic"),
-        (r"gpt|chatgpt|codex|(?<![a-z])o[134](?![a-z])", "openai"),
-        (r"gemini|gemma", "google"),
-        (r"deepseek", "deepseek"),
-        (r"qwen|qwq", "qwen"),
-        (r"llama", "meta"),
-        (r"mistral|mixtral|codestral|ministral|magistral", "mistral"),
-        (r"grok", "xai"),
-        (r"(?:^|/)k3(?:[.-]|$)|kimi|moonshot", "moonshot"),
-        (r"glm|zhipu", "zhipu"),
-        (r"mimo", "xiaomi"),
-        (r"minimax", "minimax"),
-        (r"command-?r|cohere", "cohere"),
-        (r"jamba", "ai21"),
-        (r"doubao", "bytedance"),
-        (r"ernie", "baidu"),
-        (r"hunyuan", "tencent"),
-        (r"step-", "stepfun"),
-        (r"sonar|perplexity", "perplexity"),
-        (r"nemotron", "nvidia"),
-        (r"mercury", "inception"),
-    )
+    (re.compile(pattern), brand) for pattern, brand in CATALOG["model_brands"]
 )
 
 

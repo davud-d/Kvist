@@ -42,7 +42,7 @@ pub fn expand_user(path: &Path) -> PathBuf {
     }
 }
 
-fn config_path_and_boundary() -> Result<(PathBuf, PathBuf)> {
+pub fn config_path_and_boundary() -> Result<(PathBuf, PathBuf)> {
     let unavailable = || OpError::Os("User config parent directory is unavailable.".to_string());
     let override_directory = std::env::var(CONFIG_DIR_ENV).ok().map(|raw| raw.trim().to_string());
     let Some(directory) = override_directory.filter(|raw| !raw.is_empty()) else {

@@ -32,6 +32,12 @@ if "--session-op" in sys.argv:
 
     hand_over_plain_request(sys.argv[1:])
 
+# So does a config operation: the saved provider, models, role, effort and API settings.
+if "--config-op" in sys.argv or "--config-info" in sys.argv:
+    from kernel.config.native import hand_over_config_request
+
+    hand_over_config_request(sys.argv[1:])
+
 # The browser MCP server and its session relay are standard-library only; they need none of the core.
 if "--browser-bridge" in sys.argv:
     sys.argv.remove("--browser-bridge")

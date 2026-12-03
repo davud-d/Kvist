@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 from kernel.context.language_utils import choose_localized_text
 from kernel.llm import model_facts
+from kernel.llm.catalog import CATALOG
 from kernel.llm.prompt_prefix import split_style_tail
 from kernel.llm.provider_registry import ANYMODEL_PROVIDER, KIMI_PROVIDER, MANUAL_OPENAI_PROVIDERS
 from kernel.sandbox.redaction import redact_text
@@ -44,26 +45,27 @@ DEEPSEEK_PROVIDER = "deepseek"
 OPENCODE_GO_PROVIDER = "opencode-go"
 OPENCODE_ZEN_PROVIDER = "opencode-zen"
 
-# API key environment keys.
-OPENAI_API_KEY_KEY = "openai_api_key"
-GEMINI_API_KEY_KEY = "gemini_api_key"
-GROQ_API_KEY_KEY = "groq_api_key"
-OMNIROUTE_API_KEY_KEY = "omniroute_api_key"
-OMNIROUTE_BASE_URL_KEY = "omniroute_base_url"
+# Config keys and default endpoints (catalog.json "core_providers").
+_CORE: dict[str, dict[str, str]] = CATALOG["core_providers"]
+OPENAI_API_KEY_KEY: str = _CORE["openai"]["api_key_key"]
+GEMINI_API_KEY_KEY: str = CATALOG["freeflow"]["gemini_api_key_key"]
+GROQ_API_KEY_KEY: str = CATALOG["freeflow"]["groq_api_key_key"]
+OMNIROUTE_API_KEY_KEY: str = _CORE["omniroute"]["api_key_key"]
+OMNIROUTE_BASE_URL_KEY: str = _CORE["omniroute"]["base_url_key"]
 # Extra HTTP headers for the gateway, as a JSON object (the form a plain environment variable can carry).
 OMNIROUTE_HEADERS_KEY = "omniroute_headers"
 # A host that runs Kvist for someone else sets this to stream the gateway's answers (live file writes need it).
 OMNIROUTE_STREAM_ENV = "OMNIROUTE_STREAM"
-OMNIROUTE_DEFAULT_BASE_URL = "http://localhost:20128/v1"
-OPENROUTER_API_KEY_KEY = "openrouter_api_key"
-OPENROUTER_BASE_URL_KEY = "openrouter_base_url"
-OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-ANTHROPIC_API_KEY_KEY = "anthropic_api_key"
-ANTHROPIC_BASE_URL_KEY = "anthropic_base_url"
-ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
-DEEPSEEK_API_KEY_KEY = "deepseek_api_key"
-DEEPSEEK_BASE_URL_KEY = "deepseek_base_url"
-DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
+OMNIROUTE_DEFAULT_BASE_URL: str = _CORE["omniroute"]["default_base_url"]
+OPENROUTER_API_KEY_KEY: str = _CORE["openrouter"]["api_key_key"]
+OPENROUTER_BASE_URL_KEY: str = _CORE["openrouter"]["base_url_key"]
+OPENROUTER_DEFAULT_BASE_URL: str = _CORE["openrouter"]["default_base_url"]
+ANTHROPIC_API_KEY_KEY: str = _CORE["anthropic"]["api_key_key"]
+ANTHROPIC_BASE_URL_KEY: str = _CORE["anthropic"]["base_url_key"]
+ANTHROPIC_DEFAULT_BASE_URL: str = _CORE["anthropic"]["default_base_url"]
+DEEPSEEK_API_KEY_KEY: str = _CORE["deepseek"]["api_key_key"]
+DEEPSEEK_BASE_URL_KEY: str = _CORE["deepseek"]["base_url_key"]
+DEEPSEEK_DEFAULT_BASE_URL: str = _CORE["deepseek"]["default_base_url"]
 
 
 MANUAL_MODEL_PROVIDERS: frozenset[str] = frozenset(MANUAL_OPENAI_PROVIDERS)
@@ -85,31 +87,7 @@ SUPPORTED_LLM_PROVIDERS = (
 # single documented endpoint and is deliberately left out of this dict —
 # racing candidates only makes sense where more than one legitimately exists.
 REGIONAL_BASE_URL_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "qwen": (
-        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-        "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    ),
-    "moonshot": (
-        "https://api.moonshot.ai/v1",
-        "https://api.moonshot.cn/v1",
-    ),
-    KIMI_PROVIDER: (
-        "https://api.kimi.ai/coding/v1",
-        "https://api.kimi.com/coding/v1",
-    ),
-    "minimax": (
-        "https://api.minimax.io/v1",
-        "https://api.minimaxi.com/v1",
-    ),
-    "siliconflow": (
-        "https://api.siliconflow.com/v1",
-        "https://api.siliconflow.cn/v1",
-    ),
-    "xiaomi-tokenplan": (
-        "https://token-plan-cn.xiaomimimo.com/v1",
-        "https://token-plan-sgp.xiaomimimo.com/v1",
-        "https://token-plan-ams.xiaomimimo.com/v1",
-    ),
+    provider: tuple(urls) for provider, urls in CATALOG["regional_base_urls"].items()
 }
 
 
@@ -183,277 +161,15 @@ def race_base_urls(
 
 CUSTOM_PROVIDER_PREFIX = "custom:"
 CUSTOM_PROVIDER_PLACEHOLDER = "custom"
-MODEL_ROLES = ("fast", "smart")
+MODEL_ROLES: tuple[str, ...] = tuple(CATALOG["model_roles"])
 
-# Default models per provider.
+# Default models per provider, the role -> env override, and the model options
+# presented to the user when selecting models (catalog.json).
 _MODEL_DEFAULTS: dict[str, dict[str, str]] = {
-    KIMI_PROVIDER: {"fast": "kimi-for-coding", "smart": "k3.1-pro"},
-    CHATGPT_PROVIDER: {"fast": "gpt-6.1-sol", "smart": "gpt-6.1-sol"},
-    OPENAI_PROVIDER: {
-        # GPT-5.6 Luna across roles: the cost-optimized tier of the current
-        # generation. Cheaper than the GPT-5.4 mini it replaces ($0.20/$1.20
-        # against $0.75/$4.50) and on the 1.05M window instead of 400k.
-        "fast": "gpt-5.6-luna",
-        "smart": "gpt-5.6-luna",
-    },
-    FREEFLOW_PROVIDER: {
-        # Default all roles to Gemini 3.8 Flash - Google's newest stable Flash.
-        "fast": "gemini-3.8-flash",
-        "smart": "gemini-3.8-flash",
-    },
-    ANTHROPIC_PROVIDER: {
-        # Claude models — fast tier uses Haiku, smart uses Sonnet.
-        "fast": "claude-haiku-4-5",
-        "smart": "claude-sonnet-5",
-    },
-    DEEPSEEK_PROVIDER: {
-        # DeepSeek models — fast tier uses Flash, smart uses Pro.
-        "fast": "deepseek-flash",
-        "smart": "deepseek-v4-pro",
-    },
+    provider: models for provider, models in CATALOG["model_defaults"].items() if not provider.startswith("_")
 }
-
-# Environment variable keys for overriding models per role.
-_MODEL_ENV_KEYS = {
-    "fast": "AGENT_FAST_MODEL",
-    "smart": "AGENT_SMART_MODEL",
-}
-
-# Model options presented to the user when selecting models.
-_MODEL_OPTIONS: dict[str, list[dict[str, str]]] = {
-    KIMI_PROVIDER: [
-        {
-            "value": "k3.1-pro",
-            "label": "Kimi K3.1 Pro",
-            "description": "Flagship coding model, up to 1M context — the smart default",
-        },
-        {
-            "value": "k3.1-pro-highspeed",
-            "label": "Kimi K3.1 Pro Highspeed",
-            "description": "Same model at 2–3× speed; uses about twice the quota",
-        },
-        {
-            "value": "k3",
-            "label": "Kimi K3",
-            "description": "Previous flagship, up to 1M context",
-        },
-        {
-            "value": "k3-256k",
-            "label": "Kimi K3 256K",
-            "description": "256K context; uses about half the quota of K3",
-        },
-        {
-            "value": "kimi-for-coding",
-            "label": "Kimi K2.8 Preview",
-            "description": "Efficient routine development — the fast default",
-        },
-        {
-            "value": "kimi-for-coding-highspeed",
-            "label": "Kimi K2.7 Code Highspeed",
-            "description": "256K context and faster output; uses about 3× quota",
-        },
-    ],
-    CHATGPT_PROVIDER: [{"value": "gpt-6.1-sol", "label": "GPT-6.1 Sol"}],
-    OPENAI_PROVIDER: [
-        # Current OpenAI catalog (developers.openai.com/api/docs/models).
-        # The GPT-5.6 generation replaced the full/mini/nano split with named
-        # tiers; all four below share a 1.05M window and 128k max output.
-        {
-            "value": "gpt-5.6-luna",
-            "label": "GPT-5.6 Luna",
-            "description": "Cost-optimized tier, 1M context — the default",
-        },
-        {
-            "value": "gpt-5.6-terra",
-            "label": "GPT-5.6 Terra",
-            "description": "Mid tier: stronger reasoning at moderate cost",
-        },
-        {
-            "value": "gpt-5.6-sol",
-            "label": "GPT-5.6 Sol",
-            "description": "Flagship GPT-5.6 for complex work",
-        },
-        {
-            "value": "gpt-6-astra",
-            "label": "GPT-6 Astra",
-            "description": "Most capable OpenAI model; priced accordingly",
-        },
-        {
-            "value": "gpt-5.4",
-            "label": "GPT-5.4 (legacy)",
-            "description": "Previous flagship; kept as a fallback",
-        },
-        {
-            "value": "gpt-5.4-mini",
-            "label": "GPT-5.4 Mini (legacy)",
-            "description": "Previous fast tier, 400k context; used as fallback",
-        },
-    ],
-    FREEFLOW_PROVIDER: [
-        # Gemini (ai.google.dev/gemini-api/docs/models) + Groq
-        # (console.groq.com/docs/models).
-        {
-            "value": "gemini-3.8-flash",
-            "label": "Gemini 3.8 Flash",
-            "description": "Newest stable Flash, 1M context — the default",
-        },
-        {
-            "value": "gemini-3.7-flash",
-            "label": "Gemini 3.7 Flash",
-            "description": "Agentic workhorse of the Gemini 3 family",
-        },
-        {
-            "value": "gemini-3.5-flash",
-            "label": "Gemini 3.5 Flash (legacy)",
-            "description": "Baseline speed, still stable",
-        },
-        {
-            "value": "gemini-3.1-pro-preview",
-            "label": "Gemini 3.1 Pro Preview",
-            "description": "Preview Pro tier: advanced reasoning",
-        },
-        {
-            "value": "gemini-2.5-pro",
-            "label": "Gemini 2.5 Pro",
-            "description": "Deep reasoning for complex tasks",
-        },
-        {
-            "value": "gemini-2.5-flash",
-            "label": "Gemini 2.5 Flash",
-            "description": "Low-latency, high-volume price-performance",
-        },
-        {
-            "value": "openai/gpt-oss-120b",
-            "label": "GPT-OSS 120B",
-            "description": "Open source OpenAI model on Groq, 131k context",
-        },
-        {
-            "value": "openai/gpt-oss-20b",
-            "label": "GPT-OSS 20B",
-            "description": "Smallest GPT-OSS on Groq; fastest to first token",
-        },
-        {
-            "value": "qwen/qwen3.6-27b",
-            "label": "Qwen 3.6 27B",
-            "description": "Current Groq-hosted Qwen, 131k context",
-        },
-        {
-            "value": "moonshotai/kimi-k2-instruct-0905",
-            "label": "Kimi K2",
-            "description": "256k context on Groq",
-        },
-        {
-            "value": "gemini-3-flash-preview",
-            "label": "Gemini 3 Flash Preview",
-            "description": "Earlier Flash preview; kept as an alias target",
-        },
-        {
-            "value": "deepseek-v4-pro",
-            "label": "DeepSeek V4 Pro",
-            "description": "Advanced DeepSeek version via the Groq backend",
-        },
-        {
-            "value": "deepseek-flash",
-            "label": "DeepSeek Flash",
-            "description": "Fast DeepSeek variant via the Groq backend",
-        },
-    ],
-    ANTHROPIC_PROVIDER: [
-        # Anthropic Claude models — official model IDs
-        # (platform.claude.com/docs/en/models/overview).
-        {
-            "value": "claude-fable-5-1",
-            "label": "Claude Fable 5.1",
-            "description": "Demanding reasoning and long-horizon agentic work",
-        },
-        {
-            "value": "claude-opus-5",
-            "label": "Claude Opus 5",
-            "description": "Complex agentic coding and enterprise work",
-        },
-        {
-            "value": "claude-sonnet-5",
-            "label": "Claude Sonnet 5",
-            "description": "Best balance of speed and intelligence, 1M context",
-        },
-        {
-            "value": "claude-haiku-4-5",
-            "label": "Claude Haiku 4.5",
-            "description": "Fastest Claude, 200k context",
-        },
-        {
-            "value": "claude-opus-4-8",
-            "label": "Claude Opus 4.8 (legacy)",
-            "description": "Previous Opus generation; still available",
-        },
-        {
-            "value": "claude-sonnet-4-6",
-            "label": "Claude Sonnet 4.6 (legacy)",
-            "description": "Previous Sonnet generation; still available",
-        },
-    ],
-    DEEPSEEK_PROVIDER: [
-        # DeepSeek models — official model IDs on api.deepseek.com.
-        {
-            "value": "deepseek-v4-pro",
-            "label": "DeepSeek V4 Pro",
-            "description": "Advanced reasoning and coding, 1M context",
-        },
-        {
-            "value": "deepseek-flash",
-            "label": "DeepSeek Flash",
-            "description": "Fast and cost-effective, 1M context",
-        },
-    ],
-    OPENROUTER_PROVIDER: [
-        # Popular models available through OpenRouter.
-        {
-            "value": "anthropic/claude-opus-5",
-            "label": "Claude Opus 5",
-            "description": "Most capable Claude for complex agentic work",
-        },
-        {
-            "value": "anthropic/claude-sonnet-5",
-            "label": "Claude Sonnet 5",
-            "description": "Balanced Claude, 1M context",
-        },
-        {
-            "value": "anthropic/claude-haiku-4-5",
-            "label": "Claude Haiku 4.5",
-            "description": "Fast and cost-effective Claude",
-        },
-        {
-            "value": "openai/gpt-5.6-luna",
-            "label": "GPT-5.6 Luna",
-            "description": "Cost-optimized GPT-5.6 via OpenRouter",
-        },
-        {
-            "value": "openai/gpt-5.6-terra",
-            "label": "GPT-5.6 Terra",
-            "description": "Mid-tier GPT-5.6 via OpenRouter",
-        },
-        {
-            "value": "openai/gpt-6-astra",
-            "label": "GPT-6 Astra",
-            "description": "Most capable OpenAI model via OpenRouter",
-        },
-        {
-            "value": "google/gemini-3.8-flash",
-            "label": "Gemini 3.8 Flash",
-            "description": "Newest Google Flash, 1M context via OpenRouter",
-        },
-        {
-            "value": "deepseek/deepseek-v4-pro",
-            "label": "DeepSeek V4 Pro",
-            "description": "Advanced DeepSeek model via OpenRouter",
-        },
-        {
-            "value": "moonshotai/kimi-k2-instruct-0905",
-            "label": "Kimi K2",
-            "description": "256k-context open model via OpenRouter",
-        },
-    ],
-}
+_MODEL_ENV_KEYS: dict[str, str] = dict(CATALOG["role_env"])
+_MODEL_OPTIONS: dict[str, list[dict[str, str]]] = CATALOG["model_options"]
 
 # Fallback chains for each role within OpenAI. Try latest models first; fall back to legacy ones.
 _OPENAI_ROLE_FALLBACKS: dict[str, tuple[str, ...]] = {
@@ -477,70 +193,12 @@ _FREEFLOW_GENERIC_FALLBACKS: tuple[str, ...] = (
     "qwen/qwen3.6-27b",
 )
 
-# Set of models that are no longer supported by FreeFlow providers.
-_DEPRECATED_FREEFLOW_MODELS: set[str] = {
-    "mixtral-8x7b-32768",
-    "llama-3.1-70b-versatile",
-    "allam-2-7b",
-    "deepseek-r1-distill-llama-70b",
-    # Additional deprecated models based on official deprecation notices.
-    "deepseek-chat",
-    "deepseek-r1-distill-qwen-32b",
-    "qwen-2.5-coder-32b",
-    "llama-3.2-3b-preview",
-    # Groq retired the Llama production models in June 2026 in favour of
-    # GPT-OSS and Qwen.
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
-}
-
-# Aliases map common misspellings and legacy names to current model IDs.
-_FREEFLOW_MODEL_ALIASES: dict[str, str] = {
-    "gemini 2.5 flash": "gemini-3-flash-preview",
-    "gemini-2.5 flash": "gemini-3-flash-preview",
-    "gemini 3 flash": "gemini-3-flash-preview",
-    "gemini-3 flash": "gemini-3-flash-preview",
-    "gemini 3.1 pro": "gemini-3.1-pro-preview",
-    "gemini 3.1 pro preview": "gemini-3.1-pro-preview",
-    "gemini-3.1 pro": "gemini-3.1-pro-preview",
-    "gemini-3.1 pro preview": "gemini-3.1-pro-preview",
-    "mixtral-8x7b-32768": "openai/gpt-oss-120b",
-    "allam-2-7b": "openai/gpt-oss-120b",
-    "deepseek-r1-distill-llama-70b": "openai/gpt-oss-120b",
-    # Groq retired both Llama production models in June 2026.
-    "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
-    "llama-3.1-8b-instant": "openai/gpt-oss-20b",
-    # Map legacy DeepSeek and Qwen aliases to current model IDs. DeepSeek still
-    # accepts deepseek-v4-flash but serves it from DeepSeek-V4.1-Flash, which is
-    # what deepseek-flash names directly.
-    "deepseek chat": "deepseek-flash",
-    "deepseek-chat": "deepseek-flash",
-    "deepseek-v4-flash": "deepseek-flash",
-    "deepseek-v4-flash-vision-exp": "deepseek-flash",
-    "deepseek reasoner": "deepseek-v4-pro",
-    "deepseek-reasoner": "deepseek-v4-pro",
-    "qwen-3-32b": "qwen/qwen3.6-27b",
-    "qwen 3 32b": "qwen/qwen3.6-27b",
-    "qwen/qwen3-32b": "qwen/qwen3.6-27b",
-    "qwen-2.5 coder 32b": "qwen/qwen3.6-27b",
-    "gpt-oss-120b": "openai/gpt-oss-120b",
-    "gpt-oss-20b": "openai/gpt-oss-20b",
-}
-
-# Prefixes used to determine whether a model is a Groq backend. Namespaced prefixes allow
-# for proper routing of OSS and Qwen models. Note: the tuple form allows startswith() checks.
-_FREEFLOW_GROQ_PREFIXES: tuple[str, ...] = (
-    "llama-",
-    "mixtral-",
-    "gemma",
-    # Accept both bare and namespaced Qwen models.
-    "qwen",
-    "qwen/",
-    # Accept both bare and namespaced OpenAI OSS models.
-    "openai/",
-    "deepseek",
-    "moonshotai/",
-)
+# FreeFlow's retired models, the aliases that map misspellings and legacy names
+# to current ids, and the prefixes that route a model to the Groq backend
+# (catalog.json; the tuple form allows startswith() checks).
+_DEPRECATED_FREEFLOW_MODELS: set[str] = set(CATALOG["freeflow"]["deprecated"])
+_FREEFLOW_MODEL_ALIASES: dict[str, str] = CATALOG["freeflow"]["aliases"]
+_FREEFLOW_GROQ_PREFIXES: tuple[str, ...] = tuple(CATALOG["freeflow"]["groq_prefixes"])
 
 
 class UnsupportedProviderFeatureError(RuntimeError):
@@ -554,57 +212,22 @@ def normalize_provider(provider: str | None) -> str:
     candidate = str(provider or "").strip().lower()
     if candidate in SUPPORTED_LLM_PROVIDERS:
         return candidate
-    if candidate in {"chatgpt plus/pro", "chatgpt-plus-pro"}:
-        return CHATGPT_PROVIDER
-    if candidate in {"kimi code", "kimi-code"}:
-        return KIMI_PROVIDER
-    # OmniRoute aliases
-    if candidate in {"omni", "or", "9router"}:
-        return OMNIROUTE_PROVIDER
-    # OpenRouter aliases
-    if candidate in {"openroute", "openrt", "router"}:
-        return OPENROUTER_PROVIDER
-    # Anthropic aliases
-    if candidate in {"anthropic", "claude", "ant"}:
-        return ANTHROPIC_PROVIDER
-    # DeepSeek aliases
-    if candidate in {"deepseek", "ds"}:
-        return DEEPSEEK_PROVIDER
-    # OpenCode gateways (Console calls them Go and Zen)
-    if candidate in {"opencode go", "opencode_go", "oc-go"}:
-        return OPENCODE_GO_PROVIDER
-    if candidate in {"opencode zen", "opencode_zen", "oc-zen"}:
-        return OPENCODE_ZEN_PROVIDER
+    if candidate in CATALOG["provider_aliases"]:
+        return CATALOG["provider_aliases"][candidate]
     # Custom provider: "custom" alone is a placeholder that triggers the wizard;
-    # "custom:<name>" is a concrete provider and passes through as-is below.
-    if candidate.startswith(CUSTOM_PROVIDER_PREFIX):
+    # "custom:<name>" is a concrete provider and passes through as-is.
+    if candidate.startswith(CUSTOM_PROVIDER_PREFIX) or candidate == CUSTOM_PROVIDER_PLACEHOLDER:
         return candidate
-    if candidate == CUSTOM_PROVIDER_PLACEHOLDER:
-        return CUSTOM_PROVIDER_PLACEHOLDER
     return OPENAI_PROVIDER
 
 
 def provider_label(provider: str) -> str:
     """Return a human‑friendly label for a provider."""
     normalized = normalize_provider(provider)
-    if normalized == CHATGPT_PROVIDER:
-        return "ChatGPT Plus/Pro"
-    if normalized == FREEFLOW_PROVIDER:
-        return "FreeFlow LLM"
-    if normalized == OMNIROUTE_PROVIDER:
-        return "OmniRoute"
-    if normalized == OPENROUTER_PROVIDER:
-        return "OpenRouter"
-    if normalized == ANTHROPIC_PROVIDER:
-        return "Anthropic"
-    if normalized == DEEPSEEK_PROVIDER:
-        return "DeepSeek"
-    if normalized in MANUAL_OPENAI_PROVIDERS:
-        return MANUAL_OPENAI_PROVIDERS[normalized]["label"]
     if is_custom_provider(normalized):
-        name = extract_custom_provider_name(normalized)
-        return f"Custom: {name}"
-    return "OpenAI"
+        return f"Custom: {extract_custom_provider_name(normalized)}"
+    entry = CATALOG["core_providers"].get(normalized) or MANUAL_OPENAI_PROVIDERS.get(normalized)
+    return entry["label"] if entry else "OpenAI"
 
 
 def is_custom_provider(provider: str) -> bool:
@@ -811,8 +434,8 @@ _MODEL_DISCOVERY_TTL_SECONDS = 300.0
 
 # Gemini exposes an OpenAI-compatible layer, so both FreeFlow backends can be
 # discovered with the same OpenAI client against their /models endpoints.
-_GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-_GROQ_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
+_GEMINI_OPENAI_BASE_URL: str = CATALOG["freeflow"]["gemini_base_url"]
+_GROQ_OPENAI_BASE_URL: str = CATALOG["freeflow"]["groq_base_url"]
 
 _MODEL_DISCOVERY_CACHE: dict[str, tuple[float, tuple[str, ...]]] = {}
 

@@ -345,6 +345,9 @@ def _build_cli_parser() -> argparse.ArgumentParser:
             "chatgpt-accounts",
             "get-api-settings",
             "update-api-settings",
+            "set-effort",
+            "set-role",
+            "set-models",
             "full-reset",
         ),
         help="Run one headless config operation, print JSON, exit (no LLM call).",
@@ -763,6 +766,7 @@ from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandR
 from kernel.sandbox.executor import SafeExecutor
 from interactive_screen import InteractiveScreen
 from kernel.context.language_utils import choose_localized_text, detect_request_language
+from kernel.llm.catalog import CATALOG
 from kernel.llm.provider_headers import headers_command
 from kernel.llm.llm_clients import (
     create_llm_client,
@@ -4101,7 +4105,7 @@ def configure_manual_provider_models_interactively(
 # EventStreamUI so every dialog becomes an input_request. A handler reports what
 # changed through CommandResult.effects; it never prints to the frontend.
 
-_ROLE_CHOICES = ("auto", "coder", "reader", "devops", "chat", "universal")
+_ROLE_CHOICES: tuple[str, ...] = tuple(CATALOG["agent_roles"])
 
 
 def _bi(en: str, ru: str) -> str:
@@ -5153,6 +5157,15 @@ def main() -> None:
                 payload = _run_set_provider_op(raw)
             elif args.config_op == "list-models":
                 payload = _run_list_models_op(raw)
+            elif args.config_op in ("set-effort", "set-role", "set-models"):
+                from kernel.config import config_ops
+
+                handler = {
+                    "set-effort": config_ops.set_effort,
+                    "set-role": config_ops.set_role,
+                    "set-models": config_ops.set_models,
+                }[args.config_op]
+                payload = handler(raw)
             elif args.config_op == "chatgpt-login":
                 from kernel.providers.chatgpt_auth import login, account_status
                 request = raw if isinstance(raw, dict) else {}

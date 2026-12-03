@@ -108,8 +108,8 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q .
 
-      # kernel/tests/test_session_native.py compares this program with the Python
-      # implementation and skips without it. It has a Unix and a Windows body (sys.rs).
+      # kernel/tests/test_session_native.py and test_config_native.py compare this program with
+      # the Python implementation and skip without it. It has a Unix and a Windows body (sys.rs).
       - name: Build and test the native session program
         working-directory: kernel/session-rs
         run: |
@@ -249,8 +249,8 @@ jobs:
             # a step of its own and not part of the informational run below.
             KVIST_REQUIRE_SSHD=1 .venv/bin/python -m pytest -ra -p no:cacheprovider kernel/tests/test_ssh_real_sshd.py kernel/tests/test_ssh_install.py kernel/tests/test_ssh_proxy.py kernel/tests/test_ssh_daemon.py
             # The native session program (kernel/session-rs) on this system, then its comparison with the Python
-            # implementation. Informational like the rest: the core serves session operations itself without it.
-            (cd kernel/session-rs && cargo test --locked && cargo build --release --locked && cd ../.. && .venv/bin/python -m pytest -ra -p no:cacheprovider -m "" kernel/tests/test_session_native.py) || echo "::warning::the native session program does not build or pass on ${{ matrix.name }}"
+            # implementation. Informational like the rest: the core serves session and config operations itself without it.
+            (cd kernel/session-rs && cargo test --locked && cargo build --release --locked && cd ../.. && .venv/bin/python -m pytest -ra -p no:cacheprovider -m "" kernel/tests/test_session_native.py kernel/tests/test_config_native.py) || echo "::warning::the native session program does not build or pass on ${{ matrix.name }}"
             # Informational: the whole default suite and the doctor's view of the system, so the first runs show
             # what else breaks here. A failure of either does not fail the job (it is continue-on-error anyway).
             .venv/bin/python -m kernel --doctor || echo "::warning::doctor reported problems"

@@ -1,4 +1,4 @@
-//! `kvist-session`: Kvist's headless session operations as a native program.
+//! `kvist-session`: Kvist's headless session and config operations as a native program.
 //!
 //! It answers `--session-op` exactly as `python -m kernel --session-op` does
 //! (docs/UI_API.md, "Headless session operations"): the same arguments, one
@@ -7,30 +7,46 @@
 //! program is installed and serves them itself when it is not, so the two must
 //! never drift apart; `kernel/tests/test_session_native.py` holds them together.
 //!
+//! It answers `--config-op` and `--config-info` the same way (`config_ops.rs`), on
+//! `~/.kvist/config.json` and the tables of `kernel/llm/catalog.json`; there
+//! `kernel/tests/test_config_native.py` holds the two implementations together.
+//! A request only the Python core can serve (a ChatGPT sign-in) exits with code 3
+//! and prints nothing, and the core serves it.
+//!
 //! It runs on Linux, macOS, the BSDs and Windows. What differs between them (locking
 //! details, owners, link counts, permissions, listing a folder) is in `sys.rs`, with the
 //! same rules the Python implementation follows on each system.
 
 mod attachments;
+mod catalog;
 mod config;
+mod config_info;
+mod config_ops;
 mod durable;
 mod error;
+mod http;
 mod input_history;
 mod journal;
 mod json;
+mod providers;
 mod pytext;
 mod redaction;
 mod sessions;
 mod store;
 mod sys;
 mod usage;
+mod user_config;
 
 use std::io::Read;
 use std::process::ExitCode;
 
+use config_ops::Served;
 use error::{OpError, Result};
 use json::{Object, Value};
 use store::Request;
+
+/// The exit code of a config request the Python core serves itself.
+const SERVED_BY_PYTHON: u8 = 3;
 
 fn integer(flag: &str, value: &str) -> Result<i64> {
     value.parse().map_err(|_| OpError::Invalid(format!("argument {flag}: invalid int value: {}", pytext::repr(value))))
@@ -70,8 +86,59 @@ fn standard_input() -> String {
     String::from_utf8_lossy(&raw).into_owned()
 }
 
+/// `--config-info`, or `--config-op <op>` with its payload in `--config-payload` or on stdin.
+fn run_config_request(arguments: Vec<String>) -> Result<Served> {
+    let mut op = None;
+    let mut payload = None;
+    let mut info = false;
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--config-info" {
+            info = true;
+            continue;
+        }
+        let (flag, inline) = match argument.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag.to_string(), Some(value.to_string())),
+            _ => (argument, None),
+        };
+        if !["--config-op", "--config-payload", "--workspace"].contains(&flag.as_str()) {
+            return Err(OpError::Invalid(format!("unrecognized arguments: {flag}")));
+        }
+        let Some(value) = inline.or_else(|| arguments.next()) else {
+            return Err(OpError::Invalid(format!("argument {flag}: expected one argument")));
+        };
+        match flag.as_str() {
+            "--config-op" => op = Some(value),
+            "--config-payload" => payload = Some(value),
+            // `--config-info` is asked with the workspace a frontend has open; the config is global.
+            _ => {}
+        }
+    }
+    // As in main.py, `--config-info` is served before any `--config-op`.
+    let op = if info { "get-config".to_string() } else { op.ok_or_else(|| OpError::Invalid("A config operation requires --config-op".to_string()))? };
+    if !config_ops::CONFIG_OPS.contains(&op.as_str()) {
+        return Err(OpError::Invalid(format!("Unknown config operation: {}", pytext::repr(&op))));
+    }
+    // The payload can carry an API key, so frontends pipe it on stdin rather than argv.
+    let payload = match payload {
+        Some(payload) => payload,
+        None if op == "get-config" => String::new(),
+        None => standard_input(),
+    };
+    config_ops::run(&op, &payload)
+}
+
 fn main() -> ExitCode {
-    let outcome = parse_arguments(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned())).and_then(|request| store::run(&request, standard_input));
+    let arguments: Vec<String> = std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
+    let outcome = if arguments.iter().any(|argument| argument == "--config-info" || argument == "--config-op" || argument.starts_with("--config-op=")) {
+        match run_config_request(arguments) {
+            Ok(Served::Python) => return ExitCode::from(SERVED_BY_PYTHON),
+            Ok(Served::Here(payload)) => Ok(payload),
+            Err(error) => Err(error),
+        }
+    } else {
+        parse_arguments(arguments.into_iter()).and_then(|request| store::run(&request, standard_input))
+    };
     let (payload, code) = match outcome {
         Ok(payload) => (payload, ExitCode::SUCCESS),
         Err(error) => {

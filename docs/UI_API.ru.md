@@ -1197,5 +1197,36 @@ Headless-сессии: `session_store.py` (за `--session-op`), его нати
 (модели, которые он предлагает, каждая `{value, label, description, icon}`). Для фронтенда, который рисует
 логотипы, `icon` называет бренд коротким slug (`anthropic`, `openai`, ...; у своего провайдера пусто), а
 `model_icons` сопоставляет каждому упомянутому моделью id бренд её производителя, так что `cc/claude-opus-5`
-через шлюз показывает знак Anthropic. Slug'и берутся из `kernel/config/brand_icons.py`; фронтенд без картинки
-для slug'а рисует монограмму.
+через шлюз показывает знак Anthropic. Slug'и берутся из `kernel/llm/catalog.json`; фронтенд без картинки
+для slug'а рисует монограмму. Перед списками идут сохранённые выборы: `saved_provider`, `saved_role` (`auto`,
+если не выбрана) и `saved_effort`.
+
+## 8i. Изменение сохранённой конфигурации: `--config-op`
+
+`kvist --config-op OP` выполняет одно изменение или запрос и печатает один JSON-объект (`ok`, а при false ещё
+`error` и код выхода 1). Данные передаются JSON-объектом в stdin или в `--config-payload`, если в них нет секрета:
+
+| Операция | Данные | Ответ |
+|---|---|---|
+| `get-config` | нет | объект `--config-info` |
+| `set-provider` | `{provider, api_key, model?}` | делает провайдера основным и сохраняет ключ (ключ OpenAI сначала проверяется); для провайдера без моделей по умолчанию нужен `model`; `{provider, models, warnings, info}` |
+| `list-models` | `{provider, api_key}` | живой `/models` провайдера по ещё не сохранённому ключу: `{provider, models, error}`, `error` null при успехе |
+| `set-models` | `{provider, models: {fast, smart}}` | модель на роль; пустая роль возвращается к умолчанию; `{provider, models, info}` |
+| `set-effort` | `{level}` | один из `effort_levels`; `{effort}` |
+| `set-role` | `{role}` | `auto` или роль; `{role}` |
+| `add-custom-provider` | `{name, base_url, api_key, models, protocol?, label?, headers?, streaming?}` | `{provider_id, info}` |
+| `delete-custom-provider` | `{name}` | `{provider_id, info}` |
+| `get-api-settings`, `update-api-settings` | нет, `{key: value}` | настройки `/settings-api` |
+| `full-reset` | нет | очищает конфиг |
+
+Таблицы провайдеров, моделей, ролей, эффорта и API-настроек — это данные в `kernel/llm/catalog.json`: ядро
+загружает файл, а нативная программа ниже встраивает его при сборке.
+
+**Нативная программа отвечает и на них.** `kvist-session` (раздел 8a) отвечает на `--config-info` и на каждую
+операцию из таблицы тем же JSON, на том же `config.json`, под той же блокировкой, за несколько миллисекунд
+вместо полсекунды–нескольких секунд, которые нужны ядру на запуск; запрос к `/models` и проверку ключа OpenAI
+она делает сама. Ядро передаёт ей такой запрос до любого импорта, так что `kvist --config-op …` менять не
+нужно. Вход в ChatGPT (`set-provider` или `list-models` для `chatgpt`) открывает браузер и остаётся за ядром:
+программа выходит с кодом 3, ничего не печатая, и запрос обслуживает ядро. `chatgpt-login`, `chatgpt-logout`,
+`chatgpt-accounts`, `list-imports` и `import-sessions` обслуживает только ядро. `kernel/tests/test_config_native.py`
+прогоняет обе реализации на одних и тех же конфигах.

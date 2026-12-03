@@ -1,0 +1,1001 @@
+{
+  "about": "Provider, model, role, reasoning-effort and API-setting tables. Plain data: the Python core loads it (kernel/llm/catalog.py) and kernel/session-rs builds it into the native program, so both read one source. Edit here, nowhere else. Keys starting with _ are notes.",
+  "model_roles": [
+    "fast",
+    "smart"
+  ],
+  "agent_roles": [
+    "auto",
+    "coder",
+    "reader",
+    "devops",
+    "chat",
+    "universal"
+  ],
+  "role_env": {
+    "fast": "AGENT_FAST_MODEL",
+    "smart": "AGENT_SMART_MODEL"
+  },
+  "effort": {
+    "levels": [
+      "false",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default": "medium",
+    "descriptions": {
+      "false": "Reasoning off where supported — less inference overhead",
+      "low": "Light reasoning — a smaller reasoning budget",
+      "medium": "Balanced reasoning — the default trade-off",
+      "high": "Deep reasoning — more inference work for complex tasks",
+      "xhigh": "Extended reasoning — noticeably slower, for the hardest tasks",
+      "max": "Maximum reasoning the provider allows — slowest"
+    }
+  },
+  "core_providers": {
+    "openai": {
+      "label": "OpenAI",
+      "api_key_key": "openai_api_key",
+      "base_url_key": "",
+      "default_base_url": "https://api.openai.com/v1"
+    },
+    "anthropic": {
+      "label": "Anthropic",
+      "api_key_key": "anthropic_api_key",
+      "base_url_key": "anthropic_base_url",
+      "default_base_url": "https://api.anthropic.com"
+    },
+    "deepseek": {
+      "label": "DeepSeek",
+      "api_key_key": "deepseek_api_key",
+      "base_url_key": "deepseek_base_url",
+      "default_base_url": "https://api.deepseek.com/v1"
+    },
+    "openrouter": {
+      "label": "OpenRouter",
+      "api_key_key": "openrouter_api_key",
+      "base_url_key": "openrouter_base_url",
+      "default_base_url": "https://openrouter.ai/api/v1"
+    },
+    "omniroute": {
+      "label": "OmniRoute",
+      "api_key_key": "omniroute_api_key",
+      "base_url_key": "omniroute_base_url",
+      "default_base_url": "http://localhost:20128/v1"
+    },
+    "freeflow": {
+      "label": "FreeFlow LLM",
+      "api_key_key": "",
+      "base_url_key": "",
+      "default_base_url": ""
+    },
+    "chatgpt": {
+      "label": "ChatGPT Plus/Pro",
+      "api_key_key": "",
+      "base_url_key": "",
+      "default_base_url": ""
+    }
+  },
+  "provider_aliases": {
+    "chatgpt plus/pro": "chatgpt",
+    "chatgpt-plus-pro": "chatgpt",
+    "kimi code": "kimi",
+    "kimi-code": "kimi",
+    "omni": "omniroute",
+    "or": "omniroute",
+    "9router": "omniroute",
+    "openroute": "openrouter",
+    "openrt": "openrouter",
+    "router": "openrouter",
+    "claude": "anthropic",
+    "ant": "anthropic",
+    "ds": "deepseek",
+    "opencode go": "opencode-go",
+    "opencode_go": "opencode-go",
+    "oc-go": "opencode-go",
+    "opencode zen": "opencode-zen",
+    "opencode_zen": "opencode-zen",
+    "oc-zen": "opencode-zen"
+  },
+  "listed_first": [
+    "openai",
+    "anthropic",
+    "deepseek",
+    "opencode-go",
+    "opencode-zen",
+    "openrouter",
+    "omniroute",
+    "freeflow",
+    "chatgpt"
+  ],
+  "manual_providers": {
+    "opencode-go": {
+      "label": "OpenCode Go",
+      "api_key_key": "opencode_go_api_key",
+      "base_url_key": "opencode_go_base_url",
+      "default_base_url": "https://opencode.ai/inference/go/openai/v1",
+      "_note": "One OpenCode Console key fits Go and Zen, but they are different services (Go: monthly subscription; Zen: pay-as-you-go) and opencode.ai lists them separately. Go needs an x-opencode-session header per conversation or answers 400 MissingSessionID; llm_clients.request_session_headers adds it."
+    },
+    "opencode-zen": {
+      "label": "OpenCode Zen",
+      "api_key_key": "opencode_zen_api_key",
+      "base_url_key": "opencode_zen_base_url",
+      "default_base_url": "https://opencode.ai/zen/v1"
+    },
+    "qwen": {
+      "label": "Qwen (DashScope)",
+      "api_key_key": "qwen_api_key",
+      "base_url_key": "qwen_base_url",
+      "default_base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    },
+    "moonshot": {
+      "label": "Moonshot AI (Kimi)",
+      "api_key_key": "moonshot_api_key",
+      "base_url_key": "moonshot_base_url",
+      "default_base_url": "https://api.moonshot.ai/v1"
+    },
+    "kimi": {
+      "label": "Kimi Code",
+      "api_key_key": "kimi_api_key",
+      "base_url_key": "kimi_base_url",
+      "default_base_url": "https://api.kimi.ai/coding/v1"
+    },
+    "zhipu": {
+      "label": "Zhipu AI (BigModel)",
+      "api_key_key": "zhipu_api_key",
+      "base_url_key": "zhipu_base_url",
+      "default_base_url": "https://open.bigmodel.cn/api/paas/v4"
+    },
+    "zai": {
+      "label": "Z.ai (GLM)",
+      "api_key_key": "zai_api_key",
+      "base_url_key": "zai_base_url",
+      "default_base_url": "https://api.z.ai/api/paas/v4"
+    },
+    "xiaomi": {
+      "label": "Xiaomi MiMo API",
+      "api_key_key": "xiaomi_api_key",
+      "base_url_key": "xiaomi_base_url",
+      "default_base_url": "https://api.xiaomimimo.com/v1"
+    },
+    "xiaomi-tokenplan": {
+      "label": "Xiaomi MiMo Token Plan",
+      "api_key_key": "xiaomi_tokenplan_api_key",
+      "base_url_key": "xiaomi_tokenplan_base_url",
+      "default_base_url": "https://token-plan-cn.xiaomimimo.com/v1"
+    },
+    "minimax": {
+      "label": "MiniMax",
+      "api_key_key": "minimax_api_key",
+      "base_url_key": "minimax_base_url",
+      "default_base_url": "https://api.minimax.io/v1"
+    },
+    "lingyiwanwu": {
+      "label": "01.AI (Yi)",
+      "api_key_key": "lingyiwanwu_api_key",
+      "base_url_key": "lingyiwanwu_base_url",
+      "default_base_url": "https://api.lingyiwanwu.com/v1"
+    },
+    "stepfun": {
+      "label": "StepFun",
+      "api_key_key": "stepfun_api_key",
+      "base_url_key": "stepfun_base_url",
+      "default_base_url": "https://api.stepfun.com/v1"
+    },
+    "siliconflow": {
+      "label": "SiliconFlow",
+      "api_key_key": "siliconflow_api_key",
+      "base_url_key": "siliconflow_base_url",
+      "default_base_url": "https://api.siliconflow.com/v1"
+    },
+    "baichuan": {
+      "label": "Baichuan AI",
+      "api_key_key": "baichuan_api_key",
+      "base_url_key": "baichuan_base_url",
+      "default_base_url": "https://api.baichuan-ai.com/v1"
+    },
+    "qianfan": {
+      "label": "Baidu Qianfan (ERNIE)",
+      "api_key_key": "qianfan_api_key",
+      "base_url_key": "qianfan_base_url",
+      "default_base_url": "https://qianfan.baidubce.com/v2"
+    },
+    "hunyuan": {
+      "label": "Tencent Hunyuan",
+      "api_key_key": "hunyuan_api_key",
+      "base_url_key": "hunyuan_base_url",
+      "default_base_url": "https://api.hunyuan.cloud.tencent.com/v1"
+    },
+    "modelscope": {
+      "label": "ModelScope",
+      "api_key_key": "modelscope_api_key",
+      "base_url_key": "modelscope_base_url",
+      "default_base_url": "https://api-inference.modelscope.cn/v1"
+    },
+    "mistral": {
+      "label": "Mistral AI",
+      "api_key_key": "mistral_api_key",
+      "base_url_key": "mistral_base_url",
+      "default_base_url": "https://api.mistral.ai/v1"
+    },
+    "groq": {
+      "label": "Groq",
+      "api_key_key": "groq_direct_api_key",
+      "base_url_key": "groq_direct_base_url",
+      "default_base_url": "https://api.groq.com/openai/v1",
+      "_note": "A credential separate from FreeFlow's own Groq key: FreeFlow reaches Groq through its SDK wrapper, this provider as a plain OpenAI-compatible endpoint, and the two stay independently configurable."
+    },
+    "together": {
+      "label": "Together AI",
+      "api_key_key": "together_api_key",
+      "base_url_key": "together_base_url",
+      "default_base_url": "https://api.together.xyz/v1"
+    },
+    "fireworks": {
+      "label": "Fireworks AI",
+      "api_key_key": "fireworks_api_key",
+      "base_url_key": "fireworks_base_url",
+      "default_base_url": "https://api.fireworks.ai/inference/v1"
+    },
+    "xai": {
+      "label": "xAI (Grok)",
+      "api_key_key": "xai_api_key",
+      "base_url_key": "xai_base_url",
+      "default_base_url": "https://api.x.ai/v1"
+    },
+    "perplexity": {
+      "label": "Perplexity",
+      "api_key_key": "perplexity_api_key",
+      "base_url_key": "perplexity_base_url",
+      "default_base_url": "https://api.perplexity.ai"
+    },
+    "cerebras": {
+      "label": "Cerebras",
+      "api_key_key": "cerebras_api_key",
+      "base_url_key": "cerebras_base_url",
+      "default_base_url": "https://api.cerebras.ai/v1"
+    },
+    "deepinfra": {
+      "label": "DeepInfra",
+      "api_key_key": "deepinfra_api_key",
+      "base_url_key": "deepinfra_base_url",
+      "default_base_url": "https://api.deepinfra.com/v1/openai"
+    },
+    "novita": {
+      "label": "Novita AI",
+      "api_key_key": "novita_api_key",
+      "base_url_key": "novita_base_url",
+      "default_base_url": "https://api.novita.ai/v3/openai"
+    },
+    "vercel": {
+      "label": "Vercel AI Gateway",
+      "api_key_key": "vercel_api_key",
+      "base_url_key": "vercel_base_url",
+      "default_base_url": "https://ai-gateway.vercel.sh/v1"
+    },
+    "baseten": {
+      "label": "Baseten",
+      "api_key_key": "baseten_api_key",
+      "base_url_key": "baseten_base_url",
+      "default_base_url": "https://inference.baseten.co/v1"
+    },
+    "anymodel": {
+      "label": "AnyModel",
+      "api_key_key": "anymodel_api_key",
+      "base_url_key": "anymodel_base_url",
+      "default_base_url": "https://anymodel.org/v1"
+    },
+    "relay": {
+      "label": "Relay",
+      "api_key_key": "relay_api_key",
+      "base_url_key": "relay_base_url",
+      "default_base_url": "https://codex-relay.codes/v1"
+    },
+    "sambanova": {
+      "label": "SambaNova",
+      "api_key_key": "sambanova_api_key",
+      "base_url_key": "sambanova_base_url",
+      "default_base_url": "https://api.sambanova.ai/v1"
+    },
+    "nebius": {
+      "label": "Nebius AI Studio",
+      "api_key_key": "nebius_api_key",
+      "base_url_key": "nebius_base_url",
+      "default_base_url": "https://api.studio.nebius.com/v1"
+    },
+    "friendli": {
+      "label": "Friendli AI",
+      "api_key_key": "friendli_api_key",
+      "base_url_key": "friendli_base_url",
+      "default_base_url": "https://api.friendli.ai/serverless/v1"
+    },
+    "databricks": {
+      "label": "Databricks Model Serving",
+      "api_key_key": "databricks_api_key",
+      "base_url_key": "databricks_base_url",
+      "default_base_url": "",
+      "_note": "No usable default: every workspace has its own URL (<workspace>/serving-endpoints). The empty default forces the base URL to be given instead of falling through to another vendor's endpoint with this key."
+    },
+    "gemini": {
+      "label": "Google AI Studio (Gemini)",
+      "api_key_key": "gemini_direct_api_key",
+      "base_url_key": "gemini_direct_base_url",
+      "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+      "_note": "Google AI Studio is the console the key comes from; the same Gemini Developer API either name. A credential separate from FreeFlow's Gemini key, for the same reason as groq."
+    },
+    "cohere": {
+      "label": "Cohere",
+      "api_key_key": "cohere_api_key",
+      "base_url_key": "cohere_base_url",
+      "default_base_url": "https://api.cohere.com/compatibility/v1"
+    },
+    "ai21": {
+      "label": "AI21 Labs (Jamba)",
+      "api_key_key": "ai21_api_key",
+      "base_url_key": "ai21_base_url",
+      "default_base_url": "https://api.ai21.com/studio/v1"
+    },
+    "doubao": {
+      "label": "ByteDance Doubao (Volcengine Ark)",
+      "api_key_key": "doubao_api_key",
+      "base_url_key": "doubao_base_url",
+      "default_base_url": "https://ark.cn-beijing.volces.com/api/v3"
+    },
+    "github-models": {
+      "label": "GitHub Models",
+      "api_key_key": "github_models_api_key",
+      "base_url_key": "github_models_base_url",
+      "default_base_url": "https://models.github.ai/inference",
+      "_note": "Auth is a GitHub PAT with the models:read scope, sent as a plain bearer token."
+    },
+    "iflytek-spark": {
+      "label": "iFlytek Spark",
+      "api_key_key": "iflytek_spark_api_key",
+      "base_url_key": "iflytek_spark_base_url",
+      "default_base_url": "https://spark-api-open.xf-yun.com/v1"
+    },
+    "scaleway": {
+      "label": "Scaleway Generative APIs",
+      "api_key_key": "scaleway_api_key",
+      "base_url_key": "scaleway_base_url",
+      "default_base_url": "https://api.scaleway.ai/v1"
+    },
+    "inception": {
+      "label": "Inception (Mercury)",
+      "api_key_key": "inception_api_key",
+      "base_url_key": "inception_base_url",
+      "default_base_url": "https://api.inceptionlabs.ai/v1"
+    }
+  },
+  "regional_base_urls": {
+    "qwen": [
+      "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    ],
+    "moonshot": [
+      "https://api.moonshot.ai/v1",
+      "https://api.moonshot.cn/v1"
+    ],
+    "kimi": [
+      "https://api.kimi.ai/coding/v1",
+      "https://api.kimi.com/coding/v1"
+    ],
+    "minimax": [
+      "https://api.minimax.io/v1",
+      "https://api.minimaxi.com/v1"
+    ],
+    "siliconflow": [
+      "https://api.siliconflow.com/v1",
+      "https://api.siliconflow.cn/v1"
+    ],
+    "xiaomi-tokenplan": [
+      "https://token-plan-cn.xiaomimimo.com/v1",
+      "https://token-plan-sgp.xiaomimimo.com/v1",
+      "https://token-plan-ams.xiaomimimo.com/v1"
+    ]
+  },
+  "secret_labels": {
+    "openai_api_key": "OpenAI API key",
+    "gemini_api_key": "Gemini API key",
+    "groq_api_key": "Groq API key",
+    "omniroute_api_key": "OmniRoute API key",
+    "openrouter_api_key": "OpenRouter API key",
+    "anthropic_api_key": "Anthropic API key",
+    "deepseek_api_key": "DeepSeek API key",
+    "tavily_api_key": "Tavily API key",
+    "brave_search_api_key": "Brave Search API key",
+    "exa_api_key": "Exa API key",
+    "gemini_search_api_key": "Gemini API key (Google AI Studio)"
+  },
+  "secret_env": {
+    "openai_api_key": [
+      "OPENAI_API_KEY"
+    ],
+    "gemini_api_key": [
+      "GEMINI_API_KEY"
+    ],
+    "groq_api_key": [
+      "GROQ_API_KEY"
+    ],
+    "omniroute_api_key": [
+      "OMNIROUTE_API_KEY"
+    ],
+    "omniroute_base_url": [
+      "OMNIROUTE_BASE_URL"
+    ],
+    "omniroute_headers": [
+      "OMNIROUTE_HEADERS"
+    ],
+    "openrouter_api_key": [
+      "OPENROUTER_API_KEY"
+    ],
+    "openrouter_base_url": [
+      "OPENROUTER_BASE_URL"
+    ],
+    "anthropic_api_key": [
+      "ANTHROPIC_API_KEY"
+    ],
+    "anthropic_base_url": [
+      "ANTHROPIC_BASE_URL"
+    ],
+    "deepseek_api_key": [
+      "DEEPSEEK_API_KEY"
+    ],
+    "deepseek_base_url": [
+      "DEEPSEEK_BASE_URL"
+    ],
+    "tavily_api_key": [
+      "TAVILY_API_KEY"
+    ],
+    "brave_search_api_key": [
+      "BRAVE_SEARCH_API_KEY"
+    ],
+    "searxng_base_url": [
+      "SEARXNG_BASE_URL"
+    ],
+    "exa_api_key": [
+      "EXA_API_KEY"
+    ],
+    "gemini_search_api_key": [
+      "GEMINI_SEARCH_API_KEY"
+    ]
+  },
+  "model_defaults": {
+    "kimi": {
+      "fast": "kimi-for-coding",
+      "smart": "k3.1-pro"
+    },
+    "chatgpt": {
+      "fast": "gpt-6.1-sol",
+      "smart": "gpt-6.1-sol"
+    },
+    "openai": {
+      "fast": "gpt-5.6-luna",
+      "smart": "gpt-5.6-luna"
+    },
+    "freeflow": {
+      "fast": "gemini-3.8-flash",
+      "smart": "gemini-3.8-flash"
+    },
+    "anthropic": {
+      "fast": "claude-haiku-4-5",
+      "smart": "claude-sonnet-5"
+    },
+    "deepseek": {
+      "fast": "deepseek-flash",
+      "smart": "deepseek-v4-pro"
+    },
+    "_note": "OpenAI: GPT-5.6 Luna across roles, the cost-optimized tier of the current generation. Anthropic: Haiku fast, Sonnet smart. DeepSeek: Flash fast, Pro smart."
+  },
+  "model_options": {
+    "kimi": [
+      {
+        "value": "k3.1-pro",
+        "label": "Kimi K3.1 Pro",
+        "description": "Flagship coding model, up to 1M context — the smart default"
+      },
+      {
+        "value": "k3.1-pro-highspeed",
+        "label": "Kimi K3.1 Pro Highspeed",
+        "description": "Same model at 2–3× speed; uses about twice the quota"
+      },
+      {
+        "value": "k3",
+        "label": "Kimi K3",
+        "description": "Previous flagship, up to 1M context"
+      },
+      {
+        "value": "k3-256k",
+        "label": "Kimi K3 256K",
+        "description": "256K context; uses about half the quota of K3"
+      },
+      {
+        "value": "kimi-for-coding",
+        "label": "Kimi K2.8 Preview",
+        "description": "Efficient routine development — the fast default"
+      },
+      {
+        "value": "kimi-for-coding-highspeed",
+        "label": "Kimi K2.7 Code Highspeed",
+        "description": "256K context and faster output; uses about 3× quota"
+      }
+    ],
+    "chatgpt": [
+      {
+        "value": "gpt-6.1-sol",
+        "label": "GPT-6.1 Sol"
+      }
+    ],
+    "openai": [
+      {
+        "value": "gpt-5.6-luna",
+        "label": "GPT-5.6 Luna",
+        "description": "Cost-optimized tier, 1M context — the default"
+      },
+      {
+        "value": "gpt-5.6-terra",
+        "label": "GPT-5.6 Terra",
+        "description": "Mid tier: stronger reasoning at moderate cost"
+      },
+      {
+        "value": "gpt-5.6-sol",
+        "label": "GPT-5.6 Sol",
+        "description": "Flagship GPT-5.6 for complex work"
+      },
+      {
+        "value": "gpt-6-astra",
+        "label": "GPT-6 Astra",
+        "description": "Most capable OpenAI model; priced accordingly"
+      },
+      {
+        "value": "gpt-5.4",
+        "label": "GPT-5.4 (legacy)",
+        "description": "Previous flagship; kept as a fallback"
+      },
+      {
+        "value": "gpt-5.4-mini",
+        "label": "GPT-5.4 Mini (legacy)",
+        "description": "Previous fast tier, 400k context; used as fallback"
+      }
+    ],
+    "freeflow": [
+      {
+        "value": "gemini-3.8-flash",
+        "label": "Gemini 3.8 Flash",
+        "description": "Newest stable Flash, 1M context — the default"
+      },
+      {
+        "value": "gemini-3.7-flash",
+        "label": "Gemini 3.7 Flash",
+        "description": "Agentic workhorse of the Gemini 3 family"
+      },
+      {
+        "value": "gemini-3.5-flash",
+        "label": "Gemini 3.5 Flash (legacy)",
+        "description": "Baseline speed, still stable"
+      },
+      {
+        "value": "gemini-3.1-pro-preview",
+        "label": "Gemini 3.1 Pro Preview",
+        "description": "Preview Pro tier: advanced reasoning"
+      },
+      {
+        "value": "gemini-2.5-pro",
+        "label": "Gemini 2.5 Pro",
+        "description": "Deep reasoning for complex tasks"
+      },
+      {
+        "value": "gemini-2.5-flash",
+        "label": "Gemini 2.5 Flash",
+        "description": "Low-latency, high-volume price-performance"
+      },
+      {
+        "value": "openai/gpt-oss-120b",
+        "label": "GPT-OSS 120B",
+        "description": "Open source OpenAI model on Groq, 131k context"
+      },
+      {
+        "value": "openai/gpt-oss-20b",
+        "label": "GPT-OSS 20B",
+        "description": "Smallest GPT-OSS on Groq; fastest to first token"
+      },
+      {
+        "value": "qwen/qwen3.6-27b",
+        "label": "Qwen 3.6 27B",
+        "description": "Current Groq-hosted Qwen, 131k context"
+      },
+      {
+        "value": "moonshotai/kimi-k2-instruct-0905",
+        "label": "Kimi K2",
+        "description": "256k context on Groq"
+      },
+      {
+        "value": "gemini-3-flash-preview",
+        "label": "Gemini 3 Flash Preview",
+        "description": "Earlier Flash preview; kept as an alias target"
+      },
+      {
+        "value": "deepseek-v4-pro",
+        "label": "DeepSeek V4 Pro",
+        "description": "Advanced DeepSeek version via the Groq backend"
+      },
+      {
+        "value": "deepseek-flash",
+        "label": "DeepSeek Flash",
+        "description": "Fast DeepSeek variant via the Groq backend"
+      }
+    ],
+    "anthropic": [
+      {
+        "value": "claude-fable-5-1",
+        "label": "Claude Fable 5.1",
+        "description": "Demanding reasoning and long-horizon agentic work"
+      },
+      {
+        "value": "claude-opus-5",
+        "label": "Claude Opus 5",
+        "description": "Complex agentic coding and enterprise work"
+      },
+      {
+        "value": "claude-sonnet-5",
+        "label": "Claude Sonnet 5",
+        "description": "Best balance of speed and intelligence, 1M context"
+      },
+      {
+        "value": "claude-haiku-4-5",
+        "label": "Claude Haiku 4.5",
+        "description": "Fastest Claude, 200k context"
+      },
+      {
+        "value": "claude-opus-4-8",
+        "label": "Claude Opus 4.8 (legacy)",
+        "description": "Previous Opus generation; still available"
+      },
+      {
+        "value": "claude-sonnet-4-6",
+        "label": "Claude Sonnet 4.6 (legacy)",
+        "description": "Previous Sonnet generation; still available"
+      }
+    ],
+    "deepseek": [
+      {
+        "value": "deepseek-v4-pro",
+        "label": "DeepSeek V4 Pro",
+        "description": "Advanced reasoning and coding, 1M context"
+      },
+      {
+        "value": "deepseek-flash",
+        "label": "DeepSeek Flash",
+        "description": "Fast and cost-effective, 1M context"
+      }
+    ],
+    "openrouter": [
+      {
+        "value": "anthropic/claude-opus-5",
+        "label": "Claude Opus 5",
+        "description": "Most capable Claude for complex agentic work"
+      },
+      {
+        "value": "anthropic/claude-sonnet-5",
+        "label": "Claude Sonnet 5",
+        "description": "Balanced Claude, 1M context"
+      },
+      {
+        "value": "anthropic/claude-haiku-4-5",
+        "label": "Claude Haiku 4.5",
+        "description": "Fast and cost-effective Claude"
+      },
+      {
+        "value": "openai/gpt-5.6-luna",
+        "label": "GPT-5.6 Luna",
+        "description": "Cost-optimized GPT-5.6 via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-5.6-terra",
+        "label": "GPT-5.6 Terra",
+        "description": "Mid-tier GPT-5.6 via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6-astra",
+        "label": "GPT-6 Astra",
+        "description": "Most capable OpenAI model via OpenRouter"
+      },
+      {
+        "value": "google/gemini-3.8-flash",
+        "label": "Gemini 3.8 Flash",
+        "description": "Newest Google Flash, 1M context via OpenRouter"
+      },
+      {
+        "value": "deepseek/deepseek-v4-pro",
+        "label": "DeepSeek V4 Pro",
+        "description": "Advanced DeepSeek model via OpenRouter"
+      },
+      {
+        "value": "moonshotai/kimi-k2-instruct-0905",
+        "label": "Kimi K2",
+        "description": "256k-context open model via OpenRouter"
+      }
+    ]
+  },
+  "freeflow": {
+    "gemini_api_key_key": "gemini_api_key",
+    "groq_api_key_key": "groq_api_key",
+    "aliases": {
+      "gemini 2.5 flash": "gemini-3-flash-preview",
+      "gemini-2.5 flash": "gemini-3-flash-preview",
+      "gemini 3 flash": "gemini-3-flash-preview",
+      "gemini-3 flash": "gemini-3-flash-preview",
+      "gemini 3.1 pro": "gemini-3.1-pro-preview",
+      "gemini 3.1 pro preview": "gemini-3.1-pro-preview",
+      "gemini-3.1 pro": "gemini-3.1-pro-preview",
+      "gemini-3.1 pro preview": "gemini-3.1-pro-preview",
+      "mixtral-8x7b-32768": "openai/gpt-oss-120b",
+      "allam-2-7b": "openai/gpt-oss-120b",
+      "deepseek-r1-distill-llama-70b": "openai/gpt-oss-120b",
+      "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+      "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+      "deepseek chat": "deepseek-flash",
+      "deepseek-chat": "deepseek-flash",
+      "deepseek-v4-flash": "deepseek-flash",
+      "deepseek-v4-flash-vision-exp": "deepseek-flash",
+      "deepseek reasoner": "deepseek-v4-pro",
+      "deepseek-reasoner": "deepseek-v4-pro",
+      "qwen-3-32b": "qwen/qwen3.6-27b",
+      "qwen 3 32b": "qwen/qwen3.6-27b",
+      "qwen/qwen3-32b": "qwen/qwen3.6-27b",
+      "qwen-2.5 coder 32b": "qwen/qwen3.6-27b",
+      "gpt-oss-120b": "openai/gpt-oss-120b",
+      "gpt-oss-20b": "openai/gpt-oss-20b"
+    },
+    "deprecated": [
+      "allam-2-7b",
+      "deepseek-chat",
+      "deepseek-r1-distill-llama-70b",
+      "deepseek-r1-distill-qwen-32b",
+      "llama-3.1-70b-versatile",
+      "llama-3.1-8b-instant",
+      "llama-3.2-3b-preview",
+      "llama-3.3-70b-versatile",
+      "mixtral-8x7b-32768",
+      "qwen-2.5-coder-32b"
+    ],
+    "groq_prefixes": [
+      "llama-",
+      "mixtral-",
+      "gemma",
+      "qwen",
+      "qwen/",
+      "openai/",
+      "deepseek",
+      "moonshotai/"
+    ],
+    "gemini_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "groq_base_url": "https://api.groq.com/openai/v1"
+  },
+  "provider_brands": {
+    "anymodel": "anymodel",
+    "relay": "relay",
+    "openai": "openai",
+    "chatgpt": "openai",
+    "anthropic": "anthropic",
+    "deepseek": "deepseek",
+    "opencode-go": "opencode",
+    "opencode-zen": "opencode",
+    "openrouter": "openrouter",
+    "omniroute": "omniroute",
+    "freeflow": "freeflow",
+    "qwen": "qwen",
+    "moonshot": "moonshot",
+    "kimi": "moonshot",
+    "zhipu": "zhipu",
+    "zai": "zai",
+    "xiaomi": "xiaomi",
+    "xiaomi-tokenplan": "xiaomi",
+    "minimax": "minimax",
+    "lingyiwanwu": "01ai",
+    "stepfun": "stepfun",
+    "siliconflow": "siliconflow",
+    "baichuan": "baichuan",
+    "qianfan": "baidu",
+    "hunyuan": "tencent",
+    "modelscope": "modelscope",
+    "mistral": "mistral",
+    "groq": "groq",
+    "together": "together",
+    "fireworks": "fireworks",
+    "xai": "xai",
+    "perplexity": "perplexity",
+    "cerebras": "cerebras",
+    "deepinfra": "deepinfra",
+    "novita": "novita",
+    "vercel": "vercel",
+    "baseten": "baseten",
+    "sambanova": "sambanova",
+    "nebius": "nebius",
+    "friendli": "friendli",
+    "databricks": "databricks",
+    "gemini": "google",
+    "cohere": "cohere",
+    "ai21": "ai21",
+    "doubao": "bytedance",
+    "github-models": "github",
+    "iflytek-spark": "iflytek",
+    "scaleway": "scaleway",
+    "inception": "inception"
+  },
+  "model_brands": [
+    [
+      "claude|fable|opus|sonnet|haiku",
+      "anthropic"
+    ],
+    [
+      "gpt|chatgpt|codex|(?:^|[^a-z])o[134](?:[^a-z]|$)",
+      "openai"
+    ],
+    [
+      "gemini|gemma",
+      "google"
+    ],
+    [
+      "deepseek",
+      "deepseek"
+    ],
+    [
+      "qwen|qwq",
+      "qwen"
+    ],
+    [
+      "llama",
+      "meta"
+    ],
+    [
+      "mistral|mixtral|codestral|ministral|magistral",
+      "mistral"
+    ],
+    [
+      "grok",
+      "xai"
+    ],
+    [
+      "(?:^|/)k3(?:[.-]|$)|kimi|moonshot",
+      "moonshot"
+    ],
+    [
+      "glm|zhipu",
+      "zhipu"
+    ],
+    [
+      "mimo",
+      "xiaomi"
+    ],
+    [
+      "minimax",
+      "minimax"
+    ],
+    [
+      "command-?r|cohere",
+      "cohere"
+    ],
+    [
+      "jamba",
+      "ai21"
+    ],
+    [
+      "doubao",
+      "bytedance"
+    ],
+    [
+      "ernie",
+      "baidu"
+    ],
+    [
+      "hunyuan",
+      "tencent"
+    ],
+    [
+      "step-",
+      "stepfun"
+    ],
+    [
+      "sonar|perplexity",
+      "perplexity"
+    ],
+    [
+      "nemotron",
+      "nvidia"
+    ],
+    [
+      "mercury",
+      "inception"
+    ]
+  ],
+  "api_settings": [
+    {
+      "key": "request_interval",
+      "label": "Request interval",
+      "description": "Minimum gap between two API request starts. Relay and custom providers are paced by it only after they have answered \"too many requests\"; 0 removes the pacing entirely; a number applies to every provider from the first request, including the direct vendor APIs that are unpaced by default.",
+      "kind": "float",
+      "default": 5.0,
+      "minimum": 0.1,
+      "maximum": 300.0,
+      "unit": "s",
+      "zero_label": "no pacing",
+      "env_var": "AGENT_API_INTERVAL"
+    },
+    {
+      "key": "request_timeout",
+      "label": "Request timeout",
+      "description": "How long one model call may take before it is abandoned.",
+      "kind": "float",
+      "default": 60.0,
+      "minimum": 5.0,
+      "maximum": 1800.0,
+      "unit": "s",
+      "zero_label": "",
+      "env_var": ""
+    },
+    {
+      "key": "max_retries",
+      "label": "Retry attempts",
+      "description": "How many times one failed call is tried before the step fails.",
+      "kind": "int",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 10,
+      "unit": "attempts",
+      "zero_label": "",
+      "env_var": ""
+    },
+    {
+      "key": "retry_base_delay",
+      "label": "Retry backoff",
+      "description": "The first retry waits this long; every further retry doubles it.",
+      "kind": "float",
+      "default": 2.0,
+      "minimum": 0.0,
+      "maximum": 120.0,
+      "unit": "s",
+      "zero_label": "",
+      "env_var": ""
+    },
+    {
+      "key": "dynamic_models",
+      "label": "Dynamic model loading",
+      "description": "Discover the model catalog from the provider's /v1/models on every launch. Off keeps the built-in catalog and never calls the endpoint.",
+      "kind": "bool",
+      "default": true,
+      "minimum": 0.0,
+      "maximum": 0.0,
+      "unit": "",
+      "zero_label": "",
+      "env_var": ""
+    },
+    {
+      "key": "response_cache",
+      "label": "Response cache",
+      "description": "Reuse a model reply when an identical prompt repeats in a run.",
+      "kind": "bool",
+      "default": true,
+      "minimum": 0.0,
+      "maximum": 0.0,
+      "unit": "",
+      "zero_label": "",
+      "env_var": ""
+    },
+    {
+      "key": "model_fallbacks",
+      "label": "Model fallbacks",
+      "description": "Switch to another model of the same provider when the selected one fails at runtime.",
+      "kind": "bool",
+      "default": false,
+      "minimum": 0.0,
+      "maximum": 0.0,
+      "unit": "",
+      "zero_label": "",
+      "env_var": ""
+    }
+  ]
+}

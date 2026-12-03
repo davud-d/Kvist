@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel.agent.agent_state import AgentConfig
+from kernel.llm.catalog import CATALOG
 from kernel.config.user_config import get_saved_api_settings, save_api_settings
 
 Number = int | float
@@ -48,83 +49,8 @@ class ApiSetting:
     env_var: str = ""
 
 
-API_SETTINGS: tuple[ApiSetting, ...] = (
-    ApiSetting(
-        key="request_interval",
-        label="Request interval",
-        description=(
-            "Minimum gap between two API request starts. Relay and custom "
-            "providers are paced by it only after they have answered \"too many "
-            "requests\"; 0 removes the pacing entirely; a number applies to every "
-            "provider from the first request, including the direct vendor APIs "
-            "that are unpaced by default."
-        ),
-        kind="float",
-        default=5.0,
-        minimum=0.1,
-        maximum=300.0,
-        unit="s",
-        zero_label="no pacing",
-        env_var="AGENT_API_INTERVAL",
-    ),
-    ApiSetting(
-        key="request_timeout",
-        label="Request timeout",
-        description="How long one model call may take before it is abandoned.",
-        kind="float",
-        default=60.0,
-        minimum=5.0,
-        maximum=1800.0,
-        unit="s",
-    ),
-    ApiSetting(
-        key="max_retries",
-        label="Retry attempts",
-        description="How many times one failed call is tried before the step fails.",
-        kind="int",
-        default=2,
-        minimum=1,
-        maximum=10,
-        unit="attempts",
-    ),
-    ApiSetting(
-        key="retry_base_delay",
-        label="Retry backoff",
-        description="The first retry waits this long; every further retry doubles it.",
-        kind="float",
-        default=2.0,
-        minimum=0.0,
-        maximum=120.0,
-        unit="s",
-    ),
-    ApiSetting(
-        key="dynamic_models",
-        label="Dynamic model loading",
-        description=(
-            "Discover the model catalog from the provider's /v1/models on every "
-            "launch. Off keeps the built-in catalog and never calls the endpoint."
-        ),
-        kind="bool",
-        default=True,
-    ),
-    ApiSetting(
-        key="response_cache",
-        label="Response cache",
-        description="Reuse a model reply when an identical prompt repeats in a run.",
-        kind="bool",
-        default=True,
-    ),
-    ApiSetting(
-        key="model_fallbacks",
-        label="Model fallbacks",
-        description=(
-            "Switch to another model of the same provider when the selected one "
-            "fails at runtime."
-        ),
-        kind="bool",
-        default=False,
-    ),
-)
+# The knobs themselves are catalog.json data, read by the native program too.
+API_SETTINGS: tuple[ApiSetting, ...] = tuple(ApiSetting(**entry) for entry in CATALOG["api_settings"])
 
 _BY_KEY: dict[str, ApiSetting] = {setting.key: setting for setting in API_SETTINGS}
 

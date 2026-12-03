@@ -296,9 +296,10 @@ contact are below; all paths are under `kernel/`.
 
 | What | Where | Address | When |
 | --- | --- | --- | --- |
-| Model requests (your prompts, file excerpts, command output) | `llm/llm_clients.py`: `OPENROUTER_DEFAULT_BASE_URL`, `ANTHROPIC_DEFAULT_BASE_URL`, `DEEPSEEK_DEFAULT_BASE_URL`, `_GEMINI_OPENAI_BASE_URL`, `_GROQ_OPENAI_BASE_URL`; `AnthropicCompatibleClient.__init__` (fallback) | `openrouter.ai`, `api.anthropic.com`, `api.deepseek.com`, `generativelanguage.googleapis.com`, `api.groq.com` | Only the provider you selected |
-| OpenAI | the `openai` SDK default, no address in `kernel/` (`llm/llm_clients.py`: `resolve_openai_accessible_models`) | `api.openai.com/v1` | Only if OpenAI is your provider |
-| Other providers | `llm/provider_registry.py`: `MANUAL_OPENAI_PROVIDERS`; `llm/llm_clients.py`: `REGIONAL_BASE_URL_CANDIDATES` | full list below | Only the provider you selected |
+| Model requests (your prompts, file excerpts, command output) | `llm/catalog.json`: `core_providers` (`default_base_url`), `freeflow` (`gemini_base_url`, `groq_base_url`); `llm/llm_clients.py`: `AnthropicCompatibleClient.__init__` (fallback) | `openrouter.ai`, `api.anthropic.com`, `api.deepseek.com`, `generativelanguage.googleapis.com`, `api.groq.com` | Only the provider you selected |
+| OpenAI | the `openai` SDK default (`llm/llm_clients.py`: `resolve_openai_accessible_models`); the native program reads it from `llm/catalog.json`: `core_providers.openai` | `api.openai.com/v1` | Only if OpenAI is your provider |
+| Other providers | `llm/catalog.json`: `manual_providers`, `regional_base_urls` | full list below | Only the provider you selected |
+| A provider's model list, an OpenAI key check (native program) | `session-rs/src/http.rs`, addresses from `llm/catalog.json` | the `/models` of the provider asked about | Only when a settings or first-run screen lists models or saves an OpenAI key |
 | Your own endpoint | `llm/custom_provider.py`: `normalize_base_url` | the address you typed | Only if you added one |
 | ChatGPT plan sign-in | `providers/chatgpt_endpoints.py`: `ISSUER`, `RESOURCE` | `auth.openai.com`, `api.openai.com/v1` | Only if you sign in with a ChatGPT plan |
 | Update check | `config/self_update.py`: `RELEASE_API` | `api.github.com` (a plain GET of the release list, nothing about you in the body) | Shortly after start, then every 6 hours until a new version is found; `auto_update: false` or `KVIST_AUTO_UPDATE=0` turns it off |
@@ -318,61 +319,61 @@ the docstring of `config/theme.py`) and are never requested.
 <details>
 <summary>Every provider address (40 in the registry, 13 regional alternatives)</summary>
 
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["opencode-go"]`: https://opencode.ai/inference/go/openai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["opencode-zen"]`: https://opencode.ai/zen/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["qwen"]`: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["moonshot"]`: https://api.moonshot.ai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS[KIMI_PROVIDER]`: https://api.kimi.ai/coding/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["zhipu"]`: https://open.bigmodel.cn/api/paas/v4
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["zai"]`: https://api.z.ai/api/paas/v4
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["xiaomi"]`: https://api.xiaomimimo.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["xiaomi-tokenplan"]`: https://token-plan-cn.xiaomimimo.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["minimax"]`: https://api.minimax.io/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["lingyiwanwu"]`: https://api.lingyiwanwu.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["stepfun"]`: https://api.stepfun.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["siliconflow"]`: https://api.siliconflow.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["baichuan"]`: https://api.baichuan-ai.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["qianfan"]`: https://qianfan.baidubce.com/v2
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["hunyuan"]`: https://api.hunyuan.cloud.tencent.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["modelscope"]`: https://api-inference.modelscope.cn/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["mistral"]`: https://api.mistral.ai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["groq"]`: https://api.groq.com/openai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["together"]`: https://api.together.xyz/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["fireworks"]`: https://api.fireworks.ai/inference/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["xai"]`: https://api.x.ai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["perplexity"]`: https://api.perplexity.ai
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["cerebras"]`: https://api.cerebras.ai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["deepinfra"]`: https://api.deepinfra.com/v1/openai
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["novita"]`: https://api.novita.ai/v3/openai
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["vercel"]`: https://ai-gateway.vercel.sh/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["baseten"]`: https://inference.baseten.co/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["sambanova"]`: https://api.sambanova.ai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["nebius"]`: https://api.studio.nebius.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["friendli"]`: https://api.friendli.ai/serverless/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["gemini"]`: https://generativelanguage.googleapis.com/v1beta/openai/
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["cohere"]`: https://api.cohere.com/compatibility/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["ai21"]`: https://api.ai21.com/studio/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["doubao"]`: https://ark.cn-beijing.volces.com/api/v3
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["github-models"]`: https://models.github.ai/inference
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["iflytek-spark"]`: https://spark-api-open.xf-yun.com/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["scaleway"]`: https://api.scaleway.ai/v1
-- `provider_registry.py`, `MANUAL_OPENAI_PROVIDERS["inception"]`: https://api.inceptionlabs.ai/v1
+- `llm/catalog.json`, `manual_providers["opencode-go"]`: https://opencode.ai/inference/go/openai/v1
+- `llm/catalog.json`, `manual_providers["opencode-zen"]`: https://opencode.ai/zen/v1
+- `llm/catalog.json`, `manual_providers["qwen"]`: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+- `llm/catalog.json`, `manual_providers["moonshot"]`: https://api.moonshot.ai/v1
+- `llm/catalog.json`, `manual_providers["kimi"]`: https://api.kimi.ai/coding/v1
+- `llm/catalog.json`, `manual_providers["zhipu"]`: https://open.bigmodel.cn/api/paas/v4
+- `llm/catalog.json`, `manual_providers["zai"]`: https://api.z.ai/api/paas/v4
+- `llm/catalog.json`, `manual_providers["xiaomi"]`: https://api.xiaomimimo.com/v1
+- `llm/catalog.json`, `manual_providers["xiaomi-tokenplan"]`: https://token-plan-cn.xiaomimimo.com/v1
+- `llm/catalog.json`, `manual_providers["minimax"]`: https://api.minimax.io/v1
+- `llm/catalog.json`, `manual_providers["lingyiwanwu"]`: https://api.lingyiwanwu.com/v1
+- `llm/catalog.json`, `manual_providers["stepfun"]`: https://api.stepfun.com/v1
+- `llm/catalog.json`, `manual_providers["siliconflow"]`: https://api.siliconflow.com/v1
+- `llm/catalog.json`, `manual_providers["baichuan"]`: https://api.baichuan-ai.com/v1
+- `llm/catalog.json`, `manual_providers["qianfan"]`: https://qianfan.baidubce.com/v2
+- `llm/catalog.json`, `manual_providers["hunyuan"]`: https://api.hunyuan.cloud.tencent.com/v1
+- `llm/catalog.json`, `manual_providers["modelscope"]`: https://api-inference.modelscope.cn/v1
+- `llm/catalog.json`, `manual_providers["mistral"]`: https://api.mistral.ai/v1
+- `llm/catalog.json`, `manual_providers["groq"]`: https://api.groq.com/openai/v1
+- `llm/catalog.json`, `manual_providers["together"]`: https://api.together.xyz/v1
+- `llm/catalog.json`, `manual_providers["fireworks"]`: https://api.fireworks.ai/inference/v1
+- `llm/catalog.json`, `manual_providers["xai"]`: https://api.x.ai/v1
+- `llm/catalog.json`, `manual_providers["perplexity"]`: https://api.perplexity.ai
+- `llm/catalog.json`, `manual_providers["cerebras"]`: https://api.cerebras.ai/v1
+- `llm/catalog.json`, `manual_providers["deepinfra"]`: https://api.deepinfra.com/v1/openai
+- `llm/catalog.json`, `manual_providers["novita"]`: https://api.novita.ai/v3/openai
+- `llm/catalog.json`, `manual_providers["vercel"]`: https://ai-gateway.vercel.sh/v1
+- `llm/catalog.json`, `manual_providers["baseten"]`: https://inference.baseten.co/v1
+- `llm/catalog.json`, `manual_providers["sambanova"]`: https://api.sambanova.ai/v1
+- `llm/catalog.json`, `manual_providers["nebius"]`: https://api.studio.nebius.com/v1
+- `llm/catalog.json`, `manual_providers["friendli"]`: https://api.friendli.ai/serverless/v1
+- `llm/catalog.json`, `manual_providers["gemini"]`: https://generativelanguage.googleapis.com/v1beta/openai/
+- `llm/catalog.json`, `manual_providers["cohere"]`: https://api.cohere.com/compatibility/v1
+- `llm/catalog.json`, `manual_providers["ai21"]`: https://api.ai21.com/studio/v1
+- `llm/catalog.json`, `manual_providers["doubao"]`: https://ark.cn-beijing.volces.com/api/v3
+- `llm/catalog.json`, `manual_providers["github-models"]`: https://models.github.ai/inference
+- `llm/catalog.json`, `manual_providers["iflytek-spark"]`: https://spark-api-open.xf-yun.com/v1
+- `llm/catalog.json`, `manual_providers["scaleway"]`: https://api.scaleway.ai/v1
+- `llm/catalog.json`, `manual_providers["inception"]`: https://api.inceptionlabs.ai/v1
 
 Regional alternatives, tried for the same provider:
 
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["qwen"]`: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["qwen"]`: https://dashscope.aliyuncs.com/compatible-mode/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["moonshot"]`: https://api.moonshot.ai/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["moonshot"]`: https://api.moonshot.cn/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["moonshot"]`: https://api.kimi.ai/coding/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["moonshot"]`: https://api.kimi.com/coding/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["minimax"]`: https://api.minimax.io/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["minimax"]`: https://api.minimaxi.com/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["siliconflow"]`: https://api.siliconflow.com/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["siliconflow"]`: https://api.siliconflow.cn/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["xiaomi-tokenplan"]`: https://token-plan-cn.xiaomimimo.com/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["xiaomi-tokenplan"]`: https://token-plan-sgp.xiaomimimo.com/v1
-- `llm_clients.py`, `REGIONAL_BASE_URL_CANDIDATES["xiaomi-tokenplan"]`: https://token-plan-ams.xiaomimimo.com/v1
+- `llm/catalog.json`, `regional_base_urls["qwen"]`: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+- `llm/catalog.json`, `regional_base_urls["qwen"]`: https://dashscope.aliyuncs.com/compatible-mode/v1
+- `llm/catalog.json`, `regional_base_urls["moonshot"]`: https://api.moonshot.ai/v1
+- `llm/catalog.json`, `regional_base_urls["moonshot"]`: https://api.moonshot.cn/v1
+- `llm/catalog.json`, `regional_base_urls["kimi"]`: https://api.kimi.ai/coding/v1
+- `llm/catalog.json`, `regional_base_urls["kimi"]`: https://api.kimi.com/coding/v1
+- `llm/catalog.json`, `regional_base_urls["minimax"]`: https://api.minimax.io/v1
+- `llm/catalog.json`, `regional_base_urls["minimax"]`: https://api.minimaxi.com/v1
+- `llm/catalog.json`, `regional_base_urls["siliconflow"]`: https://api.siliconflow.com/v1
+- `llm/catalog.json`, `regional_base_urls["siliconflow"]`: https://api.siliconflow.cn/v1
+- `llm/catalog.json`, `regional_base_urls["xiaomi-tokenplan"]`: https://token-plan-cn.xiaomimimo.com/v1
+- `llm/catalog.json`, `regional_base_urls["xiaomi-tokenplan"]`: https://token-plan-sgp.xiaomimimo.com/v1
+- `llm/catalog.json`, `regional_base_urls["xiaomi-tokenplan"]`: https://token-plan-ams.xiaomimimo.com/v1
 
 </details>
 
