@@ -20,6 +20,12 @@ checkout's build, and passes its own core in `KVIST_CORE_CMD`. Run directly,
 core's stderr goes to `kvist-glass-core-<pid>.log` in the temporary folder
 (the core connection is Classic's `core.rs`, shared).
 
+The screen and the input are there before the core is. A plain `kvist` in a
+terminal opens Space without importing the core first (`kernel/launcher.py`),
+and the message can be written while the core starts, which the line under the
+input says. Enter pressed meanwhile sends it as soon as the core is ready;
+editing the text or pressing Esc takes that Enter back.
+
 ## What is on the screen
 
 - **The first screen**: until the first message there is no side panel; the

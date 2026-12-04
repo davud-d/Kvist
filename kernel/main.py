@@ -766,6 +766,14 @@ from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandR
 from kernel.sandbox.executor import SafeExecutor
 from interactive_screen import InteractiveScreen
 from kernel.context.language_utils import choose_localized_text, detect_request_language
+from kernel.launcher import (
+    APP_ROOT as _APP_ROOT,
+    SWITCH_CODE as _TUI_SWITCH_CODE,
+    core_command as _core_command,
+    find_space,
+    frontend_environment as _frontend_environment,
+    take_pending_switch,
+)
 from kernel.llm.catalog import CATALOG
 from kernel.llm.provider_headers import headers_command
 from kernel.llm.llm_clients import (
@@ -1127,14 +1135,7 @@ def parse_tui_choice(raw: str, current: str) -> str | None:
 # PyInstaller unpacks bundled data under sys._MEIPASS at the same relative paths
 # as the repository (and a wheel installs them so too). Either way the Ink UI is
 # the single file `npm run build` makes in frontends/tui/ink.
-_APP_ROOT = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent.parent)
 _TUI_ENTRY = _APP_ROOT / "frontends" / "tui" / "ink" / "dist-ui" / "kvist-tui.mjs"
-# The source-checkout core command; kernel/__main__.py works from any cwd.
-_CORE_ENTRY = Path(__file__).resolve().parent / "__main__.py"
-# Exit code the Ink app uses for "/tui": the user chose another interface. Which
-# one travels in the file named by KVIST_SWITCH_FILE, so the code stays the same
-# however many interfaces there are.
-_TUI_SWITCH_CODE = 64
 # Exit code of the setup screen's "More providers": the classic terminal has the whole catalog,
 # so the launcher carries on there without saving an interface.
 _TUI_SETUP_CLASSIC_CODE = 65
@@ -1297,23 +1298,6 @@ def launch_codex(args: argparse.Namespace, frontend: str) -> int | None:
         if code != _TUI_SWITCH_CODE:
             return code
         return _switch_frontend(switch_file, args)
-
-
-# Kvist Space (frontends/tui/space): a Rust program, built with `cargo build --release`.
-_SPACE_BUILD = (
-    _APP_ROOT / "frontends" / "tui" / "space" / "target" / "release"
-    / ("kvist-space.exe" if os.name == "nt" else "kvist-space")
-)
-
-
-def find_space() -> str | None:
-    """Space's program: ``KVIST_SPACE``, then ``kvist-space`` on PATH, then a checkout's build."""
-    import shutil
-
-    for candidate in (os.environ.get("KVIST_SPACE"), shutil.which("kvist-space"), str(_SPACE_BUILD)):
-        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return None
 
 
 def launch_space(args: argparse.Namespace) -> int | None:
@@ -1548,43 +1532,6 @@ def needs_setup(args: argparse.Namespace) -> bool:
         # The provider is the server's business.
         return False
     return not (args.provider or os.getenv("AGENT_LLM_PROVIDER") or get_saved_provider_or_none())
-
-
-def _core_command(args: argparse.Namespace) -> list[str]:
-    """What a frontend runs as the core: this program, which with --remote is the ssh proxy."""
-    core = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(_CORE_ENTRY)]
-    if not args.remote:
-        return core
-    # A saved machine is looked up again by the proxy, which then records its sessions under that name.
-    if args.machine:
-        core += ["--machine", args.machine, "--remote-workspace", args.remote_workspace]
-    else:
-        core += ["--remote", args.remote, "--remote-workspace", args.remote_workspace]
-        if args.remote_key:
-            core += ["--remote-key", args.remote_key]
-    if args.open_session:
-        core += ["--open-session", args.open_session]
-    return core
-
-
-def _frontend_environment(args: argparse.Namespace, core: list[str], **extra: str) -> dict[str, str]:
-    """The environment of an interface this launcher starts: its core, and what else it is told.
-
-    ``KVIST_SESSION_CMD`` lets it run one-shot session operations in the native session
-    program without starting the core. It is named only for a core on this machine: with
-    ``--remote`` the sessions are the server's, and an inherited value would answer for
-    the local stand-in folder instead.
-    """
-    import json
-
-    from kernel.session.native import SESSION_CMD_ENV, find_session_binary
-
-    env = {**os.environ, "KVIST_CORE_CMD": json.dumps(core), **extra}
-    env.pop(SESSION_CMD_ENV, None)
-    binary = None if args.remote else find_session_binary()
-    if binary is not None:
-        env[SESSION_CMD_ENV] = json.dumps([binary])
-    return env
 
 
 def _launch_workspace(args: argparse.Namespace) -> Path:
@@ -5422,6 +5369,18 @@ def main() -> None:
             tray_bar.install()
         except (OSError, ValueError) as error:
             print(f"Could not add the Kvist icon to the status bar: {error}", file=sys.stderr)
+    # Space opened without the core (kernel/launcher.py) and the person picked another interface in it.
+    switched = take_pending_switch()
+    if switched is not None:
+        import shutil
+
+        try:
+            exit_code = _switch_frontend(switched, args)
+        finally:
+            shutil.rmtree(switched.parent, ignore_errors=True)
+        if exit_code is not None:
+            raise SystemExit(exit_code)
+        args.frontend = "terminal"
     # An explicit --frontend terminal is respected unless setup itself was asked for.
     first_run = args.setup or args.installer or (needs_setup(args) and args.frontend != "terminal")
     if args.installer and not os.environ.get("KVIST_INSTALL_SCRIPT"):

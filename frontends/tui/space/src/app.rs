@@ -85,6 +85,8 @@ pub struct App {
     pub answer: Input,
     pub core: Option<Core>,
     pub core_error: Option<String>,
+    /// Enter was pressed while the core was starting: the input is sent when it says hello.
+    pub send_when_ready: bool,
     starting: Option<Receiver<Result<Core, String>>>,
     history: Option<Receiver<Result<History, String>>>,
     input_history: Option<Receiver<Result<Vec<String>, String>>>,
@@ -134,6 +136,7 @@ impl App {
             answer: Input::default(),
             core: None,
             core_error: None,
+            send_when_ready: false,
             starting: None,
             history: None,
             input_history: None,
@@ -265,6 +268,7 @@ impl App {
         for event in events {
             self.on_core(&event, now);
         }
+        self.send_held(now);
         if let Some(why) = gone {
             let log = self.core.as_ref().map(|c| c.log.display().to_string()).unwrap_or_default();
             self.core = None;
@@ -340,9 +344,11 @@ impl App {
         if self.text_dialog() {
             return self.answer.insert(text);
         }
-        if self.session.asks.front().is_some() || !self.session.ready || self.session.closed.is_some() {
+        if self.session.asks.front().is_some() || self.core_error.is_some() && !self.session.ready || self.session.closed.is_some() {
             return;
         }
+        // A paste changes the message, so it is no longer the one Enter was pressed on.
+        self.send_when_ready = false;
         if text.is_empty() {
             return self.paste_from_clipboard(now);
         }
@@ -607,9 +613,8 @@ impl App {
         if ctrl && key.code == KeyCode::Char('c') {
             return self.interrupt(now);
         }
-        // Until the core says hello there is no input to type into.
         if !self.session.ready {
-            return;
+            return self.starting_key(key, now);
         }
         if !keeps_selection(&key) {
             self.selection = None;
@@ -650,27 +655,64 @@ impl App {
         }
         match key.code {
             KeyCode::Esc => self.stop(now),
-            KeyCode::Char('v') if ctrl => self.paste_from_clipboard(now),
-            KeyCode::Backspace if !ctrl && !alt && attach::marker_before(&self.input.text, self.input.cursor).is_some() => {
-                let start = attach::marker_before(&self.input.text, self.input.cursor).unwrap_or(self.input.cursor);
-                self.input.text.replace_range(start..self.input.cursor, "");
-                self.input.cursor = start;
-            }
-            KeyCode::Enter if alt || shift || ctrl => self.input.insert("\n"),
-            KeyCode::Char('j') if ctrl => self.input.insert("\n"),
-            KeyCode::Enter => self.enter(now),
-            KeyCode::Up => self.input.up(),
-            KeyCode::Down => self.input.down(),
+            KeyCode::Enter if !(alt || shift || ctrl) => self.enter(now),
             KeyCode::PageUp => self.scroll += 10,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
             KeyCode::End if ctrl => self.scroll = 0,
             KeyCode::Home if ctrl => self.scroll = usize::MAX / 2,
             KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
             KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
+            _ => self.write_key(key, now),
+        }
+    }
+
+    /// The keys that write the message, the same before and after the core is up.
+    fn write_key(&mut self, key: KeyEvent, now: Instant) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Char('v') if ctrl => self.paste_from_clipboard(now),
+            KeyCode::Backspace if !ctrl && !alt && attach::marker_before(&self.input.text, self.input.cursor).is_some() => {
+                let start = attach::marker_before(&self.input.text, self.input.cursor).unwrap_or(self.input.cursor);
+                self.input.text.replace_range(start..self.input.cursor, "");
+                self.input.cursor = start;
+            }
+            // Only a modified Enter gets here: a new line.
+            KeyCode::Enter => self.input.insert("\n"),
+            KeyCode::Char('j') if ctrl => self.input.insert("\n"),
+            KeyCode::Up => self.input.up(),
+            KeyCode::Down => self.input.down(),
             _ => edit(&mut self.input, key),
         }
         if matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete) {
             self.pick = 0;
+        }
+    }
+
+    /// The core is still starting: the message can be written already, and Enter holds it until hello.
+    fn starting_key(&mut self, key: KeyEvent, now: Instant) {
+        // A core that failed to start will take nothing.
+        if self.core_error.is_some() {
+            return;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let modified = key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Enter if !modified => self.send_when_ready = !self.input.text.trim().is_empty(),
+            KeyCode::Esc => self.send_when_ready = false,
+            KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
+            _ => {
+                self.send_when_ready = false;
+                self.write_key(key, now);
+            }
+        }
+    }
+
+    /// Sends what Enter held while the core was starting, once it is up.
+    fn send_held(&mut self, now: Instant) {
+        if self.send_when_ready && self.session.ready {
+            self.send_when_ready = false;
+            self.enter(now);
         }
     }
 
@@ -1140,11 +1182,52 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
-    #[test]
-    fn keys_wait_for_the_core_but_ctrl_c_still_works() {
+    fn starting_app(typed: &str) -> App {
         let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
-        app.on_key(key(KeyCode::Char('x')), Instant::now());
-        assert!(app.input.is_empty(), "nothing to type into while the core starts");
+        for c in typed.chars() {
+            app.on_key(key(KeyCode::Char(c)), Instant::now());
+        }
+        app
+    }
+
+    fn say_hello(app: &mut App) {
+        app.session.apply(&json!({"type": "hello", "session": "s", "commands": ["new"]}), Instant::now(), false);
+        app.send_held(Instant::now());
+    }
+
+    #[test]
+    fn a_message_can_be_written_while_the_core_starts() {
+        let mut app = starting_app("hi");
+        assert_eq!(app.input.text, "hi");
+        say_hello(&mut app);
+        assert_eq!(app.input.text, "hi", "without Enter it stays in the field");
+        assert!(app.session.items.is_empty());
+    }
+
+    #[test]
+    fn enter_before_hello_sends_once_the_core_is_up() {
+        let mut app = starting_app("hi");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(app.send_when_ready && app.session.items.is_empty());
+        say_hello(&mut app);
+        assert!(matches!(&app.session.items[0], Item::User(t) if t == "hi"));
+        assert!(app.input.is_empty() && !app.send_when_ready);
+    }
+
+    #[test]
+    fn editing_or_esc_takes_back_a_held_enter() {
+        for back in [KeyCode::Char('!'), KeyCode::Backspace, KeyCode::Esc] {
+            let mut app = starting_app("hi");
+            app.on_key(key(KeyCode::Enter), Instant::now());
+            app.on_key(key(back), Instant::now());
+            say_hello(&mut app);
+            assert!(app.session.items.is_empty(), "{back:?} sent the message anyway");
+        }
+    }
+
+    #[test]
+    fn ctrl_c_works_while_the_core_starts() {
+        let mut app = starting_app("");
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         app.on_key(ctrl_c, Instant::now());
         app.on_key(ctrl_c, Instant::now());

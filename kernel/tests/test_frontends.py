@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from kernel.protocol import frontends
-from kernel import main
+from kernel import launcher, main
 from kernel.agent.agent import LocalAgent
 from kernel.agent.agent_state import AgentConfig
 from kernel.protocol.event_session import EventSession
@@ -533,10 +533,13 @@ def test_the_ui_bundle_is_looked_up_under_the_packaged_data_dir(monkeypatch, tmp
 
     monkeypatch.setattr(main.sys, "_MEIPASS", str(tmp_path), raising=False)
     try:
+        # The data folder is worked out in kernel.launcher, which main takes it from.
+        importlib.reload(launcher)
         reloaded = importlib.reload(main)
         assert reloaded._TUI_ENTRY == tmp_path / "frontends" / "tui" / "ink" / "dist-ui" / "kvist-tui.mjs"
     finally:
         monkeypatch.delattr(main.sys, "_MEIPASS", raising=False)
+        importlib.reload(launcher)
         importlib.reload(main)
 
 
@@ -1081,7 +1084,7 @@ def test_space_without_a_build_falls_back_and_says_why(monkeypatch, tmp_path, ca
     _space(monkeypatch, tmp_path)
     monkeypatch.setattr(subprocess, "call", lambda command, env: pytest.fail("must not start"))
     monkeypatch.setenv("KVIST_SPACE", str(tmp_path / "missing"))
-    monkeypatch.setattr(main, "_SPACE_BUILD", tmp_path / "missing")
+    monkeypatch.setattr(launcher, "SPACE_BUILD", tmp_path / "missing")
     monkeypatch.setattr("shutil.which", lambda name: None)
     assert main.launch_space(_tui_args(frontend="space")) is None
     assert "frontends/tui/space" in capsys.readouterr().err

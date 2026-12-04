@@ -182,7 +182,7 @@ impl App {
         }
         self.status_line(frame.buffer_mut(), areas.status, now);
         self.attachment_strip(frame.buffer_mut(), areas.strip);
-        let cursor = self.input_box(frame.buffer_mut(), areas.input, now);
+        let cursor = self.input_box(frame.buffer_mut(), areas.input);
         self.footer(frame.buffer_mut(), areas.footer, now);
         if let Some(area) = areas.sidebar {
             let panel = Panel {
@@ -353,11 +353,14 @@ impl App {
     }
 
     /// The input box; returns where the cursor goes.
-    fn input_box(&self, buf: &mut Buffer, area: Rect, now: Instant) -> Option<Position> {
+    fn input_box(&self, buf: &mut Buffer, area: Rect) -> Option<Position> {
         let p = self.palette;
         fill(buf, area, Style::default().bg(p.black));
-        if !self.session.ready {
-            self.starting_box(buf, area, now);
+        // While the core starts the message can be written already; only a failed start takes the field away.
+        if !self.session.ready
+            && let Some(error) = &self.core_error
+        {
+            self.failed_box(buf, area, error);
             return None;
         }
         if let Some(notice) = &self.session.closed {
@@ -391,27 +394,29 @@ impl App {
         put(buf, area.x + 2, area.y + 1, &fit(text, inner, false), inner, Style::default().fg(p.gray).bg(p.black));
     }
 
-    /// In the input's place while the core starts (it takes a few seconds), or why it could not.
-    fn starting_box(&self, buf: &mut Buffer, area: Rect, now: Instant) {
+    /// In the input's place when the core could not start: why.
+    fn failed_box(&self, buf: &mut Buffer, area: Rect, error: &str) {
         let p = self.palette;
         frame_box(buf, area, Style::default().fg(p.faint).bg(p.black));
         let inner = usize::from(area.width.saturating_sub(4));
-        let (text, style) = match &self.core_error {
-            Some(error) => (format!("Kvist couldn't start: {error}"), Style::default().fg(p.red)),
-            None => (format!("{} Kvist is starting up, just a moment{}", spinner(now, self.start), glyphs().ellipsis), Style::default().fg(p.gray)),
-        };
-        put(buf, area.x + 2, area.y + 1, &fit(&text, inner, false), inner, style);
+        let text = format!("{}: {error}", strings().start_failed);
+        put(buf, area.x + 2, area.y + 1, &fit(&text, inner, false), inner, Style::default().fg(p.red));
     }
 
     fn footer(&self, buf: &mut Buffer, area: Rect, now: Instant) {
         let p = self.palette;
         let s = strings();
-        let left = [self.session.role.as_str(), self.session.model.as_str(), self.session.effort.as_str()]
-            .iter()
-            .filter(|x| !x.is_empty() && **x != "false")
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let left = if self.session.ready || self.core_error.is_some() {
+            [self.session.role.as_str(), self.session.model.as_str(), self.session.effort.as_str()]
+                .iter()
+                .filter(|x| !x.is_empty() && **x != "false")
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else {
+            let waiting = if self.send_when_ready { s.starting_queued } else { s.starting };
+            format!("{} {waiting}{}", spinner(now, self.start), glyphs().ellipsis)
+        };
         // Enter, new lines and quitting need no words; only a selection says how to copy it, as Claude Code does.
         let right = if self.selection.is_some() { s.copy_hint.to_string() } else { String::new() };
         // The scanner stands a little in from the right edge; the copy hint takes its place.

@@ -71,4 +71,9 @@ if "--web-bridge" in sys.argv:
     _bridge_main()
     raise SystemExit
 
+# A plain `kvist` that opens Space needs none of the core to draw its screen and take typing.
+from kernel.launcher import open_space_directly
+
+open_space_directly(sys.argv[1:])
+
 runpy.run_module("kernel.main", run_name="__main__", alter_sys=True)

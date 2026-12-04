@@ -52,6 +52,10 @@ pub struct Strings {
     pub stopped: &'static str,
     pub welcome: &'static str,
     pub heist_line: &'static str,
+    /// Under the input while the core starts, and once a message is waiting for it.
+    pub starting: &'static str,
+    pub starting_queued: &'static str,
+    pub start_failed: &'static str,
 }
 
 const EN: Strings = Strings {
@@ -103,6 +107,9 @@ const EN: Strings = Strings {
     stopped: "Stopped",
     welcome: "an agent over your files, the web and your terminal",
     heist_line: "Not my keys. Don't ask where I got them.",
+    starting: "Kvist is starting",
+    starting_queued: "Kvist is starting · your message goes as soon as it is ready",
+    start_failed: "Kvist couldn't start",
 };
 
 const RU: Strings = Strings {
@@ -154,6 +161,9 @@ const RU: Strings = Strings {
     stopped: "Остановлено",
     welcome: "агент для твоих файлов, интернета и терминала",
     heist_line: "Ключи не мои. Не спрашивай, откуда.",
+    starting: "Kvist запускается",
+    starting_queued: "Kvist запускается · сообщение уйдёт, как только она будет готова",
+    start_failed: "Kvist не смогла запуститься",
 };
 
 pub fn russian_from(values: &[Option<String>]) -> bool {
