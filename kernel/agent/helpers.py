@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kernel.agent.agent_tools import HelperError
+from kernel.context.context_meter import context_usage
 from kernel.sandbox.redaction import redact_text
 from kernel.agent.task_control import TaskControl
 
@@ -62,11 +63,16 @@ class _HelperUI:
 
     The main interface hears compact notices through the manager, plus each
     call as it starts and ends (``report``), so a frontend can show what the
-    helper is doing while it works.
+    helper is doing while it works, and what each model call cost (``spend``).
     """
 
-    def __init__(self, report: Any) -> None:
+    def __init__(self, report: Any, spend: Any = None) -> None:
         self._report = report
+        self._spend = spend
+
+    def print_usage(self, usage: dict) -> None:
+        if self._spend is not None:
+            self._spend(usage)
 
     def print_step_header(self, step: int, command: Any, reasoning_seconds: float = 0.0) -> None:
         self._report({"phase": "step", "call_id": command.call_id or f"step-{step}",
@@ -132,6 +138,8 @@ class Helper:
     role: str | None
     started_by: str
     agent: Any
+    # The conversation it was started from: nothing of it reaches another one.
+    parent: str
     state: str = STARTING
     thread: threading.Thread | None = None
     result: str = ""
@@ -231,7 +239,8 @@ class HelperManager:
                               "again. Continue the independent work yourself or ask them a specific question.")
         agent_id = f"h{len(self._helpers) + 1}"
         session = f"helper-{main.current_session}-{agent_id}-{uuid.uuid4().hex[:6]}"[:120]
-        helper = Helper(agent_id=agent_id, session=session, task=task, role=role, started_by=started_by, agent=None)
+        helper = Helper(agent_id=agent_id, session=session, task=task, role=role, started_by=started_by, agent=None,
+                        parent=main.current_session)
         # A skill's grant is "start a read-only helper": a writing one would give
         # the skill writes its manifest never declared.
         read_only = _main_cannot_write(main) or role == "reader" or started_by != "main"
@@ -262,7 +271,8 @@ class HelperManager:
         shared_gate = not read_only and getattr(main_gate, "answers_from_any_thread", False)
         executor = SafeExecutor(main.executor.workspace, approvals=main_gate if shared_gate else DenyApprovalGate(),
                                 read_roots=main.executor.read_roots, scratchpad=main.executor.scratchpad)
-        agent = LocalAgent(main.client, executor, config, ui=_HelperUI(lambda payload: self._activity(helper, payload)),
+        ui = _HelperUI(lambda payload: self._activity(helper, payload), lambda usage: self._spent(helper, usage))
+        agent = LocalAgent(main.client, executor, config, ui=ui,
                            console=main.console,
                            service_session={"kind": "helper", "agent_id": helper.agent_id,
                                             "parent_session": main.current_session,
@@ -443,7 +453,7 @@ class HelperManager:
             self._events.append(notice)
             self._cond.notify_all()
         printer = getattr(self._main._ui, "print_helper", None)
-        if printer is not None:
+        if printer is not None and self._main.current_session == helper.parent:
             printer({**notice, "session": helper.session, "task": helper.task[:200],
                      "stopped_by": helper.stopped_by or None})
         # A stop came from the person or the main agent, who already know.
@@ -468,6 +478,21 @@ class HelperManager:
         printer = getattr(self._main._ui, "print_helper_activity", None)
         if printer is not None:
             printer({"agent_id": helper.agent_id, **payload})
+
+    def _spent(self, helper: Helper, usage: dict[str, Any]) -> None:
+        """A helper's model call is part of what the conversation costs.
+
+        Interfaces take the context and the model of a ``usage`` as the
+        conversation's own, so those stay the main agent's. Only the report is
+        sent: the session's stored totals already count helpers as its children.
+        """
+        main = self._main
+        printer = getattr(main._ui, "print_usage", None)
+        if printer is None or main.current_session != helper.parent:
+            return
+        context = context_usage(main)
+        printer({**usage, "agent_id": helper.agent_id, "kind": "helper", "step": 0, "model": "",
+                 "context_tokens": context.used, "context_limit": context.limit, "duration_seconds": 0.0})
 
     def has_finish_notice(self) -> bool:
         """Whether a helper ended on its own and the main model has not been told yet."""

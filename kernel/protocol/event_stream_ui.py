@@ -264,6 +264,7 @@ class EventStreamUI:
                 plan=str(usage["plan"]) if usage.get("plan") else None,
                 api_equivalent_usd=usage.get("api_equivalent_usd"),
                 api_equivalent_approx=bool(usage.get("api_equivalent_approx", False)),
+                agent_id=str(usage["agent_id"]) if usage.get("agent_id") else None,
             )
         )
 

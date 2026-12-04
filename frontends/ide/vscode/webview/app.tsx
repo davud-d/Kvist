@@ -113,7 +113,7 @@ export function App() {
           const core = message.event
           const now = Date.now()
           setMetrics((current) => trackMetrics(current, core, (now - callStart.current) / 1000))
-          if (core.type === "usage" || core.type === "action_result") callStart.current = now
+          if ((core.type === "usage" && !core.agent_id) || core.type === "action_result") callStart.current = now
           if (core.type === "step" && core.action_type === "run_shell") shellStarts.current.set(core.step, now)
           if (core.type === "action_output") setLiveOutput({ step: core.step, text: core.output })
           if (core.type === "action_result") setLiveOutput(null)

@@ -20,7 +20,8 @@ export function trackMetrics(metrics: TurnMetrics, event: CoreEvent, callSeconds
     case "step":
       return { ...metrics, thinking: metrics.thinking + (event.reasoning_seconds || 0) }
     case "usage":
-      if (event.output_tokens <= 0 || callSeconds < MIN_CALL_SECONDS) return metrics
+      // A helper's call did not take the time since the main agent's last one.
+      if (event.agent_id || event.output_tokens <= 0 || callSeconds < MIN_CALL_SECONDS) return metrics
       return { ...metrics, tokensPerSecond: event.output_tokens / callSeconds }
     default:
       return metrics

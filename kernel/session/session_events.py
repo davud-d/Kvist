@@ -599,7 +599,11 @@ class SessionJournal:
         payload = event.to_dict()
         kind = payload["type"]
         with self._lock:
-            if not self._active or kind in _TRANSIENT_EVENTS:
+            if kind in _TRANSIENT_EVENTS:
+                return
+            if not self._active:
+                if _outlives_turn(payload):
+                    self._guarded(lambda: self._append_between_turns(payload))
                 return
             if kind == "usage":
                 self._add_usage(payload)
@@ -697,6 +701,18 @@ class SessionJournal:
         goal["text"] = redact_text(goal["text"])
         self._write(path, cap_event(goal))
 
+    def _append_between_turns(self, payload: dict[str, Any]) -> None:
+        """Add to the last turn what happened after it closed: its helpers' ends and their spend."""
+        path = self._current_path()
+        last_turn = self._stats_for(path).next_turn - 1
+        if last_turn < 1:
+            return
+        self._turn = last_turn
+        # A journal counts money in "turn" records, so a call outside a turn is one of them.
+        if payload["type"] == "usage":
+            payload = {**payload, "kind": "turn"}
+        self._write(path, cap_event(payload))
+
     def _append(self, payload: dict[str, Any], *, sync: bool = False) -> None:
         path = self._current_path()
         self._open_turn_on_disk(path)
@@ -720,6 +736,11 @@ class SessionJournal:
         event_limit = MAX_EVENTS_PER_TURN + (_RESERVE_EVENTS if reserve else 0)
         byte_limit = MAX_TURN_BYTES + (_RESERVE_BYTES if reserve else 0)
         return self._events < event_limit and self._bytes + size <= byte_limit
+
+
+def _outlives_turn(payload: dict[str, Any]) -> bool:
+    """Whether an event belongs to the conversation even with no turn open: a helper goes on after the answer."""
+    return payload["type"] == "helper" or (payload["type"] == "usage" and "agent_id" in payload)
 
 
 # --- The UI the agent talks to --------------------------------------------------

@@ -755,6 +755,9 @@ class UsageEvent:
     ``plan`` names the subscription the call was spent from ("chatgpt"); such a call has no
     ``cost_usd``. ``api_equivalent_usd`` is what it would have cost at that vendor's API list
     price (never a bill), left out when the API does not price the model.
+
+    ``agent_id`` marks a call a helper made: its tokens and money are the conversation's spend,
+    while ``context_*`` stay the main agent's and ``model`` is empty.
     """
 
     input_tokens: int
@@ -772,6 +775,7 @@ class UsageEvent:
     plan: str | None = None
     api_equivalent_usd: float | None = None
     api_equivalent_approx: bool = False
+    agent_id: str | None = None
     type: ClassVar[str] = "usage"
 
     def to_dict(self) -> dict:
@@ -798,6 +802,8 @@ class UsageEvent:
         if self.api_equivalent_usd is not None:
             payload["api_equivalent_usd"] = self.api_equivalent_usd
             payload["api_equivalent_approx"] = self.api_equivalent_approx
+        if self.agent_id:
+            payload["agent_id"] = self.agent_id
         return payload
 
 

@@ -635,8 +635,8 @@ impl Session {
         }
     }
 
-    /// After a replay: none of its helpers still works (leaving a session stops them), and the journal
-    /// keeps no end that came between turns, so how such a one ended is not known here.
+    /// After a replay: none of its helpers still works (leaving a session stops them). A journal that
+    /// names no end for one (a core that died, or an older journal) does not say how it ended.
     pub fn settle_helpers(&mut self) {
         for item in &mut self.items {
             if let Item::Agent(agent) = item

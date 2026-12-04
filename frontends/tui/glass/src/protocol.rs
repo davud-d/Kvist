@@ -92,7 +92,10 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
         }
         "usage" => {
             let mut events = vec![CoreEvent::Spent(usage(event))];
-            if let Some(tokens) = event.get("context_tokens").and_then(Value::as_u64) {
+            // The window's cache figure is the main agent's last call, not a helper's.
+            if event.get("agent_id").is_none()
+                && let Some(tokens) = event.get("context_tokens").and_then(Value::as_u64)
+            {
                 let call = usage(event);
                 events.push(CoreEvent::Window { tokens, limit: number64(event, "context_limit"), input: call.input, cache_read: call.cache_read });
             }
@@ -665,6 +668,8 @@ mod tests {
         assert_eq!(translate(&call), vec![CoreEvent::Spent(Usage { input: 1200, output: 80, cache_read: None, cost: None, approx: false })]);
         let priced = json!({"type": "usage", "input_tokens": 1200, "output_tokens": 80, "cache_read_tokens": 1000, "cost_usd": 0.01, "cost_approx": true});
         assert_eq!(translate(&priced), vec![CoreEvent::Spent(Usage { input: 1200, output: 80, cache_read: Some(1000), cost: Some(0.01), approx: true })]);
+        let helper = json!({"type": "usage", "input_tokens": 10, "output_tokens": 1, "context_tokens": 500, "context_limit": 1000, "agent_id": "h1"});
+        assert!(matches!(translate(&helper)[..], [CoreEvent::Spent(_)]), "money, and no window of its own");
         assert_eq!(translate(&json!({"type": "tool_mode", "mode": "native", "reason": "probe_ok"})), vec![CoreEvent::ToolMode("native".into())]);
         assert!(translate(&json!({"type": "tool_mode", "reason": "probe_ok"})).is_empty());
     }

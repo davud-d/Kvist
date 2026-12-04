@@ -68,9 +68,9 @@ editing the text or pressing Esc takes that Enter back.
     once a second while it works. The list stays under it; Esc goes back to the
     conversation where you left it.
 
-  A helper that ended after the agent's answer leaves no end in the journal of
-  the conversation, so a session opened again says `outcome not recorded` for
-  it; its own session still shows everything it did.
+  A session opened again whose journal names no end for a helper (Kvist was
+  killed while it worked, or the journal is from an older Kvist) says `outcome
+  not recorded` for it; its own session still shows everything it did.
 - **The side panel** (from 110 columns): the session's title and model; the
   money spent by the whole session so far, every call summed with the cache
   priced at its own rate (`≈` when a call was estimated or had no price), and

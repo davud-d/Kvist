@@ -11,6 +11,7 @@ import pytest
 from kernel.session.agent_logging import load_active_session, read_session_document
 from kernel.agent.agent_tools import HelperError
 from kernel.agent.helpers import MAX_ACTIVE_HELPERS
+from kernel.context.context_meter import context_usage
 from kernel.tests.conftest import NullUI
 
 
@@ -96,6 +97,47 @@ def test_the_main_session_reports_the_total_of_its_helpers_calls(agent_factory):
     assert main_item["usage"]["calls"] == 1
     assert main_item["usage_total"]["calls"] == 1 + helper_item["usage"]["calls"]
     assert main_item["usage_total"]["input_tokens"] == 1000 + helper_item["usage"]["input_tokens"]
+
+
+def _listening_main(agent_factory, client):
+    """A main agent whose interface keeps the ``usage`` and ``helper`` reports it gets."""
+    main = _main(agent_factory, client)
+    ui = NullUI()
+    ui.usage, ui.helpers = [], []
+    ui.print_usage, ui.print_helper = ui.usage.append, ui.helpers.append
+    object.__setattr__(main._ui, "_ui", ui)
+    return main, ui
+
+
+def test_a_helpers_calls_are_spend_of_the_conversation_that_leaves_its_context_alone(agent_factory):
+    main, ui = _listening_main(agent_factory, ScriptedClient(["The config lives in settings.py."]))
+    main._context_ledger.prompt = 4321
+
+    started = main.helpers.start("find where the config lives", role="reader", context="", attachments=[],
+                                 started_by="main")
+    main.helpers.get(started["agent_id"]).thread.join(10)
+
+    assert ui.usage
+    for call in ui.usage:
+        assert (call["agent_id"], call["kind"], call["model"]) == ("h1", "helper", "")
+        assert (call["context_tokens"], call["context_limit"]) == (4321, context_usage(main).limit)
+        assert call["input_tokens"] > 0
+    # Reported only: the stored totals count the helper's own session as a child of this one.
+    assert main._usage_totals.calls == 0
+
+
+def test_a_helper_reports_nothing_into_another_conversation(agent_factory):
+    gate = threading.Event()
+    main, ui = _listening_main(agent_factory, ScriptedClient(["done"], gate=gate))
+    started = main.helpers.start("look", role="reader", context="", attachments=[], started_by="main")
+    ui.helpers.clear()
+
+    main.current_session = "another-conversation"
+    gate.set()
+    main.helpers.get(started["agent_id"]).thread.join(10)
+
+    assert main.helpers.get(started["agent_id"]).state == "done"
+    assert ui.usage == [] and ui.helpers == []
 
 
 @pytest.mark.parametrize(("verdict", "expected"), [("coder", "coder"), ("chat", "reader")])

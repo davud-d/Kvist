@@ -75,7 +75,8 @@ export type CoreEvent =
   | { type: "skill"; skill: string; version: string; name: string; state: string }
   | { type: "helper"; agent_id: string; event: string; state: string; session: string; task: string; summary: string; stopped_by?: string }
   | { type: "artifact"; name: string; mime: string; path: string; caption: string; skill: string; preview?: string }
-  | { type: "usage"; input_tokens: number; output_tokens: number; context_tokens: number; context_limit: number; model: string; kind: string; step: number }
+  // `agent_id` marks a helper's call: spend of the conversation, with the main agent's context and no model.
+  | { type: "usage"; input_tokens: number; output_tokens: number; context_tokens: number; context_limit: number; model: string; kind: string; step: number; agent_id?: string }
   | { type: "context"; context_tokens: number; context_limit: number; prompt: number; generated: number; pending: number }
   // A line a fast model says in the agent's own voice while the agent works (never the action model's
   // words: `from_model` is always false). While `done` is false `text` is the next piece to append to the

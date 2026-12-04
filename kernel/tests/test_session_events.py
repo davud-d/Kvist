@@ -293,6 +293,29 @@ def test_errors_and_user_stop_are_journaled(tmp_path):
     assert events[-1] == {"type": "turn_end", "stopped_by_user": True}
 
 
+def test_a_helper_that_ends_after_the_answer_is_still_journaled(tmp_path):
+    path = tmp_path / ".kvist" / "sessions" / "h.events.jsonl"
+    journal = SessionJournal(tmp_path, lambda: path, print)
+    ui = EventStreamUI(journal, lambda: "s")
+    helper = {"agent_id": "h1", "session": "helper-x", "task": "look"}
+
+    ui.print_helper({**helper, "event": "done", "state": "done"})  # no turn yet: nothing to belong to
+    journal.begin_turn("look around")
+    ui.print_helper({**helper, "event": "started", "state": "running"})
+    journal.end_turn()
+    ui.print_usage({"input_tokens": 100, "output_tokens": 10, "kind": "helper", "agent_id": "h1", "cost_usd": 0.5})
+    ui.print_usage({"input_tokens": 5, "output_tokens": 1, "kind": "report"})  # not a helper's: left out
+    ui.print_helper({**helper, "event": "done", "state": "done"})
+
+    page = session_events.read_history(path, tmp_path)["events"]
+    assert [(e["turn"], e["event"]["type"]) for e in page] == [
+        (1, "user"), (1, "helper"), (1, "turn_end"), (1, "usage"), (1, "helper"),
+    ]
+    spent = page[3]["event"]
+    assert (spent["kind"], spent["agent_id"], spent["input_tokens"], spent["cost_usd"]) == ("turn", "h1", 100, 0.5)
+    assert page[4]["event"]["state"] == "done"
+
+
 def test_secrets_never_reach_the_journal_file(agent_factory, monkeypatch):
     secret = "sk-proj-" + "d" * 30
     agent = _chat_agent(agent_factory, monkeypatch, f"your key is api_key={secret}")
