@@ -347,7 +347,11 @@ scenario("the start screen's heading types out a line letter by letter and stand
   for (let i = 1; i < lengths.length; i += 1) assert.ok(lengths[i] < lengths[i - 1], "erasing only takes letters away");
   // Quick inside a burst, a stop between bursts: like Backspace held and let go.
   const gaps = times.slice(1, cut + 1).map((time, i) => time - times[i]);
-  assert.ok(gaps.filter((gap) => gap < 40).length >= 3 && gaps.filter((gap) => gap >= 55).length >= 2, `erase gaps: ${gaps.map(Math.round)}`);
+  // The line is picked at random: a burst takes 2-4 letters, so a short one may hold a single stop.
+  const letters = [...first[0]].length;
+  const quick = Math.min(3, Math.floor(letters / 2));
+  const stops = Math.min(2, Math.ceil(letters / 4) - 1);
+  assert.ok(gaps.filter((gap) => gap < 40).length >= quick && gaps.filter((gap) => gap >= 55).length >= stops, `erase gaps: ${gaps.map(Math.round)}`);
   const growing = typing.slice(cut + 1).filter((text) => text.endsWith("▏"));
   assert.ok(growing.length >= 5, `typed out: ${JSON.stringify(typing)}`);
   for (let i = 1; i < growing.length; i += 1) assert.equal([...growing[i]].length, [...growing[i - 1]].length + 1, "typed one letter at a time");
