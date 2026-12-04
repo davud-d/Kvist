@@ -53,7 +53,7 @@ def is_unpacked_build(executable: Path) -> bool:
 def installed_executable() -> str:
     """The path of this program that stays right after an upgrade, to write down or to copy.
 
-    The terminal runs the unpacked build in ``<lib>/app-<stamp>/``, which a later install
+    The terminal runs the unpacked build in ``<lib>/unpacked-<random>/``, which a later install
     removes; ``<lib>/kvist-core``, the single file beside it, is the one to name.
     """
     executable = Path(sys.executable)

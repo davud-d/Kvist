@@ -142,7 +142,8 @@ WRAPPER_NAME = "kvist.cmd" if IS_WINDOWS else "kvist"
 # points at the installed copy, whose program the `kvist` launcher runs.
 UNPACKED_ENV = "KVIST_BUILD_UNPACKED"
 UNPACKED_NAME = "kvist-app"
-UNPACKED_LINK = "app"
+# Not "app": that folder is Kvist Pixel's (install_app.py).
+UNPACKED_LINK = "unpacked"
 WEB_WRAPPER_NAME = "kvist-web.cmd" if IS_WINDOWS else "kvist-web"
 BRIDGE_WRAPPER_NAME = "kvist-web-bridge.cmd" if IS_WINDOWS else "kvist-web-bridge"
 
@@ -604,7 +605,7 @@ def find_unpacked_build(binary: Path) -> Path | None:
 
 
 def install_unpacked_build(lib_dir: Path, folder: Path | None) -> Path | None:
-    """Copy the unpacked build to ``<lib>/app-<random>/`` and point ``<lib>/app`` at it; its program, or None.
+    """Copy the unpacked build to ``<lib>/unpacked-<random>/`` and point ``<lib>/unpacked`` at it; its program, or None.
 
     A new folder every time: a Kvist still running from the previous one keeps its files, so only
     older folders are removed. Without a build the link goes, so no launcher runs older code.
@@ -622,7 +623,10 @@ def install_unpacked_build(lib_dir: Path, folder: Path | None) -> Path | None:
     temporary = lib_dir / f".{UNPACKED_LINK}-{os.getpid()}"
     temporary.unlink(missing_ok=True)
     temporary.symlink_to(target.name)
-    temporary.replace(link)
+    try:
+        temporary.replace(link)
+    finally:
+        temporary.unlink(missing_ok=True)
     for old in lib_dir.glob(f"{UNPACKED_LINK}-*"):
         if old.name in (target.name, previous) or old.is_symlink() or not old.is_dir():
             continue

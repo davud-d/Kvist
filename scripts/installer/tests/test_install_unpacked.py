@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 install = importlib.import_module("install_cli")
+install_app = importlib.import_module("install_app")
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="Windows keeps the single file")
 
@@ -36,8 +37,8 @@ def test_the_unpacked_build_is_installed_and_launched(tmp_path):
     program = install.install_unpacked_build(lib, install.find_unpacked_build(single))
     wrapper = install.install(single, lib, bin_dir, program=program)
 
-    assert program == lib / "app" / install.CORE_NAME
-    assert program.read_text() == "one" and (lib / "app" / "_internal" / "data").read_text() == "one"
+    assert program == lib / install.UNPACKED_LINK / install.CORE_NAME
+    assert program.read_text() == "one" and (lib / install.UNPACKED_LINK / "_internal" / "data").read_text() == "one"
     assert str(program) in wrapper.read_text()
     assert (lib / install.CORE_NAME).read_text() == "one", "the single file stays for ssh and the other frontends"
 
@@ -47,9 +48,9 @@ def test_an_upgrade_keeps_the_running_version_and_drops_older_ones(tmp_path):
     folders = []
     for version in ("one", "two", "three"):
         install.install_unpacked_build(lib, install.find_unpacked_build(build(tmp_path / version, version)))
-        folders.append((lib / "app").resolve())
+        folders.append((lib / install.UNPACKED_LINK).resolve())
 
-    assert (lib / "app" / install.CORE_NAME).read_text() == "three"
+    assert (lib / install.UNPACKED_LINK / install.CORE_NAME).read_text() == "three"
     assert not folders[0].exists(), "two versions back is gone"
     assert folders[1].is_dir(), "the previous one may still be running"
 
@@ -63,8 +64,29 @@ def test_a_build_without_an_unpacked_folder_takes_the_link_away(tmp_path):
     program = install.install_unpacked_build(lib, install.find_unpacked_build(plain))
     wrapper = install.install(plain, lib, bin_dir, program=program)
 
-    assert program is None and not (lib / "app").is_symlink()
+    assert program is None and not (lib / install.UNPACKED_LINK).is_symlink()
     assert str(lib / install.CORE_NAME) in wrapper.read_text()
+
+
+@pytest.mark.parametrize("pixel_first", [True, False])
+def test_the_desktop_app_and_the_unpacked_build_share_a_library_folder(tmp_path, pixel_first):
+    home = tmp_path / "home"
+    layout = install_app.Layout("Linux", home, home / "share", home, home, home)
+    lib = layout.data_home / "kvist"
+
+    def put_pixel() -> None:
+        layout.app_dir.mkdir(parents=True, exist_ok=True)
+        layout.binary.write_text("pixel")
+
+    if pixel_first:
+        put_pixel()
+    for version in ("one", "two", "three"):
+        program = install.install_unpacked_build(lib, install.find_unpacked_build(build(tmp_path / version, version)))
+        if not pixel_first and version == "one":
+            put_pixel()
+
+    assert program.read_text() == "three"
+    assert layout.binary.read_text() == "pixel" and not layout.app_dir.is_symlink()
 
 
 def test_a_folder_older_than_the_single_file_is_from_another_build(tmp_path):

@@ -128,7 +128,7 @@ JetBrains, VS Code, десктопное приложение, Zed). Подро�
 [`scripts/installer/README.ru.md`](scripts/installer/README.ru.md).
 
 В Linux и macOS установка CLI ещё кладёт рядом с `kvist-core` распакованную
-сборку (`~/.local/share/kvist/app`, около 300 МБ), и `kvist` запускается из неё,
+сборку (`~/.local/share/kvist/unpacked`, около 300 МБ), и `kvist` запускается из неё,
 то есть не распаковывает себя при каждом старте. Такая сборка сама не
 обновляется: `/update` — для установок из релиза, а после `git pull` запусти
 установщик ещё раз.
