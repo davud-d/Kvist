@@ -72,6 +72,8 @@ pub struct Agent {
     pub calls: usize,
     pub current: String,
     pub summary: String,
+    /// The thought it is writing now (`helper_reasoning`); empty between thoughts.
+    pub thought: String,
     pub started: Option<Instant>,
     pub took: Option<Duration>,
 }
@@ -311,6 +313,7 @@ impl Session {
             "action_result" => self.result(event),
             "helper" => self.helper(event, now),
             "helper_activity" => self.helper_activity(event),
+            "helper_reasoning" => self.helper_reasoning(event),
             "screen" => {
                 let url = text("url");
                 if !url.is_empty() {
@@ -602,6 +605,7 @@ impl Session {
                 calls: 0,
                 current: String::new(),
                 summary: String::new(),
+                thought: String::new(),
                 started: Some(now),
                 took: None,
             }));
@@ -619,6 +623,38 @@ impl Session {
         agent.summary = text_of(event, "summary");
         let notice = Item::Ended { session: agent.session.clone(), role: agent.role.clone(), task: agent.task.clone(), state };
         self.items.push(notice);
+    }
+
+    fn helper_reasoning(&mut self, event: &Value) {
+        let Some(agent) = self.agent_mut(&text_of(event, "agent_id")) else { return };
+        if event.get("append").and_then(Value::as_bool) != Some(true) || event.get("done").and_then(Value::as_bool) == Some(true) {
+            agent.thought.clear();
+        }
+        agent.thought.push_str(&text_of(event, "text"));
+    }
+
+    /// The thought still being written, at the end of a helper's session: its journal holds
+    /// only whole ones, so an unfinished thought here is always this one.
+    pub fn set_live_thought(&mut self, live: &str) {
+        let shown = match self.items.last() {
+            Some(Item::Thought { text, seconds: None, .. }) => text.as_str(),
+            _ => "",
+        };
+        if shown == live {
+            return;
+        }
+        self.drop_live_thought();
+        if !live.is_empty() {
+            self.items.push(Item::Thought { text: live.to_string(), seconds: None, open: false });
+        }
+        self.revision += 1;
+    }
+
+    pub fn drop_live_thought(&mut self) {
+        if matches!(self.items.last(), Some(Item::Thought { seconds: None, .. })) {
+            self.items.pop();
+            self.revision += 1;
+        }
     }
 
     fn helper_activity(&mut self, event: &Value) {
@@ -918,6 +954,26 @@ mod tests {
         assert_eq!((agent.role.as_str(), agent.state, agent.calls, agent.current.as_str()), ("reader", HelperState::Done, 1, "reads a"));
         assert_eq!(agent.took, Some(Duration::from_secs(5)));
         assert!(matches!(&s.items[1], Item::Ended { role, state: HelperState::Done, .. } if role == "reader"));
+    }
+
+    #[test]
+    fn a_helpers_live_thought_stays_at_the_end_of_its_session() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "helper", "agent_id": "h1", "session": "a", "state": "running", "task": "look"}),
+            json!({"type": "helper_reasoning", "agent_id": "h1", "text": "hm", "append": true, "done": false}),
+            json!({"type": "helper_reasoning", "agent_id": "h1", "text": "m", "append": true, "done": false}),
+        ]);
+        let live = s.agent("a").expect("an agent").thought.clone();
+        assert_eq!(live, "hmm");
+        let mut child = Session::new();
+        child.set_live_thought(&live);
+        child.set_live_thought(&live);
+        assert!(matches!(child.items.as_slice(), [Item::Thought { text, seconds: None, .. }] if text == "hmm"));
+        child.set_live_thought("");
+        assert!(child.items.is_empty());
+        feed(&mut s, &[json!({"type": "helper_reasoning", "agent_id": "h1", "text": "", "append": true, "done": true})]);
+        assert!(s.agent("a").expect("an agent").thought.is_empty());
     }
 
     #[test]

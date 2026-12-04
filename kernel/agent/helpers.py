@@ -62,17 +62,39 @@ class _HelperUI:
     """What a helper shows: nothing of its own; its events go to its service session's journal.
 
     The main interface hears compact notices through the manager, plus each
-    call as it starts and ends (``report``), so a frontend can show what the
-    helper is doing while it works, and what each model call cost (``spend``).
+    call as it starts and ends (``report``) and its thinking as it arrives
+    (``think``), so a frontend can show what the helper is doing while it
+    works, and what each model call cost (``spend``).
     """
 
-    def __init__(self, report: Any, spend: Any = None) -> None:
+    def __init__(self, report: Any, spend: Any = None, think: Any = None) -> None:
         self._report = report
+        self._think = think
+        self._thought = ""
         self._spend = spend
 
     def print_usage(self, usage: dict) -> None:
         if self._spend is not None:
             self._spend(usage)
+
+    def set_thinking(self, text: str) -> None:
+        """Cumulative reasoning of the call in flight ("" = a new call began)."""
+        if not text:
+            self.end_thinking()
+            return
+        redacted = redact_text(text)
+        append = redacted.startswith(self._thought)
+        piece = redacted[len(self._thought):] if append else redacted
+        self._thought = redacted
+        if self._think is not None and piece:
+            self._think({"text": piece, "append": append, "done": False})
+
+    def end_thinking(self) -> None:
+        if not self._thought:
+            return
+        self._thought = ""
+        if self._think is not None:
+            self._think({"text": "", "append": True, "done": True})
 
     def print_step_header(self, step: int, command: Any, reasoning_seconds: float = 0.0) -> None:
         self._report({"phase": "step", "call_id": command.call_id or f"step-{step}",
@@ -246,6 +268,8 @@ class HelperManager:
         read_only = _main_cannot_write(main) or role == "reader" or started_by != "main"
         helper.agent = self._build_agent(helper, read_only=read_only)
         goal = _helper_goal(task, context, attachments, read_only=read_only)
+        # The person reads the assignment, not the runtime's instructions around it.
+        helper.agent.shown_goal = "\n\n".join(part.strip() for part in (task, context) if part.strip())
         self._helpers[agent_id] = helper
         main.control.adopt(helper.agent.control)
         self._launch(helper, goal)
@@ -271,7 +295,8 @@ class HelperManager:
         shared_gate = not read_only and getattr(main_gate, "answers_from_any_thread", False)
         executor = SafeExecutor(main.executor.workspace, approvals=main_gate if shared_gate else DenyApprovalGate(),
                                 read_roots=main.executor.read_roots, scratchpad=main.executor.scratchpad)
-        ui = _HelperUI(lambda payload: self._activity(helper, payload), lambda usage: self._spent(helper, usage))
+        ui = _HelperUI(lambda payload: self._activity(helper, payload), lambda usage: self._spent(helper, usage),
+                       lambda payload: self._thinking(helper, payload))
         agent = LocalAgent(main.client, executor, config, ui=ui,
                            console=main.console,
                            service_session={"kind": "helper", "agent_id": helper.agent_id,
@@ -332,7 +357,7 @@ class HelperManager:
                  "at": time.time()}
         helper.messages.append(entry)
         if helper.state == PAUSED:
-            self._resume(helper, f"message from the main agent: {text}")
+            self._resume(helper, f"message from the main agent: {text}", shown=text)
         else:
             helper.inbox.append(entry)
         return {"agent_id": agent_id, "message_id": entry["id"], "state": entry["state"]}
@@ -351,17 +376,18 @@ class HelperManager:
             helper.agent.control.request_pause("assignment_changed")
             self._join(helper, STOP_WAIT_SECONDS)
         helper.task = task
-        self._resume(helper, instruction)
+        self._resume(helper, instruction, shown=task)
         return {"agent_id": agent_id, "message_id": entry["id"], "state": entry["state"]}
 
     def resume(self, agent_id: str) -> dict[str, Any]:
         helper = self.get(agent_id)
         if helper.state != PAUSED:
             raise HelperError(f"{agent_id} is {helper.state}, not paused")
-        self._resume(helper, "Continue with your assignment.")
+        self._resume(helper, "Continue with your assignment.", shown=helper.task)
         return {"agent_id": agent_id, "state": helper.state}
 
-    def _resume(self, helper: Helper, instruction: str) -> None:
+    def _resume(self, helper: Helper, instruction: str, *, shown: str) -> None:
+        helper.agent.shown_goal = shown
         for entry in helper.messages:
             if entry["state"] == "sent":
                 entry["state"] = "received"
@@ -477,6 +503,12 @@ class HelperManager:
             helper.last_call = f"{payload.get('action_type', '')} {payload.get('label') or ''}".strip()[:80]
         printer = getattr(self._main._ui, "print_helper_activity", None)
         if printer is not None:
+            printer({"agent_id": helper.agent_id, **payload})
+
+    def _thinking(self, helper: Helper, payload: dict[str, Any]) -> None:
+        # The journal gets a thought only once it is over; this is it while it is written.
+        printer = getattr(self._main._ui, "print_helper_reasoning", None)
+        if printer is not None and self._main.current_session == helper.parent:
             printer({"agent_id": helper.agent_id, **payload})
 
     def _spent(self, helper: Helper, usage: dict[str, Any]) -> None:

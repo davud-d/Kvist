@@ -812,6 +812,10 @@ class JournalingUI:
         elif payload.get("event") in ("started", "done", "failed", "stopped"):
             self._ui.print_result(f"[{payload['agent_id']}] {payload['event']}: {payload.get('summary') or payload.get('task') or ''}")
 
+    def print_helper_reasoning(self, payload: dict) -> None:
+        # Live only, like the activity below.
+        self._forward("print_helper_reasoning", payload)
+
     def print_helper_activity(self, payload: dict) -> None:
         # Live only: the helper's own service session journals this activity.
         self._forward("print_helper_activity", payload)

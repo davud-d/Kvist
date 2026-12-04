@@ -329,3 +329,20 @@ def test_waiting_for_a_helper_shows_a_live_line_with_what_it_is_doing(agent_fact
 
     waiting = [line for line in lines if helper_id in line]
     assert waiting and ("Waiting for" in waiting[0] or "Ждёт" in waiting[0])
+
+
+def test_a_helpers_thought_is_reported_as_it_grows():
+    from kernel.agent.helpers import _HelperUI
+
+    seen = []
+    ui = _HelperUI(lambda payload: None, think=seen.append)
+    ui.set_thinking("")
+    ui.set_thinking("Let me")
+    ui.set_thinking("Let me look")
+    ui.end_thinking()
+    ui.end_thinking()
+    assert seen == [
+        {"text": "Let me", "append": True, "done": False},
+        {"text": " look", "append": True, "done": False},
+        {"text": "", "append": True, "done": True},
+    ]

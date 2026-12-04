@@ -22,7 +22,7 @@ use crate::core::History;
 use crate::glyphs::glyphs;
 use crate::palette::Palette;
 use crate::sidebar::{fit, money, tokens};
-use crate::state::{Agent, HelperState, Session, titlecase};
+use crate::state::{Agent, HelperState, Item, Session, titlecase};
 use crate::strings::strings;
 use crate::view::{Hit, Hits, fill, put};
 
@@ -65,6 +65,8 @@ impl Child {
 
     /// Applies a page of the journal; its events are the same ones a live session is built from.
     fn take(&mut self, page: &History, seq: u64, now: Instant) {
+        // The journal's events go before the thought still being written.
+        self.session.drop_live_thought();
         for event in &page.events {
             // A journal holds no dialogs that are still open.
             if event.get("type").and_then(Value::as_str) != Some("input_request") {
@@ -191,7 +193,9 @@ impl App {
     /// Reads what the shown helper's journal gained: once a second while it works, then once to its end.
     pub fn follow_helper(&mut self, now: Instant) {
         let Some(child) = self.helpers.as_mut().and_then(|h| h.child.as_mut()) else { return };
-        let working = self.session.agent(&child.name).is_some_and(|agent| agent.state.active());
+        let agent = self.session.agent(&child.name);
+        let working = agent.is_some_and(|agent| agent.state.active());
+        let thought = agent.filter(|_| working).map(|agent| agent.thought.clone()).unwrap_or_default();
         let mut failure = None;
         if let Some(reply) = child.reply.as_ref().and_then(|rx| rx.try_recv().ok()) {
             child.reply = None;
@@ -210,6 +214,11 @@ impl App {
                 Err(_) => {}
             }
         }
+        // A thought just ended: read it from the journal now rather than in a second.
+        if thought.is_empty() && matches!(child.session.items.last(), Some(Item::Thought { seconds: None, .. })) {
+            child.asked = None;
+        }
+        child.session.set_live_thought(&thought);
         let due = child.asked.is_none_or(|at| now.saturating_duration_since(at) >= FOLLOW);
         if !child.complete && child.reply.is_none() && due && let Some(core) = &self.core {
             child.reply = Some(core.history_after(&child.name, child.seq));

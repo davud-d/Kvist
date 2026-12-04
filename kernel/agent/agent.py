@@ -280,6 +280,8 @@ class LocalAgent:
         self.force_read_only = False
         # Set on a helper: messages from the main agent, drained before each request.
         self.inbox_source: Any = None
+        # Set on a helper: what its journal shows as the request, in place of the goal sent to the model.
+        self.shown_goal: str | None = None
         self._wake_listener: Callable[[], None] | None = None
         # True while a calendar schedule's run is going: nobody can answer a question or an approval.
         self.unattended = False
@@ -847,7 +849,8 @@ class LocalAgent:
         plugin = typed_plugin_command(user_goal, Path(self.executor.workspace))
         user_goal, language_text = expand_prompt_command(user_goal)
         note_pending(self, typed_goal)
-        self._journal.begin_turn(f"{typed_goal} {labels}".strip())
+        shown = typed_goal if self.shown_goal is None else self.shown_goal
+        self._journal.begin_turn(f"{shown} {labels}".strip())
         self._announce_turn_started()
         try:
             if plugin is not None:

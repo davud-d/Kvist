@@ -289,6 +289,24 @@ class HelperEvent:
 
 
 @dataclass(slots=True)
+class HelperReasoningEvent:
+    """A helper's thinking as it arrives. Live only: its service session journals each whole thought.
+
+    ``append`` as in ``reasoning_chunk``; ``done`` (with no text) ends the thought.
+    """
+
+    agent_id: str
+    text: str
+    append: bool
+    done: bool
+    type: ClassVar[str] = "helper_reasoning"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "agent_id": self.agent_id, "text": self.text,
+                "append": self.append, "done": self.done}
+
+
+@dataclass(slots=True)
 class HelperActivityEvent:
     """One call of a helper as it happens: ``phase`` is ``step`` when it starts, ``result`` when it ends.
 

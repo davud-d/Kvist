@@ -26,6 +26,7 @@ from kernel.protocol.frontend_protocol import (
     CouncilVerdictEvent,
     ExecutorActivityEvent,
     HelperActivityEvent,
+    HelperReasoningEvent,
     HelperEvent,
     ImageJobEvent,
     ScreenEvent,
@@ -430,6 +431,13 @@ class EventStreamUI:
             agent_id=str(payload["agent_id"]), event=str(payload["event"]), state=str(payload["state"]),
             session=str(payload.get("session") or ""), task=redact_text(str(payload.get("task") or "")),
             summary=redact_text(str(payload.get("summary") or "")), stopped_by=payload.get("stopped_by"),
+        ))
+
+    def print_helper_reasoning(self, payload: dict) -> None:
+        # Redacted as a whole by the helper's UI: a delta alone could split a secret.
+        self._channel.emit(HelperReasoningEvent(
+            agent_id=str(payload["agent_id"]), text=str(payload["text"]),
+            append=bool(payload["append"]), done=bool(payload["done"]),
         ))
 
     def print_helper_activity(self, payload: dict) -> None:
