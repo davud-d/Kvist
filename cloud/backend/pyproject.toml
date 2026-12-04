@@ -10,6 +10,8 @@ license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    # 1.46 made get_logger() keyword-only, and FastAPI 0.165 still passes it positionally: every request fails.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0",
     "alembic>=1.13",
