@@ -41,12 +41,22 @@ pub struct Tool {
     pub open: bool,
 }
 
-#[derive(Debug)]
-pub struct AgentCall {
-    pub call: String,
-    pub action: String,
-    pub label: String,
-    pub run: Run,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelperState {
+    Running,
+    Paused,
+    Done,
+    Failed,
+    Stopped,
+    /// A replayed journal that never says how the helper ended.
+    Unknown,
+}
+
+impl HelperState {
+    /// Still has its task: working, or waiting to go on.
+    pub fn active(self) -> bool {
+        matches!(self, HelperState::Running | HelperState::Paused)
+    }
 }
 
 /// A helper agent, drawn as OpenCode draws a subagent's Task.
@@ -55,12 +65,15 @@ pub struct Agent {
     pub id: String,
     pub role: String,
     pub task: String,
-    pub run: Run,
-    pub calls: Vec<AgentCall>,
+    /// The helper's own session, whose journal holds everything it did.
+    pub session: String,
+    pub state: HelperState,
+    /// Calls seen live, and what the latest one does.
+    pub calls: usize,
+    pub current: String,
     pub summary: String,
     pub started: Option<Instant>,
     pub took: Option<Duration>,
-    pub open: bool,
 }
 
 #[derive(Debug)]
@@ -73,6 +86,8 @@ pub enum Item {
     Aside { id: String, text: String },
     Tool(Tool),
     Agent(Agent),
+    /// OpenCode's notice that a background subagent is over, where the conversation stood then.
+    Ended { session: String, role: String, task: String, state: HelperState },
     Note { text: String, tone: Tone },
 }
 
@@ -545,6 +560,7 @@ impl Session {
         file.patches.extend(patch);
     }
 
+    /// The latest helper of this id: ids start over with each core, so an older one of the same name may be above.
     fn agent_mut(&mut self, id: &str) -> Option<&mut Agent> {
         self.items.iter_mut().rev().find_map(|item| match item {
             Item::Agent(agent) if agent.id == id => Some(agent),
@@ -552,57 +568,97 @@ impl Session {
         })
     }
 
+    /// The helpers of the conversation, in the order they started.
+    pub fn agents(&self) -> impl Iterator<Item = &Agent> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Agent(agent) => Some(agent),
+            _ => None,
+        })
+    }
+
+    /// The helper that works in `session`.
+    pub fn agent(&self, session: &str) -> Option<&Agent> {
+        self.agents().find(|agent| agent.session == session)
+    }
+
     fn helper(&mut self, event: &Value, now: Instant) {
         let id = text_of(event, "agent_id");
-        let state = text_of(event, "state");
-        let run = match state.as_str() {
-            "done" => Run::Done,
-            "failed" | "stopped" => Run::Failed,
-            _ => Run::Running,
+        let session = text_of(event, "session");
+        let state = match text_of(event, "state").as_str() {
+            "done" => HelperState::Done,
+            "failed" => HelperState::Failed,
+            "stopped" => HelperState::Stopped,
+            "paused" => HelperState::Paused,
+            _ => HelperState::Running,
         };
-        if self.agent_mut(&id).is_none() {
+        if !self.agent_mut(&id).is_some_and(|agent| session.is_empty() || agent.session == session) {
             let role = self.pending_roles.pop_front().filter(|r| !r.is_empty()).unwrap_or_else(|| "general".into());
             self.items.push(Item::Agent(Agent {
                 id: id.clone(),
                 role,
                 task: text_of(event, "task"),
-                run: Run::Running,
-                calls: Vec::new(),
+                session,
+                state: HelperState::Running,
+                calls: 0,
+                current: String::new(),
                 summary: String::new(),
                 started: Some(now),
                 took: None,
-                open: false,
             }));
         }
         let Some(agent) = self.agent_mut(&id) else { return };
         if agent.task.is_empty() {
             agent.task = text_of(event, "task");
         }
-        if run != Run::Running && agent.run == Run::Running {
-            agent.took = agent.started.map(|at| now.saturating_duration_since(at));
-            agent.summary = text_of(event, "summary");
+        let ended = agent.state.active() && !state.active();
+        agent.state = state;
+        if !ended {
+            return;
         }
-        agent.run = run;
+        agent.took = agent.started.map(|at| now.saturating_duration_since(at));
+        agent.summary = text_of(event, "summary");
+        let notice = Item::Ended { session: agent.session.clone(), role: agent.role.clone(), task: agent.task.clone(), state };
+        self.items.push(notice);
     }
 
     fn helper_activity(&mut self, event: &Value) {
         let action = text_of(event, "action_type");
-        let call = text_of(event, "call_id");
-        let phase = text_of(event, "phase");
-        let label = label_of(event, &action);
-        if phase == "step" {
-            self.note_source(&action, None);
+        // Its answer arrives as a step too, and is no call.
+        if text_of(event, "phase") != "step" || ENDINGS.contains(&action.as_str()) {
+            return;
         }
-        let Some(agent) = self.agent_mut(&text_of(event, "agent_id")) else { return };
-        match phase.as_str() {
-            "step" => agent.calls.push(AgentCall { call, action, label, run: Run::Running }),
-            "result" => {
-                let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                if let Some(found) = agent.calls.iter_mut().rev().find(|c| c.call == call) {
-                    found.run = if ok { Run::Done } else { Run::Failed };
-                }
+        self.note_source(&action, None);
+        let label = label_of(event, &action);
+        if let Some(agent) = self.agent_mut(&text_of(event, "agent_id")) {
+            agent.calls += 1;
+            agent.current = label;
+        }
+    }
+
+    /// After a replay: none of its helpers still works (leaving a session stops them), and the journal
+    /// keeps no end that came between turns, so how such a one ended is not known here.
+    pub fn settle_helpers(&mut self) {
+        for item in &mut self.items {
+            if let Item::Agent(agent) = item
+                && agent.state.active()
+            {
+                agent.state = HelperState::Unknown;
             }
-            _ => {}
+        }
+    }
+
+    /// A helper's journal names the role the router gave it, which its start did not.
+    pub fn set_role(&mut self, session: &str, role: &str) {
+        for item in &mut self.items {
+            let known = match item {
+                Item::Agent(agent) if agent.session == session => &mut agent.role,
+                Item::Ended { session: own, role, .. } if own == session => role,
+                _ => continue,
+            };
+            if known != role {
+                *known = role.to_string();
+                self.revision += 1;
+            }
         }
     }
 
@@ -850,14 +906,33 @@ mod tests {
         let mut s = Session::new();
         let start = Instant::now();
         s.apply(&json!({"type": "step", "call_id": "h", "action_type": "helper", "action_args": {"op": "start", "role": "reader", "task": "look"}}), start, false);
-        s.apply(&json!({"type": "helper", "agent_id": "h1", "event": "started", "state": "running", "task": "look around"}), start, false);
+        s.apply(&json!({"type": "helper", "agent_id": "h1", "session": "helper-s-h1-a", "event": "started", "state": "running", "task": "look around"}), start, false);
         s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "action_type": "read_file", "label": "reads a"}), start, false);
         s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "x", "ok": true}), start, false);
-        s.apply(&json!({"type": "helper", "agent_id": "h1", "event": "done", "state": "done", "summary": "ok"}), start + Duration::from_secs(5), false);
-        assert_eq!(s.items.len(), 1, "the start call is the Task itself");
-        let Item::Agent(agent) = &s.items[0] else { panic!("an agent") };
-        assert_eq!((agent.role.as_str(), agent.run, agent.calls.len()), ("reader", Run::Done, 1));
+        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "y", "action_type": "report_to_user", "label": "answers"}), start, false);
+        let done = json!({"type": "helper", "agent_id": "h1", "session": "helper-s-h1-a", "event": "done", "state": "done", "summary": "ok"});
+        s.apply(&done, start + Duration::from_secs(5), false);
+        s.apply(&done, start + Duration::from_secs(6), false);
+        assert_eq!(s.items.len(), 2, "the start call is the Task itself; its end is told once");
+        let agent = s.agent("helper-s-h1-a").expect("an agent");
+        assert_eq!((agent.role.as_str(), agent.state, agent.calls, agent.current.as_str()), ("reader", HelperState::Done, 1, "reads a"));
         assert_eq!(agent.took, Some(Duration::from_secs(5)));
+        assert!(matches!(&s.items[1], Item::Ended { role, state: HelperState::Done, .. } if role == "reader"));
+    }
+
+    #[test]
+    fn a_new_core_reusing_a_helper_id_gets_its_own_task() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "helper", "agent_id": "h1", "session": "old", "state": "done", "task": "first"}),
+            json!({"type": "helper", "agent_id": "h1", "session": "new", "state": "running", "task": "second"}),
+            json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "action_type": "read_file"}),
+        ]);
+        let calls: Vec<(&str, usize)> = s.agents().map(|a| (a.task.as_str(), a.calls)).collect();
+        assert_eq!(calls, [("first", 0), ("second", 1)]);
+        s.settle_helpers();
+        let states: Vec<HelperState> = s.agents().map(|a| a.state).collect();
+        assert_eq!(states, [HelperState::Done, HelperState::Unknown], "an end the journal kept stays");
     }
 
     #[test]

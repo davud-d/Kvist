@@ -52,11 +52,25 @@ editing the text or pressing Esc takes that Enter back.
   bubbles on the right; the agent's words, thinking and calls run down the
   left. Removed lines of a diff are red, added ones green. A call is one row (`→` read, `←` write with `+N −M`, `$` command, `◈`
   search, `%` page, `◉` browser); a click opens its command output or diff. A
-  helper is drawn like OpenCode's subagent Task: `Reader Task — what it does`,
-  and under it `↳` the call it makes now, then `↳ 3 toolcalls · 12s` when it is
-  done; a click lists its calls. A line the fast model says about the work
-  (`aside`) is in the text colour with a grey `· summary` after it: it is a
-  summary, not the agent speaking.
+  line the fast model says about the work (`aside`) is in the text colour with a
+  grey `· summary` after it: it is a summary, not the agent speaking.
+- **Helpers**, as OpenCode shows its subagents:
+  - each is a Task in the conversation, `Reader Task — what it does`, with `↳`
+    the call it makes now under it, then `↳ 3 toolcalls · 12s`; when it ends, a
+    line `↳ Reader finished · …` (or `! Reader failed` / `stopped`) says so
+    where the conversation stands by then;
+  - while any works the footer starts with `↓ 2 helpers`;
+  - ↓ (from the end of the message) or a click on that count opens the list in
+    the input's place: ↑↓ choose, Enter opens, Ctrl+D stops the chosen one,
+    Ctrl+A switches between the working and the finished ones, Esc closes;
+  - a click on a Task or its line, or Enter in the list, shows that helper's own
+    session: its assignment, calls, thoughts and report, read from its journal
+    once a second while it works. The list stays under it; Esc goes back to the
+    conversation where you left it.
+
+  A helper that ended after the agent's answer leaves no end in the journal of
+  the conversation, so a session opened again says `outcome not recorded` for
+  it; its own session still shows everything it did.
 - **The side panel** (from 110 columns): the session's title and model; the
   money spent by the whole session so far, every call summed with the cache
   priced at its own rate (`≈` when a call was estimated or had no price), and
@@ -117,6 +131,7 @@ because the console's backgrounds are the 8 dark colours only.
 | `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
 | Shift+↑ / Shift+↓ | reasoning effort one level up / down (between turns) |
 | Esc Esc | stop the turn |
+| ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |
 | Ctrl+N | new session |

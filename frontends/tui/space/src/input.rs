@@ -43,6 +43,11 @@ impl Input {
         self.text.is_empty()
     }
 
+    /// ↓ would move nowhere: the cursor ends a message that is not from the history.
+    pub fn at_end(&self) -> bool {
+        self.browsing.is_none() && self.cursor == self.text.len()
+    }
+
     pub fn take(&mut self) -> String {
         self.cursor = 0;
         self.browsing = None;

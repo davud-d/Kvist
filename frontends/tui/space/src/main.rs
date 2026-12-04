@@ -19,6 +19,7 @@ mod app;
 mod attach;
 mod chat;
 mod glyphs;
+mod helpers;
 mod input;
 mod logo;
 mod markdown;

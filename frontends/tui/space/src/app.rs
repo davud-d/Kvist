@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::attach::{self, Attachment};
 use crate::chat::Row;
 use crate::core::{self, Core, History, Message};
+use crate::helpers::{self, Helpers};
 use crate::input::Input;
 use crate::mascot;
 use crate::palette::Palette;
@@ -107,6 +108,8 @@ pub struct App {
     /// The command list's chosen row.
     pub pick: usize,
     pub viewer: Option<Viewer>,
+    /// The helpers' picker, and with it a helper's session when one is open.
+    pub helpers: Option<Helpers>,
     stop_at: Option<Instant>,
     quit_at: Option<Instant>,
     toasts: Vec<Toast>,
@@ -128,7 +131,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(palette: Palette, now: Instant) -> App {
+    pub(crate) fn new(palette: Palette, now: Instant) -> App {
         App {
             palette,
             session: Session::new(),
@@ -155,6 +158,7 @@ impl App {
             dialog_id: String::new(),
             pick: 0,
             viewer: None,
+            helpers: None,
             stop_at: None,
             quit_at: None,
             toasts: Vec::new(),
@@ -189,7 +193,7 @@ impl App {
         self.toast(text, false, now);
     }
 
-    fn toast(&mut self, text: String, error: bool, now: Instant) {
+    pub(crate) fn toast(&mut self, text: String, error: bool, now: Instant) {
         if text.trim().is_empty() {
             return;
         }
@@ -199,7 +203,7 @@ impl App {
 
     /// The commands the input is asking for: Glass's list, while no dialog is open and ↑ is not walking the history.
     pub fn menu(&self) -> Vec<&'static slash::Command> {
-        if self.session.asks.front().is_some() || self.viewer.is_some() || self.input.browsing() || self.session.closed.is_some() {
+        if self.session.asks.front().is_some() || self.viewer.is_some() || self.helpers.is_some() || self.input.browsing() || self.session.closed.is_some() {
             return Vec::new();
         }
         slash::suggest(&self.input.text)
@@ -209,7 +213,7 @@ impl App {
         self.pick.min(self.menu().len().saturating_sub(1))
     }
 
-    fn send(&mut self, message: &Value, now: Instant) {
+    pub(crate) fn send(&mut self, message: &Value, now: Instant) {
         let Some(core) = self.core.as_mut() else {
             self.notify(strings().core_gone.to_string(), now);
             return;
@@ -269,6 +273,7 @@ impl App {
             self.on_core(&event, now);
         }
         self.send_held(now);
+        self.follow_helper(now);
         if let Some(why) = gone {
             let log = self.core.as_ref().map(|c| c.log.display().to_string()).unwrap_or_default();
             self.core = None;
@@ -286,6 +291,8 @@ impl App {
         for effect in self.session.apply(event, now, russian) {
             match effect {
                 Effect::Switched(name) => {
+                    self.helpers = None;
+                    self.layout_key = (u64::MAX, 0);
                     self.scroll = 0;
                     self.history = self.core.as_ref().map(|core| core.history(&name));
                 }
@@ -319,6 +326,7 @@ impl App {
         }
         self.session.busy = false;
         self.session.busy_since = None;
+        self.session.settle_helpers();
     }
 
     // ---- input ----
@@ -347,6 +355,11 @@ impl App {
         if self.session.asks.front().is_some() || self.core_error.is_some() && !self.session.ready || self.session.closed.is_some() {
             return;
         }
+        // A helper's session takes no typing; over the picker a paste gives the input back.
+        if self.helpers.as_ref().is_some_and(|h| h.child.is_some()) {
+            return;
+        }
+        self.helpers = None;
         // A paste changes the message, so it is no longer the one Enter was pressed on.
         self.send_when_ready = false;
         if text.is_empty() {
@@ -557,9 +570,12 @@ impl App {
         self.scroll = step(self.scroll);
     }
 
-    fn click(&mut self, hit: Hit, now: Instant) {
+    pub(crate) fn click(&mut self, hit: Hit, now: Instant) {
         match hit {
-            Hit::Item(index) => self.toggle(index),
+            Hit::Item(index) => self.toggle(index, now),
+            Hit::Helper(row) => self.open_listed(row, now),
+            Hit::Helpers => self.toggle_helpers(),
+            Hit::Leave => self.leave_helpers(),
             Hit::File(index) => self.show_file(index),
             Hit::Choice(index) => {
                 self.dialog_selected = index;
@@ -586,14 +602,26 @@ impl App {
         }
     }
 
-    fn toggle(&mut self, index: usize) {
-        match self.session.items.get_mut(index) {
-            Some(Item::Tool(tool)) => tool.open = !tool.open,
-            Some(Item::Agent(agent)) => agent.open = !agent.open,
-            Some(Item::Thought { open, .. }) => *open = !*open,
+    /// A click in the conversation: a call or a thought opens in place, a helper's rows open its session.
+    fn toggle(&mut self, index: usize, now: Instant) {
+        let session = helpers::shown_mut(&mut self.session, &mut self.helpers);
+        let helper = match session.items.get_mut(index) {
+            Some(Item::Tool(tool)) => {
+                tool.open = !tool.open;
+                None
+            }
+            Some(Item::Thought { open, .. }) => {
+                *open = !*open;
+                None
+            }
+            Some(Item::Agent(agent)) => Some(agent.session.clone()),
+            Some(Item::Ended { session, .. }) => Some(session.clone()),
             _ => return,
+        };
+        match helper {
+            Some(name) => self.open_helper(&name, now),
+            None => session.revision += 1,
         }
-        self.session.revision += 1;
     }
 
     fn show_file(&mut self, index: usize) {
@@ -606,7 +634,7 @@ impl App {
         self.viewer = Some(Viewer { title: file.path.clone(), text, scroll: 0 });
     }
 
-    fn on_key(&mut self, key: KeyEvent, now: Instant) {
+    pub(crate) fn on_key(&mut self, key: KeyEvent, now: Instant) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -624,6 +652,9 @@ impl App {
         }
         if self.session.asks.front().is_some() {
             return self.dialog_key(key, now);
+        }
+        if self.helpers.is_some() {
+            return self.helpers_key(key, now);
         }
         if self.session.closed.is_some() {
             return self.closed_key(key, now);
@@ -662,12 +693,14 @@ impl App {
             KeyCode::Home if ctrl => self.scroll = usize::MAX / 2,
             KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
             KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
+            // As in OpenCode: ↓ with nowhere to go in the message opens the helpers.
+            KeyCode::Down if !(ctrl || alt) && self.input.at_end() => self.toggle_helpers(),
             _ => self.write_key(key, now),
         }
     }
 
     /// The keys that write the message, the same before and after the core is up.
-    fn write_key(&mut self, key: KeyEvent, now: Instant) {
+    pub(crate) fn write_key(&mut self, key: KeyEvent, now: Instant) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
@@ -723,6 +756,7 @@ impl App {
             KeyCode::Enter => self.run_slash("new", Vec::new(), now),
             KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
             KeyCode::Char('d') if ctrl => self.quit = true,
+            KeyCode::Down => self.toggle_helpers(),
             KeyCode::PageUp => self.scroll += 10,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
             KeyCode::End if ctrl => self.scroll = 0,
@@ -773,6 +807,9 @@ impl App {
         }
         if self.session.asks.front().is_some() {
             return self.answer_front(false, now);
+        }
+        if self.helpers.is_some() {
+            return self.leave_helpers();
         }
         if !self.input.is_empty() {
             self.input.take();

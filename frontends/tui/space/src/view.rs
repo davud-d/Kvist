@@ -16,6 +16,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Viewer};
 use crate::chat::{self, line_width};
 use crate::glyphs::glyphs;
+use crate::helpers;
 use crate::logo;
 use crate::scanner;
 use crate::slash;
@@ -23,7 +24,7 @@ use crate::markdown::{keep_indent, wrap};
 use crate::palette::Palette;
 use crate::sidebar::{self, Panel, fit};
 use crate::state::{AskKind, Item, Session};
-use crate::strings::strings;
+use crate::strings::{self, strings};
 use crate::typing::{self, Typewriter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +44,12 @@ pub enum Hit {
     Stop,
     /// Back to the newest message.
     Bottom,
+    /// A row of the helpers' picker.
+    Helper(usize),
+    /// The footer's count of working helpers.
+    Helpers,
+    /// Out of a helper's session, or close the picker.
+    Leave,
 }
 
 pub type Hits = Vec<(Rect, Hit)>;
@@ -110,8 +117,9 @@ fn home_rows(screen: Rect) -> u16 {
 }
 
 /// Where everything goes. `home`: nothing was said yet, so there is no side panel and the
-/// input sits in the middle under the logo, as OpenCode's first screen has it.
-pub fn areas(screen: Rect, input_rows: u16, home: bool, strip: u16) -> Areas {
+/// input sits in the middle under the logo, as OpenCode's first screen has it. `boxed` is
+/// what the input (or the picker in its place) wants, its frame included.
+pub fn areas(screen: Rect, boxed: u16, home: bool, strip: u16) -> Areas {
     let sidebar = (!home && screen.width >= 110 && screen.height >= 16)
         .then(|| Rect::new(screen.right() - sidebar::WIDTH, screen.y, sidebar::WIDTH, screen.height));
     let main_width = screen.width - sidebar.map_or(0, |s| s.width);
@@ -119,7 +127,7 @@ pub fn areas(screen: Rect, input_rows: u16, home: bool, strip: u16) -> Areas {
     let most = if home { 76 } else { 100 };
     let width = main.width.saturating_sub(4).min(most).max(10.min(main.width));
     let x = main.x + (main.width - width) / 2;
-    let input_height = (input_rows.clamp(1, 8) + 2).min(main.height.saturating_sub(4).max(3));
+    let input_height = boxed.min(main.height.saturating_sub(4).max(3));
     if home {
         let block = home_rows(screen) + strip + input_height + 1;
         let top = main.y + main.height.saturating_sub(block) / 2;
@@ -167,11 +175,15 @@ impl App {
         self.hits.clear();
         let palette = self.palette;
         let home = self.session.items.is_empty();
-        let strip = self.strip_height();
-        let inner = areas(screen, 1, home, strip).input.width.saturating_sub(4);
+        let strip = if self.helpers.is_some() { 0 } else { self.strip_height() };
+        let inner = areas(screen, 3, home, strip).input.width.saturating_sub(4);
         self.input.width = inner;
         let (input_rows, _) = self.input.rows(inner, false);
-        let areas = areas(screen, input_rows.len() as u16, home, strip);
+        let boxed = match &self.helpers {
+            Some(picker) => helpers::height(picker.listed(&self.session).len()),
+            None => (input_rows.len() as u16).clamp(1, 8) + 2,
+        };
+        let areas = areas(screen, boxed, home, strip);
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         self.field.draw(frame.buffer_mut(), screen, t, &palette);
         if home {
@@ -180,9 +192,19 @@ impl App {
         } else {
             self.conversation(frame.buffer_mut(), areas.chat, now);
         }
+        if let Some(child) = self.helpers.as_ref().and_then(|h| h.child.as_ref()) {
+            let header = Rect::new(areas.chat.x, areas.main.y, areas.chat.width, 1.min(areas.main.height));
+            helpers::draw_header(frame.buffer_mut(), header, child, &self.session, &palette, &mut self.hits);
+        }
         self.status_line(frame.buffer_mut(), areas.status, now);
         self.attachment_strip(frame.buffer_mut(), areas.strip);
-        let cursor = self.input_box(frame.buffer_mut(), areas.input);
+        let cursor = match &self.helpers {
+            Some(picker) => {
+                helpers::draw_panel(frame.buffer_mut(), areas.input, picker, &self.session, &palette, &mut self.hits);
+                None
+            }
+            None => self.input_box(frame.buffer_mut(), areas.input),
+        };
         self.footer(frame.buffer_mut(), areas.footer, now);
         if let Some(area) = areas.sidebar {
             let panel = Panel {
@@ -262,12 +284,17 @@ impl App {
     }
 
     fn conversation(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
-        let key = (self.session.revision, area.width);
+        let session = helpers::shown(&self.session, &self.helpers);
+        let key = (session.revision, area.width);
         if self.layout_key != key {
-            self.rows = chat::layout(&self.session, area.width, &self.palette);
+            self.rows = chat::layout(session, area.width, &self.palette);
             self.layout_key = key;
         }
         let total = self.rows.len();
+        if total == 0 && self.helpers.is_some() {
+            let waiting = format!("{}{}", strings().reading_helper, glyphs().ellipsis);
+            put(buf, area.x, area.y, &waiting, usize::from(area.width), Style::default().fg(self.palette.gray).bg(self.palette.black));
+        }
         let height = usize::from(area.height);
         self.scroll = self.scroll.min(total.saturating_sub(height));
         let end = total - self.scroll;
@@ -284,7 +311,7 @@ impl App {
                 && let Some(first) = line.spans.first_mut()
             {
                 first.content = format!("{spin} ").into();
-                retype(&mut self.typewriter, &self.session, &self.palette, row.target, &mut line, now);
+                retype(&mut self.typewriter, helpers::shown(&self.session, &self.helpers), &self.palette, row.target, &mut line, now);
             }
             let width = line_width(&line) as u16;
             let clear = row.fill.map_or(width, |(w, _)| w);
@@ -334,6 +361,14 @@ impl App {
     fn status_line(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
         let p = self.palette;
         let s = strings();
+        // Over a helper's session the line is about that helper, and Esc leads back instead of stopping.
+        if let Some(child) = self.helpers.as_ref().and_then(|h| h.child.as_ref()) {
+            if let Some((working, text)) = helpers::status_text(child, &self.session, now) {
+                let mark = if working { spinner(now, self.start) } else { glyphs().bullet };
+                put(buf, area.x, area.y, &format!("{mark} {text}"), usize::from(area.width), Style::default().fg(p.white).bg(p.black));
+            }
+            return;
+        }
         // A closed session says so in the input's place.
         if self.session.closed.is_some() {
             return;
@@ -403,7 +438,27 @@ impl App {
         put(buf, area.x + 2, area.y + 1, &fit(&text, inner, false), inner, Style::default().fg(p.red));
     }
 
-    fn footer(&self, buf: &mut Buffer, area: Rect, now: Instant) {
+    /// OpenCode's live count at the start of the footer, "↓ 2 helpers"; returns the cells it took.
+    fn working_helpers(&mut self, buf: &mut Buffer, area: Rect) -> u16 {
+        let p = self.palette;
+        let working = self.session.agents().filter(|agent| agent.state.active()).count();
+        if working == 0 {
+            return 0;
+        }
+        let count = format!(" {}", strings::helper_count(working));
+        let width = count.width() as u16 + 1;
+        if width + 4 > area.width {
+            return 0;
+        }
+        put(buf, area.x + 1, area.y, "↓", 1, Style::default().fg(p.white).bg(p.black));
+        put(buf, area.x + 2, area.y, &count, usize::from(width - 1), Style::default().fg(p.gray).bg(p.black));
+        self.hits.push((Rect::new(area.x + 1, area.y, width, 1), Hit::Helpers));
+        put(buf, area.x + 1 + width, area.y, " · ", 3, Style::default().fg(p.faint).bg(p.black));
+        width + 3
+    }
+
+    fn footer(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
+        let taken_by_helpers = self.working_helpers(buf, area);
         let p = self.palette;
         let s = strings();
         let left = if self.session.ready || self.core_error.is_some() {
@@ -423,9 +478,9 @@ impl App {
         let scanning = self.session.busy && right.is_empty() && area.width > SCANNER_INSET * 2;
         let right_width = right.width() as u16;
         let taken = if scanning { SCANNER_INSET + 1 } else { right_width };
-        let left = fit(&left, usize::from(area.width.saturating_sub(taken + 2)), false);
-        put(buf, area.x + 1, area.y, &left, usize::from(area.width), Style::default().fg(p.gray).bg(p.black));
-        if right_width + 2 + left.width() as u16 <= area.width {
+        let left = fit(&left, usize::from(area.width.saturating_sub(taken + taken_by_helpers + 2)), false);
+        put(buf, area.x + 1 + taken_by_helpers, area.y, &left, usize::from(area.width.saturating_sub(taken_by_helpers)), Style::default().fg(p.gray).bg(p.black));
+        if right_width + 2 + taken_by_helpers + left.width() as u16 <= area.width {
             put(buf, area.right() - right_width - 1, area.y, &right, usize::from(right_width), Style::default().fg(p.faint).bg(p.black));
         }
         if !scanning {
@@ -707,8 +762,8 @@ mod tests {
 
     #[test]
     fn the_side_panel_appears_on_wide_screens_only() {
-        assert!(areas(Rect::new(0, 0, 160, 50), 1, false, 0).sidebar.is_some());
-        let narrow = areas(Rect::new(0, 0, 80, 25), 1, false, 0);
+        assert!(areas(Rect::new(0, 0, 160, 50), 3, false, 0).sidebar.is_some());
+        let narrow = areas(Rect::new(0, 0, 80, 25), 3, false, 0);
         assert!(narrow.sidebar.is_none());
         assert!(narrow.chat.bottom() <= narrow.status.y && narrow.status.y < narrow.input.y && narrow.input.bottom() <= narrow.footer.y);
     }
@@ -725,7 +780,7 @@ mod tests {
 
     #[test]
     fn the_first_screen_has_no_panel_and_the_input_in_the_middle() {
-        let home = areas(Rect::new(0, 0, 160, 50), 1, true, 0);
+        let home = areas(Rect::new(0, 0, 160, 50), 3, true, 0);
         assert!(home.sidebar.is_none());
         assert!(home.input.y > 15 && home.input.bottom() < 35, "{:?}", home.input);
         assert_eq!(home.footer.y, home.input.bottom());

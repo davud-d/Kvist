@@ -25,6 +25,21 @@ pub struct Strings {
     pub toolcall: &'static str,
     pub toolcalls: &'static str,
     pub failed: &'static str,
+    /// The helpers: the picker's title, a helper's states and the picker's keys.
+    pub helpers: &'static str,
+    pub helper: &'static str,
+    pub running: &'static str,
+    pub paused: &'static str,
+    pub finished: &'static str,
+    pub failed_state: &'static str,
+    pub stopped_state: &'static str,
+    pub unknown_end: &'static str,
+    pub no_active_helpers: &'static str,
+    pub no_inactive_helpers: &'static str,
+    pub interrupt: &'static str,
+    pub show_inactive: &'static str,
+    pub show_active: &'static str,
+    pub reading_helper: &'static str,
     pub new_session: &'static str,
     pub spent: &'static str,
     pub spent_unknown: &'static str,
@@ -80,6 +95,20 @@ const EN: Strings = Strings {
     toolcall: "toolcall",
     toolcalls: "toolcalls",
     failed: "failed",
+    helpers: "Helpers",
+    helper: "Helper",
+    running: "Running",
+    paused: "paused",
+    finished: "finished",
+    failed_state: "failed",
+    stopped_state: "stopped",
+    unknown_end: "outcome not recorded",
+    no_active_helpers: "No active helpers",
+    no_inactive_helpers: "No inactive helpers",
+    interrupt: "interrupt",
+    show_inactive: "show inactive",
+    show_active: "show active",
+    reading_helper: "Reading the helper's session",
     new_session: "New session",
     spent: "Spent",
     spent_unknown: "no price for this model",
@@ -134,6 +163,20 @@ const RU: Strings = Strings {
     toolcall: "вызов",
     toolcalls: "вызовов",
     failed: "не вышло",
+    helpers: "Помощницы",
+    helper: "Помощница",
+    running: "работает",
+    paused: "на паузе",
+    finished: "закончила",
+    failed_state: "не справилась",
+    stopped_state: "остановлена",
+    unknown_end: "итог не записан",
+    no_active_helpers: "Сейчас никто не работает",
+    no_inactive_helpers: "Закончивших пока нет",
+    interrupt: "остановить",
+    show_inactive: "показать закончивших",
+    show_active: "показать работающих",
+    reading_helper: "Читаю сессию помощницы",
     new_session: "Новая сессия",
     spent: "Потрачено",
     spent_unknown: "у этой модели нет цены",
@@ -193,6 +236,19 @@ pub fn toolcalls(count: usize) -> String {
         (1, n) if n != 11 => "вызов",
         (2..=4, n) if !(12..=14).contains(&n) => "вызова",
         _ => "вызовов",
+    };
+    format!("{count} {word}")
+}
+
+/// "1 helper", "2 helpers"; Russian picks the form by the number.
+pub fn helper_count(count: usize) -> String {
+    if !strings().russian {
+        return format!("{count} {}", if count == 1 { "helper" } else { "helpers" });
+    }
+    let word = match (count % 10, count % 100) {
+        (1, n) if n != 11 => "помощница",
+        (2..=4, n) if !(12..=14).contains(&n) => "помощницы",
+        _ => "помощниц",
     };
     format!("{count} {word}")
 }

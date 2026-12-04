@@ -11,7 +11,8 @@ use unicode_width::UnicodeWidthStr;
 use crate::glyphs::glyphs;
 use crate::markdown::{self, wrap};
 use crate::palette::Palette;
-use crate::state::{Agent, Item, Run, Session, Tone, Tool, titlecase};
+use crate::sidebar::fit;
+use crate::state::{Agent, HelperState, Item, Run, Session, Tone, Tool, titlecase};
 use crate::strings::{self, strings};
 use crate::typing::heading;
 
@@ -71,6 +72,7 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
             Item::Thought { text, seconds, open } => thought(&mut rows, index, text, *seconds, *open, width, palette),
             Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette),
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
+            Item::Ended { role, task, state, .. } => ended_row(&mut rows, index, role, task, *state, width, palette),
             Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
             Item::Aside { text, .. } => aside(&mut rows, text, width, palette),
         }
@@ -244,15 +246,17 @@ fn block_line(rows: &mut Vec<Row>, text: &str, style: Style, width: u16, palette
 
 /// OpenCode's Task row: "Reader Task — what it does", and under it the call it
 /// makes now, or when it is over how many calls it made and how long it took.
+/// A click opens the helper's own session.
 fn agent_rows(rows: &mut Vec<Row>, index: usize, agent: &Agent, width: u16, palette: &Palette) {
     let g = glyphs();
     let s = strings();
-    let running = agent.run == Run::Running;
+    let running = agent.state == HelperState::Running;
     let main = Style::default().fg(if running { palette.white } else { palette.gray });
-    let icon = match agent.run {
-        Run::Running => "⠋",
-        Run::Done => g.done,
-        Run::Failed => g.failed,
+    let icon = match agent.state {
+        HelperState::Running => "⠋",
+        HelperState::Paused | HelperState::Unknown => g.bullet,
+        HelperState::Done => g.done,
+        HelperState::Failed | HelperState::Stopped => g.failed,
     };
     let title = format!("{} {} {} {}", titlecase(&agent.role), s.task, g.dash, agent.task.lines().next().unwrap_or(""));
     let lines = wrap(&[(title, main)], usize::from(width), &[(format!("{icon} "), main)], &[("  ".into(), main)]);
@@ -260,36 +264,49 @@ fn agent_rows(rows: &mut Vec<Row>, index: usize, agent: &Agent, width: u16, pale
         rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: n == 0 && running });
     }
     let detail = Style::default().fg(palette.gray);
-    let calls = strings::toolcalls(agent.calls.len());
-    let under = match agent.run {
-        Run::Running => agent.calls.last().map_or_else(|| s.delegating.to_string(), |call| titlecase(&call.label)),
-        Run::Done => match agent.took {
-            Some(took) => format!("{calls} · {}", duration(took.as_secs_f64())),
-            None => calls,
-        },
-        Run::Failed => {
-            let why = if agent.summary.is_empty() { s.failed.to_string() } else { agent.summary.clone() };
-            format!("{calls} · {why}")
-        }
-    };
     let prefix = format!("  {} ", g.nested);
     let pad = " ".repeat(prefix.width());
-    for line in wrap(&[(under.trim_end().to_string(), detail)], usize::from(width), &[(prefix, detail)], &[(pad, detail)]) {
+    for line in wrap(&[(under_task(agent), detail)], usize::from(width), &[(prefix, detail)], &[(pad, detail)]) {
         rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false });
     }
-    if agent.open {
-        for call in &agent.calls {
-            let mark = match call.run {
-                Run::Running => "·",
-                Run::Done => icon_of(&call.action),
-                Run::Failed => g.failed,
-            };
-            let text = format!("{mark} {}", titlecase(&call.label));
-            for line in wrap(&[(text, detail)], usize::from(width), &[("    ".into(), detail)], &[("      ".into(), detail)]) {
-                rows.push(Row::plain(line));
-            }
-        }
-    }
+}
+
+/// The second line of a Task. A replayed journal kept no helper's calls, so none are counted then.
+fn under_task(agent: &Agent) -> String {
+    let s = strings();
+    let counted = |rest: &str| match agent.calls {
+        0 => rest.to_string(),
+        n => format!("{} · {rest}", strings::toolcalls(n)),
+    };
+    let text = match agent.state {
+        HelperState::Running if agent.current.is_empty() => s.delegating.to_string(),
+        HelperState::Running => titlecase(&agent.current),
+        HelperState::Paused => counted(s.paused),
+        HelperState::Done => match agent.took {
+            Some(took) if agent.calls > 0 => counted(&duration(took.as_secs_f64())),
+            _ => counted(s.finished),
+        },
+        HelperState::Stopped => counted(s.stopped_state),
+        HelperState::Unknown => counted(s.unknown_end),
+        HelperState::Failed if agent.summary.is_empty() => counted(s.failed),
+        HelperState::Failed => counted(&agent.summary),
+    };
+    text.trim_end().to_string()
+}
+
+/// OpenCode's completion notice: "↳ Reader finished · what it did", one line.
+fn ended_row(rows: &mut Vec<Row>, index: usize, role: &str, task: &str, state: HelperState, width: u16, palette: &Palette) {
+    let s = strings();
+    let (mark, word, color) = match state {
+        HelperState::Failed => ("!", s.failed_state, palette.red),
+        HelperState::Stopped => ("!", s.stopped_state, palette.white),
+        _ => (glyphs().nested, s.finished, palette.white),
+    };
+    let head = format!("{mark} {} {word}", titlecase(role));
+    let room = usize::from(width).saturating_sub(head.width());
+    let rest = fit(&format!(" · {}", task.lines().next().unwrap_or("")), room, false);
+    let line = Line::from(vec![Span::styled(head, Style::default().fg(color)), Span::styled(rest, Style::default().fg(palette.gray))]);
+    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false });
 }
 
 #[cfg(test)]
@@ -343,5 +360,6 @@ mod tests {
         let rows = text(&layout(&session, 60, &palette));
         assert!(rows[0].starts_with('✓'));
         assert!(rows[1].ends_with("1 toolcall · 12s"), "{rows:?}");
+        assert_eq!(rows.last().map(String::as_str), Some("↳ Reader finished · map the parser"), "{rows:?}");
     }
 }

@@ -172,6 +172,14 @@ impl Core {
         self.operation(extra.map(String::from).to_vec(), None, parse_history)
     }
 
+    /// What a session's journal gained after event `seq`, oldest first, and the new cursor.
+    #[allow(dead_code)] // Space follows a working helper's journal; Classic reads whole pages.
+    pub fn history_after(&self, session: &str, seq: u64) -> Receiver<Result<(History, u64), String>> {
+        let seq = seq.to_string();
+        let extra = ["--session-op", "history", "--session-name", session, "--history-limit", HISTORY_LIMIT, "--history-after", &seq];
+        self.operation(extra.map(String::from).to_vec(), None, parse_tail)
+    }
+
     /// The workspace's earlier inputs, oldest first (`--session-op input-history`).
     pub fn input_history(&self) -> Receiver<Result<Vec<String>, String>> {
         self.operation(vec!["--session-op".into(), "input-history".into()], None, parse_entries)
@@ -222,18 +230,34 @@ impl Drop for Core {
 }
 
 /// The reply of `--session-op history`: JSON on the last line of stdout.
-fn parse_history(stdout: &str) -> Result<History, String> {
+fn history_reply(stdout: &str) -> Result<Value, String> {
     let line = stdout.trim().lines().next_back().unwrap_or("");
     let reply: Value = serde_json::from_str(line).map_err(|error| format!("unreadable session history ({error})"))?;
     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(reply.get("error").and_then(Value::as_str).unwrap_or("no session history").to_string());
     }
+    Ok(reply)
+}
+
+fn history_of(reply: &Value) -> History {
     let events = reply
         .get("events")
         .and_then(Value::as_array)
         .map(|entries| entries.iter().filter_map(|entry| entry.get("event").cloned()).collect())
         .unwrap_or_default();
-    Ok(History { events, has_more: reply.get("has_more").and_then(Value::as_bool) == Some(true) })
+    History { events, has_more: reply.get("has_more").and_then(Value::as_bool) == Some(true) }
+}
+
+fn parse_history(stdout: &str) -> Result<History, String> {
+    history_reply(stdout).map(|reply| history_of(&reply))
+}
+
+/// A page read forwards, with the sequence number of its last event (0 for an empty page).
+fn parse_tail(stdout: &str) -> Result<(History, u64), String> {
+    let reply = history_reply(stdout)?;
+    let last = reply.get("events").and_then(Value::as_array).and_then(|all| all.last());
+    let seq = last.and_then(|entry| entry.get("seq")).and_then(Value::as_u64).unwrap_or(0);
+    Ok((history_of(&reply), seq))
 }
 
 /// The reply of `--session-op input-history`: `{"ok":true,"entries":[…]}`.
@@ -294,6 +318,9 @@ mod tests {
         assert!(history.has_more);
         let kinds: Vec<&str> = history.events.iter().filter_map(|e| e["type"].as_str()).collect();
         assert_eq!(kinds, ["user", "turn_end"]);
+        let (page, cursor) = parse_tail(&reply.replace('\n', " ")).unwrap();
+        assert_eq!((page.events.len(), cursor), (2, 2));
+        assert_eq!(parse_tail(r#"{"ok": true, "events": []}"#).unwrap().1, 0);
     }
 
     #[test]
