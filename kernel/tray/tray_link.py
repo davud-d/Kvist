@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from kernel.launcher import installed_executable
 from kernel.tray.tray_wire import endpoint_file
 from kernel.config.user_config import get_tray_enabled
 
@@ -70,7 +71,8 @@ def find_launcher(env: dict[str, str] | None = None, tray_dir: Path = _TRAY_DIR)
 def core_command() -> list[str]:
     """The argv that starts this core again (the frozen binary, or the interpreter plus the entry point)."""
     if getattr(sys, "frozen", False):
-        return [sys.executable]
+        # Written into status bar configs, so it must outlive an upgrade.
+        return [installed_executable()]
     return [sys.executable, str(Path(__file__).resolve().parent.parent / "__main__.py")]
 
 

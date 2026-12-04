@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kernel.launcher import installed_executable
 from kernel.ssh.paths import RemoteError, daemon_id
 
 SYSTEMD = "systemd"
@@ -35,7 +36,7 @@ class InstallResult:
 def daemon_argv(workspace: str, lane: str = "") -> list[str]:
     """The command that runs the daemon: this very program, so the service follows an updated binary."""
     if getattr(sys, "frozen", False):
-        base = [sys.executable]
+        base = [installed_executable()]
     else:
         base = [sys.executable, str(Path(__file__).resolve().parents[1] / "__main__.py")]
     lane_flag = ["--remote-lane", lane] if lane else []

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from kernel import launcher
-from kernel.config import user_config
+from kernel.config import self_update, user_config
 from kernel.ssh import machines
 
 ROOT = Path(__file__).parents[2]
@@ -130,6 +130,23 @@ def test_choosing_another_interface_hands_the_switch_file_to_the_core(space, mon
     assert switch is not None and switch.parent.is_dir()
     assert space.launches[0][1]["KVIST_SWITCH_FILE"] == str(switch)
     assert launcher.take_pending_switch() is None, "taken once"
+
+
+def test_an_unpacked_build_names_the_single_file_beside_it(monkeypatch, tmp_path):
+    """What is written into configs or copied elsewhere must outlive the unpacked folder, which upgrades replace."""
+    unpacked = tmp_path / "app-1"
+    (unpacked / "_internal").mkdir(parents=True)
+    program, single = unpacked / "kvist-core", tmp_path / "kvist-core"
+    program.write_text("")
+    program.chmod(0o755)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(program))
+
+    assert launcher.installed_executable() == str(program), "nothing else to name without the single file"
+    single.write_text("")
+    assert launcher.installed_executable() == str(single)
+    assert launcher.local_core_command() == [str(program)], "this run's core stays the fast one"
+    assert self_update.installed_core() is None, "an unpacked source build does not follow the releases"
 
 
 def test_the_direct_path_does_not_import_the_core(tmp_path):

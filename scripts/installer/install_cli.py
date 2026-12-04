@@ -138,6 +138,11 @@ CORE_NAME = "kvist-core.exe" if IS_WINDOWS else "kvist-core"
 # Installed beside the core: the frontends that start without a launcher (Tauri, the tray) look for it there.
 SESSION_NAME = "kvist-session.exe" if IS_WINDOWS else "kvist-session"
 WRAPPER_NAME = "kvist.cmd" if IS_WINDOWS else "kvist"
+# The unpacked build: kvist.spec makes dist/<UNPACKED_NAME> when asked, and <lib>/<UNPACKED_LINK>
+# points at the installed copy, whose program the `kvist` launcher runs.
+UNPACKED_ENV = "KVIST_BUILD_UNPACKED"
+UNPACKED_NAME = "kvist-app"
+UNPACKED_LINK = "app"
 WEB_WRAPPER_NAME = "kvist-web.cmd" if IS_WINDOWS else "kvist-web"
 BRIDGE_WRAPPER_NAME = "kvist-web-bridge.cmd" if IS_WINDOWS else "kvist-web-bridge"
 
@@ -545,6 +550,8 @@ def build_binary(status: Status | None = None) -> Path:
     build_opencode(status)
 
     show_step(status, STEPS["build_binary"])
+    # The same run also leaves the build unpacked, which starts much faster (kvist.spec).
+    os.environ[UNPACKED_ENV] = "1"
     run_logged(
         [str(python_path), "-m", "PyInstaller", "--noconfirm", "--clean", str(SPEC_FILE)],
         cwd=PROJECT_ROOT,
@@ -582,6 +589,48 @@ def install_session_program(lib_dir: Path, program: Path | None = None) -> bool:
     finally:
         temporary.unlink(missing_ok=True)
     return True
+
+
+def find_unpacked_build(binary: Path) -> Path | None:
+    """The unpacked build made together with ``binary``, or None (Windows, or a single file built some other way).
+
+    The spec writes the folder after the single file, so an older folder is left from another build.
+    """
+    folder = binary.parent / UNPACKED_NAME
+    program = folder / CORE_NAME
+    if IS_WINDOWS or not program.is_file() or program.stat().st_mtime < binary.stat().st_mtime:
+        return None
+    return folder
+
+
+def install_unpacked_build(lib_dir: Path, folder: Path | None) -> Path | None:
+    """Copy the unpacked build to ``<lib>/app-<random>/`` and point ``<lib>/app`` at it; its program, or None.
+
+    A new folder every time: a Kvist still running from the previous one keeps its files, so only
+    older folders are removed. Without a build the link goes, so no launcher runs older code.
+    """
+    link = lib_dir / UNPACKED_LINK
+    if folder is None:
+        if link.is_symlink():
+            link.unlink()
+        return None
+    previous = os.readlink(link) if link.is_symlink() else None
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix=f"{UNPACKED_LINK}-", dir=lib_dir))
+    shutil.copytree(folder, target, symlinks=True, dirs_exist_ok=True)
+    clear_quarantine(target / CORE_NAME)
+    temporary = lib_dir / f".{UNPACKED_LINK}-{os.getpid()}"
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(target.name)
+    temporary.replace(link)
+    for old in lib_dir.glob(f"{UNPACKED_LINK}-*"):
+        if old.name in (target.name, previous) or old.is_symlink() or not old.is_dir():
+            continue
+        try:
+            shutil.rmtree(old)
+        except OSError as error:
+            log(f"could not remove the old build {old}: {error}")
+    return link / CORE_NAME
 
 
 def find_default_binary() -> Path | None:
@@ -656,7 +705,8 @@ def install_web_launchers(core_path: Path, bin_dir: Path) -> tuple[Path, Path]:
     return installed[0], installed[1]
 
 
-def install(binary: Path, lib_dir: Path, bin_dir: Path, status: Status | None = None) -> Path:
+def install(binary: Path, lib_dir: Path, bin_dir: Path, status: Status | None = None, program: Path | None = None) -> Path:
+    """Put ``binary`` in ``lib_dir`` as the core and write the launcher, which runs ``program`` when given."""
     if not binary.is_file():
         raise SystemExit(f"error: binary not found: {binary}")
 
@@ -676,7 +726,8 @@ def install(binary: Path, lib_dir: Path, bin_dir: Path, status: Status | None = 
         make_executable(core_tmp)
         clear_quarantine(core_tmp)
         template = WINDOWS_WRAPPER if IS_WINDOWS else UNIX_WRAPPER
-        core_literal = str(core_path) if IS_WINDOWS else shlex.quote(str(core_path))
+        launched = program or core_path
+        core_literal = str(launched) if IS_WINDOWS else shlex.quote(str(launched))
         wrapper_text = template.format(core_path=core_literal)
         show_step(status, STEPS["create_launcher"])
         if IS_WINDOWS:
@@ -862,7 +913,8 @@ def _install_cli(args: argparse.Namespace, status: Status | None = None) -> Path
                     print(f"No {BINARY_NAME} found in dist/, building it ...")
                 binary = build_binary(status)
 
-    wrapper_path = install(binary.resolve(), args.lib_dir, args.bin_dir, status=status)
+    program = install_unpacked_build(args.lib_dir, find_unpacked_build(binary.resolve()))
+    wrapper_path = install(binary.resolve(), args.lib_dir, args.bin_dir, status=status, program=program)
     install_session_program(args.lib_dir)
     show_step(status, STEPS["done"])
     hold_last_step()

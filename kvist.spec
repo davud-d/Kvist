@@ -213,3 +213,22 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+# The same build unpacked into a folder, dist/kvist-app, which starts without unpacking
+# 100+ MB to a temporary folder first (1.5 s or more on every start). The installer from
+# source asks for it (KVIST_BUILD_UNPACKED=1) and runs the terminal from it; the single
+# file above is still what the other frontends, ssh and the releases use. Not on Windows,
+# where the installer cannot switch between two such folders with a link.
+if os.environ.get('KVIST_BUILD_UNPACKED') == '1' and sys.platform != 'win32':
+    unpacked_exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name='kvist-core',
+        debug=False,
+        strip=False,
+        upx=False,
+        console=True,
+    )
+    COLLECT(unpacked_exe, a.binaries, a.datas, strip=False, upx=False, name='kvist-app')

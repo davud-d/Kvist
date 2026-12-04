@@ -772,6 +772,7 @@ from kernel.launcher import (
     core_command as _core_command,
     find_space,
     frontend_environment as _frontend_environment,
+    installed_executable,
     take_pending_switch,
 )
 from kernel.llm.catalog import CATALOG
@@ -1577,7 +1578,7 @@ def find_node() -> str | None:
         if packed is not None:
             return packed
         # Node's Windows zip has node.exe at its root; the Unix tarballs keep it in bin/.
-        node_home = Path(sys.executable).resolve().parent / "node"
+        node_home = Path(installed_executable()).resolve().parent / "node"
         installed = node_home / "node.exe" if os.name == "nt" else node_home / "bin" / "node"
         if installed.is_file() and os.access(installed, os.X_OK):
             return str(installed)

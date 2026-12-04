@@ -483,7 +483,7 @@ def _anthropic_connected() -> bool:
         if load_available_credentials((ANTHROPIC_API_KEY_KEY,)):
             return True
         return any(info.get("protocol") == "anthropic" for info in get_custom_providers().values())
-    except RuntimeError as error:
+    except (RuntimeError, OSError) as error:
         logging.getLogger(__name__).debug("could not read the connected providers: %s", error)
         return False
 

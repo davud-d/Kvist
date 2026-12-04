@@ -34,6 +34,7 @@ from kernel.lazy import lazy_import
 httpx = lazy_import("httpx")
 
 from kernel.config.user_config import get_user_config_path, load_user_config
+from kernel.launcher import is_unpacked_build
 
 RELEASE_REPO = "davud-d/Kvist"
 RELEASE_TAG = "latest-plugin-build"
@@ -84,7 +85,8 @@ def installed_core() -> Path | None:
     if not getattr(sys, "frozen", False):
         return None
     path = Path(sys.executable).resolve()
-    if path.name not in _CORE_NAMES or not os.access(path.parent, os.W_OK):
+    # The unpacked build the installer from source puts beside it is a source build, not a release to follow.
+    if path.name not in _CORE_NAMES or not os.access(path.parent, os.W_OK) or is_unpacked_build(path):
         return None
     return path
 

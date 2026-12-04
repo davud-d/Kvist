@@ -98,7 +98,7 @@ def _refresh_in_background(provider: str, key: str, fetch: Fetch, old: tuple[str
             new = _fetch_and_keep(provider, key, fetch)
             if on_change is not None and set(new) != set(old):
                 on_change(list(old), new)
-        except RuntimeError as error:
+        except (RuntimeError, OSError) as error:
             # The kept list stays in use; a provider that is really gone fails the request itself.
             _log.debug("model list refresh failed for %s: %s", provider, error)
         finally:

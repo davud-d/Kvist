@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from kernel.launcher import installed_executable
 from kernel.ssh import machines, messages
 from kernel.ssh.command import Target, meaningful, ssh_prefix
 from kernel.ssh.paths import RemoteError
@@ -97,7 +98,8 @@ _ARCHITECTURES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "arm64", "ar
 
 def local_binary() -> Path | None:
     """The running Kvist when it is a frozen program (the installed ``kvist-core``); None when it runs from sources."""
-    return Path(sys.executable) if getattr(sys, "frozen", False) else None
+    # The single file, which is what can be copied to another machine and run there.
+    return Path(installed_executable()) if getattr(sys, "frozen", False) else None
 
 
 def _platform_of(system: str, machine: str) -> tuple[str, str]:

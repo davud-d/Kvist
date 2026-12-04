@@ -127,6 +127,11 @@ On Windows use `py -m venv .venv`, `.venv\Scripts\python.exe` and
 JetBrains, VS Code, desktop app, Zed). Details are in
 [`scripts/installer/README.md`](scripts/installer/README.md).
 
+On Linux and macOS the CLI install also puts the build unpacked beside
+`kvist-core` (`~/.local/share/kvist/app`, about 300 MB), and `kvist` runs from it,
+so it starts without unpacking itself first. Such a build does not update itself:
+`/update` is for the release installs; run the installer again after `git pull`.
+
 ## First run
 
 ```bash

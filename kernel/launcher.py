@@ -45,6 +45,25 @@ def find_space() -> str | None:
     return None
 
 
+def is_unpacked_build(executable: Path) -> bool:
+    """Whether ``executable`` is a PyInstaller folder build: its files lie beside it, not packed into it."""
+    return (executable.parent / "_internal").is_dir()
+
+
+def installed_executable() -> str:
+    """The path of this program that stays right after an upgrade, to write down or to copy.
+
+    The terminal runs the unpacked build in ``<lib>/app-<stamp>/``, which a later install
+    removes; ``<lib>/kvist-core``, the single file beside it, is the one to name.
+    """
+    executable = Path(sys.executable)
+    if getattr(sys, "frozen", False) and is_unpacked_build(executable):
+        single = executable.parent.parent / executable.name
+        if single.is_file():
+            return str(single)
+    return str(executable)
+
+
 def local_core_command() -> list[str]:
     """What runs the core of this installation."""
     return [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(CORE_ENTRY)]
