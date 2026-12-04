@@ -366,7 +366,8 @@ def test_up_in_typed_text_jumps_to_start_then_recalls_and_down_restores(
     _wait_until(lambda: buffer.text == "newer entry")
     screen_runtime.input.send_text("\x1b[B")
     _wait_until(lambda: buffer.text == "draft")
-    assert buffer.cursor_position == len("draft")
+    # History puts the text in first and moves the cursor after it, on the screen's own thread.
+    _wait_until(lambda: buffer.cursor_position == len("draft"))
 
 
 def test_up_walks_past_a_recalled_slash_command(screen_runtime):
