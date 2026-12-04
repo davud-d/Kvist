@@ -2271,7 +2271,8 @@ def build_agent(
         warnings.append(
             "Streaming is disabled for this custom provider. Use /strime to enable it."
         )
-    client = create_llm_client(provider=provider, credentials=credentials, verbose=verbose)
+    # The SDK is loaded at the first request (or just after hello), not before the person sees anything.
+    client = create_llm_client(provider=provider, credentials=credentials, verbose=verbose, defer_sdk=True)
     config = AgentConfig(
         provider=provider,
         fast_model=models["fast"],

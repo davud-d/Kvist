@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -1140,8 +1141,35 @@ def _build_openai_client(
     return OpenAI(**kwargs)
 
 
-def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool = False) -> Any:
-    """Instantiate an LLM client for the given provider using provided credentials."""
+class _DeferredSDKClient:
+    """An SDK client built on first use.
+
+    Importing a provider SDK takes 0.4-0.8 s, which a start or a switch must not
+    wait for; ``preload_sdks_in_background`` imports it meanwhile. What can be
+    wrong with the settings is still said at once by ``create_llm_client``.
+    """
+
+    def __init__(self, build: Callable[[], Any]) -> None:
+        self._build = build
+        self._built: Any = None
+
+    def __getattr__(self, name: str) -> Any:
+        # Two first uses at once would build two clients, which is harmless.
+        if self._built is None:
+            self._built = self._build()
+        return getattr(self._built, name)
+
+
+def _openai_client_on_first_use(*args: Any, **kwargs: Any) -> Any:
+    return _DeferredSDKClient(functools.partial(_build_openai_client, *args, **kwargs))
+
+
+def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool = False, *, defer_sdk: bool = False) -> Any:
+    """Instantiate an LLM client for the given provider using provided credentials.
+
+    With ``defer_sdk`` the provider SDK is imported at the first request instead of now.
+    """
+    build_openai = _openai_client_on_first_use if defer_sdk else _build_openai_client
     normalized_provider = normalize_provider(provider)
     if normalized_provider == CHATGPT_PROVIDER:
         from kernel.providers.chatgpt_client import ChatGPTClient
@@ -1150,7 +1178,7 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
         api_key = credentials.get(OPENAI_API_KEY_KEY, "").strip()
         if not api_key:
             raise RuntimeError("OpenAI API key is missing.")
-        return _build_openai_client(api_key)
+        return build_openai(api_key)
 
     if normalized_provider == OMNIROUTE_PROVIDER:
         api_key = credentials.get(OMNIROUTE_API_KEY_KEY, "").strip()
@@ -1161,7 +1189,7 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
         base_url = credentials.get(OMNIROUTE_BASE_URL_KEY, "").strip()
         if not base_url:
             base_url = OMNIROUTE_DEFAULT_BASE_URL
-        return _build_openai_client(
+        return build_openai(
             api_key, base_url=base_url, headers=headers_from_json(credentials.get(OMNIROUTE_HEADERS_KEY))
         )
 
@@ -1174,7 +1202,7 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
         base_url = credentials.get(OPENROUTER_BASE_URL_KEY, "").strip()
         if not base_url:
             base_url = OPENROUTER_DEFAULT_BASE_URL
-        return _build_openai_client(api_key, base_url=base_url)
+        return build_openai(api_key, base_url=base_url)
 
     if normalized_provider == ANTHROPIC_PROVIDER:
         api_key = credentials.get(ANTHROPIC_API_KEY_KEY, "").strip()
@@ -1185,7 +1213,7 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
         base_url = credentials.get(ANTHROPIC_BASE_URL_KEY, "").strip()
         if not base_url:
             base_url = ANTHROPIC_DEFAULT_BASE_URL
-        return AnthropicCompatibleClient(api_key=api_key, base_url=base_url, verbose=verbose)
+        return AnthropicCompatibleClient(api_key=api_key, base_url=base_url, verbose=verbose, defer_sdk=defer_sdk)
 
     if normalized_provider == DEEPSEEK_PROVIDER:
         api_key = credentials.get(DEEPSEEK_API_KEY_KEY, "").strip()
@@ -1196,7 +1224,7 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
         base_url = credentials.get(DEEPSEEK_BASE_URL_KEY, "").strip()
         if not base_url:
             base_url = DEEPSEEK_DEFAULT_BASE_URL
-        return _build_openai_client(api_key, base_url=base_url)
+        return build_openai(api_key, base_url=base_url)
 
     if normalized_provider in MANUAL_OPENAI_PROVIDERS:
         config = MANUAL_OPENAI_PROVIDERS[normalized_provider]
@@ -1209,7 +1237,7 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
                 f"{config['label']} has no base URL configured. Set "
                 f"{config['base_url_key']} (e.g. your workspace's serving-endpoints URL)."
             )
-        return _build_openai_client(api_key, base_url=base_url)
+        return build_openai(api_key, base_url=base_url)
 
     if is_custom_provider(normalized_provider):
         name = extract_custom_provider_name(normalized_provider)
@@ -1233,8 +1261,8 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
             api_key = "not-needed"
         protocol = info.get("protocol", "openai").strip()
         if protocol == "anthropic":
-            return AnthropicCompatibleClient(api_key=api_key, base_url=base_url, verbose=verbose)
-        return _build_openai_client(api_key, base_url=base_url, headers=info.get("headers"))
+            return AnthropicCompatibleClient(api_key=api_key, base_url=base_url, verbose=verbose, defer_sdk=defer_sdk)
+        return build_openai(api_key, base_url=base_url, headers=info.get("headers"))
 
     _configure_freeflow_logging(verbose)
     return FreeFlowCompatibleClient(
@@ -1716,26 +1744,30 @@ class AnthropicCompatibleClient:
         api_key: str,
         base_url: str | None = None,
         verbose: bool = False,
+        *,
+        defer_sdk: bool = False,
     ) -> None:
-        try:
-            import anthropic  # type: ignore
-        except ImportError as error:
-            raise RuntimeError(
-                "Anthropic SDK is not installed. Install dependency 'anthropic'."
-            ) from error
-
         if not api_key or not api_key.strip():
             raise RuntimeError("Anthropic API key is required.")
-
-        import anthropic
 
         self._api_key = api_key.strip()
         self._base_url = (base_url or "https://api.anthropic.com").strip()
         self._verbose = verbose
         self.chat = _AnthropicChatNamespace(self)
-        self._client: Any = anthropic.Anthropic(api_key=self._api_key, base_url=self._base_url)
+        self._client: Any = None
+        if not defer_sdk:
+            self._create_client()
 
     def _create_client(self):
+        """The SDK client, built now when it was left for the first request."""
+        if self._client is None:
+            try:
+                import anthropic  # type: ignore
+            except ImportError as error:
+                raise RuntimeError(
+                    "Anthropic SDK is not installed. Install dependency 'anthropic'."
+                ) from error
+            self._client = anthropic.Anthropic(api_key=self._api_key, base_url=self._base_url)
         return self._client
 
     def _normalize_response(self, response) -> Any:

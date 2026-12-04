@@ -105,7 +105,7 @@ def test_build_agent_wires_config_without_real_credentials(tmp_path, monkeypatch
         "resolve_accessible_models",
         lambda provider, models, available, language_hint=None: (models, ["warn"]),
     )
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
     # The network note is checked on its own below; here only the provider's warnings may appear.
     monkeypatch.setattr(main, "network_isolation_available", lambda: True)
 
@@ -129,7 +129,7 @@ def test_build_agent_says_when_commands_cannot_be_cut_off_the_network(tmp_path, 
     monkeypatch.setattr(main, "get_saved_models", lambda provider: {})
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"openai_api_key": "key"})
     monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: (["gpt-test"], None))
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
 
     def warnings_with(isolation: bool) -> list[str]:
         monkeypatch.setattr(main, "network_isolation_available", lambda: isolation)
@@ -149,7 +149,7 @@ def test_build_agent_wires_manual_tier_provider(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"qwen_api_key": "key"})
     monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
 
     agent, config, warnings = main.build_agent(
         executor=SafeExecutor(tmp_path),
@@ -174,7 +174,7 @@ def test_build_agent_wires_ui_backed_secret_prompt(tmp_path, monkeypatch):
         main, "resolve_accessible_models",
         lambda provider, models, available, language_hint=None: (models, []),
     )
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
 
     captured_kwargs = {}
 
@@ -229,7 +229,7 @@ def test_build_agent_confirms_base_url_on_first_time_manual_provider_setup(tmp_p
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {})
     monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
 
     saved_secrets = {}
     monkeypatch.setattr(main, "set_provider_secret", lambda key, value, **kw: saved_secrets.__setitem__(key, value))
@@ -283,7 +283,7 @@ def test_build_agent_races_regional_endpoints_authenticated_and_suggests_the_fas
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {})
     monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
     monkeypatch.setattr(main, "ensure_provider_credentials", lambda **kwargs: {"xiaomi_tokenplan_api_key": "typed-key"})
 
     saved_secrets = {}
@@ -410,7 +410,7 @@ def test_build_agent_skips_base_url_prompt_when_provider_already_configured(tmp_
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(main, "load_available_credentials", lambda keys: {"xiaomi_tokenplan_api_key": "already-set"})
     monkeypatch.setattr(main, "fetch_available_models", lambda provider, credentials, **_: ([],None))
-    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, verbose=False: SimpleNamespace(chat=None))
+    monkeypatch.setattr(main, "create_llm_client", lambda provider, credentials, **_: SimpleNamespace(chat=None))
     monkeypatch.setattr(
         main, "ensure_provider_credentials",
         lambda **kwargs: {"xiaomi_tokenplan_api_key": "already-set"},
@@ -1202,7 +1202,7 @@ def test_build_agent_skips_discovery_when_dynamic_loading_is_off(
     monkeypatch.setattr(
         main,
         "create_llm_client",
-        lambda provider, credentials, verbose=False: SimpleNamespace(chat=None),
+        lambda provider, credentials, **_: SimpleNamespace(chat=None),
     )
 
     _agent, config, warnings = main.build_agent(

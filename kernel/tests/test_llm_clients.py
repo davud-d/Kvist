@@ -89,6 +89,39 @@ def test_create_llm_client_openai_is_mocked(monkeypatch):
     assert llm_clients.create_llm_client("openai", {"openai_api_key": "key"})[1] == "key"
 
 
+@pytest.mark.parametrize("provider", ["openai", "deepseek", "openrouter", "omniroute", "qwen"])
+def test_a_deferred_client_builds_the_sdk_client_at_first_use(monkeypatch, provider):
+    built: list[dict] = []
+
+    def fake_openai(**kwargs):
+        built.append(kwargs)
+        return SimpleNamespace(chat="the sdk's chat")
+
+    monkeypatch.setattr(llm_clients, "OpenAI", fake_openai)
+    key = llm_clients.required_secret_keys_for_provider(provider, [])[0]
+    client = llm_clients.create_llm_client(provider, {key: "k"}, defer_sdk=True)
+    assert not built
+    assert client.chat == "the sdk's chat"
+    assert client.chat == "the sdk's chat"
+    assert [call["api_key"] for call in built] == ["k"]
+
+
+def test_a_deferred_client_still_says_at_once_what_is_wrong_with_the_settings():
+    with pytest.raises(RuntimeError, match="API key is missing"):
+        llm_clients.create_llm_client("openai", {}, defer_sdk=True)
+    with pytest.raises(RuntimeError, match="no base URL"):
+        llm_clients.create_llm_client("databricks", {"databricks_api_key": "k"}, defer_sdk=True)
+
+
+def test_a_deferred_anthropic_client_builds_the_sdk_client_at_first_use(monkeypatch):
+    built: list[dict] = []
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda **kwargs: built.append(kwargs) or "sdk"))
+    client = llm_clients.create_llm_client("anthropic", {"anthropic_api_key": "k"}, defer_sdk=True)
+    assert isinstance(client, llm_clients.AnthropicCompatibleClient) and not built
+    assert client._create_client() == "sdk" == client._create_client()
+    assert len(built) == 1
+
+
 def test_omniroute_provider_normalization():
     assert llm_clients.normalize_provider("omniroute") == "omniroute"
     assert llm_clients.normalize_provider("omni") == "omniroute"
