@@ -784,6 +784,7 @@ def test_switching_into_a_closed_session_announces_it(tmp_path):
         "has_checkpoint": False,
         "closed": True,
         "closed_notice": end_session.closed_notice("en"),
+        "title": "you useless piece of junk",
     }
 
 

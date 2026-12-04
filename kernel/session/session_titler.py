@@ -162,6 +162,12 @@ def session_display_title(document: dict[str, Any], session_name: str) -> str:
     return session_name
 
 
+def known_session_title(document: dict[str, Any], session_name: str) -> str | None:
+    """What the session list calls this session; None while it could only show the storage name."""
+    title = session_display_title(document, session_name)
+    return None if title == session_name else title
+
+
 def build_title_prompt(user_goal: str, agent_reply: str) -> str:
     if not agent_reply.strip():
         return f"User request:\n{user_goal}"

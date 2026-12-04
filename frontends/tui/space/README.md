@@ -84,6 +84,8 @@ editing the text or pressing Esc takes that Enter back.
   `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
   after two idle minutes it sits and thinks, with a thought in a bubble.
 
+**The window title** is `Kvist | <session title>`, and `Kvist` until the session has one.
+
 Grey is the hover colour: whatever can be clicked turns grey under the pointer.
 
 **Notices of the core** (a command's result, `notice`, background jobs, "copied")

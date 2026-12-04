@@ -126,6 +126,8 @@ pub struct App {
     /// The terminal draws pictures (kitty, Ghostty): attachments show as picture tiles.
     pub pictures: bool,
     pub thought_seed: usize,
+    /// The window title the terminal was last given.
+    title_sent: String,
     quit: bool,
     exit_code: u8,
 }
@@ -171,6 +173,7 @@ impl App {
             next_image: 1,
             pictures: mascot::Look::from_env() == mascot::Look::Pictures,
             thought_seed: std::process::id() as usize,
+            title_sent: term::PRODUCT.to_string(),
             quit: false,
             exit_code: 0,
         }
@@ -187,6 +190,26 @@ impl App {
     /// The notices still on screen, oldest first.
     pub fn live_toasts(&self, now: Instant) -> Vec<&Toast> {
         self.toasts.iter().filter(|t| now.saturating_duration_since(t.at) < TOAST).collect()
+    }
+
+    /// `Kvist | <title>` once the session has one. Control characters are dropped: the title comes from a model.
+    fn window_title(&self) -> String {
+        let clean: String = self.session.title.chars().filter(|c| !c.is_control()).collect();
+        let clean = clean.trim();
+        if clean.is_empty() {
+            return term::PRODUCT.to_string();
+        }
+        format!("{} | {}", term::PRODUCT, clean.chars().take(80).collect::<String>())
+    }
+
+    fn flush_title(&mut self) -> io::Result<()> {
+        let title = self.window_title();
+        if title == self.title_sent {
+            return Ok(());
+        }
+        term::set_title(&title)?;
+        self.title_sent = title;
+        Ok(())
     }
 
     fn notify(&mut self, text: String, now: Instant) {
@@ -310,9 +333,11 @@ impl App {
 
     /// Shows a session's journal: the events go through the same `apply` as live ones.
     fn replay(&mut self, history: History, now: Instant) {
-        let name = self.session.name.clone();
+        let (name, title) = (self.session.name.clone(), self.session.title.clone());
         self.session.clear();
         self.session.name = name;
+        // The journal records no title (it is made after its turn), so the one the core announced stays.
+        self.session.title = title;
         let russian = strings().russian;
         for event in &history.events {
             // A journal holds no dialogs that are still open.
@@ -1185,6 +1210,7 @@ fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>
         app.prepare_dialog();
         if answered || now >= next_frame {
             draw_frame(terminal, app)?;
+            app.flush_title()?;
             next_frame = now + FRAME;
         }
         let wait = next_frame.saturating_duration_since(Instant::now()).min(CORE_POLL);
@@ -1213,6 +1239,22 @@ mod tests {
         let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
         app.session.apply(&json!({"type": "hello", "session": "s", "commands": ["new", "role"]}), Instant::now(), false);
         app
+    }
+
+    #[test]
+    fn a_switched_sessions_title_survives_its_history_and_names_the_window() {
+        let mut app = app();
+        assert_eq!(app.window_title(), "Kvist");
+        app.session.apply(&json!({"type": "session", "session": "old", "title": "Fix the parser"}), Instant::now(), false);
+        app.replay(History { events: vec![json!({"type": "user", "text": "hi"})], has_more: false }, Instant::now());
+        assert_eq!(app.window_title(), "Kvist | Fix the parser");
+    }
+
+    #[test]
+    fn the_window_title_drops_control_characters() {
+        let mut app = app();
+        app.session.title = "a\u{7}b\u{1b}".to_string();
+        assert_eq!(app.window_title(), "Kvist | ab");
     }
 
     fn key(code: KeyCode) -> KeyEvent {

@@ -2,9 +2,15 @@
 """The session_title event: EventStreamUI -> JournalingUI -> agent (UI_API.md §7)."""
 from __future__ import annotations
 
+import io
 import json
+from types import SimpleNamespace
 
+import pytest
+
+from kernel import main
 from kernel.agent import agent as agent_module
+from kernel.protocol import event_stdio
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.frontend_protocol import FrontendChannel, SessionTitleEvent
 from kernel.session.session_events import JournalingUI, SessionJournal
@@ -87,3 +93,23 @@ def test_generate_and_store_title_notifies_the_ui(agent_factory, monkeypatch):
 
     assert recorded == [(agent.current_session, "Fix the login bug")]
     assert agent._session_title == "Fix the login bug"
+
+
+@pytest.mark.parametrize("stored, expected", [("Add caching", "Add caching"), (None, "fix the login bug")])
+def test_a_resumed_or_switched_session_is_announced_with_the_listed_title(agent_factory, stored, expected):
+    agent = agent_factory()
+    agent._session_history.append({"goal": "fix the login bug", "role": "chat", "result": "r"})
+    agent._session_title = stored
+    agent.save_session()
+    emitted = []
+    session = SimpleNamespace(agent=agent, emit=emitted.append)
+    agent._find_resumable_session = lambda: agent.current_session
+
+    assert event_stdio._announce_resume(session, io.StringIO())
+
+    assert emitted[0].title == expected
+    assert main._session_event(agent).title == expected
+
+
+def test_a_session_with_nothing_in_it_is_announced_without_a_title(agent_factory):
+    assert main._session_event(agent_factory()).title is None

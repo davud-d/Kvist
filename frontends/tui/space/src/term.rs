@@ -11,13 +11,16 @@ use crossterm::event::{
 use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen, SetTitle};
 
+/// The window title while the session has none.
+pub const PRODUCT: &str = "Kvist";
+
 /// Whether the keyboard protocol was turned on, so it is turned off again.
 static ENHANCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn enter() -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let mut out = io::stdout();
-    execute!(out, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::BlinkingBar, SetTitle("Kvist"))?;
+    execute!(out, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::BlinkingBar, SetTitle(PRODUCT))?;
     // Shift+Enter is a key of its own only with the keyboard protocol; elsewhere Alt+Enter makes a new line.
     if terminal::supports_keyboard_enhancement().unwrap_or(false) {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
@@ -34,6 +37,10 @@ pub fn leave() -> io::Result<()> {
     }
     execute!(out, SetCursorStyle::DefaultUserShape, DisableBracketedPaste, DisableMouseCapture, LeaveAlternateScreen, Show)?;
     terminal::disable_raw_mode()
+}
+
+pub fn set_title(title: &str) -> io::Result<()> {
+    execute!(io::stdout(), SetTitle(title))
 }
 
 /// Puts `text` on the clipboard through the terminal (OSC 52), as Claude Code does.

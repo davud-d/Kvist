@@ -831,7 +831,7 @@ from kernel.session.agent_logging import (
     is_valid_session_name,
     list_sessions,
 )
-from kernel.session.session_titler import session_display_title
+from kernel.session.session_titler import known_session_title, session_display_title
 from kernel import phone_link
 from kernel.tray import tray_bar
 from kernel.tray.tray_link import mark_terminal_host
@@ -4286,7 +4286,7 @@ def _session_event(agent):
         agent.current_session,
         agent._peek_checkpoint() is not None,
         _closed_notice(agent),
-        agent._session_title,
+        known_session_title(agent._read_session_document(agent.current_session), agent.current_session),
     )
 
 

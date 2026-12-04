@@ -46,6 +46,9 @@ class _Agent:
     def _find_resumable_session(self):
         return self.holder
 
+    def _read_session_document(self, name):
+        return {}
+
     def is_session_closed(self) -> bool:
         return False
 

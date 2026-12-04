@@ -1061,7 +1061,7 @@ class SessionEvent:
     session: str
     has_checkpoint: bool
     closed_notice: str | None = None
-    # The session's stored title when it has one, so a frontend can name its window.
+    # What the session list calls it, so a frontend can name its window; absent for a session with nothing in it.
     title: str | None = None
     type: ClassVar[str] = "session"
 

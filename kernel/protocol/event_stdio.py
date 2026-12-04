@@ -22,6 +22,7 @@ from typing import ClassVar
 
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session.durable_json import JsonStorageError
+from kernel.session.session_titler import known_session_title
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.sandbox.executor import SafeExecutor
@@ -495,6 +496,7 @@ def _announce_resume(session: EventSession, out_stream) -> bool:
     """Name the session the resume continues in; False (and a refusal) when there is none."""
     try:
         holder = _resumable_session(session.agent)
+        document = session.agent._read_session_document(holder) if holder is not None else {}
     except JsonStorageError as exc:
         detail = str(exc).strip() or type(exc).__name__
         _write_event(
@@ -518,7 +520,7 @@ def _announce_resume(session: EventSession, out_stream) -> bool:
         return False
     # The run may switch sessions itself; announcing the target first lets the
     # frontend show the right conversation before the first turn event.
-    session.emit(SessionEvent(holder, True))
+    session.emit(SessionEvent(holder, True, title=known_session_title(document, holder)))
     return True
 
 
