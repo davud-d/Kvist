@@ -200,7 +200,12 @@ pub enum Effect {
     Switched(String),
     /// A notice of the core: shown at the top right, never in the conversation. `true`: it reports a failure.
     Toast(String, bool),
+    /// A command's report, too long for a notice: its title and text, for the viewer.
+    View(String, String),
 }
+
+/// What a notice can show: four lines of forty cells.
+const TOAST_CHARS: usize = 160;
 
 fn text_of(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
@@ -314,12 +319,6 @@ impl Session {
             "helper" => self.helper(event, now),
             "helper_activity" => self.helper_activity(event),
             "helper_reasoning" => self.helper_reasoning(event),
-            "screen" => {
-                let url = text("url");
-                if !url.is_empty() {
-                    self.add_source(SourceKind::Browser, url);
-                }
-            }
             "usage" => self.usage(event),
             "context" => {
                 self.context = (count(event, "context_tokens").unwrap_or(0), count(event, "context_limit").unwrap_or(self.context.1));
@@ -768,6 +767,10 @@ impl Session {
         if effects.get("cancelled").and_then(Value::as_bool) == Some(true) || message.is_empty() {
             return Vec::new();
         }
+        // A notice is gone in five seconds: a report (/changes, /doctor) has to stay until it is read.
+        if message.contains('\n') || message.chars().count() > TOAST_CHARS {
+            return vec![Effect::View(format!("/{}", text_of(event, "name")), message)];
+        }
         let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
         vec![Effect::Toast(message, !ok)]
     }
@@ -874,6 +877,16 @@ mod tests {
         assert_eq!(s.context, (1250, 200000), "the context is replaced, not summed");
         feed(&mut s, &[json!({"type": "usage", "input_tokens": 10, "output_tokens": 1, "context_tokens": 11, "context_limit": 200000})]);
         assert!(s.spend.approx);
+    }
+
+    #[test]
+    fn a_commands_report_opens_in_the_viewer_and_a_short_answer_is_a_notice() {
+        let mut s = Session::new();
+        let report = "# a.py\n--- a.py\n+++ a.py\n@@ -1 +1 @@\n-x = 1 / 2\n+x = 2";
+        let effects = s.apply(&json!({"type": "command_result", "name": "changes", "ok": true, "message": report}), Instant::now(), false);
+        assert_eq!(effects, [Effect::View("/changes".into(), report.into())]);
+        let effects = s.apply(&json!({"type": "command_result", "name": "role", "ok": true, "message": "Role set to: coder"}), Instant::now(), false);
+        assert_eq!(effects, [Effect::Toast("Role set to: coder".into(), false)]);
     }
 
     #[test]

@@ -88,9 +88,11 @@ editing the text or pressing Esc takes that Enter back.
 
 Grey is the hover colour: whatever can be clicked turns grey under the pointer.
 
-**Notices of the core** (a command's result, `notice`, background jobs, "copied")
+**Notices of the core** (a command's short result, `notice`, background jobs, "copied")
 appear at the top right, left of the side panel, newest on top, and go after five
-seconds; the conversation keeps only what the agent said and did.
+seconds; the conversation keeps only what the agent said and did. A command's
+report (`/changes`, `/doctor`, `/context`: more than one line) opens in the
+scrollable viewer instead and stays until it is closed.
 
 **Selecting text** works as in Claude Code's fullscreen mode: drag to select (the
 text keeps its colour on a `#264F78` ground, from where the drag began to the

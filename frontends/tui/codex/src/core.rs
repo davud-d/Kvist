@@ -217,12 +217,22 @@ fn parse_entries(stdout: &str) -> Result<Vec<String>, String> {
     Ok(entries.map(|all| all.iter().filter_map(|entry| entry.as_str().map(str::to_string)).collect()).unwrap_or_default())
 }
 
-/// `message` of a `command_result` is "English / Русский"; this picks one half.
-pub fn localized(message: &str, russian: bool) -> &str {
-    match message.split_once(" / ") {
-        Some((english, russian_text)) => if russian { russian_text } else { english },
-        None => message,
+/// `message` of a `command_result` is "English / Русский" line by line; this picks one half of each line.
+pub fn localized(message: &str, russian: bool) -> String {
+    message.split('\n').map(|line| localized_line(line, russian)).collect::<Vec<_>>().join("\n")
+}
+
+/// A " / " parts the languages only where the left side starts in Latin letters and the right in
+/// Cyrillic, so a slash inside a line ("107,864 / 850,000 tokens") is not taken for it.
+fn localized_line(line: &str, russian: bool) -> &str {
+    let starts_cyrillic = |text: &str| text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{400}'..='\u{4FF}').contains(&c));
+    for (at, separator) in line.match_indices(" / ") {
+        let (english, translation) = (&line[..at], &line[at + separator.len()..]);
+        if !starts_cyrillic(english) && starts_cyrillic(translation) {
+            return if russian { translation } else { english };
+        }
     }
+    line
 }
 
 #[cfg(test)]
@@ -266,5 +276,6 @@ mod tests {
         assert_eq!(localized("Role set to: coder / Роль: coder", true), "Роль: coder");
         assert_eq!(localized("Role set to: coder / Роль: coder", false), "Role set to: coder");
         assert_eq!(localized("Cancelled.", true), "Cancelled.");
+        assert_eq!(localized("Context: 1 / 850,000 tokens", false), "Context: 1 / 850,000 tokens");
     }
 }

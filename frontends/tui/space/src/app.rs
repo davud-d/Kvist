@@ -320,6 +320,7 @@ impl App {
                     self.history = self.core.as_ref().map(|core| core.history(&name));
                 }
                 Effect::Toast(text, error) => self.toast(text, error, now),
+                Effect::View(title, text) => self.viewer = Some(Viewer { title, text, scroll: 0 }),
             }
         }
         if event.get("type").and_then(Value::as_str) == Some("manifest") {

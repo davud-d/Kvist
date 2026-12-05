@@ -59,6 +59,8 @@ const IDLE_FRAME: Duration = crate::video::FRAME_TIME;
 const MIN_ROWS_FOR_STRIP: u16 = 24;
 /// How long a notice stays in the status row.
 const TOAST: Duration = Duration::from_millis(4500);
+/// What that one line of a notice can show; a longer report of a command goes into the conversation.
+const TOAST_CHARS: usize = 100;
 /// The request id of `/tui`, a dialog answered here and never sent to the core.
 const FRONTEND_REQUEST: &str = "local:frontend";
 /// Exit status that asks the launcher to start another interface.
@@ -977,7 +979,7 @@ impl App {
             self.take_models(effects.get("models"));
         }
         let message = event.get("message").and_then(Value::as_str).unwrap_or("");
-        let mut text = core::localized(message, strings::russian()).to_string();
+        let mut text = core::localized(message, strings::russian());
         let warnings: Vec<&str> = effects
             .and_then(|e| e.get("warnings"))
             .and_then(Value::as_array)
@@ -985,6 +987,10 @@ impl App {
             .unwrap_or_default();
         if let Some(first) = warnings.first() {
             text = format!("{text} {first}");
+        }
+        if text.trim().contains('\n') || text.chars().count() > TOAST_CHARS {
+            // Fenced, so a diff or a table keeps its lines instead of being read as Markdown.
+            return self.session.note(format!("````text\n{}\n````", text.trim_end()));
         }
         self.notify(text, !ok, now);
     }
