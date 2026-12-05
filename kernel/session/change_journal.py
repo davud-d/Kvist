@@ -137,8 +137,8 @@ def record_baseline(
     pending_digest: str | None = None,
     run_id: str | None = None,
     action_id: str | None = None,
-) -> None:
-    """Write-ahead record of the pre-change state of ``relative_path``.
+) -> str | None:
+    """Record the write and return the text before this request (None for a new path).
 
     Called BEFORE the irreversible mutation. Stores the baseline on first touch
     and (re)binds the in-flight ``pending_digest`` to the ``run_id``/``action_id``
@@ -187,9 +187,12 @@ def record_baseline(
         return {**document, "version": _JOURNAL_VERSION, "baseline": baseline}
 
     try:
-        update_json_object(
+        document = update_json_object(
             journal_path(workspace), _record, boundary=workspace, empty_as_missing=True
         )
+        if pending_digest is not None:
+            return document["baseline"][relative_path]["turn"]["content"]
+        return None
     except JsonStorageCorruptError as error:
         raise JournalUnavailableError(
             "Cannot record write-ahead recovery state: the change journal is corrupt"

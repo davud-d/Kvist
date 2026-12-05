@@ -78,7 +78,9 @@ editing the text or pressing Esc takes that Enter back.
   bill and whose allowance no API reports, the plan's name, the tokens Kvist spent
   from it and in grey what they would cost at OpenAI's API prices); how full the context is; the sources
   (web searches, pages, the browser); the files made (`new`) or changed with
-  their `+/−` lines (a click shows the diff).
+  their net line changes since the start of the request (a click shows the edits).
+  Sources and files each show up to three rows. Scroll the wheel over a list to
+  see the rest; the range in its heading tells you where you are.
 - **The squirrel** in the panel's lower right corner, the Claude-style skin's,
   with all its habits: the greeting, the winter blanket (January, February;
   `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
@@ -93,7 +95,8 @@ black and grey — `Paste text`, `Select all`, `Delete selected text`. Grey is t
 pointer over an item that can be clicked; an item the message offers nothing for
 (no selection to delete) stays faint and takes no click. A left click anywhere
 else, or any key, closes it. Selected text keeps its colour on the selection's
-ground, and typing replaces it.
+ground, and typing replaces it. In a text or password dialog, right-click the
+answer field and choose `Paste text`, or press Ctrl+V. Only text is inserted.
 
 **Notices of the core** (a command's short result, `notice`, background jobs, "copied")
 appear at the top right, left of the side panel, newest on top, and go after five

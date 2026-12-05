@@ -160,6 +160,17 @@ def _journal_digest(content: str | None) -> str:
     return content_digest(content) if content is not None else DELETED_DIGEST
 
 
+def _common_ends(before: list[str], after: list[str]) -> tuple[int, int]:
+    shortest = min(len(before), len(after))
+    head = 0
+    while head < shortest and before[head] == after[head]:
+        head += 1
+    tail = 0
+    while tail < shortest - head and before[-1 - tail] == after[-1 - tail]:
+        tail += 1
+    return head, tail
+
+
 def unified_patch(path: str, old: str | None, new: str | None) -> str:
     """Unified diff of one write; ``old`` is ``None`` for a file that did not exist, ``new`` for one deleted.
 
@@ -169,13 +180,7 @@ def unified_patch(path: str, old: str | None, new: str | None) -> str:
     """
     before = (old or "").splitlines()
     after = (new or "").splitlines()
-    shortest = min(len(before), len(after))
-    head = 0
-    while head < shortest and before[head] == after[head]:
-        head += 1
-    tail = 0
-    while tail < shortest - head and before[-1 - tail] == after[-1 - tail]:
-        tail += 1
+    head, tail = _common_ends(before, after)
     if head == len(before) == len(after):
         return ""
     skip = max(0, head - _PATCH_CONTEXT)
@@ -212,14 +217,20 @@ def line_changes(old: str, new: str) -> tuple[int, int]:
     Frontends show these beside a changed file; a frontend cannot work them out
     itself, because only the executor saw the text the write replaced.
     """
-    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
-    added = removed = 0
-    for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
-        if tag in ("replace", "delete"):
-            removed += old_end - old_start
-        if tag in ("replace", "insert"):
-            added += new_end - new_start
-    return added, removed
+    before, after = old.splitlines(), new.splitlines()
+    head, tail = _common_ends(before, after)
+    before = before[head:len(before) - tail]
+    after = after[head:len(after) - tail]
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    matched = sum(block.size for block in matcher.get_matching_blocks())
+    return len(after) - matched, len(before) - matched
+
+
+def _file_delta(before: str | None, after: str | None) -> dict[str, int | bool]:
+    """Compare the first request snapshot, not successive previews (which may be truncated)."""
+    added, removed = line_changes(before or "", after or "")
+    return {"added": added, "removed": removed,
+            "created": before is None and after is not None, "changed": before != after}
 
 
 def _validated_read_roots(
@@ -1505,7 +1516,7 @@ class SafeExecutor:
         existed: bool,
         old_text: str | None,
         new_content: str | None,
-    ) -> None:
+    ) -> str | None:
         """Write-ahead rollback record: called BEFORE the file mutation (``new_content`` None: a deletion).
 
         A crash after the mutation must never leave a changed file whose
@@ -1518,7 +1529,7 @@ class SafeExecutor:
         """
         relative_path = str(target.relative_to(self.workspace))
         try:
-            record_baseline(
+            return record_baseline(
                 self.workspace,
                 relative_path=relative_path,
                 existed=existed,
@@ -1804,7 +1815,7 @@ class SafeExecutor:
             old_text = self._read_existing_text_for_diff(target)
             self._require_unchanged_file(target, expected_identity)
             self._confirm_overwrite(path, old_text, content, target)
-        self._record_change_baseline(target, existed, old_text, content)
+        baseline = self._record_change_baseline(target, existed, old_text, content)
         self._atomic_replace_text(target, content, expected_identity)
         self._promote_change_baseline(target, content)
         added, removed = line_changes(old_text or "", content)
@@ -1815,6 +1826,7 @@ class SafeExecutor:
             data={
                 "path": path,
                 "bytes_written": len(content_bytes),
+                "file_delta": _file_delta(baseline, content),
                 "first_line": 1,
                 "lines_added": added,
                 "lines_removed": removed,
@@ -1853,7 +1865,7 @@ class SafeExecutor:
             )
         if existed and content:
             self._confirm_overwrite(path, old_text, old_text + content, target)
-        self._record_change_baseline(
+        baseline = self._record_change_baseline(
             target, existed, old_text if existed else None, updated_text
         )
         self._atomic_replace_text(target, updated_text, expected_identity)
@@ -1865,6 +1877,7 @@ class SafeExecutor:
             data={
                 "path": path,
                 "bytes_appended": len(content.encode("utf-8")),
+                "file_delta": _file_delta(baseline, updated_text),
                 "first_line": old_text.count("\n") + 1,
                 # Appending only adds; diffing the whole file would cost a
                 # full pass over a long log for the same answer.
@@ -1929,7 +1942,7 @@ class SafeExecutor:
                 f"({updated_size} bytes, limit {self.max_writable_file_bytes})"
             )
         self._confirm_overwrite(path, original_text, updated_text, target)
-        self._record_change_baseline(target, True, original_text, updated_text)
+        baseline = self._record_change_baseline(target, True, original_text, updated_text)
         self._atomic_replace_text(target, updated_text, expected_identity)
         self._promote_change_baseline(target, updated_text)
         # Only the replaced fragments differ, so diffing them is the whole diff.
@@ -1943,6 +1956,7 @@ class SafeExecutor:
                 "occurrences_found": occurrences_found,
                 "occurrences_replaced": occurrences_replaced,
                 "bytes_written": updated_size,
+                "file_delta": _file_delta(baseline, updated_text),
                 "first_line": original_text.count("\n", 0, original_text.find(old_text)) + 1,
                 "lines_added": added * occurrences_replaced,
                 "lines_removed": removed * occurrences_replaced,
@@ -1981,7 +1995,7 @@ class SafeExecutor:
         self._require_unchanged_file(target, expected_identity)
         self._confirm_delete(path, old_text)
         self._require_unchanged_file(target, expected_identity)
-        self._record_change_baseline(target, True, old_text, None)
+        baseline = self._record_change_baseline(target, True, old_text, None)
         try:
             with _SafeChild(self.workspace, str(target.relative_to(self.workspace))) as child:
                 child.unlink()
@@ -1991,7 +2005,8 @@ class SafeExecutor:
         return ExecutionResult(
             ok=True,
             action_type="delete_file",
-            data={"path": path, "first_line": 1, "lines_added": 0, "lines_removed": len(old_text.splitlines())},
+            data={"path": path, "first_line": 1, "lines_added": 0, "lines_removed": len(old_text.splitlines()),
+                  "file_delta": _file_delta(baseline, None)},
             patch=unified_patch(path, old_text, None),
         )
 

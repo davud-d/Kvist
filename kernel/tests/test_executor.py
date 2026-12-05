@@ -49,6 +49,27 @@ def test_writes_report_the_lines_they_added_and_removed(tmp_path, monkeypatch):
     assert (replaced.data["lines_added"], replaced.data["lines_removed"]) == (1, 2)
 
 
+def test_file_delta_compares_with_the_first_write_of_this_request(tmp_path, monkeypatch):
+    from kernel.session.change_journal import mark_request
+
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    lines = [f"{i}\n" for i in range(150)]
+    executor._write_file("a", "".join(lines))
+    cut = executor._replace_in_file("a", "".join(lines[-3:]), "")
+    assert cut.data["file_delta"] == {"added": 147, "removed": 0, "created": True, "changed": True}
+    assert cut.data["lines_removed"] == 3  # The individual tool card is still accurate.
+    assert not executor._delete_file("a").data["file_delta"]["changed"]
+    assert executor._append_file("a", "").data["file_delta"]["created"]
+    executor._write_file("a", "one\ntwo\n")
+    mark_request(tmp_path)
+    executor._append_file("a", "three\n")
+    replaced = executor._replace_in_file("a", "one\n", "ONE\n")
+    assert replaced.data["file_delta"] == {"added": 2, "removed": 1, "created": False, "changed": True}
+    assert not executor._write_file("a", "one\ntwo\n").data["file_delta"]["changed"]
+    assert executor._delete_file("a").data["file_delta"]["removed"] == 2
+
+
 def test_a_patch_numbers_its_hunks_by_the_files_own_lines():
     old = "".join(f"line {n}\n" for n in range(1, 41))
     new = old.replace("line 20\n", "twenty\nextra\n")

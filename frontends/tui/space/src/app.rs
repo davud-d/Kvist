@@ -105,6 +105,7 @@ pub struct App {
     pub typewriter: Typewriter,
     /// Rows from the bottom of the conversation.
     pub scroll: usize,
+    pub sidebar_scroll: crate::sidebar::Scroll,
     pub dialog_selected: usize,
     pub dialog_scroll: usize,
     pub dialog_area: Option<Rect>,
@@ -162,6 +163,7 @@ impl App {
             layout_key: (u64::MAX, 0),
             typewriter: Typewriter::default(),
             scroll: 0,
+            sidebar_scroll: crate::sidebar::Scroll::default(),
             dialog_selected: 0,
             dialog_scroll: 0,
             dialog_area: None,
@@ -324,6 +326,7 @@ impl App {
             match effect {
                 Effect::Switched(name) => {
                     self.helpers = None;
+                    self.sidebar_scroll = Default::default();
                     self.layout_key = (u64::MAX, 0);
                     self.scroll = 0;
                     self.history = self.core.as_ref().map(|core| core.history(&name));
@@ -410,6 +413,14 @@ impl App {
 
     /// Ctrl+V: a picture on the clipboard is attached; otherwise its text is pasted.
     fn paste_from_clipboard(&mut self, now: Instant) {
+        if self.text_dialog() {
+            if let Some(text) = attach::clipboard_text() {
+                self.answer.insert(&text);
+            } else {
+                self.toast(strings().no_clipboard_text.to_string(), true, now);
+            }
+            return;
+        }
         match attach::from_clipboard(self.next_image) {
             attach::Clipboard::Pictures(made) => made.into_iter().for_each(|one| self.put_attachment(one, now)),
             attach::Clipboard::Text(text) => self.paste(&text, now),
@@ -471,7 +482,7 @@ impl App {
         });
     }
 
-    fn text_dialog(&self) -> bool {
+    pub(crate) fn text_dialog(&self) -> bool {
         self.session.asks.front().is_some_and(|a| matches!(a.kind, AskKind::Text | AskKind::Secret))
     }
 
@@ -488,9 +499,9 @@ impl App {
         }
     }
 
-    /// The input is drawn in its place, with no dialog, viewer or picker over it: its menu can open.
+    /// Only an editable field can own the context menu. A text dialog is drawn over the main input.
     pub(crate) fn context_ready(&self) -> bool {
-        self.session.asks.is_empty()
+        self.text_dialog() || self.session.asks.is_empty()
             && self.viewer.is_none()
             && self.helpers.is_none()
             && self.session.closed.is_none()
@@ -646,6 +657,9 @@ impl App {
             self.dialog_scroll = if up { self.dialog_scroll.saturating_sub(WHEEL_ROWS) } else { self.dialog_scroll + WHEEL_ROWS };
             return;
         }
+        if self.context.is_none() && self.session.asks.is_empty() && self.sidebar_scroll.wheel(x, y, up) {
+            return;
+        }
         self.scroll = step(self.scroll);
     }
 
@@ -718,7 +732,7 @@ impl App {
     fn show_file(&mut self, index: usize) {
         let Some(file) = self.session.files.get(index) else { return };
         let text = if file.patches.is_empty() {
-            format!("+{} {}{}", file.added, crate::glyphs::glyphs().minus, file.removed)
+            format!("+{}{}", file.added, crate::sidebar::removed_suffix(file.removed))
         } else {
             file.patches.join("\n")
         };
@@ -730,7 +744,9 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         // Any key takes the input's menu away; Esc only closes it.
-        self.context = None;
+        if self.context.take().is_some() && key.code == KeyCode::Esc {
+            return;
+        }
         if ctrl && key.code == KeyCode::Char('c') {
             return self.interrupt(now);
         }
@@ -986,6 +1002,7 @@ impl App {
                     self.answer_front(true, now);
                 }
             }
+            KeyCode::Char('v') if self.text_dialog() && key.modifiers.contains(KeyModifiers::CONTROL) => self.paste_from_clipboard(now),
             _ if matches!(kind, AskKind::Text | AskKind::Secret) => edit(&mut self.answer, key),
             _ => {}
         }
@@ -994,12 +1011,14 @@ impl App {
     /// Opens the front question fresh when it changed: the cursor on its current value.
     fn prepare_dialog(&mut self) {
         let Some(ask) = self.session.asks.front() else {
+            if !self.dialog_id.is_empty() { self.context = None; }
             self.dialog_id.clear();
             return;
         };
         if ask.id == self.dialog_id {
             return;
         }
+        self.context = None;
         self.dialog_id = ask.id.clone();
         self.dialog_scroll = 0;
         self.dialog_selected = ask.choices.iter().position(|c| c.value == ask.current).unwrap_or(0);
@@ -1067,8 +1086,7 @@ impl App {
     fn send_goal(&mut self, text: String, now: Instant) {
         let goal = attach::pack(&text, &self.attached_in(&text));
         self.session.items.push(Item::User(text));
-        self.session.busy = true;
-        self.session.busy_since.get_or_insert(now);
+        self.session.start_turn(now);
         self.session.revision += 1;
         self.send(&json!({"type": "goal", "text": goal}), now);
     }
@@ -1463,6 +1481,61 @@ mod tests {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y)].bg, app.palette.hover);
         assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y + 1)].bg, app.palette.black, "only the item under the pointer");
+    }
+
+    #[test]
+    fn dialog_paste_menu_belongs_only_to_the_answer() {
+        let now = Instant::now();
+        for kind in ["text", "secret", "confirm", "choice"] {
+            let mut app = app();
+            app.input.set("chat draft");
+            app.on_core(&json!({"type":"input_request","kind":kind,"request_id":"q","title":"Answer"}), now);
+            app.prepare_dialog();
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            if matches!(kind, "confirm" | "choice") {
+                assert!(app.input_area.is_none());
+                continue;
+            }
+            let field = app.input_area.unwrap();
+            app.on_mouse(right_click(field.x + 1, field.y + 1), now);
+            terminal.draw(|f| app.draw(f)).unwrap();
+            assert!(hit_of(&app, Hit::Paste).is_some());
+            assert!(hit_of(&app, Hit::SelectAll).is_none());
+            app.on_key(key(KeyCode::Esc), now);
+            assert!(app.context.is_none() && app.text_dialog());
+            app.on_event(Event::Paste("answer sample".into()), now);
+            assert_eq!(app.answer.text, "answer sample");
+            assert_eq!(app.input.text, "chat draft");
+        }
+    }
+
+    #[test]
+    fn wheel_and_click_address_visible_sidebar_rows_only() {
+        use crate::state::{FileStat, Source, SourceKind};
+        let now = Instant::now();
+        let mut app = app();
+        app.session.items.push(Item::User("hi".into()));
+        for n in 0..10 {
+            app.session.sources.push(Source { kind: SourceKind::Search, text: format!("source{n}") });
+            app.session.files.push(FileStat { path: format!("path{n}"), created: true, added: 147, removed: 0, patches: vec![] });
+        }
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let source_row = (0..40).find(|&y| (80..120).map(|x| terminal.backend().buffer()[(x,y)].symbol()).collect::<String>().contains("source7")).unwrap();
+        let files = hit_of(&app, Hit::File(0)).unwrap();
+        assert!(hit_of(&app, Hit::File(3)).is_none());
+        app.wheel(files.x, source_row, true);
+        app.wheel(files.x, files.y, false);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let grid = terminal.backend().buffer();
+        let row = |y| (80..120).map(|x| grid[(x,y)].symbol()).collect::<String>();
+        assert!(row(source_row).contains("source6"));
+        assert!(row(files.y).contains("path1") && !row(files.y).contains("−0"));
+        assert!(hit_of(&app, Hit::File(0)).is_none() && hit_of(&app, Hit::File(3)).is_some());
+        assert_eq!(app.scroll, 0);
+        app.mouse_down(files.x, files.y, now);
+        assert_eq!(app.viewer.as_ref().unwrap().title, "path1");
     }
 
     fn key(code: KeyCode) -> KeyEvent {

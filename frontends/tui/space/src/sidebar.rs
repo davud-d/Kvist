@@ -20,6 +20,50 @@ use crate::strings::strings;
 use crate::view::{Hit, Hits, put};
 
 pub const WIDTH: u16 = 42;
+const LIST_ROWS: usize = 3;
+
+#[derive(Default)]
+struct ListWindow {
+    area: Rect,
+    start: Option<usize>, // None follows the default: newest sources, first files.
+    first: usize,
+    last_start: usize,
+}
+
+impl ListWindow {
+    fn layout(&mut self, pen: &Pen, len: usize, capacity: usize, newest: bool) -> std::ops::Range<usize> {
+        let rows = capacity.min(LIST_ROWS).min(len);
+        self.last_start = len - rows;
+        self.first = self.start.unwrap_or(if newest { self.last_start } else { 0 }).min(self.last_start);
+        self.area = Rect::new(pen.x - 2, pen.y, pen.width + 4, 1 + rows.max(1) as u16);
+        self.first..self.first + rows
+    }
+
+    fn wheel(&mut self, at: ratatui::layout::Position, up: bool, newest: bool) -> bool {
+        if !self.area.contains(at) { return false; }
+        let next = if up { self.first.saturating_sub(1) } else { (self.first + 1).min(self.last_start) };
+        self.first = next;
+        self.start = (next != if newest { self.last_start } else { 0 }).then_some(next);
+        true
+    }
+}
+
+#[derive(Default)]
+pub struct Scroll {
+    sources: ListWindow,
+    files: ListWindow,
+}
+
+impl Scroll {
+    pub fn wheel(&mut self, x: u16, y: u16, up: bool) -> bool {
+        let at = ratatui::layout::Position { x, y };
+        self.sources.wheel(at, up, true) || self.files.wheel(at, up, false)
+    }
+}
+
+pub fn removed_suffix(removed: u32) -> String {
+    if removed == 0 { String::new() } else { format!(" {}{removed}", glyphs().minus) }
+}
 
 /// 12345 → "12.3k", 1234567 → "1.23M".
 pub fn tokens(count: u64) -> String {
@@ -111,7 +155,7 @@ pub struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    pub fn draw(&self, buf: &mut Buffer, area: Rect, hits: &mut Hits) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, hits: &mut Hits, scroll: &mut Scroll) {
         let p = self.palette;
         for y in area.top()..area.bottom() {
             for x in area.left()..area.right() {
@@ -124,25 +168,38 @@ impl Panel<'_> {
         }
         let squirrel = mascot::squirrel();
         let (sq_w, sq_h) = squirrel.size();
-        // The squirrel keeps its corner when there is room for it and the figures above it.
-        let show_squirrel = sq_h > 0 && area.height >= sq_h + 22 && area.width >= sq_w + 4;
-        let reserved = if show_squirrel { sq_h + 3 } else { 0 };
-        let mut pen = Pen { buf, x: area.x + 3, y: area.y + 1, width: area.width.saturating_sub(5), bottom: area.bottom().saturating_sub(reserved + 1) };
-        self.header(&mut pen);
-        pen.gap();
-        self.spent(&mut pen);
-        pen.gap();
-        self.context(&mut pen);
-        pen.gap();
-        self.sources(&mut pen);
-        pen.gap();
-        self.files(&mut pen, hits);
+        // Keep the mascot independent of list length. On short screens use a one-row
+        // spend/context summary and give each list at least one scrollable row.
+        let show_squirrel = sq_h > 0 && area.height >= sq_h + 10 && area.width >= sq_w + 4;
+        let idle = self.idle_for >= mascot::IDLE_AFTER;
+        let bubble = show_squirrel && area.height >= sq_h + 23 && (idle || squirrel.heist);
+        let reserved = if show_squirrel { sq_h + if bubble { 4 } else { 1 } } else { 1 };
+        let mut pen = Pen { buf, x: area.x + 3, y: area.y + 1, width: area.width.saturating_sub(5), bottom: area.bottom().saturating_sub(reserved) };
+        if pen.bottom.saturating_sub(pen.y) >= 22 {
+            self.header(&mut pen);
+            pen.gap();
+            self.spent(&mut pen);
+            pen.gap();
+            self.context(&mut pen);
+            pen.gap();
+        } else {
+            self.compact_header(&mut pen);
+        }
+        // Split scarce rows fairly; an empty or short list gives its spare rows to the other.
+        let available = usize::from(pen.bottom.saturating_sub(pen.y)).saturating_sub(2);
+        let sources = self.session.sources.len().clamp(1, LIST_ROWS);
+        let files = self.session.files.len().clamp(1, LIST_ROWS);
+        let gap = usize::from(available > sources + files);
+        let room = available - gap;
+        let source_rows = sources.min(room.div_ceil(2).max(room.saturating_sub(files)));
+        self.sources(&mut pen, &mut scroll.sources, source_rows);
+        if gap > 0 { pen.gap(); }
+        self.files(&mut pen, hits, &mut scroll.files, room - source_rows);
         if show_squirrel {
             let x = area.right() - sq_w - 2;
             let y = area.bottom() - sq_h - 1;
-            let idle = self.idle_for >= mascot::IDLE_AFTER;
             squirrel.draw(pen.buf, x, y, self.elapsed, idle, p);
-            self.above_squirrel(pen.buf, area, y, squirrel, idle);
+            if bubble { self.above_squirrel(pen.buf, area, y, squirrel, idle); }
         }
     }
 
@@ -158,6 +215,28 @@ impl Panel<'_> {
         let model = [s.model.as_str(), s.provider.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ");
         if !model.is_empty() {
             pen.text(&fit(&model, usize::from(pen.width), false), Style::default().fg(p.gray));
+        }
+    }
+
+    fn compact_header(&self, pen: &mut Pen) {
+        self.header(pen);
+        let s = strings();
+        let spend = &self.session.spend;
+        let cost = money(spend).or_else(|| spend.plan.clone()).unwrap_or_else(|| {
+            if spend.calls == 0 { "$0".into() } else { s.spent_unknown.into() }
+        });
+        let (used, limit) = self.session.context;
+        let used = if limit > 0 { format!("{}%", used.saturating_mul(100) / limit) } else { tokens(used) };
+        let gray = Style::default().fg(self.palette.gray);
+        pen.pair(&format!("{} {cost}", s.spent), gray, &format!("{} {used}", s.context), gray);
+    }
+
+    fn list_heading(&self, pen: &mut Pen, title: &str, len: usize, range: &std::ops::Range<usize>) {
+        if !range.is_empty() && range.len() < len {
+            let position = format!("{}–{}/{len}", range.start + 1, range.end);
+            pen.pair(title, Style::default().fg(self.palette.white).add_modifier(Modifier::BOLD), &position, Style::default().fg(self.palette.gray));
+        } else {
+            self.heading(pen, title, Some(len));
         }
     }
 
@@ -245,20 +324,19 @@ impl Panel<'_> {
         pen.text(&detail, Style::default().fg(p.gray));
     }
 
-    fn sources(&self, pen: &mut Pen) {
+    fn sources(&self, pen: &mut Pen, window: &mut ListWindow, capacity: usize) {
         let s = strings();
         let p = self.palette;
         let all = &self.session.sources;
-        self.heading(pen, s.sources, Some(all.len()));
+        let range = window.layout(pen, all.len(), capacity, true);
+        self.list_heading(pen, s.sources, all.len(), &range);
         let gray = Style::default().fg(p.gray);
         if all.is_empty() {
             pen.text(s.no_sources, Style::default().fg(p.faint));
             return;
         }
         let g = glyphs();
-        // The newest ones, when they do not all fit.
-        let rows = 6.min(all.len());
-        for source in &all[all.len() - rows..] {
+        for source in &all[range] {
             let icon = match source.kind {
                 SourceKind::Search => g.web_search,
                 SourceKind::Page => g.page,
@@ -267,36 +345,31 @@ impl Panel<'_> {
             let text = source.text.trim_start_matches("https://").trim_start_matches("http://");
             pen.text(&fit(&format!("{icon} {text}"), usize::from(pen.width), false), gray);
         }
-        if all.len() > rows {
-            pen.text(&format!("+{}", all.len() - rows), Style::default().fg(p.faint));
-        }
     }
 
-    fn files(&self, pen: &mut Pen, hits: &mut Hits) {
+    fn files(&self, pen: &mut Pen, hits: &mut Hits, window: &mut ListWindow, capacity: usize) {
         let s = strings();
         let p = self.palette;
         let files = &self.session.files;
-        self.heading(pen, s.files, Some(files.len()));
+        let range = window.layout(pen, files.len(), capacity, false);
+        self.list_heading(pen, s.files, files.len(), &range);
         if files.is_empty() {
             pen.text(s.no_files, Style::default().fg(p.faint));
             return;
         }
-        let g = glyphs();
-        for (index, file) in files.iter().enumerate() {
-            if !pen.room() {
-                break;
-            }
-            let counts = format!("+{} {}{}", file.added, g.minus, file.removed);
+        for index in range {
+            let file = &files[index];
+            let plus = format!("+{}", file.added);
+            let minus = removed_suffix(file.removed);
+            let count_width = plus.width() + minus.width();
             let tag = if file.created { format!(" {}", s.created) } else { String::new() };
-            let room = usize::from(pen.width).saturating_sub(counts.width() + tag.width() + 1);
+            let room = usize::from(pen.width).saturating_sub(count_width + tag.width() + 1);
             let path = fit(&file.path, room, true);
             let y = pen.y;
             put(pen.buf, pen.x, y, &path, room, Style::default().fg(p.white));
             put(pen.buf, pen.x + path.width() as u16, y, &tag, tag.width(), Style::default().fg(p.gray));
-            let right = pen.x + pen.width - counts.width() as u16;
-            let plus = format!("+{}", file.added);
+            let right = pen.x + pen.width - count_width as u16;
             put(pen.buf, right, y, &plus, plus.width(), Style::default().fg(p.added));
-            let minus = format!(" {}{}", g.minus, file.removed);
             put(pen.buf, right + plus.width() as u16, y, &minus, minus.width(), Style::default().fg(p.red));
             hits.push((Rect::new(pen.x - 1, y, pen.width + 2, 1), Hit::File(index)));
             pen.y += 1;
@@ -360,7 +433,7 @@ mod tests {
         let panel = Panel { session: &session, palette: &palette, elapsed: Duration::ZERO, idle_for: Duration::ZERO, thought_seed: 0 };
         let area = Rect::new(0, 0, WIDTH, 40);
         let mut buf = Buffer::empty(area);
-        panel.draw(&mut buf, area, &mut Vec::new());
+        panel.draw(&mut buf, area, &mut Vec::new(), &mut Scroll::default());
         let text: Vec<String> = (0..40).map(|y| (0..WIDTH).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
         let at = text.iter().position(|row| row.contains("ChatGPT plan")).expect("the plan is named");
         assert!(text[at + 1].contains("in 3.0k") && text[at + 1].contains("cached 9.0k"));

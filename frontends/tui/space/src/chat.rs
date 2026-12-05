@@ -182,7 +182,9 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette
     let mut spans = vec![Span::styled(format!("{icon} "), text_style), Span::styled(titlecase(&tool.label), text_style)];
     if let Some((added, removed)) = tool.lines {
         spans.push(Span::styled(format!("  +{added}"), Style::default().fg(palette.added)));
-        spans.push(Span::styled(format!(" {}{removed}", g.minus), Style::default().fg(palette.red)));
+        if removed > 0 {
+            spans.push(Span::styled(crate::sidebar::removed_suffix(removed), Style::default().fg(palette.red)));
+        }
     }
     if tool.run == Run::Failed && !tool.summary.is_empty() {
         spans.push(Span::styled(format!(" · {}", tool.summary), Style::default().fg(palette.white)));

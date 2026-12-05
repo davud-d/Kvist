@@ -110,6 +110,18 @@ def test_a_write_passes_on_the_executors_line_counts():
     assert (read["lines_added"], read["lines_removed"]) == (None, None)
 
 
+def test_request_file_delta_reaches_the_ui_separately_from_the_call_diff():
+    delta = {"added": 147, "removed": 0, "created": True, "changed": True}
+    data = {"path": "a", "lines_added": 0, "lines_removed": 3, "file_delta": delta}
+    result = _build("replace_in_file", {}, _ok("replace_in_file", data))
+    channel = FrontendChannel()
+    EventStreamUI(channel).print_action_result(result)
+    (event,) = channel.drain()
+    assert event.to_dict()["file_delta"] == delta
+    assert (event.lines_added, event.lines_removed) == (0, 3)
+    assert "file_delta" not in _build("read_file", {}, _ok("read_file", data))
+
+
 def test_result_names_its_call_and_batch():
     from kernel.protocol.action_result import build_action_result
 

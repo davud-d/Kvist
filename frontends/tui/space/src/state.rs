@@ -373,7 +373,8 @@ impl Session {
             .unwrap_or_default();
     }
 
-    fn start_turn(&mut self, now: Instant) {
+    pub(crate) fn start_turn(&mut self, now: Instant) {
+        self.files.clear(); // file_delta is relative to the start of this request.
         self.busy = true;
         self.busy_since = Some(now);
     }
@@ -543,23 +544,47 @@ impl Session {
         }
         let path = text_of(event, "path");
         if let (Some((added, removed)), false) = (lines, path.is_empty()) {
-            self.file_changed(path, added, removed, patch);
+            if let Some(delta) = event.get("file_delta")
+                && let (Some(a), Some(r), Some(created), Some(changed)) = (
+                    count(delta, "added"), count(delta, "removed"),
+                    delta["created"].as_bool(), delta["changed"].as_bool(),
+                )
+            {
+                if !changed {
+                    self.files.retain(|f| f.path != path);
+                    return;
+                }
+                let file = self.file_entry(path, created);
+                file.created = created;
+                file.added = a as u32;
+                file.removed = r as u32;
+                file.patches.extend(patch);
+            } else {
+                // Older cores only sent per-action counts; at least a newly created file
+                // has a known empty baseline. Keep the individual patches for inspection.
+                self.file_changed(path, added, removed, patch);
+            }
         }
     }
 
     fn file_changed(&mut self, path: String, added: u32, removed: u32, patch: Option<String>) {
         let created = patch.as_deref().is_some_and(|p| p.starts_with("--- /dev/null") || p.contains("\n--- /dev/null"));
-        let at = match self.files.iter().position(|f| f.path == path) {
-            Some(at) => at,
-            None => {
-                self.files.push(FileStat { path, created, added: 0, removed: 0, patches: Vec::new() });
-                self.files.len() - 1
-            }
-        };
-        let file = &mut self.files[at];
-        file.added += added;
-        file.removed += removed;
+        let file = self.file_entry(path, created);
+        if file.created {
+            file.added = file.added.saturating_add(added).saturating_sub(removed);
+        } else {
+            file.added += added;
+            file.removed += removed;
+        }
         file.patches.extend(patch);
+    }
+
+    fn file_entry(&mut self, path: String, created: bool) -> &mut FileStat {
+        let at = self.files.iter().position(|f| f.path == path).unwrap_or_else(|| {
+            self.files.push(FileStat { path, created, added: 0, removed: 0, patches: Vec::new() });
+            self.files.len() - 1
+        });
+        &mut self.files[at]
     }
 
     /// The latest helper of this id: ids start over with each core, so an older one of the same name may be above.
@@ -948,6 +973,26 @@ mod tests {
         assert_eq!(s.files.len(), 2);
         assert!(s.files[0].created && s.files[0].added == 3);
         assert_eq!((s.files[1].created, s.files[1].added, s.files[1].removed), (false, 3, 5));
+    }
+
+    #[test]
+    fn file_totals_replace_prior_counts_without_changing_the_tool_card() {
+        let mut s = Session::new();
+        let result = |id, plus, minus, net, changed| json!({"type":"action_result", "call_id":id, "ok":true,
+            "path":"new.c", "lines_added":plus, "lines_removed":minus,
+            "file_delta":{"added":net,"removed":0,"created":true,"changed":changed}});
+        feed(&mut s, &[result(1, 150, 0, 150, true),
+            json!({"type":"step","call_id":"edit","action_type":"replace_in_file"}),
+            json!({"call_id":"edit","type":"action_result","ok":true,"path":"new.c","lines_added":0,"lines_removed":3,
+                "file_delta":{"added":147,"removed":0,"created":true,"changed":true}})]);
+        assert_eq!((s.files[0].added, s.files[0].removed), (147, 0));
+        assert_eq!(s.tool_mut("edit").unwrap().lines, Some((0, 3)));
+        feed(&mut s, &[result(3, 0, 147, 0, false)]);
+        assert!(s.files.is_empty());
+        feed(&mut s, &[result(4, 0, 0, 0, true)]);
+        assert!(s.files[0].created, "a new empty file is still a change");
+        feed(&mut s, &[json!({"type":"user", "text":"next request"})]);
+        assert!(s.files.is_empty());
     }
 
     #[test]

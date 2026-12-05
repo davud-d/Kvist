@@ -853,6 +853,8 @@ class ActionResultEvent:
     # Additive: the call this result answers (see StepEvent).
     call_id: str = ""
     batch_id: str = ""
+    # Net changes since this request first touched the path, not the last operation.
+    file_delta: dict | None = None
     type: ClassVar[str] = "action_result"
 
     def to_dict(self) -> dict:
@@ -868,6 +870,7 @@ class ActionResultEvent:
             "first_line": self.first_line,
             "lines_added": self.lines_added,
             "lines_removed": self.lines_removed,
+            **({"file_delta": self.file_delta} if self.file_delta is not None else {}),
             "patch": self.patch,
             "call_id": self.call_id,
             "batch_id": self.batch_id,

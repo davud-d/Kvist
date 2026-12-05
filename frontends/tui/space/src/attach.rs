@@ -312,7 +312,7 @@ fn clipboard_files() -> Vec<PathBuf> {
 }
 
 /// The clipboard's text, for a Ctrl+V that finds no picture.
-fn clipboard_text() -> Option<String> {
+pub(crate) fn clipboard_text() -> Option<String> {
     let data = if cfg!(target_os = "macos") {
         capture("pbpaste", &[], MAX_BYTES)
     } else if cfg!(windows) {

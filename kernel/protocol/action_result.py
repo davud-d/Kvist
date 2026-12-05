@@ -43,6 +43,7 @@ def build_action_result(
         "first_line": _first_line(action_type, data, ok),
         "lines_added": _line_count(action_type, data, ok, "lines_added"),
         "lines_removed": _line_count(action_type, data, ok, "lines_removed"),
+        **({"file_delta": data["file_delta"]} if ok and action_type in _FILE_WRITE_ACTIONS and "file_delta" in data else {}),
         "patch": _patch(action_type, feedback, ok),
         "call_id": call_id,
         "batch_id": batch_id,

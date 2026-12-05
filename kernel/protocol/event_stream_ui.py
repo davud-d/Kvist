@@ -397,6 +397,7 @@ class EventStreamUI:
                 first_line=result.get("first_line"),
                 lines_added=result.get("lines_added"),
                 lines_removed=result.get("lines_removed"),
+                file_delta=result.get("file_delta"),
                 patch=result.get("patch"),
                 call_id=str(result.get("call_id") or ""),
                 batch_id=str(result.get("batch_id") or ""),

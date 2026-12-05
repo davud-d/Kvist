@@ -177,6 +177,7 @@ impl App {
         let now = Instant::now();
         let screen = frame.area();
         self.hits.clear();
+        self.dialog_area = None;
         // A menu over a field that is not there (a dialog came, the session closed) has nothing to act on.
         if !self.context_ready() {
             self.context = None;
@@ -226,10 +227,13 @@ impl App {
                 idle_for: now.saturating_duration_since(self.last_key),
                 thought_seed: self.thought_seed,
             };
-            panel.draw(frame.buffer_mut(), area, &mut self.hits);
+            panel.draw(frame.buffer_mut(), area, &mut self.hits, &mut self.sidebar_scroll);
+        } else {
+            self.sidebar_scroll = sidebar::Scroll::default();
         }
         let mut cursor = cursor;
         if self.session.asks.front().is_some() {
+            self.input_area = None;
             cursor = self.dialog(frame.buffer_mut(), areas.main);
         } else if self.viewer.is_some() {
             self.viewer_overlay(frame.buffer_mut(), areas.main);
@@ -283,6 +287,8 @@ impl App {
             (Hit::SelectAll, s.context_select_all, !self.input.is_empty()),
             (Hit::DeleteText, s.context_delete, self.input.has_selection()),
         ];
+        // The dialog edits its own answer, not the message behind it.
+        let items = if self.text_dialog() { &items[..1] } else { &items[..] };
         let widest = items.iter().map(|(_, label, _)| label.width()).max().unwrap_or(0) as u16;
         let width = widest + 4;
         let height = items.len() as u16 + 2;
@@ -692,6 +698,7 @@ impl App {
             }
             AskKind::Text | AskKind::Secret => {
                 let field = Rect::new(x, y, inner as u16, 3);
+                self.input_area = Some(field);
                 frame_box(buf, field, Style::default().fg(p.gray).bg(p.black));
                 let (rows, (row, col)) = self.answer.rows(field.width.saturating_sub(4), ask.kind == AskKind::Secret);
                 let shown = rows.get(row).cloned().unwrap_or_default();
