@@ -444,7 +444,7 @@ class TerminalExecutor(
             raise HardDenyError(
                 "Hard security denial: mandatory Bubblewrap sandbox is unavailable"
             )
-        environment = self._build_env(env_overrides, (command, work_dir))
+        environment = self._build_env(env_overrides)
         sandbox_mode, network_allowed, launcher = self._effective_sandbox()
         bindings = self._resolve_executable_bindings(command, work_dir, environment)
         if (
@@ -985,7 +985,7 @@ class TerminalExecutor(
             if timeout is None and self._run_background is not None
             else self._clamp_timeout(timeout)
         )
-        env = self._build_env(env_overrides, (command_snapshot, work_dir))
+        env = self._build_env(env_overrides)
         bindings = self._resolve_executable_bindings(command_snapshot, work_dir, env)
         self._validate_executable_boundaries(command_snapshot, work_dir, bindings)
         self._hard_validate(command_snapshot, work_dir, bindings)
@@ -1067,6 +1067,10 @@ class TerminalExecutor(
             if self._is_windows
             else functools.partial(_unix_resource_limits, self._resource_limits)
         )
+        # The person's name for a command that authors something: asked only now, because asking runs git,
+        # and nothing may run before every check has passed. It steers nothing, so it is not approved context.
+        if self._run_sandbox != "host" and self.sandbox_mode is not SandboxMode.CONTAINER:
+            env = {**env, **git_identity_env(command_snapshot, work_dir, self.workspace)}
         if self._run_background is not None:
             return self._start_background(
                 self._run_background,
@@ -1241,14 +1245,8 @@ class TerminalExecutor(
             return self.timeout
         return max(1.0, min(timeout, self._timeout_ceiling))
 
-    def _build_env(
-        self, overrides: dict[str, str] | None, identity_for: tuple[list[str], Path] | None = None
-    ) -> dict[str, str]:
-        """Build a child environment from an allowlist; never inherit wholesale.
-
-        ``identity_for`` (command, folder) names a command about to run, so that a ``git`` one gets the
-        person's name when the HOME it runs with is blank.
-        """
+    def _build_env(self, overrides: dict[str, str] | None) -> dict[str, str]:
+        """Build a child environment from an allowlist; never inherit wholesale."""
         self._validate_child_home()
         env: dict[str, str] = {
             "PATH": _controlled_child_path(self.workspace, self._external_tool_paths),
@@ -1270,8 +1268,6 @@ class TerminalExecutor(
             # all report "not logged in". In a container the task's HOME is where tools it
             # installs (cargo, nvm, pip --user) must stay between commands.
             env["HOME"] = str(Path.home())
-        elif identity_for is not None:
-            env.update(git_identity_env(*identity_for, self.workspace))
         explicitly_allowed = _explicit_child_env_names()
         for name, value in os.environ.items():
             upper = name.upper()

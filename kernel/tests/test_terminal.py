@@ -15,6 +15,7 @@ from kernel.sandbox import terminal as terminal_module
 from kernel.sandbox.approvals import TerminalApprovalGate
 from kernel.sandbox.command_policy import CommandAssessment, RiskLevel
 from kernel.sandbox.terminal import ApprovalRequiredError, HardDenyError, TerminalError, TerminalExecutor
+from kernel.sandbox.terminal_env import git_identity_env
 
 
 def test_terminal_allows_common_read_only_command(
@@ -998,22 +999,41 @@ def test_inline_python_stays_forbidden_for_other_interpreters(tmp_path):
         executor._validate(["node", "-e", "console.log(1)"])
 
 
+class _ApproveAll:
+    def confirm_command(self, command, reason, timeout=None):
+        return True
+
+    def waiting_confirm_command(self):
+        return None
+
+    def commit_remembered_rule(self):
+        return None
+
+
+@requires_posix
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
-def test_git_commands_get_the_persons_identity_that_the_blank_home_hides(tmp_path, monkeypatch):
+def test_a_sandboxed_commit_carries_the_persons_name_that_the_blank_home_hides(tmp_path, monkeypatch):
     # conftest points HOME at tmp_path: that is "the person's" global config here.
     (tmp_path / ".gitconfig").write_text("[user]\n\tname = Ann Example\n\temail = ann@example.org\n", encoding="utf-8")
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    subprocess.run(["git", "init", "-q", str(workspace)], check=True, stdin=subprocess.DEVNULL)
-    executor = TerminalExecutor(workspace)
 
-    env = executor._build_env(None, (["git", "commit", "-m", "x"], workspace))
+    def git(*args):
+        done = subprocess.run(["git", "-C", str(workspace), *args], check=True, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
+        return done.stdout.strip()
 
-    assert env["HOME"] != str(tmp_path)
-    assert (env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_EMAIL"]) == ("Ann Example", "ann@example.org")
-    assert "GIT_AUTHOR_NAME" not in executor._build_env(None, (["ls"], workspace))
+    git("init", "-q")
+    (workspace / "a.txt").write_text("x\n", encoding="utf-8")
+    executor = TerminalExecutor(workspace, approvals=_ApproveAll())
+    executor.run(["git", "add", "a.txt"])
 
-    subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Repo Ann"], check=True, stdin=subprocess.DEVNULL)
-    env = executor._build_env(None, (["git", "commit", "-m", "x"], workspace))
-    assert env["GIT_AUTHOR_NAME"] == "Repo Ann"
+    result = executor.run(["git", "commit", "-m", "add `a.txt`"])
+
+    assert result.returncode == 0, result.stderr
+    assert git("log", "-1", "--format=%an <%ae>") == "Ann Example <ann@example.org>"
+    assert "user.name" not in (workspace / ".git" / "config").read_text(encoding="utf-8")
+    assert git_identity_env(["git", "status"], workspace, workspace) == {}
+    git("config", "user.name", "Repo Ann")
+    assert git_identity_env(["git", "commit"], workspace, workspace)["GIT_AUTHOR_NAME"] == "Repo Ann"
