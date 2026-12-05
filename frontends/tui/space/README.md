@@ -89,6 +89,8 @@ editing the text or pressing Esc takes that Enter back.
 **The window title** is `Kvist | <session title>`, and `Kvist` until the session has one.
 
 Grey is the hover colour: whatever can be clicked turns grey under the pointer.
+If the emulator only reports clicks and drags, Space cannot see the pointer move
+between them. For Cool Retro Term, see the [hover patches](compat/README.md).
 
 **The input's menu**: a right click on the field opens a small box in white,
 black and grey — `Paste text`, `Select all`, `Delete selected text`. Grey is the

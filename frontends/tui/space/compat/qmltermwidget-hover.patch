@@ -1,0 +1,43 @@
+diff --git a/lib/TerminalDisplay.cpp b/lib/TerminalDisplay.cpp
+--- a/lib/TerminalDisplay.cpp
++++ b/lib/TerminalDisplay.cpp
+@@ -2422,9 +2422,6 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent* ev)
+         _mouseOverHotspotArea = QRegion();
+   }
+
+-  // for auto-hiding the cursor, we need mouseTracking
+-  if (ev->buttons() == Qt::NoButton ) return;
+-
+   // if the terminal is interested in mouse movements
+   // then emit a mouse movement signal, unless the shift
+   // key is being held down, which overrides this.
+@@ -2444,6 +2441,9 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent* ev)
+     return;
+   }
+
++  // Without terminal mouse reporting a move can only extend a selection while dragging.
++  if (ev->buttons() == Qt::NoButton) return;
++
+   if (dragInfo.state == diPending)
+   {
+     // we had a mouse down, but haven't confirmed a drag yet
+diff --git a/lib/Vt102Emulation.cpp b/lib/Vt102Emulation.cpp
+--- a/lib/Vt102Emulation.cpp
++++ b/lib/Vt102Emulation.cpp
+@@ -939,9 +939,13 @@ void Vt102Emulation::sendMouseEvent( int cb, int cx, int cy , int eventType )
+     if (cb >= 4)
+       cb += 0x3c;
+
+-    //Mouse motion handling
+-    if ((getMode(MODE_Mouse1002) || getMode(MODE_Mouse1003)) && eventType == 1)
+-      cb += 0x20; //add 32 to signify motion event
++    // Button-event tracking (1002) only reports dragging; any-event tracking
++    // (1003) also reports motion with no buttons down (button code 3).
++    if (eventType == 1) {
++        if (!getMode(MODE_Mouse1003) && (cb == 3 || !getMode(MODE_Mouse1002)))
++            return;
++        cb += 0x20;
++    }
+
+     char command[40];
+     command[0] = '\0';

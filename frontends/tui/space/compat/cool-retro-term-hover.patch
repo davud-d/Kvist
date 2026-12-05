@@ -1,0 +1,11 @@
+diff --git a/app/qml/PreprocessedTerminal.qml b/app/qml/PreprocessedTerminal.qml
+--- a/app/qml/PreprocessedTerminal.qml
++++ b/app/qml/PreprocessedTerminal.qml
+@@ -213,6 +213,7 @@ Item{
+         property real frameSize: appSettings.frameSize * terminalWindow.normalizedWindowScale
+
+         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
++        hoverEnabled: kterminal.terminalUsesMouse
+         anchors.fill: parent
+         cursorShape: kterminal.terminalUsesMouse ? Qt.ArrowCursor : Qt.IBeamCursor
+         onWheel: function(wheel) {
