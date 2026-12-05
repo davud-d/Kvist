@@ -30,6 +30,9 @@ _HOME = "/opt/kvist"
 _PYTHON = f"{_HOME}/venv/bin/python"
 _LOG = "/logs/agent/kvist.txt"
 _TOKENS = re.compile(r"^tokens: in=(\d+) out=(\d+)", re.MULTILINE)
+# The task's time limit is the budget a benchmark measures against; Kvist's own headless step
+# budget (150) stopped long tasks with time still left, so it is set out of reach here.
+_MAX_STEPS = 10_000
 
 
 def _git(*args: str) -> str:
@@ -88,7 +91,8 @@ class KvistAgent(BaseInstalledAgent):
                 env[name] = value
         task = (
             f"{_PYTHON} {_HOME}/src/scripts/run_task.py --container --workspace \"$PWD\" "
-            f"--provider {shlex.quote(provider)} --model {shlex.quote(model)} {shlex.quote(instruction)}"
+            f"--provider {shlex.quote(provider)} --model {shlex.quote(model)} --max-steps {_MAX_STEPS} "
+            f"{shlex.quote(instruction)}"
         )
         # Kvist's own state (.kvist/: session, change journal, logs) is not part of the
         # task's answer: it goes to the agent logs and leaves the workspace before the tests.

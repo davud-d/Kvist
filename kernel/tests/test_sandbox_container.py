@@ -88,6 +88,18 @@ def test_container_terminal_runs_what_the_host_rules_forbid(inside_container, mo
     assert "key=none" in env.stdout
 
 
+@requires_posix
+def test_container_terminal_leaves_resource_limits_to_the_container(inside_container, tmp_path):
+    # A task may install torch (files over 64 MB) or train for minutes of CPU: the container bounds that.
+    executor = TerminalExecutor(tmp_path, approvals=ContainerApprovalGate())
+
+    limits = executor.run(["bash", "-c", "ulimit -f; ulimit -t; ulimit -n"])
+
+    assert limits.returncode == 0
+    file_size, cpu, _files = limits.stdout.split()
+    assert file_size == "unlimited" and cpu == "unlimited"
+
+
 def test_container_terminal_still_keeps_structural_checks(inside_container, tmp_path):
     executor = TerminalExecutor(tmp_path, approvals=ContainerApprovalGate())
 

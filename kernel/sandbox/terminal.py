@@ -1138,9 +1138,11 @@ class TerminalExecutor(
         except ValueError as error:
             raise HardDenyError(f"Hard security denial: {error}") from error
 
+        # In a benchmark container the container bounds memory, disk and time; these per-command caps
+        # would only break the task's own work (a torch wheel is over 64 MB, training needs minutes of CPU).
         rlimit_setter = (
             None
-            if self._is_windows
+            if self._is_windows or self.sandbox_mode is SandboxMode.CONTAINER
             else functools.partial(_unix_resource_limits, self._resource_limits)
         )
         # The person's name for a command that authors something: asked only now, because asking runs git,

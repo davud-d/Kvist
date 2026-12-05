@@ -17,10 +17,13 @@ instruction and then runs the task's tests.
 - **Sandbox.** `run_task.py --container` sets `AGENT_SANDBOX_MODE=container`: the task's
   container is the sandbox, so commands run unwrapped with the task's HOME and the
   container's network, the rules that protect a person's machine (`bash -c`, `rm`,
-  running workspace programs, the 2000-character command cap) are lifted, and every
+  running workspace programs, the 2000-character command cap, the per-command limits on
+  CPU time, memory, file size and open files) are lifted, and every
   question gets yes. Each yes goes to stderr, so the log shows what was let through.
   Outside a Docker or Podman container both the mode and `--container` are refused.
   Secrets are still kept out of the commands' environment.
+- **Steps.** The adapter passes `--max-steps 10000`: the task's own time limit is the
+  budget, and Kvist's headless step budget (150) would stop long tasks with time left.
 - **Workspace.** The container's working directory. Kvist does not create `KVIST.md`
   there or touch `.gitignore`; its own state (`.kvist/`) is moved to the agent logs
   before the tests run.
