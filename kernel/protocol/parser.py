@@ -327,7 +327,7 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
     elif action_type == "run_shell":
         require_keys(args, {"command"})
         require_only_allowed_keys(
-            args, {"command", "cwd", "timeout", "sandbox", "network", "justification", "background", "expose_port"}
+            args, {"command", "cwd", "timeout", "sandbox", "network", "home", "justification", "background", "expose_port"}
         )
         if not isinstance(args.get("background", False), bool):
             raise CommandValidationError("'background' must be a boolean")
@@ -339,9 +339,12 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
             raise CommandValidationError("'sandbox' must be 'default' or 'host'")
         if not isinstance(args.get("network", False), bool):
             raise CommandValidationError("'network' must be a boolean")
+        if not isinstance(args.get("home", False), bool):
+            raise CommandValidationError("'home' must be a boolean")
         require_optional_str(args, "justification")
-        if (args.get("sandbox") == "host" or args.get("network")) and not str(args.get("justification") or "").strip():
-            raise CommandValidationError("'justification' is required for host or network access")
+        needs_reason = args.get("sandbox") == "host" or args.get("network") or args.get("home")
+        if needs_reason and not str(args.get("justification") or "").strip():
+            raise CommandValidationError("'justification' is required for host, home or network access")
         command = args["command"]
         if not isinstance(command, list):
             raise CommandValidationError("'command' must be a list of strings")

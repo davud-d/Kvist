@@ -65,9 +65,11 @@ def host_network_launcher(network_allowed: bool) -> str | None:
 def _wrap_host_command(
     command: list[str], cwd: Path, network_allowed: bool, launcher: str | None,
 ) -> list[str]:
-    if not launcher:
-        if not network_allowed:
-            raise ValueError("Host execution requires an OS boundary to deny network access")
+    if not launcher and not network_allowed:
+        raise ValueError("Host execution requires an OS boundary to deny network access")
+    # Bubblewrap is here only to cut the network. Its user namespace maps no uid but the
+    # person's, so root's files read as nobody's and ssh refuses /etc/ssh as "Bad owner".
+    if not launcher or network_allowed:
         return command
     if sys.platform == "darwin":
         return [launcher, "-p", "(version 1)(allow default)(deny network*)", *command]
@@ -408,6 +410,14 @@ def _append_tool_path_mounts(
         wrapped.extend(("--ro-bind", value, value))
 
 
+def _append_home_mounts(wrapped: list[str], home: Path) -> None:
+    """The person's home, writable, with its credential stores and Kvist's settings hidden."""
+    from kernel.sandbox.outside_paths import home_credential_masks, kvist_config_dir
+
+    wrapped.extend(("--bind", str(home), str(home), "--setenv", "HOME", str(home)))
+    _append_secret_masks(wrapped, home, home_credential_masks(home, kvist_config_dir()))
+
+
 def _kvist_config_inside(workspace: Path) -> Path | None:
     from kernel.config.user_config import get_user_config_path
 
@@ -433,6 +443,8 @@ def wrap_command_for_sandbox(
     secret_targets: tuple[list[Path], list[Path]] | None = None,
     service: tuple[Path, int] | None = None,
     scratch: Path | None = None,
+    grants: tuple[Path, ...] = (),
+    home: Path | None = None,
 ) -> list[str]:
     """Wrap a validated command in a minimal Bubblewrap filesystem.
 
@@ -444,6 +456,9 @@ def wrap_command_for_sandbox(
     in-sandbox bridge, which exposes that port of the sandbox's own loopback
     as ``service.sock`` in the directory — the core's proxy is its only client.
     ``scratch`` is the agent's throwaway directory, writable at its own path.
+    ``grants`` are paths outside the workspace allowed for this run, and
+    ``home`` the person's home given to it; both are bound before the
+    workspace, so its own bind, ``.kvist`` mask and secret masks lie on top.
     """
     if mode is SandboxMode.HOST:
         return _wrap_host_command(command, cwd, bool(network_allowed), bwrap_path)
@@ -480,17 +495,15 @@ def wrap_command_for_sandbox(
     _append_runtime_mounts(wrapped)
     if network_allowed:
         _append_network_mounts(wrapped)
-    wrapped.extend(
-        (
-            "--proc", "/proc",
-            "--dev", "/dev",
-            "--tmpfs", "/tmp",
-            "--dir", "/tmp/kvist-home",
-            "--setenv", "HOME", "/tmp/kvist-home",
-            "--setenv", "TMPDIR", "/tmp",
-            "--bind", str(workspace), str(workspace),
-        )
-    )
+    wrapped.extend(("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"))
+    if home is None:
+        wrapped.extend(("--dir", "/tmp/kvist-home", "--setenv", "HOME", "/tmp/kvist-home"))
+    else:
+        _append_home_mounts(wrapped, home)
+    wrapped.extend(("--setenv", "TMPDIR", "/tmp"))
+    for path in grants:
+        wrapped.extend(("--bind", str(path), str(path)))
+    wrapped.extend(("--bind", str(workspace), str(workspace)))
     if scratch is not None:
         wrapped.extend(("--bind", str(scratch), str(scratch), "--setenv", "KVIST_SCRATCH", str(scratch)))
     _append_tool_path_mounts(wrapped, tool_paths, workspace)

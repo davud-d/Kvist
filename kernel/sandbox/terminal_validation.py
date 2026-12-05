@@ -19,6 +19,7 @@ from kernel.sandbox.command_policy import (
     is_exact_version_probe,
     is_find_action_token,
 )
+from kernel.sandbox.outside_paths import covered, grant_problem, grant_target, kvist_config_dir, visible_in_sandbox
 from kernel.sandbox.redaction import redact_text
 from kernel.sandbox.sandbox import SandboxMode
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, count_workspace_inode_aliases
@@ -26,7 +27,6 @@ from kernel.sandbox.self_info import self_termination_denial
 from kernel.sandbox.terminal_limits import _MAX_COMMAND_CHARS, _MAX_COMMAND_ITEMS
 from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_rules import (
-    _ABSOLUTE_PATH_SAFE_COMMANDS,
     _CMD_DANGEROUS_INLINE_RE,
     _FORBIDDEN_OPERATORS,
     _HARMLESS_DEVICE_PATHS,
@@ -399,7 +399,7 @@ class ArgumentValidationMixin:
                 "Hard security denial: ripgrep requires explicit regular-file operands"
             )
         for token in positionals[1:]:
-            path = self._resolve_workspace_reference(token, work_dir, "ripgrep input")
+            path = self._resolve_input_reference(token, work_dir, "ripgrep input")
             if not path.is_file():
                 raise HardDenyError(
                     "Hard security denial: recursive ripgrep directory traversal is forbidden"
@@ -500,6 +500,10 @@ class ArgumentValidationMixin:
                 "Hard security denial: credential-bearing command arguments are forbidden"
             )
         prose = _git_message_values(tokens) if executable == "git" else frozenset()
+        # A secret anywhere in the command is the reason given, before any path's question.
+        for token_index, token in enumerate(tokens):
+            if token_index not in prose:
+                self._check_secret_token(token)
         for token_index, token in enumerate(tokens):
             if "\x00" in token:
                 raise HardDenyError(
@@ -525,7 +529,7 @@ class ArgumentValidationMixin:
 
             # Reapply path-boundary checks to attached option/response values;
             # ``--config=/host`` must not hide a path that ``/host`` would
-            # have rejected as a standalone token.
+            # have been asked about as a standalone token.
             # A host run is approved for this exact argv and already reaches
             # every host path, so a lexical workspace boundary guards nothing.
             unbounded = self._run_sandbox == "host" or (
@@ -536,18 +540,16 @@ class ArgumentValidationMixin:
                 if (
                     self._is_absolute_path(fragment)
                     and not allow_executable_path
-                    and executable.casefold() not in _ABSOLUTE_PATH_SAFE_COMMANDS
                     and not unbounded
                     and fragment not in _HARMLESS_DEVICE_PATHS
                     and not self._names_scratch_path(fragment)
                 ):
-                    raise HardDenyError(
-                        "Hard security denial: Absolute paths are forbidden in arguments"
-                    )
+                    self._check_absolute_argument(fragment)
                 if fragment.startswith("\\\\") and not unbounded:
                     raise HardDenyError("Hard security denial: UNC paths are forbidden in arguments")
                 segments = [s for s in fragment.replace("\\", "/").split("/") if s]
-                if ".." in segments and not unbounded:
+                # With a directory to resolve against, where ``..`` lands is checked below.
+                if ".." in segments and not unbounded and (work_dir is None or allow_executable_path):
                     raise HardDenyError("Hard security denial: Path traversal (..) is forbidden")
 
             if work_dir is not None and not allow_executable_path:
@@ -561,13 +563,12 @@ class ArgumentValidationMixin:
         """Re-check canonical targets for direct, attached, and response paths.
 
         Relative arguments are workspace references even for otherwise safe
-        read-only tools.  Resolve them before execution so a symlink cannot
-        turn ``cat local-name`` (or an attached option value) into an
-        out-of-workspace read.  Resolution errors for relative references are
-        security relevant and therefore fail closed.
+        read-only tools.  Resolve them before execution so a symlink or ``..``
+        cannot turn ``cat local-name`` (or an attached option value) into an
+        out-of-workspace read nobody was asked about.  Resolution errors for
+        relative references are security relevant and therefore fail closed.
 
-        Explicit absolute paths retain their separately risk-graded behaviour
-        for the small read-only command allowlist.
+        Explicit absolute paths are checked by ``_check_absolute_argument``.
         """
         for fragment in _argument_path_fragments(token):
             if not fragment or "\x00" in fragment:
@@ -593,10 +594,8 @@ class ArgumentValidationMixin:
                         "argument or symlink"
                     ) from error
                 if not _is_relative_to(resolved, self.workspace):
-                    raise HardDenyError(
-                        "Hard security denial: command argument resolves "
-                        "outside the workspace"
-                    )
+                    self._reach_outside(resolved, "command argument")
+                    continue
 
             try:
                 names_nothing = not candidate.exists() and not candidate.is_symlink()
@@ -622,10 +621,8 @@ class ArgumentValidationMixin:
                 canonical,
                 self.workspace,
             ):
-                raise HardDenyError(
-                    "Hard security denial: command argument resolves outside "
-                    "the workspace"
-                )
+                self._reach_outside(canonical, "command argument")
+                continue
             if bounded:
                 self._check_workspace_regular_file_hardlinks(
                     canonical,
@@ -732,6 +729,47 @@ class ArgumentValidationMixin:
 
         return candidate
 
+    def _check_absolute_argument(self, fragment: str) -> None:
+        """An absolute path inside the workspace passes; one outside it is asked about."""
+        raw = Path(fragment)
+        if not raw.is_absolute():
+            # No shell runs the command, so nothing expands ``~`` for the program.
+            raise HardDenyError(
+                "Hard security denial: '~' and drive paths are not expanded here; "
+                "write the full absolute path"
+            )
+        try:
+            resolved = raw.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise HardDenyError("Hard security denial: cannot resolve command argument") from error
+        if not _is_relative_to(resolved, self.workspace):
+            self._reach_outside(resolved, "command argument")
+
+    def _reach_outside(self, path: Path, kind: str) -> None:
+        """Note a path outside the workspace for this run's question, or check it was granted.
+
+        While ``_run_outside`` collects (the first validation of a run) the path is
+        only recorded; every later validation requires the grant the person or
+        the classifier gave for it.
+        """
+        if visible_in_sandbox(path, self._run_home) or self._names_scratch_path(str(path)):
+            return
+        self._check_resolved_sensitive_path(path, kind)
+        target = grant_target(path)
+        if target is None:
+            return
+        problem = grant_problem(target, kvist_config_dir())
+        if problem:
+            raise HardDenyError(f"Hard security denial: {kind} '{target}' cannot be granted: {problem}")
+        if self._run_outside is not None:
+            self._run_outside.add(target)
+            return
+        if not covered(target, self._run_granted):
+            raise HardDenyError(
+                f"Hard security denial: {kind} '{target}' is outside the workspace and "
+                "was not granted for this run"
+            )
+
     def _names_scratch_path(self, fragment: str) -> bool:
         """True for an absolute path whose real location is inside the scratchpad."""
         if self.scratch is None:
@@ -740,6 +778,18 @@ class ArgumentValidationMixin:
             return self.scratch.owns(Path(os.path.normpath(fragment)).resolve(strict=False))
         except (OSError, RuntimeError):
             return False
+
+    def _resolve_input_reference(self, token: str, work_dir: Path, kind: str) -> Path:
+        """A file a command only reads: in the workspace, or outside it once granted for the run."""
+        raw = Path(token)
+        try:
+            candidate = (raw if raw.is_absolute() else work_dir / raw).resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise HardDenyError(f"Hard security denial: cannot resolve {kind}: {error}") from error
+        if _is_relative_to(candidate, self.workspace):
+            return self._resolve_workspace_reference(token, work_dir, kind)
+        self._reach_outside(candidate, kind)
+        return candidate
 
     def _resolve_workspace_reference(self, token: str, work_dir: Path, kind: str) -> Path:
         raw = Path(token).expanduser()

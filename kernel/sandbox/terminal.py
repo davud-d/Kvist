@@ -212,6 +212,12 @@ class TerminalExecutor(
         self._run_justification = ""
         # True when the person's "host" rule, not the model, put this run outside the sandbox.
         self._host_by_rule = False
+        # The person's real home for this run instead of the empty private one.
+        self._run_home = False
+        # Paths outside the workspace: gathered by the run's first validation, then the
+        # ones the person or the classifier allowed, which every later check requires.
+        self._run_outside: set[Path] | None = None
+        self._run_granted: frozenset[Path] = frozenset()
         self._run_background: BackgroundLaunch | None = None
         self._run_handoff: BackgroundLaunch | None = None
         self._child_home_manager: tempfile.TemporaryDirectory[str] | None = None
@@ -282,6 +288,7 @@ class TerminalExecutor(
         justification: str | None = None,
         background: BackgroundLaunch | None = None,
         handoff: BackgroundLaunch | None = None,
+        home: bool = False,
     ) -> TerminalResult:
         """Execute one serialized run with a fresh, private child HOME.
 
@@ -294,6 +301,8 @@ class TerminalExecutor(
         its ``job_id``; the run lock is released as soon as it has started.
         ``handoff`` lets a foreground command that outlives
         ``FOREGROUND_HANDOFF_SECONDS`` continue as a job under ``handoff.jobs``.
+        ``home`` gives a sandboxed command the person's real home, its credential
+        stores hidden; a host run has it anyway.
         """
         with self._run_lock:
             if not isinstance(sandbox, str) or sandbox not in {"default", "host"}:
@@ -302,6 +311,8 @@ class TerminalExecutor(
                 raise HardDenyError("network must be a boolean")
             if justification is not None and not isinstance(justification, str):
                 raise HardDenyError("justification must be a string")
+            if not isinstance(home, bool):
+                raise HardDenyError("home must be a boolean")
             if (
                 sandbox == "default"
                 and self.workspace_is_home
@@ -316,13 +327,17 @@ class TerminalExecutor(
                 sandbox = "host"
                 justification = SUDO_REASON
                 self._sudo_feed = AskpassFeed()
-            if (sandbox == "host" or network) and not (justification or "").strip():
-                raise HardDenyError("Host or network access requires a justification")
+            if (sandbox == "host" or network or home) and not (justification or "").strip():
+                raise HardDenyError("Host, home or network access requires a justification")
             self._rotate_child_home()
             self._ask_user = ask_user
             self._run_sandbox = sandbox
             self._run_network = network
             self._run_justification = justification or ""
+            # A host run and a container both have a real home already.
+            self._run_home = (
+                home and sandbox != "host" and self.sandbox_mode is not SandboxMode.CONTAINER
+            )
             self._run_background = background
             self._run_handoff = handoff
             try:
@@ -336,6 +351,9 @@ class TerminalExecutor(
                 self._run_network_unenforced = False
                 self._run_justification = ""
                 self._host_by_rule = False
+                self._run_home = False
+                self._run_outside = None
+                self._run_granted = frozenset()
                 self._run_background = None
                 self._run_handoff = None
 
@@ -374,6 +392,10 @@ class TerminalExecutor(
             f"Directory / Каталог: {context.cwd}\n"
             f"Reason / Причина: {self._run_justification}\n"
         )
+        if self._run_home and not self._confirm_home(body):
+            return False
+        if self._run_granted and not self._confirm_outside_paths(body):
+            return False
         # A sudo command is asked about once, as a command that runs as root.
         if self._run_sandbox == "host" and not self._host_by_rule and self._sudo_feed is None:
             approved = self._ask_user and self._approvals.confirm(
@@ -397,6 +419,33 @@ class TerminalExecutor(
                 "Allow network access once? / Разрешить сеть для этого запуска?",
             ) is True
         return True
+
+    def _confirm_home(self, body: str) -> bool:
+        home = user_home()
+        return self._ask_user and self._approvals.confirm(
+            "Home folder / Домашняя папка",
+            body + f"This command sees and can change your home folder ({home}) and runs with it as "
+            "HOME, so tools read their settings from it. Keys and logins stay hidden (~/.ssh, ~/.aws, "
+            "~/.gnupg, gh, docker, keyrings, browser profiles, Kvist's own settings); .env files in "
+            "your other projects do not. Network access is a separate permission.\n"
+            f"Команда увидит вашу домашнюю папку ({home}), сможет её менять и запустится с ней как "
+            "с HOME: программы прочитают свои настройки. Ключи и логины останутся скрыты (~/.ssh, "
+            "~/.aws, ~/.gnupg, gh, docker, связки ключей, профили браузеров, настройки самой Kvist); "
+            "файлы .env в других ваших проектах — нет. Доступ к сети разрешается отдельно.",
+            "Give this command your home folder once? / Дать этой команде домашнюю папку один раз?",
+        ) is True
+
+    def _confirm_outside_paths(self, body: str) -> bool:
+        paths = "\n".join(f"  {path}" for path in sorted(map(str, self._run_granted)))
+        return self._ask_user and self._approvals.confirm(
+            "Access outside the workspace / Доступ вне рабочей папки",
+            body + f"Paths / Пути:\n{paths}\n"
+            "The command will see these paths and can change what your account may change there; "
+            "secret files in them stay hidden.\n"
+            "Команда увидит эти пути и сможет менять в них то, что может ваша учётная запись; "
+            "секретные файлы в них останутся скрыты.",
+            "Allow these paths for this command once? / Разрешить эти пути для этой команды один раз?",
+        ) is True
 
     def _run_once(
         self,
@@ -438,6 +487,7 @@ class TerminalExecutor(
             self._run_sandbox = "host"
             self._run_justification = "project rule: this command is set to always run outside the sandbox"
             self._host_by_rule = True
+            self._run_home = False
 
         work_dir = self._resolve_cwd(cwd)
         if self._sandbox_required_unavailable and self._run_sandbox != "host":
@@ -458,8 +508,14 @@ class TerminalExecutor(
                 "descendants without a Bubblewrap PID namespace or cgroup v2 scope; "
                 "arbitrary-code execution is refused"
             )
-        self._validate_executable_boundaries(command, work_dir, bindings)
-        self._hard_validate(command, work_dir, bindings)
+        self._run_outside = set()
+        try:
+            self._validate_executable_boundaries(command, work_dir, bindings)
+            self._hard_validate(command, work_dir, bindings)
+        finally:
+            requested, self._run_outside = self._run_outside, None
+        # Bound into the approved context now; nothing runs unless the question below allows them.
+        self._run_granted = frozenset(requested)
         initial_targets = self._validation_secret_targets(sandbox_mode)
         initial_context = self._build_execution_context(
             command,
@@ -478,6 +534,7 @@ class TerminalExecutor(
         unasked_targets = (
             initial_targets
             if not self._run_network and self._run_sandbox != "host"
+            and not self._run_home and not self._run_granted
             else None
         )
         assessment = self._assess_risk(command, role)
@@ -485,7 +542,8 @@ class TerminalExecutor(
             return TerminalResult(
                 command=command, returncode=-1, stdout="",
                 stderr=refusal_note(self._approvals)
-                or "Host or network permission denied. Do not retry this request or bypass the denial.",
+                or "Permission denied (host, home folder, network or a path outside the workspace). "
+                "Do not retry this request or bypass the denial.",
                 denied=True,
             )
 
@@ -758,11 +816,21 @@ class TerminalExecutor(
                 "a Bubblewrap PID namespace or cgroup v2 scope"
             )
 
-        try:
-            self._validate_executable_boundaries(command, work_dir, bindings)
-            self._hard_validate(command, work_dir, bindings)
-        except HardDenyError as error:
-            return _deny(str(error))
+        # The run lock: a command running meanwhile owns the collection of outside paths.
+        with self._run_lock:
+            self._run_outside = set()
+            try:
+                self._validate_executable_boundaries(command, work_dir, bindings)
+                self._hard_validate(command, work_dir, bindings)
+            except HardDenyError as error:
+                return _deny(str(error))
+            finally:
+                outside, self._run_outside = self._run_outside, None
+        if outside:
+            return _ask(
+                "paths outside the workspace are asked about for each run: "
+                + ", ".join(sorted(map(str, outside)))
+            )
 
         assessment = self._assess_risk(command, role)
 
@@ -938,7 +1006,13 @@ class TerminalExecutor(
             # Nothing is masked on the host, so there is nothing to walk for.
             return [], []
         try:
-            return enumerate_secret_targets(self.workspace)
+            files, dirs = enumerate_secret_targets(self.workspace)
+            # A granted folder is masked like the workspace; a granted file was checked by name.
+            for granted in sorted(self._run_granted):
+                if granted.is_dir():
+                    more_files, more_dirs = enumerate_secret_targets(granted)
+                    files, dirs = files + more_files, dirs + more_dirs
+            return files, dirs
         except UnsafeSecretPathError as error:
             raise HardDenyError(
                 f"Hard security denial: cannot build a complete secret mask: {error}"
@@ -1058,6 +1132,8 @@ class TerminalExecutor(
                 secret_targets=secret_targets,
                 service=(expose.socket_dir, expose.port) if isolated_service else None,
                 scratch=self.scratch.ensure() if self.scratch is not None else None,
+                grants=tuple(sorted(self._run_granted)),
+                home=user_home() if self._run_home else None,
             )
         except ValueError as error:
             raise HardDenyError(f"Hard security denial: {error}") from error
@@ -1268,6 +1344,8 @@ class TerminalExecutor(
             # all report "not logged in". In a container the task's HOME is where tools it
             # installs (cargo, nvm, pip --user) must stay between commands.
             env["HOME"] = str(Path.home())
+        if self._run_home:
+            env["HOME"] = str(user_home())
         explicitly_allowed = _explicit_child_env_names()
         for name, value in os.environ.items():
             upper = name.upper()

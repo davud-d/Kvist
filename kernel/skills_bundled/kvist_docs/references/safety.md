@@ -17,8 +17,17 @@ in the workspace; read-only actions may use extra directories from `--allow-read
 - **Without Bubblewrap** (Windows, Linux lacking it): there is no OS boundary for the
   network. Commands still run, and Kvist warns at start and in every approval.
   Arbitrary-code commands on Linux without a trusted Bubblewrap need an approval each time.
-- A command may ask for two separate one-time permissions, `network: true` and
-  `sandbox: "host"`; each needs a reason and its own confirmation and cannot be remembered.
+- A command may ask for three separate one-time permissions, `network: true`,
+  `sandbox: "host"` and `home: true` (the real home folder as HOME, with `~/.ssh`, `~/.aws`,
+  `~/.gnupg`, gh, docker, keyrings, browser profiles and Kvist's settings hidden); each needs
+  a reason and its own confirmation and cannot be remembered.
+- An absolute path inside the workspace works like a relative one. A path outside it in a
+  sandboxed command is asked about for that one run (by the classifier in auto mode) and,
+  once allowed, bound into the sandbox with its secret files masked. `/`, a folder holding the
+  whole home and Kvist's settings folder are never granted; `~` is not expanded.
+- `ssh`, `scp` and `sftp` run in host mode with network, with the person's keys and
+  `~/.ssh/config`, and ask every time. Host mode with network runs without Bubblewrap, so
+  root's files keep their real owner. Nothing in Kvist types a password or passphrase.
 - `sudo` is forbidden everywhere except the system folder `~/.kvist/workspace` (not on
   Windows). There only the form `sudo <program> <arguments>` runs: no sudo options, no pipe,
   no environment overrides, and the program passes the same checks as without sudo (`rm`

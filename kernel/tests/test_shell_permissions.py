@@ -153,14 +153,20 @@ def test_offline_host_fails_closed_without_backend(platform, monkeypatch):
     assert sandbox.host_network_launcher(True) is None
 
 
-@pytest.mark.parametrize("network", [False, True])
-def test_linux_host_keeps_network_permission_independent(tmp_path, monkeypatch, network):
+def test_linux_host_without_network_cuts_only_the_network(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox.sys, "platform", "linux")
     argv = wrap_command_for_sandbox(["/usr/bin/echo", "ok"], SandboxMode.HOST, tmp_path, tmp_path,
-                                    bwrap_path="/usr/bin/bwrap", network_allowed=network)
-    assert ("--unshare-net" in argv) is (not network)
-    assert "--unshare-pid" in argv
+                                    bwrap_path="/usr/bin/bwrap", network_allowed=False)
+    assert "--unshare-net" in argv and "--unshare-pid" in argv
     assert argv[-3:] == ["--", "/usr/bin/echo", "ok"]
+
+
+def test_linux_host_with_network_runs_outside_any_user_namespace(tmp_path, monkeypatch):
+    # Inside one, root's files read as nobody's and ssh refuses /etc/ssh as "Bad owner".
+    monkeypatch.setattr(sandbox.sys, "platform", "linux")
+    argv = wrap_command_for_sandbox(["/usr/bin/ssh", "box", "id"], SandboxMode.HOST, tmp_path, tmp_path,
+                                    bwrap_path="/usr/bin/bwrap", network_allowed=True)
+    assert argv == ["/usr/bin/ssh", "box", "id"]
 
 
 def test_mac_host_profile_denies_network(tmp_path, monkeypatch):

@@ -113,6 +113,8 @@ class ExecutableBindingMixin:
             referenced_files=referenced,
             secret_mask_digest=mask_digest,
             tool_paths=tuple(str(path) for path in self._external_tool_paths),
+            outside_grants=tuple(sorted(str(path) for path in self._run_granted)),
+            home=self._run_home,
         )
 
     def _resolve_executable(self, token: str, work_dir: Path, env: dict[str, str]) -> Path | None:
@@ -663,6 +665,12 @@ class ExecutableBindingMixin:
                     raw = Path(value).expanduser()
                     candidate = raw if raw.is_absolute() else work_dir / raw
                     if not candidate.exists() and not candidate.is_symlink():
+                        continue
+                    # A file outside the workspace (/dev/null, a granted path) is the
+                    # argument check's to ask about; workspace and scratch files are pinned here.
+                    real = candidate.resolve(strict=False)
+                    in_scratch = self.scratch is not None and self.scratch.owns(real)
+                    if not in_scratch and not _is_relative_to(real, self.workspace):
                         continue
                     resolved = self._resolve_workspace_reference(value, work_dir, "interpreter input")
                 except (OSError, RuntimeError, ValueError):

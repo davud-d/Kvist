@@ -16,8 +16,9 @@ _FORBIDDEN_EXECUTABLES: frozenset[str] = frozenset({
     # Destructive system commands
     "mkfs", "format", "dd",
     "shutdown", "reboot", "poweroff",
-    # Remote access
-    "ssh", "scp", "sftp", "telnet", "ftp",
+    # Plaintext remote access. ssh, scp and sftp are not here: they are DANGEROUS in
+    # command_policy, so every run waits for the person, who reaches their own servers with them.
+    "telnet", "ftp",
     # Windows registry
     "reg", "regedit",
     # Generic execution wrappers can otherwise hide a forbidden executable.
@@ -162,12 +163,6 @@ _WINDOWS_ALLOWED: dict[str, set[str] | None] = {
 # not an escape, and the sandbox provides its own /dev.
 _HARMLESS_DEVICE_PATHS: frozenset[str] = frozenset({
     "/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr",
-})
-
-# Commands where absolute paths are safe in arguments (read-only inspection)
-_ABSOLUTE_PATH_SAFE_COMMANDS: frozenset[str] = frozenset({
-    "cat", "ls", "grep", "head", "tail", "wc", "file", "find",
-    "sed", "awk", "sort", "uniq",
 })
 
 _DEV_UNIX_ALLOWED: dict[str, set[str] | None] = {

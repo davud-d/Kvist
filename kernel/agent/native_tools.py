@@ -115,7 +115,7 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
         (),
     ),
     "run_shell": ToolSpec(
-        "Run one command as an argv list. Host and network access each require separate user approval for this command; give a justification when requesting either.",
+        "Run one command as an argv list. Host, home and network access each require separate approval for this command; give a justification when requesting any. A path outside the workspace in the command is asked about the same way and then shown to it.",
         {
             "command": _ARGV, "purpose": _SHELL_PURPOSE, "cwd": _CWD,
             "timeout": {
@@ -127,7 +127,8 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
                 "description": "Defaults to default. Host exposes system tools/files after one-command approval; it does not grant network.",
             },
             "network": {"type": "boolean", "description": "Defaults to false. True requests separate one-command network approval."},
-            "justification": {"type": "string", "description": "Required for host or network access: explain why in the person's language."},
+            "home": {"type": "boolean", "description": "Defaults to false. True gives the sandboxed command the person's real home folder as HOME (their tool settings), keys and logins still hidden, after one-command approval. A host run has it anyway."},
+            "justification": {"type": "string", "description": "Required for host, home or network access: explain why in the person's language."},
             "background": {
                 "type": "boolean",
                 "description": "Defaults to false. True returns a job_id at once and keeps the command running (a dev server, a watcher, a long build); its new output is shown to you before each request, and it is stopped when you give your final answer. A job's lifetime is not yours to set: it runs until it ends, you stop it, or you answer. Another command can reach a port the job opens only if both use network: true.",

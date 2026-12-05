@@ -637,6 +637,7 @@ class SafeExecutor:
                 timeout=args.get("timeout"),
                 sandbox=args.get("sandbox", "default"),
                 network=args.get("network", False),
+                home=args.get("home", False),
                 justification=args.get("justification"),
                 background=args.get("background", False),
                 expose_port=args.get("expose_port"),
@@ -2513,9 +2514,12 @@ class SafeExecutor:
         justification: str | None = None,
         background: bool = False,
         expose_port: int | None = None,
+        home: bool = False,
     ) -> ExecutionResult:
         if not isinstance(network, bool):
             raise ExecutorError("run_shell.network must be a boolean")
+        if not isinstance(home, bool):
+            raise ExecutorError("run_shell.home must be a boolean")
         if not isinstance(background, bool):
             raise ExecutorError("run_shell.background must be a boolean")
         # A port names a server that outlives the call; a foreground command
@@ -2567,7 +2571,7 @@ class SafeExecutor:
             result = self._shell_terminal().run(
                 command, cwd=cwd, timeout=timeout, role=self.active_role,
                 sandbox=sandbox, network=network, justification=justification,
-                background=launch, handoff=handoff,
+                background=launch, handoff=handoff, home=home,
             )
         except JobLimitError as exc:
             raise ExecutorError(str(exc))
@@ -2694,8 +2698,9 @@ class SafeExecutor:
         named the repository by its absolute path led a model straight into those
         refusals, which read as attempts to leave the workspace although every
         path pointed inside it. Only a path whose real location is in the
-        workspace is rewritten; anything else stays as written and is refused as
-        before. Returns the command, the cwd and each (old, new) rewrite.
+        workspace is rewritten; anything else stays as written, and the shell asks
+        the person or the classifier about it. Returns the command, the cwd and
+        each (old, new) rewrite.
         """
         rewrites: list[tuple[str, str]] = []
         if cwd is not None and os.path.isabs(cwd):

@@ -783,7 +783,7 @@ def test_sensitive_argument_symlink_is_hard_denied_without_prompt_or_spawn(tmp_p
         ["file", "outside-link"],
     ],
 )
-def test_relative_input_symlink_cannot_escape_workspace(
+def test_relative_input_symlink_cannot_escape_workspace_unasked(
     tmp_path,
     tmp_path_factory,
     command,
@@ -794,7 +794,14 @@ def test_relative_input_symlink_cannot_escape_workspace(
     marker.write_text("non-secret boundary fixture\n", encoding="utf-8")
     (tmp_path / "outside-link").symlink_to(marker)
     approvals = []
-    executor = TerminalExecutor(tmp_path)
+    questions = []
+
+    class RefusingGate:
+        def confirm(self, title, body, question, timeout=None):
+            questions.append((title, body))
+            return False
+
+    executor = TerminalExecutor(tmp_path, approvals=RefusingGate())
     monkeypatch.setattr(
         TerminalExecutor,
         "_request_user_approval",
@@ -812,10 +819,12 @@ def test_relative_input_symlink_cannot_escape_workspace(
         ).throw(AssertionError("subprocess reached")),
     )
 
-    with pytest.raises(HardDenyError, match="outside the workspace"):
-        executor.run(command)
+    result = executor.run(command)
 
-    assert approvals == []
+    # The link's real target is what the person is asked about, and a refusal runs nothing.
+    assert result.denied and approvals == []
+    assert [title for title, _ in questions] == ["Access outside the workspace / Доступ вне рабочей папки"]
+    assert str(marker.resolve()) in questions[0][1]
 
 
 def test_relative_directory_symlink_cannot_expand_find_outside_workspace(
@@ -888,7 +897,7 @@ def test_unresolvable_symlink_argument_fails_closed(tmp_path):
 
 @requires_posix
 def test_unresolvable_home_argument_fails_closed(tmp_path):
-    with pytest.raises(HardDenyError, match="cannot resolve command argument"):
+    with pytest.raises(HardDenyError, match="not expanded here"):
         TerminalExecutor(tmp_path)._validate(
             ["cat", "~kvist-user-that-does-not-exist/fixture"]
         )

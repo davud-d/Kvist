@@ -41,8 +41,9 @@ def test_terminal_allows_common_read_only_command(
         (["python", "-cprint(1)"], "unsupported or clustered"),
         (["python", "script.py", "-c", "print(1)"], "allowed only"),
         (["echo", "$(whoami)"], "Command substitution"),
-        (["cat", "../secret"], "Path traversal"),
-        (["echo", "/etc/passwd"], "Absolute paths"),
+        # Outside the workspace and never granted: only a run asks about such a path.
+        (["cat", "../secret"], "granted"),
+        (["echo", "/etc/passwd"], "was not granted"),
         (["sed", "-i", "s/a/b/", "file"], "In-place"),
     ],
 )
@@ -417,7 +418,7 @@ def test_secret_paths_rejected_for_read_commands(tmp_path, command):
     "command",
     [
         ["cat", "main.py"],
-        ["cat", "/etc/nginx/nginx.conf"],
+        ["cat", "/usr/share/nginx/nginx.conf"],
         ["grep", "needle", "src/environment.py"],
         ["cat", "requirements.txt"],
     ],

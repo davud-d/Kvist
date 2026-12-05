@@ -154,8 +154,9 @@ content. `/revert` can undo only the last request that changed files, or everyth
 
 ## Sandbox and permissions
 
-Writes and shell commands stay inside the workspace. Read-only actions may use
-extra directories given with repeatable `--allow-read DIR`.
+Writes and shell commands stay inside the workspace, except for a path outside it
+that you allow for one command (below). Read-only actions may use extra
+directories given with repeatable `--allow-read DIR`.
 
 - **Linux.** Commands run in Bubblewrap with a private HOME and `/tmp`, hidden
   `/home` and `/root`, protected secret paths masked, and no network.
@@ -169,13 +170,32 @@ extra directories given with repeatable `--allow-read DIR`.
 - **Windows.** There is no offline host backend. A command that needs one is
   refused instead of running with network access.
 
-A command may ask for two separate one-time permissions: `sandbox: "host"` (host
-tools and files) and `network: true`. Each needs a justification and its own
-confirmation, project allow rules do not silence them, and neither can be
-remembered by the model. Host mode keeps a private HOME, a sanitized environment and command
-validation, and grants no administrator rights. Absolute paths are hard-denied in
-sandboxed command arguments (except `/dev/null`, `/dev/stdin`, `/dev/stdout`,
-`/dev/stderr` and the scratchpad) and allowed in host mode.
+A command may ask for three separate one-time permissions: `sandbox: "host"` (host
+tools and files), `home: true` (your real home folder as the sandboxed command's
+HOME) and `network: true`. Each needs a justification and its own confirmation,
+project allow rules do not silence them, and none can be remembered by the model.
+Host mode runs with your real HOME, keeps a sanitized environment (no API keys, no
+agent or keyring sockets) and command validation, and grants no administrator
+rights. With network allowed it runs without Bubblewrap: its user namespace maps
+only your uid, so root's files would read as `nobody`'s and ssh would refuse
+`/etc/ssh` ("Bad owner or permissions"). `ssh`, `scp` and `sftp` run there and ask
+you every time; nothing in Kvist can type a password or a key passphrase for them.
+
+`home: true` binds your home folder writable into the sandbox, with the credential
+stores in it hidden: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.azure`, gh,
+docker, keyrings, browser profiles, Kvist's own settings and files such as
+`.netrc` or `.git-credentials`. `.env` files deeper in your other projects are
+not hidden: walking a whole home for them takes most of a minute per command.
+
+An absolute path inside the workspace works like a relative one. A path outside
+it in a sandboxed command (absolute, or reached through `..` or a symlink) is
+not refused: you are asked about it for that one run (in auto mode the classifier
+answers), and once allowed it is bound into the sandbox with its secret files
+masked like the workspace's. `/dev/null` and the other standard streams, the
+system runtime (`/usr`, `/bin`, `/lib`) and the scratchpad need no question. Never
+grantable: `/` itself, a folder holding your whole home (use `home: true`) and
+Kvist's own settings folder. No shell expands `~`, so such a path is refused with
+a request to write it in full. In host mode outside paths need no separate question.
 
 When the workspace is your home directory, every command runs in host mode and
 asks each time. A sandbox over the whole home would bind it writable anyway, and

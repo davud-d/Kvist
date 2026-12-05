@@ -123,3 +123,6 @@ class ExecutionContext:
     referenced_files: tuple[tuple[str, str], ...]
     secret_mask_digest: str
     tool_paths: tuple[str, ...]
+    # What the person or the classifier allowed beyond the workspace for this run.
+    outside_grants: tuple[str, ...] = ()
+    home: bool = False

@@ -725,7 +725,8 @@ def test_own_closed_directory_cannot_be_reopened_in_the_sandbox(tmp_path, monkey
 def test_dev_null_is_not_treated_as_an_escape(tmp_path):
     ex = TerminalExecutor(tmp_path, timeout=5)
     ex._hard_validate(["curl", "-sS", "-o", "/dev/null", "https://example.com/"], ex.workspace)
-    with pytest.raises(HardDenyError, match="Absolute paths"):
+    # Outside the workspace and not granted: a run would have asked about /etc first.
+    with pytest.raises(HardDenyError, match="was not granted"):
         ex._hard_validate(["curl", "-o", "/etc/out", "https://example.com/"], ex.workspace)
 
 

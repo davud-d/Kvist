@@ -450,7 +450,8 @@ def secret_mask_digest(
             try:
                 rel = path.resolve().relative_to(workspace).as_posix()
             except (ValueError, OSError):
-                rel = path.name
+                # A mask in a folder granted outside the workspace.
+                rel = path.as_posix()
             payload_lines.append(f"{kind}:{rel}")
     payload = "\n".join(sorted(payload_lines))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
