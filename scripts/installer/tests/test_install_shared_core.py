@@ -55,3 +55,15 @@ def test_a_failed_or_absent_producer_hands_over_nothing(cores):
 def test_a_core_older_than_its_sources_is_not_reused(cores):
     os.utime(cores["cli"], (500, 500))
     assert _handed_core("jetbrains", cli="done") is None
+
+
+def test_cargo_output_inside_the_sources_does_not_make_the_core_stale(cores, tmp_path, monkeypatch):
+    """The JetBrains build runs cargo under kernel/ after the core is frozen."""
+    sources = tmp_path / "kernel"
+    written = sources / "session-rs" / "target" / "release" / "kvist-session.d"
+    written.parent.mkdir(parents=True)
+    written.write_text("deps")
+    os.utime(written, (3000, 3000))
+    monkeypatch.setattr(install, "_CORE_SOURCES", [sources])
+
+    assert _handed_core("vscode", cli="done", jetbrains="done") == str(cores["cli"])

@@ -339,7 +339,7 @@ def human_size(path: Path) -> str:
 
 # Folders whose files never end up in a built plugin.
 _UNBUILT_DIRS = frozenset({
-    "__pycache__", "node_modules", ".git", ".venv", ".build", "build", "dist", "dist-ui", "out", "tests",
+    "__pycache__", "node_modules", ".git", ".venv", ".build", "build", "dist", "dist-ui", "out", "tests", "target",
 })
 _UNBUILT_SUFFIXES = (".pyc", ".log")
 
