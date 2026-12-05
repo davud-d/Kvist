@@ -53,7 +53,7 @@ def test_build_config_info_reports_saved_defaults_and_credentials(isolated_confi
     provider_ids = [provider["id"] for provider in info["providers"]]
     assert provider_ids.index("relay") == provider_ids.index("anymodel") + 1
     relay = by_id["relay"]
-    assert relay["label"] == "Relay"
+    assert relay["label"] == "Codex Relay"
     assert relay["icon"] == "relay"
     assert relay["requires_manual_models"] is True
     assert relay["options"] == []

@@ -960,7 +960,7 @@ def test_relay_follows_anymodel_and_uses_its_own_endpoint():
     providers = list(llm_clients.SUPPORTED_LLM_PROVIDERS)
     assert providers.index("relay") == providers.index("anymodel") + 1
     assert llm_clients.MANUAL_OPENAI_PROVIDERS["relay"] == {
-        "label": "Relay",
+        "label": "Codex Relay",
         "api_key_key": "relay_api_key",
         "base_url_key": "relay_base_url",
         "default_base_url": "https://codex-relay.codes/v1",
@@ -968,7 +968,7 @@ def test_relay_follows_anymodel_and_uses_its_own_endpoint():
     assert llm_clients.get_model_options("relay") == []
     assert llm_clients.required_secret_keys_for_provider("relay", []) == ("relay_api_key",)
     assert llm_clients._discovery_endpoints("relay", {"relay_api_key": "test-key"}) == [
-        {"kind": "openai", "base_url": "https://codex-relay.codes/v1", "api_key": "test-key", "label": "Relay"}
+        {"kind": "openai", "base_url": "https://codex-relay.codes/v1", "api_key": "test-key", "label": "Codex Relay"}
     ]
 
 
