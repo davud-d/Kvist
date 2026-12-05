@@ -88,6 +88,13 @@ editing the text or pressing Esc takes that Enter back.
 
 Grey is the hover colour: whatever can be clicked turns grey under the pointer.
 
+**The input's menu**: a right click on the field opens a small box in white,
+black and grey — `Paste text`, `Select all`, `Delete selected text`. Grey is the
+pointer over an item that can be clicked; an item the message offers nothing for
+(no selection to delete) stays faint and takes no click. A left click anywhere
+else, or any key, closes it. Selected text keeps its colour on the selection's
+ground, and typing replaces it.
+
 **Notices of the core** (a command's short result, `notice`, background jobs, "copied")
 appear at the top right, left of the side panel, newest on top, and go after five
 seconds; the conversation keeps only what the agent said and did. A command's

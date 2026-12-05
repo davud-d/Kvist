@@ -44,6 +44,10 @@ pub enum Hit {
     Stop,
     /// Back to the newest message.
     Bottom,
+    /// The input's menu: paste the clipboard, select the whole message, delete the selection.
+    Paste,
+    SelectAll,
+    DeleteText,
     /// A row of the helpers' picker.
     Helper(usize),
     /// The footer's count of working helpers.
@@ -173,6 +177,10 @@ impl App {
         let now = Instant::now();
         let screen = frame.area();
         self.hits.clear();
+        // A menu over a field that is not there (a dialog came, the session closed) has nothing to act on.
+        if !self.context_ready() {
+            self.context = None;
+        }
         let palette = self.palette;
         let home = self.session.items.is_empty();
         let strip = if self.helpers.is_some() { 0 } else { self.strip_height() };
@@ -200,10 +208,14 @@ impl App {
         self.attachment_strip(frame.buffer_mut(), areas.strip);
         let cursor = match &self.helpers {
             Some(picker) => {
+                self.input_area = None;
                 helpers::draw_panel(frame.buffer_mut(), areas.input, picker, &self.session, &palette, &mut self.hits);
                 None
             }
-            None => self.input_box(frame.buffer_mut(), areas.input),
+            None => {
+                self.input_area = Some(areas.input);
+                self.input_box(frame.buffer_mut(), areas.input)
+            }
         };
         self.footer(frame.buffer_mut(), areas.footer, now);
         if let Some(area) = areas.sidebar {
@@ -226,6 +238,7 @@ impl App {
             self.slash_list(frame.buffer_mut(), areas.input, areas.main, areas.home);
         }
         self.toasts(frame.buffer_mut(), areas.main, now);
+        self.context_menu(frame.buffer_mut(), screen);
         self.hover(frame.buffer_mut());
         if let Some(position) = cursor {
             frame.set_cursor_position(position);
@@ -257,6 +270,38 @@ impl App {
 
     pub fn hit_at(&self, x: u16, y: u16) -> Option<Hit> {
         self.hits.iter().rev().find(|(rect, _)| rect.contains(Position { x, y })).map(|(_, hit)| *hit)
+    }
+
+    /// The input's menu at the point it was opened: white on black, the grey of the pointer over what
+    /// can be clicked, and an item the message offers nothing for is faint and takes no click.
+    fn context_menu(&mut self, buf: &mut Buffer, screen: Rect) {
+        let Some(at) = self.context else { return };
+        let p = self.palette;
+        let s = strings();
+        let items = [
+            (Hit::Paste, s.context_paste, true),
+            (Hit::SelectAll, s.context_select_all, !self.input.is_empty()),
+            (Hit::DeleteText, s.context_delete, self.input.has_selection()),
+        ];
+        let widest = items.iter().map(|(_, label, _)| label.width()).max().unwrap_or(0) as u16;
+        let width = widest + 4;
+        let height = items.len() as u16 + 2;
+        if width + 2 > screen.width || height + 2 > screen.height {
+            return;
+        }
+        let x = at.0.min(screen.right().saturating_sub(width + 1));
+        let y = at.1.min(screen.bottom().saturating_sub(height + 1));
+        let area = Rect::new(x, y, width, height);
+        fill(buf, area, Style::default().bg(p.black));
+        frame_box(buf, area, Style::default().fg(p.gray).bg(p.black));
+        for (n, (hit, label, enabled)) in items.iter().enumerate() {
+            let row = Rect::new(area.x + 1, area.y + 1 + n as u16, area.width - 2, 1);
+            let fg = if *enabled { p.white } else { p.faint };
+            put(buf, row.x + 1, row.y, label, usize::from(row.width - 2), Style::default().fg(fg).bg(p.black));
+            if *enabled {
+                self.hits.push((row, *hit));
+            }
+        }
     }
 
     /// The first screen above the input: the Kvist logo, what Kvist is, and the folder.
@@ -420,6 +465,18 @@ impl App {
         let first = (cursor_row + 1).saturating_sub(visible);
         for (n, row) in rows.iter().skip(first).take(visible).enumerate() {
             put(buf, inner.x, inner.y + n as u16, row, usize::from(inner.width), Style::default().fg(p.white));
+        }
+        // Selected text keeps its colour on the selection's ground, as in the conversation.
+        for (row, from, to) in self.input.marked(inner.width) {
+            if row < first || row >= first + visible {
+                continue;
+            }
+            let y = inner.y + (row - first) as u16;
+            for x in from..to.min(inner.width) {
+                if let Some(cell) = buf.cell_mut((inner.x + x, y)) {
+                    cell.set_bg(p.selection);
+                }
+            }
         }
         Some(Position::new(inner.x + cursor_col, inner.y + (cursor_row - first) as u16))
     }

@@ -96,6 +96,10 @@ pub struct App {
     pub last_key: Instant,
     pub mouse: Option<(u16, u16)>,
     pub hits: Vec<(Rect, Hit)>,
+    /// The input's right-click menu: the point it was opened at, while it is open.
+    pub context: Option<(u16, u16)>,
+    /// Where the input was last drawn, so a click can be told to land on it.
+    pub input_area: Option<Rect>,
     pub rows: Vec<Row>,
     pub layout_key: (u64, u16),
     pub typewriter: Typewriter,
@@ -152,6 +156,8 @@ impl App {
             last_key: now,
             mouse: None,
             hits: Vec::new(),
+            context: None,
+            input_area: None,
             rows: Vec::new(),
             layout_key: (u64::MAX, 0),
             typewriter: Typewriter::default(),
@@ -475,10 +481,26 @@ impl App {
             MouseEventKind::ScrollUp => self.wheel(mouse.column, mouse.row, true),
             MouseEventKind::ScrollDown => self.wheel(mouse.column, mouse.row, false),
             MouseEventKind::Down(MouseButton::Left) => self.mouse_down(mouse.column, mouse.row, now),
+            MouseEventKind::Down(MouseButton::Right) => self.right_click(mouse.column, mouse.row),
             MouseEventKind::Drag(MouseButton::Left) => self.mouse_drag(mouse.column, mouse.row),
             MouseEventKind::Up(MouseButton::Left) => self.mouse_up(mouse.column, mouse.row, now),
             _ => {}
         }
+    }
+
+    /// The input is drawn in its place, with no dialog, viewer or picker over it: its menu can open.
+    pub(crate) fn context_ready(&self) -> bool {
+        self.session.asks.is_empty()
+            && self.viewer.is_none()
+            && self.helpers.is_none()
+            && self.session.closed.is_none()
+            && !(!self.session.ready && self.core_error.is_some())
+    }
+
+    /// A right click on the input opens its menu at that point; anywhere else it closes it.
+    fn right_click(&mut self, x: u16, y: u16) {
+        let on_input = self.context_ready() && self.input_area.is_some_and(|area| area.contains(Position { x, y }));
+        self.context = on_input.then_some((x, y));
     }
 
     /// The conversation's (row, column) under a point, clamped into it; `None` outside it.
@@ -497,7 +519,18 @@ impl App {
     /// start a selection, so a click there acts on release. Two clicks select a word, three a line.
     fn mouse_down(&mut self, x: u16, y: u16, now: Instant) {
         self.last_key = now;
+        // The open menu takes a click on one of its items; any other click closes it and stops there.
+        if self.context.is_some() {
+            return match self.hit_at(x, y) {
+                Some(hit @ (Hit::Paste | Hit::SelectAll | Hit::DeleteText)) => self.click(hit, now),
+                _ => self.context = None,
+            };
+        }
         let hit = self.hit_at(x, y);
+        // A click away from the field gives up whatever was selected in it.
+        if !self.input_area.is_some_and(|area| area.contains(Position { x, y })) {
+            self.input.unselect();
+        }
         if let Some(hit) = hit.filter(|h| !matches!(h, Hit::Item(_))) {
             return self.click(hit, now);
         }
@@ -645,6 +678,18 @@ impl App {
                 self.cancel(now);
             }
             Hit::Bottom => self.scroll = 0,
+            Hit::Paste => {
+                self.context = None;
+                self.paste_from_clipboard(now);
+            }
+            Hit::SelectAll => {
+                self.context = None;
+                self.input.select_all();
+            }
+            Hit::DeleteText => {
+                self.context = None;
+                self.input.delete_selection();
+            }
         }
     }
 
@@ -684,6 +729,8 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // Any key takes the input's menu away; Esc only closes it.
+        self.context = None;
         if ctrl && key.code == KeyCode::Char('c') {
             return self.interrupt(now);
         }
@@ -751,6 +798,10 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
             KeyCode::Char('v') if ctrl => self.paste_from_clipboard(now),
+            // Backspace over a selection takes all of it, before any marker of one picture is considered.
+            KeyCode::Backspace if !ctrl && !alt && self.input.has_selection() => {
+                self.input.delete_selection();
+            }
             KeyCode::Backspace if !ctrl && !alt && attach::marker_before(&self.input.text, self.input.cursor).is_some() => {
                 let start = attach::marker_before(&self.input.text, self.input.cursor).unwrap_or(self.input.cursor);
                 self.input.text.replace_range(start..self.input.cursor, "");
@@ -1337,6 +1388,81 @@ mod tests {
         let mut app = app();
         app.session.title = "a\u{7}b\u{1b}".to_string();
         assert_eq!(app.window_title(), "Kvist | ab");
+    }
+
+    fn hit_of(app: &App, wanted: Hit) -> Option<Rect> {
+        app.hits.iter().find(|(_, hit)| *hit == wanted).map(|(rect, _)| *rect)
+    }
+
+    fn right_click(x: u16, y: u16) -> MouseEvent {
+        MouseEvent { kind: MouseEventKind::Down(MouseButton::Right), column: x, row: y, modifiers: KeyModifiers::NONE }
+    }
+
+    #[test]
+    fn a_right_click_on_the_input_opens_its_menu_and_elsewhere_takes_it_away() {
+        let mut app = app();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let area = app.input_area.expect("the input is drawn");
+        app.on_mouse(right_click(area.x + 2, area.y + 1), Instant::now());
+        assert!(app.context.is_some());
+        app.on_mouse(right_click(area.x + 2, 0), Instant::now());
+        assert!(app.context.is_none(), "a right click outside the field closes it");
+    }
+
+    #[test]
+    fn the_menu_offers_selection_only_for_a_message_that_has_one() {
+        let mut app = app();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let area = app.input_area.expect("the input");
+        app.on_mouse(right_click(area.x + 1, area.y + 1), Instant::now());
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(hit_of(&app, Hit::Paste).is_some());
+        assert!(hit_of(&app, Hit::SelectAll).is_none(), "nothing to select");
+        assert!(hit_of(&app, Hit::DeleteText).is_none(), "nothing selected");
+        app.input.set("привет");
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(hit_of(&app, Hit::SelectAll).is_some());
+        assert!(hit_of(&app, Hit::DeleteText).is_none(), "there is text, but nothing is selected");
+    }
+
+    #[test]
+    fn select_all_and_delete_from_the_menu_take_the_whole_message() {
+        let now = Instant::now();
+        let mut app = app();
+        app.input.set("привет мир");
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let area = app.input_area.expect("the input");
+        app.on_mouse(right_click(area.x + 1, area.y + 1), now);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let row = hit_of(&app, Hit::SelectAll).expect("select all is offered");
+        app.mouse_down(row.x + 1, row.y, now);
+        assert!(app.context.is_none(), "the menu closes on its item");
+        assert_eq!(app.input.selection(), Some((0, app.input.text.len())));
+        app.on_mouse(right_click(area.x + 1, area.y + 1), now);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let row = hit_of(&app, Hit::DeleteText).expect("the selection can be deleted");
+        app.mouse_down(row.x + 1, row.y, now);
+        assert!(app.input.is_empty() && !app.input.has_selection());
+    }
+
+    #[test]
+    fn the_item_under_the_pointer_takes_the_grey() {
+        let now = Instant::now();
+        let mut app = app();
+        app.input.set("hi");
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let area = app.input_area.expect("the input");
+        app.on_mouse(right_click(area.x + 1, area.y + 1), now);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let row = hit_of(&app, Hit::SelectAll).expect("select all is offered");
+        app.on_mouse(MouseEvent { kind: MouseEventKind::Moved, column: row.x + 1, row: row.y, modifiers: KeyModifiers::NONE }, now);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y)].bg, app.palette.hover);
+        assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y + 1)].bg, app.palette.black, "only the item under the pointer");
     }
 
     fn key(code: KeyCode) -> KeyEvent {

@@ -8,6 +8,8 @@ pub struct Input {
     pub text: String,
     /// A byte offset on a character boundary.
     pub cursor: usize,
+    /// Where a selection began, the cursor being its other end; `None` when nothing is selected.
+    anchor: Option<usize>,
     history: Vec<String>,
     /// Where ↑/↓ is in the history; `None` while writing a new message.
     browsing: Option<usize>,
@@ -51,19 +53,76 @@ impl Input {
     pub fn take(&mut self) -> String {
         self.cursor = 0;
         self.browsing = None;
+        self.anchor = None;
         std::mem::take(&mut self.text)
     }
 
     pub fn set(&mut self, text: &str) {
         self.text = text.to_string();
         self.cursor = self.text.len();
+        self.anchor = None;
     }
 
     pub fn insert(&mut self, text: &str) {
         // A pasted Windows line end is one line break.
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // Typing over a selection replaces it.
+        self.delete_selection();
         self.text.insert_str(self.cursor, &text);
         self.cursor += text.len();
+    }
+
+    /// The selected bytes in reading order; `None` when nothing is selected.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        match anchor.cmp(&self.cursor) {
+            std::cmp::Ordering::Less => Some((anchor, self.cursor)),
+            std::cmp::Ordering::Greater => Some((self.cursor, anchor)),
+            std::cmp::Ordering::Equal => None,
+        }
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.selection().is_some()
+    }
+
+    /// Gives up the selection, leaving the cursor where it is.
+    pub fn unselect(&mut self) {
+        self.anchor = None;
+    }
+
+    /// Selects the whole message, the cursor at its end.
+    pub fn select_all(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        self.anchor = Some(0);
+        self.cursor = self.text.len();
+    }
+
+    /// Removes the selected text; false when nothing was selected.
+    pub fn delete_selection(&mut self) -> bool {
+        let selected = self.selection();
+        self.anchor = None;
+        let Some((start, end)) = selected else { return false };
+        self.text.replace_range(start..end, "");
+        self.cursor = start;
+        true
+    }
+
+    /// The cells of each drawn row that lie inside the selection: (row, from, to), `to` exclusive.
+    pub fn marked(&self, width: u16) -> Vec<(usize, u16, u16)> {
+        let Some((start, end)) = self.selection() else { return Vec::new() };
+        let mut marks = Vec::new();
+        for (n, row) in self.layout(width, false).iter().enumerate() {
+            if row.end <= start || row.start >= end {
+                continue;
+            }
+            let from = if start <= row.start { 0 } else { cells(&self.text[row.start..start], false) };
+            let to = if end >= row.end { cells(&self.text[row.start..row.end], false) } else { cells(&self.text[row.start..end], false) };
+            marks.push((n, from as u16, to as u16));
+        }
+        marks
     }
 
     fn prev_boundary(&self, at: usize) -> usize {
@@ -75,6 +134,9 @@ impl Input {
     }
 
     pub fn backspace(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         if self.cursor == 0 {
             return;
         }
@@ -84,15 +146,20 @@ impl Input {
     }
 
     pub fn delete(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let end = self.next_boundary(self.cursor);
         self.text.replace_range(self.cursor..end, "");
     }
 
     pub fn left(&mut self) {
+        self.anchor = None;
         self.cursor = self.prev_boundary(self.cursor);
     }
 
     pub fn right(&mut self) {
+        self.anchor = None;
         self.cursor = self.next_boundary(self.cursor);
     }
 
@@ -103,10 +170,12 @@ impl Input {
     }
 
     pub fn word_left(&mut self) {
+        self.anchor = None;
         self.cursor = self.word_start();
     }
 
     pub fn word_right(&mut self) {
+        self.anchor = None;
         let after = &self.text[self.cursor..];
         let skip = after.len() - after.trim_start().len();
         let word = after[skip..].find(char::is_whitespace).unwrap_or(after.len() - skip);
@@ -114,6 +183,9 @@ impl Input {
     }
 
     pub fn delete_word(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let start = self.word_start();
         self.text.replace_range(start..self.cursor, "");
         self.cursor = start;
@@ -128,26 +200,35 @@ impl Input {
     }
 
     pub fn home(&mut self) {
+        self.anchor = None;
         self.cursor = self.line_start();
     }
 
     pub fn end(&mut self) {
+        self.anchor = None;
         self.cursor = self.line_end();
     }
 
     pub fn kill_to_start(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let start = self.line_start();
         self.text.replace_range(start..self.cursor, "");
         self.cursor = start;
     }
 
     pub fn kill_to_end(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let end = self.line_end();
         self.text.replace_range(self.cursor..end, "");
     }
 
     /// ↑: the row above; from the first row the start of the message; from there the previous message.
     pub fn up(&mut self) {
+        self.anchor = None;
         let rows = self.layout(self.width, false);
         let at = self.row_of(&rows);
         if at > 0 {
@@ -174,6 +255,7 @@ impl Input {
 
     /// ↓: the row below; from the last row the end of the message; from there the next message (and then the draft).
     pub fn down(&mut self) {
+        self.anchor = None;
         let rows = self.layout(self.width, false);
         let at = self.row_of(&rows);
         if at + 1 < rows.len() {
@@ -341,5 +423,53 @@ mod tests {
         assert_eq!(rows, ["abcd", "ef", "gh"]);
         assert_eq!(cursor, (2, 2));
         assert_eq!(input.rows(4, true).0[0], "••••");
+    }
+
+    #[test]
+    fn typing_over_a_selection_replaces_it_and_a_move_gives_it_up() {
+        let mut input = Input::default();
+        input.insert("привет мир");
+        input.select_all();
+        assert_eq!(input.selection(), Some((0, input.text.len())));
+        input.insert("ок");
+        assert_eq!((input.text.as_str(), input.cursor), ("ок", 4));
+        assert!(!input.has_selection());
+        input.select_all();
+        input.word_left();
+        assert!(!input.has_selection(), "a move collapses the selection");
+        input.select_all();
+        input.backspace();
+        assert!(input.is_empty() && !input.has_selection());
+        input.set("abc");
+        input.select_all();
+        input.delete();
+        assert!(input.is_empty());
+        input.set("abc");
+        input.select_all();
+        input.delete_word();
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn an_empty_message_selects_nothing() {
+        let mut input = Input::default();
+        input.select_all();
+        assert!(!input.has_selection());
+        input.insert("a");
+        assert_eq!(input.text, "a", "no phantom selection from the empty one");
+    }
+
+    #[test]
+    fn a_selection_covers_the_rows_it_touches() {
+        let mut input = Input::default();
+        input.insert("ab cde");
+        input.select_all();
+        assert_eq!(input.marked(5), [(0, 0, 3), (1, 0, 3)]);
+        input.set("abcdef");
+        input.select_all();
+        assert_eq!(input.marked(4), [(0, 0, 4), (1, 0, 2)]);
+        input.set("abcd");
+        input.select_all();
+        assert_eq!(input.marked(4), [(0, 0, 4)], "the empty row the full line leaves gets no mark");
     }
 }
