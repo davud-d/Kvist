@@ -32,6 +32,8 @@ mod json;
 mod providers;
 mod pytext;
 mod redaction;
+#[cfg(unix)]
+mod secret_walk;
 mod sessions;
 mod store;
 mod sys;
@@ -133,6 +135,18 @@ fn run_config_request(arguments: Vec<String>) -> Result<Served> {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
+    #[cfg(unix)]
+    if let [flag, workspace] = arguments.as_slice()
+        && flag == "--secret-targets"
+    {
+        return match secret_walk::targets(std::path::Path::new(workspace)) {
+            Some(found) => {
+                println!("{}", Value::Object(found).to_compact());
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(SERVED_BY_PYTHON),
+        };
+    }
     let outcome = if arguments.iter().any(|argument| argument == "--config-info" || argument == "--config-op" || argument.starts_with("--config-op=")) {
         match run_config_request(arguments) {
             Ok(Served::Python) => return ExitCode::from(SERVED_BY_PYTHON),

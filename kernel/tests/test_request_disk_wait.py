@@ -15,7 +15,7 @@ def test_facts_read_in_time_are_returned_as_they_are():
     assert GitFacts(lambda: ("main (clean)", "log")).current(wait=5) == ("main (clean)", "log")
 
 
-def test_a_slow_read_does_not_hold_the_request_and_its_result_is_marked_old():
+def test_a_slow_read_holds_the_request_only_so_long_and_its_result_is_marked_old():
     release, reads = threading.Event(), []
 
     def read():
@@ -31,6 +31,23 @@ def test_a_slow_read_does_not_hold_the_request_and_its_result_is_marked_old():
     facts.current(wait=0.01)
     assert len(reads) == 2  # the unfinished read is waited on, not started again
     release.set()
+
+
+def test_a_request_takes_the_read_made_ahead_of_it_once():
+    reads, finished = [], threading.Event()
+
+    def read():
+        reads.append(1)
+        finished.set()
+        return f"main ({len(reads)})", ""
+
+    facts = GitFacts(read)
+    facts.prefetch()
+    assert finished.wait(5)
+    facts._pending.wait(5)
+
+    assert facts.current(wait=5) == ("main (1); as read before this request", "")
+    assert facts.current(wait=5) == ("main (2)", "")
 
 
 def test_only_the_primary_of_a_durable_write_is_flushed(tmp_path, monkeypatch):

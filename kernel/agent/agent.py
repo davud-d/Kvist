@@ -961,7 +961,7 @@ class LocalAgent:
         self._warm_token_encoding()
 
         # ── Role routing: either passed from outside or detected locally ─────
-        # The environment facts (git waits a moment at most) and the router's
+        # The environment facts (git is usually read ahead) and the router's
         # model call need nothing from each other, so they overlap instead of queueing before the first
         # thought. The facts finish before the executor learns the role.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="kvist-facts") as pool:
@@ -1084,7 +1084,13 @@ class LocalAgent:
         if self._memory_auto is not None:
             self._memory_auto.turn_started()
 
+    def prefetch_git_facts(self) -> None:
+        """Read the next request's git facts while the person is still typing it."""
+        self._git_facts.prefetch()
+
     def _announce_turn_finished(self) -> None:
+        if self.config.interactive:
+            self.prefetch_git_facts()
         if self._tray is not None:
             self._tray.turn_finished()
         if self._memory_auto is not None:

@@ -86,6 +86,8 @@ cd frontends/tui/space && cargo test && cargo clippy --all-targets && cargo buil
   `test_session_native.py` fails until they agree again, and is skipped when the crate is not built.
 - `--config-op`/`--config-info` likewise: `main.py` + `kernel/config/` and `kernel/session-rs/src/config_ops.rs`;
   `test_config_native.py` holds them together. A new op is added to both and to `config/native.NATIVE_CONFIG_OPS`.
+- The secret mask walk has two implementations: `sandbox/secret_paths.py` and `session-rs/src/secret_walk.rs`
+  (it answers only what it classifies exactly); `test_secret_walk_native.py` holds them together.
 - Adding an action type: update `protocol/protocol.py`, the parser schema, the executor dispatch and the role
   prompts in `kernel/prompts/system/` (`test_prompt_protocol_sync.py` enforces it).
 - Editing a bundled skill means raising its version and updating `kernel/tests/bundled_skill_digests.json`.

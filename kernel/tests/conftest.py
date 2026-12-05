@@ -291,6 +291,14 @@ def _close_cached_sqlite_connections():
 
 
 @pytest.fixture(autouse=True)
+def _walk_for_secrets_in_python(monkeypatch):
+    """Tests count process spawns and fake the filesystem under the walk; test_secret_walk_native.py runs the program."""
+    from kernel.sandbox import secret_paths
+
+    monkeypatch.setattr(secret_paths, "_native_targets", lambda workspace: None)
+
+
+@pytest.fixture(autouse=True)
 def _disable_session_titles(monkeypatch):
     """Keep background session-title generation from firing in ordinary tests.
 

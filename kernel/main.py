@@ -2328,6 +2328,8 @@ def build_agent(
         warnings.append(
             f"Could not prepare KVIST.md / KVIST-CHAT.md in the workspace: {error}"
         )
+    if config.interactive:
+        agent.prefetch_git_facts()
     return agent, config, warnings
 
 

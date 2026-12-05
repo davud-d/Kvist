@@ -10,10 +10,14 @@ the classification here so the argv check and the filesystem mask never drift.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
+
+from kernel.session.native import bundled_session_binary
 
 # Basenames whose whole name marks a secret regardless of extension.
 _SECRET_BASENAMES: frozenset[str] = frozenset({
@@ -182,6 +186,35 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
             "Cannot build a complete secret mask because the workspace "
             "cannot be resolved"
         ) from error
+    native = _native_targets(workspace)
+    return native if native is not None else _walk_secret_targets(workspace)
+
+
+def _native_targets(workspace: Path) -> tuple[list[Path], list[Path]] | None:
+    """The same walk by ``kvist-session`` (``secret_walk.rs``), or None for Python to make it.
+
+    The program answers only for a tree it can classify exactly as the walk below does; a
+    symlink with a protected name, a closed folder or anything it cannot read is Python's.
+    """
+    binary = bundled_session_binary()
+    # A program inside the workspace could be rewritten by the very commands the mask is for.
+    if binary is None or _is_relative_to(Path(binary).resolve(), workspace):
+        return None
+    try:
+        done = subprocess.run(
+            [binary, "--secret-targets", str(workspace)],
+            stdin=subprocess.DEVNULL, capture_output=True, check=False,
+        )
+        if done.returncode != 0:
+            return None
+        found = json.loads(done.stdout)
+        files, dirs = found["files"], found["dirs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return sorted(map(Path, files)), sorted(map(Path, dirs))
+
+
+def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
     # The walk runs on plain strings and makes a Path only for what it
     # returns: it visits every file of the workspace before each sandboxed
     # command, and a Path per entry cost seconds on a large tree.

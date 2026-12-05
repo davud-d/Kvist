@@ -49,6 +49,15 @@ def find_session_binary() -> str | None:
     return None
 
 
+def bundled_session_binary() -> str | None:
+    """The program that came with this core, never one found on PATH: the sandbox's secret mask
+    is built from its answer. ``KVIST_SESSION_BIN`` names another one, or switches it off."""
+    candidate = os.environ.get(SESSION_BIN_ENV) or str(_BUILD)
+    if os.name == "nt" or not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
+        return None
+    return candidate
+
+
 def native_command(
     binary: str,
     workspace: str | Path,
