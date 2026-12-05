@@ -338,25 +338,30 @@ fn create_temporary(path: &Path) -> io::Result<(File, PathBuf)> {
     }
 }
 
-fn replace_from_temporary(mut file: File, temporary: &Path, path: &Path, content: &[u8]) -> io::Result<()> {
+fn replace_from_temporary(mut file: File, temporary: &Path, path: &Path, content: &[u8], sync: bool) -> io::Result<()> {
     sys::set_private_handle(&file)?;
     file.write_all(content)?;
-    file.sync_all()?;
+    if sync {
+        file.sync_all()?;
+    }
     drop(file);
     fs::rename(temporary, path)
 }
 
-fn atomic_replace_bytes(path: &Path, content: &[u8]) -> Result<()> {
+fn atomic_replace_bytes(path: &Path, content: &[u8], sync: bool) -> Result<()> {
     let name = name_of(path);
     let (file, temporary) = create_temporary(path)
         .map_err(|_| OpError::Storage(format!("Cannot create a temporary file for JSON storage {name}")))?;
     let failed = || OpError::Storage(format!("Cannot atomically replace JSON storage {name}"));
-    if replace_from_temporary(file, &temporary, path, content).is_err() {
+    if replace_from_temporary(file, &temporary, path, content, sync).is_err() {
         // Nothing reads a temporary file; one that cannot be removed is only litter.
         let _ = fs::remove_file(&temporary);
         return Err(failed());
     }
     secure_file(path)?;
+    if !sync {
+        return Ok(());
+    }
     sys::sync_directory(path.parent().unwrap_or(path)).map_err(|_| failed())
 }
 
@@ -370,10 +375,11 @@ fn write_unlocked(path: &Path, data: &Object, boundary: &Path, backup_existing: 
         // The new generation is mirrored before it replaces the primary: an
         // interruption leaves readers the old intact primary, and after
         // success recovery restores the latest state, not a superseded one.
+        // The copy is not flushed by itself: the primary is what has to survive.
         let backup = validate_storage_path(&backup_path(path), boundary)?;
-        atomic_replace_bytes(&backup, encoded.as_bytes())?;
+        atomic_replace_bytes(&backup, encoded.as_bytes(), false)?;
     }
-    atomic_replace_bytes(path, encoded.as_bytes())
+    atomic_replace_bytes(path, encoded.as_bytes(), true)
 }
 
 /// Atomically replace one private JSON object with a durable complete file.

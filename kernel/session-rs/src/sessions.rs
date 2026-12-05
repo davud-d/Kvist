@@ -197,11 +197,19 @@ pub fn save_active(workspace: &Path, session: &str) -> Result<()> {
     if !is_valid_name(session) {
         return Err(invalid_name(session));
     }
+    let path = active_session_path(workspace)?;
+    // As in Python: a marker that already names the session is left alone.
+    match durable::read_json_object(&path, workspace, false) {
+        Ok(marker) if marker.get("session").and_then(Value::as_str) == Some(session) => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.is_corrupt() => {}
+        Err(error) => return Err(error),
+    }
     let marker = Object::from_pairs(vec![
         ("session".to_string(), Value::from(session)),
         ("updated_at".to_string(), Value::float(now())),
     ]);
-    durable::write_json_object(&active_session_path(workspace)?, &marker, workspace)
+    durable::write_json_object(&path, &marker, workspace)
 }
 
 /// The most recently written session a person can talk in, when the marker names none.

@@ -205,8 +205,14 @@ def write_json_object(
     boundary: Path,
     backup_existing: bool = True,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    durable: bool = True,
 ) -> None:
-    """Atomically replace one private JSON object with a durable complete file."""
+    """Atomically replace one private JSON object with a complete file.
+
+    ``durable=False`` skips the flush to the disk: for state written before
+    anything has happened, which the next durable write or the kernel's own
+    writeback puts on disk. The backup then keeps the previous generation.
+    """
     if not isinstance(data, dict):
         raise TypeError("JSON storage payload must be a dictionary")
     target = validate_storage_path(path, boundary)
@@ -217,6 +223,7 @@ def write_json_object(
             boundary=boundary,
             backup_existing=backup_existing,
             max_bytes=max_bytes,
+            durable=durable,
         )
 
 
@@ -228,8 +235,9 @@ def update_json_object(
     empty_as_missing: bool = False,
     backup_existing: bool = True,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    durable: bool = True,
 ) -> dict[str, Any]:
-    """Atomically read, transform, and replace one JSON object."""
+    """Atomically read, transform, and replace one JSON object; ``durable`` as in ``write_json_object``."""
     target = validate_storage_path(path, boundary)
     with _exclusive_path_lock(target, boundary):
         current = _read_for_update(
@@ -247,6 +255,7 @@ def update_json_object(
             boundary=boundary,
             backup_existing=backup_existing,
             max_bytes=max_bytes,
+            durable=durable,
         )
         return updated
 
@@ -711,6 +720,7 @@ def _write_unlocked(
     boundary: Path,
     backup_existing: bool,
     max_bytes: int,
+    durable: bool = True,
 ) -> None:
     try:
         encoded = (
@@ -725,17 +735,19 @@ def _write_unlocked(
             f"JSON storage {path.name!r} exceeds {max_bytes} bytes"
         )
 
-    if backup_existing:
+    if backup_existing and durable:
         # Mirror the new complete generation before replacing the primary.
         # If interrupted, readers still prefer the old intact primary; after
         # success, recovery restores the latest acknowledged state rather than
-        # resurrecting deleted or superseded data.
+        # resurrecting deleted or superseded data. The copy is not flushed by
+        # itself: a flush costs tens of milliseconds on a hard disk or a flash
+        # drive, and the primary is the one that has to survive a power cut.
         backup = validate_storage_path(_backup_path(path), boundary)
-        _atomic_replace_bytes(backup, encoded)
-    _atomic_replace_bytes(path, encoded)
+        _atomic_replace_bytes(backup, encoded, sync=False)
+    _atomic_replace_bytes(path, encoded, sync=durable)
 
 
-def _atomic_replace_bytes(path: Path, content: bytes) -> None:
+def _atomic_replace_bytes(path: Path, content: bytes, *, sync: bool = True) -> None:
     try:
         descriptor, raw_temp = tempfile.mkstemp(
             prefix=f".{path.name}.",
@@ -755,11 +767,13 @@ def _atomic_replace_bytes(path: Path, content: bytes) -> None:
                 descriptor = -1
                 handle.write(content)
                 handle.flush()
-                os.fsync(handle.fileno())
+                if sync:
+                    os.fsync(handle.fileno())
             _replace_path(temp_path, path)
             replaced = True
             _chmod(path, PRIVATE_FILE_MODE)
-            _fsync_directory(path.parent)
+            if sync:
+                _fsync_directory(path.parent)
         except JsonStorageError:
             raise
         except OSError as error:

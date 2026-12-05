@@ -53,6 +53,7 @@ from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import memory_model, memory_prompt_section
 from kernel.memory.auto import AutoProcessor
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
+from kernel.context.git_facts import GitFacts
 from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, _emit_usage, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
 from kernel.agent.agent_runtime import (
     action_signature,
@@ -288,6 +289,7 @@ class LocalAgent:
         # The role of the answered turn that left helpers or jobs running; their wake-up turn keeps it.
         self._background_role: str | None = None
         self.console = console or Console()
+        self._git_facts = GitFacts(lambda: self.executor.git_context())
         self._perf_logger = perf_logger or PerfLogger(executor.workspace)
         # Everything the agent shows is also recorded to the session's event
         # journal, so a frontend can redraw the session later.
@@ -650,7 +652,7 @@ class LocalAgent:
         self._state.system_os = current_os_context()
         self._state.system_shell = current_shell_context()
         self._state.system_project = current_project_context(self.executor.workspace) or ""
-        git_header, git_details = self.executor.git_context() or ("", "")
+        git_header, git_details = self._git_facts.current()
         self._state.system_git = git_header
         self._state.system_git_details = git_details
         self._state.system_workspace = current_workspace_context(self.executor.workspace)
@@ -959,9 +961,8 @@ class LocalAgent:
         self._warm_token_encoding()
 
         # ── Role routing: either passed from outside or detected locally ─────
-        # The environment facts (git, the sandbox walk behind it) and the
-        # router's model call each take about a second and need nothing from
-        # each other, so they overlap instead of queueing before the first
+        # The environment facts (git waits a moment at most) and the router's
+        # model call need nothing from each other, so they overlap instead of queueing before the first
         # thought. The facts finish before the executor learns the role.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="kvist-facts") as pool:
             facts = pool.submit(self._set_environment_facts)

@@ -118,9 +118,9 @@ def _read_json_object(path, boundary=None) -> dict[str, Any]:
     return read_json_object(path, boundary=root)
 
 
-def _write_json_object(path, data: dict[str, Any], boundary=None) -> None:
+def _write_json_object(path, data: dict[str, Any], boundary=None, *, durable: bool = True) -> None:
     root = boundary or path.parent.resolve(strict=True)
-    write_json_object(path, data, boundary=root)
+    write_json_object(path, data, boundary=root, durable=durable)
 
 
 def _validated_session_document(
@@ -367,11 +367,23 @@ def save_active_session(self, name: str | None = None) -> None:
         # A helper's service session is read and stopped from the main
         # conversation; it never becomes the person's active session.
         return
+    path = get_active_session_path(self)
+    # Saved several times a turn, and the name almost never changes between them.
+    if _marked_session(path, session_root(self)) == session:
+        return
     _write_json_object(
-        get_active_session_path(self),
+        path,
         {"session": session, "updated_at": time.time()},
         boundary=session_root(self),
     )
+
+
+def _marked_session(path, root) -> object:
+    try:
+        return _read_json_object(path, boundary=root).get("session")
+    except JsonStorageCorruptError:
+        # A damaged marker names nothing; the write that follows replaces it.
+        return None
 
 
 def load_active_session(self) -> str:
@@ -482,10 +494,12 @@ def begin_run(self, user_goal: str, run_id: str) -> None:
         "selected_action_model": self._state.selected_action_model,
         "selected_action_provider": self.config.provider,
     }
+    # Nothing has happened yet, so the request must not wait for the disk.
     _write_json_object(
         get_state_path(self, session),
         _session_document(self, checkpoint=checkpoint),
         boundary=session_root(self),
+        durable=False,
     )
     save_active_session(self, session)
 

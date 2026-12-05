@@ -206,7 +206,11 @@ def mark_request(workspace: Path) -> None:
         return document
 
     try:
-        update_json_object(journal_path(workspace), _mark, boundary=workspace, empty_as_missing=True)
+        # A counter, written before the request is sent; the write-ahead record of the first change
+        # flushes it together with the journal.
+        update_json_object(
+            journal_path(workspace), _mark, boundary=workspace, empty_as_missing=True, durable=False
+        )
     except JsonStorageError as error:
         raise JournalUnavailableError("Cannot mark a new request in the change journal") from error
 
