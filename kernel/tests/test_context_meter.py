@@ -34,7 +34,7 @@ def test_everything_in_the_window_is_summed(agent_factory):
     assert usage.used == usage.prompt + usage.generated
     assert usage.limit == 50_000
 
-    end_call(agent, 1000, 700)
+    end_call(agent, 1000, 700, from_provider=True)
     note_pending(agent, "line of command output\n" * 50)
     usage = context_usage(agent)
     assert (usage.prompt, usage.generated) == (1000, 700)
@@ -45,9 +45,21 @@ def test_everything_in_the_window_is_summed(agent_factory):
     assert context_usage(agent).used == 2500
 
 
+def test_local_counts_follow_the_provider_after_its_first_answer(agent_factory):
+    agent = agent_factory(max_context_tokens=50_000)
+    begin_call(agent, 1000)
+    end_call(agent, 1200, 100, from_provider=True)
+
+    begin_call(agent, 2000)
+    assert context_usage(agent).used == 2400
+
+    end_call(agent, 2000, 100, from_provider=False)
+    assert context_usage(agent).used == 2520
+
+
 def test_a_call_outside_the_conversation_does_not_move_the_window(agent_factory):
     agent = agent_factory()
-    end_call(agent, 900, 100)
+    end_call(agent, 900, 100, from_provider=True)
     mute_generation(agent)
     note_generated(agent, lambda: "report text " * 500)
     assert context_usage(agent).used == 1000

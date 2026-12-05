@@ -577,7 +577,9 @@ def call_native_action_model(
     started = time.monotonic()
     self._last_reasoning_seconds = 0.0
     for attempt in range(1, self.config.max_retries + 1):
-        compact_history(messages, self._count_tokens, context_token_limit(self))
+        # The limit is in the provider's tokens, the counts below are local.
+        scale = self._context_ledger.scale
+        compact_history(messages, self._count_tokens, int(context_token_limit(self) / scale))
         input_tokens = sum(self._count_tokens(json.dumps(message, ensure_ascii=False)) for message in messages)
         input_tokens += self._count_tokens(json.dumps(tools, ensure_ascii=False))
         begin_call(self, input_tokens)
@@ -599,12 +601,12 @@ def call_native_action_model(
                 _TEMPERATURE_UNSUPPORTED.add((self.config.provider, model))
                 continue
             if is_context_overflow_error(error):
-                budget = note_input_overflow(model, input_tokens)
+                budget = note_input_overflow(model, self._context_ledger.scaled(input_tokens))
                 self._ui.print_error(
-                    f"{model}: провайдер не принял разговор на ~{input_tokens} токенов. "
+                    f"{model}: провайдер не принял разговор на ~{self._context_ledger.scaled(input_tokens)} токенов. "
                     f"Старые выводы инструментов сокращаются до {budget}."
                     if self._state.response_language == "ru"
-                    else f"{model}: the provider refused a conversation of ~{input_tokens} tokens. "
+                    else f"{model}: the provider refused a conversation of ~{self._context_ledger.scaled(input_tokens)} tokens. "
                     f"Older tool output is being shortened to fit {budget}."
                 )
                 continue
@@ -1132,7 +1134,7 @@ def _emit_usage(
     """
     normalized_input = max(0, int(input_tokens))
     if kind in _CONTEXT_USAGE_KINDS:
-        end_call(self, normalized_input, max(0, int(output_tokens)))
+        end_call(self, normalized_input, max(0, int(output_tokens)), from_provider=usage_source == "provider")
     cache = {
         key: max(0, int(value))
         for key, value in (("cache_read_tokens", cache_read_tokens), ("cache_write_tokens", cache_write_tokens))

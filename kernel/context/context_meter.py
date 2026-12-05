@@ -11,6 +11,12 @@
   not been sent to the model yet.
 
 The next request replaces all three with its own measured prompt.
+
+Counts made here use a local tokenizer, which is not the model's. Each answer
+that carries the provider's prompt size sets ``scale`` (provider / local), and
+later local counts are multiplied by it, so the number does not jump between
+the two measures. After a model switch the old scale holds until the first
+answer of the new model.
 """
 from __future__ import annotations
 
@@ -33,6 +39,11 @@ class ContextLedger:
     last_publish: float = 0.0
     last_count: float = 0.0
     published: int = -1
+    estimate: int = 0  # local count of the prompt in flight, unscaled
+    scale: float = 1.0
+
+    def scaled(self, tokens: int) -> int:
+        return round(max(0, tokens) * self.scale)
 
     @property
     def total(self) -> int:
@@ -76,7 +87,8 @@ def context_usage(agent) -> ContextUsage:
 def begin_call(agent, prompt_tokens: int) -> None:
     """A conversation request is about to be sent: its prompt is the new baseline."""
     ledger = agent._context_ledger
-    ledger.prompt = max(0, prompt_tokens)
+    ledger.estimate = max(0, prompt_tokens)
+    ledger.prompt = ledger.scaled(prompt_tokens)
     ledger.generated = 0
     ledger.pending = 0
     ledger.streaming = True
@@ -95,15 +107,22 @@ def note_generated(agent, text: Callable[[], str]) -> None:
     if not ledger.streaming or now - ledger.last_count < _COUNT_INTERVAL_SECONDS:
         return
     ledger.last_count = now
-    ledger.generated = agent._count_tokens(text())
+    ledger.generated = ledger.scaled(agent._count_tokens(text()))
     _publish(agent, force=False)
 
 
-def end_call(agent, prompt_tokens: int, generated_tokens: int) -> None:
-    """The call finished with the provider's (or measured) exact totals."""
+def end_call(agent, prompt_tokens: int, generated_tokens: int, *, from_provider: bool) -> None:
+    """The call finished: take the provider's totals, or scale the local ones."""
     ledger = agent._context_ledger
-    ledger.prompt = max(0, prompt_tokens)
-    ledger.generated = max(0, generated_tokens)
+    if from_provider:
+        if prompt_tokens > 0 and ledger.estimate > 0:
+            ledger.scale = prompt_tokens / ledger.estimate
+        ledger.prompt = max(0, prompt_tokens)
+        ledger.generated = max(0, generated_tokens)
+    else:
+        ledger.prompt = ledger.scaled(prompt_tokens)
+        ledger.generated = ledger.scaled(generated_tokens)
+    ledger.estimate = 0
     ledger.pending = 0
     ledger.streaming = False
     _publish(agent, force=True)
@@ -111,7 +130,8 @@ def end_call(agent, prompt_tokens: int, generated_tokens: int) -> None:
 
 def note_pending(agent, text: str) -> None:
     """Text that will enter the next prompt: the person's message or a tool result."""
-    agent._context_ledger.pending += agent._count_tokens(text)
+    ledger = agent._context_ledger
+    ledger.pending += ledger.scaled(agent._count_tokens(text))
     _publish(agent, force=True)
 
 
