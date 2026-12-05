@@ -315,10 +315,11 @@ _NODE_TSX_IMPORTS = {"tsx", "tsx/esm"}
 
 
 def _without_allowed_node_options(args: list[str]) -> list[str]:
-    """Drop the node options a test run needs: `--import tsx[/esm]`, `--test`,
-    `--test-name-pattern PATTERN` (also the `=` forms).
+    """Drop the node options that are allowed: `--check`/`-c`, `--import tsx[/esm]`,
+    `--test`, `--test-name-pattern PATTERN` (also the `=` forms).
 
-    `--import tsx` is the repository's launcher for TypeScript tests and runs
+    `--check` only parses the script, so it grants less than running it, which is
+    already allowed. `--import tsx` is the repository's launcher for TypeScript tests and runs
     the same workspace tsx that `./node_modules/.bin/tsx` already runs; any
     other `--import` value stays a preload and is denied by the caller.
     `--test` and `--test-name-pattern` only select which workspace test files
@@ -338,7 +339,7 @@ def _without_allowed_node_options(args: list[str]) -> list[str]:
         if arg == "--test-name-pattern" and has_value:
             index += 2
             continue
-        if arg == "--test" or arg.startswith("--test-name-pattern="):
+        if arg in {"--check", "-c", "--test"} or arg.startswith("--test-name-pattern="):
             index += 1
             continue
         kept.append(arg)

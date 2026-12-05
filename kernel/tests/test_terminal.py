@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -762,12 +764,41 @@ def test_interpreter_stdin_inline_preload_and_shell_aliases_are_hard_denied(tmp_
         ["node", "--import", "tsx", "--test", "a.test.ts"],
         ["node", "--import", "tsx", "--test", "--test-name-pattern=kitty", "a.test.ts"],
         ["node", "--import", "tsx", "--test-name-pattern", "kitty reply", "a.test.ts"],
+        # A syntax check runs nothing.
+        ["node", "--check", "a.test.ts"],
+        ["node", "-c", "a.test.ts"],
     ],
 )
 def test_node_import_of_tsx_is_allowed(tmp_path, command):
     (tmp_path / "a.test.ts").write_text("console.log(1)\n", encoding="utf-8")
 
     TerminalExecutor(tmp_path)._validate(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["git", "commit", "-m", "add `a.txt`, keep ${HOME} and /etc/hosts as text"],
+        ["git", "commit", "-am", "use $(name) in the docs"],
+        ["git", "commit", "--message=read .env.example"],
+        ["git", "commit", "-q", "-m", "title", "-m", "body with `code`"],
+    ],
+)
+def test_a_commit_message_is_prose_not_a_path_or_shell_text(tmp_path, command):
+    TerminalExecutor(tmp_path)._hard_validate(command, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["git", "commit", "-m", "ok", "`touch x`"],
+        ["git", "log", "-m", "`touch x`"],
+        ["git", "commit", "--", "-m", "$(touch x)"],
+    ],
+)
+def test_substitution_outside_a_commit_message_stays_denied(tmp_path, command):
+    with pytest.raises(HardDenyError, match="Command substitution"):
+        TerminalExecutor(tmp_path)._hard_validate(command, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -965,3 +996,24 @@ def test_inline_python_stays_forbidden_for_other_interpreters(tmp_path):
 
     with pytest.raises(TerminalError, match="inline Node"):
         executor._validate(["node", "-e", "console.log(1)"])
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_git_commands_get_the_persons_identity_that_the_blank_home_hides(tmp_path, monkeypatch):
+    # conftest points HOME at tmp_path: that is "the person's" global config here.
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = Ann Example\n\temail = ann@example.org\n", encoding="utf-8")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    subprocess.run(["git", "init", "-q", str(workspace)], check=True, stdin=subprocess.DEVNULL)
+    executor = TerminalExecutor(workspace)
+
+    env = executor._build_env(None, (["git", "commit", "-m", "x"], workspace))
+
+    assert env["HOME"] != str(tmp_path)
+    assert (env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_EMAIL"]) == ("Ann Example", "ann@example.org")
+    assert "GIT_AUTHOR_NAME" not in executor._build_env(None, (["ls"], workspace))
+
+    subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Repo Ann"], check=True, stdin=subprocess.DEVNULL)
+    env = executor._build_env(None, (["git", "commit", "-m", "x"], workspace))
+    assert env["GIT_AUTHOR_NAME"] == "Repo Ann"

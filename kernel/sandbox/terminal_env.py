@@ -2,11 +2,15 @@
 """Child-process environment: allowed and blocked variables, controlled PATH, private-directory checks."""
 from __future__ import annotations
 
+import logging
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
+from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.sandbox import validated_external_tool_path
 from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_trust import _is_trusted_system_directory
@@ -17,6 +21,9 @@ _SAFE_CHILD_ENV_NAMES: frozenset[str] = frozenset({
     "LANG", "LC_ALL", "TERM", "COLORTERM", "CI", "NO_COLOR", "FORCE_COLOR",
 })
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_IDENTITY_TIMEOUT_SECONDS = 5.0
+# The git subcommands that put a person's name on what they make.
+_GIT_AUTHORING_COMMANDS = frozenset({"commit", "merge", "rebase", "cherry-pick", "revert", "tag", "pull", "am", "notes"})
 _SECRET_ENV_RE = re.compile(
     r"(?:^|_)(?:"
     r"API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_?KEY|"
@@ -160,6 +167,36 @@ def _controlled_child_path(
     for path in _system_exec_dirs():
         add(path)
     return os.pathsep.join(ordered) or os.defpath
+
+
+def git_identity_env(command: list[str], work_dir: Path, workspace: Path) -> dict[str, str]:
+    """The person's name and address for one ``git`` command of a run with a blank HOME.
+
+    The blank HOME hides ``~/.gitconfig``: git then has no identity, refuses to commit, and the obvious
+    way out is to write somebody's name into the repository. The person's own git, asked in the same
+    folder, answers as it would in their shell (repository, ``includeIf``, global config).
+    """
+    if canonical_executable_name(command[0]) != "git" or len(command) < 2 or command[1] not in _GIT_AUTHORING_COMMANDS:
+        return {}
+    git = shutil.which("git")
+    if git is None or _is_relative_to(Path(git).resolve(), workspace):
+        return {}
+    identity: dict[str, str] = {}
+    for field_name, key in (("NAME", "user.name"), ("EMAIL", "user.email")):
+        try:
+            done = subprocess.run(
+                [git, "-C", str(work_dir), "config", "--get", key],
+                stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                timeout=_IDENTITY_TIMEOUT_SECONDS, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            # git itself will say it has no identity; the command still runs.
+            logging.getLogger("kvist.sandbox").warning("cannot read the git identity: %s", error)
+            return {}
+        value = done.stdout.strip()
+        if done.returncode == 0 and value:
+            identity[f"GIT_AUTHOR_{field_name}"] = identity[f"GIT_COMMITTER_{field_name}"] = value
+    return identity
 
 
 def _explicit_child_env_names() -> set[str]:

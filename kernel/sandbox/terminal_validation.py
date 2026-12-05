@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -43,6 +44,8 @@ from kernel.sandbox.terminal_rules import (
 from kernel.sandbox.terminal_sudo import sudo_inner_command
 from kernel.sandbox.terminal_types import CommandNotAllowedError, ExecutableBinding, HardDenyError
 
+# ``-m`` alone or after argument-less ``git commit`` letters (``-am``): the message is the next argument.
+_GIT_MESSAGE_FLAG_RE = re.compile(r"-[aeqsvn]*m")
 
 def _argument_path_fragments(token: str) -> set[str]:
     """Return direct and common attached option/response path candidates."""
@@ -81,6 +84,24 @@ def _docker_path_is_risk_graded(tokens: list[str], index: int) -> bool:
         and not previous.startswith("--")
         and "v" in previous[1:]
     )
+
+
+def _git_message_values(args: list[str]) -> frozenset[int]:
+    """Indexes of ``git commit`` arguments that are the message: prose git stores, never a path or shell text."""
+    if args[:1] != ["commit"]:
+        return frozenset()
+    found: set[int] = set()
+    index = 1
+    while index < len(args) and args[index] != "--":
+        token = args[index]
+        if token == "--message" or _GIT_MESSAGE_FLAG_RE.fullmatch(token):
+            found.add(index + 1)
+            index += 2
+            continue
+        if token.startswith(("--message=", "-m")):
+            found.add(index)
+        index += 1
+    return frozenset(found)
 
 
 class ArgumentValidationMixin:
@@ -476,11 +497,14 @@ class ArgumentValidationMixin:
             raise HardDenyError(
                 "Hard security denial: credential-bearing command arguments are forbidden"
             )
+        prose = _git_message_values(tokens) if executable == "git" else frozenset()
         for token_index, token in enumerate(tokens):
             if "\x00" in token:
                 raise HardDenyError(
                     "Hard security denial: command arguments cannot contain NUL"
                 )
+            if token_index in prose:
+                continue
             # Exact match only with shell operator (not substring!)
             if token in _FORBIDDEN_OPERATORS:
                 raise HardDenyError(f"Hard security denial: shell operator '{token}' is forbidden")
