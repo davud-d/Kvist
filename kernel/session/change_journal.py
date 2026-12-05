@@ -36,6 +36,7 @@ from typing import Any
 
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
+    JsonStorageError,
     delete_json_object,
     read_json_object,
     update_json_object,
@@ -49,6 +50,8 @@ from kernel.sandbox.secret_paths import (
 
 _JOURNAL_VERSION = 1
 _JOURNAL_RELATIVE_PATH = Path(".kvist") / "change_journal.json"
+# Stands where a content digest would when the agent's write removed the file; never a hex digest.
+DELETED_DIGEST = "deleted"
 
 # fd-relative operations are only race-safe if every primitive we bind to a
 # directory fd actually accepts one. os.replace lacks dir_fd support, so the
@@ -147,6 +150,7 @@ def record_baseline(
         baseline = document.get("baseline")
         if not isinstance(baseline, dict):
             baseline = {}
+        request = document.get("request", 0)
         entry = baseline.get(relative_path)
         if not isinstance(entry, dict):
             entry = {
@@ -157,25 +161,30 @@ def record_baseline(
             }
             baseline[relative_path] = entry
         if pending_digest is not None:
+            # What the path held before this request first wrote it: /revert of the last request.
+            turn = entry.get("turn")
+            if not isinstance(turn, dict) or turn.get("request") != request:
+                entry["turn"] = {"request": request, "existed": existed, "content": content if existed else None}
             # A first-touch baseline cannot attribute later writes by other
             # sessions. Keep each write's patch until its transaction commits.
             entry.pop("pending_session_change", None)
-            entry["pending_session_history_missing"] = new_content is None
-            if new_content is not None:
+            deleted = pending_digest == DELETED_DIGEST
+            entry["pending_session_history_missing"] = new_content is None and not deleted
+            if new_content is not None or deleted:
                 entry["pending_session_change"] = {
                     "session": session,
                     "diff": "".join(difflib.unified_diff(
                         (content or "").splitlines(keepends=True),
-                        new_content.splitlines(keepends=True),
+                        (new_content or "").splitlines(keepends=True),
                         fromfile=relative_path if existed else "/dev/null",
-                        tofile=relative_path,
+                        tofile="/dev/null" if deleted else relative_path,
                     )),
                 }
             entry["pending_digest"] = pending_digest
             entry["pending_run_id"] = run_id
             entry["pending_action_id"] = action_id
             entry.pop("commit_unconfirmed", None)
-        return {"version": _JOURNAL_VERSION, "baseline": baseline}
+        return {**document, "version": _JOURNAL_VERSION, "baseline": baseline}
 
     try:
         update_json_object(
@@ -185,6 +194,21 @@ def record_baseline(
         raise JournalUnavailableError(
             "Cannot record write-ahead recovery state: the change journal is corrupt"
         ) from error
+
+
+def mark_request(workspace: Path) -> None:
+    """A new request of the person starts: its writes are what ``/revert`` of the last request undoes."""
+    if journal_status(workspace) != "valid":
+        return
+
+    def _mark(document: dict[str, Any]) -> dict[str, Any]:
+        document["request"] = document.get("request", 0) + 1
+        return document
+
+    try:
+        update_json_object(journal_path(workspace), _mark, boundary=workspace, empty_as_missing=True)
+    except JsonStorageError as error:
+        raise JournalUnavailableError("Cannot mark a new request in the change journal") from error
 
 
 def promote_baseline(
@@ -229,7 +253,7 @@ def promote_baseline(
                 entry["session_history_incomplete"] = True
             entry.pop("commit_unconfirmed", None)
             promoted = True
-        return {"version": _JOURNAL_VERSION, "baseline": baseline}
+        return {**document, "version": _JOURNAL_VERSION, "baseline": baseline}
 
     try:
         update_json_object(
@@ -256,7 +280,7 @@ def mark_commit_unconfirmed(workspace: Path, relative_path: str) -> None:
         entry = baseline.get(relative_path)
         if isinstance(entry, dict):
             entry["commit_unconfirmed"] = True
-        return {"version": _JOURNAL_VERSION, "baseline": baseline}
+        return {**document, "version": _JOURNAL_VERSION, "baseline": baseline}
 
     try:
         update_json_object(
@@ -580,47 +604,95 @@ def revert_workspace(workspace: Path) -> list[RevertedFile]:
     baseline = load_baseline(workspace)
     reverted: list[RevertedFile] = []
     remaining: dict[str, dict[str, Any]] = {}
-
-    def keep(rel: str, entry: dict[str, Any], reason: str) -> None:
-        remaining[rel] = entry
-        reverted.append(RevertedFile(rel, "skipped", reason))
-
     for relative_path in sorted(baseline):
-        entry = baseline[relative_path]
-        violation = journal_path_violation(workspace, relative_path)
-        if violation is not None:
-            keep(relative_path, entry, violation)
+        result = _restore(workspace, relative_path, baseline[relative_path])
+        if result is None:
             continue
-        try:
-            with _SafeChild(workspace, relative_path) as child:
-                if child._final_info() is not None and not child.is_regular_file():
-                    keep(relative_path, entry, "target is not a regular file")
-                    continue
-                current_bytes = child.read_bytes()
-                outcome = _plan_revert(entry, current_bytes)
-                if outcome == "noop":
-                    continue
-                if outcome.startswith("skip:"):
-                    keep(relative_path, entry, outcome[len("skip:"):])
-                    continue
-                if outcome == "restore":
-                    child.atomic_write_text(entry.get("content") or "")
-                    reverted.append(RevertedFile(relative_path, "restored"))
-                elif outcome == "delete":
-                    child.unlink()
-                    reverted.append(RevertedFile(relative_path, "deleted"))
-        except JournalPathBindingError as error:
-            keep(relative_path, entry, error.reason)
-
-    if remaining:
-        update_json_object(
-            journal_path(workspace),
-            lambda _existing: {"version": _JOURNAL_VERSION, "baseline": remaining},
-            boundary=workspace,
-        )
-    else:
-        clear_journal(workspace)
+        if result.action == "skipped":
+            remaining[relative_path] = baseline[relative_path]
+        reverted.append(result)
+    _save_baseline(workspace, remaining)
     return reverted
+
+
+def last_request_paths(baseline: dict[str, dict[str, Any]]) -> list[str]:
+    """The paths written by the latest request that wrote any."""
+    turns = {path: entry["turn"] for path, entry in baseline.items() if isinstance(entry.get("turn"), dict)}
+    if not turns:
+        return []
+    latest = max(turn.get("request", 0) for turn in turns.values())
+    return sorted(path for path, turn in turns.items() if turn.get("request", 0) == latest)
+
+
+def last_request_differs(baseline: dict[str, dict[str, Any]]) -> bool:
+    """Whether undoing the last request would leave something that undoing everything would not."""
+    paths = last_request_paths(baseline)
+    if not paths:
+        return False
+    return len(paths) < len(baseline) or any(
+        (baseline[path]["turn"]["existed"], baseline[path]["turn"]["content"])
+        != (baseline[path].get("existed"), baseline[path].get("content"))
+        for path in paths
+    )
+
+
+def revert_last_request(workspace: Path) -> list[RevertedFile]:
+    """Put back what the latest writing request changed, keeping earlier work.
+
+    The same ownership rules as :func:`revert_workspace`. Only that one request
+    can be undone this way: no earlier snapshots are kept.
+    """
+    baseline = load_baseline(workspace)
+    reverted: list[RevertedFile] = []
+    for relative_path in last_request_paths(baseline):
+        entry = baseline[relative_path]
+        before = {**entry["turn"], "last_digest": entry.get("last_digest")}
+        result = _restore(workspace, relative_path, before)
+        if result is not None:
+            reverted.append(result)
+        if result is not None and result.action == "skipped":
+            continue
+        entry["last_digest"] = content_digest(before["content"] or "") if before["existed"] else DELETED_DIGEST
+        if (before["existed"], before["content"]) == (entry.get("existed"), entry.get("content")):
+            del baseline[relative_path]
+    for entry in baseline.values():
+        entry.pop("turn", None)
+    _save_baseline(workspace, baseline)
+    return reverted
+
+
+def _save_baseline(workspace: Path, baseline: dict[str, dict[str, Any]]) -> None:
+    if not baseline:
+        clear_journal(workspace)
+        return
+    update_json_object(
+        journal_path(workspace),
+        lambda document: {**document, "version": _JOURNAL_VERSION, "baseline": baseline},
+        boundary=workspace,
+    )
+
+
+def _restore(workspace: Path, relative_path: str, state: dict[str, Any]) -> RevertedFile | None:
+    """Put one path back to ``state`` (existed/content) or say why not; None when it is there already."""
+    violation = journal_path_violation(workspace, relative_path)
+    if violation is not None:
+        return RevertedFile(relative_path, "skipped", violation)
+    try:
+        with _SafeChild(workspace, relative_path) as child:
+            if child._final_info() is not None and not child.is_regular_file():
+                return RevertedFile(relative_path, "skipped", "target is not a regular file")
+            outcome = _plan_revert(state, child.read_bytes())
+            if outcome == "noop":
+                return None
+            if outcome.startswith("skip:"):
+                return RevertedFile(relative_path, "skipped", outcome[len("skip:"):])
+            if outcome == "restore":
+                child.atomic_write_text(state.get("content") or "")
+                return RevertedFile(relative_path, "restored")
+            child.unlink()
+            return RevertedFile(relative_path, "deleted")
+    except JournalPathBindingError as error:
+        return RevertedFile(relative_path, "skipped", error.reason)
 
 
 def _plan_revert(entry: dict[str, Any], current_bytes: bytes | None) -> str:
@@ -639,6 +711,8 @@ def _plan_revert(entry: dict[str, Any], current_bytes: bytes | None) -> str:
         and current_digest == last_digest
     )
     if current_bytes is None:
+        if last_digest == DELETED_DIGEST:
+            return "restore"
         return "skip:file was deleted outside the agent's tracked writes"
     if not agent_owned:
         if entry.get("commit_unconfirmed"):
@@ -670,9 +744,10 @@ def classify_pending_write(
             current_bytes = child.read_bytes()
     except JournalPathBindingError:
         return "ambiguous"
-    current_digest = (
-        hashlib.sha256(current_bytes).hexdigest() if current_bytes is not None else None
-    )
+    if current_bytes is not None:
+        current_digest = hashlib.sha256(current_bytes).hexdigest()
+    else:
+        current_digest = DELETED_DIGEST if intended_digest == DELETED_DIGEST else None
     if current_digest == intended_digest:
         try:
             entry = load_baseline(workspace).get(relative_path)

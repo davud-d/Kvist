@@ -87,7 +87,7 @@ from kernel.agent.agent_runtime import (
     _is_read_only_violation,
 )
 from kernel.plan import end_session
-from kernel.session.change_journal import JournalUnavailableError, classify_pending_write
+from kernel.session.change_journal import JournalUnavailableError, classify_pending_write, mark_request
 from kernel.session.durable_json import JsonStorageCorruptError, JsonStorageError
 from kernel.config.deps import detect_dependency_versions
 from kernel.agent.agent_state import AgentConfig, RunState
@@ -452,7 +452,7 @@ class LocalAgent:
                 key, items = "read", [str(path) for path in args.get("paths", [])]
             elif action_type == "search_code":
                 key, items = "searched", [str(args.get("query", ""))]
-            elif action_type in {"write_file", "append_file", "replace_in_file"}:
+            elif action_type in {"write_file", "append_file", "replace_in_file", "delete_file"}:
                 key, items = "changed", [str(args.get("path", ""))]
             else:
                 continue
@@ -852,6 +852,9 @@ class LocalAgent:
         shown = typed_goal if self.shown_goal is None else self.shown_goal
         self._journal.begin_turn(f"{shown} {labels}".strip())
         self._announce_turn_started()
+        # A resumed task is the same request still; a helper's writes belong to the main agent's.
+        if not self.is_helper and not active_task:
+            self._mark_change_request()
         try:
             if plugin is not None:
                 command, language_text = plugin
@@ -866,6 +869,13 @@ class LocalAgent:
         finally:
             self._journal.end_turn()
             self._announce_turn_finished()
+
+    def _mark_change_request(self) -> None:
+        try:
+            mark_request(Path(self.executor.workspace))
+        except JournalUnavailableError as error:
+            # Writes are refused with the reason when the model tries one.
+            self._ui.debug_print(f"[journal] {error}")
 
     def _store_attachments(self, images: list[dict]) -> None:
         """Name each attached image after the session and the moment, keep its original privately and give it an id."""

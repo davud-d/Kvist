@@ -14,7 +14,7 @@
 const NAMES = {
     read_file: ['Read', 'Reading a file'], read_multiple_files: ['Read', 'Reading files'],
     write_file: ['Edit', 'Writing a file'], append_file: ['Edit', 'Updating a file'],
-    replace_in_file: ['Edit', 'Editing a file'],
+    replace_in_file: ['Edit', 'Editing a file'], delete_file: ['Delete', 'Deleting a file'],
     list_dir: ['List', 'Browsing files'], list_tree: ['List', 'Browsing workspace'],
     find_files: ['Search', 'Finding files'], search_code: ['Search', 'Searching code'],
     git_status: ['Bash', 'Checking repository'], git_diff: ['Bash', 'Reviewing changes'],

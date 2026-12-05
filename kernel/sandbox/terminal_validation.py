@@ -217,8 +217,10 @@ class ArgumentValidationMixin:
         if executable in self._forbidden and not (
             is_exact_version_probe(command) and trusted_probe
         ):
+            # The denial names the way that is open, or the next try deletes from a script instead.
+            instead = "; delete a workspace file with delete_file" if executable in {"rm", "rmdir", "del"} else ""
             raise HardDenyError(
-                f"Hard security denial: command '{command[0]}' is unconditionally forbidden"
+                f"Hard security denial: command '{command[0]}' is unconditionally forbidden{instead}"
             )
 
         if executable in {"bash", "sh", "powershell", "pwsh", "cmd", "cmd.exe"}:

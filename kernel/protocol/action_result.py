@@ -82,6 +82,8 @@ def _ok_summary(action_type: str, args: dict[str, Any], data: dict[str, Any]) ->
         return f"Appended {_plural(len(str(args.get('content', '')).splitlines()), 'line')}"
     if action_type == "replace_in_file":
         return f"Replaced {_plural(int(data.get('occurrences_replaced', 0)), 'occurrence')}"
+    if action_type == "delete_file":
+        return f"Deleted {data.get('path', args.get('path', ''))}"
     if action_type == "list_dir":
         return _plural(len(data.get("items", [])), "entry", "entries")
     if action_type == "list_tree":
@@ -214,7 +216,7 @@ def _exit_code(action_type: str, data: dict[str, Any]) -> int | None:
     return code if isinstance(code, int) else None
 
 
-_FILE_WRITE_ACTIONS = {"write_file", "append_file", "replace_in_file"}
+_FILE_WRITE_ACTIONS = {"write_file", "append_file", "replace_in_file", "delete_file"}
 
 
 def _path(action_type: str, args: dict[str, Any], data: dict[str, Any]) -> str | None:

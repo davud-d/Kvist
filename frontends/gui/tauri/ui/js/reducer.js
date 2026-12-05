@@ -157,7 +157,7 @@ const asNote = (tail) => tail.replace(/^_+|_+$/g, "");
 // The answer itself is the last action of a response; the core sends no result for it, so it is no card.
 const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
 
-const WRITES = new Set(["write_file", "append_file", "replace_in_file"]);
+const WRITES = new Set(["write_file", "append_file", "replace_in_file", "delete_file"]);
 
 const lineCount = (text) => (text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0);
 

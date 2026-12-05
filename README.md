@@ -44,8 +44,8 @@ Kvist is for the case where you want to choose the model yourself.
   hidden from them, and `.env` files are never read by the agent. Windows (and
   Linux without Bubblewrap) has nothing that can cut a command off the network;
   Kvist says so at start and in every approval.
-- **Undo.** Agent edits are journaled. `/changes` lists them and `/revert`
-  restores the files.
+- **Undo.** Agent edits and deletions are journaled. `/changes` lists them and
+  `/revert` restores the files: those of the last request, or all of them.
 - **Tasks survive interruptions.** Sessions are named and saved. After a crash
   or a stop, `/resume` continues from the last checkpoint.
 - **Your editor.** The same agent runs in the terminal, an Electron app, a

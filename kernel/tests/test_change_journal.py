@@ -12,9 +12,13 @@ from kernel.session.change_journal import (
     clear_journal,
     content_digest,
     journal_path,
+    last_request_differs,
+    last_request_paths,
     load_baseline,
+    mark_request,
     promote_baseline,
     record_baseline,
+    revert_last_request,
     revert_workspace,
 )
 
@@ -404,3 +408,125 @@ def test_executor_write_journals_session_and_digest(agent_factory):
     assert baseline["made.txt"]["existed"] is False
     assert baseline["made.txt"]["session"] == "feature-x"
     assert baseline["made.txt"]["last_digest"] == content_digest("hello\n")
+
+
+def test_a_deleted_file_is_journaled_and_revert_restores_it(agent_factory):
+    from kernel.tests.conftest import make_command
+
+    agent = agent_factory()
+    agent.executor.write_approval_enabled = False
+    agent.executor.set_active_session("tidy")
+    workspace = agent.executor.workspace
+    _write(workspace / "old.py", "keep me\r\nsafe\n")
+
+    feedback = agent._execute_command(make_command("delete_file", {"path": "old.py"}))
+
+    assert feedback["ok"] is True
+    assert not (workspace / "old.py").exists()
+    assert "-keep me" in build_session_diff_report(workspace, "tidy")
+    assert [(item.path, item.action) for item in revert_workspace(workspace)] == [("old.py", "restored")]
+    assert (workspace / "old.py").read_bytes() == b"keep me\r\nsafe\n"
+
+
+def test_reverting_the_last_request_keeps_what_earlier_requests_built(tmp_path):
+    # Request one builds the app, request two (after mark_request) adds a calendar and a new file.
+    _write(tmp_path / "notes.md", "mine\n")
+    _record_write(tmp_path, "app.js", old_content=None, new_content="app\n")
+    _record_write(tmp_path, "style.css", old_content=None, new_content="css\n")
+    mark_request(tmp_path)
+    _record_write(tmp_path, "app.js", old_content="app\n", new_content="app + calendar\n")
+    _record_write(tmp_path, "calendar.js", old_content=None, new_content="calendar\n")
+    mark_request(tmp_path)  # a question: it writes nothing
+
+    baseline = load_baseline(tmp_path)
+    assert last_request_paths(baseline) == ["app.js", "calendar.js"]
+    assert last_request_differs(baseline)
+
+    reverted = revert_last_request(tmp_path)
+
+    assert [(item.path, item.action) for item in reverted] == [("app.js", "restored"), ("calendar.js", "deleted")]
+    assert (tmp_path / "app.js").read_text(encoding="utf-8") == "app\n"
+    assert (tmp_path / "style.css").exists() and (tmp_path / "notes.md").exists()
+    assert not (tmp_path / "calendar.js").exists()
+    # Only that one request can be undone this way; everything is still revertable as a whole.
+    assert last_request_paths(load_baseline(tmp_path)) == []
+    assert {item.path for item in revert_workspace(tmp_path)} == {"app.js", "style.css"}
+
+
+def test_reverting_the_last_request_keeps_a_file_the_person_edited_since(tmp_path):
+    _record_write(tmp_path, "a.txt", old_content=None, new_content="one\n")
+    mark_request(tmp_path)
+    _record_write(tmp_path, "a.txt", old_content="one\n", new_content="two\n")
+    _write(tmp_path / "a.txt", "mine\n")
+
+    assert [(item.path, item.action) for item in revert_last_request(tmp_path)] == [("a.txt", "skipped")]
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "mine\n"
+
+
+def test_a_single_request_offers_no_choice(tmp_path):
+    _record_write(tmp_path, "a.txt", old_content=None, new_content="one\n")
+
+    assert not last_request_differs(load_baseline(tmp_path))
+
+
+def test_a_file_the_agent_made_and_deleted_leaves_nothing_to_revert(agent_factory):
+    from kernel.tests.conftest import make_command
+
+    agent = agent_factory()
+    agent.executor.write_approval_enabled = False
+    agent._execute_command(make_command("write_file", {"path": "tmp.txt", "content": "x\n"}))
+    agent._execute_command(make_command("delete_file", {"path": "tmp.txt"}))
+
+    assert revert_workspace(agent.executor.workspace) == []
+
+
+@pytest.mark.parametrize(
+    "setup, path, message",
+    [
+        (lambda ws: (ws / "pic.png").write_bytes(b"\x89PNG\xff\xfe"), "pic.png", "not UTF-8"),
+        (lambda ws: (ws / "folder").mkdir(), "folder", "Not a file"),
+        (lambda ws: None, "missing.py", "File not found"),
+        (lambda ws: (ws / ".env").write_text("A=1\n"), ".env", "env"),
+    ],
+)
+def test_delete_file_refuses_what_it_could_not_restore(agent_factory, setup, path, message):
+    from kernel.tests.conftest import make_command
+
+    agent = agent_factory()
+    agent.executor.write_approval_enabled = False
+    setup(agent.executor.workspace)
+
+    feedback = agent._execute_command(make_command("delete_file", {"path": path}))
+
+    assert feedback["ok"] is False
+    assert message.casefold() in str(feedback).casefold()
+
+
+@requires_posix
+def test_delete_file_never_follows_a_link(agent_factory):
+    from kernel.tests.conftest import make_command
+
+    agent = agent_factory()
+    agent.executor.write_approval_enabled = False
+    workspace = agent.executor.workspace
+    _write(workspace / "real.py", "x\n")
+    (workspace / "link.py").symlink_to(workspace / "real.py")
+
+    feedback = agent._execute_command(make_command("delete_file", {"path": "link.py"}))
+
+    assert feedback["ok"] is False
+    assert (workspace / "real.py").exists() and (workspace / "link.py").is_symlink()
+
+
+def test_an_interrupted_delete_is_reconciled_from_the_workspace(tmp_path):
+    from kernel.session.change_journal import DELETED_DIGEST, classify_pending_write
+
+    pre = content_digest("body\n")
+    _write(tmp_path / "gone.py", "body\n")
+    assert classify_pending_write(tmp_path, "gone.py", pre, DELETED_DIGEST) == "not_executed"
+
+    record_baseline(tmp_path, relative_path="gone.py", existed=True, content="body\n", pending_digest=DELETED_DIGEST)
+    (tmp_path / "gone.py").unlink()
+    assert classify_pending_write(tmp_path, "gone.py", pre, DELETED_DIGEST) == "desired_present"
+    promote_baseline(tmp_path, "gone.py", DELETED_DIGEST)
+    assert classify_pending_write(tmp_path, "gone.py", pre, DELETED_DIGEST) == "agent_committed"

@@ -92,6 +92,11 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
         {"path": _PATH, "old_text": _STRING, "new_text": _STRING, "count": _integer(1, 1000)},
         ("path", "old_text", "new_text"),
     ),
+    "delete_file": ToolSpec(
+        "Delete one file (not a folder). It is journaled like an edit, so /revert can restore it.",
+        {"path": _PATH},
+        ("path",),
+    ),
     "list_dir": ToolSpec("List one directory.", {"path": _PATH}, ("path",), readonly=True),
     "list_tree": ToolSpec(
         "List a directory tree.", {"path": _PATH, "max_depth": _integer(1, 10)}, ("path",), readonly=True

@@ -1056,6 +1056,20 @@ def test_revert_declined_touches_nothing(home, agent_factory, monkeypatch, answe
     assert result.effects == {"cancelled": True}
 
 
+def test_revert_offers_the_last_request_when_earlier_ones_would_be_lost(home, agent_factory, monkeypatch):
+    journal = _fake_baseline(monkeypatch, ["app.js"])
+    monkeypatch.setattr(journal, "last_request_differs", lambda baseline: True)
+    monkeypatch.setattr(journal, "last_request_paths", lambda baseline: ["app.js"])
+    monkeypatch.setattr(journal, "revert_last_request", lambda workspace: [journal.RevertedFile("app.js", "restored")])
+    monkeypatch.setattr(journal, "revert_workspace", lambda workspace: pytest.fail("must undo the last request only"))
+
+    result, requests, _ = _run_handler("revert", agent_factory(), answers=["last", True])
+
+    assert [request.kind for request in requests] == ["choice", "confirm"]
+    assert [option["value"] for option in requests[0].options] == ["last", "all"]
+    assert result.ok and result.effects["reverted"][0]["path"] == "app.js"
+
+
 def test_revert_with_nothing_tracked_or_a_corrupt_journal(home, agent_factory, monkeypatch):
     result, requests, _ = _run_handler("revert", agent_factory())
     assert result.ok and result.effects == {"reverted": []} and requests == []

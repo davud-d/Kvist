@@ -81,7 +81,7 @@ pub fn classify(action: &str, args: &Value, label: &str) -> CallKind {
         }
         "git_status" => exec_line("git status"),
         "git_diff" => exec_line("git diff"),
-        "write_file" | "append_file" | "replace_in_file" => CallKind::Write,
+        "write_file" | "append_file" | "replace_in_file" | "delete_file" => CallKind::Write,
         _ => CallKind::Tool,
     }
 }

@@ -25,6 +25,7 @@
       case "write_file": return { icon: "pencil", verb: "Wrote", subject: path }
       case "append_file": return { icon: "pencil", verb: "Appended to", subject: path }
       case "replace_in_file": return { icon: "pencil", verb: "Edited", subject: path }
+      case "delete_file": return { icon: "pencil", verb: "Deleted", subject: path }
       case "list_dir":
       case "list_tree": return { icon: "folder", verb: "Listed", subject: path || "." }
       case "find_files": return { icon: "search", verb: "Found files", subject: a.pattern || "" }

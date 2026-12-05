@@ -11,6 +11,7 @@ Off with ``KVIST_PHONE=0`` or ``"phone_access": false`` in ``~/.kvist/config.jso
 from __future__ import annotations
 
 import http.client
+import importlib.util
 import logging
 import os
 import subprocess
@@ -23,6 +24,7 @@ from typing import Any
 from urllib.parse import quote
 
 from kernel.config.user_config import load_user_config
+from kernel.plugins.paths import config_dir
 from kernel.tray.tray_link import core_command
 
 _LOG = logging.getLogger("kvist.phone")
@@ -162,3 +164,20 @@ def start(workspace: str, env: dict[str, str] | None = None) -> None:
     """Called by a core that starts an agent in ``workspace``."""
     if enabled(env):
         PhoneLink(workspace=str(Path(workspace).resolve())).start()
+
+
+def first_start_notice(russian: bool, env: dict[str, str] | None = None) -> str | None:
+    """Said once on a computer: starting Kvist opens it to the local network, and nothing else on screen says so."""
+    if not enabled(env) or importlib.util.find_spec("kvist_web") is None:
+        return None
+    marker = config_dir() / "phone-notice-shown"
+    if marker.exists():
+        return None
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    except OSError as error:
+        _LOG.warning("cannot remember the phone notice: %s", error)
+    if russian:
+        return "Пока Kvist работает, телефон видит компьютер в локальной сети (без твоего «да» не подключится). Выкл: \"phone_access\": false"
+    return "While Kvist runs, your phone can find this computer on the local network (it needs your yes). Off: \"phone_access\": false"

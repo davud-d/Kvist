@@ -25,7 +25,7 @@ export const HIDDEN_STEPS = new Set(["final_answer", "report_to_user", "refuse"]
 const text = (value: unknown): string => (typeof value === "string" ? value : "")
 
 // The action names are the core's vocabulary; a person reads what was done.
-export const FILE_SUBJECT = new Set(["read_file", "write_file", "append_file", "replace_in_file"])
+export const FILE_SUBJECT = new Set(["read_file", "write_file", "append_file", "replace_in_file", "delete_file"])
 
 // The file name carries the meaning, so it leads and its folder recedes.
 function FilePath({ path, open }: { path: string; open?: number | null }) {

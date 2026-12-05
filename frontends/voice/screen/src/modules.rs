@@ -113,7 +113,7 @@ pub fn kind(action_type: &str) -> Option<Kind> {
         "search_code" => Kind::Search,
         "web_search" => Kind::WebSearch,
         "fetch_url" => Kind::Page,
-        "write_file" | "append_file" | "replace_in_file" => Kind::Edit,
+        "write_file" | "append_file" | "replace_in_file" | "delete_file" => Kind::Edit,
         "run_shell" | "job_output" | "job_stop" => Kind::Shell,
         "git_status" | "git_diff" => Kind::Git,
         "delegate_task" | "helper" => Kind::Helper,

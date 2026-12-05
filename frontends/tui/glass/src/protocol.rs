@@ -367,7 +367,7 @@ fn kind(action: &str) -> ToolKind {
             ToolKind::Read
         }
         "search_code" | "web_search" => ToolKind::Search,
-        "write_file" | "append_file" | "replace_in_file" => ToolKind::Write,
+        "write_file" | "append_file" | "replace_in_file" | "delete_file" => ToolKind::Write,
         "run_shell" | "job_output" | "job_stop" => ToolKind::Shell,
         "fetch_url" => ToolKind::Web,
         _ => ToolKind::Other,

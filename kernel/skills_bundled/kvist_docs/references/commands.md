@@ -29,7 +29,7 @@ exist; do not invent subcommands. Some interfaces offer a few more of their own.
 | `/tui` | Choose the terminal interface for the next launch |
 | `/changes` | What the agent changed, across sessions |
 | `/diff` | Changes recorded in this session |
-| `/revert` | Restore agent-changed files to their baselines |
+| `/revert` | Undo the agent's file changes: the last request's, or all of them |
 | `/context` | Context size of the model and how much is used |
 | `/status` | Session, role, provider, models, execution mode |
 | `/permissions` | Show project permission rules and the auto mode state |

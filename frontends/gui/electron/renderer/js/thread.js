@@ -5,7 +5,7 @@
 ;(function defineThread(root) {
   const K = (root.K = root.K || {})
 
-  const EDIT_ACTIONS = new Set(["write_file", "append_file", "replace_in_file"])
+  const EDIT_ACTIONS = new Set(["write_file", "append_file", "replace_in_file", "delete_file"])
   // Calls that end the turn with words for the person; the words arrive as events.
   const SPEECH_ACTIONS = new Set(["final_answer", "report_to_user", "refuse", "end_session"])
   const SHELL_ACTIONS = new Set(["run_shell"])

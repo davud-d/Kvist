@@ -19,6 +19,7 @@ _TEMPLATES: dict[str, tuple[str, str]] = {
     "write_file": ("пишет {target}", "writes {target}"),
     "append_file": ("дописывает {target}", "appends to {target}"),
     "replace_in_file": ("правит {target}", "edits {target}"),
+    "delete_file": ("удаляет {target}", "deletes {target}"),
     "list_dir": ("смотрит {target}", "lists {target}"),
     "list_tree": ("смотрит дерево {target}", "lists the tree of {target}"),
     "find_files": ("ищет файлы {target}", "finds files {target}"),

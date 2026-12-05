@@ -49,7 +49,7 @@ fn icon_of(action: &str) -> &'static str {
     match action {
         "read_file" | "read_multiple_files" | "list_dir" | "list_tree" | "git_status" | "git_diff" => g.read,
         "find_files" | "search_code" => g.search,
-        "write_file" | "append_file" | "replace_in_file" => g.write,
+        "write_file" | "append_file" | "replace_in_file" | "delete_file" => g.write,
         "run_shell" | "job_output" | "job_stop" => g.shell,
         "web_search" => g.web_search,
         "fetch_url" => g.page,

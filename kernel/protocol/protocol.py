@@ -15,6 +15,7 @@ ActionType = Literal[
     "write_file",
     "append_file",
     "replace_in_file",
+    "delete_file",
     "list_dir",
     "list_tree",
     "find_files",

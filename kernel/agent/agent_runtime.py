@@ -112,7 +112,7 @@ _READ_ONLY_ACTIONS = {
     "list_tree", "find_files", "search_code",
 }
 
-_WRITE_ACTIONS = {"write_file", "append_file", "replace_in_file", "generate_image"}
+_WRITE_ACTIONS = {"write_file", "append_file", "replace_in_file", "delete_file", "generate_image"}
 # The roles that look and never change: the reviewer of a best-of run reads the executors' work, it does not redo it.
 _READ_ONLY_ROLES = frozenset({"reader", JUDGE_ROLE})
 # The agent's own tools never change the workspace, except a skill tool not
@@ -2026,7 +2026,7 @@ def update_state_from_success(
             self._push_unique(self._state.files_read, path)
             _note_empty_data_cells(self, path, str(file_info.get("content", "")))
 
-    elif action_type in {"write_file", "append_file", "replace_in_file"}:
+    elif action_type in {"write_file", "append_file", "replace_in_file", "delete_file"}:
         path = str(data.get("path", "")).strip()
         self._mark_file_write_applied(path)
         if self._state.web_facts:
@@ -2192,6 +2192,8 @@ def feedback_to_line(self, command: AgentCommand, feedback: dict[str, Any]) -> s
         if action_type == "append_file":
             path = data.get("path", "")
             return f"ok: appended to file {path}"
+        if action_type == "delete_file":
+            return f"ok: deleted file {data.get('path', '')}"
         if action_type == "replace_in_file":
             path = data.get("path", "")
             count = data.get("occurrences_replaced", 0)

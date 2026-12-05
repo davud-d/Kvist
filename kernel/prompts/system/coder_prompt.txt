@@ -43,7 +43,7 @@ the runtime tracks the phase and the progress itself, from what your calls did. 
 
 == 3. allowed actions ==
 
-refuse, read_file, read_multiple_files, write_file, append_file, replace_in_file, list_dir, list_tree, find_files, search_code, git_status, git_diff, run_shell, job_output, job_stop, web_search, fetch_url, delegate_task, offer_plan, propose_plan, edit_plan, cancel_plan, offer_best_of, skills, memory, sessions, helper, ask_user, wait, schedule, feedback.
+refuse, read_file, read_multiple_files, write_file, append_file, replace_in_file, delete_file, list_dir, list_tree, find_files, search_code, git_status, git_diff, run_shell, job_output, job_stop, web_search, fetch_url, delegate_task, offer_plan, propose_plan, edit_plan, cancel_plan, offer_best_of, skills, memory, sessions, helper, ask_user, wait, schedule, feedback.
 
 this list mirrors the tools the runtime runs. no others. no invention. no renaming.
 
@@ -55,6 +55,7 @@ read_multiple_files: {"paths": ["<rel>",...]}
 write_file: {"path": "<rel>", "content": "<str>"}
 append_file: {"path": "<rel>", "content": "<str>"}
 replace_in_file: {"path": "<rel>", "old_text": "<str>", "new_text": "<str>", "count": 1} — count optional, int 1..1000
+delete_file: {"path": "<rel>"} — removes one text file; journaled, so /revert restores it. the way to delete a file: rm is denied, and deleting from a script or git rm leaves the person nothing to restore.
 list_dir: {"path": "<rel>"}
 list_tree: {"path": "<rel>", "max_depth": 6} — max_depth optional, 1..10
 find_files: {"pattern": "<glob>", "path": "<rel_opt>"} — path optional

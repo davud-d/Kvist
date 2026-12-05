@@ -13,7 +13,7 @@ const CALL_ICONS = {
   read_file: "file", read_multiple_files: "file", list_dir: "folder", list_tree: "folder",
   search_code: "search", find_files: "search", git_status: "term", git_diff: "term",
   run_shell: "term", job_output: "term", job_stop: "term",
-  write_file: "bolt", append_file: "bolt", replace_in_file: "bolt",
+  write_file: "bolt", append_file: "bolt", replace_in_file: "bolt", delete_file: "bolt",
   web_search: "globe", fetch_url: "globe", delegate_task: "bot", helper: "bot",
 };
 

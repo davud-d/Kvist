@@ -39,7 +39,10 @@ from kernel.agent.background_jobs import (
     snapshot,
 )
 from kernel.session.change_journal import (
+    DELETED_DIGEST,
+    JournalPathBindingError,
     JournalUnavailableError,
+    _SafeChild,
     build_diff_report,
     content_digest,
     mark_commit_unconfirmed,
@@ -153,15 +156,19 @@ _MAX_PATCH_CHARS = 200_000
 _HUNK_HEADER = re.compile(r"^@@ -(\d+)((?:,\d+)?) \+(\d+)((?:,\d+)?) @@")
 
 
-def unified_patch(path: str, old: str | None, new: str) -> str:
-    """Unified diff of one write; ``old`` is ``None`` for a file that did not exist.
+def _journal_digest(content: str | None) -> str:
+    return content_digest(content) if content is not None else DELETED_DIGEST
+
+
+def unified_patch(path: str, old: str | None, new: str | None) -> str:
+    """Unified diff of one write; ``old`` is ``None`` for a file that did not exist, ``new`` for one deleted.
 
     Only the lines between the common head and tail go through difflib, so a
     small edit of a long file costs a comparison pass, not a diff of the file.
     The patch is cut at a line boundary past ``_MAX_PATCH_CHARS`` and says so.
     """
     before = (old or "").splitlines()
-    after = new.splitlines()
+    after = (new or "").splitlines()
     shortest = min(len(before), len(after))
     head = 0
     while head < shortest and before[head] == after[head]:
@@ -177,7 +184,7 @@ def unified_patch(path: str, old: str | None, new: str) -> str:
         before[skip : len(before) - tail + keep_tail],
         after[skip : len(after) - tail + keep_tail],
         fromfile=f"a/{path}" if old is not None else "/dev/null",
-        tofile=f"b/{path}",
+        tofile=f"b/{path}" if new is not None else "/dev/null",
         lineterm="",
     )
     lines: list[str] = []
@@ -568,6 +575,9 @@ class SafeExecutor:
 
         if action_type == "append_file":
             return self._append_file(args["path"], args["content"])
+
+        if action_type == "delete_file":
+            return self._delete_file(args["path"])
 
         if action_type == "replace_in_file":
             return self._replace_in_file(
@@ -1494,9 +1504,9 @@ class SafeExecutor:
         target: Path,
         existed: bool,
         old_text: str | None,
-        new_content: str,
+        new_content: str | None,
     ) -> None:
-        """Write-ahead rollback record: called BEFORE the file mutation.
+        """Write-ahead rollback record: called BEFORE the file mutation (``new_content`` None: a deletion).
 
         A crash after the mutation must never leave a changed file whose
         pre-change content was not durably recorded. Only ``pending_digest``
@@ -1515,7 +1525,7 @@ class SafeExecutor:
                 content=old_text if existed else None,
                 session=self._active_session,
                 new_content=new_content,
-                pending_digest=content_digest(new_content),
+                pending_digest=_journal_digest(new_content),
                 run_id=self._txn_run_id,
                 action_id=self._txn_action_id,
             )
@@ -1528,7 +1538,7 @@ class SafeExecutor:
                 "the journal (.kvist/change_journal.json) and retry."
             ) from error
 
-    def _promote_change_baseline(self, target: Path, new_content: str) -> None:
+    def _promote_change_baseline(self, target: Path, new_content: str | None) -> None:
         """Confirm the journal commit of the content already written to disk.
 
         Compare-and-promote bound to this action's identity. The filesystem
@@ -1542,7 +1552,7 @@ class SafeExecutor:
             promoted = promote_baseline(
                 self.workspace,
                 relative_path,
-                content_digest(new_content),
+                _journal_digest(new_content),
                 run_id=self._txn_run_id,
                 action_id=self._txn_action_id,
             )
@@ -1569,7 +1579,7 @@ class SafeExecutor:
         The real execution re-validates independently; this never mutates.
         """
         action_type = command.action.type
-        if action_type not in ("write_file", "append_file", "replace_in_file"):
+        if action_type not in ("write_file", "append_file", "replace_in_file", "delete_file"):
             return None
         args = command.action.args
         path = args.get("path")
@@ -1579,7 +1589,11 @@ class SafeExecutor:
             target = self._guard_env_file_access(path)
             existed = target.is_file()
             pre_text = self._read_existing_text_for_diff(target) if existed else None
-            if action_type == "write_file":
+            if action_type == "delete_file":
+                if pre_text is None:
+                    return None
+                intended = None
+            elif action_type == "write_file":
                 intended = str(args.get("content", ""))
             elif action_type == "append_file":
                 intended = (pre_text or "") + str(args.get("content", ""))
@@ -1599,7 +1613,7 @@ class SafeExecutor:
             "path": relative_path,
             "existed": existed,
             "pre_digest": content_digest(pre_text) if pre_text is not None else None,
-            "intended_digest": content_digest(intended),
+            "intended_digest": _journal_digest(intended),
         }
 
     def create_binary_file(self, path: str, data: bytes) -> str:
@@ -1935,6 +1949,86 @@ class SafeExecutor:
             },
             patch=unified_patch(path, original_text, updated_text),
         )
+
+    def _delete_file(self, path: str) -> ExecutionResult:
+        scratch_target = self._scratch_target(path)
+        if scratch_target is not None:
+            self._check_env_file(scratch_target)
+            if not scratch_target.is_file():
+                raise ExecutorError(f"Not a file: {path}")
+            scratch_target.unlink()
+            return ExecutionResult(ok=True, action_type="delete_file", data={"path": path})
+        try:
+            with exclusive_storage_lock(
+                self._source_write_lock,
+                boundary=self.workspace,
+            ):
+                return self._delete_file_locked(path)
+        except JsonStorageError as error:
+            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
+
+    def _delete_file_locked(self, path: str) -> ExecutionResult:
+        # Resolving a link would delete the file it points at instead of the link.
+        if (self.workspace / self._normalize_user_path(path)).is_symlink():
+            raise ExecutorError(f"{path} is a symbolic link; delete_file removes regular files only")
+        target = self._guard_env_file_access(path)
+        if not target.exists():
+            raise ExecutorError(f"File not found: {path}")
+        if not target.is_file():
+            raise ExecutorError(f"Not a file: {path}; delete_file removes one file at a time, never a folder")
+        expected_identity = self._file_write_identity(target)
+        old_text = self._restorable_text(path, target)
+        self._require_unchanged_file(target, expected_identity)
+        self._confirm_delete(path, old_text)
+        self._require_unchanged_file(target, expected_identity)
+        self._record_change_baseline(target, True, old_text, None)
+        try:
+            with _SafeChild(self.workspace, str(target.relative_to(self.workspace))) as child:
+                child.unlink()
+        except (OSError, JournalPathBindingError) as error:
+            raise ExecutorError(f"Cannot delete {path} safely: {error}") from error
+        self._promote_change_baseline(target, None)
+        return ExecutionResult(
+            ok=True,
+            action_type="delete_file",
+            data={"path": path, "first_line": 1, "lines_added": 0, "lines_removed": len(old_text.splitlines())},
+            patch=unified_patch(path, old_text, None),
+        )
+
+    def _restorable_text(self, path: str, target: Path) -> str:
+        """The file's content, if the change journal can put it back byte for byte."""
+        if target.stat().st_size > self.max_writable_file_bytes:
+            raise ExecutorError(
+                f"{path} is too large for the change journal ({self.max_writable_file_bytes} bytes at most), "
+                "so it could not be restored; ask the person to delete it"
+            )
+        try:
+            return target.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ExecutorError(
+                f"{path} is not UTF-8 text, so the change journal could not restore it; ask the person to delete it"
+            ) from error
+        except OSError as error:
+            raise ExecutorError(f"Cannot read {path} before deleting it") from error
+
+    def _confirm_delete(self, path: str, old_text: str) -> None:
+        """The same gate as an overwrite: asked when edits are manual."""
+        if not self.write_approval_enabled:
+            return
+        preview = self._truncate_text(old_text, self.max_diff_preview_chars)
+        try:
+            approved = self._approvals.confirm(
+                title="File deletion — Human-in-the-Loop",
+                body=f"The agent wants to delete {path}:\n\n{preview}",
+                question=f"Allow deleting '{path}'?",
+            )
+        except TerminalError as error:
+            raise ExecutorError(f"Deleting '{path}' requires interactive approval: {error}") from error
+        if not approved:
+            raise ExecutorError(
+                refusal_note(self._approvals)
+                or f"Deletion of '{path}' denied by user. Do not retry it; adjust the approach or report to the user."
+            )
 
     def _list_dir(self, path: str | None) -> ExecutionResult:
         path = self._normalize_user_path(path)

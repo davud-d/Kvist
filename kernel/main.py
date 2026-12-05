@@ -3115,7 +3115,7 @@ def confirm_revert(file_count: int, verbose: bool) -> bool:
     """Ask the user to confirm a workspace revert. Returns True if confirmed."""
     ui = TerminalBannerUI(console=console, verbose=verbose)
     confirmed = ui.choose_option(
-        title=f"Revert {file_count} agent-changed file(s) to their baselines?",
+        title=f"Revert {file_count} agent-changed file(s)?",
         options=[
             {"value": "no", "label": "No, cancel"},
             {"value": "yes", "label": "Yes, revert"},
@@ -4841,24 +4841,61 @@ def _stdio_strime(ctx: CommandContext) -> CommandResult:
 _REVERT_LISTED_FILES = 50
 
 
-def _revert_confirmation_body(baseline: dict) -> str:
-    paths = sorted(baseline)
+def _revert_file_list(paths: list[str]) -> str:
     lines = [sanitize_display_text(path) for path in paths[:_REVERT_LISTED_FILES]]
     if len(paths) > _REVERT_LISTED_FILES:
         lines.append(f"... +{len(paths) - _REVERT_LISTED_FILES}")
-    summary = _bi(
-        f"This restores {len(paths)} file(s) tracked by the workspace change journal "
-        "(all sessions) to their state before the agent's first change and cannot be "
-        "undone. Files changed outside the agent's writes are kept.",
-        f"Будет восстановлено файлов: {len(paths)} (журнал изменений рабочей папки, все "
-        "сессии) — до первого изменения Kvist; отменить нельзя. Файлы, изменённые "
-        "вне записей Kvist, сохраняются.",
+    return "\n".join(lines)
+
+
+def _revert_confirmation_body(paths: list[str], scope: str) -> str:
+    if scope == "last":
+        summary = _bi(
+            f"This puts {len(paths)} file(s) back as they were before the last request that changed files; "
+            "earlier changes stay. Files changed outside the agent's writes are kept.",
+            f"Будет восстановлено файлов: {len(paths)} — как они были до последнего запроса, менявшего файлы; "
+            "более ранние изменения останутся. Файлы, изменённые вне записей Kvist, сохраняются.",
+        )
+    else:
+        summary = _bi(
+            f"This restores {len(paths)} file(s) tracked by the workspace change journal "
+            "(all sessions) to their state before the agent's first change and cannot be "
+            "undone. Files changed outside the agent's writes are kept.",
+            f"Будет восстановлено файлов: {len(paths)} (журнал изменений рабочей папки, все "
+            "сессии) — до первого изменения Kvist; отменить нельзя. Файлы, изменённые "
+            "вне записей Kvist, сохраняются.",
+        )
+    return summary + "\n\n" + _revert_file_list(paths)
+
+
+def _revert_scope(ui, baseline: dict, russian: bool) -> str | None:
+    """"last" or "all"; None when the person backs out. Asked only when the two would differ."""
+    from kernel.session.change_journal import last_request_differs, last_request_paths
+
+    if not last_request_differs(baseline):
+        return "all"
+    last = last_request_paths(baseline)
+    return ui.choose_option(
+        title="Что откатить?" if russian else "Revert what?",
+        options=[
+            {"value": "last", "label": f"Только последний запрос (файлов: {len(last)})" if russian
+             else f"The last request only ({len(last)} file(s))"},
+            {"value": "all", "label": f"Всё с первого изменения Kvist (файлов: {len(baseline)})" if russian
+             else f"Everything since Kvist's first change ({len(baseline)} file(s))"},
+        ],
+        current_value="last",
+        help_text=_revert_file_list(last),
     )
-    return summary + "\n\n" + "\n".join(lines)
 
 
 def _stdio_revert(ctx: CommandContext) -> CommandResult:
-    from kernel.session.change_journal import JournalUnavailableError, load_baseline, revert_workspace
+    from kernel.session.change_journal import (
+        JournalUnavailableError,
+        last_request_paths,
+        load_baseline,
+        revert_last_request,
+        revert_workspace,
+    )
 
     workspace = ctx.session.agent.executor.workspace
     try:
@@ -4879,15 +4916,18 @@ def _stdio_revert(ctx: CommandContext) -> CommandResult:
             _bi("Nothing to revert: no tracked changes.", "Откатывать нечего: нет отслеживаемых изменений."),
             {"reverted": []},
         )
+    scope = _revert_scope(ctx.ui, baseline, _speaks_russian(ctx.session.agent))
+    if scope is None:
+        return _command_cancelled()
+    paths = last_request_paths(baseline) if scope == "last" else sorted(baseline)
     confirmed = ctx.ui.confirm(
-        f"Revert {len(baseline)} agent-changed file(s) to their baselines? / "
-        f"Откатить файлов, изменённых Kvist: {len(baseline)}?",
-        _revert_confirmation_body(baseline),
+        f"Revert {len(paths)} agent-changed file(s)? / Откатить файлов, изменённых Kvist: {len(paths)}?",
+        _revert_confirmation_body(paths, scope),
     )
     if not confirmed:
         return _command_cancelled()
     try:
-        reverted = revert_workspace(workspace)
+        reverted = revert_last_request(workspace) if scope == "last" else revert_workspace(workspace)
     except (JournalUnavailableError, OSError) as error:
         return CommandResult(False, _failure_detail(error))
     applied = [item for item in reverted if item.action != "skipped"]
@@ -5311,10 +5351,19 @@ def main() -> None:
             else None
         )
         phone_link.start(args.workspace)
+
+        def announce_phone_access(session) -> None:
+            from kernel.protocol.frontend_protocol import NoticeEvent
+
+            note = phone_link.first_start_notice(os.environ.get("LANG", "").lower().startswith("ru"))
+            if note:
+                session.emit(NoticeEvent(note))
+
         try:
             launch_multi(
                 args.workspace,
                 build_agent,
+                on_ready=announce_phone_access,
                 provider_override=args.provider,
                 models_override=models_override,
                 routed_role=None if args.role == "auto" else args.role,
@@ -5457,6 +5506,9 @@ def main() -> None:
 
     sync_strime_suggestion(config.provider, config.stream)
     phone_link.start(str(workspace_path))
+    phone_note = phone_link.first_start_notice(os.environ.get("LANG", "").lower().startswith("ru"))
+    if phone_note:
+        console.print(_display_text(phone_note, "yellow"))
 
     # Only an explicit resume continues a previous launch's conversation.
     from kernel.session.durable_json import JsonStorageError
@@ -6247,7 +6299,9 @@ def main() -> None:
             if user_goal.lower() == "/revert":
                 from kernel.session.change_journal import (
                     JournalUnavailableError,
+                    last_request_paths,
                     load_baseline,
+                    revert_last_request,
                     revert_workspace,
                 )
 
@@ -6267,22 +6321,25 @@ def main() -> None:
                     console.print("[yellow]Nothing to revert — no tracked changes.[/yellow]")
                     continue
 
-                console.print(
-                    _display_text(
-                        f"This will restore {len(baseline)} file(s) tracked by the "
-                        "workspace change journal (all sessions) to their state "
-                        "before the agent's first change and cannot be undone. "
-                        "Files changed outside the agent's writes are kept.",
-                        "yellow",
-                    )
-                )
                 with paused_interactive_screen(interactive_screen):
-                    confirmed = confirm_revert(len(baseline), verbose)
+                    scope = _revert_scope(
+                        TerminalBannerUI(console=console, verbose=verbose), baseline, _speaks_russian(agent)
+                    )
+                if scope is None:
+                    console.print("[yellow]Revert cancelled.[/yellow]")
+                    continue
+                paths = last_request_paths(baseline) if scope == "last" else sorted(baseline)
+                console.print(_display_text(_revert_confirmation_body(paths, scope), "yellow"))
+                with paused_interactive_screen(interactive_screen):
+                    confirmed = confirm_revert(len(paths), verbose)
                 if not confirmed:
                     console.print("[yellow]Revert cancelled.[/yellow]")
                     continue
 
-                reverted = revert_workspace(agent.executor.workspace)
+                if scope == "last":
+                    reverted = revert_last_request(agent.executor.workspace)
+                else:
+                    reverted = revert_workspace(agent.executor.workspace)
                 applied = [item for item in reverted if item.action != "skipped"]
                 skipped = [item for item in reverted if item.action == "skipped"]
                 for item in applied:

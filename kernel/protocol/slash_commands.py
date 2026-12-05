@@ -70,7 +70,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("context", "Show the model's context size and how much of it is used"),
     SlashCommand("memory", "Inspect, explain, forget or pause what Kvist remembers between sessions"),
     SlashCommand("diff", "Show agent file changes recorded in this session"),
-    SlashCommand("revert", "Restore agent-changed files to their baselines"),
+    SlashCommand("revert", "Undo the agent's file changes: the last request's, or all of them"),
     SlashCommand(
         "status",
         "Show the current session, role, provider, models and execution mode",

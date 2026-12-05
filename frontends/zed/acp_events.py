@@ -36,6 +36,7 @@ _ACTION_KINDS: dict[str, str] = {
     "write_file": "edit",
     "append_file": "edit",
     "replace_in_file": "edit",
+    "delete_file": "delete",
     "list_dir": "read",
     "list_tree": "read",
     "find_files": "search",

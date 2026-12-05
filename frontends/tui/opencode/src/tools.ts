@@ -44,6 +44,7 @@ const INLINE: Record<string, (args: Record<string, unknown>) => Inline> = {
   write_file: (a) => ({ icon: "←", text: `Write ${str(a.path)}`, pending: "Preparing write…" }),
   append_file: (a) => ({ icon: "←", text: `Append ${str(a.path)}`, pending: "Preparing append…" }),
   replace_in_file: (a) => ({ icon: "←", text: `Edit ${str(a.path)}`, pending: "Preparing edit…" }),
+  delete_file: (a) => ({ icon: "←", text: `Delete ${str(a.path)}`, pending: "Preparing deletion…" }),
   git_status: () => ({ icon: "→", text: "Git status", pending: "Checking git status…" }),
   git_diff: (a) => ({ icon: "→", text: `Git diff${actionTarget(a) ? ` ${actionTarget(a)}` : ""}`, pending: "Reading git diff…" }),
   web_search: (a) => ({ icon: "◈", text: `Web Search ${quote(str(a.query))}`, pending: "Searching the web…" }),

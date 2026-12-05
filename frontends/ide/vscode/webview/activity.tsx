@@ -27,6 +27,7 @@ const CATEGORY: Record<string, Category> = {
   write_file: "edit",
   append_file: "edit",
   replace_in_file: "edit",
+  delete_file: "edit",
   run_shell: "run",
   git_status: "run",
   git_diff: "run",

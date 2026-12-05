@@ -32,7 +32,7 @@ const MARGIN = 3
 // How long "thought for Ns" stays in the spinner after the thinking ends.
 const THOUGHT_SHOWN_MS = 2000
 const CYRILLIC = /\p{Script=Cyrillic}/u
-const FILE_ACTIONS = new Set(["write_file", "append_file", "replace_in_file"])
+const FILE_ACTIONS = new Set(["write_file", "append_file", "replace_in_file", "delete_file"])
 const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user"])
 const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
 
@@ -42,6 +42,7 @@ const TOOL_NAMES: Record<string, string> = {
   write_file: "Write",
   append_file: "Update",
   replace_in_file: "Update",
+  delete_file: "Delete",
   list_dir: "List",
   list_tree: "List",
   find_files: "Search",

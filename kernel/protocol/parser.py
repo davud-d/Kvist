@@ -30,6 +30,7 @@ ALLOWED_ACTIONS = {
     "write_file",
     "append_file",
     "replace_in_file",
+    "delete_file",
     "list_dir",
     "list_tree",
     "find_files",
@@ -87,7 +88,7 @@ MAX_READ_ACTIONS = 40
 
 # Plain text without calls ends the turn: the runtime makes it a final_answer.
 FINISHING_ACTIONS = frozenset({"final_answer", "refuse"})
-_WRITE_ACTIONS = frozenset({"write_file", "append_file", "replace_in_file"})
+_WRITE_ACTIONS = frozenset({"write_file", "append_file", "replace_in_file", "delete_file"})
 PURPOSE_KEY = "purpose"
 # run_shell's purpose is its label; git_status/git_diff take a stand-in one
 # (native_tools._PURPOSE) that is dropped unseen.
@@ -256,6 +257,11 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
         require_only_allowed_keys(args, {"path", "content"})
         require_str(args, "path")
         require_text(args, "content")
+
+    elif action_type == "delete_file":
+        require_keys(args, {"path"})
+        require_only_allowed_keys(args, {"path"})
+        require_str(args, "path")
 
     elif action_type == "replace_in_file":
         require_keys(args, {"path", "old_text", "new_text"})

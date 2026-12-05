@@ -61,9 +61,10 @@ tell the person what is needed and let them decide. `/permissions auto off` turn
 
 ## Undo
 
-Agent edits are journaled. `/changes` lists them, `/diff` shows the session's, `/revert`
-restores files; it overwrites only content the agent itself wrote, so the person's own
-later edits are not clobbered. Pictures from image generation and files in the scratchpad
+Agent edits and deletions (`delete_file`) are journaled. `/changes` lists them, `/diff`
+shows the session's, `/revert` restores files: those of the last request that changed
+any, or everything. It overwrites only content the agent itself wrote, so the person's
+own later edits are not clobbered. Files removed by a shell command are not in it. Pictures from image generation and files in the scratchpad
 are not in the journal.
 
 ## Project instruction files

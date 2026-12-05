@@ -149,7 +149,8 @@ starts a fresh session; `/new` does the same and keeps the old one reachable
 through `/session`. A checkpoint is written after every step that changes
 something and after every batch of reads, so `/resume` can continue an
 interrupted run. The change journal behind `/changes` and `/revert` covers the
-whole workspace and restores a file only if the agent wrote its current content.
+whole workspace and restores a file only if the agent wrote (or deleted) its current
+content. `/revert` can undo only the last request that changed files, or everything.
 
 ## Sandbox and permissions
 
