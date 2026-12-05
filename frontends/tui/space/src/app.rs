@@ -120,6 +120,8 @@ pub struct App {
     press: Option<Press>,
     /// The last click: when, where and how many in a row.
     last_click: Option<(Instant, (u16, u16), u8)>,
+    /// Written while a turn runs: sent once it ends, back in the input if it is stopped.
+    pub(crate) queued: Vec<String>,
     /// Pictures pasted into the input; each is named by an `[Image #N]` marker in it.
     pub attachments: Vec<Attachment>,
     next_image: u32,
@@ -169,6 +171,7 @@ impl App {
             selection: None,
             press: None,
             last_click: None,
+            queued: Vec::new(),
             attachments: Vec::new(),
             next_image: 1,
             pictures: mascot::Look::from_env() == mascot::Look::Pictures,
@@ -323,8 +326,10 @@ impl App {
                 Effect::View(title, text) => self.viewer = Some(Viewer { title, text, scroll: 0 }),
             }
         }
-        if event.get("type").and_then(Value::as_str) == Some("manifest") {
-            take_manifest(event);
+        match event.get("type").and_then(Value::as_str) {
+            Some("manifest") => take_manifest(event),
+            Some("turn_end") => self.send_queued(now),
+            _ => {}
         }
         // A relaunch elsewhere (§8g) is the launcher's to do.
         if let Some(choice) = event.get("effects").and_then(|e| e.get("relaunch")).and_then(Value::as_str) {
@@ -443,6 +448,21 @@ impl App {
             }
         }
         self.attachments.clear();
+    }
+
+    /// Lets go of the pictures one sent message named; the input may be writing about others.
+    fn release_attachments(&mut self, text: &str) {
+        let sent = attach::markers(text);
+        let pictures = self.pictures;
+        self.attachments.retain(|attachment| {
+            if !sent.contains(&attachment.id) {
+                return true;
+            }
+            if pictures && let Err(error) = attachment.forget(&mut io::stdout()) {
+                eprintln!("kvist-space: could not remove a picture: {error}");
+            }
+            false
+        });
     }
 
     fn text_dialog(&self) -> bool {
@@ -622,7 +642,7 @@ impl App {
             }
             Hit::Stop => {
                 self.stop_at = None;
-                self.send(&json!({"type": "cancel"}), now);
+                self.cancel(now);
             }
             Hit::Bottom => self.scroll = 0,
         }
@@ -857,8 +877,7 @@ impl App {
         }
         if self.stop_armed(now) {
             self.stop_at = None;
-            self.send(&json!({"type": "cancel"}), now);
-            self.notify(strings().stopped.to_string(), now);
+            self.cancel(now);
         } else {
             self.stop_at = Some(now);
         }
@@ -985,13 +1004,46 @@ impl App {
                 return;
             }
         }
+        // The core runs what it has queued even after a stop, so the message waits here for the turn to end.
+        if self.session.busy {
+            self.queued.push(text);
+            return;
+        }
+        self.send_goal(text, now);
+        self.drop_attachments();
+    }
+
+    fn send_goal(&mut self, text: String, now: Instant) {
         let goal = attach::pack(&text, &self.attached_in(&text));
-        self.session.items.push(Item::User(text.clone()));
+        self.session.items.push(Item::User(text));
         self.session.busy = true;
         self.session.busy_since.get_or_insert(now);
         self.session.revision += 1;
         self.send(&json!({"type": "goal", "text": goal}), now);
-        self.drop_attachments();
+    }
+
+    /// The turn is over: the oldest message that waited for it goes now.
+    fn send_queued(&mut self, now: Instant) {
+        if self.queued.is_empty() || self.session.closed.is_some() {
+            return;
+        }
+        let text = self.queued.remove(0);
+        self.send_goal(text.clone(), now);
+        self.release_attachments(&text);
+    }
+
+    /// Stops the turn. Messages still waiting for it go back into the input, never to the core.
+    fn cancel(&mut self, now: Instant) {
+        self.send(&json!({"type": "cancel"}), now);
+        if self.queued.is_empty() {
+            return self.notify(strings().stopped.to_string(), now);
+        }
+        let mut text = std::mem::take(&mut self.queued).join("\n");
+        if !self.input.is_empty() {
+            text = format!("{text}\n{}", self.input.text);
+        }
+        self.input.set(&text);
+        self.notify(strings().stopped_returned.to_string(), now);
     }
 
     /// A command this interface or the core carries out; false when the line is a request after all.
@@ -1249,6 +1301,35 @@ mod tests {
         app.session.apply(&json!({"type": "session", "session": "old", "title": "Fix the parser"}), Instant::now(), false);
         app.replay(History { events: vec![json!({"type": "user", "text": "hi"})], has_more: false }, Instant::now());
         assert_eq!(app.window_title(), "Kvist | Fix the parser");
+    }
+
+    #[test]
+    fn a_message_written_during_a_turn_waits_and_a_stop_gives_it_back() {
+        let now = Instant::now();
+        let mut app = app();
+        app.session.apply(&json!({"type": "user", "text": "build it"}), now, false);
+        app.input.set("and without checks");
+        app.on_key(key(KeyCode::Enter), now);
+        assert_eq!((app.queued.as_slice(), app.session.items.len()), (["and without checks".to_string()].as_slice(), 1), "not sent yet");
+
+        app.on_key(key(KeyCode::Esc), now);
+        app.on_key(key(KeyCode::Esc), now);
+        assert!(app.queued.is_empty());
+        assert_eq!(app.input.text, "and without checks");
+        app.on_core(&json!({"type": "turn_end"}), now);
+        assert_eq!(app.session.items.len(), 1, "a stopped turn sends nothing by itself");
+    }
+
+    #[test]
+    fn a_waiting_message_goes_when_the_turn_ends() {
+        let now = Instant::now();
+        let mut app = app();
+        app.session.apply(&json!({"type": "user", "text": "build it"}), now, false);
+        app.input.set("then test it");
+        app.on_key(key(KeyCode::Enter), now);
+        app.on_core(&json!({"type": "turn_end"}), now);
+        assert!(app.queued.is_empty() && app.session.busy);
+        assert!(matches!(app.session.items.last(), Some(Item::User(text)) if text == "then test it"));
     }
 
     #[test]

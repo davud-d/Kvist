@@ -134,7 +134,7 @@ because the console's backgrounds are the 8 dark colours only.
 | ↑ ↓ | rows of the message; on the first / last row to its start / end; pressed again there, earlier / later messages |
 | `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
 | Shift+↑ / Shift+↓ | reasoning effort one level up / down (between turns) |
-| Esc Esc | stop the turn |
+| Esc Esc | stop the turn; a message written meanwhile (it waits for the turn to end) comes back into the input, unsent |
 | ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |

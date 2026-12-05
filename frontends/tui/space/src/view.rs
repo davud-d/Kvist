@@ -407,8 +407,12 @@ impl App {
         let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
         if self.input.is_empty() {
             let s = strings();
-            let hint = if self.session.busy { s.placeholder_busy } else { s.placeholder };
-            put(buf, inner.x, inner.y, &fit(hint, usize::from(inner.width), false), usize::from(inner.width), Style::default().fg(p.faint));
+            let hint = match self.queued.first() {
+                Some(next) => format!("{}: {}", s.queued, next.replace('\n', " ")),
+                None if self.session.busy => s.placeholder_busy.to_string(),
+                None => s.placeholder.to_string(),
+            };
+            put(buf, inner.x, inner.y, &fit(&hint, usize::from(inner.width), false), usize::from(inner.width), Style::default().fg(p.faint));
             return Some(Position::new(inner.x, inner.y));
         }
         let (rows, (cursor_row, cursor_col)) = self.input.rows(inner.width, false);
