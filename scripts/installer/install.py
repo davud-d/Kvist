@@ -15,7 +15,9 @@ Quietly, the chosen installers run at once as background processes and a live
 panel shows what each one is doing; each writes its own log, and a failed one
 prints the tail of its output. A component that names its dependencies waits
 for them: `install_zed.py` registers the binary `install_cli.py` installs, so
-it stays queued until the CLI is through. With --verbose there is no panel:
+it stays queued until the CLI is through. The IDE plugins wait for the same
+reason: they pack the core the CLI build has just frozen instead of freezing it
+again, since parallel PyInstaller runs mostly fight each other for the disk. With --verbose there is no panel:
 they run one after another with their output going straight to the terminal.
 
 Each installer keeps its own flags (--build, --uninstall, --plugin-zip, --vsix, ...).
@@ -35,7 +37,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from _common import INSTALLER_DIR, IS_WINDOWS
+from _common import INSTALLER_DIR, IS_WINDOWS, REPO_ROOT, is_older_than_sources
 
 try:  # rich is optional: install.py must also run under a bare interpreter.
     from rich.live import Live as _RichLive
@@ -74,13 +76,24 @@ COMPONENTS = (
     # Waits for Rust when both are chosen, so the binary carries the Rust interfaces.
     Component("cli", "CLI — the `kvist` command", "install_cli.py", after=("rust",)),
     Component("web", "Web control center — `kvist-web`", "install_web.py", after=("cli",)),
-    Component("jetbrains", "JetBrains plugin", "install_jetbrains.py"),
-    Component("vscode", "VS Code extension", "install_vscode.py"),
+    Component("jetbrains", "JetBrains plugin", "install_jetbrains.py", after=("cli",)),
+    # Waits for JetBrains too, so that without the CLI the core is still frozen only once.
+    Component("vscode", "VS Code extension", "install_vscode.py", after=("cli", "jetbrains")),
     # Compiles the pixel desktop app with cargo, so it waits for Rust, and adds it to the application menu.
     Component("app", "Desktop app — builds Kvist Pixel and adds it to the application menu", "install_app.py", after=("rust",)),
     Component("zed", "Zed agent registration", "install_zed.py", after=("cli",)),
     Component("kvide", "kvide commit-message generator", "install_kvide.py", after=("cli",)),
 )
+
+# Names a frozen core the plugin build scripts pack instead of running PyInstaller.
+PREBUILT_CORE_ENV = "KVIST_PREBUILT_CORE"
+_CORE_NAME = "kvist.exe" if IS_WINDOWS else "kvist"
+# Where each component leaves the core it froze.
+_CORE_OUTPUTS = {
+    "cli": REPO_ROOT / "dist" / _CORE_NAME,
+    "jetbrains": REPO_ROOT / "frontends" / "ide" / "jetbrains" / ".build" / "core" / "dist" / _CORE_NAME,
+}
+_CORE_SOURCES = [REPO_ROOT / "kernel", REPO_ROOT / "kvist.spec"]
 
 # How much of a failed component's output is shown afterwards. It already went
 # to that installer's own log; this is only the part worth reading inline.
@@ -139,6 +152,23 @@ def _await_dependencies(component: Component, progresses: dict[str, Progress]) -
         time.sleep(0.1)
 
 
+def _child_environment(component: Component, progresses: dict[str, Progress]) -> dict[str, str]:
+    """The installer's environment, naming a core this run already froze, if there is one.
+
+    Only a dependency that succeeded counts, and only a core newer than its
+    sources: without one the build script freezes its own.
+    """
+    environment = dict(os.environ)
+    for key in component.after:
+        core = _CORE_OUTPUTS.get(key)
+        if core is None or key not in progresses or progresses[key].state != "done":
+            continue
+        if core.is_file() and not is_older_than_sources(core, _CORE_SOURCES):
+            environment[PREBUILT_CORE_ENV] = str(core)
+            break
+    return environment
+
+
 def _run_component(component: Component, progress: Progress, progresses: dict[str, Progress]) -> None:
     """Run one installer to completion, tracking its latest line of output.
 
@@ -153,7 +183,8 @@ def _run_component(component: Component, progress: Progress, progresses: dict[st
     progress.state = "running"
     try:
         child = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+            env=_child_environment(component, progresses),
         )
     except OSError as exc:
         progress.tail.append(str(exc))
@@ -215,7 +246,8 @@ def _install_one_by_one(chosen: list[Component]) -> dict[str, Progress]:
         progress = Progress(state="running", started_at=time.monotonic())
         progresses[component.key] = progress
         result = subprocess.run(
-            [sys.executable, str(INSTALLER_DIR / component.script), "--verbose"]
+            [sys.executable, str(INSTALLER_DIR / component.script), "--verbose"],
+            env=_child_environment(component, progresses),
         )
         _finish(progress, result.returncode)
     return progresses

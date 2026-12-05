@@ -99,9 +99,16 @@ ensure_node_deps
 log "Cleaning previous Python build artifacts"
 rm -rf "$CORE_BUILD_DIR"
 
-log "Building Kvist binary with PyInstaller"
 cd "$PROJECT_DIR"
-"$PYTHON_BIN" -m PyInstaller kvist.spec --noconfirm --distpath "$DIST_DIR" --workpath "$WORK_DIR"
+# install.py names the core it has just built, so one run freezes it only once.
+if [[ -n "${KVIST_PREBUILT_CORE:-}" ]]; then
+	log "Reusing the core already built: $KVIST_PREBUILT_CORE"
+	mkdir -p "$DIST_DIR"
+	cp "$KVIST_PREBUILT_CORE" "$BINARY_SRC"
+else
+	log "Building Kvist binary with PyInstaller"
+	"$PYTHON_BIN" -m PyInstaller kvist.spec --noconfirm --distpath "$DIST_DIR" --workpath "$WORK_DIR"
+fi
 
 if [[ ! -f "$BINARY_SRC" ]]; then
 	printf 'PyInstaller output not found: %s\n' "$BINARY_SRC" >&2

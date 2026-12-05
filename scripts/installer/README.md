@@ -54,6 +54,8 @@ processes and a live panel shows the step each one is on; `install.py --verbose`
 drops the panel and runs them one after another. A component that depends on
 another waits for it: the Zed registration and the kvide generator stay queued until the CLI installer
 has put the binary in place.
+The IDE plugins wait for the CLI too and pack the core it has just frozen (`KVIST_PREBUILT_CORE`)
+instead of running PyInstaller again; without the CLI, VS Code reuses the JetBrains build.
 
 ## How JetBrains IDEs are discovered
 

@@ -80,9 +80,16 @@ Ensure-NodeDeps
 Write-Log "Cleaning previous Python build artifacts"
 if (Test-Path $CoreBuildDir) { Remove-Item -Path $CoreBuildDir -Recurse -Force }
 
-Write-Log "Building Kvist binary with PyInstaller"
 Set-Location $ProjectDir
-Invoke-Native $PythonBin @("-m", "PyInstaller", "kvist.spec", "--noconfirm", "--distpath", $DistDir, "--workpath", $WorkDir)
+# install.py names the core it has just built, so one run freezes it only once.
+if ($env:KVIST_PREBUILT_CORE) {
+    Write-Log "Reusing the core already built: $env:KVIST_PREBUILT_CORE"
+    New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+    Copy-Item -Path $env:KVIST_PREBUILT_CORE -Destination $WinBinarySrc -Force
+} else {
+    Write-Log "Building Kvist binary with PyInstaller"
+    Invoke-Native $PythonBin @("-m", "PyInstaller", "kvist.spec", "--noconfirm", "--distpath", $DistDir, "--workpath", $WorkDir)
+}
 
 if (-not (Test-Path $WinBinarySrc)) {
     throw "PyInstaller output not found: $WinBinarySrc"

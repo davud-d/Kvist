@@ -554,7 +554,7 @@ def build_binary(status: Status | None = None) -> Path:
     # The same run also leaves the build unpacked, which starts much faster (kvist.spec).
     os.environ[UNPACKED_ENV] = "1"
     run_logged(
-        [str(python_path), "-m", "PyInstaller", "--noconfirm", "--clean", str(SPEC_FILE)],
+        [str(python_path), "-m", "PyInstaller", "--noconfirm", str(SPEC_FILE)],
         cwd=PROJECT_ROOT,
     )
 
