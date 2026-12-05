@@ -486,7 +486,7 @@ def instructions_filename(role: str) -> str:
 
 
 def ensure_workspace_instructions(workspace) -> None:
-    """Create the instruction files from their templates and keep them ignored.
+    """Create the instruction files from their templates and keep Kvist's own files out of git.
 
     Runs once per session at startup. An existing file is never touched — what
     is written in it is the whole point of the file.
@@ -499,7 +499,8 @@ def ensure_workspace_instructions(workspace) -> None:
         return
     for filename, template in _INSTRUCTIONS_TEMPLATES.items():
         _create_from_template(root / filename, template.format(date=today))
-    _add_instructions_to_gitignore(root)
+    _ignore_state_folder(root)
+    _exclude_instructions_from_git(root)
 
 
 def workspace_instructions_context(workspace, role: str) -> str:
@@ -564,32 +565,54 @@ def _create_from_template(path: Path, template: str) -> None:
         return
 
 
-def _add_instructions_to_gitignore(root: Path) -> None:
-    """Append the instruction files to an existing .gitignore, once.
-
-    No .gitignore means the project keeps nothing out of git, so there is
-    nothing for us to extend and the workspace is left alone.
-    """
-    gitignore = root / ".gitignore"
-    if not gitignore.is_file():
+def _ignore_state_folder(root: Path) -> None:
+    """``.kvist/`` holds the conversations: it ignores itself, so no ``git add -A`` commits them."""
+    state = root / ".kvist"
+    # A link or a file there is not Kvist's folder, and writing through a link could leave the workspace.
+    if state.is_symlink() or (state.exists() and not state.is_dir()):
         return
+    state.mkdir(mode=0o700, exist_ok=True)
+    _create_from_template(state / ".gitignore", "*\n")
 
-    text = gitignore.read_text(encoding="utf-8", errors="replace")
+
+def _exclude_instructions_from_git(root: Path) -> None:
+    """List the instruction files in this clone's ``info/exclude``, once.
+
+    Not in ``.gitignore``: that file belongs to the project, and a change to it
+    would sit in the person's next commit without their asking.
+    """
+    exclude = _git_exclude_file(root)
+    if exclude is None:
+        return
+    text = exclude.read_text(encoding="utf-8", errors="replace") if exclude.is_file() else ""
+    gitignore = root / ".gitignore"
+    listed = text + "\n" + (gitignore.read_text(encoding="utf-8", errors="replace") if gitignore.is_file() else "")
     missing = [
-        name for name in _INSTRUCTIONS_TEMPLATES if not _is_listed_in_gitignore(text, name)
+        name for name in _INSTRUCTIONS_TEMPLATES if not _is_listed_in_gitignore(listed, name)
     ]
     if not missing:
         return
 
-    if not text:
-        separator = ""
-    elif text.endswith("\n"):
-        separator = "\n"
-    else:
-        separator = "\n\n"
+    separator = "" if not text or text.endswith("\n") else "\n"
     entries = "".join(f"{name}\n" for name in missing)
-    with open(gitignore, "a", encoding="utf-8") as handle:
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with open(exclude, "a", encoding="utf-8") as handle:
         handle.write(f"{separator}{_GITIGNORE_COMMENT}\n{entries}")
+
+
+def _git_exclude_file(root: Path) -> Path | None:
+    """``info/exclude`` of the repository *root* is in, or None outside git."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--git-path", "info/exclude"],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+            timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        # No usable git: nothing there will commit the files either.
+        return None
+    answer = done.stdout.strip()
+    return root / answer if done.returncode == 0 and answer else None
 
 
 def _is_listed_in_gitignore(gitignore_text: str, filename: str) -> bool:

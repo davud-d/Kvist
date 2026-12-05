@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 
 from kernel.context.system_context import (
     _LEGACY_AGENT_INSTRUCTIONS_TEMPLATE,
@@ -32,61 +33,74 @@ def test_existing_file_is_never_overwritten(tmp_path):
     assert (tmp_path / AGENT_INSTRUCTIONS_FILE).read_text(encoding="utf-8") == "# mine\n"
 
 
-def test_without_gitignore_none_is_created(tmp_path):
-    ensure_workspace_instructions(tmp_path)
+def _repository(path):
+    subprocess.run(["git", "init", "-q", str(path)], check=True, stdin=subprocess.DEVNULL)
+    return path / ".git" / "info" / "exclude"
 
-    assert not (tmp_path / ".gitignore").exists()
+
+def _untracked(path) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(path), "status", "--porcelain", "--untracked-files=all"],
+        check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+    )
+    return done.stdout
 
 
-def test_entries_are_appended_to_existing_gitignore(tmp_path):
+def test_kvists_files_stay_out_of_git_without_touching_gitignore(tmp_path):
+    exclude = _repository(tmp_path)
     (tmp_path / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
 
     ensure_workspace_instructions(tmp_path)
+    (tmp_path / ".kvist" / "sessions").mkdir()
+    (tmp_path / ".kvist" / "sessions" / "chat.json").write_text("{}", encoding="utf-8")
 
-    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == (
-        "__pycache__/\n"
-        "\n"
-        f"{_GITIGNORE_COMMENT}\n"
-        f"{AGENT_INSTRUCTIONS_FILE}\n"
-        f"{CHAT_INSTRUCTIONS_FILE}\n"
+    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "__pycache__/\n"
+    assert exclude.read_text(encoding="utf-8").endswith(
+        f"{_GITIGNORE_COMMENT}\n{AGENT_INSTRUCTIONS_FILE}\n{CHAT_INSTRUCTIONS_FILE}\n"
     )
+    assert _untracked(tmp_path) == "?? .gitignore\n"
 
 
-def test_gitignore_without_trailing_newline_gets_one(tmp_path):
-    (tmp_path / ".gitignore").write_text("*.log", encoding="utf-8")
-
-    ensure_workspace_instructions(tmp_path)
-
-    assert (tmp_path / ".gitignore").read_text(encoding="utf-8").startswith("*.log\n\n#")
-
-
-def test_gitignore_is_not_touched_twice(tmp_path):
-    (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
+def test_exclude_is_not_touched_twice(tmp_path):
+    exclude = _repository(tmp_path)
 
     ensure_workspace_instructions(tmp_path)
-    once = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    once = exclude.read_text(encoding="utf-8")
     ensure_workspace_instructions(tmp_path)
 
-    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == once
+    assert exclude.read_text(encoding="utf-8") == once
 
 
-def test_only_the_missing_entry_is_appended(tmp_path):
+def test_only_the_missing_entry_is_excluded(tmp_path):
+    exclude = _repository(tmp_path)
     (tmp_path / ".gitignore").write_text(f"/{AGENT_INSTRUCTIONS_FILE}\n", encoding="utf-8")
 
     ensure_workspace_instructions(tmp_path)
 
-    text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
-    assert text.count(AGENT_INSTRUCTIONS_FILE) == 1
+    text = exclude.read_text(encoding="utf-8")
+    assert AGENT_INSTRUCTIONS_FILE not in text.splitlines()
     assert text.endswith(f"{CHAT_INSTRUCTIONS_FILE}\n")
 
 
-def test_commented_out_entry_does_not_count(tmp_path):
-    (tmp_path / ".gitignore").write_text(f"# {AGENT_INSTRUCTIONS_FILE}\n", encoding="utf-8")
+def test_outside_git_only_the_state_folder_gets_its_ignore(tmp_path):
+    (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
 
     ensure_workspace_instructions(tmp_path)
 
-    text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
-    assert f"\n{AGENT_INSTRUCTIONS_FILE}\n" in text
+    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "build/\n"
+    assert (tmp_path / ".kvist" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
+def test_a_linked_state_folder_is_not_written_through(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / ".kvist").symlink_to(elsewhere, target_is_directory=True)
+
+    ensure_workspace_instructions(workspace)
+
+    assert not (elsewhere / ".gitignore").exists()
 
 
 def test_role_selects_the_instruction_file():
