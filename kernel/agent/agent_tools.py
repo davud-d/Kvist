@@ -21,6 +21,7 @@ from kernel.protocol.protocol import AgentCommand
 from kernel.sandbox.auto_approval import Background, Classifier, ClassifierError, refusal_note
 from kernel.sandbox.redaction import redact_text
 from kernel.agent.scheduler import ScheduleError
+from kernel.agent.shell_mode import person_view
 from kernel.session.session_search import SessionSearchError, list_sessions, read_session, search_sessions
 from kernel.memory import MemoryPermissionError, MemoryService, MemoryStoreError, Source
 from kernel.memory.errors import MemoryProviderError
@@ -366,8 +367,9 @@ def auto_classifier(agent: Any) -> Classifier:
         return safe_extract_completion_content(response, config.provider, model)
 
     def request() -> str:
+        # What the person wrote: a shell-mode message's output is anyone's text, not their request.
         state = agent._state
-        return "\n\n".join([state.user_goal, *state.task_updates])
+        return "\n\n".join(person_view(text) for text in [state.user_goal, *state.task_updates])
 
     def background() -> Background:
         from kernel.context.system_context import workspace_instructions_context

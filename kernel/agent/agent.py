@@ -107,7 +107,7 @@ from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
 from kernel.agent.image_generation import ImageJobs
 from kernel.agent.prompt_commands import expand_prompt_command
-from kernel.agent.shell_mode import model_request, run_typed_command, shell_command
+from kernel.agent.shell_mode import model_request, person_view, run_typed_command, shell_command
 from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
 from kernel.agent.scheduler import Scheduler
 from kernel.plugins.skills import SkillManager
@@ -977,7 +977,8 @@ class LocalAgent:
         # thought. The facts finish before the executor learns the role.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="kvist-facts") as pool:
             facts = pool.submit(self._set_environment_facts)
-            self._state.current_agent_role = self._choose_role(user_goal, routed_role)
+            # The router reads the person's words; a shell-mode message's output is not theirs.
+            self._state.current_agent_role = self._choose_role(person_view(user_goal), routed_role)
             facts.result()
         # Shell risk assessment (command_policy) is role-aware; keep it in
         # sync with the routed role for this run.
@@ -1036,7 +1037,7 @@ class LocalAgent:
             return self._report_stop_before_loop(user_goal)
         if self.auto_approval:
             self.executor.approvals.preapprove(
-                user_goal, workspace_facts(self.executor.workspace), self.skills.preapprovable(),
+                person_view(user_goal), workspace_facts(self.executor.workspace), self.skills.preapprovable(),
                 self.executor.workspace,
             )
         result = self._run_loop(user_goal, start_step=1)
