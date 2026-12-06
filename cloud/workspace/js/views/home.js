@@ -1,11 +1,9 @@
 // The home screen: where work starts and where the person comes back to. One question and one field to hand a
-// task over (the project it goes to sits inside the field), and under it only what needs a look, in the order it
-// needs it: tasks waiting for the person, tasks that finished since they last looked, tasks still running, and a
-// few recent ones as the way back. A list with nothing in it is not drawn; a quiet account is just the field.
+// task over (the project it goes to sits inside the field). Sessions and projects live in the drawer beside the
+// home button on the rail, so the screen itself stays quiet: just the field and any notices.
 
-import { homeGroups } from "../attention.js";
-import { openTask, pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
-import { account, duration, firstLine, onAccount, projectName } from "../cloud.js";
+import { pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
+import { account, onAccount, projectName } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { mountHints } from "../hints.js";
@@ -14,7 +12,6 @@ import { imageGoal, mountAttachments } from "./attachments.js";
 import { attachCommandHint, offeredCommands } from "./commands.js";
 import { modelFamily } from "../models.js";
 import { mountNotices } from "./notices.js";
-import { taskRow } from "./palette.js";
 import { openProjectDialog } from "./project-dialog.js";
 import { fieldMenus, runPicks } from "./run-picks.js";
 
@@ -33,19 +30,6 @@ function paintQuestion(title, line) {
   const words = lines.length ? t(lines[VISIT % lines.length]) : "";
   line.textContent = words;
   line.hidden = !words;
-}
-
-/** What a waiting task waits for, in the person's words. */
-function waitingFor(task) {
-  if (task.status === "waiting_for_user") return t("asks you");
-  return task.reason ? `${t("paused")}: ${t(`pause: ${task.reason}`)}` : t("paused");
-}
-
-const plainLine = (text) => firstLine(String(text ?? "").replace(/[`*#>]/g, ""));
-
-function section(title, rows) {
-  if (!rows.length) return null;
-  return h("section", { class: "home-section" }, h("h2", { class: "home-section-title" }, title, h("span", { class: "count" }, String(rows.length))), h("div", { class: "home-rows" }, rows));
 }
 
 // The project a new task goes to: the person's last choice while it exists, else the newest project.
@@ -86,10 +70,9 @@ export function mountHome(root) {
   attachCommandHint(input, composer, () => submit(), () =>
     offeredCommands(account.commands.manifest, account.commands.hidden).filter((command) => pageCommandWithoutTask(command.name)));
   const notices = h("div", { class: "notices" });
-  const lists = h("div", { class: "home-lists" });
   const title = h("h1", { class: "home-title", id: "home-title" }, t("home title"));
   const line = h("p", { class: "home-line" });
-  const inner = h("div", { class: "home-inner" }, title, line, composer, notices, lists);
+  const inner = h("div", { class: "home-inner quiet" }, title, line, composer, notices);
   root.append(inner);
   mountNotices(notices);
 
@@ -135,8 +118,6 @@ export function mountHome(root) {
   });
   send.addEventListener("click", submit);
 
-  const open = (task) => openTask(task);
-
   const redraw = frameThrottle(() => {
     root.hidden = store.mode !== "home";
     if (root.hidden) {
@@ -149,15 +130,6 @@ export function mountHome(root) {
     fill(project, icon("folder", 16), h("span", {}, workspace ? projectName(workspace, account.projects, t("no project")) : t("pick project")), icon("chev", 14));
     paintQuestion(title, line);
     picks.redraw();
-    const groups = homeGroups(account.tasks, store.seen);
-    const content = [
-      section(t("waiting for you"), groups.waiting.map((task) => taskRow(task, { detail: waitingFor(task), onclick: () => open(task) }))),
-      section(t("while you were away"), groups.unseen.map((task) => taskRow(task, { detail: plainLine(task.final_message) || t(task.status), onclick: () => open(task) }))),
-      section(t("in progress"), groups.running.map((task) => taskRow(task, { detail: t("running"), onclick: () => open(task) }))),
-      section(t("recent"), groups.recent.map((task) => taskRow(task, { detail: task.used_seconds >= 60 ? duration(task.used_seconds) : "", onclick: () => open(task) }))),
-    ].filter(Boolean);
-    fill(lists, content);
-    inner.classList.toggle("quiet", content.length === 0);
   });
   subscribe((change) => {
     redraw();

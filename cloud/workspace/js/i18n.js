@@ -449,7 +449,7 @@ const EN = {
   "bad_project_name": "Letters, digits, spaces, dots and hyphens, up to 60 characters, no \"/\" or \"\\\\\".",
   "bad_repo": "That is not a repository link.", "no github repos": "No accessible repositories found. Create a project by name.",
   "github sign in again": "Sign in with GitHub again to see your repositories.", "github unreachable": "GitHub is not answering. Try again.",
-  "projects": "Projects", "add project": "Add project",
+  "projects": "Projects", "sessions": "Sessions", "add project": "Add project",
   "status ready": "ready", "status asleep": "asleep", "status working": "working", "status waiting_for_you": "waiting for you",
   "status creating": "creating", "status waking": "waking up", "status error": "error", "status sleeping": "going to sleep", "status none": "none",
   "kind grant": "Plan hours", "kind purchase": "Bought hours", "kind refund": "Refund", "kind usage": "Agent work",
