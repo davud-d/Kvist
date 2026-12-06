@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from contextvars import ContextVar
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
 from urllib.request import Request, urlopen
 
@@ -111,6 +113,43 @@ def google_login(keys: dict, *, timeout: float = 300) -> dict:
     return {"tokens": tokens, "scopes": ["gmail.modify"]}
 
 
+_GMAIL_PROFILE_REASONS = {
+    "SERVICE_DISABLED": "Enable Gmail API in the Google Cloud project that owns this OAuth client, then retry /gmail.",
+    "accessNotConfigured": "Enable Gmail API in the Google Cloud project that owns this OAuth client, then retry /gmail.",
+    "ACCESS_TOKEN_SCOPE_INSUFFICIENT": "Run /gmail again and grant Gmail access.",
+    "insufficientPermissions": "Run /gmail again and grant Gmail access.",
+    "domainPolicy": "Ask your Google Workspace administrator to allow Gmail API access for this app.",
+    "failedPrecondition": "Check that Gmail is available for the selected Google account.",
+    "dailyLimitExceeded": "Check the Gmail API quota in the OAuth client's Google Cloud project.",
+    "rateLimitExceeded": "Gmail API rate limit reached; retry later.",
+    "userRateLimitExceeded": "Gmail API rate limit reached; retry later.",
+}
+
+
+def _gmail_profile_http_hint(exc: HTTPError) -> str:
+    # Report recognized reason codes only. The response can contain private data.
+    try:
+        with exc:
+            body = json.loads(exc.read(64 * 1024))
+    except (OSError, ValueError, HTTPException):
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        for field in ("details", "errors"):
+            entries = error.get(field)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                reason = entry.get("reason") if isinstance(entry, dict) else None
+                if isinstance(reason, str) and reason in _GMAIL_PROFILE_REASONS:
+                    return f"{reason}: {_GMAIL_PROFILE_REASONS[reason]}"
+    if exc.code == 401:
+        return "Google rejected the access token; repeat authorization with /gmail."
+    if exc.code == 429 or 500 <= exc.code < 600:
+        return "Retry /gmail later."
+    return "Google did not provide a recognized reason."
+
+
 def _gmail(root: Path) -> dict:
     node, npm = shutil.which("node"), shutil.which("npm")
     if not node or not npm:
@@ -131,10 +170,15 @@ def _gmail(root: Path) -> dict:
     try:
         with urlopen(request, timeout=30) as response:
             profile = json.load(response)
-    except (OSError, ValueError):
-        raise RuntimeError("Gmail profile check failed. Enable Gmail API and reconnect.") from None
-    account = profile.get("emailAddress")
-    if not account:
+    except HTTPError as exc:
+        hint = _gmail_profile_http_hint(exc)
+        raise RuntimeError(f"Gmail profile check failed (HTTP {exc.code}). {hint}") from None
+    except (OSError, HTTPException):
+        raise RuntimeError("Could not reach the Gmail profile API. Check your network and retry /gmail.") from None
+    except ValueError:
+        raise RuntimeError("Gmail returned an invalid profile response. Retry /gmail.") from None
+    account = profile.get("emailAddress") if isinstance(profile, dict) else None
+    if not isinstance(account, str) or not account:
         raise RuntimeError("Gmail did not return an account identity.")
     # Keep a previous connected account intact until all authorization checks pass.
     login = root / ("account-" + secrets.token_hex(8))

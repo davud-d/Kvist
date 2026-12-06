@@ -405,3 +405,76 @@ def test_telegram_browser_login_shows_errors_and_resends_on_the_page(monkeypatch
     assert 'CodeInvalid: The code is invalid' in replies[0]
     assert 'Send the code another way' in replies[0]
     assert replies[2] == '<!doctype html><html><meta charset=\'utf-8\'><title>Kvist login</title><meta name=\'viewport\' content=\'width=device-width,initial-scale=1\'><body>connected</body></html>'
+
+
+@pytest.fixture
+def gmail_setup(tmp_path, monkeypatch):
+    root = tmp_path / "runtime"
+    keys = tmp_path / "desktop.json"
+    keys.write_text(json.dumps({"installed": {"client_id": "test-client"}}))
+    script = root / "gmail-1.2.4/node_modules/@artymclabin/gmail-mcp/dist/index.js"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    monkeypatch.setattr(connect.shutil, "which", lambda name: name)
+    monkeypatch.setattr(connect, "_prompt", lambda _: str(keys))
+    monkeypatch.setattr(connect, "google_login", lambda _: {"tokens": {"access_token": "sample-access"}})
+    return root
+
+
+@pytest.mark.parametrize("status, error_body, expected", [
+    (403, {"details": [{"reason": "SERVICE_DISABLED"}]}, "Enable Gmail API"),
+    (403, {"errors": [{"reason": "accessNotConfigured"}]}, "Enable Gmail API"),
+    (403, {"details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}, "grant Gmail access"),
+    (403, {"errors": [{"reason": "domainPolicy"}]}, "Google Workspace administrator"),
+    (403, {"errors": [{"reason": ["invalid"]}, {"reason": "sample-access"}]}, "did not provide a recognized reason"),
+    (401, None, "repeat authorization"),
+    (503, None, "Retry /gmail later"),
+])
+def test_gmail_profile_http_failure(gmail_setup, monkeypatch, status, error_body, expected):
+    if error_body is None:
+        body = b"not JSON: sample-access"
+    else:
+        body = json.dumps({"error": {"message": "sample-access", **error_body}}).encode()
+
+    def fail(request, timeout):
+        raise HTTPError(request.full_url, status, "sample-access", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(connect, "urlopen", fail)
+    with pytest.raises(RuntimeError) as error:
+        connect._gmail(gmail_setup)
+    message = str(error.value)
+    assert f"HTTP {status}" in message and expected in message
+    assert "sample-access" not in message
+    assert ("Enable Gmail API" in message) == (expected == "Enable Gmail API")
+    assert not list(gmail_setup.glob("account-*"))
+
+
+@pytest.mark.parametrize("body, expected", [
+    (None, "Could not reach"),
+    (b"not JSON", "invalid profile response"),
+    (b"[]", "did not return an account identity"),
+])
+def test_gmail_profile_network_or_invalid_response(gmail_setup, monkeypatch, body, expected):
+    def response(request, timeout):
+        if body is None:
+            raise TimeoutError("sample-access")
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(connect, "urlopen", response)
+    with pytest.raises(RuntimeError, match=expected):
+        connect._gmail(gmail_setup)
+    assert not list(gmail_setup.glob("account-*"))
+
+
+def test_gmail_profile_success_saves_connection(gmail_setup, monkeypatch):
+    def response(request, timeout):
+        assert request.full_url == "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == "Bearer " + "sample-access"
+        return io.BytesIO(b'{"emailAddress":"test@example.com"}')
+
+    monkeypatch.setattr(connect, "urlopen", response)
+    config = connect._gmail(gmail_setup)
+    assert "test@example.com" in config["description"]
+    assert Path(config["env"]["GMAIL_CREDENTIALS_PATH"]).is_file()
+    assert config["confirm_tools"] == ["send_email", "send_draft", "reply_all"]
