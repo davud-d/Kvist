@@ -315,6 +315,17 @@ def test_hello_event_carries_optional_kvist_version():
     assert "kvist_version" not in HelloEvent().to_dict()
 
 
+def test_hello_event_carries_the_approval_switches():
+    payload = HelloEvent(auto_approval=True, edit_mode="accept_edits").to_dict()
+    assert payload["auto_approval"] is True
+    assert payload["edit_mode"] == "accept_edits"
+    # False is a state, not an absence: it must be sent.
+    assert HelloEvent(auto_approval=False).to_dict()["auto_approval"] is False
+    # Additive: unset is omitted, so an old frontend sees no new field.
+    assert "auto_approval" not in HelloEvent().to_dict()
+    assert "edit_mode" not in HelloEvent().to_dict()
+
+
 def test_usage_event_separates_spend_from_context_size():
     payload = UsageEvent(
         input_tokens=9000,

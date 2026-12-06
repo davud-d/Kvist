@@ -40,6 +40,11 @@ class HelloEvent:
     # The folder this core works in, absolute on the machine the core runs on. For a core on a server the proxy adds
     # ``location`` (machine name, a colon, that path), which is what a frontend shows instead of its own stand-in folder.
     workspace: str | None = None
+    # Where the person's two approval switches stand at connection time, so a frontend that shows them (a footer
+    # with the permission mode) starts from the truth: ``auto_approval`` is auto mode, ``edit_mode`` is
+    # "manual" (file edits ask first) or "accept_edits". ``approval_mode`` above is only the launch argument.
+    auto_approval: bool | None = None
+    edit_mode: str | None = None
     type: ClassVar[str] = "hello"
 
     def to_dict(self) -> dict:
@@ -67,6 +72,10 @@ class HelloEvent:
             payload["kvist_version"] = self.kvist_version
         if self.workspace is not None:
             payload["workspace"] = self.workspace
+        if self.auto_approval is not None:
+            payload["auto_approval"] = self.auto_approval
+        if self.edit_mode is not None:
+            payload["edit_mode"] = self.edit_mode
         return payload
 
 

@@ -406,3 +406,24 @@ def test_hello_says_which_folder_the_core_works_in():
 
     agent.executor = SimpleNamespace(workspace="/srv/app")
     assert event_stdio.build_session_hello(agent).to_dict()["workspace"] == "/srv/app"
+
+
+def test_hello_says_where_the_approval_switches_stand():
+    from types import SimpleNamespace
+
+    agent = _ScriptAgent(EventStreamUI(FrontendChannel()), lambda *args: "")
+    # A core without the switches (a fake) sends neither field.
+    plain = event_stdio.build_session_hello(agent).to_dict()
+    assert "auto_approval" not in plain and "edit_mode" not in plain
+
+    agent.auto_approval = True
+    agent.executor = SimpleNamespace(workspace="/srv/app", write_approval_enabled=False)
+    hello = event_stdio.build_session_hello(agent).to_dict()
+    assert hello["auto_approval"] is True
+    assert hello["edit_mode"] == "accept_edits"
+
+    agent.auto_approval = False
+    agent.executor = SimpleNamespace(workspace="/srv/app", write_approval_enabled=True)
+    hello = event_stdio.build_session_hello(agent).to_dict()
+    assert hello["auto_approval"] is False
+    assert hello["edit_mode"] == "manual"

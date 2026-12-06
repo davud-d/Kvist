@@ -94,6 +94,9 @@ def test_launch_runs_real_local_agent_over_ndjson(monkeypatch, tmp_path):
     assert events[0].pop("kvist_version") == kvist_version()
     # The core says which folder it works in, so a frontend can show it.
     assert events[0].pop("workspace") == str(tmp_path.resolve())
+    # Like effort, both mirror the saved preferences: only their shape is stable.
+    assert isinstance(events[0].pop("auto_approval"), bool)
+    assert events[0].pop("edit_mode") in {"manual", "accept_edits"}
     assert events[0] == {
         "type": "hello",
         "protocol_version": 1,

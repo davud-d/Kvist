@@ -122,6 +122,13 @@ def _workspace_of(agent) -> str | None:
     return str(workspace) if workspace else None
 
 
+def _edit_mode_of(agent) -> str | None:
+    enabled = getattr(getattr(agent, "executor", None), "write_approval_enabled", None)
+    if enabled is None:
+        return None
+    return "manual" if enabled else "accept_edits"
+
+
 def build_session_hello(
     agent,
     *,
@@ -151,6 +158,8 @@ def build_session_hello(
         commands=commands,
         kvist_version=kvist_version(),
         workspace=_workspace_of(agent),
+        auto_approval=getattr(agent, "auto_approval", None),
+        edit_mode=_edit_mode_of(agent),
     )
 
 

@@ -376,6 +376,21 @@ def test_mode_dialog_switches_to_accept_edits_and_back(home, agent_factory, monk
     assert _saved("edit_mode") == "manual"
 
 
+def test_permissions_auto_reports_where_auto_mode_stands(home, agent_factory):
+    agent = agent_factory()
+    result, requests, _ = _run_handler("permissions", agent, args=["auto", "on"], answers=[True])
+    assert requests[0].kind == "confirm"
+    assert result.ok and result.effects == {"auto_approval": True}
+    assert agent.auto_approval is True
+
+    result, _, _ = _run_handler("permissions", agent, args=["auto", "off"])
+    assert result.ok and result.effects == {"auto_approval": False}
+
+    # A refused warning leaves it off, and the result says so.
+    result, _, _ = _run_handler("permissions", agent, args=["auto", "on"], answers=[False])
+    assert result.effects == {"auto_approval": False}
+
+
 def test_mode_cancelled_and_unknown_change_nothing(home, agent_factory):
     agent = agent_factory()
     before = agent.executor.write_approval_enabled

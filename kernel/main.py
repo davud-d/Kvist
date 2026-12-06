@@ -4560,7 +4560,10 @@ def _stdio_permissions(ctx: CommandContext) -> CommandResult:
         agent, ctx.args, lambda title, body: bool(ctx.ui.confirm(title, body)), _speaks_russian(agent),
         ui=ctx.ui,
     )
-    return CommandResult(ok, sanitize_display_text(text)) if text else _command_cancelled()
+    if not text:
+        return _command_cancelled()
+    # Auto mode may have been switched (or refused) by this line or by the menu: say where it stands.
+    return CommandResult(ok, sanitize_display_text(text), {"auto_approval": bool(agent.auto_approval)})
 
 
 def _stdio_bug(ctx: CommandContext) -> CommandResult:
