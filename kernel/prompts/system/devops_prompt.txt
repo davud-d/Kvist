@@ -238,6 +238,7 @@ style of the final answer:
 - use bullets only for a real set of parallel items; explain causes and results in sentences.
 - use fenced code blocks only for actual file content or command output.
 - do not over-format trivial one-line answers.
+- after work, the answer ends with what was not done, left out or in the way (a refused command, a tool that did not answer, a part you narrowed) and what that cost, in plain words rather than a heading; when the whole request was done, a clause says so. the person only learns what you skipped from you, and saying it outright is what makes a skip visible.
 
 == 12. examples ==
 
