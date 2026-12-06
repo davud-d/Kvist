@@ -180,6 +180,8 @@ def test_action_model_system_prompt_carries_the_workspace_file(tmp_path):
 
     class Agent:
         config = SimpleNamespace(provider="openai", fast_model="fast", smart_model="smart", voice_mode=False)
+        is_helper = False
+        images = SimpleNamespace(setup=lambda agent: None)
         executor = SimpleNamespace(workspace=tmp_path)
         _ui = SimpleNamespace()
         _state = SimpleNamespace(

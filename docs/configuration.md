@@ -48,10 +48,37 @@ depend on the membership tier.
 
 AnyModel is an ordinary OpenAI-compatible provider (id `anymodel`, key
 `ANYMODEL_API_KEY`) in the same list as the other third-party providers. An
-existing configuration keeps working. One feature depends on it: the
-`generate_image` action draws a picture with its image models and saves it into
-the workspace (`high_quality` selects the better model). It is offered only when
-the session talks to AnyModel.
+existing configuration keeps working. It has built-in image models (see
+**Image generation** below).
+
+### Image generation
+
+The `generate_image` action draws a picture with an image model and saves it
+into the workspace. It is offered only when there is a model to draw with:
+
+- **Built-in models.** These providers come with image models, used when the
+  session talks to them: AnyModel (`cx/gpt-image-2`, high quality
+  `cx/gpt-image-2.5`), OpenAI (`gpt-image-2.6-flare`, high quality
+  `gpt-image-2.6-sunburst`), xAI (`grok-imagine-image-2.0`), OpenCode Zen and
+  OpenCode Go (`grok-imagine-image-2.0`, high quality `gpt-image-2.5-sunburst`,
+  served on OpenCode's `/inference` APIs and paid from the Zen balance). The
+  table is `image_models` in `kernel/llm/catalog.json`.
+- **`/image-model`** chooses another provider and model for any session: a
+  configured OpenAI-compatible provider (core, manual tier or custom), then its
+  built-in models, an image model its catalog lists, or an id typed by hand. It
+  can also turn the tool off. The choice is saved as `image_model` in
+  `~/.kvist/config.json` and the running session takes it from the next
+  request.
+
+The model is called on the OpenAI images endpoint (`/images/generations`). A
+picture returned as a link is downloaded. `high_quality` is offered only when
+there are two models. Models that can animate (GPT Image 2.6, listed in
+`animated_image_models` in the catalog) also offer `animated` (with `frames`,
+2 to 16, and `frame_ms`), which draws an animated GIF. GUIs show it moving, and
+so does Glass.
+
+**ChatGPT Plus/Pro** cannot draw pictures: OpenAI refuses the images endpoint
+to a "Sign in with ChatGPT" token (`401 rejected_by_hardened_oauth_boundary`).
 
 ### ChatGPT Plus/Pro
 

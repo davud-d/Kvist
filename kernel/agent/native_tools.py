@@ -239,7 +239,8 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
         (),
     ),
     # Never in a role prompt's ALLOWED ACTIONS: added only where
-    # image_generation.available holds (an AnyModel session).
+    # image_generation.available holds (image models are set up), without
+    # the optional arguments those models cannot honour (tool_definition_for).
     "generate_image": ToolSpec(
         "Draw a picture from a description with an image model and save it as a new file in the workspace. "
         "It costs the person money and tens of seconds: call it when they asked for a picture or the task "
@@ -249,6 +250,9 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
             "prompt": {"type": "string", "description": "The picture as an art brief: subject, style, composition, colours, any text in it."},
             "path": {"type": "string", "description": "Where to save it, relative to the workspace, without an extension: the file type is the model's. The result gives the final path."},
             "high_quality": {"type": "boolean", "description": "True for a better, slower and dearer picture; leave out for an ordinary one."},
+            "animated": {"type": "boolean", "description": "True for an animated GIF instead of a still picture; only when motion is the point."},
+            "frames": {"type": "integer", "description": "With animated: how many frames, 2 to 16 (default 9)."},
+            "frame_ms": {"type": "integer", "description": "With animated: how long each frame shows, in ms, at least 20 (default 200)."},
         },
         ("prompt", "path"),
     ),

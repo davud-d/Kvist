@@ -4235,6 +4235,15 @@ def _stdio_style(ctx: CommandContext) -> CommandResult:
     )
 
 
+def _stdio_image_model(ctx: CommandContext) -> CommandResult:
+    from kernel.agent import image_model_choice
+
+    if ctx.args:
+        return CommandResult(False, "Usage: image-model")
+    ok, message = image_model_choice.run(ctx.session.agent, ctx.ui)
+    return CommandResult(ok, message)
+
+
 def _session_effects(agent) -> dict:
     return {
         "session": agent.current_session,
@@ -5030,6 +5039,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "web-search-provider": _stdio_web_search_provider,
     "verbose": _stdio_verbose,
     "style": _stdio_style,
+    "image-model": _stdio_image_model,
     "session": _stdio_session,
     "machines": _stdio_machines,
     "remote": _stdio_remote,
@@ -6069,6 +6079,14 @@ def main() -> None:
                             "yellow",
                         )
                     )
+                continue
+
+            if user_goal.lower() == "/image-model":
+                from kernel.agent import image_model_choice
+
+                with paused_interactive_screen(interactive_screen):
+                    ok, text = image_model_choice.run(agent, TerminalBannerUI(console=console, verbose=verbose))
+                console.print(_display_text(text, "green" if ok else "yellow"))
                 continue
 
             if user_goal.lower() == "/new":

@@ -238,7 +238,7 @@ def build_role_system_prompt(
     if offer_end_session and end_session.available(self, role):
         role_prompt = end_session.offer_in_prompt(role_prompt, role)
     if image_generation.available(self, role):
-        role_prompt = image_generation.with_tool_in_prompt(role_prompt)
+        role_prompt = image_generation.with_tool_in_prompt(role_prompt, self.images.setup(self))
     if native_tools:
         role_prompt = native_role_prompt(role_prompt, _load_native_channel_section())
     from kernel.protocol.slash_commands import slash_commands_context

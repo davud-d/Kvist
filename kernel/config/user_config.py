@@ -77,6 +77,8 @@ del _manual_config
 StyleType = Literal["chat", "agents"]
 
 STYLES_KEY = "styles"
+IMAGE_MODEL_KEY = "image_model"
+IMAGE_MODEL_OFF = "off"
 DEFAULT_STYLE = "Default"
 # An agent style name here overrides the saved one; Kvist Cloud starts every task with it set.
 STYLE_ENV = "KVIST_STYLE"
@@ -1114,6 +1116,34 @@ def save_style_configuration(style: str, config_path: Path | None = None) -> boo
 
     _update_user_config(set_style, config_path)
     return True
+
+
+def get_saved_image_model(config_path: Path | None = None) -> tuple[str, str] | None:
+    """What /image-model chose: ``(provider, model)``, None when nothing was chosen.
+
+    An empty model means the provider's built-in image models; the provider
+    ``IMAGE_MODEL_OFF`` means no picture tool at all.
+    """
+    entry = load_user_config(config_path).get(IMAGE_MODEL_KEY)
+    if not isinstance(entry, dict):
+        return None
+    provider, model = entry.get("provider"), entry.get("model", "")
+    if not isinstance(provider, str) or not provider.strip() or not isinstance(model, str):
+        return None
+    return provider.strip(), model.strip()
+
+
+def save_image_model(choice: tuple[str, str] | None, config_path: Path | None = None) -> None:
+    """Remember the image provider and model; None goes back to the session provider's built-in models."""
+
+    def set_choice(config: dict) -> dict:
+        if choice is None:
+            config.pop(IMAGE_MODEL_KEY, None)
+        else:
+            config[IMAGE_MODEL_KEY] = {"provider": choice[0], "model": choice[1]}
+        return config
+
+    _update_user_config(set_choice, config_path)
 
 
 def _normalize_provider_headers(headers: object) -> dict[str, str]:

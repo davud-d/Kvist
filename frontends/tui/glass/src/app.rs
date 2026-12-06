@@ -36,7 +36,7 @@ use crate::pictures::{
 };
 use crate::probe::Caps;
 use crate::protocol;
-use crate::screen::{Feed, load_image};
+use crate::screen::{Feed, Playing, Shown, VERSIONS_PER_PICTURE, load_image};
 use crate::screens;
 use crate::slash::{self, Command, Enter};
 use crate::strings::{self, strings};
@@ -141,7 +141,9 @@ pub struct App {
     /// When the latest picture arrived; it develops from blurred and dark.
     developed_at: Option<Instant>,
     /// A saved picture being decoded for the browser's card.
-    image_in: Option<Receiver<Result<Arc<WebFrame>, String>>>,
+    image_in: Option<Receiver<Result<Vec<Shown>, String>>>,
+    /// An animated GIF on the card, looping until another picture or the browser takes the card.
+    playing: Option<Playing>,
     /// Versions of saved pictures, above any a browser feed reaches, so the
     /// card's textures are never mistaken for a browser frame's.
     image_version: u64,
@@ -269,6 +271,7 @@ impl App {
             screens: Vec::new(),
             screen_url: String::new(),
             image_in: None,
+            playing: None,
             image_pending: false,
             developed_at: None,
             image_version: 1 << 40,
@@ -613,6 +616,7 @@ impl App {
                         Ok(feed) => {
                             self.feed = Some(feed);
                             self.feed_version = 0;
+                            self.playing = None;
                         }
                         Err(error) => self.notify(error, true, now),
                     }
@@ -624,6 +628,7 @@ impl App {
             CoreEvent::ImageDrawing { .. } => {
                 self.feed = None;
                 self.image_in = None;
+                self.playing = None;
                 // The last picture goes; the card waits for the new one.
                 self.web_closed = true;
                 self.image_pending = true;
@@ -641,13 +646,15 @@ impl App {
                 // next frame would otherwise cover it.
                 self.feed = None;
                 self.image_pending = true;
+                self.playing = None;
                 self.image_in = Some(load_image(path.clone(), self.image_version));
-                self.image_version += 1;
+                self.image_version += VERSIONS_PER_PICTURE;
                 self.browser_in.go(1.0, now, 520, Ease::OutBack);
             }
             CoreEvent::ScreenClosed { .. } => {
                 self.feed = None;
                 self.image_in = None;
+                self.playing = None;
                 self.image_pending = false;
                 self.web_closed = true;
                 self.browser_in = Tween::settled(0.0);
@@ -701,8 +708,14 @@ impl App {
         if let Some(incoming) = self.image_in.as_ref() {
             match incoming.try_recv() {
                 Err(TryRecvError::Empty) => {}
-                Ok(Ok(frame)) => {
-                    pictures.set_web(Some(frame));
+                Ok(Ok(mut frames)) => {
+                    // The first frame develops; an animation starts moving once it has.
+                    let first = Arc::clone(&frames[0].frame);
+                    if frames.len() > 1 {
+                        let developed = Duration::from_millis((DEVELOP_STEP_MS * u128::from(DEVELOP_STEPS)) as u64);
+                        self.playing = Some(Playing::new(std::mem::take(&mut frames), now + developed));
+                    }
+                    pictures.set_web(Some(first));
                     self.image_in = None;
                     self.image_pending = false;
                     self.developed_at = Some(now);
@@ -717,6 +730,9 @@ impl App {
                     self.image_pending = false;
                 }
             }
+        }
+        if let Some(frame) = self.playing.as_mut().and_then(|playing| playing.advance(now)) {
+            pictures.set_web(Some(frame));
         }
         if let Some(feed) = self.feed.as_ref() {
             while let Ok(frame) = feed.frames.try_recv() {

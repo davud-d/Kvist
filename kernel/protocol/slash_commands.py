@@ -47,6 +47,11 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         "Tune API pacing, timeouts, retries and model catalog loading",
         aliases=("settings_api", "api"),
     ),
+    SlashCommand(
+        "image-model",
+        "Choose the provider and model the agent draws pictures with, or turn pictures off",
+        aliases=("image_model", "images"),
+    ),
     SlashCommand("role", "Choose auto, coder, devops or chat role"),
     SlashCommand("effort", "Set the model's reasoning effort level"),
     SlashCommand("mode", "Choose manual mode or accept edits mode (file changes go through unasked)"),

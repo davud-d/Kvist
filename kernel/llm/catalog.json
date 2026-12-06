@@ -1004,5 +1004,56 @@
       "zero_label": "",
       "env_var": ""
     }
-  ]
+  ],
+  "image_models": {
+    "_note": "The generate_image tool's built-in models per provider, used when the session's provider is listed here and /image-model chose nothing else. Each is called on the OpenAI images endpoint; base_url replaces the provider's chat URL where its pictures live elsewhere (OpenCode serves them on its native /inference APIs, docs at opencode.ai/docs/zen; one Console key fits Go and Zen, billed to the Zen balance). high_quality is optional; without it the tool has no high_quality argument. Checked Dec 2026.",
+    "anymodel": {
+      "standard": {
+        "model": "cx/gpt-image-2"
+      },
+      "high_quality": {
+        "model": "cx/gpt-image-2.5"
+      }
+    },
+    "openai": {
+      "standard": {
+        "model": "gpt-image-2.6-flare"
+      },
+      "high_quality": {
+        "model": "gpt-image-2.6-sunburst"
+      }
+    },
+    "xai": {
+      "standard": {
+        "model": "grok-imagine-image-2.0"
+      }
+    },
+    "opencode-zen": {
+      "standard": {
+        "model": "grok-imagine-image-2.0",
+        "base_url": "https://opencode.ai/inference/xai/v1"
+      },
+      "high_quality": {
+        "model": "gpt-image-2.5-sunburst",
+        "base_url": "https://opencode.ai/inference/openai/v1"
+      }
+    },
+    "opencode-go": {
+      "standard": {
+        "model": "grok-imagine-image-2.0",
+        "base_url": "https://opencode.ai/inference/xai/v1"
+      },
+      "high_quality": {
+        "model": "gpt-image-2.5-sunburst",
+        "base_url": "https://opencode.ai/inference/openai/v1"
+      }
+    }
+  },
+  "animated_image_models": {
+    "_note": "Image models that draw an animated GIF on the OpenAI images endpoint (output_format gif, frame_count 2-16, frame_duration_ms >= 20; developers.openai.com image-generation guide, Nov 2026). Matched by the id after any gateway prefix such as cx/. generate_image offers its animated argument only when one of these draws.",
+    "models": [
+      "gpt-image-2.6-sunburst",
+      "gpt-image-2.6-flare"
+    ]
+  }
 }

@@ -16,6 +16,8 @@ def test_action_model_uses_current_agent_role_prompt(tmp_path):
 
     class Agent:
         config = SimpleNamespace(provider="openai", fast_model="fast", smart_model="smart", voice_mode=False)
+        is_helper = False
+        images = SimpleNamespace(setup=lambda agent: None)
         executor = SimpleNamespace(workspace=tmp_path)
         _ui = SimpleNamespace()
         _state = SimpleNamespace(
@@ -60,6 +62,8 @@ def test_constitution_precedes_every_acting_role(tmp_path):
         executor=SimpleNamespace(workspace=tmp_path),
         config=SimpleNamespace(end_session_enabled=False, provider="openai", fast_model="gpt-5-mini", smart_model="gpt-5", voice_mode=False),
         _session_styles={},
+        is_helper=False,
+        images=SimpleNamespace(setup=lambda agent: None),
         _ui=SimpleNamespace(),
         _state=SimpleNamespace(current_agent_role="coder", plan_phase="", read_only_goal=False),
     )
@@ -80,6 +84,8 @@ def test_roles_receive_current_command_reference(tmp_path, role):
         executor=SimpleNamespace(workspace=tmp_path),
         config=SimpleNamespace(end_session_enabled=False, provider="openai", fast_model="gpt-5-mini", smart_model="gpt-5", voice_mode=False),
         _session_styles={},
+        is_helper=False,
+        images=SimpleNamespace(setup=lambda agent: None),
         _ui=SimpleNamespace(),
         _state=SimpleNamespace(current_agent_role=role, plan_phase="", read_only_goal=False),
     )
@@ -104,6 +110,8 @@ def test_every_style_and_role_gets_the_shared_voice(agent_factory, style, role):
     from kernel.config.user_config import chat_style_for
 
     agent = agent_factory()
+    # The picture tool adds its block inside the role prompt; this compares the bare one.
+    agent.images.choose(("off", ""))
     agent._session_styles = {"agents": style, "chat": chat_style_for(style)}
     built = build_role_system_prompt(agent, role)
     common = tag_sections((_STYLES_DIR / "common.txt").read_text(encoding="utf-8").strip())

@@ -9,7 +9,7 @@ publish = false
 base64 = "0.23.1"
 crossterm = "0.29.0"
 flate2 = "1.1.10"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }
 libc = "0.2.191"
 pulldown-cmark = { version = "0.13.4", default-features = false }
 ratatui = "0.30.2"

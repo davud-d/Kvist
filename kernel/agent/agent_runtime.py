@@ -748,7 +748,7 @@ def _native_tool_defs(self, role: str) -> list[dict[str, Any]]:
     if end_session.available(self, role):
         tools.append(tool_definition(end_session.ACTION))
     if image_generation.available(self, role):
-        tools.append(tool_definition(image_generation.ACTION))
+        tools.append(image_generation.tool_definition_for(tool_definition(image_generation.ACTION), self.images.setup(self)))
     if self.is_helper:
         # A helper never manages helpers and never asks the person directly:
         # its questions go through the main agent.

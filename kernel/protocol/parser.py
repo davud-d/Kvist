@@ -51,7 +51,7 @@ ALLOWED_ACTIONS = {
     # Offered only by an interactive frontend (end_session.available); the
     # runtime answers it as an unknown tool everywhere else.
     "end_session",
-    # Offered only in an AnyModel session (image_generation.available).
+    # Offered only where image models are set up (image_generation.available).
     "generate_image",
     "skills",
     "memory",
@@ -488,11 +488,16 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
 
     elif action_type == "generate_image":
         require_keys(args, {"prompt", "path"})
-        require_only_allowed_keys(args, {"prompt", "path", "high_quality"})
+        require_only_allowed_keys(args, {"prompt", "path", "high_quality", "animated", "frames", "frame_ms"})
         require_str(args, "prompt")
         require_str(args, "path")
-        if not isinstance(args.get("high_quality", False), bool):
-            raise CommandValidationError("'high_quality' must be a boolean")
+        for flag in ("high_quality", "animated"):
+            if not isinstance(args.get(flag, False), bool):
+                raise CommandValidationError(f"'{flag}' must be a boolean")
+        for number in ("frames", "frame_ms"):
+            value = args.get(number, 1)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise CommandValidationError(f"'{number}' must be an integer")
 
     elif action_type == "skills":
         _validate_skills(args)

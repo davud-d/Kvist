@@ -179,9 +179,11 @@ def test_the_quality_flag_must_be_a_boolean():
     ("devops", "anymodel", True),
     ("reader", "anymodel", False),
     ("chat", "anymodel", False),
-    ("coder", "openai", False),
+    ("coder", "openai", True),
+    ("coder", "opencode-zen", True),
+    ("coder", "deepseek", False),
 ])
-def test_the_tool_is_offered_only_to_a_writing_role_on_anymodel(agent_factory, role, provider, expected):
+def test_the_tool_is_offered_to_a_writing_role_where_the_provider_has_image_models(agent_factory, role, provider, expected):
     assert image_generation.available(agent_factory(provider=provider), role) is expected
 
 
@@ -193,11 +195,32 @@ def test_a_helper_is_not_offered_the_tool(agent_factory):
 
 
 def test_the_prompt_lists_the_tool_with_its_block_and_schema():
-    prompt = image_generation.with_tool_in_prompt(_load_role_prompt("coder"))
+    prompt = image_generation.with_tool_in_prompt(_load_role_prompt("coder"), image_generation.builtin_models("anymodel"))
 
     assert "generate_image: draws a picture" in prompt
     assert 'generate_image: {"prompt": "<str>", "path": "<str, no extension>", "high_quality": false}' in prompt
     assert ", generate_image." in prompt
+    assert "\nanimated:" not in prompt
+
+
+def test_models_that_animate_get_the_animated_arguments_in_prompt_and_tool():
+    setup = image_generation.builtin_models("openai")
+    prompt = image_generation.with_tool_in_prompt(_load_role_prompt("coder"), setup)
+    tool = image_generation.tool_definition_for(tool_definition("generate_image"), setup)
+
+    assert '"high_quality": false, "animated": false, "frames": 9, "frame_ms": 200}' in prompt
+    assert "\nanimated: true draws an animated gif" in prompt
+    assert {"animated", "frames", "frame_ms", "high_quality"} <= set(tool["function"]["parameters"]["properties"])
+
+
+def test_a_single_still_model_has_neither_quality_nor_animation():
+    setup = image_generation.builtin_models("xai")
+    prompt = image_generation.with_tool_in_prompt(_load_role_prompt("coder"), setup)
+    properties = image_generation.tool_definition_for(tool_definition("generate_image"), setup)["function"]["parameters"]["properties"]
+
+    assert 'generate_image: {"prompt": "<str>", "path": "<str, no extension>"}' in prompt
+    assert "\nhigh_quality:" not in prompt and "\nanimated:" not in prompt
+    assert not {"high_quality", "animated", "frames", "frame_ms"} & set(properties)
 
 
 def test_the_call_parses_and_the_native_tool_matches():
@@ -323,3 +346,157 @@ def test_the_start_answer_tells_the_model_not_to_poll_or_end_incomplete(agent_fa
     assert "do not poll" in note
     assert "Do not mark that answer incomplete" in note
     assert "a stopped task is not woken" in note
+
+
+def _gif(frames: int = 3) -> bytes:
+    import io
+
+    from PIL import Image
+
+    pictures = [Image.new("RGB", (64, 64), (index * 60, 0, 0)) for index in range(frames)]
+    output = io.BytesIO()
+    pictures[0].save(output, format="GIF", save_all=True, append_images=pictures[1:], duration=120, loop=0)
+    return output.getvalue()
+
+
+def test_an_animated_gif_is_asked_for_saved_and_previewed_as_a_moving_picture(agent_factory, tmp_path):
+    agent = agent_factory(provider="openai")
+    agent.client = SimpleNamespace(images=FakeImages(_gif()))
+    agent._ui = RecordingUI()
+
+    result = _call(agent, prompt="a bouncing ball", path="ball", animated=True, frames=3, frame_ms=120)
+
+    assert result["ok"] is True
+    assert result["data"]["path"] == "ball.gif"
+    assert result["data"]["frames"] == 3
+    [request] = agent.client.images.requests
+    assert request["model"] == "gpt-image-2.6-flare"
+    assert request["extra_body"] == {"output_format": "gif", "frame_count": 3, "frame_duration_ms": 120}
+    [artifact] = agent._ui.artifacts
+    assert artifact["mime"] == "image/gif"
+    assert artifact["preview"].startswith("data:image/gif;base64,")
+
+
+def test_a_still_picture_gets_a_jpeg_preview(agent_factory):
+    import io
+
+    from PIL import Image
+
+    output = io.BytesIO()
+    Image.new("RGB", (800, 400), (0, 120, 0)).save(output, format="PNG")
+    agent = _agent(agent_factory, output.getvalue())
+
+    _call(agent, prompt="a field", path="field")
+
+    assert agent._ui.artifacts[0]["preview"].startswith("data:image/jpeg;base64,")
+
+
+def test_a_model_that_cannot_animate_refuses_a_gif(agent_factory, tmp_path):
+    result = _call(_agent(agent_factory), prompt="a bouncing ball", path="ball", animated=True)
+
+    assert result["ok"] is False
+    assert "cannot draw an animated GIF" in result["error"]
+
+
+@pytest.mark.parametrize("frames,frame_ms", [(1, 200), (17, 200), (9, 10)])
+def test_gif_bounds_are_checked_before_anything_is_paid_for(agent_factory, frames, frame_ms):
+    agent = agent_factory(provider="openai")
+    agent.client = SimpleNamespace(images=FakeImages(_gif()))
+
+    result = _call(agent, prompt="a ball", path="ball", animated=True, frames=frames, frame_ms=frame_ms)
+
+    assert result["ok"] is False
+    assert agent.client.images.requests == []
+
+
+def test_a_picture_given_as_a_link_is_fetched(agent_factory, tmp_path, monkeypatch):
+    agent = agent_factory(provider="anymodel")
+    agent.client = SimpleNamespace(images=SimpleNamespace(
+        generate=lambda **request: SimpleNamespace(data=[SimpleNamespace(b64_json=None, url="https://x/fox.png")])
+    ))
+    monkeypatch.setattr(image_generation, "_download", lambda model, url, timeout: PNG)
+
+    result = _call(agent, prompt="a red fox", path="fox")
+
+    assert result["data"]["path"] == "fox.png"
+    assert (tmp_path / "fox.png").read_bytes() == PNG
+
+
+def test_a_chosen_provider_draws_through_its_own_client(agent_factory, monkeypatch):
+    agent = _agent(agent_factory)
+    other = SimpleNamespace(images=FakeImages(PNG))
+    built: list[tuple[str, str]] = []
+    monkeypatch.setattr(image_generation, "_provider_client", lambda provider, base_url: built.append((provider, base_url)) or other)
+    agent.images.choose(("opencode-zen", "gpt-image-2.5-sunburst"))
+
+    _call(agent, prompt="a red fox", path="fox")
+    _call(agent, prompt="a red fox", path="fox2", high_quality=True)
+
+    # A built-in model chosen by name keeps the address it is served at; the client is built once.
+    assert built == [("opencode-zen", "https://opencode.ai/inference/openai/v1")]
+    assert [request["model"] for request in other.images.requests] == ["gpt-image-2.5-sunburst"] * 2
+    assert agent.client.images.requests == []
+
+
+def test_pictures_turned_off_remove_the_tool_even_on_anymodel(agent_factory):
+    agent = agent_factory(provider="anymodel")
+    agent.images.choose(("off", ""))
+
+    assert image_generation.available(agent, "coder") is False
+
+
+def test_a_saved_choice_is_read_from_the_config(agent_factory):
+    from kernel.config.user_config import save_image_model
+
+    save_image_model(("xai", ""))
+    agent = agent_factory(provider="deepseek")
+
+    setup = agent.images.setup(agent)
+    assert setup is not None and setup.provider == "xai" and setup.standard.model == "grok-imagine-image-2.0"
+
+
+class DialogUI:
+    def __init__(self, answers: list) -> None:
+        self.answers = answers
+        self.asked: list[tuple[str, list]] = []
+
+    def choose_option(self, title, options, current_value="", help_text=""):
+        self.asked.append((title, [option["value"] for option in options]))
+        return self.answers.pop(0)
+
+    def prompt_text(self, title, current_value="", help_text=""):
+        self.asked.append((title, []))
+        return self.answers.pop(0)
+
+
+def test_the_dialog_saves_a_typed_model_and_the_session_takes_it(agent_factory, monkeypatch):
+    from kernel.agent import image_model_choice
+    from kernel.config.user_config import get_saved_image_model
+
+    monkeypatch.setattr(image_model_choice, "drawing_providers", lambda session: ["together"])
+    monkeypatch.setattr(image_model_choice, "_catalog_image_models", lambda provider: [])
+    agent = agent_factory(provider="deepseek")
+    ui = DialogUI(["together", "black-forest-labs/FLUX.1-schnell"])
+
+    ok, message = image_model_choice.run(agent, ui)
+
+    assert ok is True and "FLUX.1-schnell" in message
+    assert ui.asked[0][1] == ["auto", "together", "off"]
+    assert get_saved_image_model() == ("together", "black-forest-labs/FLUX.1-schnell")
+    assert agent.images.setup(agent).standard.model == "black-forest-labs/FLUX.1-schnell"
+
+
+def test_the_dialog_offers_built_in_and_catalog_models_and_cancel_changes_nothing(agent_factory, monkeypatch):
+    from kernel.agent import image_model_choice
+    from kernel.config.user_config import get_saved_image_model
+
+    monkeypatch.setattr(image_model_choice, "drawing_providers", lambda session: ["openai"])
+    monkeypatch.setattr(image_model_choice, "_catalog_image_models", lambda provider: ["gpt-image-2.6-flare", "dall-e-3"])
+    agent = agent_factory(provider="anymodel")
+    ui = DialogUI(["openai", None])
+
+    ok, _message = image_model_choice.run(agent, ui)
+
+    assert ok is False
+    assert ui.asked[1][1] == ["__builtin__", "dall-e-3", "__other__"]
+    assert get_saved_image_model() is None
