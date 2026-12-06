@@ -43,7 +43,8 @@ def test_terminal_allows_common_read_only_command(
         (["echo", "$(whoami)"], "Command substitution"),
         # Outside the workspace and never granted: only a run asks about such a path.
         (["cat", "../secret"], "granted"),
-        (["echo", "/etc/passwd"], "was not granted"),
+        # On Windows a path without a drive is not absolute, so it is refused before any grant is looked up.
+        (["echo", "/etc/passwd"], "full absolute path" if os.name == "nt" else "was not granted"),
         (["sed", "-i", "s/a/b/", "file"], "In-place"),
     ],
 )

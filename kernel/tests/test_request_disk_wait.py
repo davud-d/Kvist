@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from kernel.context.git_facts import GitFacts
 from kernel.session.agent_logging import get_active_session_path, save_active_session
-from kernel.session.durable_json import read_json_object, write_json_object
+from kernel.session.durable_json import _exclusive_path_lock, read_json_object, write_json_object
 
 
 def test_facts_read_in_time_are_returned_as_they_are():
@@ -51,9 +51,12 @@ def test_a_request_takes_the_read_made_ahead_of_it_once():
 
 
 def test_only_the_primary_of_a_durable_write_is_flushed(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    # On Windows the first lock of a path writes and flushes its lock file once; that is not the write's own flush.
+    with _exclusive_path_lock(path, tmp_path):
+        pass
     flushed = []
     monkeypatch.setattr(os, "fsync", flushed.append)
-    path = tmp_path / "state.json"
 
     write_json_object(path, {"step": 1}, boundary=tmp_path)
     durable = len(flushed)
