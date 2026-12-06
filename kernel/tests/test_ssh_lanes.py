@@ -229,12 +229,14 @@ def test_a_connection_that_went_quiet_without_being_closed_stops_counting_as_an_
 
 
 def test_a_connection_that_keeps_pinging_stays(lane_core, monkeypatch):
-    monkeypatch.setattr(daemon_module, "_SILENT_SECONDS", 0.4)
+    # The window is wide next to the ping gap so a busy CI runner's pause does not read as silence;
+    # the pings still span more than twice the window.
+    monkeypatch.setattr(daemon_module, "_SILENT_SECONDS", 1.0)
     core = lane_core()
     alive = core.client("alive")
     alive.wait_for(is_type(wire.ATTACHED))
 
-    for _ in range(8):
+    for _ in range(25):
         alive.ping()
         time.sleep(0.1)
 
