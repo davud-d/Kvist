@@ -25,17 +25,24 @@ function ordered(query) {
   return all.sort((a, b) => rank(a) - rank(b) || (timeOf(a) < timeOf(b) ? 1 : -1));
 }
 
-/** One task as a row: its signal, its name, a line under it (the project unless `detail` says more), when. */
-export function taskRow(task, { onclick, selected = false, detail = "" } = {}) {
+/**
+ * One task as a row: its signal, its name, a line under it (the project unless `detail` says more), when.
+ * `showProject: false` drops the project under the name, for a row that already stands inside it.
+ */
+export function taskRow(task, { onclick, selected = false, detail = "", showProject = true } = {}) {
   const signal = rowSignal(task, store.seen);
   const project = projectName(workspaceOf(task), account.projects, t("no project"));
+  const sub = [
+    showProject ? h("span", { class: "task-row-project" }, project) : null,
+    detail ? h("span", { class: "task-row-detail" }, detail) : null,
+  ].filter(Boolean);
   return h(
     "button",
     { class: `task-row${selected ? " on" : ""}`, type: "button", onclick, data: { id: String(task.id) } },
     h("span", { class: `signal ${signal}` }, signal === "running" ? spinner() : null),
     h("span", { class: "task-row-main" },
       h("span", { class: "task-row-title" }, titleOf(task) || t("new task")),
-      h("span", { class: "task-row-sub" }, h("span", { class: "task-row-project" }, project), detail ? h("span", { class: "task-row-detail" }, detail) : null)),
+      sub.length ? h("span", { class: "task-row-sub" }, sub) : null),
     h("span", { class: "task-row-time" }, relativeTime(timeOf(task), lang.current)),
   );
 }

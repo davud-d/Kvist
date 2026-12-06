@@ -2,12 +2,12 @@
 // every task (search), and at the bottom the server and the settings. Each has a word under its icon, because
 // an icon alone does not say "server". The home button carries the one dot that says something needs a look:
 // yellow when a task waits for the person, blue when one finished since they last looked. Hovering the home
-// button (or focusing it) opens the drawer beside it: projects to choose for the next task, and sessions to
-// open back.
+// button (or focusing it) opens the drawer beside it: every project with the sessions that live in it hanging
+// under it, and the project a new task goes to marked with a check.
 
 import { needsYou, railSignal } from "../attention.js";
 import { goHome, openTask } from "../actions.js";
-import { WORKING, account, displayState, onAccount } from "../cloud.js";
+import { WORKING, account, displayState, onAccount, projectName, workspaceOf } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { setPref, setSheet, store, subscribe } from "../store.js";
@@ -33,36 +33,66 @@ function orderedSessions() {
   return [...account.tasks].sort((a, b) => rank(a) - rank(b) || (timeOf(a) < timeOf(b) ? 1 : -1));
 }
 
-/** The drawer beside the home button: projects (the one a new task goes to) and sessions. */
+/**
+ * Every project with its sessions, newest first inside each. A project with no sessions is kept: it is where
+ * the next task goes. Sessions from before projects existed, or from a project that is gone, get a group of
+ * their own instead of disappearing.
+ */
+function projectGroups() {
+  const sessions = orderedSessions();
+  const known = new Set(account.projects.map((project) => String(project.id)));
+  const groups = account.projects.map((project) => ({
+    id: String(project.id),
+    name: project.name,
+    pickable: true,
+    sessions: sessions.filter((task) => workspaceOf(task) === String(project.id)),
+  }));
+  const loose = new Map();
+  for (const task of sessions) {
+    const id = workspaceOf(task);
+    if (known.has(id)) continue;
+    if (!loose.has(id)) loose.set(id, { id, name: projectName(id, account.projects, t("no project")), pickable: false, sessions: [] });
+    loose.get(id).sessions.push(task);
+  }
+  return [...groups, ...loose.values()];
+}
+
+/** The drawer beside the home button: projects, each with its sessions under it. */
 function mountHomeDrawer(home) {
   const nav = h("div", { class: "home-nav" });
   const drawer = h("div", { class: "home-drawer", hidden: true });
-  const projectsBody = h("div", { class: "drawer-rows" });
-  const sessionsBody = h("div", { class: "drawer-rows" });
-  drawer.append(h("div", { class: "drawer-head" }, t("projects")), projectsBody, h("div", { class: "drawer-sep" }), h("div", { class: "drawer-head" }, t("sessions")), sessionsBody);
+  const body = h("div", { class: "drawer-rows" });
+  drawer.append(h("div", { class: "drawer-head" }, t("projects")), body);
   nav.append(home, drawer);
 
   const open = () => { drawer.hidden = false; };
   const close = () => { drawer.hidden = true; };
 
+  /** One project: its row (a button while it can take the next task) and its sessions under it. */
+  const group = (item, chosen) => {
+    const picked = item.pickable && item.id === chosen;
+    let check = null;
+    if (picked) {
+      check = icon("check", 16);
+      check.classList.add("pick");
+    }
+    const name = h("span", { class: "drawer-project-name" }, item.name);
+    const head = item.pickable
+      ? h("button", {
+        class: `drawer-project${picked ? " on" : ""}`, type: "button", "aria-pressed": String(picked), title: t("project"),
+        onclick: () => { setPref("project", item.id); close(); },
+      }, icon("folder", 16), name, check)
+      : h("div", { class: "drawer-project" }, icon("folder", 16), name);
+    const sessions = item.sessions.length
+      ? h("div", { class: "drawer-sessions" }, item.sessions.map((task) => taskRow(task, { showProject: false, onclick: () => { close(); openTask(task); } })))
+      : h("p", { class: "drawer-empty" }, t("no project tasks"));
+    return h("div", { class: "drawer-group" }, head, sessions);
+  };
+
   const paint = () => {
     const chosen = String(store.prefs.project);
-    const projects = account.projects.map((project) => {
-      const id = String(project.id);
-      const picked = id === chosen;
-      let check = null;
-      if (picked) {
-        check = icon("check", 16);
-        check.classList.add("pick");
-      }
-      return h("button", {
-        class: `menu-item${picked ? " on" : ""}`, type: "button", role: "menuitemradio", "aria-checked": String(picked),
-        onclick: () => { setPref("project", id); close(); },
-      }, icon("folder", 16), h("span", {}, project.name), check);
-    });
-    fill(projectsBody, projects.length ? projects : h("p", { class: "drawer-empty" }, t("warn no projects")));
-    const sessions = orderedSessions();
-    fill(sessionsBody, sessions.length ? sessions.map((task) => taskRow(task, { onclick: () => openTask(task) })) : h("p", { class: "drawer-empty" }, t("no tasks yet")));
+    const groups = projectGroups();
+    fill(body, groups.length ? groups.map((item) => group(item, chosen)) : h("p", { class: "drawer-empty" }, t("warn no projects")));
   };
 
   nav.addEventListener("mouseenter", open);
@@ -77,7 +107,7 @@ function mountHomeDrawer(home) {
 }
 
 export function mountRail(root) {
-  const home = railButton("kvist", t("home"), () => goHome(), { title: `${t("home")} (Ctrl+\\)` });
+  const home = railButton("kvist", t("home"), () => goHome(), { title: `${t("home")} (Ctrl+\\\\)` });
   home.classList.add("rail-home");
   const tasks = railButton("list", t("tasks"), () => openPalette(), { title: `${t("all tasks")} (Ctrl+K)` });
   const server = railButton("server", t("server"), () => setSheet({ kind: "server" }));
