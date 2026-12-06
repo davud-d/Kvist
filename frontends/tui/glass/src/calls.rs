@@ -9,7 +9,7 @@ use ratatui::style::Style;
 
 use crate::anim::Ease;
 use crate::app::App;
-use crate::model::{CallState, Item};
+use crate::model::{CallState, Item, typed_shell};
 use crate::strings::strings;
 use crate::text::{self, Line};
 use crate::theme::{self, DUSK, MIST, MOON, ROSEHIP};
@@ -121,7 +121,8 @@ pub fn runs(items: &[Item]) -> Vec<Range<usize>> {
     let mut last = 0;
     for (index, item) in items.iter().enumerate() {
         match item {
-            Item::Tool { .. } => {
+            // The person's own command is not the model's: it is drawn under their line, in no group.
+            Item::Tool { call, .. } if !typed_shell(call) => {
                 start.get_or_insert(index);
                 last = index;
             }

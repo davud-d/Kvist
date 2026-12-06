@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Shell mode: a message that starts with ``!`` is a command the person runs themselves.
 
-It runs like a line typed at the prompt Kvist was started from: the person's own shell, with the core's own
-environment and rights, in the workspace, outside the sandbox and without an approval. The person typed it, so
+It runs like a line typed at the prompt Kvist was started from: with the core's own environment and rights, in
+the workspace, outside the sandbox and without an approval, in a clean zsh (bash, then sh, where there is none). The person typed it, so
 there is nobody left to ask. Every frontend shows it as a ``run_shell`` card (step, live output, result). When it
 ends, the command and its output become the model's request, wrapped in a note that says what they are, so the
 model answers what came out.
@@ -10,6 +10,7 @@ model answers what came out.
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import uuid
 from dataclasses import dataclass
@@ -24,6 +25,10 @@ SHELL_PREFIX = "!"
 _STEP = 0
 # Long enough for a test suite or a build; a stop ends it sooner.
 _TIMEOUT_SECONDS = 600.0
+# A clean shell: no startup files, so a greeting, a prompt theme or a fastfetch in them never lands in the output.
+# The environment still comes from the terminal Kvist was started from, through the core. The person's own login
+# shell is not used: fish, for one, reads its config even with -c.
+_CLEAN_SHELLS = (("zsh", "-f"), ("bash", "--norc", "--noprofile"), ("sh",))
 
 
 @dataclass(slots=True)
@@ -33,6 +38,8 @@ class ShellRun:
     output: str
     timed_out: bool
     stopped: bool
+    # The shell that ran it, by name (zsh, bash, sh, cmd.exe).
+    shell: str
 
 
 def shell_command(goal: str) -> str | None:
@@ -44,10 +51,14 @@ def shell_command(goal: str) -> str | None:
 
 
 def shell_argv(command: str) -> list[str]:
-    """The person's own shell running ``command``, as their terminal would."""
+    """A clean shell running ``command``: zsh, else bash, else sh; cmd on Windows."""
     if os.name == "nt":
         return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/s", "/c", command]
-    return [os.environ.get("SHELL") or "/bin/sh", "-c", command]
+    for name, *flags in _CLEAN_SHELLS:
+        path = shutil.which(name)
+        if path is not None:
+            return [path, *flags, "-c", command]
+    return ["/bin/sh", "-c", command]
 
 
 class _Tail:
@@ -92,9 +103,11 @@ def run_typed_command(agent: Any, command: str) -> ShellRun:
         if watch is not None:
             watch(_STEP, text, call_id)
 
+    argv = shell_argv(command)
+    shell = os.path.basename(argv[0])
     try:
         outcome = run_supervised(
-            shell_argv(command),
+            argv,
             cwd=str(agent.executor.workspace),
             env=dict(os.environ),
             timeout=_TIMEOUT_SECONDS,
@@ -108,13 +121,13 @@ def run_typed_command(agent: Any, command: str) -> ShellRun:
     except (OSError, ProcessSupervisionError) as error:
         message = str(error).strip() or type(error).__name__
         _show_result(agent, args, call_id, {"ok": False, "error": message})
-        return ShellRun(command, None, message, timed_out=False, stopped=False)
+        return ShellRun(command, None, message, timed_out=False, stopped=False, shell=shell)
     output = tail.text()
     if outcome.timed_out:
         output += f"\n[Timeout: stopped after {int(_TIMEOUT_SECONDS)} s]"
     data = {"returncode": outcome.returncode, "stdout": output, "stderr": ""}
     _show_result(agent, args, call_id, {"ok": outcome.returncode == 0 and not outcome.timed_out, "data": data})
-    return ShellRun(command, outcome.returncode, output, outcome.timed_out, outcome.cancelled)
+    return ShellRun(command, outcome.returncode, output, outcome.timed_out, outcome.cancelled, shell)
 
 
 def _show_result(agent: Any, args: dict[str, Any], call_id: str, feedback: dict[str, Any]) -> None:
@@ -137,7 +150,7 @@ def model_request(run: ShellRun, workspace: str) -> str:
     output = run.output.rstrip() or "(no output)"
     return (
         "[Shell mode: this message is not words to you. The person typed `!` in the input line and ran this "
-        f"command themselves, in their own shell, with their own rights, in {workspace}, outside the sandbox. "
+        f"command themselves, in a clean {run.shell}, with their own rights, in {workspace}, outside the sandbox. "
         "They already saw the output below on their screen and wrote nothing with it: what is theirs to "
         "learn from you is what it means — an error explained, the next step named; a plain result needs "
         "a line, not a look around.]\n"

@@ -34,6 +34,8 @@ export type Item =
   | { id: number; kind: "job"; jobId: string; command: string[]; purpose: string; status: JobEnd; exitCode: number | null; output: string; seconds: number; russian: boolean }
   // What the model was told about background jobs before a request, shown dimmed.
   | { id: number; kind: "job_notice"; text: string; jobIds: string[]; russian: boolean }
+  // What a command typed after "!" printed, right under the person's "! command" line.
+  | { id: number; kind: "shell"; result: ActionResult }
 
 export type JobEnd = Extract<CoreEvent, { type: "job_finished" }>["status"]
 
@@ -103,6 +105,8 @@ export interface State {
   epoch: number
   items: Item[]
   live: Live | null
+  // A command typed after "!" that is still running, and the newest of its output.
+  shell: { callId: string; output: string } | null
   // The aside line that is still streaming; it is committed as an item when it ends.
   aside: { id: string; text: string } | null
   // A run of read-only steps still growing. Static items cannot change once
@@ -196,6 +200,7 @@ export function initialState(effort = "", banner = false): State {
     exploringNames: [],
     exploreSteps: [],
     inflight: [],
+    shell: null,
     queued: [],
     batch: null,
     running: false,
@@ -327,6 +332,11 @@ function push(state: State, item: (id: number) => Item): State {
 function append(state: State, item: (id: number) => Item): State {
   const added = item(state.nextId)
   return { ...state, items: [...state.items, added], nextId: state.nextId + 1 }
+}
+
+// The core names a command typed after "!" `shell-…` (docs/UI_API.md, "Shell mode").
+export function isTypedShell(callId: string | undefined): boolean {
+  return Boolean(callId?.startsWith("shell-"))
 }
 
 // A result names its call; a core older than call ids only names its step.
@@ -572,6 +582,8 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       return { ...state, queued: [...state.queued, { callId: event.call_id, action: event.tool, target }] }
     }
     case "step": {
+      // The person's own command is no call of the model: it gets no card, only its output under their line.
+      if (isTypedShell(event.call_id)) return { ...state, shell: { callId: event.call_id ?? "", output: "" } }
       state = withoutQueued(state, event.call_id)
       const args = event.action_args ?? {}
       const kind = EXPLORE_KIND[event.action_type]
@@ -610,8 +622,14 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       const call: Inflight = { step: event.step, callId, planStep: event.plan_step, action: event.action_type, args, note: event.action_description ?? "", batchIndex, at: now }
       return { ...flushed, inflight: [...flushed.inflight, call], batch, justReasoned: false }
     }
-    case "action_result":
-      return onActionResult(state, event)
+    case "action_output":
+      if (!state.shell || state.shell.callId !== event.call_id) return state
+      return { ...state, shell: { ...state.shell, output: event.output } }
+    case "action_result": {
+      if (!state.shell || state.shell.callId !== event.call_id) return onActionResult(state, event)
+      const result: ActionResult = { ok: event.ok, summary: event.summary, output: event.output, exit_code: event.exit_code, path: event.path, first_line: event.first_line }
+      return push({ ...state, shell: null }, (id) => ({ id, kind: "shell", result }))
+    }
     case "sandbox_notice":
       return push(state, (id) => ({ id, kind: "note", tone: "info", text: event.note }))
     case "stream_start":
@@ -825,7 +843,7 @@ export function reduce(state: State, action: Action): State {
     case "answered":
       return { ...state, pending: null }
     case "core_exit": {
-      const next = { ...settle(state), jobs: stopRunning(state.jobs, Date.now()), exploreSteps: [], batch: null, running: false, live: null, aside: null, status: null, pending: null, command: null, turnCommand: null }
+      const next = { ...settle(state), jobs: stopRunning(state.jobs, Date.now()), exploreSteps: [], batch: null, running: false, live: null, shell: null, aside: null, status: null, pending: null, command: null, turnCommand: null }
       if (action.expected) return next
       return push(next, (id) => ({ id, kind: "note", tone: "error", text: `The Kvist core stopped unexpectedly (exit code ${action.code ?? "?"}).` }))
     }
@@ -833,6 +851,6 @@ export function reduce(state: State, action: Action): State {
       return { ...state, showDebug: !state.showDebug }
     case "clear":
       // Jobs are kept: /clear empties the screen, and a running job is still running.
-      return { ...state, items: [], exploring: null, exploringNames: [], exploreSteps: [], inflight: [], queued: [], batch: null, justReasoned: false, epoch: state.epoch + 1 }
+      return { ...state, items: [], exploring: null, exploringNames: [], exploreSteps: [], inflight: [], shell: null, queued: [], batch: null, justReasoned: false, epoch: state.epoch + 1 }
   }
 }

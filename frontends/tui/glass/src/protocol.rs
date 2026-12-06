@@ -43,6 +43,7 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
         "final" => vec![CoreEvent::Say(text("message"))],
         "step" => step(event),
         "action_result" => result(event),
+        "action_output" => vec![CoreEvent::Output { call: call_id(event), output: text("output") }],
         "call_begin" if !ENDINGS.contains(&text("tool").as_str()) => {
             let tool = text("tool");
             let label = Some(text("description")).filter(|d| !d.trim().is_empty()).unwrap_or_else(|| tool.clone());

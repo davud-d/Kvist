@@ -712,8 +712,9 @@ the outcome from `command_result`.
 `{"type": "goal", "text": str}` (`stdio-multi`), and `text` is queued as the goal.
 
 **Shell mode (`!`).** A goal that starts with `!` is a command the person runs
-themselves, as in Claude Code: the core runs the rest of the line in their own
-shell (`$SHELL -c`, `COMSPEC /c` on Windows), with the core's own environment
+themselves, as in Claude Code: the core runs the rest of the line in a clean
+shell (`zsh -f -c`, else `bash --norc --noprofile -c`, else `sh -c`; `COMSPEC /c`
+on Windows), so no startup file adds a greeting, with the core's own environment
 and rights, in the workspace, outside the sandbox and without an approval. It
 streams as a `run_shell` call: a `step` (step 0, `call_id` `shell-…`, no
 `action_description`, so show `action_args.command`), `action_output`, then
@@ -723,7 +724,9 @@ the model answers in the same turn. A stop (`cancel`) ends the command; the run
 is kept in the session and the model is not woken. The journal keeps the line as
 typed (`!npm test`). A frontend only marks the mode: `!` typed into an empty
 input switches it (the `!` is not part of the text; Backspace, Esc or Ctrl+U on
-the empty input leave), and the text is sent with the `!` put back.
+the empty input leave), and the text is sent with the `!` put back. Kvist's own terminals draw the
+`shell-…` call as Claude Code does: no card, the output hanging from a `⎿` under
+the person's `! command` line.
 
 **Inbound message:** `{"type": "command", "name": str, "args": string[]}`.
 `name` is the slash-command name without the slash (case-insensitive); `args`

@@ -13,7 +13,7 @@ use crate::app::{App, Modal, Pane, Phase};
 use crate::dialog::{Answer, Ask, Body};
 use crate::diff;
 use crate::layout::{self, BROWSER_ASPECT, MARGIN_X};
-use crate::model::{CallState, Helper, HelperState, Item, ToolKind};
+use crate::model::{CallState, Helper, HelperState, Item, ToolKind, typed_shell};
 use crate::markdown;
 use crate::math;
 use crate::models::{ModelPicker, Role, Row};
@@ -566,6 +566,58 @@ fn helper_doing(helper: &Helper) -> &str {
         .map_or(helper.task.as_str(), |call| call.label.as_str())
 }
 
+/// Lines of a typed command's output shown before "… +N lines".
+const TYPED_LINES: usize = 10;
+
+/// What a command typed after "!" printed, hanging from a hook under the person's line, as Claude Code shows it:
+/// while it runs the newest lines and a spinner, once it ends the first lines, the rest a click away.
+/// Returns the row that opens or folds the rest, if there is one.
+#[allow(clippy::too_many_arguments)]
+fn typed_lines(lines: &mut Vec<Line>, call: &str, state: &CallState, output: &str, width: usize, folds: &calls::Folds, now: Instant, ms: u128) -> Option<(usize, Fold)> {
+    let s = strings();
+    let running = *state == CallState::Running;
+    let fold = Fold::Call(call.to_string());
+    let open = folds.openness(&fold, now) > 0.5;
+    let all: Vec<&str> = output.trim_end().lines().collect();
+    let (shown, earlier, later) = if open {
+        (&all[..], 0, 0)
+    } else if running {
+        let start = all.len().saturating_sub(TYPED_LINES);
+        (&all[start..], start, 0)
+    } else {
+        let end = all.len().min(TYPED_LINES);
+        (&all[..end], 0, all.len() - end)
+    };
+    let mut first = true;
+    let mut put = |lines: &mut Vec<Line>, text: &str, color: Color| {
+        for line in text::wrap(&vec![span(text, color)], width.saturating_sub(4).max(8)) {
+            let mut row = vec![span(if first { "  ⎿ " } else { "    " }, DUSK)];
+            first = false;
+            row.extend(line);
+            lines.push(row);
+        }
+    };
+    if earlier > 0 {
+        put(lines, &format!("… {earlier} {}", s.earlier_lines), DUSK);
+    }
+    for line in shown {
+        put(lines, line, FOG);
+    }
+    let mut toggle = None;
+    if later > 0 || (open && all.len() > TYPED_LINES) {
+        toggle = Some((lines.len(), fold));
+        let text = if later > 0 { format!("… +{later} {} {}", s.more_lines, theme::I_CHEVRON) } else { s.fold_output.to_string() };
+        put(lines, &text, DUSK);
+    }
+    match state {
+        CallState::Running => put(lines, theme::spinner(ms), theme::SHELL),
+        CallState::Done { ok: true, .. } if all.is_empty() => put(lines, s.no_output, DUSK),
+        CallState::Done { ok: false, summary, .. } => put(lines, summary, ROSEHIP),
+        CallState::Done { .. } => {}
+    }
+    toggle
+}
+
 /// Builds every line of the conversation for a column `width` wide.
 /// The lines, the display formulas in them, the code blocks' (first line, line count, block index),
 /// and the rows that fold or open something.
@@ -584,6 +636,13 @@ fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcri
         }
         // A call is drawn with the rest of its response's calls, from the first of them.
         let run = runs.iter().find(|run| run.start == index);
+        // The person's own command hangs right under their line.
+        if let Item::Tool { call, state, output, .. } = item
+            && typed_shell(call)
+        {
+            folds.extend(typed_lines(&mut lines, call, state, output, width, &app.session.folds, now, ms));
+            continue;
+        }
         if matches!(item, Item::Tool { .. }) && run.is_none() {
             continue;
         }
@@ -591,12 +650,20 @@ fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcri
             lines.push(Vec::new());
         }
         match item {
+            // A command typed after "!": a terminal's line, the "!" where its prompt would be.
+            Item::User(text) if text.starts_with('!') => {
+                let mark = span("! ", theme::SHELL);
+                let mark = (mark.0, mark.1.add_modifier(Modifier::BOLD));
+                for (n, line) in text::wrap(&vec![span(text[1..].trim(), FOG)], width - 2).into_iter().enumerate() {
+                    let mut row = vec![if n == 0 { mark.clone() } else { span("  ", FOG) }];
+                    row.extend(line);
+                    lines.push(row);
+                }
+            }
             Item::User(text) => {
-                // A shell-mode command keeps the colour it was typed in.
-                let bar = if text.starts_with('!') { theme::SHELL } else { MOON };
                 for raw in text.split('\n') {
                     for line in text::wrap(&vec![span(raw, FOG)], width - 2) {
-                        let mut row = vec![span("▎ ", bar)];
+                        let mut row = vec![span("▎ ", MOON)];
                         row.extend(line);
                         lines.push(row);
                     }
@@ -1631,6 +1698,29 @@ mod tests {
         now += std::time::Duration::from_secs(1);
         let rows = plain(&app, now);
         assert!(rows.iter().any(|row| row.ends_with("Input")) && rows.iter().any(|row| row.ends_with("out of python -V")), "{rows:?}");
+    }
+
+    #[test]
+    fn a_typed_command_is_a_prompt_line_with_its_output_hanging_under_it() {
+        use crate::model::CoreEvent;
+        let mut now = Instant::now();
+        let mut app = App::new(layout::Grid { cols: 120, rows: 36, cw: 10, ch: 20 }, now, std::path::Path::new("/tmp"));
+        app.session.submit("!seq 12".into(), now);
+        app.session.apply(CoreEvent::Step { call: "shell-1".into(), kind: ToolKind::Shell, label: "seq 12".into(), input: "seq 12".into() }, now);
+        app.session.apply(CoreEvent::Output { call: "shell-1".into(), output: "1\n2".into() }, now);
+        let plain = |app: &App, now| -> Vec<String> {
+            transcript_lines(app, 100, now, 0).0.iter().map(|line| line.iter().map(|(s, _)| s.as_str()).collect()).collect()
+        };
+        let rows = plain(&app, now);
+        assert_eq!(rows[..3], ["! seq 12".to_string(), "  ⎿ 1".to_string(), "    2".to_string()], "{rows:?}");
+
+        let output: String = (1..=12).map(|n| format!("{n}\n")).collect();
+        app.session.apply(CoreEvent::Result { call: "shell-1".into(), ok: true, summary: String::new(), diff: None, output }, now);
+        let rows = plain(&app, now);
+        assert!(rows[11].contains("+2") && rows[12].is_empty(), "the command, ten lines, the rest folded: {rows:?}");
+        app.session.folds.toggle(Fold::Call("shell-1".into()), now);
+        now += std::time::Duration::from_secs(1);
+        assert!(plain(&app, now).iter().any(|row| row.ends_with(" 12")), "a click shows the rest");
     }
 
     #[test]

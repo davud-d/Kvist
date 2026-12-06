@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from kernel.agent.shell_mode import ShellRun, model_request, shell_command
+from kernel.agent.shell_mode import ShellRun, model_request, shell_argv, shell_command
 from kernel.tests.conftest import FakeLLMClient, NullUI
 
 unix_only = pytest.mark.skipif(os.name == "nt", reason="the commands are POSIX shell")
@@ -42,9 +42,9 @@ def test_only_a_leading_bang_with_a_command_is_shell_mode():
 
 
 def test_model_request_says_what_the_message_is():
-    request = model_request(ShellRun("npm test", 1, "1 failed\n", timed_out=False, stopped=False), "/w")
+    request = model_request(ShellRun("npm test", 1, "1 failed\n", timed_out=False, stopped=False, shell="zsh"), "/w")
     assert request.startswith("[Shell mode:")
-    assert "ran this command themselves" in request
+    assert "ran this command themselves, in a clean zsh" in request
     assert "$ npm test\nExit code: 1." in request
     assert "1 failed" in request
     assert request.endswith("[End of shell mode output]")
@@ -92,3 +92,27 @@ def test_a_stopped_command_is_kept_and_does_not_wake_the_model(agent_factory, mo
     entry = agent._session_history[-1]
     assert entry["stopped_by_user"] is True
     assert "The person stopped it" in entry["goal"] and "started" in entry["goal"]
+
+
+@unix_only
+def test_commands_run_in_a_clean_zsh_then_bash_then_sh(monkeypatch):
+    found = {"zsh": None, "bash": "/usr/bin/bash", "sh": "/bin/sh"}
+    monkeypatch.setattr("kernel.agent.shell_mode.shutil.which", lambda name: found[name])
+    assert shell_argv("ls") == ["/usr/bin/bash", "--norc", "--noprofile", "-c", "ls"]
+    found["zsh"] = "/usr/bin/zsh"
+    assert shell_argv("ls") == ["/usr/bin/zsh", "-f", "-c", "ls"]
+
+
+@unix_only
+def test_the_login_shell_and_its_startup_files_are_not_used(agent_factory, monkeypatch, tmp_path):
+    monkeypatch.setenv("SHELL", "/usr/bin/fish")
+    monkeypatch.setenv("ZDOTDIR", str(tmp_path))
+    for startup in (".zshenv", ".zshrc"):
+        (tmp_path / startup).write_text("echo GREETING\n")
+    ui = RecordingUI()
+    agent = _agent(agent_factory, monkeypatch, ui)
+
+    agent.run("!echo only-this", routed_role="chat")
+
+    assert "GREETING" not in "".join(ui.output)
+    assert "only-this" in "".join(ui.output)

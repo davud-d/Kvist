@@ -62,15 +62,19 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut previous: Option<&Item> = None;
     for (index, item) in session.items.iter().enumerate() {
-        let tight = matches!((previous, item), (Some(Item::Tool(_)), Item::Tool(_)));
+        // A typed command's output hangs right under the person's line.
+        let tight = matches!((previous, item), (Some(Item::Tool(_)), Item::Tool(_)) | (Some(Item::User(_)), Item::Tool(Tool { typed: true, .. })));
         if previous.is_some() && !tight {
             rows.push(Row::blank());
         }
         match item {
-            // A shell-mode command is the person's too, in the colour of the shell field.
-            Item::User(text) => bubble(&mut rows, text, width, palette, if text.starts_with('!') { palette.shell } else { palette.blue }),
+            Item::User(text) => match text.strip_prefix('!') {
+                Some(command) => shell_line(&mut rows, command, width, palette),
+                None => bubble(&mut rows, text, width, palette, palette.blue),
+            },
             Item::Said { text, tone, .. } => said(&mut rows, text, *tone, width, palette),
             Item::Thought { text, seconds, open } => thought(&mut rows, index, text, *seconds, *open, width, palette),
+            Item::Tool(tool) if tool.typed => typed_rows(&mut rows, index, tool, width, palette),
             Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette),
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
             Item::Ended { role, task, state, .. } => ended_row(&mut rows, index, role, task, *state, width, palette),
@@ -99,6 +103,75 @@ fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette, ground
         rows.push(Row { line: Line::from(spans), x, fill: Some((outer, ground)), target: None, spin: false });
     }
     rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
+}
+
+/// A command the person typed after "!": a terminal's line rather than a bubble, across the column on a raised
+/// ground, the "!" in the colour of the shell field.
+fn shell_line(rows: &mut Vec<Row>, command: &str, width: u16, palette: &Palette) {
+    let ground = Style::default().bg(palette.raised);
+    let mark = (" ! ".to_string(), ground.fg(palette.shell).add_modifier(Modifier::BOLD));
+    let text = (command.trim().to_string(), ground.fg(palette.white));
+    for line in wrap(&[text], usize::from(width.saturating_sub(1)), &[mark], &[("   ".into(), ground)]) {
+        rows.push(Row { line, x: 0, fill: Some((width, palette.raised)), target: None, spin: false });
+    }
+}
+
+/// Lines of a typed command's output shown before "… +N lines".
+const TYPED_LINES: usize = 10;
+
+/// What a typed command printed, hanging from a hook under the person's line, as Claude Code shows it: while it
+/// runs the newest lines and a spinner, once it ends the first lines, the rest a click away.
+fn typed_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette: &Palette) {
+    let g = glyphs();
+    let s = strings();
+    let running = tool.run == Run::Running;
+    let lines: Vec<&str> = tool.output.trim_end().lines().collect();
+    let (shown, earlier, later) = match (running, tool.open) {
+        (_, true) => (&lines[..], 0, 0),
+        (true, false) => {
+            let start = lines.len().saturating_sub(TYPED_LINES);
+            (&lines[start..], start, 0)
+        }
+        (false, false) => {
+            let end = lines.len().min(TYPED_LINES);
+            (&lines[..end], 0, lines.len() - end)
+        }
+    };
+    let hook = (format!("  {} ", g.hook), Style::default().fg(palette.faint));
+    let pad = ("    ".to_string(), Style::default());
+    let more = Style::default().fg(palette.faint);
+    let mut first = true;
+    let mut put = |rows: &mut Vec<Row>, text: String, style: Style, target: Option<usize>| {
+        let lead = if first { hook.clone() } else { pad.clone() };
+        first = false;
+        for (n, line) in wrap(&[(markdown::keep_indent(&text), style)], usize::from(width), &[lead], std::slice::from_ref(&pad)).into_iter().enumerate() {
+            rows.push(Row { line, x: 0, fill: None, target: if n == 0 { target } else { None }, spin: false });
+        }
+    };
+    if earlier > 0 {
+        put(rows, format!("{} {earlier} {}", g.ellipsis, s.earlier_lines), more, None);
+    }
+    for line in shown {
+        put(rows, (*line).to_string(), Style::default().fg(palette.white), None);
+    }
+    if later > 0 {
+        put(rows, format!("{} +{later} {} {}", g.ellipsis, s.more_lines, g.closed), more, Some(index));
+    } else if tool.open && lines.len() > TYPED_LINES {
+        put(rows, g.opened.to_string(), more, Some(index));
+    }
+    if running {
+        // The spinner stands where the next line will come, so a command that prints nothing still shows it works.
+        let x = if first { 2 } else { 4 };
+        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinner[0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true });
+        return;
+    }
+    if lines.is_empty() && tool.run == Run::Done {
+        put(rows, s.no_output.to_string(), more, None);
+    }
+    if tool.run == Run::Failed {
+        let failure = if tool.summary.is_empty() { s.command_failed.to_string() } else { tool.summary.clone() };
+        put(rows, failure, Style::default().fg(palette.red), None);
+    }
 }
 
 fn said(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palette) {
@@ -321,6 +394,27 @@ mod tests {
 
     fn text(rows: &[Row]) -> Vec<String> {
         rows.iter().map(|r| r.line.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn a_typed_command_is_a_line_across_the_column_with_its_output_hanging_under_it() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        let now = Instant::now();
+        session.apply(&json!({"type": "user", "text": "!seq 12"}), now, false);
+        session.apply(&json!({"type": "step", "step": 0, "call_id": "shell-1", "action_type": "run_shell", "action_args": {"command": "seq 12"}, "user_message": ""}), now, false);
+        session.apply(&json!({"type": "action_output", "step": 0, "call_id": "shell-1", "output": "1\n2"}), now, false);
+        let running = layout(&session, 40, &palette);
+        assert_eq!(running[0].x, 0);
+        assert_eq!(running[0].fill, Some((40, palette.raised)));
+        assert_eq!(text(&running)[..3], [" ! seq 12".to_string(), format!("  {} 1", glyphs().hook), "    2".to_string()]);
+        assert!(running.last().is_some_and(|row| row.spin), "a running command shows a spinner");
+
+        let output: String = (1..=12).map(|n| format!("{n}\n")).collect();
+        session.apply(&json!({"type": "action_result", "step": 0, "call_id": "shell-1", "action_type": "run_shell", "ok": true, "summary": "", "output": output, "exit_code": 0}), now, false);
+        let done = text(&layout(&session, 40, &palette));
+        assert_eq!(done.len(), 1 + 10 + 1, "the command, ten lines, and the rest folded");
+        assert!(done.last().is_some_and(|row| row.contains("+2")));
     }
 
     #[test]

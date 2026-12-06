@@ -66,6 +66,8 @@ pub enum CoreEvent {
     /// A call the model has finished writing while it writes the next (`call_begin`); its `Step` follows later.
     CallBegin { call: String, kind: ToolKind, label: String },
     Result { call: String, ok: bool, summary: String, diff: Option<(u32, u32)>, output: String },
+    /// The newest of a running command's output (`action_output`), the whole of it so far.
+    Output { call: String, output: String },
     /// Whole new lines of a write's text while the model is still typing it
     /// (`call_stream`); `line` is where in `field` they begin.
     CallStream { call: String, tool: String, path: String, field: String, line: u32, text: String },
@@ -126,6 +128,11 @@ pub enum Item {
     /// The model's thinking, if the provider passes it on.
     Thought(Thought),
     Error(String),
+}
+
+/// A command the person typed after "!": the core names its call `shell-…` (docs/UI_API.md, "Shell mode").
+pub fn typed_shell(call: &str) -> bool {
+    call.starts_with("shell-")
 }
 
 #[derive(Clone, Debug)]
@@ -261,6 +268,15 @@ impl Session {
                 self.thinking_since = None;
             }
             CoreEvent::Result { call, ok, summary, diff, output } => self.finish_call(&call, CallState::Done { ok, summary, diff }, output, now),
+            CoreEvent::Output { call, output } => {
+                let running = self.items.iter_mut().rev().find_map(|item| match item {
+                    Item::Tool { call: c, state: CallState::Running, output, .. } if *c == call => Some(output),
+                    _ => None,
+                });
+                if let Some(shown) = running {
+                    *shown = output;
+                }
+            }
             CoreEvent::FileChanged { path, added, removed, patch } => self.change_file(path, added, removed, patch, now),
             // Only the side panel shows it (app.rs); the transcript waits for the result.
             CoreEvent::CallStream { .. } => {}

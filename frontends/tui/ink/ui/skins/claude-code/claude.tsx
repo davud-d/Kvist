@@ -248,14 +248,30 @@ function Edit({ item, width }: { item: ToolItem; width: number }) {
   )
 }
 
+// What a shell command printed, under its own header or under the person's "! command" line.
+function ShellBody({ result }: { result: ActionResult }) {
+  const code = result.exit_code
+  if (code !== null && code !== 0) return <Failure result={result} lead={`Error: Exit code ${code}`} />
+  if (!result.ok) return <Failure result={result} />
+  return <Result>{result.output.trim() ? <Lines text={result.output} /> : <Text color={color.dim}>(No content)</Text>}</Result>
+}
+
+// A command typed after "!" that is still running: the newest of its output under the person's line.
+function RunningTyped({ output }: { output: string }) {
+  const { russian } = useContext(ViewContext)
+  const { shown, earlier } = jobTail(output, OUTPUT_LINES)
+  return (
+    <Result>
+      {earlier > 0 ? <Text color={color.dim}>… +{plural(earlier, "line", "lines")}</Text> : null}
+      {shown.length === 0 ? <Text color={color.dim}>{russian ? "Выполняется…" : "Running…"}</Text> : null}
+      {shown.map((line, i) => <Text key={i} wrap="truncate-end">{line || " "}</Text>)}
+    </Result>
+  )
+}
+
 function ToolBody({ item, width }: { item: ToolItem; width: number }) {
   const { result } = item
-  if (item.action === "run_shell") {
-    const code = result.exit_code
-    if (code !== null && code !== 0) return <Failure result={result} lead={`Error: Exit code ${code}`} />
-    if (!result.ok) return <Failure result={result} />
-    return <Result>{result.output.trim() ? <Lines text={result.output} /> : <Text color={color.dim}>(No content)</Text>}</Result>
-  }
+  if (item.action === "run_shell") return <ShellBody result={result} />
   if (!result.ok) return <Failure result={result} />
   switch (item.action) {
     case "write_file":
@@ -411,6 +427,8 @@ export function ClaudeItemView({ item, showDebug }: { item: Item; showDebug: boo
           <Text color={color.dim}>✻ {doneLine(item)}</Text>
         </Box>
       )
+    case "shell":
+      return <ShellBody result={item.result} />
     case "job":
       return <JobEnded item={item} />
     case "job_notice":
@@ -494,6 +512,7 @@ export function ClaudeLiveBody({ state }: { state: State }) {
   return (
     <>
       {state.running && live?.thinking && live.reasoning ? <LiveThought text={live.reasoning} /> : null}
+      {state.shell ? <RunningTyped output={state.shell.output} /> : null}
       {inflight?.action === "run_shell" ? <RunningShell call={inflight} /> : null}
       {inflight && header && inflight.action !== "run_shell" ? (
         <Call tone={color.dim} name={header.name} target={header.target}>

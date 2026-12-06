@@ -281,6 +281,43 @@ function LineCard({ item }: { item: ToolItem }) {
   )
 }
 
+// A command typed after "!": its output hangs under the person's line from a "⎿", as in Claude Code.
+function TypedShell({ children }: { children: ReactNode }) {
+  return (
+    <Box paddingLeft={2}>
+      <Box flexShrink={0}><Text color={color.shell}>⎿  </Text></Box>
+      <Box flexDirection="column" flexGrow={1}>{children}</Box>
+    </Box>
+  )
+}
+
+export function TypedShellOutput({ result }: { result: ActionResult }) {
+  const code = result.exit_code
+  const exited = code !== null && code !== 0
+  const { shown, more } = clipLines(outputLines(result.output), OUTPUT_LINES)
+  return (
+    <TypedShell>
+      {shown.map((line, i) => <Text key={i} wrap="truncate-end">{line || " "}</Text>)}
+      {more > 0 ? <Text color={color.faint}>… {more} more lines</Text> : null}
+      {shown.length === 0 && result.ok ? <Text color={color.faint}>(no output)</Text> : null}
+      {exited ? <Text color={color.err}>exit {code}</Text> : null}
+      {!exited && !result.ok ? <Text color={color.err} wrap="truncate-end">✗ {result.summary}</Text> : null}
+    </TypedShell>
+  )
+}
+
+export function TypedShellRunning({ output, spinner }: { output: string; spinner: string }) {
+  const lines = outputLines(output)
+  const shown = lines.slice(-OUTPUT_LINES)
+  return (
+    <TypedShell>
+      {lines.length > shown.length ? <Text color={color.faint}>… {lines.length - shown.length} earlier lines</Text> : null}
+      {shown.map((line, i) => <Text key={i} wrap="truncate-end">{line || " "}</Text>)}
+      <Text color={color.shell}>{spinner}</Text>
+    </TypedShell>
+  )
+}
+
 export function ToolCard({ item }: { item: ToolItem }) {
   const { columns } = useWindowSize()
   const width = Math.max(20, columns - INDENT - MARGIN)

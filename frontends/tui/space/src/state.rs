@@ -39,6 +39,8 @@ pub struct Tool {
     pub lines: Option<(u32, u32)>,
     pub patch: Option<String>,
     pub open: bool,
+    /// A command the person typed after "!" (the core names its call `shell-…`): it shows as their own line's output.
+    pub typed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -811,7 +813,8 @@ impl Session {
 }
 
 fn new_tool(call: String, action: String, label: String, input: String) -> Tool {
-    Tool { call, action, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false }
+    let typed = call.starts_with("shell-");
+    Tool { call, action, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false, typed }
 }
 
 /// What an approval is about: the command and its reason, or the file of an overwrite and its diff.

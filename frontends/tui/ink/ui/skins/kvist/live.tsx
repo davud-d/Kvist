@@ -6,6 +6,7 @@ import { clip, formatSeconds, lastLines } from "../../../format.js"
 import { actionTarget, exploreSummary, lastInflight, type State } from "../../../state.js"
 import { Markdown, renderInline } from "../../markdown.js"
 import { BAR, color, planStepColor, SPINNER } from "../../theme.js"
+import { TypedShellRunning } from "../../tools.js"
 
 function useNow(active: boolean, every: number): number {
   const [now, setNow] = useState(Date.now())
@@ -74,6 +75,9 @@ export function Live({ state }: { state: State }) {
   const elapsed = state.startedAt ? formatSeconds((now - state.startedAt) / 1000) : ""
   const live = state.live
   const budget = Math.max(4, rows - 14)
+
+  // The person's own command: its output is all there is to show until it ends.
+  if (state.shell) return <TypedShellRunning output={state.shell.output} spinner={spinner} />
 
   return (
     <Box flexDirection="column">

@@ -915,3 +915,15 @@ test("calls the model has finished writing are counted until their step arrives"
   const over = reduce(after, { type: "event", event: { type: "turn_end" } as CoreEvent, now: 1000 })
   assert.equal(over.queued.length, 0)
 })
+
+test("a command typed after ! gets no card: its output grows live and settles under the person's line", () => {
+  const step: CoreEvent = { type: "step", step: 0, plan_step: "", thought: "", user_message: "", action_type: "run_shell", action_args: { command: "ls" }, reasoning_seconds: 0, action_description: "", call_id: "shell-1", batch_id: "shell-1" }
+  const running = feed(step, { type: "action_output", step: 0, output: "a\nb", call_id: "shell-1" })
+  assert.deepEqual(running.inflight, [])
+  assert.deepEqual(running.shell, { callId: "shell-1", output: "a\nb" })
+  const done = reduce(running, { type: "event", event: { type: "action_result", step: 0, action_type: "run_shell", ok: true, summary: "", output: "a\nb\nc", exit_code: 0, path: null, first_line: null, call_id: "shell-1" } })
+  assert.equal(done.shell, null)
+  const last = done.items.at(-1)
+  assert.equal(last?.kind, "shell")
+  assert.equal(last?.kind === "shell" ? last.result.output : "", "a\nb\nc")
+})

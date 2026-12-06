@@ -10,6 +10,11 @@ pub struct Strings {
     pub shell_mode: &'static str,
     /// The empty field in shell mode.
     pub shell_placeholder: &'static str,
+    /// Under a typed command: the lines above the ones shown while it runs, the ones below once it ended.
+    pub earlier_lines: &'static str,
+    pub more_lines: &'static str,
+    pub no_output: &'static str,
+    pub command_failed: &'static str,
     pub placeholder_busy: &'static str,
     /// Before a message held until the turn ends.
     pub queued: &'static str,
@@ -90,6 +95,10 @@ const EN: Strings = Strings {
     placeholder: "Ask anything…  \"/\" for commands",
     shell_mode: "! shell mode · Esc to leave",
     shell_placeholder: "A command for your shell; Kvist reads the output",
+    earlier_lines: "earlier lines",
+    more_lines: "lines",
+    no_output: "(no output)",
+    command_failed: "the command failed",
     placeholder_busy: "Write the next message: it waits for this turn",
     queued: "Waiting for this turn",
     stopped_returned: "Stopped · your message is back in the input",
@@ -166,6 +175,10 @@ const RU: Strings = Strings {
     placeholder: "Спроси что угодно…  «/» — команды",
     shell_mode: "! режим shell · Esc — выйти",
     shell_placeholder: "Команда для твоего shell; Kvist прочитает вывод",
+    earlier_lines: "строк выше",
+    more_lines: "строк",
+    no_output: "(вывода нет)",
+    command_failed: "команда не удалась",
     placeholder_busy: "Пиши следующее: оно подождёт этот ход",
     queued: "Ждёт этот ход",
     stopped_returned: "Остановлено · сообщение вернулось в поле ввода",
