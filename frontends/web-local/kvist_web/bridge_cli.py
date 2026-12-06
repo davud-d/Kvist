@@ -178,7 +178,9 @@ def _start_bridge() -> dict:
         kwargs["env"] = environment
     if os.name == "nt":
         kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0)
+            # Not DETACHED_PROCESS: a one-file build re-launches itself, and without a console
+            # of its own that second process gets a visible window.
+            getattr(subprocess, "CREATE_NO_WINDOW", 0)
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         )
     else:

@@ -53,7 +53,9 @@ def enabled(env: dict[str, str] | None = None) -> bool:
 def _spawn_detached(argv: list[str]) -> None:
     options: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if sys.platform == "win32":
-        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        # A hidden console of its own, not DETACHED_PROCESS: a one-file build re-launches itself, and a console
+        # program started from a process with no console at all gets a visible window that stays open.
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
     # The controller asks the owner in a window of the desktop, so it keeps this process's environment (DISPLAY and the like).

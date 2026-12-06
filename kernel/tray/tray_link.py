@@ -83,7 +83,8 @@ def _spawn_detached(argv: list[str]) -> None:
         "stderr": subprocess.DEVNULL,
     }
     if sys.platform == "win32":
-        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        # Not DETACHED_PROCESS: every console program the daemon starts would then open a visible window.
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
     child_env = {key: value for key, value in os.environ.items() if key != "ELECTRON_RUN_AS_NODE"}
