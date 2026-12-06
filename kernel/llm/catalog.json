@@ -368,6 +368,12 @@
       "api_key_key": "inception_api_key",
       "base_url_key": "inception_base_url",
       "default_base_url": "https://api.inceptionlabs.ai/v1"
+    },
+    "nvidia": {
+      "label": "NVIDIA NIM (build.nvidia.com)",
+      "api_key_key": "nvidia_api_key",
+      "base_url_key": "nvidia_base_url",
+      "default_base_url": "https://integrate.api.nvidia.com/v1"
     }
   },
   "regional_base_urls": {
@@ -824,7 +830,8 @@
     "github-models": "github",
     "iflytek-spark": "iflytek",
     "scaleway": "scaleway",
-    "inception": "inception"
+    "inception": "inception",
+    "nvidia": "nvidia"
   },
   "model_brands": [
     [

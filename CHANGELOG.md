@@ -19,7 +19,7 @@ docs, tests, CI and style. Kvist is in beta and has no newer tag yet.
   SQLite.
 - **Providers.** Sign in with a ChatGPT Plus/Pro plan, waiting out a spent plan
   window, native tool calling through the Anthropic adapter, Kimi Code, Inception,
-  extra HTTP headers for custom providers (`/headers`), a bundled per-model price
+  NVIDIA NIM, extra HTTP headers for custom providers (`/headers`), a bundled per-model price
   table.
 - **Sandbox and approvals.** Container mode for benchmark tasks, auto mode that
   remembers allows and pre-approves skills, and a net broker for skill network access.

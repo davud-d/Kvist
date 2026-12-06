@@ -367,6 +367,7 @@ Kvist никогда не запрашивает.
 - `llm/catalog.json`, `manual_providers["iflytek-spark"]`: https://spark-api-open.xf-yun.com/v1
 - `llm/catalog.json`, `manual_providers["scaleway"]`: https://api.scaleway.ai/v1
 - `llm/catalog.json`, `manual_providers["inception"]`: https://api.inceptionlabs.ai/v1
+- `llm/catalog.json`, `manual_providers["nvidia"]`: https://integrate.api.nvidia.com/v1
 
 Региональные альтернативы, которые пробуются для того же провайдера:
 
