@@ -920,7 +920,7 @@ test("a command typed after ! gets no card: its output grows live and settles un
   const step: CoreEvent = { type: "step", step: 0, plan_step: "", thought: "", user_message: "", action_type: "run_shell", action_args: { command: "ls" }, reasoning_seconds: 0, action_description: "", call_id: "shell-1", batch_id: "shell-1" }
   const running = feed(step, { type: "action_output", step: 0, output: "a\nb", call_id: "shell-1" })
   assert.deepEqual(running.inflight, [])
-  assert.deepEqual(running.shell, { callId: "shell-1", output: "a\nb" })
+  assert.deepEqual(running.shell, { callId: "shell-1", command: "ls", output: "a\nb" })
   const done = reduce(running, { type: "event", event: { type: "action_result", step: 0, action_type: "run_shell", ok: true, summary: "", output: "a\nb\nc", exit_code: 0, path: null, first_line: null, call_id: "shell-1" } })
   assert.equal(done.shell, null)
   const last = done.items.at(-1)

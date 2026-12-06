@@ -624,6 +624,9 @@ export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid:
       return <div class="note aside">{item.text}<span class="aside-tag"> · summary</span></div>
     case "note":
       return <div class={`note ${item.tone}`}>{item.text}</div>
+    // A command the person typed after "!": the card a command of the model gets.
+    case "shell":
+      return <ShellCard args={{ command: item.command }} result={item.result} startedAt={0} live="" />
     case "job":
       return <JobCard item={item} />
     case "job_notice":

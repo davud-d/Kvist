@@ -35,7 +35,7 @@ export type Item =
   // What the model was told about background jobs before a request, shown dimmed.
   | { id: number; kind: "job_notice"; text: string; jobIds: string[]; russian: boolean }
   // What a command typed after "!" printed, right under the person's "! command" line.
-  | { id: number; kind: "shell"; result: ActionResult }
+  | { id: number; kind: "shell"; command: string; result: ActionResult }
 
 export type JobEnd = Extract<CoreEvent, { type: "job_finished" }>["status"]
 
@@ -106,7 +106,7 @@ export interface State {
   items: Item[]
   live: Live | null
   // A command typed after "!" that is still running, and the newest of its output.
-  shell: { callId: string; output: string } | null
+  shell: { callId: string; command: string; output: string } | null
   // The aside line that is still streaming; it is committed as an item when it ends.
   aside: { id: string; text: string } | null
   // A run of read-only steps still growing. Static items cannot change once
@@ -583,7 +583,10 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
     }
     case "step": {
       // The person's own command is no call of the model: it gets no card, only its output under their line.
-      if (isTypedShell(event.call_id)) return { ...state, shell: { callId: event.call_id ?? "", output: "" } }
+      if (isTypedShell(event.call_id)) {
+        const command = typeof event.action_args?.command === "string" ? event.action_args.command : ""
+        return { ...state, shell: { callId: event.call_id ?? "", command, output: "" } }
+      }
       state = withoutQueued(state, event.call_id)
       const args = event.action_args ?? {}
       const kind = EXPLORE_KIND[event.action_type]
@@ -628,7 +631,8 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
     case "action_result": {
       if (!state.shell || state.shell.callId !== event.call_id) return onActionResult(state, event)
       const result: ActionResult = { ok: event.ok, summary: event.summary, output: event.output, exit_code: event.exit_code, path: event.path, first_line: event.first_line }
-      return push({ ...state, shell: null }, (id) => ({ id, kind: "shell", result }))
+      const command = state.shell.command
+      return push({ ...state, shell: null }, (id) => ({ id, kind: "shell", command, result }))
     }
     case "sandbox_notice":
       return push(state, (id) => ({ id, kind: "note", tone: "info", text: event.note }))

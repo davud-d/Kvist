@@ -74,6 +74,13 @@ function ItemRow(props: { item: Item }) {
       <Match when={item().kind === "tool"}>
         <ToolPart part={partOfTool(item() as Extract<Item, { kind: "tool" }>)} />
       </Match>
+      {/* A command the person typed after "!": the card a command of the model gets. */}
+      <Match when={item().kind === "shell"}>
+        {(() => {
+          const typed = item() as Extract<Item, { kind: "shell" }>
+          return <ToolPart part={partOfTool({ id: typed.id, kind: "tool", step: 0, planStep: "", action: "run_shell", args: { command: typed.command }, result: typed.result, batchIndex: 0 })} />
+        })()}
+      </Match>
       <Match when={item().kind === "step"}>
         <ToolPart part={partOfCall({ action: (item() as Extract<Item, { kind: "step" }>).action, args: {}, step: item().id })} />
       </Match>

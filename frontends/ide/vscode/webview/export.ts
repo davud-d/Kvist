@@ -103,6 +103,10 @@ function itemText(item: Item): string {
       return `${verbOf(item.action)}${item.target ? ` ${item.target}` : ""} (no result)`
     case "tool":
       return toolText(item)
+    case "shell": {
+      const body = capped(outputLines(item.result.output), OUTPUT_LINES)
+      return fence("", body ? `$ ${item.command}\n${body}` : `$ ${item.command}`)
+    }
     case "thought":
       // formatThought already reads "Thought" or "Thought: 2.4s"; an em dash separates
       // it from the note instead of a second colon.
