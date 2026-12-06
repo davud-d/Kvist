@@ -1,48 +1,78 @@
-// The colours of highlighted code in the claude skin, by highlight.js scope (src/highlight.ts).
-const KEYWORD = "#f92672"
-const STRING = "#a6e22e"
-const NUMBER = "#ae81ff"
-const COMMENT = "#8b8fa3"
-const NAME = "#fd971f"
-const TYPE = "#66d9ef"
+// The colours of highlighted code, by highlight.js scope (src/highlight.ts): Monokai in diffs and file
+// previews, the terminal's own 16 colours in the code blocks of an answer.
+import { monokai } from "./palette.js"
 
-export function syntaxColor(scope: string | null): string | undefined {
+const DEFINITIONS = new Set(["def", "class", "function", "fn", "func", "fun", "interface", "struct", "enum", "trait", "impl", "type"])
+
+// `text` tells a definition keyword (def, class) from the other keywords: they are one scope to highlight.js.
+export function syntaxColor(scope: string | null, text = ""): string | undefined {
   if (!scope) return undefined
   const kind = scope.split(".")[0] ?? ""
   switch (kind) {
     case "keyword":
-    case "literal":
-    case "built_in":
+      return DEFINITIONS.has(text.trim()) ? monokai.definition : monokai.keyword
     case "selector-tag":
     case "doctag":
     case "meta":
-      return KEYWORD
+    case "tag":
+    case "name":
+      return monokai.keyword
+    case "literal":
+    case "number":
+    case "symbol":
+    case "bullet":
+      return monokai.number
+    case "built_in":
+    case "attr":
+    case "attribute":
+    case "property":
+      return monokai.function
     case "string":
     case "regexp":
     case "template-string":
     case "addition":
-      return STRING
-    case "number":
-    case "symbol":
-    case "bullet":
-      return NUMBER
+      return monokai.string
     case "comment":
     case "quote":
-      return COMMENT
+      return monokai.comment
     case "params":
-      return NAME
+      return monokai.params
     case "title":
-      return scope.includes("class") ? STRING : NAME
+      return monokai.function
+    case "type":
+    case "selector-class":
+    case "selector-id":
+      return monokai.definition
+    default:
+      return undefined
+  }
+}
+
+// An answer's code block: comments and numbers green, built-ins and names cyan, strings yellow.
+export function ansiSyntaxColor(scope: string | null): string | undefined {
+  if (!scope) return undefined
+  const kind = scope.split(".")[0] ?? ""
+  switch (kind) {
+    case "comment":
+    case "quote":
+    case "number":
+    case "literal":
+      return "green"
+    case "built_in":
+    case "title":
     case "type":
     case "attr":
     case "attribute":
-    case "property":
-    case "selector-class":
-    case "selector-id":
-      return TYPE
+      return "cyan"
+    case "string":
+    case "regexp":
+    case "template-string":
+      return "yellow"
+    case "keyword":
+    case "meta":
     case "tag":
-    case "name":
-      return KEYWORD
+    case "selector-tag":
+      return "magenta"
     default:
       return undefined
   }

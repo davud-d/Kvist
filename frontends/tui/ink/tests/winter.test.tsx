@@ -6,11 +6,10 @@ import { createElement } from "react"
 
 import { MASCOT_OCTANTS as WINTER_OCTANTS, MASCOT_QUADRANTS as WINTER_QUADRANTS } from "../ui/skins/claude-code/mascot-winter-frames.js"
 import { MASCOT_PNGS as WINTER_PNGS } from "../ui/skins/claude-code/mascot-winter-images.js"
-import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot, nextFrame } from "../ui/skins/claude-code/mascot.js"
-import { WINTER_FRAME_MS, isWinter } from "../ui/skins/claude-code/winter.js"
+import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot } from "../ui/skins/claude-code/mascot.js"
+import { isWinter } from "../ui/skins/claude-code/winter.js"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 test("it is winter in January and February, in any year, and in no other month", () => {
   assert.equal(isWinter(new Date(2027, 0, 1), {}), true)
@@ -36,31 +35,21 @@ test("the winter frames are the animation's nine, the size of the greeting's", (
   }
 })
 
-test("outside winter the greeting ends on its last frame; in winter the nine frames then loop", () => {
-  const greeting = 6
-  assert.equal(nextFrame(greeting - 1, false), null)
-  assert.deepEqual(nextFrame(0, false), { index: 1, delay: 500 })
-  assert.deepEqual(nextFrame(greeting - 1, true), { index: greeting, delay: 500 })
-  assert.deepEqual(nextFrame(greeting, true), { index: greeting + 1, delay: WINTER_FRAME_MS })
-  assert.deepEqual(nextFrame(greeting + 8, true), { index: greeting, delay: WINTER_FRAME_MS })
-})
-
-test("in winter the squirrel goes on moving after the greeting, and not otherwise", async () => {
+test("the welcome block holds one still squirrel: the blanket one in winter, the greeting's last frame otherwise", () => {
   const before = { winter: process.env.KVIST_WINTER, heist: process.env.KVIST_HEIST }
   try {
     process.env.KVIST_HEIST = "0"
-    for (const [winter, moves] of [["1", true], ["0", false]] as const) {
+    const drawn = (winter: string) => {
       process.env.KVIST_WINTER = winter
       const app = render(createElement(Mascot))
-      await wait(3200)
-      const seen = new Set<string>()
-      for (let at = 0; at < 6; at++) {
-        seen.add(plain(app.lastFrame()))
-        await wait(WINTER_FRAME_MS + 20)
-      }
+      const frame = plain(app.lastFrame())
       app.unmount()
-      assert.equal(seen.size > 1, moves, `KVIST_WINTER=${winter}`)
+      return frame
     }
+    const plainDay = drawn("0")
+    const winterDay = drawn("1")
+    assert.notEqual(plainDay, winterDay)
+    assert.equal(plainDay.split("\n").length, MASCOT_ROWS)
   } finally {
     for (const [name, value] of [["KVIST_WINTER", before.winter], ["KVIST_HEIST", before.heist]] as const) {
       if (value === undefined) delete process.env[name]

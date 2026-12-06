@@ -1,3 +1,5 @@
+import { cc } from "./skins/claude-code/palette.js"
+
 const INK = {
   accent: "#4fc3f7",
   text: "#d5dde3",
@@ -29,28 +31,28 @@ const INK = {
 
 export type Palette = { [K in keyof typeof INK]: string }
 
-// The claude skin copies the look of Claude Code's dark theme.
+// The claude skin copies the look of Claude Code's dark theme (skins/claude-code/palette.ts).
 const CLAUDE: Palette = {
-  accent: "#d77757",
-  text: "#f2f2f2",
-  dim: "#999999",
+  accent: cc.brand,
+  text: cc.userText,
+  dim: cc.dim,
   faint: "#6c6c6c",
-  ok: "#4eba65",
-  warn: "#ffc107",
-  err: "#ff6b80",
-  code: "#b1b9f9",
-  thought: "#999999",
-  panel: "#373737",
+  ok: cc.ok,
+  warn: cc.auto,
+  err: cc.err,
+  code: cc.accent,
+  thought: cc.dim,
+  panel: cc.userBg,
   onAccent: "#000000",
   onAccentDim: "#3a3a3a",
-  delBg: "#4d161c",
-  addBg: "#1a4a25",
-  rule: "#888888",
-  select: "#b1b9f9",
-  file: "#3d8ff0",
-  addFg: "#4eba65",
-  delFg: "#ff6b80",
-  shell: "#fd5db1",
+  delBg: cc.delBg,
+  addBg: cc.addBg,
+  rule: cc.rule,
+  select: cc.accent,
+  file: cc.ok,
+  addFg: cc.addFg,
+  delFg: cc.delFg,
+  shell: cc.shell,
 }
 
 export type Skin = "ink" | "claude"

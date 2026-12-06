@@ -9,11 +9,11 @@ import { initialState, reduce, type Item, type State } from "../state.js"
 import { ViewContext } from "../ui/context.js"
 import { JobStrip } from "../ui/jobs.js"
 import { ItemView } from "../ui/skins/kvist/items.js"
-import { ClaudeItemView } from "../ui/skins/claude-code/claude.js"
+import { ClaudeItemView } from "../ui/skins/claude-code/items.js"
 import { applySkin } from "../ui/theme.js"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
-const view = { workspace: "/w", info: { provider: "", model: "", role: "", session: "" }, effort: "", pointer: null, expanded: false }
+const view = { workspace: "/w", info: { provider: "", model: "", role: "", session: "" }, effort: "" }
 
 afterEach(() => applySkin("ink"))
 
@@ -24,8 +24,8 @@ function feed(state: State, ...events: CoreEvent[]): State {
 const started = (id: string, purpose = "", command = ["npm", "run", "dev"]): CoreEvent => ({ type: "job_started", job_id: id, command, purpose, call_id: "c1" })
 const finished = (id: string, fields: Partial<Extract<CoreEvent, { type: "job_finished" }>> = {}): CoreEvent => ({ type: "job_finished", job_id: id, status: "exited", exit_code: 0, output: "", ...fields })
 
-function frame(element: ReactElement, expanded = false): string {
-  const app = render(createElement(ViewContext.Provider, { value: { ...view, expanded } }, element))
+function frame(element: ReactElement): string {
+  const app = render(createElement(ViewContext.Provider, { value: view }, element))
   const out = plain(app.lastFrame())
   app.unmount()
   return out
@@ -115,15 +115,12 @@ test("a replayed journal leaves no job running", () => {
 test("the strip shows three running jobs, the rest as a count, and the last output line", () => {
   let state = feed(initialState(), started("a", "alpha"), started("b", "beta"), started("c", "gamma"), started("d", "delta"))
   state = feed(state, { type: "job_output", job_id: "a", output: "one\ntwo" })
-  for (const skin of ["ink", "claude"] as const) {
-    applySkin(skin)
-    const out = frame(createElement(JobStrip, { jobs: state.jobs, russian: false }))
-    assert.match(out, /alpha/)
-    assert.match(out, /gamma/)
-    assert.doesNotMatch(out, /delta/)
-    assert.match(out, /two/)
-    assert.match(out, /\+1 more/)
-  }
+  const out = frame(createElement(JobStrip, { jobs: state.jobs, russian: false }))
+  assert.match(out, /alpha/)
+  assert.match(out, /gamma/)
+  assert.doesNotMatch(out, /delta/)
+  assert.match(out, /two/)
+  assert.match(out, /\+1 more/)
 })
 
 test("the strip is empty when nothing runs, and speaks Russian for a Russian request", () => {
@@ -131,14 +128,6 @@ test("the strip is empty when nothing runs, and speaks Russian for a Russian req
   assert.equal(frame(createElement(JobStrip, { jobs: done.jobs, russian: false })).trim(), "")
   const four = feed(initialState(), started("a"), started("b"), started("c"), started("d"))
   assert.match(frame(createElement(JobStrip, { jobs: four.jobs, russian: true })), /ещё 1/)
-})
-
-test("Ctrl+O unfolds the output tail of a running job in the claude skin", () => {
-  applySkin("claude")
-  const state = feed(initialState(), started("a", "alpha"), { type: "job_output", job_id: "a", output: "l1\nl2\nl3" })
-  const out = frame(createElement(JobStrip, { jobs: state.jobs, russian: false }), true)
-  assert.match(out, /l1/)
-  assert.match(out, /l3/)
 })
 
 const card = (fields: Partial<Extract<Item, { kind: "job" }>> = {}): Item => ({ id: 1, kind: "job", jobId: "j1", command: ["make"], purpose: "build", status: "exited", exitCode: 0, output: "a\nb\nc\nd\ne", seconds: 12, russian: false, ...fields })
@@ -156,11 +145,11 @@ test("kvist skin: a finished job is a marker, the way it ended and its tail", ()
 test("claude skin: a finished job is a call with its result hanging off it, folded to three lines", () => {
   applySkin("claude")
   const folded = frame(createElement(ClaudeItemView, { item: card(), showDebug: false }))
-  assert.match(folded, /● build/)
+  assert.match(folded, /● Bash\(make\) \(background\)/)
   assert.match(folded, /⎿ {2}exit code 0 · 12s/)
   assert.match(folded, /earlier lines/)
   assert.doesNotMatch(folded, /\ba\b/)
-  const open = frame(createElement(ClaudeItemView, { item: card(), showDebug: false }), true)
+  const open = frame(createElement(ClaudeItemView, { item: card(), showDebug: false, detailed: true }))
   assert.match(open, /\ba\b/)
 })
 
@@ -175,5 +164,5 @@ test("a background run_shell call is labelled in both skins", () => {
   const call: Item = { id: 3, kind: "tool", step: 1, planStep: "edit", action: "run_shell", args: { command: ["npm", "run", "dev"], background: true }, result: { ok: true, summary: "started", output: "", exit_code: null, path: null, first_line: null }, batchIndex: 0 }
   assert.match(frame(createElement(ItemView, { item: call, showDebug: false })), /\$ npm run dev \(background\)/)
   applySkin("claude")
-  assert.match(frame(createElement(ClaudeItemView, { item: call, showDebug: false })), /Bash \(background\)\(npm run dev\)/)
+  assert.match(frame(createElement(ClaudeItemView, { item: call, showDebug: false })), /Bash\(npm run dev\) \(background\)/)
 })

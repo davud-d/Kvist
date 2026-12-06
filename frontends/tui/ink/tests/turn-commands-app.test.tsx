@@ -16,7 +16,7 @@ const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;?]*
 
 // Runs `scenario` on a started interface and always unmounts it: a failed wait must not leave the core running.
 async function withApp(scenario: (app: ReturnType<typeof render>, screen: Screen) => Promise<void>) {
-  const app = render(createElement(App, { command: { command: process.execPath, prefixArgs: [fake] }, workspace: process.cwd(), role: "auto", approvalMode: "ask", skin: "ink", pointer: null }))
+  const app = render(createElement(App, { command: { command: process.execPath, prefixArgs: [fake] }, workspace: process.cwd(), role: "auto", approvalMode: "ask", skin: "ink" }))
   const frame = () => plain(app.lastFrame())
   const waitFor = async (text: string) => {
     for (let waited = 0; waited < 8000; waited += 40) {

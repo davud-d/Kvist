@@ -1,17 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { Text } from "ink"
 import { render } from "ink-testing-library"
 import { createElement } from "react"
 
 import { ViewContext } from "../ui/context.js"
-import { ClaudeScreen } from "../ui/skins/claude-code/claude.js"
+import { Banner } from "../ui/skins/claude-code/items.js"
 import { HEIST_STARS, heistLine, isHeistDay } from "../ui/skins/claude-code/heist.js"
 import { MASCOT_OCTANTS as HEIST_OCTANTS, MASCOT_QUADRANTS as HEIST_QUADRANTS } from "../ui/skins/claude-code/mascot-heist-frames.js"
-import { MASCOT_PNGS as HEIST_PNGS } from "../ui/skins/claude-code/mascot-heist-images.js"
 import { MASCOT_OCTANTS, MASCOT_QUADRANTS } from "../ui/skins/claude-code/mascot-frames.js"
-import { MASCOT_PNGS } from "../ui/skins/claude-code/mascot-images.js"
 import { Mascot } from "../ui/skins/claude-code/mascot.js"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
@@ -36,7 +33,6 @@ test("KVIST_HEIST=0 turns it off on the day itself", () => {
 test("the heist set has the same frames, in the same size, as the everyday one", () => {
   assert.equal(HEIST_QUADRANTS.length, MASCOT_QUADRANTS.length)
   assert.equal(HEIST_OCTANTS.length, MASCOT_OCTANTS.length)
-  assert.equal(HEIST_PNGS.length, MASCOT_PNGS.length)
   for (const [heist, plainSet] of [[HEIST_QUADRANTS, MASCOT_QUADRANTS], [HEIST_OCTANTS, MASCOT_OCTANTS]] as const) {
     for (const [at, frame] of heist.entries()) {
       assert.equal(frame.length, plainSet[at]!.length)
@@ -53,8 +49,8 @@ test("the line beside the squirrel follows the language", () => {
 
 function welcome(): string {
   const info = { provider: "p", model: "m", role: "coder", session: "s", kvistVersion: "1" }
-  const view = { workspace: "/w", info, effort: "high", pointer: null, expanded: false }
-  const app = render(createElement(ViewContext.Provider, { value: view }, createElement(ClaudeScreen, { items: [{ id: 1, kind: "banner" }], showDebug: false, followKey: 0, live: null, spinner: null }, createElement(Text, null, "INPUT"))))
+  const view = { workspace: "/w", info, effort: "high" }
+  const app = render(createElement(ViewContext.Provider, { value: view }, createElement(Banner)))
   const frame = plain(app.lastFrame())
   app.unmount()
   return frame

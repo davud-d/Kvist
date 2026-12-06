@@ -1,4 +1,5 @@
 // Stand-in for `kvist --frontend stdio-multi`: same NDJSON, scripted answers.
+import fs from "node:fs"
 import readline from "node:readline"
 
 // Stands in for the translation half of the core's bilingual messages, written
@@ -13,7 +14,7 @@ if (args.includes("--session-op")) {
   process.exit(0)
 }
 
-out({ type: "hello", protocol_version: process.env.FAKE_PROTOCOL ? Number(process.env.FAKE_PROTOCOL) : 1, provider: "fake", models: { fast: "fake-fast" }, role: "auto", session: "chat-fake", ...(process.env.FAKE_LOCATION ? { workspace: "/srv/app", location: process.env.FAKE_LOCATION } : {}) })
+out({ type: "hello", protocol_version: process.env.FAKE_PROTOCOL ? Number(process.env.FAKE_PROTOCOL) : 1, provider: "fake", models: { fast: "fake-fast" }, role: "auto", session: "chat-fake", ...(process.env.FAKE_AUTO ? { auto_approval: process.env.FAKE_AUTO === "on", edit_mode: process.env.FAKE_EDIT_MODE || "manual" } : {}), ...(process.env.FAKE_LOCATION ? { workspace: "/srv/app", location: process.env.FAKE_LOCATION } : {}) })
 
 // What a proxy to a server says before the machine is ready: a notification, not a message of the agent.
 if (process.env.FAKE_NOTICE) out({ type: "notice", text: process.env.FAKE_NOTICE, level: "info" })
@@ -306,6 +307,15 @@ const BIG_LIST = Array.from({ length: 45 }, (_, i) => {
 const SMALL_LIST = ["alpha", "beta", "gamma"].map((v) => option(v, v, `the ${v} model`))
 
 const handlers = {
+  // The two approval switches (UI_API.md §8c): each answers with where it stands, and FAKE_LOG records what was asked.
+  async mode(args) {
+    if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `mode ${args.join(" ")}\n`)
+    finish("mode", true, `Edit approval mode set to: ${args[0]} / ${TR}`, { mode: args[0] })
+  },
+  async permissions(args) {
+    if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `permissions ${args.join(" ")}\n`)
+    finish("permissions", true, `Auto mode / ${TR}`, { auto_approval: args[1] === "on" })
+  },
   async role(args) {
     const value = args[0] ?? (await ask({ title: "Select Agent Role", options: ROLE_OPTIONS, current_value: "auto", help_text: "Applies to every following request" })).value
     if (value === null || value === undefined) return cancelled("role")

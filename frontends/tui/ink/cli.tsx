@@ -6,9 +6,6 @@ import { parseArgs } from "node:util"
 
 import { resolveCoreCommand } from "./core.js"
 import { farewellText } from "./farewell.js"
-import { kittyGraphics } from "./kitty.js"
-import { probeTerminal } from "./probe.js"
-import { Pointer } from "./pointer.js"
 import { sessionOp } from "./session.js"
 import { starterSet } from "./starters.js"
 import { renderWithRawInput } from "./terminal.js"
@@ -98,13 +95,7 @@ if (!launched.ok) {
   process.exit(2)
 }
 
-// The claude skin takes the whole screen and the mouse (see pointer.ts); the ink
-// skin keeps the terminal's scrollback and native selection.
-const fullscreen = skin === "claude"
-// kitty's protocol is recognised from the environment; Sixel has to be asked for, before Ink owns the input.
-const probe = fullscreen && !kittyGraphics(process.env) ? await probeTerminal(process.stdin, process.stdout) : null
-const pictures = kittyGraphics(process.env) ? "kitty" : probe?.sixel ? "sixel" : null
-const pointer = fullscreen ? new Pointer(process.stdin, process.stdout, { pictures, cell: probe?.cell ?? null }) : null
+// Both skins print into the terminal's scrollback and leave the mouse to the terminal.
 let lastSession = ""
 
 const app = renderWithRawInput(process.stdin, () => render(
@@ -117,20 +108,15 @@ const app = renderWithRawInput(process.stdin, () => render(
     role={values.role ?? "auto"}
     approvalMode={values["approval-mode"] ?? "ask"}
     skin={skin}
-    pointer={pointer}
     starters={values.resume === undefined ? starterSet(workspace) : null}
     onSession={(name) => (lastSession = name)}
   />,
-  pointer
-    ? { exitOnCtrlC: false, alternateScreen: true, stdin: pointer.stdin, stdout: pointer.stdout, kittyKeyboard: { mode: "auto" } }
-    : { exitOnCtrlC: false, kittyKeyboard: { mode: "auto" } },
+  { exitOnCtrlC: false, kittyKeyboard: { mode: "auto" } },
 ))
-pointer?.start()
 await app.waitUntilExit()
-pointer?.stop()
-if (fullscreen) {
-  // The alternate screen is gone; leave a way back. A session nothing happened in has
-  // nothing to come back to: the core reports an empty journal and no checkpoint for it.
+if (skin === "claude") {
+  // Leave a way back to the session. One nothing happened in has nothing to come back to: the core
+  // reports an empty journal and no checkpoint for it.
   const listed = lastSession ? await sessionOp(command, workspace, "list") : null
   const used = listed?.session_items?.find((item) => item.name === lastSession)
   const resumable = used && (used.journal_bytes > 0 || used.has_checkpoint) ? lastSession : null

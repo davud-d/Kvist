@@ -10,7 +10,7 @@ import { NoticeBar, InputBox } from "../ui/input.js"
 import { applySkin } from "../ui/theme.js"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
-const view = { workspace: "/w", info: { provider: "p", model: "m", role: "coder", session: "s", kvistVersion: "1" }, effort: "high", pointer: null, expanded: false }
+const view = { workspace: "/w", info: { provider: "p", model: "m", role: "coder", session: "s", kvistVersion: "1" }, effort: "high" }
 const NOTICE = "conversation over · Enter — new session"
 
 async function pressKeys(active: boolean, ...keys: string[]) {

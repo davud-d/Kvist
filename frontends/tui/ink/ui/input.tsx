@@ -1,9 +1,12 @@
 import { clipboardImage, pathImage, packImages, type ImageAttachment } from "../images.js"
 import { Box, Text, useInput, usePaste } from "ink"
 import { useWindowSize } from "./window-size.js"
-import { useReducer, useRef, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
 
 import { NAME_WIDTH, resolveEnter, suggest, visibleBoxRows, visibleSuggestionCount, windowStart } from "../commands.js"
+import { atFragment, matchPaths, workspacePaths } from "../files.js"
+import { MENU_ROWS, PathMenu, ShortcutsPanel, ShellFooter, SlashMenu } from "./skins/claude-code/chrome.js"
+import { cc } from "./skins/claude-code/palette.js"
 import { applyKey, cursorRow, emptyEditor, insert, moveRow, wrapRows, type Editor } from "../editor.js"
 import type { Starters } from "../starters.js"
 import { collapsePaste, emptyPasteStore, expandPastes, findRepeatedLabel, isLargePaste, labelLengthBefore } from "../paste.js"
@@ -21,19 +24,33 @@ interface Props {
   caption?: ReactNode
   // `shown` is the line as typed, with paste labels; `text` has the pasted text put back.
   onSubmit: (text: string, shown: string) => void
+  // The claude skin: the workspace `@` lists paths of, and what the box lets the app do with its text and keys.
+  workspace?: string
+  russian?: boolean
+  // A turn is running: the box stays open (what is sent now is queued) and Esc belongs to the run.
+  running?: boolean
+  // Up on an empty box takes back the newest queued message.
+  recallQueued?: () => string | null
+  // Esc on an empty box (twice in a row opens the undo list).
+  onEscapeEmpty?: () => void
+  // The app reads the text and clears it (Ctrl+C with text in the box clears it).
+  controlRef?: MutableRefObject<{ text: string; clear: () => void } | null>
+  // Drawn above the box (and its menu): the claude skin's one row for the effort and notices.
+  above?: ReactNode
 }
 
 // The box prefix and the frame's borders and padding leave columns - 6 cells
 // for the line, one of them kept for the cursor at the end of a full row.
-export function lineCells(columns: number): number {
-  return Math.max(8, columns - 6) - 1
+export function lineCells(columns: number, claude = false): number {
+  // The claude box has no side borders: only its "❯ " takes room.
+  return claude ? Math.max(8, columns - 2) - 1 : Math.max(8, columns - 6) - 1
 }
 
 // The text wrapped to the box width; `maxRows` bounds how many rows show, scrolled to keep the cursor row in view.
 export function Line({ editor, mask, active, maxRows = 1 }: { editor: Editor; mask: boolean; active: boolean; maxRows?: number }) {
   const { columns } = useWindowSize()
   const shown = mask ? { text: "•".repeat(editor.text.length), cursor: editor.cursor } : editor
-  const rows = wrapRows(shown.text, lineCells(columns))
+  const rows = wrapRows(shown.text, lineCells(columns, currentSkin() === "claude"))
   const row = cursorRow(rows, shown.cursor)
   const visible = Math.max(1, maxRows)
   const first = Math.min(Math.max(0, row - Math.floor(visible / 2)), Math.max(0, rows.length - visible))
@@ -63,12 +80,21 @@ interface Model {
   draft: string
   // The box holds a command the person runs themselves; the text has no leading "!".
   shell: boolean
+  // `?` on the empty box shows the shortcuts instead of the footer until the next key.
+  help: boolean
 }
 
-export function InputBox({ active, history, placeholder, mask = false, starters = null, caption, onSubmit }: Props) {
+export function InputBox({ active, history, placeholder, mask = false, starters = null, caption, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, above }: Props) {
   // Several keys can arrive in one stdin chunk and are handled before React
   // re-renders, so the source of truth is a ref, not the render's closure.
-  const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false })
+  const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false, help: false })
+  const claudeSkin = currentSkin() === "claude"
+  // The paths `@` offers, read once from the workspace.
+  const [paths, setPaths] = useState<readonly string[]>([])
+  useEffect(() => {
+    if (!claudeSkin || !workspace) return
+    void workspacePaths(workspace).then(setPaths)
+  }, [claudeSkin, workspace])
   const pastes = useRef(emptyPasteStore())
   const images = useRef(new Map<number, ImageAttachment>())
   const imageError = useRef("")
@@ -83,10 +109,14 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   const visible = visibleSuggestionCount(rows)
   const boxRows = visibleBoxRows(rows)
 
-  const { editor, pick, shell } = model.current
-  const options = mask || shell ? [] : suggest(editor.text)
+  const { editor, pick, shell, help } = model.current
+  const at = claudeSkin && !mask && !shell ? atFragment(editor.text, editor.cursor) : null
+  const pathOptions = at ? matchPaths(paths, at.fragment) : []
+  const options = mask || shell || at ? [] : suggest(editor.text, undefined, claudeSkin)
   const chosen = Math.min(pick, Math.max(0, options.length - 1))
-  const first = windowStart(options.length, chosen, visible)
+  const first = windowStart(options.length, chosen, claudeSkin ? MENU_ROWS : visible)
+  const chosenPath = Math.min(pick, Math.max(0, pathOptions.length - 1))
+  const firstPath = windowStart(pathOptions.length, chosenPath, MENU_ROWS)
 
   // Editing a recalled entry makes it the new text; the next Up starts from the newest entry again.
   const change = (edited: Editor) => {
@@ -96,6 +126,8 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
     const next = absorbed ? { text: edited.text.slice(SHELL_MARK.length), cursor: Math.max(0, edited.cursor - SHELL_MARK.length) } : edited
     update({ editor: next, pick: 0, recall: edited.text === model.current.editor.text ? model.current.recall : -1, ...(absorbed ? { shell: true } : {}) })
   }
+
+  if (controlRef) controlRef.current = { text: editor.text, clear: () => update({ editor: emptyEditor, shell: false, recall: -1, pick: 0 }) }
 
   const attach = (getImage: () => ImageAttachment | null): boolean => {
     try {
@@ -114,7 +146,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
 
   const submit = (typed: string) => {
     const text = joinShell({ shell: model.current.shell, text: typed })
-    update({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false })
+    update({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false, help: false })
     const expanded = expandPastes(pastes.current, text)
     pastes.current = emptyPasteStore()
     const payload = packImages(expanded, images.current)
@@ -132,7 +164,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       attach(() => { const result = pathImage(path); if (!result) throw new Error("Expected an image file / Укажите файл изображения"); return result })
       return
     }
-    const action = resolveEnter(text, selected)
+    const action = resolveEnter(text, selected, undefined, claudeSkin)
     if (action.kind === "fill") return change({ text: action.text, cursor: action.text.length })
     submit(action.text)
   }
@@ -162,15 +194,39 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       if (/^\[\?\d+u$/.test(input)) return
       if (!mask && key.ctrl && input === "v") { attach(clipboardImage); return }
       const { editor: current, recall, pick: picked } = model.current
-      const shown = mask || model.current.shell ? [] : suggest(current.text)
+      const fragment = claudeSkin && !mask && !model.current.shell ? atFragment(current.text, current.cursor) : null
+      const found = fragment ? matchPaths(paths, fragment.fragment) : []
+      const shown = mask || model.current.shell || fragment ? [] : suggest(current.text, undefined, claudeSkin)
+      if (claudeSkin && !mask) {
+        // The shortcuts panel stays until the next key; "?" on the empty box opens it.
+        if (model.current.help) model.current.help = false
+        if (input === "?" && current.text === "" && !model.current.shell) return update({ help: true })
+        if (key.tab && key.shift) return
+        if (key.escape && !running) {
+          if (model.current.shell) return update({ shell: false })
+          if (current.text) return change(emptyEditor)
+          return onEscapeEmpty?.()
+        }
+        if (key.ctrl && input === "c") return current.text || model.current.shell ? update({ editor: emptyEditor, shell: false, pick: 0, recall: -1 }) : undefined
+      }
       if (!mask && !model.current.shell && entersShell(current.text, input)) return update({ shell: true, pick: 0 })
       if (model.current.shell && leavesShell(current.text, input, key)) return update({ shell: false })
       const selected = Math.min(picked, Math.max(0, shown.length - 1))
+      if (fragment && found.length) {
+        const index = Math.min(picked, found.length - 1)
+        if (key.upArrow || key.downArrow) return update({ pick: (index + (key.upArrow ? -1 : 1) + found.length) % found.length })
+        if (key.tab || key.return) {
+          const path = found[index]!
+          const text = `${current.text.slice(0, fragment.start)}@${path}${path.endsWith("/") ? "" : " "}${current.text.slice(current.cursor)}`
+          const cursor = fragment.start + 1 + path.length + (path.endsWith("/") ? 0 : 1)
+          return change({ text, cursor })
+        }
+      }
       // Shift+Enter needs a terminal that reports it (kitty keyboard protocol); Alt+Enter arrives as ESC CR everywhere.
       if (key.return && (key.shift || key.meta) && !mask) return change(insert(current, "\n", true))
       // An empty box with requests on offer: the arrows choose, Tab or Enter puts the choice in the
       // box (and a second Enter sends it, so it can be edited first).
-      const offer = !mask && !model.current.shell && !current.text && starters ? starters.prompts : []
+      const offer = !mask && !model.current.shell && !current.text && starters && !claudeSkin ? starters.prompts : []
       if (offer.length) {
         if (key.upArrow || key.downArrow) return update({ pick: (Math.min(picked, offer.length - 1) + (key.upArrow ? -1 : 1) + offer.length) % offer.length })
         if (key.tab || key.return) {
@@ -181,7 +237,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       if (key.return) return enter(current.text, selected)
       // Keystrokes coalesced by a slow link arrive as "text\r" in one chunk.
       if (input.length > 1 && /[\r\n]$/.test(input)) return enter(insert(current, input.replace(/[\r\n]+$/, ""), true).text, selected)
-      if (key.tab && shown[selected]) {
+      if (key.tab && !key.shift && shown[selected]) {
         const text = `/${shown[selected].name} `
         return change({ text, cursor: text.length })
       }
@@ -189,7 +245,12 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
         const up = key.upArrow
         // The command menu is for typing a command; a recalled one keeps walking the history.
         if (shown.length && recall < 0) return update({ pick: (selected + (up ? -1 : 1) + shown.length) % shown.length })
-        const moved = moveRow(current, lineCells(columns), up ? -1 : 1)
+        // The message waiting behind a running turn comes back into the box to be edited.
+        if (up && !current.text && recallQueued) {
+          const queued = recallQueued()
+          if (queued !== null) return change({ text: queued, cursor: queued.length })
+        }
+        const moved = moveRow(current, lineCells(columns, claudeSkin), up ? -1 : 1)
         if (moved) return update({ editor: moved })
         // On the first or last row the arrow goes to the text's start or end; only the next one recalls history.
         if (recall < 0 && current.text) {
@@ -214,17 +275,24 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
     { isActive: active },
   )
 
-  const claude = currentSkin() === "claude"
-  const line = editor.text || shell || !placeholder ? (
+  const claude = claudeSkin
+  const hint = claude && !starters ? placeholder : claude && starters ? `Try "${starters.prompts[0] ?? ""}"` : placeholder
+  const line = editor.text || shell || !hint ? (
     <Line editor={editor} mask={mask} active={active} maxRows={boxRows} />
+  ) : claude ? (
+    <Text wrap="truncate-end">
+      {active ? <Text inverse>{hint.slice(0, 1)}</Text> : <Text dimColor>{hint.slice(0, 1)}</Text>}
+      <Text dimColor>{hint.slice(1)}</Text>
+    </Text>
   ) : (
     <Text wrap="truncate-end">
       {active ? <Text inverse> </Text> : null}
-      <Text color={color.faint}>{placeholder}</Text>
+      <Text color={color.faint}>{hint}</Text>
     </Text>
   )
 
   const shellHint = shell ? <Text color={color.shell}>  ! for shell mode</Text> : null
+
   const pasteHint = imageError.current ? <Text color={color.faint}>{imageError.current}</Text> : !mask && active && /\[Pasted text #\d+ /.test(editor.text) ? (
     <Text color={color.faint}>  paste again to expand</Text>
   ) : null
@@ -233,13 +301,6 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
     <>
       {options.slice(first, first + visible).map((command, i) => {
         const picked = first + i === chosen
-        if (claude) {
-          return (
-            <Text key={command.name} color={picked ? color.select : color.dim} wrap="truncate-end">
-              {"  "}/{command.name.padEnd(NAME_WIDTH)}  {command.hint}
-            </Text>
-          )
-        }
         return (
           <Text key={command.name} color={picked ? color.accent : command.route === "classic" ? color.faint : color.dim} wrap="truncate-end">
             {"  "}
@@ -273,19 +334,18 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       </>
     ) : null
 
-  // Claude Code lists the commands above the input, which stays where it is.
+  // Claude Code lists the commands (or the paths of `@`) above the input, which stays where it is.
   if (claude) {
     return (
       <Box flexDirection="column">
-        {suggestions}
-        {starterRows}
-        <Box borderStyle="single" borderColor={shell ? color.shell : color.rule} borderLeft={false} borderRight={false} paddingLeft={1}>
-          {shell ? <Text color={color.shell}>! </Text> : <Text color={active ? color.text : color.faint}>❯ </Text>}
+        {above}
+        {pathOptions.length ? <PathMenu paths={pathOptions} picked={chosenPath} first={firstPath} /> : options.length ? <SlashMenu commands={options} picked={chosen} first={first} fragment={editor.text.slice(1)} columns={columns} /> : null}
+        <Box borderStyle="single" borderColor={shell ? cc.shell : cc.rule} borderLeft={false} borderRight={false}>
+          {shell ? <Text color={cc.shell}>! </Text> : <Text color={running ? cc.dim : undefined}>❯ </Text>}
           {line}
         </Box>
-        {shellHint}
         {pasteHint}
-        {caption}
+        {help ? <ShortcutsPanel russian={russian} /> : shell ? <ShellFooter russian={russian} /> : caption}
       </Box>
     )
   }
@@ -329,7 +389,7 @@ export function NoticeBar({ notice, active, caption, onEnter }: NoticeBarProps) 
   if (currentSkin() === "claude") {
     return (
       <Box flexDirection="column">
-        <Box borderStyle="single" borderColor={color.rule} borderLeft={false} borderRight={false} paddingLeft={1}>
+        <Box borderStyle="single" borderColor={cc.rule} borderLeft={false} borderRight={false}>
           {text}
         </Box>
         {caption}

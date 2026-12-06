@@ -20,7 +20,7 @@ import { parseUnifiedDiff } from "../diff.js"
 import { emptyEditor } from "../editor.js"
 import type { InputRequest } from "../protocol.js"
 import { Line } from "./input.js"
-import { color, currentSkin } from "./theme.js"
+import { color } from "./theme.js"
 import { DiffBody, SPLIT_MIN_COLUMNS } from "./tools.js"
 import {
   ARM_MS,
@@ -45,7 +45,7 @@ const FRAME_CHROME = 4
 // Rows the dialog needs besides the option list: frame, title, search, footer, spacing.
 const CHROME_ROWS = 10
 // Rows an approval needs besides the diff and the option list: rule, title, "more lines",
-// question, footer, spacing, plus the status bar and prompt the fullscreen skin keeps below it.
+// question, footer, spacing.
 const APPROVAL_CHROME_ROWS = 20
 const MIN_DIFF_ROWS = 4
 
@@ -58,7 +58,7 @@ interface Props {
 
 // Keys are handled before React re-renders, so state lives in a ref; the
 // answer is sent once even if a second Enter arrives in the same chunk.
-function useDialogState<T>(initial: () => T) {
+export function useDialogState<T>(initial: () => T) {
   const model = useRef<T | null>(null)
   if (model.current === null) model.current = initial()
   const answered = useRef(false)
@@ -88,21 +88,6 @@ function Title({ color: tone, children }: { color?: string; children: string }) 
 }
 
 function Frame({ title, tone, footer, counter = "", children }: { title: string; tone: string; footer: string; counter?: string; children: ReactNode }) {
-  // Claude Code's dialogs hang from a single rule instead of a full frame.
-  if (currentSkin() === "claude") {
-    return (
-      <Box flexDirection="column" borderStyle="single" borderColor={color.select} borderLeft={false} borderRight={false} borderBottom={false} paddingX={1}>
-        <Box justifyContent="space-between">
-          <Title color={color.select}>{title}</Title>
-          <Text color={color.dim}>{counter}</Text>
-        </Box>
-        {children}
-        <Box marginTop={1}>
-          <Text color={color.dim}>{footer}</Text>
-        </Box>
-      </Box>
-    )
-  }
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={tone} paddingX={1}>
       <Box justifyContent="space-between">
@@ -161,22 +146,18 @@ function Approval({ request, onAnswer }: Props) {
   const waitingCursor = useRef(false)
   const frameBottom = useRef<number | null>(null)
 
-  // The fullscreen skin keeps the mouse for the whole session (pointer.ts) and answers with keys here.
-  const ownMouse = currentSkin() !== "claude"
-
   useEffect(() => {
-    if (!ownMouse) return
     enableMouse(process.stdout)
     return () => disableMouse()
-  }, [ownMouse])
+  }, [])
 
   // Request cursor position after first render to calibrate mouse clicks.
   useEffect(() => {
-    if (ownMouse && cursorRow.current === null) {
+    if (cursorRow.current === null) {
       waitingCursor.current = true
       process.stdout.write("\x1b[6n")
     }
-  }, [ownMouse])
+  }, [])
 
   const apply = (next: ReturnType<typeof stepApproval>) => {
     dialog.set(next.model)
@@ -239,7 +220,7 @@ function Approval({ request, onAnswer }: Props) {
 
   return (
     <Box flexDirection="column">
-      {currentSkin() === "claude" ? null : <Box height={1} backgroundColor={color.warn} />}
+      <Box height={1} backgroundColor={color.warn} />
       <Frame title={title} tone={color.warn} footer="↑↓ / 1 2 3 select · enter confirm · esc deny">
         {subject?.kind === "command" ? (
           <Box flexDirection="column" marginTop={1}>
@@ -269,10 +250,9 @@ function Approval({ request, onAnswer }: Props) {
           {options.map((option, i) => {
             const mark = model.selected === i ? "❯" : " "
             const selected = model.selected === i
-            const claude = currentSkin() === "claude"
             return (
-              <Box key={i} backgroundColor={selected && !claude ? color.accent : undefined}>
-                <Text color={selected ? (claude ? color.select : color.onAccent) : undefined}>
+              <Box key={i} backgroundColor={selected ? color.accent : undefined}>
+                <Text color={selected ? color.onAccent : undefined}>
                   {mark} {i + 1}. {option.label}
                 </Text>
               </Box>
@@ -302,14 +282,6 @@ function Confirm({ request, onAnswer }: Props) {
 }
 
 function Row({ label, description, current, selected, labelWidth }: { label: string; description: string; current: boolean; selected: boolean; labelWidth: number }) {
-  if (currentSkin() === "claude") {
-    return (
-      <Text wrap="truncate-end" color={selected ? color.select : undefined}>
-        {selected ? "❯" : " "} {current ? "✔" : " "} {label.padEnd(labelWidth)}
-        {description ? <Text color={color.dim}>  {description}</Text> : null}
-      </Text>
-    )
-  }
   const dot = current ? "●" : " "
   const text = selected ? color.onAccent : undefined
   const muted = selected ? color.onAccentDim : color.dim

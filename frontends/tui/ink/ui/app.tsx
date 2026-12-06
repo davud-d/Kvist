@@ -1,18 +1,22 @@
 import { Box, Static, Text, useApp, useInput } from "ink"
 import { writeFileSync } from "node:fs"
-import { useCallback, useEffect, useReducer, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 
 import { CLASSIC_COMMAND, EFFORTS, FRONTENDS, FRONTEND_REQUEST_ID, NAME_WIDTH, frontendOf, parseSlash, routeOf, sessionArgs, setConnectedServices, setPluginCommands, suggest } from "../commands.js"
 import { copyToClipboard } from "../clipboard.js"
 import { restoreWindowTitle, setWindowTitle } from "../window-title.js"
 import { KvistCore, type CoreCommand } from "../core.js"
-import type { Pointer } from "../pointer.js"
 import type { CoreEvent } from "../protocol.js"
 import { contextLabel, englishOnly } from "../format.js"
 import { addInputHistory, inputHistory, sessionHistory } from "../session.js"
 import { answerFromEnd, initialState, reduce, requestIsRussian } from "../state.js"
 import type { Starters } from "../starters.js"
-import { ClaudeEffort, ClaudeFooter, ClaudeLiveBody, ClaudeScreen, ClaudeSpinner } from "./skins/claude-code/claude.js"
+import { ClaudePrompt } from "./skins/claude-code/dialogs.js"
+import { ClaudeFooter, NoticeLine, nextMode, modeOf, type Mode } from "./skins/claude-code/chrome.js"
+import { ClaudeItemView, FoldLine, WidthContext, collapse, isTerminalAction, type Entry } from "./skins/claude-code/items.js"
+import { ClaudeLive } from "./skins/claude-code/live.js"
+import { Pager, transcriptLines } from "./skins/claude-code/pager.js"
+import { useWindowSize } from "./window-size.js"
 import { ViewContext } from "./context.js"
 import { NoticeBar, InputBox } from "./input.js"
 import { relaunchOf, remoteNotice } from "../remote.js"
@@ -31,8 +35,6 @@ export interface AppProps {
   approvalMode: string
   resume?: string
   skin: Skin
-  // Set for the fullscreen skin, which owns the mouse.
-  pointer: Pointer | null
   // Told the session that is on screen, so the launcher can point back to it on exit.
   onSession?: (name: string) => void
   // Requests offered to a person who has not sent one yet (null: none).
@@ -42,7 +44,9 @@ export interface AppProps {
 const STOP_CONFIRM_MS = 3000
 // How long the "press Ctrl+C again" warning stays, and so how long a second press counts.
 const EXIT_WARNING_MS = 2000
-const TOAST_MS = 2500
+const NOTICE_MS = 8000
+// Two Esc presses this close ask for the undo list.
+const DOUBLE_ESC_MS = 1500
 const SWITCH_CODE = 64
 
 // Build is the only mode there is; the label is here so the line already has
@@ -87,6 +91,7 @@ const helpText = () => [
 
 export function App(props: AppProps) {
   const { exit } = useApp()
+  const { columns, rows } = useWindowSize()
   const [state, dispatch] = useReducer(reduce, undefined, () => initialState(initialEffort(), props.skin === "claude"))
   const [history, setHistory] = useState<string[]>([])
   // Typed lines of earlier runs are read from the core; starters wait for them so they do not
@@ -97,9 +102,18 @@ export function App(props: AppProps) {
   // in the same key chunk see it. Only the same key confirms.
   const [exitWarning, setExitWarning] = useState<"C" | "D" | null>(null)
   const exitArmed = useRef<"C" | "D" | null>(null)
-  const [toast, setToast] = useState("")
-  // Ctrl+O in the fullscreen skin: commands with their output instead of a one-line summary.
-  const [expanded, setExpanded] = useState(false)
+  // The claude skin's line above the input: a notice of the core, until it is old.
+  const [notice, setNotice] = useState<{ text: string; level: "info" | "warn" | "error" } | null>(null)
+  // Ctrl+O in the claude skin: the whole session as a transcript.
+  const [pager, setPager] = useState<string[] | null>(null)
+  // What was typed while a turn ran, sent one by one when it ends.
+  const [queued, setQueued] = useState<string[]>([])
+  // The mode the person asked for with shift+tab; it is sent once no turn is running (commands wait for the turn's end).
+  const [wantedMode, setWantedMode] = useState<Mode | null>(null)
+  const silent = useRef<{ steps: string[][]; active: boolean }>({ steps: [], active: false })
+  const lastEscape = useRef(0)
+  const denied = useRef(new Set<number>())
+  const inputBox = useRef<{ text: string; clear: () => void } | null>(null)
   const core = useRef<KvistCore | null>(null)
   // What a `relaunch` from the core does (set where `switchRemote` is defined).
   const relaunchRef = useRef<(choice: string) => void>(() => {})
@@ -128,7 +142,25 @@ export function App(props: AppProps) {
       dispatch({ type: "restore", events: history.events, banner: true })
       dispatch({ type: "note", tone: "info", text: englishOnly(event.message) })
     }
+    // A mode switched from the keyboard answers silently: only the footer changes, and the next step is sent.
+    const nextSilentStep = (event: Extract<CoreEvent, { type: "command_result" }>) => {
+      silent.current.active = false
+      dispatch({ type: "effects", effects: event.effects ?? {} })
+      const [next, ...rest] = silent.current.steps
+      if (!event.ok || !next) {
+        silent.current.steps = []
+        return setWantedMode(null)
+      }
+      silent.current = { steps: rest, active: true }
+      instance.sendCommand(next[0]!, next.slice(1))
+    }
     instance.on("event", (event: CoreEvent) => {
+      if (event.type === "command_result" && silent.current.active && (event.name === "mode" || event.name === "permissions")) return nextSilentStep(event)
+      // The claude skin shows a notice on the line above its input instead of in the feed.
+      if (event.type === "notice" && props.skin === "claude") {
+        setNotice({ text: event.text, level: event.level ?? "info" })
+        return
+      }
       if (event.type === "manifest") {
         const visible = new Set(event.slash_commands.map((command) => command.name))
         setConnectedServices(["gmail", "telegram"].filter((name) => !visible.has(name)))
@@ -210,9 +242,9 @@ export function App(props: AppProps) {
       case "quit":
         return void quit()
       case "clear":
-        // The fullscreen skin redraws the whole screen from state.
-        if (props.skin !== "claude") process.stdout.write("\x1b[2J\x1b[3J\x1b[H")
-        return dispatch({ type: "clear" })
+        process.stdout.write("\x1b[2J\x1b[3J\x1b[H")
+        // The claude skin starts over with its welcome block.
+        return props.skin === "claude" ? dispatch({ type: "restore", events: [], banner: true }) : dispatch({ type: "clear" })
       case "debug":
         return dispatch({ type: "toggle_debug" })
       case "copy": {
@@ -279,6 +311,8 @@ export function App(props: AppProps) {
     if (!text) return
     setHistory((old) => [...old, shown])
     void addInputHistory(props.command, props.workspace, shown)
+    // A message written while a turn runs waits for its end; a command would be refused, so it is run (and told so) now.
+    if (props.skin === "claude" && (stateRef.current.running || stateRef.current.command) && !text.startsWith("/")) return setQueued((waiting) => [...waiting, raw])
     // A "goal" command is an ordinary request the core expands itself.
     if (text.startsWith("/") && routeOf(parseSlash(text)?.name ?? "") !== "goal") {
       // The reply of a command hangs off its echo, as in Claude Code; a turn command shows its own request.
@@ -300,6 +334,9 @@ export function App(props: AppProps) {
       dispatch({ type: "answered" })
       return typeof value === "string" ? switchFrontend(value) : undefined
     }
+    const turnedDown = value === false || (typeof value === "object" && value !== null && "approved" in value && !value.approved)
+    const waiting = stateRef.current.inflight.at(-1)
+    if (turnedDown && waiting && request.kind === "confirm") denied.current.add(waiting.step)
     if (typeof value === "object" && value !== null && "approved" in value && "remember" in value) {
       core.current?.respond(request.request_id, value.approved, value.remember)
     } else {
@@ -308,8 +345,31 @@ export function App(props: AppProps) {
     dispatch({ type: "answered" })
   }, [switchFrontend])
 
+  // The turn is over: what was written meanwhile goes first, then a mode the person asked for.
+  const idle = !state.running && state.command === null && state.pending === null
+  useEffect(() => {
+    if (props.skin !== "claude" || !idle || state.closed !== null || state.observer !== null || state.remote !== null) return
+    if (wantedMode !== null && !silent.current.active) {
+      const current = modeOf(stateRef.current.info)
+      const steps: string[][] = []
+      if (current === "auto" && wantedMode !== "auto") steps.push(["permissions", "auto", "off"])
+      if (wantedMode === "auto") steps.push(["permissions", "auto", "on"])
+      else if (!(current === wantedMode)) steps.push(["mode", wantedMode])
+      const [first, ...rest] = steps
+      if (!first) return setWantedMode(null)
+      silent.current = { steps: rest, active: true }
+      core.current?.sendCommand(first[0]!, first.slice(1))
+      return
+    }
+    const [next, ...rest] = queued
+    if (next === undefined || silent.current.active) return
+    setQueued(rest)
+    submit(next)
+  }, [idle, queued, wantedMode, props.skin, submit, state.closed, state.observer, state.remote])
+
   // Ctrl+C stops everything the task runs; Escape (twice) pauses it and keeps its state.
   const stop = () => {
+    setQueued([])
     dispatch({ type: "interrupt" })
     core.current?.cancel()
   }
@@ -318,7 +378,7 @@ export function App(props: AppProps) {
     core.current?.pause()
   }
 
-  // The fullscreen skin asks for a second press, as Claude Code does, so a stray one costs nothing.
+  // The claude skin asks for a second press, as Claude Code does, so a stray one costs nothing.
   const askToExit = (letter: "C" | "D") => {
     if (props.skin !== "claude" || exitArmed.current === letter) return void quit()
     exitArmed.current = letter
@@ -327,15 +387,24 @@ export function App(props: AppProps) {
 
   useInput((input, key) => {
     const current = stateRef.current
+    if (props.skin === "claude" && pager) return
     if (input === "d" && key.ctrl && !current.running && !current.pending) return askToExit("D")
-    if (input === "o" && key.ctrl && props.skin === "claude") return setExpanded((on) => !on)
+    if (props.skin === "claude" && key.ctrl && input === "o" && !current.pending) {
+      return setPager(transcriptLines(current.items, view, current, Math.max(20, columns - 1), current.showDebug))
+    }
+    if (props.skin === "claude" && key.tab && key.shift && !current.pending && current.closed === null && current.observer === null) {
+      return setWantedMode((wanted) => nextMode(wanted ?? modeOf(current.info)))
+    }
     if (key.ctrl && input === "c") {
+      // The claude box clears what is typed before Ctrl+C means anything else.
+      if (props.skin === "claude" && inputBox.current?.text && !current.running && !current.pending) return inputBox.current.clear()
       // A command is not a turn: there is nothing to cancel in the core, and
       // quitting would take the whole process down with it.
       if (current.command) return current.pending ? answer(null) : undefined
       if (current.running) return stop()
       return askToExit("C")
     }
+    if (key.escape && stateRef.current.running && !stateRef.current.pending && props.skin === "claude") return pause()
     if (key.escape && stateRef.current.running && !stateRef.current.pending) {
       const now = Date.now()
       if (now - stopArmedAt < STOP_CONFIRM_MS) {
@@ -362,20 +431,6 @@ export function App(props: AppProps) {
   }, [exitWarning])
 
   useEffect(() => {
-    if (!props.pointer) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const off = props.pointer.onCopied(({ chars }) => {
-      setToast(`copied ${chars} character${chars === 1 ? "" : "s"}`)
-      clearTimeout(timer)
-      timer = setTimeout(() => setToast(""), TOAST_MS)
-    })
-    return () => {
-      off()
-      clearTimeout(timer)
-    }
-  }, [props.pointer])
-
-  useEffect(() => {
     if (state.info.session) props.onSession?.(state.info.session)
   }, [state.info.session, props])
 
@@ -392,17 +447,111 @@ export function App(props: AppProps) {
   const role = state.running ? (state.info.routedRole ?? configuredRole) : configuredRole
   const armed = stopArmedAt > 0
   const russian = requestIsRussian(state)
-  const view = { workspace: props.workspace, info: state.info, effort: state.effort, pointer: props.pointer, expanded, russian }
+  const view = { workspace: props.workspace, info: state.info, effort: state.effort, russian, denied: denied.current }
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  // The claude skin prints what is settled into the scrollback and keeps the rest in its live region: the trailing
+  // fold of a running turn may still grow, so it waits there.
+  const entries = useMemo(() => (claude ? collapse(state.items, state.showDebug).filter((entry) => printed(entry, state.showDebug)) : []), [claude, state.items, state.showDebug])
+  const trailing = entries.at(-1)
+  const held = claude && state.running && trailing && "fold" in trailing ? trailing : null
+  const settled = held ? entries.slice(0, -1) : entries
+  // The welcome block names the model, which is known once the core has said hello.
+  const welcomed = state.info.model !== "" || state.info.provider !== "" || settled.length > 1
+  const shown = useRef<Entry[]>([])
+  // While the transcript is open the scrollback is not touched: what arrives meanwhile is printed after it closes.
+  if (!pager) shown.current = welcomed ? settled : []
+
+  if (claude) {
+    const runningJobs = state.jobs.filter((job) => job.status === "running").length
+    const mode = wantedMode ?? modeOf(state.info)
+    const footer = <ClaudeFooter mode={mode} running={state.running} jobs={runningJobs} exitWarning={exitWarning} russian={russian} />
+    const showEffort = !state.items.some((item) => item.kind === "user")
+    const above = <NoticeLine notice={notice} effort={showEffort ? state.effort : ""} usage={state.usage} columns={columns} russian={russian} />
+    const claudeInput = state.remote ? (
+      <NoticeBar notice={remoteNotice(state.remote, russian)} active={false} caption={footer} onEnter={() => {}} />
+    ) : state.observer !== null ? (
+      <NoticeBar notice={state.observer} active onEnter={() => core.current?.takeOver()} caption={footer} />
+    ) : state.pending ? (
+      <>
+        {above}
+        <ClaudePrompt
+          key={state.pending.request_id}
+          request={state.pending}
+          onAnswer={answer}
+          onMode={(next) => setWantedMode(next)}
+          description={state.inflight.at(-1)?.note}
+          russian={russian}
+        />
+      </>
+    ) : state.closed !== null ? (
+      <NoticeBar notice={state.closed} active={!state.running && !state.command} caption={footer} onEnter={() => sendCommand("new", [])} />
+    ) : (
+      <InputBox
+        active={!state.command}
+        running={state.running}
+        history={history}
+        placeholder={queued.length > 0 ? (russian ? "Нажми ↑, чтобы изменить сообщение в очереди" : "Press up to edit queued messages") : undefined}
+        starters={historyRead && history.length === 0 && !state.items.some((item) => item.kind === "user") ? props.starters : null}
+        caption={footer}
+        above={above}
+        workspace={props.workspace}
+        russian={russian}
+        controlRef={inputBox}
+        recallQueued={() => {
+          const last = queued.at(-1)
+          if (last === undefined) return null
+          setQueued((waiting) => waiting.slice(0, -1))
+          return last
+        }}
+        onEscapeEmpty={() => {
+          const now = Date.now()
+          if (now - lastEscape.current <= DOUBLE_ESC_MS) {
+            lastEscape.current = 0
+            return sendCommand("revert", [])
+          }
+          lastEscape.current = now
+          setNotice({ text: russian ? "Esc ещё раз — откатить изменения" : "Press Esc again to undo changes", level: "info" })
+        }}
+        onSubmit={submit}
+      />
+    )
+    return (
+      <ViewContext.Provider value={view}>
+        <WidthContext.Provider value={columns}>
+          <Static key={state.epoch} items={shown.current}>
+            {(entry) => (
+              <Box key={entry.key} flexDirection="column">
+                {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine counts={entry.fold.counts} shells={entry.fold.shells} />}
+              </Box>
+            )}
+          </Static>
+          {pager ? (
+            <Pager lines={pager} russian={russian} columns={columns} rows={rows} onClose={() => setPager(null)} />
+          ) : (
+            <>
+              <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={rows} effort={state.effort} paused={state.taskState === "pause_requested"} />
+              <ScreenLine screen={state.screen} russian={russian} />
+              {claudeInput}
+            </>
+          )}
+        </WidthContext.Provider>
+      </ViewContext.Provider>
+    )
+  }
+
   const jobs = (
     <>
       <ScreenLine screen={state.screen} russian={russian} />
       <JobStrip jobs={state.jobs} russian={russian} />
     </>
   )
-
-  const caption = claude
-    ? <ClaudeFooter running={state.running} armed={armed} usage={state.usage} model={state.info.model} role={role} toast={toast} exitWarning={exitWarning} />
-    : <ModeLine model={state.info.model} role={role} effort={state.effort} />
+  const caption = <ModeLine model={state.info.model} role={role} effort={state.effort} />
   const input = state.remote ? (
     <NoticeBar notice={remoteNotice(state.remote, russian)} active={false} caption={caption} onEnter={() => {}} />
   ) : state.observer !== null ? (
@@ -424,23 +573,6 @@ export function App(props: AppProps) {
     />
   )
 
-  if (claude) {
-    return (
-      <ViewContext.Provider value={view}>
-        <ClaudeScreen
-          items={state.items}
-          showDebug={state.showDebug}
-          followKey={history.length}
-          live={<ClaudeLiveBody state={state} />}
-          spinner={<><ClaudeSpinner state={state} />{jobs}</>}
-          hint={state.pending ? null : <ClaudeEffort effort={state.effort} />}
-        >
-          {input}
-        </ClaudeScreen>
-      </ViewContext.Provider>
-    )
-  }
-
   return (
     <ViewContext.Provider value={view}>
       <Static key={state.epoch} items={state.items}>
@@ -456,4 +588,13 @@ export function App(props: AppProps) {
       <Footer running={state.running} armed={armed} usage={state.usage} version={state.info.kvistVersion} />
     </ViewContext.Provider>
   )
+}
+
+// What an entry of the claude skin draws; reasoning, the agent's asides and hidden debug notes draw nothing.
+function printed(entry: Entry, showDebug: boolean): boolean {
+  if (!("item" in entry)) return true
+  const { item } = entry
+  if (item.kind === "thought" || item.kind === "aside") return false
+  if (item.kind === "note") return item.tone !== "debug" || showDebug
+  return !(item.kind === "step" && isTerminalAction(item.action))
 }
