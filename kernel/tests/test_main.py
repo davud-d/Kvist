@@ -13,6 +13,12 @@ from kernel import main
 from kernel.sandbox.executor import SafeExecutor
 
 
+@pytest.fixture(autouse=True)
+def _a_terminal(monkeypatch):
+    # These tests drive main() in-process with scripted input in place of a terminal.
+    monkeypatch.setattr(main, "_require_terminal", lambda: None)
+
+
 def test_cli_help_exits_before_terminal_and_provider_initialization(tmp_path):
     root = Path(__file__).resolve().parents[2]
     environment = os.environ.copy()
@@ -756,6 +762,8 @@ def test_main_recovers_from_redacted_task_failure(tmp_path, monkeypatch):
 
 
 def _run_main_with_agent(tmp_path, monkeypatch, agent, inputs):
+    # Scripted input stands in for the terminal (other test files use this helper too).
+    monkeypatch.setattr(main, "_require_terminal", lambda: None)
     config = SimpleNamespace(
         provider="openai", stream=False, fast_model="fixture", smart_model="fixture-smart"
     )
@@ -1231,3 +1239,18 @@ def test_list_models_op_reports_a_failed_catalog(monkeypatch):
     reply = main._run_list_models_op({"provider": "anymodel", "api_key": "test-key"})
 
     assert reply["error"] == "unreachable"
+
+
+def test_an_interactive_launch_without_a_terminal_stops_with_the_reason():
+    """Piped (a script, or `! kvist` inside Kvist), the classic loop died in prompt_toolkit with a traceback."""
+    completed = subprocess.run(
+        [sys.executable, "-m", "kernel", "--frontend", "terminal", "--no-banner"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "KVIST_CONFIG_DIR": os.environ.get("KVIST_CONFIG_DIR", "")},
+    )
+    assert completed.returncode == 2
+    assert "needs a terminal (a PTY)" in completed.stderr
+    assert "Traceback" not in completed.stderr

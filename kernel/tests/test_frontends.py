@@ -18,6 +18,12 @@ from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.tests.conftest import FakeLLMClient
 
 
+@pytest.fixture(autouse=True)
+def _a_terminal(monkeypatch):
+    # These tests drive main() in-process with scripted input in place of a terminal.
+    monkeypatch.setattr(main, "_require_terminal", lambda: None)
+
+
 def test_cli_parser_accepts_frontend_flag():
     args = main._build_cli_parser().parse_args(["--workspace", "x", "--frontend", "stdio"])
     assert args.frontend == "stdio"

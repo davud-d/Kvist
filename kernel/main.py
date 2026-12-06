@@ -5074,6 +5074,27 @@ def served_commands(off: str) -> dict[str, CommandHandler]:
     return {name: handler for name, handler in STDIO_COMMANDS.items() if name not in names}
 
 
+NO_TERMINAL_MESSAGE = (
+    "Kvist needs a terminal (a PTY): stdin or stdout here is not one, so there is nothing to draw on or type into. "
+    "Run it in a terminal; for a program, use --frontend stdio or stdio-multi. / "
+    "Kvist нужен терминал (PTY): stdin или stdout здесь не терминал, рисовать и вводить некуда. "
+    "Запусти его в терминале; для программы есть --frontend stdio или stdio-multi."
+)
+
+
+def _require_terminal() -> None:
+    """Stop at once with the reason when an interactive interface has no terminal to run in.
+
+    Every interface past this point reads keys from a terminal and draws on one. Started with
+    stdin or stdout piped (from a script, or as a "!" command inside Kvist itself), the
+    classic loop used to print its banner and die in prompt_toolkit with a traceback.
+    """
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        return
+    print(NO_TERMINAL_MESSAGE, file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _choose_machine(args: argparse.Namespace) -> None:
     """``--machines`` opens the dialog; then ``--machine``, ``--local`` and the main machine decide where this launch works."""
     from kernel.ssh.entry import apply_choice, resolve_machine
@@ -5424,6 +5445,7 @@ def main() -> None:
             raise SystemExit(2) from error
         return
 
+    _require_terminal()
     # Set before launch_tui so the Ink app's core inherits it through the environment.
     mark_terminal_host()
     if get_tray_enabled():

@@ -151,6 +151,8 @@ def model_request(run: ShellRun, workspace: str) -> str:
     return (
         "[Shell mode: this message is not words to you. The person typed `!` in the input line and ran this "
         f"command themselves, in a clean {run.shell}, with their own rights, in {workspace}, outside the sandbox. "
+        "It had no terminal: stdin was empty and the output was captured, so a program that needs a TTY "
+        "(an editor, a full-screen interface, a password prompt) could not run. "
         "They already saw the output below on their screen and wrote nothing with it: what is theirs to "
         "learn from you is what it means — an error explained, the next step named; a plain result needs "
         "a line, not a look around.]\n"

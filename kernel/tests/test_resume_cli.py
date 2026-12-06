@@ -14,6 +14,12 @@ from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.frontend_protocol import FrontendChannel
 
 
+@pytest.fixture(autouse=True)
+def _a_terminal(monkeypatch):
+    # These tests drive main() in-process with scripted input in place of a terminal.
+    monkeypatch.setattr(main, "_require_terminal", lambda: None)
+
+
 def _interrupted(agent):
     agent.new_session("requested")
     agent._save_checkpoint("requested task", 3)
