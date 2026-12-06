@@ -14,6 +14,7 @@ import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot, syncMascotImage, useIdle } from ".
 import { jobFailed, jobLabel, jobsCopy, jobTail } from "../../jobs.js"
 import { Markdown, renderInline } from "../../markdown.js"
 import { color } from "../../theme.js"
+import { isShell } from "../../../shell.js"
 import { coolDown, shimmerColor } from "./shimmer.js"
 import { tipFor } from "./tips.js"
 import { doneLine, span, spinnerWord } from "./verbs.js"
@@ -373,8 +374,8 @@ export function ClaudeItemView({ item, showDebug }: { item: Item; showDebug: boo
     case "user":
       return (
         <Box marginTop={1} backgroundColor={color.panel}>
-          <Mark tone={color.dim}>❯ </Mark>
-          <Rest taken={2}><Text>{item.text}</Text></Rest>
+          {isShell(item.text) ? <Mark tone={color.shell}>! </Mark> : <Mark tone={color.dim}>❯ </Mark>}
+          <Rest taken={2}><Text>{isShell(item.text) ? item.text.slice(1).trimStart() : item.text}</Text></Rest>
         </Box>
       )
     case "plan":

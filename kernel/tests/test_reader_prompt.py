@@ -118,4 +118,7 @@ def test_reader_prompt_stays_within_token_budget():
     # each other; plus the cost of one big batch where a provider has no cache.
     # → 3300 for feedback: a Kvist fault can show up in a read-only task, and the
     # rule (on request or after a fault, no secrets) is kept whole.
-    assert tokens <= 3300, f"reader prompt is {tokens} tokens (budget 3300)"
+    # → 3500 for shell mode: a "!" message is the person's own command and its
+    # output, not a request, and a read-only question is often asked right after
+    # one ("! npm test" → "why does it fail?"), so the reader must know what it is.
+    assert tokens <= 3500, f"reader prompt is {tokens} tokens (budget 3500)"

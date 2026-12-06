@@ -86,3 +86,27 @@ test("bracketed paste keeps text that looks like a keyboard capability reply", a
   const { submitted } = await typeKeys([], "\x1b[200~[?0u\x1b[201~", "\r")
   assert.deepEqual(submitted, ["[?0u"])
 })
+
+test("! in the empty box switches to shell mode and the command is sent with its !", async () => {
+  const typed = await typeKeys([], "!", "ls -la")
+  assert.match(typed.shown, /! ls -la/)
+  assert.match(typed.shown, /! for shell mode/)
+
+  const sent = await typeKeys([], "!", "git status", "\r")
+  assert.deepEqual(sent.submitted, ["!git status"])
+})
+
+test("Backspace or Escape on the empty shell box leaves shell mode; ! inside text is just a letter", async () => {
+  const back = await typeKeys([], "!", "\x7f", "hi", "\r")
+  assert.deepEqual(back.submitted, ["hi"])
+  const escaped = await typeKeys([], "!", "\x1b", "hi")
+  assert.doesNotMatch(escaped.shown, /shell mode/)
+  const inline = await typeKeys([], "hi!", "\r")
+  assert.deepEqual(inline.submitted, ["hi!"])
+})
+
+test("a recalled ! command comes back in shell mode", async () => {
+  const { shown } = await typeKeys(["!npm test"], UP)
+  assert.match(shown, /! npm test/)
+  assert.match(shown, /shell mode/)
+})

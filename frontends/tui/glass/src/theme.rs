@@ -11,6 +11,8 @@ pub const MIST: Color = Color::Rgb(0xA3, 0xAE, 0xC1);
 pub const DUSK: Color = Color::Rgb(0x6E, 0x7A, 0x92);
 pub const MOSS: Color = Color::Rgb(0x9F, 0xD1, 0x8F);
 pub const ROSEHIP: Color = Color::Rgb(0xEC, 0x8A, 0x82);
+/// Shell mode: the "!" on the input and the person's own commands in the conversation; a terminal's green.
+pub const SHELL: Color = MOSS;
 pub const INK: Color = Color::Rgb(0x0B, 0x11, 0x1D);
 pub const INK_SOFT: Color = Color::Rgb(0x3B, 0x42, 0x55);
 pub const HOVER: Color = Color::Rgb(0x22, 0x2D, 0x43);
@@ -35,6 +37,8 @@ pub const LINK: Color = Color::Rgb(0x8E, 0xB4, 0xF0);
 
 /// Glass tint, as raw RGB for the compositor.
 pub const GLASS_TINT: [u8; 3] = [0x0C, 0x14, 0x24];
+/// The input's glass in shell mode: the same night, turned a little toward moss.
+pub const SHELL_TINT: [u8; 3] = [0x0C, 0x1E, 0x18];
 
 pub const I_FOLDER: &str = "\u{ea83}";
 pub const I_BRANCH: &str = "\u{ea68}";

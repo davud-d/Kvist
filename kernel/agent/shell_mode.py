@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""Shell mode: a message that starts with ``!`` is a command the person runs themselves.
+
+It runs like a line typed at the prompt Kvist was started from: the person's own shell, with the core's own
+environment and rights, in the workspace, outside the sandbox and without an approval. The person typed it, so
+there is nobody left to ask. Every frontend shows it as a ``run_shell`` card (step, live output, result). When it
+ends, the command and its output become the model's request, wrapped in a note that says what they are, so the
+model answers what came out.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from kernel.protocol.action_result import build_action_result
+from kernel.protocol.protocol import Action, AgentCommand
+from kernel.sandbox.process_tree import ProcessSupervisionError, run_supervised
+
+SHELL_PREFIX = "!"
+# The card is not a step of the model's loop, which starts at 1.
+_STEP = 0
+# Long enough for a test suite or a build; a stop ends it sooner.
+_TIMEOUT_SECONDS = 600.0
+
+
+@dataclass(slots=True)
+class ShellRun:
+    command: str
+    exit_code: int | None
+    output: str
+    timed_out: bool
+    stopped: bool
+
+
+def shell_command(goal: str) -> str | None:
+    """The command of a shell-mode message; None when the message is not one."""
+    if not goal.startswith(SHELL_PREFIX):
+        return None
+    command = goal[len(SHELL_PREFIX):].strip()
+    return command or None
+
+
+def shell_argv(command: str) -> list[str]:
+    """The person's own shell running ``command``, as their terminal would."""
+    if os.name == "nt":
+        return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/s", "/c", command]
+    return [os.environ.get("SHELL") or "/bin/sh", "-c", command]
+
+
+class _Tail:
+    """The last ``limit`` characters of the output, in the order they arrived; thread-safe."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.total = 0
+        self._text = ""
+        self._lock = threading.Lock()
+
+    def add(self, text: str) -> None:
+        with self._lock:
+            self.total += len(text)
+            self._text = (self._text + text)[-self.limit:]
+
+    def text(self) -> str:
+        with self._lock:
+            if self.total <= self.limit:
+                return self._text
+            return f"[{self.total - self.limit} earlier characters not kept]\n{self._text}"
+
+
+def run_typed_command(agent: Any, command: str) -> ShellRun:
+    """Run the person's command, shown as a ``run_shell`` card with live output."""
+    call_id = f"shell-{uuid.uuid4().hex[:12]}"
+    args = {"command": command}
+    # No purpose: the person knows why they ran it, and a frontend then shows the command itself.
+    card = AgentCommand(
+        plan_step="",
+        action=Action("run_shell", args),
+        call_id=call_id,
+        batch_id=call_id,
+    )
+    agent._ui.print_step_header(_STEP, card)
+    limit = agent.executor.max_output_chars
+    tail = _Tail(limit)
+    watch = getattr(agent._ui, "print_action_output", None)
+
+    def on_output(text: str) -> None:
+        tail.add(text)
+        if watch is not None:
+            watch(_STEP, text, call_id)
+
+    try:
+        outcome = run_supervised(
+            shell_argv(command),
+            cwd=str(agent.executor.workspace),
+            env=dict(os.environ),
+            timeout=_TIMEOUT_SECONDS,
+            max_capture_bytes=limit * 4,
+            rlimit_setter=None,
+            is_windows=os.name == "nt",
+            use_cgroup=False,
+            on_output=on_output,
+            cancel=agent._cancel_event,
+        )
+    except (OSError, ProcessSupervisionError) as error:
+        message = str(error).strip() or type(error).__name__
+        _show_result(agent, args, call_id, {"ok": False, "error": message})
+        return ShellRun(command, None, message, timed_out=False, stopped=False)
+    output = tail.text()
+    if outcome.timed_out:
+        output += f"\n[Timeout: stopped after {int(_TIMEOUT_SECONDS)} s]"
+    data = {"returncode": outcome.returncode, "stdout": output, "stderr": ""}
+    _show_result(agent, args, call_id, {"ok": outcome.returncode == 0 and not outcome.timed_out, "data": data})
+    return ShellRun(command, outcome.returncode, output, outcome.timed_out, outcome.cancelled)
+
+
+def _show_result(agent: Any, args: dict[str, Any], call_id: str, feedback: dict[str, Any]) -> None:
+    notify = getattr(agent._ui, "print_action_result", None)
+    if notify is None:
+        return
+    notify(build_action_result(_STEP, "run_shell", args, feedback, call_id=call_id, batch_id=call_id))
+
+
+def model_request(run: ShellRun, workspace: str) -> str:
+    """The run as the model's request: what it is, then the command and what came out."""
+    if run.stopped:
+        ending = "The person stopped it before it ended."
+    elif run.timed_out:
+        ending = f"It was stopped after {int(_TIMEOUT_SECONDS)} s."
+    elif run.exit_code is None:
+        ending = "It could not start."
+    else:
+        ending = f"Exit code: {run.exit_code}."
+    output = run.output.rstrip() or "(no output)"
+    return (
+        "[Shell mode: this message is not words to you. The person typed `!` in the input line and ran this "
+        f"command themselves, in their own shell, with their own rights, in {workspace}, outside the sandbox. "
+        "They already saw the output below on their screen and wrote nothing with it: what is theirs to "
+        "learn from you is what it means — an error explained, the next step named; a plain result needs "
+        "a line, not a look around.]\n"
+        f"$ {run.command}\n"
+        f"{ending}\n"
+        f"Output:\n{output}\n"
+        "[End of shell mode output]"
+    )

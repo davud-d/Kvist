@@ -44,6 +44,9 @@ use crate::term;
 use crate::view::{self, Hit};
 use crate::water::{self, Pos, Pour, TextView};
 
+/// The mark that starts a shell-mode message, as in Claude Code: the core runs it in the person's own shell.
+const SHELL_MARK: char = '!';
+
 /// The photograph stays alone on screen at least this long.
 /// Columns a long dialog line pans per ←/→ press.
 const PAN_STEP: i32 = 8;
@@ -171,6 +174,8 @@ pub struct App {
     pub toast: Option<Toast>,
     pub input: String,
     pub cursor: usize,
+    /// Shell mode: the input is a command the person runs themselves; `input` holds it without its "!".
+    pub shell: bool,
     /// The first of the input's wrapped lines in view; drawing keeps the caret inside the window.
     pub input_top: std::cell::Cell<usize>,
     /// Pictures pasted into the input; each is named by an `[Image #N]` marker in it.
@@ -288,6 +293,7 @@ impl App {
             replay: None,
             toast: None,
             input: String::new(),
+            shell: false,
             cursor: 0,
             input_top: std::cell::Cell::new(0),
             attachments: Vec::new(),
@@ -533,7 +539,7 @@ impl App {
     /// The commands the input is asking for; none while a dialog is open or
     /// the input is locked.
     pub fn menu(&self) -> Vec<&'static Command> {
-        if self.modal.is_some() || self.input_locked() || !matches!(self.phase, Phase::Main { .. }) {
+        if self.modal.is_some() || self.input_locked() || self.shell || !matches!(self.phase, Phase::Main { .. }) {
             return Vec::new();
         }
         slash::suggest(&self.input)
@@ -1208,7 +1214,8 @@ impl App {
             cards.push(CardSpec { slot: SLOT_READING, style: style(CardStyle::Reading), rect, dx: 0.0, dy: 0.0 });
         }
         let rise = (1.0 - self.input_rise.value(now)) * 8.0 * ch;
-        cards.push(CardSpec { slot: SLOT_INPUT, style: style(CardStyle::Input), rect: self.layout.input, dx: 0.0, dy: rise });
+        let input = if self.shell { CardStyle::Shell } else { CardStyle::Input };
+        cards.push(CardSpec { slot: SLOT_INPUT, style: style(input), rect: self.layout.input, dx: 0.0, dy: rise });
         let shown = self.menu().len();
         let menu = layout::menu(self.layout.input, shown);
         if menu.height > 0 {
@@ -1356,6 +1363,7 @@ impl App {
             KeyCode::Esc if self.pour.is_some() => return self.drain_water(now),
             KeyCode::Esc if self.diff_in.target() > 0.0 => return self.close_diff(now),
             KeyCode::Esc if self.log.is_some() => return self.close_log(),
+            KeyCode::Esc if self.shell && self.input.is_empty() => return self.leave_shell(now),
             KeyCode::Esc if self.session.busy => return self.stop(now),
             KeyCode::Esc if self.helpers_in.target() > 0.0 => return self.toggle_helpers(None, now),
             KeyCode::Esc if self.pane().is_some() => return self.dismiss_pane(),
@@ -1366,6 +1374,9 @@ impl App {
             if key.code == KeyCode::Enter {
                 self.enter_on_banner(now);
             }
+            return;
+        }
+        if self.shell_key(key, now) {
             return;
         }
         let shown = self.menu().len();
@@ -1593,14 +1604,56 @@ impl App {
             return;
         }
         if self.recall.is_none() {
-            self.draft = self.input.clone();
+            self.draft = self.sent_form();
         }
         self.recall = (next >= 0).then_some(next as usize);
-        self.input = match self.recall {
+        let message = match self.recall {
             Some(at) => self.history[self.history.len() - 1 - at].clone(),
             None => std::mem::take(&mut self.draft),
         };
+        // A command sent in shell mode comes back in it.
+        (self.shell, self.input) = match message.strip_prefix(SHELL_MARK) {
+            Some(command) => (true, command.to_string()),
+            None => (false, message),
+        };
         self.cursor = self.input.chars().count();
+    }
+
+    /// The input as it is sent: a shell-mode command starts with its "!".
+    fn sent_form(&self) -> String {
+        if self.shell { format!("{SHELL_MARK}{}", self.input) } else { self.input.clone() }
+    }
+
+    /// Shell mode's own keys: "!" into the empty input enters it; Backspace or Ctrl+U on the empty input leave it
+    /// (Esc too, handled with the other Esc keys), as they would erase a typed "!".
+    fn shell_key(&mut self, key: KeyEvent, now: Instant) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if !self.input.is_empty() {
+            return false;
+        }
+        match key.code {
+            KeyCode::Char(SHELL_MARK) if !ctrl && !alt && !self.shell => {
+                self.shell = true;
+                self.pick = 0;
+                self.last_typed = now;
+                true
+            }
+            KeyCode::Backspace if self.shell => {
+                self.leave_shell(now);
+                true
+            }
+            KeyCode::Char('u') if ctrl && self.shell => {
+                self.leave_shell(now);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn leave_shell(&mut self, now: Instant) {
+        self.shell = false;
+        self.last_typed = now;
     }
 
     /// Replaces the input and puts the caret at its end.
@@ -1659,10 +1712,11 @@ impl App {
 
     /// Enter: a `/command` runs in the core; anything else is a request.
     fn submit(&mut self, now: Instant) {
-        let text = self.input.trim().to_string();
-        if text.is_empty() {
+        let typed = self.input.trim();
+        if typed.is_empty() {
             return;
         }
+        let text = if self.shell { format!("{SHELL_MARK}{typed}") } else { typed.to_string() };
         self.recall = None;
         self.history.push(text.clone());
         if let Some(core) = self.core.as_ref() {
@@ -1694,6 +1748,7 @@ impl App {
         self.send(&json!({"type": "goal", "text": goal}), now);
         self.session.submit(text, now);
         self.input.clear();
+        self.shell = false;
         self.cursor = 0;
         self.attachments.clear();
         self.next_image = 1;
@@ -1865,6 +1920,11 @@ impl App {
             Some(_) => {}
             // A terminal that has only a picture to paste sends nothing at all.
             None if !locked && text.is_empty() => self.paste_from_clipboard(now),
+            // Pasted into the empty input, a "!" line comes in shell mode, as if typed.
+            None if !locked && !self.shell && self.input.is_empty() && text.starts_with(SHELL_MARK) => {
+                self.shell = true;
+                self.insert(&text[SHELL_MARK.len_utf8()..].replace("\r\n", "\n"), now);
+            }
             None if !locked => match attach::from_path(self.next_image, text) {
                 Some(made) => self.put_attachment(made, now),
                 None => self.insert(&text.replace("\r\n", "\n"), now),
@@ -3009,6 +3069,47 @@ mod tests {
         typing(&mut app, "!");
         assert_eq!(app.recall, None);
         assert_eq!(app.input, "fix the tests!");
+    }
+
+    #[test]
+    fn bang_in_the_empty_input_is_shell_mode_and_is_sent_with_its_bang() {
+        let mut app = main_app();
+        app.layout.input = Rect::new(10, 20, 80, 5);
+        typing(&mut app, "!");
+        assert!(app.shell && app.input.is_empty());
+        typing(&mut app, "ls /");
+        assert!(app.menu().is_empty(), "a path in a command is not a slash command");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.history.last().map(String::as_str), Some("!ls /"));
+    }
+
+    #[test]
+    fn backspace_esc_or_ctrl_u_on_the_empty_shell_input_leave_it() {
+        for leave in [KeyCode::Backspace, KeyCode::Esc] {
+            let mut app = main_app();
+            typing(&mut app, "!");
+            press(&mut app, leave);
+            assert!(!app.shell, "{leave:?} kept shell mode");
+        }
+        let mut app = main_app();
+        typing(&mut app, "!");
+        press_with(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert!(!app.shell);
+        typing(&mut app, "hi!");
+        assert!(!app.shell && app.input == "hi!");
+    }
+
+    #[test]
+    fn a_recalled_or_pasted_bang_command_comes_back_in_shell_mode() {
+        let mut app = main_app();
+        app.layout.input = Rect::new(10, 20, 80, 5);
+        app.history = vec!["!npm test".into()];
+        press(&mut app, KeyCode::Up);
+        assert!(app.shell && app.input == "npm test");
+        press(&mut app, KeyCode::Down);
+        assert!(!app.shell && app.input.is_empty());
+        app.paste("!git status", Instant::now());
+        assert!(app.shell && app.input == "git status");
     }
 
     #[test]

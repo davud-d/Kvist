@@ -8,6 +8,7 @@ import { applyKey, cursorRow, emptyEditor, insert, moveRow, wrapRows, type Edito
 import type { Starters } from "../starters.js"
 import { collapsePaste, emptyPasteStore, expandPastes, findRepeatedLabel, isLargePaste, labelLengthBefore } from "../paste.js"
 import { color, currentSkin } from "./theme.js"
+import { entersShell, joinShell, leavesShell, splitShell } from "../shell.js"
 
 interface Props {
   active: boolean
@@ -60,12 +61,14 @@ interface Model {
   pick: number
   // What was typed when history recall began; Down at the newest entry brings it back.
   draft: string
+  // The box holds a command the person runs themselves; the text has no leading "!".
+  shell: boolean
 }
 
 export function InputBox({ active, history, placeholder, mask = false, starters = null, caption, onSubmit }: Props) {
   // Several keys can arrive in one stdin chunk and are handled before React
   // re-renders, so the source of truth is a ref, not the render's closure.
-  const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "" })
+  const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false })
   const pastes = useRef(emptyPasteStore())
   const images = useRef(new Map<number, ImageAttachment>())
   const imageError = useRef("")
@@ -80,8 +83,8 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   const visible = visibleSuggestionCount(rows)
   const boxRows = visibleBoxRows(rows)
 
-  const { editor, pick } = model.current
-  const options = mask ? [] : suggest(editor.text)
+  const { editor, pick, shell } = model.current
+  const options = mask || shell ? [] : suggest(editor.text)
   const chosen = Math.min(pick, Math.max(0, options.length - 1))
   const first = windowStart(options.length, chosen, visible)
 
@@ -103,8 +106,9 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
     return true
   }
 
-  const submit = (text: string) => {
-    update({ editor: emptyEditor, recall: -1, pick: 0, draft: "" })
+  const submit = (typed: string) => {
+    const text = joinShell({ shell: model.current.shell, text: typed })
+    update({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false })
     const expanded = expandPastes(pastes.current, text)
     pastes.current = emptyPasteStore()
     const payload = packImages(expanded, images.current)
@@ -115,7 +119,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   }
 
   const enter = (text: string, selected: number) => {
-    if (mask) return submit(text)
+    if (mask || model.current.shell) return submit(text)
     if (text.startsWith("/image ")) {
       const path = text.slice(7)
       change(emptyEditor)
@@ -131,6 +135,10 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
     (text) => {
       const current = model.current.editor
       if (!mask && attach(() => pathImage(text))) return
+      if (!mask && !model.current.shell && entersShell(current.text, text.slice(0, 1))) {
+        update({ shell: true })
+        return change(insert(current, text.slice(1), true))
+      }
       if (mask || !isLargePaste(text)) return change(insert(current, text, !mask))
       // The same text pasted again replaces its label with the text.
       const repeated = findRepeatedLabel(pastes.current, current.text, text)
@@ -148,13 +156,15 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       if (/^\[\?\d+u$/.test(input)) return
       if (!mask && key.ctrl && input === "v") { attach(clipboardImage); return }
       const { editor: current, recall, pick: picked } = model.current
-      const shown = mask ? [] : suggest(current.text)
+      const shown = mask || model.current.shell ? [] : suggest(current.text)
+      if (!mask && !model.current.shell && entersShell(current.text, input)) return update({ shell: true, pick: 0 })
+      if (model.current.shell && leavesShell(current.text, input, key)) return update({ shell: false })
       const selected = Math.min(picked, Math.max(0, shown.length - 1))
       // Shift+Enter needs a terminal that reports it (kitty keyboard protocol); Alt+Enter arrives as ESC CR everywhere.
       if (key.return && (key.shift || key.meta) && !mask) return change(insert(current, "\n", true))
       // An empty box with requests on offer: the arrows choose, Tab or Enter puts the choice in the
       // box (and a second Enter sends it, so it can be edited first).
-      const offer = !mask && !current.text && starters ? starters.prompts : []
+      const offer = !mask && !model.current.shell && !current.text && starters ? starters.prompts : []
       if (offer.length) {
         if (key.upArrow || key.downArrow) return update({ pick: (Math.min(picked, offer.length - 1) + (key.upArrow ? -1 : 1) + offer.length) % offer.length })
         if (key.tab || key.return) {
@@ -183,9 +193,9 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
         }
         const next = Math.min(history.length - 1, Math.max(-1, recall + (up ? 1 : -1)))
         if (next === recall) return
-        const draft = recall < 0 ? current.text : model.current.draft
-        const text = next < 0 ? draft : (history[history.length - 1 - next] ?? "")
-        return update({ recall: next, draft, editor: { text, cursor: text.length } })
+        const draft = recall < 0 ? joinShell({ shell: model.current.shell, text: current.text }) : model.current.draft
+        const line = splitShell(next < 0 ? draft : (history[history.length - 1 - next] ?? ""))
+        return update({ recall: next, draft, shell: line.shell, editor: { text: line.text, cursor: line.text.length } })
       }
       const label = key.backspace ? (/\[Image #\d+\]$/.exec(current.text.slice(0, current.cursor))?.[0].length || labelLengthBefore(current.text, current.cursor)) : 0
       if (label) {
@@ -199,7 +209,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   )
 
   const claude = currentSkin() === "claude"
-  const line = editor.text || !placeholder ? (
+  const line = editor.text || shell || !placeholder ? (
     <Line editor={editor} mask={mask} active={active} maxRows={boxRows} />
   ) : (
     <Text wrap="truncate-end">
@@ -208,6 +218,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
     </Text>
   )
 
+  const shellHint = shell ? <Text color={color.shell}>  ! for shell mode</Text> : null
   const pasteHint = imageError.current ? <Text color={color.faint}>{imageError.current}</Text> : !mask && active && /\[Pasted text #\d+ /.test(editor.text) ? (
     <Text color={color.faint}>  paste again to expand</Text>
   ) : null
@@ -262,10 +273,11 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       <Box flexDirection="column">
         {suggestions}
         {starterRows}
-        <Box borderStyle="single" borderColor={color.rule} borderLeft={false} borderRight={false} paddingLeft={1}>
-          <Text color={active ? color.text : color.faint}>❯ </Text>
+        <Box borderStyle="single" borderColor={shell ? color.shell : color.rule} borderLeft={false} borderRight={false} paddingLeft={1}>
+          {shell ? <Text color={color.shell}>! </Text> : <Text color={active ? color.text : color.faint}>❯ </Text>}
           {line}
         </Box>
+        {shellHint}
         {pasteHint}
         {caption}
       </Box>
@@ -274,10 +286,11 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
 
   return (
     <Box flexDirection="column">
-      <Box borderStyle="round" borderColor={active ? color.accent : color.faint} paddingX={1}>
-        <Text color={active ? color.accent : color.faint}>❯ </Text>
+      <Box borderStyle="round" borderColor={shell ? color.shell : active ? color.accent : color.faint} paddingX={1}>
+        <Text color={shell ? color.shell : active ? color.accent : color.faint}>{shell ? "! " : "❯ "}</Text>
         {line}
       </Box>
+      {shellHint}
       {pasteHint}
       {caption}
       {suggestions}

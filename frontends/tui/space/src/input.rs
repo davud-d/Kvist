@@ -16,7 +16,12 @@ pub struct Input {
     draft: String,
     /// The width the message was last drawn at, so ↑/↓ move by the rows on screen; 0 before that.
     pub width: u16,
+    /// Shell mode: the message is a command the person runs themselves; `text` holds it without its "!".
+    pub shell: bool,
 }
+
+/// The mark that starts a shell-mode message, as in Claude Code.
+pub const SHELL_MARK: char = '!';
 
 /// A row on screen: the bytes it shows, `start..end`, and where the following row begins.
 struct Row {
@@ -54,7 +59,54 @@ impl Input {
         self.cursor = 0;
         self.browsing = None;
         self.anchor = None;
+        self.shell = false;
         std::mem::take(&mut self.text)
+    }
+
+    /// The message as it is sent: a shell-mode command starts with its "!"; `None` when there is nothing to send.
+    pub fn message(&self) -> Option<String> {
+        let text = self.text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        Some(if self.shell { format!("{SHELL_MARK}{text}") } else { text.to_string() })
+    }
+
+    /// "!" typed into the empty field switches it to shell mode; false when the "!" is just a letter.
+    pub fn enter_shell(&mut self) -> bool {
+        if self.shell || !self.text.is_empty() {
+            return false;
+        }
+        self.shell = true;
+        true
+    }
+
+    /// Backspace, Esc or Ctrl+U on the empty shell field leave the mode, as they would erase a typed "!".
+    pub fn leave_shell(&mut self) -> bool {
+        if !self.shell || !self.text.is_empty() {
+            return false;
+        }
+        self.shell = false;
+        true
+    }
+
+    /// Puts a sent message back in the mode it was sent in.
+    fn recall(&mut self, message: &str) {
+        match message.strip_prefix(SHELL_MARK) {
+            Some(command) => {
+                self.shell = true;
+                self.set(command);
+            }
+            None => {
+                self.shell = false;
+                self.set(message);
+            }
+        }
+    }
+
+    /// What ↓ past the newest message brings back, the mode included.
+    fn sent_form(&self) -> String {
+        if self.shell { format!("{SHELL_MARK}{}", self.text) } else { self.text.clone() }
     }
 
     pub fn set(&mut self, text: &str) {
@@ -241,14 +293,14 @@ impl Input {
         }
         let next = match self.browsing {
             None if !self.history.is_empty() => {
-                self.draft = self.text.clone();
+                self.draft = self.sent_form();
                 self.history.len() - 1
             }
             Some(at) if at > 0 => at - 1,
             _ => return,
         };
         self.browsing = Some(next);
-        self.set(&self.history[next].clone());
+        self.recall(&self.history[next].clone());
         // At the start, so the next ↑ goes on to the message before.
         self.cursor = 0;
     }
@@ -269,11 +321,11 @@ impl Input {
         let Some(at) = self.browsing else { return };
         if at + 1 < self.history.len() {
             self.browsing = Some(at + 1);
-            self.set(&self.history[at + 1].clone());
+            self.recall(&self.history[at + 1].clone());
         } else {
             self.browsing = None;
             let draft = std::mem::take(&mut self.draft);
-            self.set(&draft);
+            self.recall(&draft);
         }
     }
 

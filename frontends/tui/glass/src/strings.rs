@@ -7,6 +7,12 @@ pub struct Strings {
     /// Whether this is the Russian copy, for what is built from numbers (units, plurals).
     pub ru: bool,
     pub placeholder: &'static str,
+    /// Under the input in shell mode: what "!" made of it, and the keys that run or leave it.
+    pub shell_mode: &'static str,
+    pub hint_run: &'static str,
+    pub hint_leave_shell: &'static str,
+    /// The empty input in shell mode.
+    pub shell_placeholder: &'static str,
     pub files: &'static str,
     pub helpers: &'static str,
     pub helper_name: &'static str,
@@ -172,6 +178,10 @@ pub struct Strings {
 pub const RU: Strings = Strings {
     ru: true,
     placeholder: "Спроси или поручи что-нибудь",
+    shell_mode: "команда в shell",
+    hint_run: "запустить",
+    hint_leave_shell: "назад к разговору",
+    shell_placeholder: "Команда для твоего shell; Kvist прочитает вывод",
     files: "Изменено",
     helpers: "Помощницы",
     helper_name: "Помощница",
@@ -331,6 +341,10 @@ pub const RU: Strings = Strings {
 pub const EN: Strings = Strings {
     ru: false,
     placeholder: "Ask or give a task",
+    shell_mode: "shell command",
+    hint_run: "run",
+    hint_leave_shell: "back to the conversation",
+    shell_placeholder: "A command for your shell; Kvist reads the output",
     files: "Changed",
     helpers: "Helpers",
     helper_name: "Helper",

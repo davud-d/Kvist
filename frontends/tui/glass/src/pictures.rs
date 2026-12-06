@@ -18,7 +18,7 @@ use crate::kitty::{Gpu, Placement, Z_BACKDROP, Z_CARD, Z_DIALOG, Z_THUMB, Z_TOP,
 use crate::layout::Grid;
 use crate::math;
 use crate::view::FormulaSpot;
-use crate::theme::GLASS_TINT;
+use crate::theme::{GLASS_TINT, SHELL_TINT};
 use crate::video::{self, Video};
 use crate::water;
 
@@ -143,6 +143,8 @@ pub enum Backdrop {
 pub enum CardStyle {
     Side,
     Input,
+    /// The input in shell mode: the input's glass with a green cast.
+    Shell,
     Reading,
     Dialog,
     /// The slash menu; 0 is clear glass and 2 fully frosted, so it blurs in as it opens.
@@ -624,6 +626,7 @@ fn glass(style: CardStyle, ch: u32) -> Glass {
     match style {
         CardStyle::Side => Glass { tint: GLASS_TINT, alpha: 0.55, radius, rim: 0.10 },
         CardStyle::Input => Glass { tint: GLASS_TINT, alpha: 0.62, radius, rim: 0.16 },
+        CardStyle::Shell => Glass { tint: SHELL_TINT, alpha: 0.62, radius, rim: 0.16 },
         CardStyle::Reading => Glass { tint: GLASS_TINT, alpha: 0.32, radius, rim: 0.05 },
         // Lighter than the blurred night around it, so the dialog reads as a pane.
         CardStyle::Dialog => Glass { tint: [0x26, 0x31, 0x4A], alpha: 0.80, radius, rim: 0.24 },

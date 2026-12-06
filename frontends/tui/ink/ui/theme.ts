@@ -23,6 +23,8 @@ const INK = {
   file: "#4fc3f7",
   addFg: "#3fc47a",
   delFg: "#f2565b",
+  // The input in shell mode (a "!" command) and the person's commands in the feed.
+  shell: "#f07ac0",
 }
 
 export type Palette = { [K in keyof typeof INK]: string }
@@ -48,6 +50,7 @@ const CLAUDE: Palette = {
   file: "#3d8ff0",
   addFg: "#4eba65",
   delFg: "#ff6b80",
+  shell: "#fd5db1",
 }
 
 export type Skin = "ink" | "claude"

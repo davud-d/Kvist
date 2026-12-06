@@ -107,6 +107,7 @@ from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
 from kernel.agent.image_generation import ImageJobs
 from kernel.agent.prompt_commands import expand_prompt_command
+from kernel.agent.shell_mode import model_request, run_typed_command, shell_command
 from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
 from kernel.agent.scheduler import Scheduler
 from kernel.plugins.skills import SkillManager
@@ -858,6 +859,16 @@ class LocalAgent:
         if not self.is_helper and not active_task:
             self._mark_change_request()
         try:
+            typed_shell = shell_command(user_goal)
+            if typed_shell is not None:
+                self._reset_cancel()
+                shell_run = run_typed_command(self, typed_shell)
+                user_goal = model_request(shell_run, str(self.executor.workspace))
+                if shell_run.stopped:
+                    return self._record_stopped_shell(user_goal)
+                # A command says nothing of the person's language: the session's own stays.
+                language_text = ""
+                plugin = None
             if plugin is not None:
                 command, language_text = plugin
                 try:
@@ -1039,6 +1050,16 @@ class LocalAgent:
             result,
             stopped_by_user=self._state.stopped_by_user,
         )
+
+    def _record_stopped_shell(self, request: str) -> str:
+        """A shell-mode command the person stopped: kept for the next request, the model not woken."""
+        self._reset_run_state()
+        self._state.stopped_by_user = True
+        message = "Команда остановлена." if self._last_response_language == "ru" else "Command stopped."
+        self._ui.print_final(message, [], outcome="incomplete")
+        self._add_to_session_history(request, "chat", message, stopped_by_user=True)
+        self.control.reached_safe_point()
+        return message
 
     def _report_stop_before_loop(self, user_goal: str) -> str:
         """End a turn the user stopped before its first step.

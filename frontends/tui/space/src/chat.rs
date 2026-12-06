@@ -4,7 +4,7 @@
 // row (an icon and what it does), a helper is a Task row with its current
 // call under it, and anything with more to show opens with a click.
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -67,7 +67,8 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
             rows.push(Row::blank());
         }
         match item {
-            Item::User(text) => bubble(&mut rows, text, width, palette),
+            // A shell-mode command is the person's too, in the colour of the shell field.
+            Item::User(text) => bubble(&mut rows, text, width, palette, if text.starts_with('!') { palette.shell } else { palette.blue }),
             Item::Said { text, tone, .. } => said(&mut rows, text, *tone, width, palette),
             Item::Thought { text, seconds, open } => thought(&mut rows, index, text, *seconds, *open, width, palette),
             Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette),
@@ -83,19 +84,19 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
 
 /// The person's message: a blue bubble against the right edge, its corners
 /// softened by half blocks above and below.
-fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette) {
+fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette, ground: Color) {
     let most = (usize::from(width) * 3 / 4).max(12);
-    let style = Style::default().fg(palette.white).bg(palette.blue);
+    let style = Style::default().fg(palette.white).bg(ground);
     let lines = wrap(&[(text.to_string(), style)], most - 4, &[], &[]);
     let inner = lines.iter().map(line_width).max().unwrap_or(0);
     let outer = (inner + 4) as u16;
     let x = width.saturating_sub(outer);
-    let edge = Style::default().fg(palette.blue);
+    let edge = Style::default().fg(ground);
     rows.push(Row { line: Line::from(Span::styled("▄".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
     for line in lines {
         let mut spans = vec![Span::styled("  ", style)];
         spans.extend(line.spans);
-        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, palette.blue)), target: None, spin: false });
+        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, ground)), target: None, spin: false });
     }
     rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
 }
@@ -179,7 +180,7 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette
         Run::Failed => g.failed,
         Run::Done => icon_of(&tool.action),
     };
-    let mut spans = vec![Span::styled(format!("{icon} "), text_style), Span::styled(titlecase(&tool.label), text_style)];
+    let mut spans = vec![Span::styled(format!("{icon} "), text_style), Span::styled(if tool.label == tool.input { tool.label.clone() } else { titlecase(&tool.label) }, text_style)];
     if let Some((added, removed)) = tool.lines {
         spans.push(Span::styled(format!("  +{added}"), Style::default().fg(palette.added)));
         if removed > 0 {

@@ -495,8 +495,12 @@ impl Session {
             return;
         }
         let call = call_id(event);
-        let label = label_of(event, &action);
         let input = input_text(&action, args);
+        // A command with no purpose (the person's own, typed after "!") is named by itself.
+        let label = match label_of(event, &action) {
+            label if label == action && action == "run_shell" && !input.is_empty() => input.clone(),
+            label => label,
+        };
         match self.tool_mut(&call) {
             Some(tool) => {
                 tool.action = action;

@@ -43,6 +43,8 @@ pub struct Palette {
     pub added: Color,
     /// The background of selected text: Claude Code's.
     pub selection: Color,
+    /// Shell mode: the input's frame and the person's own commands in the conversation.
+    pub shell: Color,
     pub depth: Depth,
 }
 
@@ -60,6 +62,7 @@ impl Palette {
                 red: Color::Rgb(239, 83, 80),
                 added: Color::Rgb(87, 199, 120),
                 selection: Color::Rgb(38, 79, 120),
+                shell: Color::Rgb(214, 51, 140),
                 depth,
             },
             Depth::Indexed => Palette {
@@ -73,6 +76,7 @@ impl Palette {
                 red: Color::Indexed(203),
                 added: Color::Indexed(78),
                 selection: Color::Indexed(24),
+                shell: Color::Indexed(162),
                 depth,
             },
             Depth::Basic => Palette {
@@ -86,6 +90,7 @@ impl Palette {
                 red: Color::LightRed,
                 added: Color::LightGreen,
                 selection: Color::Blue,
+                shell: Color::Magenta,
                 depth,
             },
         }

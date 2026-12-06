@@ -592,9 +592,11 @@ fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcri
         }
         match item {
             Item::User(text) => {
+                // A shell-mode command keeps the colour it was typed in.
+                let bar = if text.starts_with('!') { theme::SHELL } else { MOON };
                 for raw in text.split('\n') {
                     for line in text::wrap(&vec![span(raw, FOG)], width - 2) {
-                        let mut row = vec![span("▎ ", MOON)];
+                        let mut row = vec![span("▎ ", bar)];
                         row.extend(line);
                         lines.push(row);
                     }
@@ -941,8 +943,13 @@ fn draw_input(p: &mut Painter, app: &App, now: Instant, drawn: &mut Drawn) {
     let (lines, caret) = input_lines(&app.input, app.cursor, width);
     let top = input_window(app.input_top.get(), caret.0, lines.len());
     app.input_top.set(top);
+    if app.shell {
+        // The "!" stands in the card's left margin, where a prompt would.
+        p.text(x - 2, y, "!", st(theme::SHELL).add_modifier(Modifier::BOLD));
+    }
     if app.input.is_empty() {
-        p.text(x + 1, y, strings().placeholder, st(DUSK));
+        let placeholder = if app.shell { strings().shell_placeholder } else { strings().placeholder };
+        p.text(x + 1, y, placeholder, st(DUSK));
     }
     for (i, line) in lines.iter().skip(top).take(INPUT_ROWS).enumerate() {
         p.text(x, y + i as i32, &visible_part(line, width), st(FOG));
@@ -1058,19 +1065,27 @@ fn draw_banner(p: &mut Painter, app: &App, card: Rect, notice: &str, kind: Banne
 }
 
 fn draw_hints(p: &mut Painter, app: &App) {
-    if !app.session.items.is_empty() || app.modal.is_some() || app.input_locked() {
+    if app.modal.is_some() || app.input_locked() {
         return;
     }
     let s = strings();
+    // Shell mode says what it is under the input, in a conversation too, while there is a row for it.
+    let keys = if app.shell {
+        if app.layout.hints_row >= app.layout.status_row {
+            return;
+        }
+        vec![("!", s.shell_mode), ("enter", s.hint_run), ("esc", s.hint_leave_shell)]
+    } else if app.session.items.is_empty() {
+        vec![("enter", s.hint_send), ("ctrl+p", s.hint_model), ("ctrl+t", s.hint_helpers), ("ctrl+v", s.hint_image)]
+    } else {
+        return;
+    };
     let mut line: Line = Vec::new();
-    for (i, (key, word)) in [("enter", s.hint_send), ("ctrl+p", s.hint_model), ("ctrl+t", s.hint_helpers), ("ctrl+v", s.hint_image)]
-        .iter()
-        .enumerate()
-    {
+    for (i, (key, word)) in keys.iter().enumerate() {
         if i > 0 {
             line.push(span("    ", DUSK));
         }
-        line.push(span(*key, MIST));
+        line.push(span(*key, if app.shell && i == 0 { theme::SHELL } else { MIST }));
         line.push(span(format!(" {word}"), DUSK));
     }
     let x = (app.grid.cols as i32 - text::line_width(&line) as i32) / 2;

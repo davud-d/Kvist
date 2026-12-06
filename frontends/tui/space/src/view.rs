@@ -87,6 +87,17 @@ pub fn fill(buf: &mut Buffer, area: Rect, style: Style) {
 }
 
 /// A box outline in `style` with rounded corners (square ones on the console).
+/// Shell mode's marks on the input: its name on the top edge and the "!" before the command.
+fn shell_frame(buf: &mut Buffer, area: Rect, inner: Rect, p: Palette) {
+    let style = Style::default().fg(p.shell).bg(p.black);
+    let label = format!(" {} ", strings().shell_mode);
+    let room = usize::from(area.width.saturating_sub(4));
+    if label.width() <= room {
+        put(buf, area.x + 2, area.y, &label, room, style);
+    }
+    put(buf, inner.x, inner.y, "!", 1, style.add_modifier(Modifier::BOLD));
+}
+
 fn frame_box(buf: &mut Buffer, area: Rect, style: Style) {
     if area.width < 2 || area.height < 2 {
         return;
@@ -185,7 +196,8 @@ impl App {
         let palette = self.palette;
         let home = self.session.items.is_empty();
         let strip = if self.helpers.is_some() { 0 } else { self.strip_height() };
-        let inner = areas(screen, 3, home, strip).input.width.saturating_sub(4);
+        // In shell mode the "!" takes the first two cells of the field.
+        let inner = areas(screen, 3, home, strip).input.width.saturating_sub(if self.input.shell { 6 } else { 4 });
         self.input.width = inner;
         let (input_rows, _) = self.input.rows(inner, false);
         let boxed = match &self.helpers {
@@ -453,12 +465,17 @@ impl App {
             self.closed_box(buf, area, notice);
             return None;
         }
-        let border = if self.session.busy { p.faint } else { p.gray };
+        let border = if self.input.shell { p.shell } else if self.session.busy { p.faint } else { p.gray };
         frame_box(buf, area, Style::default().fg(border).bg(p.black));
-        let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
+        let mut inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
+        if self.input.shell {
+            shell_frame(buf, area, inner, p);
+            inner = Rect::new(inner.x + 2, inner.y, inner.width.saturating_sub(2), inner.height);
+        }
         if self.input.is_empty() {
             let s = strings();
             let hint = match self.queued.first() {
+                None if self.input.shell => s.shell_placeholder.to_string(),
                 Some(next) => format!("{}: {}", s.queued, next.replace('\n', " ")),
                 None if self.session.busy => s.placeholder_busy.to_string(),
                 None => s.placeholder.to_string(),

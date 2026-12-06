@@ -6,6 +6,10 @@ use std::sync::OnceLock;
 pub struct Strings {
     pub russian: bool,
     pub placeholder: &'static str,
+    /// On the input's frame in shell mode.
+    pub shell_mode: &'static str,
+    /// The empty field in shell mode.
+    pub shell_placeholder: &'static str,
     pub placeholder_busy: &'static str,
     /// Before a message held until the turn ends.
     pub queued: &'static str,
@@ -84,6 +88,8 @@ pub struct Strings {
 const EN: Strings = Strings {
     russian: false,
     placeholder: "Ask anything…  \"/\" for commands",
+    shell_mode: "! shell mode · Esc to leave",
+    shell_placeholder: "A command for your shell; Kvist reads the output",
     placeholder_busy: "Write the next message: it waits for this turn",
     queued: "Waiting for this turn",
     stopped_returned: "Stopped · your message is back in the input",
@@ -158,6 +164,8 @@ const EN: Strings = Strings {
 const RU: Strings = Strings {
     russian: true,
     placeholder: "Спроси что угодно…  «/» — команды",
+    shell_mode: "! режим shell · Esc — выйти",
+    shell_placeholder: "Команда для твоего shell; Kvist прочитает вывод",
     placeholder_busy: "Пиши следующее: оно подождёт этот ход",
     queued: "Ждёт этот ход",
     stopped_returned: "Остановлено · сообщение вернулось в поле ввода",

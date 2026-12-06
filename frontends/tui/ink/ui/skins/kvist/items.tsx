@@ -6,6 +6,7 @@ import { exploreSummary, type Item } from "../../../state.js"
 import { jobFailed, jobLabel, jobsCopy, jobTail } from "../../jobs.js"
 import { Markdown, renderInline } from "../../markdown.js"
 import { BAR, color, planStepColor } from "../../theme.js"
+import { isShell } from "../../../shell.js"
 import { ToolCard } from "../../tools.js"
 
 const THOUGHT_LINES = 12
@@ -103,8 +104,8 @@ export function ItemView({ item, showDebug }: { item: Item; showDebug: boolean }
       return <Banner />
     case "user":
       return (
-        <Box marginTop={1} borderStyle={BAR} borderColor={color.accent} borderTop={false} borderBottom={false} borderRight={false} backgroundColor={color.panel} paddingX={1} paddingY={1}>
-          <Text>{item.text}</Text>
+        <Box marginTop={1} borderStyle={BAR} borderColor={isShell(item.text) ? color.shell : color.accent} borderTop={false} borderBottom={false} borderRight={false} backgroundColor={color.panel} paddingX={1} paddingY={1}>
+          <Text color={isShell(item.text) ? color.shell : undefined}>{item.text}</Text>
         </Box>
       )
     case "plan":

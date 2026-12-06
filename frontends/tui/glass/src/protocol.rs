@@ -343,12 +343,15 @@ fn helper_activity(event: &Value) -> Vec<CoreEvent> {
     }
 }
 
-/// What a call says it does, or its action's name when it says nothing.
+/// What a call says it does; a command that says nothing (the person's own, typed after "!") is named by
+/// itself; anything else by its action's name.
 fn label(event: &Value, action: &str) -> String {
+    let command = event.pointer("/action_args/command").and_then(Value::as_str).filter(|_| action == "run_shell");
     ["action_description", "label"]
         .iter()
         .filter_map(|key| event.get(*key).and_then(Value::as_str))
         .find(|text| !text.trim().is_empty())
+        .or(command.filter(|text| !text.trim().is_empty()))
         .unwrap_or(action)
         .to_string()
 }

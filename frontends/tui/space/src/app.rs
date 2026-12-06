@@ -17,7 +17,7 @@ use crate::attach::{self, Attachment};
 use crate::chat::Row;
 use crate::core::{self, Core, History, Message};
 use crate::helpers::{self, Helpers};
-use crate::input::Input;
+use crate::input::{Input, SHELL_MARK};
 use crate::mascot;
 use crate::palette::Palette;
 use crate::stars::Field;
@@ -237,7 +237,7 @@ impl App {
 
     /// The commands the input is asking for: Glass's list, while no dialog is open and ↑ is not walking the history.
     pub fn menu(&self) -> Vec<&'static slash::Command> {
-        if self.session.asks.front().is_some() || self.viewer.is_some() || self.helpers.is_some() || self.input.browsing() || self.session.closed.is_some() {
+        if self.session.asks.front().is_some() || self.viewer.is_some() || self.helpers.is_some() || self.input.browsing() || self.input.shell || self.session.closed.is_some() {
             return Vec::new();
         }
         slash::suggest(&self.input.text)
@@ -404,6 +404,12 @@ impl App {
         self.send_when_ready = false;
         if text.is_empty() {
             return self.paste_from_clipboard(now);
+        }
+        // Pasted into the empty field, a "!" line comes in shell mode, as if typed.
+        if let Some(command) = text.strip_prefix(SHELL_MARK)
+            && self.input.enter_shell()
+        {
+            return self.input.insert(command);
         }
         match attach::from_paste(self.next_image, text) {
             Some(made) => made.into_iter().for_each(|one| self.put_attachment(one, now)),
@@ -768,6 +774,10 @@ impl App {
         if self.session.closed.is_some() {
             return self.closed_key(key, now);
         }
+        if shell_key(&mut self.input, &key) {
+            self.pick = 0;
+            return;
+        }
         if shift && !ctrl && !alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
             return self.step_effort(key.code == KeyCode::Up, now);
         }
@@ -843,8 +853,12 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let modified = key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL);
+        if shell_key(&mut self.input, &key) {
+            self.send_when_ready = false;
+            return;
+        }
         match key.code {
-            KeyCode::Enter if !modified => self.send_when_ready = !self.input.text.trim().is_empty(),
+            KeyCode::Enter if !modified => self.send_when_ready = self.input.message().is_some(),
             KeyCode::Esc => self.send_when_ready = false,
             KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
             _ => {
@@ -1053,10 +1067,7 @@ impl App {
     }
 
     fn submit(&mut self, now: Instant) {
-        let text = self.input.text.trim().to_string();
-        if text.is_empty() {
-            return;
-        }
+        let Some(text) = self.input.message() else { return };
         self.input.take();
         self.input.remember(&text);
         if let Some(core) = &self.core {
@@ -1247,6 +1258,18 @@ fn keeps_selection(key: &KeyEvent) -> bool {
 /// The buttons of a confirmation: yes, "always" when the core offers it, no.
 pub fn confirm_buttons(ask: &Ask) -> Vec<Hit> {
     if ask.remember { vec![Hit::Yes, Hit::Always, Hit::No] } else { vec![Hit::Yes, Hit::No] }
+}
+
+/// Shell mode's own keys: "!" into the empty field enters it; Backspace, Esc or Ctrl+U on the empty field leave it.
+fn shell_key(input: &mut Input, key: &KeyEvent) -> bool {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Char(SHELL_MARK) if !ctrl && !alt => input.enter_shell(),
+        KeyCode::Backspace | KeyCode::Esc => input.leave_shell(),
+        KeyCode::Char('u') if ctrl => input.leave_shell(),
+        _ => false,
+    }
 }
 
 /// The editing keys shared by the message and a dialog's text answer.
@@ -1604,6 +1627,49 @@ mod tests {
         assert!(matches!(&app.session.items[0], Item::User(t) if t == "hi"));
         assert!(app.session.busy);
         assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn bang_in_the_empty_field_is_shell_mode_and_the_command_goes_with_its_bang() {
+        let mut app = app();
+        app.on_key(key(KeyCode::Char('!')), Instant::now());
+        assert!(app.input.shell && app.input.is_empty());
+        for c in "ls /".chars() {
+            app.on_key(key(KeyCode::Char(c)), Instant::now());
+        }
+        assert!(app.menu().is_empty(), "a path in a command is not a slash command");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(matches!(&app.session.items[0], Item::User(t) if t == "!ls /"));
+        assert!(!app.input.shell);
+    }
+
+    #[test]
+    fn backspace_or_esc_on_the_empty_shell_field_leaves_it_without_stopping() {
+        for back in [KeyCode::Backspace, KeyCode::Esc] {
+            let mut app = app();
+            app.on_key(key(KeyCode::Char('!')), Instant::now());
+            app.on_key(key(back), Instant::now());
+            assert!(!app.input.shell, "{back:?} kept shell mode");
+        }
+        let mut app = app();
+        for c in "hi!".chars() {
+            app.on_key(key(KeyCode::Char(c)), Instant::now());
+        }
+        assert!(!app.input.shell && app.input.text == "hi!");
+    }
+
+    #[test]
+    fn a_pasted_bang_line_and_a_recalled_command_come_in_shell_mode() {
+        let mut app = app();
+        app.paste("!git status", Instant::now());
+        assert!(app.input.shell && app.input.text == "git status");
+        app.input.take();
+        app.input.set_history(vec!["!npm test".to_string()]);
+        app.on_key(key(KeyCode::Up), Instant::now());
+        assert!(app.input.shell && app.input.text == "npm test");
+        app.on_key(key(KeyCode::Down), Instant::now());
+        app.on_key(key(KeyCode::Down), Instant::now());
+        assert!(!app.input.shell && app.input.is_empty());
     }
 
     #[test]
