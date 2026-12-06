@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from kernel.agent.agent_tools import memory_service
 from kernel.protocol.event_session import EventApprovalGate
 from kernel.protocol.frontend_protocol import FrontendChannel, InputClosedEvent
 from kernel.sandbox.approvals import ApprovalTimedOut
@@ -371,9 +372,10 @@ class Scene:
         self.steps: tuple[str, ...] = ()
         self.instructions = ""
         self.earlier = ""
+        self.preferences: tuple[str, ...] = ()
 
     def background(self):
-        return Background(self.instructions, self.steps, self.earlier)
+        return Background(self.instructions, self.steps, self.earlier, self.preferences)
 
 
 def conversation(reply=None, scene=None):
@@ -932,6 +934,52 @@ def test_the_classifier_also_gets_the_repository_rules_and_the_agents_step_summa
     assert "use pnpm" in user
     assert "step 1: read package.json" in user and 'source="agent_step_summaries"' in user
     assert user.index("use pnpm") < user.index("Actions waiting for approval")
+
+
+def test_the_persons_standing_preferences_come_with_the_request():
+    calls: list = []
+    background = Background(preferences=("commit the task's changes at the end",))
+    gate = AutoApprovalGate(Person())
+    gate.set_classifier(Classifier(lambda m: calls.append(m) or verdicts(("allow", "ok")), lambda: "add docstrings",
+                                   lambda: background))
+
+    gate.confirm_command(["git", "commit", "-m", "docs"], "moderate")
+
+    user = calls[0][1]["content"]
+    assert "standing preferences" in user and "commit the task's changes at the end" in user
+    assert user.index("add docstrings") < user.index("commit the task's changes") < user.index("Actions waiting")
+
+
+def test_a_changed_preference_is_told_as_new_and_a_removed_one_as_removed():
+    classifier, scene, calls = conversation()
+    scene.preferences = ("commit at the end",)
+    classifier.classify([Question("command", "ls")])
+
+    scene.preferences = ("commit at the end", "never push")
+    classifier.classify([Question("command", "pwd")])
+    scene.preferences = ()
+    classifier.classify([Question("command", "git status")])
+
+    assert "preferences changed" in calls[1][-1]["content"] and "never push" in calls[1][-1]["content"]
+    assert "preferences were removed" in calls[2][-1]["content"]
+    assert calls[2][1] == calls[0][1]  # the same conversation, only added to
+
+
+def test_the_real_classifier_gets_the_persons_preferences_and_no_agent_records(agent_factory):
+    agent = agent_factory()
+    memory = memory_service(agent)
+    memory.remember("commit the task's changes at the end", kind="preference", trust="person", actor="person",
+                    scope="user")
+    memory.remember("the parser lives in src/parse.py", kind="project_fact", trust="observed", actor="agent")
+    agent._state.user_goal = "add docstrings"
+    agent.client.content = verdicts(("allow", "ok"))
+    agent.set_auto_approval(True)
+
+    agent.executor.approvals.confirm_command(["git", "commit", "-m", "docs"], "moderate")
+
+    user = agent.client.requests[-1]["messages"][1]["content"]
+    assert "commit the task's changes at the end" in user
+    assert "src/parse.py" not in user  # a record the agent wrote is not the person's word
 
 
 def test_the_real_classifier_reads_kvist_md_and_summaries_but_no_tool_traffic(agent_factory):

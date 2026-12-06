@@ -247,7 +247,9 @@ forgetting one of the agent's own memory records. For each question it answers
   about the effect, so another command with the same effect meets the same answer.
 - *unsure* asks you, and you have 2 minutes. No answer counts as no.
 
-The classifier sees your request and follow-ups, the earlier turns of the session
+The classifier sees your request and follow-ups, your standing preferences from
+memory (the ones only you can set, so "commit at the end" also covers a task that
+does not say it), the earlier turns of the session
 (what you asked and what the agent answered, so a bare "continue" has content),
 the repository's `KVIST.md`, and
 the agent's own short summaries of its recent steps (not the commands it ran or

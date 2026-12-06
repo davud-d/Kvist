@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel.memory.errors import MemoryNotFound, MemoryPermissionError, MemoryValidationError
-from kernel.memory.retrieval import relevant, render_block
+from kernel.memory.retrieval import MAX_RESULTS, relevant, render_block
 from kernel.memory.schema import KINDS, STATUSES
 from kernel.memory.store import PERSON, USER_PREFIX, WORKSPACE_PREFIX, MemoryStore, Source
 from kernel.config.user_config import get_memory_paused, get_memory_processing_allowed
@@ -76,6 +76,11 @@ class MemoryService:
     def prompt_block(self, text: str, count_tokens: Callable[[str], int], session: str = "") -> str:
         """``session`` is the conversation the prompt is for; its own recap is not shown back to it."""
         return render_block(relevant(self._stores(), text, count_tokens, session=session))
+
+    def preferences(self) -> list[str]:
+        """The person's active preferences, newest first; only the person can set one (the store enforces it)."""
+        return [record.content for store in self._stores()
+                for record in store.list(statuses=("active",), kinds=("preference",), limit=MAX_RESULTS)]
 
     def _stores(self) -> list[MemoryStore]:
         return [self.workspace] + ([self.user] if self.user is not None else [])

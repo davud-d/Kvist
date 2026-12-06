@@ -373,7 +373,7 @@ def auto_classifier(agent: Any) -> Classifier:
         from kernel.context.system_context import workspace_instructions_context
 
         instructions = workspace_instructions_context(agent.executor.workspace, agent.executor.active_role)
-        return Background(instructions, tuple(recent_steps(agent)), earlier_turns(agent))
+        return Background(instructions, tuple(recent_steps(agent)), earlier_turns(agent), standing_preferences(agent))
 
     return Classifier(ask, request, background)
 
@@ -404,6 +404,16 @@ def recent_steps(agent: Any) -> list[str]:
             break
         steps.append(entry)
     return steps[::-1]
+
+
+def standing_preferences(agent: Any) -> tuple[str, ...]:
+    """The person's own preferences for the auto-mode classifier; empty when memory cannot be read."""
+    try:
+        return tuple(memory_service(agent).preferences())
+    except MemoryStoreError as error:
+        # Without them the classifier still judges by the request, as it did before preferences existed.
+        agent._ui.debug_print(f"[memory] preferences not given to the classifier: {error}")
+        return ()
 
 
 def memory_prompt_section(agent: Any, text: str) -> str:

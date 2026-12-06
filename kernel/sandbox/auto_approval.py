@@ -127,6 +127,9 @@ class Background:
     # Earlier turns of this session, newest first: what the person asked and what the agent answered,
     # never tool input or output. Without it "continue" is a request with no content.
     earlier: str = ""
+    # The person's standing preferences from memory, newest first. Without them a rule the person set for
+    # all their work ("commit at the end") read as something nobody asked for, and its action was denied.
+    preferences: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +143,7 @@ class _Conversation:
     request: str
     earlier: str
     instructions: str
+    preferences: tuple[str, ...]
     steps: frozenset[str]
     turns: tuple[dict[str, str], ...]
     size: int  # characters in ``turns``
@@ -229,7 +233,8 @@ class Classifier:
         def after(reply: str) -> _Conversation:
             seen = before.steps if before is not None else frozenset()
             return _Conversation(
-                request, background.earlier, background.instructions, seen | frozenset(background.steps),
+                request, background.earlier, background.instructions, background.preferences,
+                seen | frozenset(background.steps),
                 (*history, turn, {"role": "assistant", "content": reply}),
                 (before.size if before is not None else 0) + len(user) + len(reply),
             )
@@ -240,6 +245,8 @@ class Classifier:
 def _opening(request: str, background: Background) -> str:
     """The first message of a conversation: everything the classifier needs to know about the task."""
     user = f"The person's request and follow-ups (JSON string):\n{json.dumps(request, ensure_ascii=False)}\n\n"
+    if background.preferences:
+        user += _preferences(background.preferences) + "\n\n"
     if background.earlier:
         user += _untrusted("earlier_turns", background.earlier) + "\n\n"
     if background.instructions:
@@ -265,6 +272,11 @@ def _update(conversation: _Conversation, request: str, background: Background) -
     added = request[len(conversation.request):].strip()
     if added:
         parts.append(f"The person added to the request (JSON string):\n{json.dumps(added, ensure_ascii=False)}")
+    if background.preferences != conversation.preferences:
+        parts.append(
+            "The person's standing preferences changed. " + _preferences(background.preferences)
+            if background.preferences else "The person's standing preferences were removed."
+        )
     if background.instructions != conversation.instructions:
         parts.append(
             "The repository's instructions changed; they now read:\n" + background.instructions
@@ -276,6 +288,12 @@ def _update(conversation: _Conversation, request: str, background: Background) -
     if not parts:
         return ""
     return "New since your last answer:\n\n" + "\n\n".join(parts) + "\n\n"
+
+
+def _preferences(preferences: tuple[str, ...]) -> str:
+    # JSON like the request: the person's own words, not workspace content to be quoted as untrusted.
+    return ("The person's standing preferences, set or confirmed by them for all their work (JSON list):\n"
+            + json.dumps(list(preferences), ensure_ascii=False))
 
 
 def _untrusted(source: str, text: str) -> str:
