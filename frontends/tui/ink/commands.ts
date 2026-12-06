@@ -121,10 +121,15 @@ export function setConnectedServices(names: readonly string[]): void {
   connectedServices = new Set(names)
 }
 
-export function suggest(text: string, commands: readonly SlashCommand[] = offeredCommands()): SlashCommand[] {
+// `anywhere`: a command whose name or hint merely contains the typed letters is offered too, after the ones that start with them.
+export function suggest(text: string, commands: readonly SlashCommand[] = offeredCommands(), anywhere = false): SlashCommand[] {
   if (!text.startsWith("/") || text.includes(" ")) return []
   const prefix = text.slice(1).toLowerCase()
-  return commands.filter((command) => !connectedServices.has(command.name) && command.name.startsWith(prefix))
+  const open = commands.filter((command) => !connectedServices.has(command.name))
+  const starts = open.filter((command) => command.name.startsWith(prefix))
+  if (!anywhere || !prefix) return starts
+  const inside = open.filter((command) => !command.name.startsWith(prefix) && (command.name.includes(prefix) || command.hint.toLowerCase().includes(prefix)))
+  return [...starts, ...inside]
 }
 
 export interface Parsed {
@@ -173,8 +178,8 @@ export function visibleBoxRows(rows: number): number {
 export type EnterAction = { kind: "submit"; text: string } | { kind: "fill"; text: string }
 
 // What Enter does for the text in the box while the suggestion list is open.
-export function resolveEnter(text: string, selected: number, commands: readonly SlashCommand[] = offeredCommands()): EnterAction {
-  const command = suggest(text, commands)[selected]
+export function resolveEnter(text: string, selected: number, commands: readonly SlashCommand[] = offeredCommands(), anywhere = false): EnterAction {
+  const command = suggest(text, commands, anywhere)[selected]
   if (!command) return { kind: "submit", text }
   if (command.needsArgument) return { kind: "fill", text: `/${command.name} ` }
   return { kind: "submit", text: `/${command.name}` }

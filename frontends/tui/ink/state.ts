@@ -18,12 +18,14 @@ export type Item =
   | { id: number; kind: "step"; step: number; planStep: string; action: string; target: string; note: string; batchIndex: number }
   | { id: number; kind: "tool"; step: number; planStep: string; action: string; args: Record<string, unknown>; result: ActionResult; batchIndex: number }
   | { id: number; kind: "thought"; seconds: number; text: string }
-  | { id: number; kind: "explored"; counts: ExploreCounts; names: string[] }
+  // `calls` keeps each read-only call with its own result line, for a view that lists them one by one.
+  | { id: number; kind: "explored"; counts: ExploreCounts; names: string[]; calls?: ExploredCall[] }
   | { id: number; kind: "answer"; text: string; done: boolean }
   | { id: number; kind: "note"; tone: Tone; text: string }
   // The closing line of a live turn: how long it ran and when it ended. `role`, `russian` and
   // `seed` (the turn's start) let a view word it; a replayed journal has no such line.
-  | { id: number; kind: "done"; seconds: number; at: number; role: string; russian: boolean; seed: number; interrupted: boolean }
+  // `paused`: the run stopped at the person's Esc (it can be resumed), not by Ctrl+C.
+  | { id: number; kind: "done"; seconds: number; at: number; role: string; russian: boolean; seed: number; interrupted: boolean; paused?: boolean }
   // The words a model response carries for the person, shown once, before the calls
   // of that response.
   | { id: number; kind: "say"; text: string }
@@ -49,6 +51,15 @@ export type JobView = {
   output: string
   startedAt: number
   endedAt: number | null
+}
+
+// A read-only call of a group: what it was about, and what the core said when it finished ("" until then).
+export interface ExploredCall {
+  callId: string
+  step: number
+  action: string
+  target: string
+  summary: string
 }
 
 export interface ExploreCounts {
@@ -115,6 +126,7 @@ export interface State {
   exploring: ExploreCounts | null
   // What the group above read or searched, one label per step, for a UI that lists them.
   exploringNames: string[]
+  exploringCalls: ExploredCall[]
   exploreSteps: ExploreStep[]
   inflight: Inflight[]
   queued: Queued[]
@@ -143,7 +155,8 @@ export interface State {
   remote: RemoteLink | null
   // Background jobs of the session on screen, oldest first; finished ones stay until a new session.
   jobs: JobView[]
-  info: { provider: string; model: string; role: string; session: string; title?: string; routedRole?: string; kvistVersion?: string; location?: string }
+  // `autoApproval` and `editMode`: where the person's two approval switches stand (hello, then the commands that move them).
+  info: { provider: string; model: string; role: string; session: string; title?: string; routedRole?: string; kvistVersion?: string; location?: string; autoApproval?: boolean; editMode?: string }
   usage: { input: number; output: number; context: number; limit: number }
   showDebug: boolean
   startedAt: number | null
@@ -188,6 +201,8 @@ export type Action =
   | { type: "core_exit"; expected: boolean; code: number | null }
   | { type: "toggle_debug" }
   | { type: "clear" }
+  // What a command changed, mirrored into the state without a line in the feed (a mode switched from the keyboard).
+  | { type: "effects"; effects: Record<string, unknown> }
 
 export function initialState(effort = "", banner = false): State {
   return {
@@ -198,6 +213,7 @@ export function initialState(effort = "", banner = false): State {
     aside: null,
     exploring: null,
     exploringNames: [],
+    exploringCalls: [],
     exploreSteps: [],
     inflight: [],
     shell: null,
@@ -270,15 +286,15 @@ function exploreWeight(kind: keyof ExploreCounts, args: Record<string, unknown>)
   return kind === "reads" && Array.isArray(args.paths) && args.paths.length ? args.paths.length : 1
 }
 
-function explore(state: State, kind: keyof ExploreCounts, weight: number, label: string): State {
+function explore(state: State, kind: keyof ExploreCounts, weight: number, label: string, call: ExploredCall): State {
   const counts = state.exploring ?? { reads: 0, searches: 0, lists: 0, git: 0 }
-  return { ...state, exploring: { ...counts, [kind]: counts[kind] + weight }, exploringNames: [...state.exploringNames, label] }
+  return { ...state, exploring: { ...counts, [kind]: counts[kind] + weight }, exploringNames: [...state.exploringNames, label], exploringCalls: [...state.exploringCalls, call] }
 }
 
 function flushExploring(state: State): State {
   if (!state.exploring) return state
-  const item: Item = { id: state.nextId, kind: "explored", counts: state.exploring, names: state.exploringNames }
-  return { ...state, exploring: null, exploringNames: [], items: [...state.items, item], nextId: state.nextId + 1 }
+  const item: Item = { id: state.nextId, kind: "explored", counts: state.exploring, names: state.exploringNames, calls: state.exploringCalls }
+  return { ...state, exploring: null, exploringNames: [], exploringCalls: [], items: [...state.items, item], nextId: state.nextId + 1 }
 }
 
 // A static item cannot change once printed, so the line grows in `state.aside` and is committed whole when
@@ -358,6 +374,14 @@ function failExploreStep(state: State, step: ExploreStep, summary: string): Stat
   return push(flushed, (id) => ({ id, kind: "note", tone: "error", text }))
 }
 
+// A read's result line lands on its call, in the group still growing or in the one already committed.
+function withReadSummary(state: State, read: ExploreStep, summary: string): State {
+  const set = (calls: ExploredCall[]) => calls.map((call) => (call.callId === read.callId && call.step === read.step ? { ...call, summary } : call))
+  const index = state.items.findLastIndex((item) => item.kind === "explored" && item.calls?.some((call) => call.callId === read.callId && call.step === read.step))
+  const items = index < 0 ? state.items : state.items.map((item, at) => (at === index && item.kind === "explored" && item.calls ? { ...item, calls: set(item.calls) } : item))
+  return { ...state, items, exploringCalls: set(state.exploringCalls) }
+}
+
 function onActionResult(state: State, event: Extract<CoreEvent, { type: "action_result" }>): State {
   const result: ActionResult = { ok: event.ok, summary: event.summary, output: event.output, exit_code: event.exit_code, path: event.path, first_line: event.first_line }
   const call = state.inflight.find((waiting) => answers(waiting, event))
@@ -369,7 +393,7 @@ function onActionResult(state: State, event: Extract<CoreEvent, { type: "action_
   }
   const read = state.exploreSteps.find((waiting) => answers(waiting, event))
   if (!read) return state
-  const pending = { ...state, exploreSteps: state.exploreSteps.filter((waiting) => waiting !== read) }
+  const pending = withReadSummary({ ...state, exploreSteps: state.exploreSteps.filter((waiting) => waiting !== read) }, read, event.summary)
   return event.ok ? pending : failExploreStep(pending, read, event.summary)
 }
 
@@ -466,6 +490,9 @@ function applyEffects(state: State, effects: Record<string, unknown>): State {
   if (session) info.session = session
   const title = asText(effects.title)
   if (title) info.title = title
+  if (typeof effects.auto_approval === "boolean") info.autoApproval = effects.auto_approval
+  const mode = asText(effects.mode)
+  if (mode === "manual" || mode === "accept_edits") info.editMode = mode
   return { ...state, info, effort: asText(effects.effort) || state.effort }
 }
 
@@ -557,6 +584,8 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
         kvistVersion: event.kvist_version ?? state.info.kvistVersion,
         // Where a core on a server works, as `machine:/folder` (UI_API.md section 8g); a local core sends none.
         ...(event.location ? { location: event.location } : {}),
+        ...(typeof event.auto_approval === "boolean" ? { autoApproval: event.auto_approval } : {}),
+        ...(event.edit_mode ? { editMode: event.edit_mode } : {}),
       }
       // Any earlier routed role belonged to a core that is gone.
       const first = state.items.length === 0
@@ -618,7 +647,8 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
         const weight = exploreWeight(kind, args)
         const label = `${event.action_type}  ${actionTarget(args)}`.trim()
         const read: ExploreStep = { step: event.step, callId, kind, weight, label }
-        return { ...explore(next, kind, weight, label), exploreSteps: [...next.exploreSteps, read], batch, justReasoned: false }
+        const call: ExploredCall = { callId, step: event.step, action: event.action_type, target: actionTarget(args), summary: "" }
+        return { ...explore(next, kind, weight, label, call), exploreSteps: [...next.exploreSteps, read], batch, justReasoned: false }
       }
       // A writing call runs alone, so the read group before it is complete.
       const flushed = flushExploring(next)
@@ -811,6 +841,7 @@ function closeTurn(before: State, after: State, at: number): State {
     russian: requestIsRussian(before),
     seed: before.startedAt!,
     interrupted: before.interrupted,
+    paused: before.taskState === "paused" || before.taskState === "pause_requested",
   }))
 }
 
@@ -851,10 +882,12 @@ export function reduce(state: State, action: Action): State {
       if (action.expected) return next
       return push(next, (id) => ({ id, kind: "note", tone: "error", text: `The Kvist core stopped unexpectedly (exit code ${action.code ?? "?"}).` }))
     }
+    case "effects":
+      return applyEffects(state, action.effects)
     case "toggle_debug":
       return { ...state, showDebug: !state.showDebug }
     case "clear":
       // Jobs are kept: /clear empties the screen, and a running job is still running.
-      return { ...state, items: [], exploring: null, exploringNames: [], exploreSteps: [], inflight: [], shell: null, queued: [], batch: null, justReasoned: false, epoch: state.epoch + 1 }
+      return { ...state, items: [], exploring: null, exploringNames: [], exploreSteps: [], inflight: [], shell: null, queued: [], batch: null, justReasoned: false, epoch: state.epoch + 1, exploringCalls: [] }
   }
 }
