@@ -8,7 +8,7 @@ import { applyKey, cursorRow, emptyEditor, insert, moveRow, wrapRows, type Edito
 import type { Starters } from "../starters.js"
 import { collapsePaste, emptyPasteStore, expandPastes, findRepeatedLabel, isLargePaste, labelLengthBefore } from "../paste.js"
 import { color, currentSkin } from "./theme.js"
-import { entersShell, joinShell, leavesShell, splitShell } from "../shell.js"
+import { entersShell, joinShell, leavesShell, SHELL_MARK, splitShell } from "../shell.js"
 
 interface Props {
   active: boolean
@@ -89,7 +89,13 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   const first = windowStart(options.length, chosen, visible)
 
   // Editing a recalled entry makes it the new text; the next Up starts from the newest entry again.
-  const change = (next: Editor) => update({ editor: next, pick: 0, recall: next.text === model.current.editor.text ? model.current.recall : -1 })
+  const change = (edited: Editor) => {
+    // Text that comes to start with "!" by any edit (the letter before it erased, a "!" typed at the start) is a
+    // command for the core, so the box says so: as in Claude Code, the mode takes the "!".
+    const absorbed = !mask && !model.current.shell && edited.text.startsWith(SHELL_MARK)
+    const next = absorbed ? { text: edited.text.slice(SHELL_MARK.length), cursor: Math.max(0, edited.cursor - SHELL_MARK.length) } : edited
+    update({ editor: next, pick: 0, recall: edited.text === model.current.editor.text ? model.current.recall : -1, ...(absorbed ? { shell: true } : {}) })
+  }
 
   const attach = (getImage: () => ImageAttachment | null): boolean => {
     try {

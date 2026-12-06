@@ -415,6 +415,7 @@ impl App {
             Some(made) => made.into_iter().for_each(|one| self.put_attachment(one, now)),
             None => self.input.insert(text),
         }
+        self.input.absorb_mark();
     }
 
     /// Ctrl+V: a picture on the clipboard is attached; otherwise its text is pasted.
@@ -843,6 +844,7 @@ impl App {
         if matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete) {
             self.pick = 0;
         }
+        self.input.absorb_mark();
     }
 
     /// The core is still starting: the message can be written already, and Enter holds it until hello.
@@ -1670,6 +1672,17 @@ mod tests {
         app.on_key(key(KeyCode::Down), Instant::now());
         app.on_key(key(KeyCode::Down), Instant::now());
         assert!(!app.input.shell && app.input.is_empty());
+    }
+
+    #[test]
+    fn text_that_comes_to_start_with_a_bang_by_an_edit_is_shell_mode() {
+        let mut app = app();
+        for code in [KeyCode::Char('@'), KeyCode::Char('!'), KeyCode::Left, KeyCode::Backspace, KeyCode::Char('l'), KeyCode::Char('s')] {
+            app.on_key(key(code), Instant::now());
+        }
+        assert!(app.input.shell && app.input.text == "ls", "{:?}", app.input.text);
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(matches!(&app.session.items[0], Item::User(t) if t == "!ls"));
     }
 
     #[test]

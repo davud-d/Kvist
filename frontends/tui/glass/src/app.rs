@@ -1684,6 +1684,18 @@ impl App {
         self.input.insert_str(at, s);
         self.cursor += s.chars().count();
         self.last_typed = now;
+        self.absorb_shell_mark();
+    }
+
+    /// Text that came to start with "!" by an edit (the letter before it erased, a "!" typed at the start) is a
+    /// command for the core, so the input says so: as in Claude Code, the mode takes the "!".
+    fn absorb_shell_mark(&mut self) {
+        if self.shell || !self.input.starts_with(SHELL_MARK) {
+            return;
+        }
+        self.shell = true;
+        self.input.remove(0);
+        self.cursor = self.cursor.saturating_sub(1);
     }
 
     /// Removes the characters `from..to` and leaves the cursor at `from`.
@@ -1697,6 +1709,7 @@ impl App {
         self.input.replace_range(start..end, "");
         self.cursor = from;
         self.last_typed = now;
+        self.absorb_shell_mark();
     }
 
     fn remove_at(&mut self, index: usize) {
@@ -1704,6 +1717,7 @@ impl App {
         self.recall = None;
         let at = self.byte_at(index);
         self.input.remove(at);
+        self.absorb_shell_mark();
     }
 
     fn byte_at(&self, index: usize) -> usize {
@@ -3081,6 +3095,22 @@ mod tests {
         assert!(app.menu().is_empty(), "a path in a command is not a slash command");
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.history.last().map(String::as_str), Some("!ls /"));
+    }
+
+    #[test]
+    fn text_that_comes_to_start_with_a_bang_by_an_edit_is_shell_mode() {
+        let mut app = main_app();
+        app.layout.input = Rect::new(10, 20, 80, 5);
+        typing(&mut app, "@!");
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Backspace);
+        typing(&mut app, "ls");
+        assert!(app.shell && app.input == "ls", "{:?}", app.input);
+        let mut app = main_app();
+        typing(&mut app, "ls");
+        press(&mut app, KeyCode::Home);
+        typing(&mut app, "!");
+        assert!(app.shell && app.input == "ls" && app.cursor == 0);
     }
 
     #[test]

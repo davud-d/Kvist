@@ -90,6 +90,18 @@ impl Input {
         true
     }
 
+    /// Text that came to start with "!" by an edit (the letter before it erased, a "!" typed at the start) is a
+    /// command for the core, so the field says so: as in Claude Code, the mode takes the "!".
+    pub fn absorb_mark(&mut self) {
+        if self.shell || !self.text.starts_with(SHELL_MARK) {
+            return;
+        }
+        self.shell = true;
+        self.text.remove(0);
+        self.cursor = self.cursor.saturating_sub(SHELL_MARK.len_utf8());
+        self.anchor = None;
+    }
+
     /// Puts a sent message back in the mode it was sent in.
     fn recall(&mut self, message: &str) {
         match message.strip_prefix(SHELL_MARK) {

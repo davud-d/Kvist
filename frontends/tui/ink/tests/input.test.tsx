@@ -110,3 +110,11 @@ test("a recalled ! command comes back in shell mode", async () => {
   assert.match(shown, /! npm test/)
   assert.match(shown, /shell mode/)
 })
+
+test("text that comes to start with ! by an edit switches to shell mode, so the box shows what the core will do", async () => {
+  const LEFT = "\x1b[D"
+  const erased = await typeKeys([], "@!", LEFT, "\x7f", "ls")
+  assert.match(erased.shown, /! for shell mode/)
+  const sent = await typeKeys([], "@!", LEFT, "\x7f", "ls", "\r")
+  assert.deepEqual(sent.submitted, ["!ls"])
+})
