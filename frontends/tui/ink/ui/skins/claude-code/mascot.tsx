@@ -4,6 +4,11 @@
 // show through.
 import { Box, Text } from "ink"
 
+import { placeholderColor, placeholderRow, transmitForPlaceholders } from "../../../kitty.js"
+import { MASCOT_PNGS } from "./mascot-images.js"
+import { MASCOT_PNGS as HEIST_PNGS } from "./mascot-heist-images.js"
+import { MASCOT_PNGS as WINTER_PNGS } from "./mascot-winter-images.js"
+
 import { MASCOT_OCTANTS, MASCOT_QUADRANTS, MASCOT_SMALL_OCTANTS, type MascotCell, type MascotFrames } from "./mascot-frames.js"
 import { MASCOT_OCTANTS as HEIST_OCTANTS, MASCOT_QUADRANTS as HEIST_QUADRANTS, MASCOT_SMALL_OCTANTS as HEIST_SMALL } from "./mascot-heist-frames.js"
 import { MASCOT_OCTANTS as WINTER_OCTANTS, MASCOT_QUADRANTS as WINTER_QUADRANTS, MASCOT_SMALL_OCTANTS as WINTER_SMALL } from "./mascot-winter-frames.js"
@@ -87,6 +92,38 @@ export function MascotFrame({ index, frames = restFrames().frames }: { index: nu
   )
 }
 
+// The welcome squirrel as a picture, in terminals that speak the kitty graphics protocol: sharp at four rows,
+// where the octants are 16 pixels a side. The launcher sends it (`welcomePictureEscape`) before the first frame.
+const PICTURE_ID = 0x4b5653
+const PICTURE_COLUMNS = 8
+const PICTURE_ROWS = 4
+let pictureSent = false
+
+function welcomePng(): string {
+  if (isHeistDay()) return HEIST_PNGS.at(-1) ?? ""
+  if (wintry()) return WINTER_PNGS[0] ?? ""
+  return MASCOT_PNGS.at(-1) ?? ""
+}
+
+// What the launcher writes to the terminal once; from then on the welcome block draws the picture.
+export function welcomePictureEscape(): string {
+  pictureSent = true
+  return transmitForPlaceholders(welcomePng(), PICTURE_ID, PICTURE_COLUMNS, PICTURE_ROWS)
+}
+
+export function welcomeSize(): { columns: number; rows: number } {
+  if (pictureSent) return { columns: PICTURE_COLUMNS, rows: PICTURE_ROWS }
+  const frame = welcomeFrame()
+  return { columns: frame[0]?.length ?? 0, rows: frame.length }
+}
+
 export function Mascot() {
-  return <MascotFrame index={0} frames={[welcomeFrame()]} />
+  if (!pictureSent) return <MascotFrame index={0} frames={[welcomeFrame()]} />
+  return (
+    <Box flexDirection="column" flexShrink={0}>
+      {Array.from({ length: PICTURE_ROWS }, (_, row) => (
+        <Text key={row} color={placeholderColor(PICTURE_ID)}>{placeholderRow(row, PICTURE_COLUMNS)}</Text>
+      ))}
+    </Box>
+  )
 }

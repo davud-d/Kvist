@@ -8,7 +8,9 @@ import { resolveCoreCommand } from "./core.js"
 import { farewellText } from "./farewell.js"
 import { sessionOp } from "./session.js"
 import { starterSet } from "./starters.js"
+import { kittyGraphics } from "./kitty.js"
 import { Pointer } from "./pointer.js"
+import { welcomePictureEscape } from "./ui/skins/claude-code/mascot.js"
 import { renderWithRawInput } from "./terminal.js"
 import { routeWarningsToLog } from "./warnings.js"
 import { App } from "./ui/app.js"
@@ -101,6 +103,10 @@ if (!launched.ok) {
 // Both skins print into the terminal's scrollback and leave the mouse to the terminal, except `claude-full`:
 // the alternate screen, where the app scrolls and selects itself.
 const pointer = skin === "claude" && values.fullscreen ? new Pointer(process.stdin, process.stdout) : null
+// kitty and Ghostty get the welcome squirrel as a picture, sent once. A terminal keeps the pictures of its
+// alternate screen apart from the main one's, so full screen sends it once Ink has switched there.
+const picture = skin === "claude" && kittyGraphics(process.env) ? welcomePictureEscape() : ""
+if (picture && !pointer) process.stdout.write(picture)
 let lastSession = ""
 let lastRussian = false
 
@@ -126,6 +132,7 @@ const app = renderWithRawInput(process.stdin, () => render(
     : { exitOnCtrlC: false, kittyKeyboard: { mode: "auto" } },
 ))
 pointer?.start()
+if (picture && pointer) process.stdout.write(picture)
 await app.waitUntilExit()
 pointer?.stop()
 if (skin === "claude") {

@@ -82,3 +82,33 @@ export function placeRgb(rgb: Uint8Array, width: number, height: number, at: Rgb
 export async function placeRgbAsync(rgb: Uint8Array, width: number, height: number, at: RgbPlacement): Promise<string> {
   return rgbSequence(await deflateAsync(rgb, { level: 1 }), width, height, at)
 }
+
+// Unicode placeholders: the picture is sent once and given a virtual placement `columns` x `rows`; it then
+// shows wherever text puts the placeholder character U+10EEEE, its foreground colour naming the image and two
+// combining marks naming the cell's row and column. Being text, it scrolls with the text around it, so it
+// works in the scrollback too, where a picture placed at a screen position would stay behind.
+const PLACEHOLDER = "\u{10EEEE}"
+// The first entries of kitty's rowcolumn-diacritics table: the mark for row or column n is the n-th.
+const DIACRITICS = [0x0305, 0x030d, 0x030e, 0x0310, 0x0312, 0x033d, 0x033e, 0x033f, 0x0346, 0x034a, 0x034b, 0x034c, 0x0350, 0x0351, 0x0352, 0x0357]
+
+export function transmitForPlaceholders(png: string, id: number, columns: number, rows: number): string {
+  const chunks = Array.from({ length: Math.ceil(png.length / CHUNK) }, (_, index) => png.slice(index * CHUNK, (index + 1) * CHUNK))
+  const sent = chunks.map((chunk, index) => {
+    const more = index < chunks.length - 1 ? 1 : 0
+    const keys = index === 0 ? `a=t,f=100,i=${id},q=2,m=${more}` : `m=${more}`
+    return `\x1b_G${keys};${chunk}\x1b\\`
+  })
+  return `${sent.join("")}\x1b_Ga=p,U=1,i=${id},c=${columns},r=${rows},q=2\x1b\\`
+}
+
+// The foreground colour that names image `id` (ids below 2^24).
+export function placeholderColor(id: number): string {
+  return `#${id.toString(16).padStart(6, "0")}`
+}
+
+// The text of row `row` of the placement: one placeholder per column.
+export function placeholderRow(row: number, columns: number): string {
+  if (row >= DIACRITICS.length || columns > DIACRITICS.length) throw new RangeError("placement larger than the diacritics table")
+  const mark = (n: number) => String.fromCodePoint(DIACRITICS[n]!)
+  return Array.from({ length: columns }, (_, column) => PLACEHOLDER + mark(row) + mark(column)).join("")
+}

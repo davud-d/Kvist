@@ -39,3 +39,16 @@ test("a picture that is partly out of view is placed with the band of it that sh
 test("deleting names the image and frees its data", () => {
   assert.equal(deleteImage(7), "\x1b_Ga=d,d=I,i=7,q=2\x1b\\")
 })
+
+test("Unicode placeholders: one cell per column, the image named by the colour, row and column by marks", async () => {
+  const { placeholderColor, placeholderRow, transmitForPlaceholders } = await import("../kitty.js")
+  const stringWidth = (await import("string-width")).default
+  const row = placeholderRow(2, 8)
+  assert.equal(stringWidth(row), 8)
+  assert.equal([...row].length, 24)
+  assert.equal(row.codePointAt(0), 0x10eeee)
+  assert.equal(placeholderColor(0x4b5653), "#4b5653")
+  const sent = transmitForPlaceholders("QUJD", 7, 8, 4)
+  assert.match(sent, /^\x1b_Ga=t,f=100,i=7,q=2,m=0;QUJD\x1b\\/)
+  assert.match(sent, /\x1b_Ga=p,U=1,i=7,c=8,r=4,q=2\x1b\\$/)
+})
