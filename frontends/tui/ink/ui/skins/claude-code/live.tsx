@@ -105,8 +105,7 @@ function Spinner({ glyph, verb, detail, thinking, tip, now }: { glyph: string; v
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text wrap="truncate-end">
-        {/* Two spaces: many fonts draw ✳ and ✽ wider than a cell, and one space lets them touch the verb. */}
-        <Text color={cc.brand}>{glyph}  </Text>
+        <Text color={cc.brand}>{glyph} </Text>
         {chars.map((char, index) => (
           <Text key={index} color={sweepColor(chars.length, now, index)}>{char}</Text>
         ))}
