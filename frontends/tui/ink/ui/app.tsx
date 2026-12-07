@@ -16,7 +16,7 @@ import { ClaudePrompt } from "./skins/claude-code/dialogs.js"
 import { ClaudeFooter, NoticeLine, nextMode, modeOf, type Mode } from "./skins/claude-code/chrome.js"
 import { ClaudeScreen } from "./skins/claude-code/screen.js"
 import { ClaudeItemView, FoldLine, WidthContext, collapse, isTerminalAction, type Entry } from "./skins/claude-code/items.js"
-import { ClaudeLive } from "./skins/claude-code/live.js"
+import { ClaudeLive, ClaudeLiveBottom } from "./skins/claude-code/live.js"
 import { Pager, transcriptLines } from "./skins/claude-code/pager.js"
 import { useWindowSize } from "./window-size.js"
 import { ViewContext } from "./context.js"
@@ -455,7 +455,7 @@ export function App(props: AppProps) {
     return () => clearTimeout(timer)
   }, [exitWarning])
 
-  const russianSession = requestIsRussian(state)
+  const russianSession = props.skin === "claude" ? false : requestIsRussian(state)
   useEffect(() => {
     if (state.info.session) props.onSession?.(state.info.session, russianSession)
   }, [state.info.session, russianSession, props])
@@ -472,15 +472,15 @@ export function App(props: AppProps) {
   const configuredRole = state.info.role || props.role
   const role = state.running ? (state.info.routedRole ?? configuredRole) : configuredRole
   const armed = stopArmedAt > 0
-  const russian = requestIsRussian(state)
+  // The claude skin speaks English only.
+  const russian = props.skin === "claude" ? false : requestIsRussian(state)
   const view = { workspace: props.workspace, info: state.info, effort: state.effort, russian, denied: denied.current }
 
   useEffect(() => {
     const pointer = props.pointer
     if (!pointer) return
     return pointer.onCopied(({ chars }) => {
-      const russianNow = requestIsRussian(stateRef.current)
-      setNotice({ text: russianNow ? `Скопировано символов: ${chars}` : `Copied ${chars} character${chars === 1 ? "" : "s"}`, level: "info" })
+      setNotice({ text: `Copied ${chars} character${chars === 1 ? "" : "s"}`, level: "info" })
     })
   }, [props.pointer])
 
@@ -575,13 +575,24 @@ export function App(props: AppProps) {
                 <Pager lines={pager} russian={russian} columns={columns} rows={rows} screen={props.pointer.stdout} onClose={() => setPager(null)} />
               </>
             ) : (
-              <ClaudeScreen pointer={props.pointer} followKey={followKey} russian={russian} bottom={<><ScreenLine screen={state.screen} russian={russian} />{claudeInput}</>}>
+              <ClaudeScreen
+                pointer={props.pointer}
+                followKey={followKey}
+                russian={russian}
+                bottom={
+                  <>
+                    <ClaudeLiveBottom state={state} queued={queued} effort={state.effort} paused={state.taskState === "pause_requested"} />
+                    <ScreenLine screen={state.screen} russian={russian} />
+                    {claudeInput}
+                  </>
+                }
+              >
                 {(welcomed ? settled : []).map((entry) => (
                   <Box key={entry.key} flexDirection="column">
                     {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine counts={entry.fold.counts} shells={entry.fold.shells} />}
                   </Box>
                 ))}
-                {live}
+                <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={rows} effort={state.effort} paused={state.taskState === "pause_requested"} pinned />
               </ClaudeScreen>
             )}
           </WidthContext.Provider>

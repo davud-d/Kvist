@@ -1,6 +1,7 @@
 // The items of a session as Claude Code prints them: the welcome block, the person's request on a grey band,
 // ● calls with their ⎿ results, the answer, the closing line. Each is printed once into the scrollback, so each
 // is drawn from its data alone; `detailed` is the ctrl+o transcript, where nothing is folded.
+import stringWidth from "string-width"
 import { Box, Text } from "ink"
 import { createContext, useContext, type ReactNode } from "react"
 
@@ -297,13 +298,18 @@ export function UserBlock({ text, tone = cc.userText, shell = false, trailing }:
   const rows = text.split("\n").flatMap((line) => wrapSpans([{ text: line }], Math.max(10, width - 2 - 1)))
   return (
     <Box flexDirection="column" marginTop={1}>
-      {rows.map((row, index) => (
-        <Text key={index} backgroundColor={cc.userBg}>
-          <Text color={shell ? cc.shell : cc.dim}>{index === 0 ? (shell ? "! " : "❯ ") : "  "}</Text>
-          <Text color={tone}>{row.map((piece) => piece.text).join("") || " "}</Text>
-          <Text> </Text>
-        </Text>
-      ))}
+      {rows.map((row, index) => {
+        const line = row.map((piece) => piece.text).join("")
+        // The band runs the whole width of the window, as Claude Code draws it.
+        const fill = " ".repeat(Math.max(1, width - 2 - stringWidth(line)))
+        return (
+          <Text key={index} backgroundColor={cc.userBg}>
+            <Text color={shell ? cc.shell : cc.dim}>{index === 0 ? (shell ? "! " : "❯ ") : "  "}</Text>
+            <Text color={tone}>{line}</Text>
+            <Text>{fill}</Text>
+          </Text>
+        )
+      })}
       {trailing}
     </Box>
   )
@@ -440,7 +446,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
       if (item.interrupted || item.paused) return <Box marginTop={1}><Text color={cc.dim} italic>{interruptedLine(item.russian)}</Text></Box>
       return (
         <Box marginTop={1}>
-          <Text color={cc.dim}>✻ {doneLine(item)}</Text>
+          <Text color={cc.dim}>✻ {doneLine({ ...item, russian: false })}</Text>
         </Box>
       )
     case "shell":

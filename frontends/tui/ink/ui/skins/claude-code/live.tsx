@@ -5,7 +5,7 @@ import { Box, Text } from "ink"
 import { useContext, useEffect, useState } from "react"
 
 import { clip, formatSeconds } from "../../../format.js"
-import { requestIsRussian, type ExploreCounts, type State } from "../../../state.js"
+import { type ExploreCounts, type State } from "../../../state.js"
 import { ViewContext } from "../../context.js"
 import { markdownRows, RowText } from "./markdown.js"
 import { cc } from "./palette.js"
@@ -14,8 +14,8 @@ import { tipFor } from "./tips.js"
 import { spinnerWord } from "./verbs.js"
 import { FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
 
-const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
-const CYRILLIC = /\p{Script=Cyrillic}/u
+// No ✽: many fonts draw it wider than a cell, and it runs into the verb.
+const SPINNER = ["·", "✢", "✳", "✶", "✻", "✶", "✳", "✢"]
 // Rows the live region keeps for what is not the stream: the spinner and its tip, the input box, the footer.
 const RESERVED_ROWS = 14
 const COMMAND_LINES = 4
@@ -101,8 +101,9 @@ function Reading({ now, text, target }: { now: number; text: string; target: str
 function Spinner({ glyph, verb, detail, thinking, tip, now }: { glyph: string; verb: string; detail: string; thinking: string; tip: string; now: number }) {
   const text = `${verb}…`
   const chars = [...text]
+  // A blank row under it too, between the spinner and the input's rule, as in Claude Code.
   return (
-    <Box flexDirection="column" marginTop={1}>
+    <Box flexDirection="column" marginTop={1} marginBottom={1}>
       <Text wrap="truncate-end">
         <Text color={cc.brand}>{glyph} </Text>
         {chars.map((char, index) => (
@@ -154,11 +155,13 @@ export interface LiveProps {
   // The effort the status line names.
   effort: string
   paused: boolean
+  // Full screen: the queued messages and the spinner are pinned above the input (ClaudeLiveBottom), not here.
+  pinned?: boolean
 }
 
-export function ClaudeLive({ state, held, queued, rows, effort, paused }: LiveProps) {
-  const { russian: viewRussian } = useContext(ViewContext)
-  const russian = viewRussian === true || requestIsRussian(state)
+export function ClaudeLive({ state, held, queued, rows, effort, paused, pinned = false }: LiveProps) {
+  // The claude skin speaks English only, whatever the request's language.
+  const russian = false
   const busy = state.running || state.command !== null
   const now = useNow(busy || state.inflight.length > 0, 120)
   const room = Math.max(4, rows - RESERVED_ROWS)
@@ -183,10 +186,29 @@ export function ClaudeLive({ state, held, queued, rows, effort, paused }: LivePr
       {others.map((call) => <RunningCall key={call.callId || call.step} call={call} now={now} russian={russian} />)}
       {state.shell ? <TypedOutput output={state.shell.output} russian={russian} /> : null}
       {streaming ? <Streaming answer={streaming.answer} reasoning={streaming.thinking ? streaming.reasoning : ""} rows={room} /> : null}
+      {pinned ? null : <QueuedAndSpinner state={state} queued={queued} now={now} effort={effort} paused={paused} />}
+    </Box>
+  )
+}
+
+function QueuedAndSpinner({ state, queued, now, effort, paused }: { state: State; queued: readonly string[]; now: number; effort: string; paused: boolean }) {
+  return (
+    <>
       {queued.map((text, index) => (
-        <UserBlock key={index} text={text} tone={cc.dim} trailing={<Result><Text color={cc.dim}>{russian ? "В очереди" : "Queued"}</Text></Result>} />
+        <UserBlock key={index} text={text} tone={cc.dim} trailing={<Result><Text color={cc.dim}>Queued</Text></Result>} />
       ))}
-      <SpinnerLine state={state} now={now} russian={russian} effort={effort} paused={paused} />
+      <SpinnerLine state={state} now={now} russian={false} effort={effort} paused={paused} />
+    </>
+  )
+}
+
+// Full screen: what sits right above the input while a turn runs, whatever the transcript's scroll.
+export function ClaudeLiveBottom({ state, queued, effort, paused }: Pick<LiveProps, "state" | "queued" | "effort" | "paused">) {
+  const busy = state.running || state.command !== null
+  const now = useNow(busy, 120)
+  return (
+    <Box flexDirection="column">
+      <QueuedAndSpinner state={state} queued={queued} now={now} effort={effort} paused={paused} />
     </Box>
   )
 }
@@ -209,8 +231,6 @@ function SpinnerLine({ state, now, russian, effort, paused }: { state: State; no
   if (state.command) return <Spinner glyph={glyph} verb={`${russian ? "Выполняю" : "Running"} /${state.command}`} detail={russian ? "команда" : "command"} thinking="" tip="" now={now} />
   if (!state.running) return null
   const seconds = state.startedAt ? Math.max(0, (now - state.startedAt) / 1000) : 0
-  const request = state.items.findLast((item) => item.kind === "user")
-  const text = request?.kind === "user" ? (request.request ?? request.text) : ""
   const role = state.info.routedRole ?? state.info.role
   const tokens = Math.max(0, state.usage.output - state.turnStartOutput)
   const reasoning = effort && effort !== "false" ? ` with ${effort} effort` : ""
@@ -219,14 +239,14 @@ function SpinnerLine({ state, now, russian, effort, paused }: { state: State; no
   const status = thinking ? "" : clip(state.status?.text ?? "", 48)
   const detail = [paused ? (russian ? "пауза…" : "pausing…") : "", formatSeconds(seconds), tokens > 0 ? `↓ ${tokenCount(tokens)} ${russian ? "токенов" : "tokens"}` : "", status].filter(Boolean).join(" · ")
   const aside = state.aside?.text ?? lastAside(state)
-  const tip = aside ? clip(aside, 120) : tipFor(state.startedAt ?? 0, text, seconds)
+  const tip = aside ? clip(aside, 120) : tipFor(state.startedAt ?? 0, "", seconds)
   return (
     <Spinner
       glyph={glyph}
-      verb={spinnerWord(role, state.startedAt ?? 0, seconds, text)}
+      verb={spinnerWord(role, state.startedAt ?? 0, seconds)}
       detail={detail}
       thinking={thinking}
-      tip={tip ? (aside ? tip : `${CYRILLIC.test(text) ? "Совет" : "Tip"}: ${tip}`) : ""}
+      tip={tip ? (aside ? tip : `Tip: ${tip}`) : ""}
       now={now}
     />
   )
