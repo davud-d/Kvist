@@ -15,6 +15,7 @@ import { spinnerWord } from "./verbs.js"
 import { FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
 
 // No ✽: many fonts draw it wider than a cell, and it runs into the verb.
+const REASONING_LINES = 8
 const SPINNER = ["·", "✢", "✳", "✶", "✻", "✶", "✳", "✢"]
 // Rows the live region keeps for what is not the stream: the spinner and its tip, the input box, the footer.
 const RESERVED_ROWS = 14
@@ -119,16 +120,30 @@ function Spinner({ glyph, verb, detail, thinking, tip, now }: { glyph: string; v
   )
 }
 
-function Streaming({ answer, reasoning, rows }: { answer: string; reasoning: string; rows: number }) {
+// The model's reasoning: a dim header, then the last lines of the text, dim and italic.
+function Reasoning({ header, text }: { header: string; text: string }) {
   const width = useContext(WidthContext)
-  if (reasoning && !answer) {
-    const lines = markdownRows(reasoning, width - 2).slice(-Math.min(rows, 8))
-    return (
-      <Box flexDirection="column" marginTop={1} paddingLeft={2}>
+  const lines = text ? markdownRows(text, width - 2).slice(-REASONING_LINES) : []
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Text color={cc.dim} italic>∴ {header}</Text>
+      <Box flexDirection="column" paddingLeft={2}>
         {lines.map((row, index) => <RowText key={index} row={row.map((span) => ({ ...span, dim: true, italic: true }))} />)}
       </Box>
-    )
-  }
+    </Box>
+  )
+}
+
+// A finished thought stays on screen until the model does the next thing: says a word or makes a call.
+function trailingThought(state: State, running: boolean): Extract<State["items"][number], { kind: "thought" }> | null {
+  if (!state.running || running || state.live?.answer || state.live?.thinking) return null
+  const last = state.items.findLast((item) => item.kind !== "aside")
+  return last?.kind === "thought" ? last : null
+}
+
+function Streaming({ answer, reasoning, rows }: { answer: string; reasoning: string; rows: number }) {
+  const width = useContext(WidthContext)
+  if (reasoning && !answer) return <Reasoning header="Thinking…" text={reasoning} />
   if (!answer) return null
   // The tail only: the text above scrolls out of the live region, and the whole answer is printed when it is committed.
   const all = markdownRows(answer, Math.max(10, width - 2))
@@ -173,17 +188,25 @@ export function ClaudeLive({ state, held, queued, rows, effort, paused, pinned =
   const grouped = counts.reads + counts.searches + counts.lists + counts.git > 0
   const waiting = state.exploreSteps.length > 0
   const latestRead = state.exploringCalls.at(-1)?.target ?? ""
-  const shells = (held?.shells ?? 0) + (shell ? 1 : 0)
+  const shells = held?.shells ?? 0
 
   const live = state.live
   const streaming = state.running && !state.pending ? live : null
 
+  // While a call runs only that call is on screen, as Claude Code shows it; the run so far is one dim line
+  // once nothing runs, and it is printed for good when the model says something or edits a file.
+  const running = waiting || calls.length > 0
+  const heldOthers = held?.others ?? {}
+  const folded = grouped || shells > 0 || Object.keys(heldOthers).length > 0
+  const thought = trailingThought(state, running)
+
   return (
     <Box flexDirection="column">
-      {grouped && !waiting && !shell ? <FoldLine counts={counts} shells={held?.shells ?? 0} /> : null}
-      {waiting && !shell ? <Reading now={now} text={exploreProgress(counts, held?.shells ?? 0, russian)} target={latestRead} /> : null}
-      {shell ? <RunningShell call={shell} now={now} russian={russian} label={grouped || shells > 1 ? exploreProgress(counts, shells, russian) : runningLabel(shell.note, russian)} /> : null}
+      {folded && !running ? <FoldLine fold={{ counts, shells: held?.shells ?? 0, others: heldOthers }} /> : null}
+      {waiting && !shell ? <Reading now={now} text={exploreProgress(addCounts(NONE, state.exploring), 0, russian)} target={latestRead} /> : null}
+      {shell ? <RunningShell call={shell} now={now} russian={russian} label={runningLabel(shell.note, russian)} /> : null}
       {others.map((call) => <RunningCall key={call.callId || call.step} call={call} now={now} russian={russian} />)}
+      {thought ? <Reasoning header={`Thought for ${formatSeconds(thought.seconds)}`} text={thought.text} /> : null}
       {state.shell ? <TypedOutput output={state.shell.output} russian={russian} /> : null}
       {streaming ? <Streaming answer={streaming.answer} reasoning={streaming.thinking ? streaming.reasoning : ""} rows={room} /> : null}
       {pinned ? null : <QueuedAndSpinner state={state} queued={queued} now={now} effort={effort} paused={paused} />}

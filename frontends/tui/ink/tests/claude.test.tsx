@@ -645,8 +645,39 @@ test("a read in flight is 'Reading 1 file…' with the file under it, a shell ca
   state = reduce(state, { type: "event", event: { type: "step", step: 2, plan_step: "inspect", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["python3", "app.py"] }, reasoning_seconds: 0, call_id: "c2", batch_id: "b", action_description: "Run app.py" } })
   const trailing = collapse(state.items).at(-1)
   const out = live(state, { held: trailing && "fold" in trailing ? trailing.fold : null })
-  assert.match(out, /Reading 1 file, running 1 shell command…/)
-  assert.match(out, /⎿ {2}\$ python3 app\.py/)
+  // Only the call that runs: its description and its command, not a count of the run so far.
+  assert.match(out, /● Running app\.py\n {2}⎿ {2}\$ python3 app\.py/)
+  assert.doesNotMatch(out, /Read 1 file/)
+})
+
+test("a finished thought stays under 'Thought for 5s' until the model says a word or makes a call", () => {
+  let state = running()
+  state = reduce(state, { type: "event", event: { type: "reasoning_start", stream_id: "r" } })
+  state = reduce(state, { type: "event", event: { type: "reasoning_chunk", stream_id: "r", text: "Check the tests first." } })
+  assert.match(live(state), /∴ Thinking…\n {2}Check the tests first\./)
+  state = reduce(state, { type: "event", event: { type: "reasoning_commit", stream_id: "r", duration_seconds: 5 } })
+  assert.match(live(state), /∴ Thought for 5s\n {2}Check the tests first\./)
+  const after = reduce(state, { type: "event", event: { type: "stream_chunk", stream_id: "s", text: "Here" } })
+  assert.doesNotMatch(live(after), /Thought for/)
+  const called = reduce(state, { type: "event", event: { type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["ls"] }, reasoning_seconds: 0, call_id: "c1", batch_id: "b", action_description: "List files" } })
+  assert.doesNotMatch(live(called), /Thought for/)
+})
+
+test("everything but file edits and helpers folds into one line: shell commands, skills, web searches, reads", () => {
+  const items: Item[] = [
+    explored(2, 1),
+    shellItem(2, "ls"),
+    tool("skills", { action: "attach", name: "design" }, {}, 3),
+    tool("web_search", { query: "ink" }, {}, 4),
+    shellItem(5, "pwd"),
+    tool("replace_in_file", { path: "app.py" }, {}, 6),
+  ]
+  const entries = collapse(items)
+  assert.equal(entries.length, 2)
+  const first = entries[0]!
+  assert.ok("fold" in first)
+  assert.equal(exploreLine(first.fold.counts, first.fold.shells, false, first.fold.others), "Read 2 files, ran 2 shell commands, called 1 skill, searched the web 1 time")
+  assert.ok("item" in entries[1]!)
 })
 
 test("the answer shows as it streams, from its tail when it is longer than the room", () => {

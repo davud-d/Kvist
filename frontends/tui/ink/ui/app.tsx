@@ -589,7 +589,7 @@ export function App(props: AppProps) {
               >
                 {(welcomed ? settled : []).map((entry) => (
                   <Box key={entry.key} flexDirection="column">
-                    {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine counts={entry.fold.counts} shells={entry.fold.shells} />}
+                    {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine fold={entry.fold} />}
                   </Box>
                 ))}
                 <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={rows} effort={state.effort} paused={state.taskState === "pause_requested"} pinned />
@@ -605,7 +605,7 @@ export function App(props: AppProps) {
           <Static key={state.epoch} items={shown.current}>
             {(entry) => (
               <Box key={entry.key} flexDirection="column">
-                {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine counts={entry.fold.counts} shells={entry.fold.shells} />}
+                {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine fold={entry.fold} />}
               </Box>
             )}
           </Static>

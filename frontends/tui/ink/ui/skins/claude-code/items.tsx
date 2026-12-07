@@ -90,7 +90,21 @@ function pluralRu(count: number, one: string, few: string, many: string): string
 }
 
 // "Searched for 2 patterns, read 3 files": what a finished group of calls did, in the order Claude Code lists it.
-export function exploreLine(counts: ExploreCounts, shells = 0, russian = false): string {
+// The folded calls that are not reads or shell commands, in the words of the summary line.
+function otherParts(others: Readonly<Record<string, number>>): string[] {
+  let rest = 0
+  const parts: string[] = []
+  for (const [action, count] of Object.entries(others)) {
+    if (action === "skills") parts.push(`called ${plural(count, "skill", "skills")}`)
+    else if (action === "web_search") parts.push(`searched the web ${plural(count, "time", "times")}`)
+    else if (action === "fetch_url") parts.push(`fetched ${plural(count, "page", "pages")}`)
+    else rest += count
+  }
+  if (rest > 0) parts.push(`made ${plural(rest, "other call", "other calls")}`)
+  return parts
+}
+
+export function exploreLine(counts: ExploreCounts, shells = 0, russian = false, others: Readonly<Record<string, number>> = {}): string {
   const parts = russian
     ? [
         counts.searches > 0 ? `искала ${pluralRu(counts.searches, "запрос", "запроса", "запросов")}` : "",
@@ -105,6 +119,7 @@ export function exploreLine(counts: ExploreCounts, shells = 0, russian = false):
         counts.lists > 0 ? `listed ${plural(counts.lists, "directory", "directories")}` : "",
         counts.git > 0 ? `ran ${plural(counts.git, "git check", "git checks")}` : "",
         shells > 0 ? `ran ${plural(shells, "shell command", "shell commands")}` : "",
+        ...otherParts(others),
       ]
   const text = parts.filter(Boolean).join(", ")
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -360,11 +375,11 @@ export function Banner() {
   )
 }
 
-export function FoldLine({ counts, shells }: { counts: ExploreCounts; shells: number }) {
+export function FoldLine({ fold }: { fold: Fold }) {
   const { russian } = useContext(ViewContext)
   return (
     <Box marginTop={1} paddingLeft={2}>
-      <NumberedText text={exploreLine(counts, shells, russian === true)} />
+      <NumberedText text={exploreLine(fold.counts, fold.shells, russian === true, fold.others)} />
     </Box>
   )
 }
@@ -436,7 +451,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
     case "thought":
       return detailed ? <Thought item={item} russian={russian === true} /> : null
     case "explored":
-      return detailed ? <ExploredCalls item={item} /> : <FoldLine counts={item.counts} shells={0} />
+      return detailed ? <ExploredCalls item={item} /> : <FoldLine fold={{ counts: item.counts, shells: 0 }} />
     case "say":
     case "answer":
       return <Said text={item.text} />
@@ -471,7 +486,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
 function ExploredCalls({ item }: { item: Extract<Item, { kind: "explored" }> }) {
   const { workspace } = useContext(ViewContext)
   const calls = item.calls ?? []
-  if (calls.length === 0) return <FoldLine counts={item.counts} shells={0} />
+  if (calls.length === 0) return <FoldLine fold={{ counts: item.counts, shells: 0 }} />
   return (
     <>
       {calls.map((call, index) => {
@@ -491,7 +506,12 @@ function ExploredCalls({ item }: { item: Extract<Item, { kind: "explored" }> }) 
 export interface Fold {
   counts: ExploreCounts
   shells: number
+  // Other folded calls by action: skills, web searches, fetched pages, the rest.
+  others?: Readonly<Record<string, number>>
 }
+
+// Calls that stay a line of their own: a changed file shows its diff, a helper is work of its own.
+const UNFOLDED_ACTIONS = new Set(["write_file", "append_file", "replace_in_file", "delete_file", "delegate_task"])
 
 export type Entry = { key: number; item: Item } | { key: number; fold: Fold }
 
@@ -499,7 +519,8 @@ export type Entry = { key: number; item: Item } | { key: number; fold: Fold }
 // happened, and ctrl+o shows the detail. A failed command is never folded away.
 function quiet(item: Item): boolean {
   if (item.kind === "explored") return true
-  return item.kind === "tool" && item.action === "run_shell" && item.result.ok && (item.result.exit_code ?? 0) === 0
+  if (item.kind !== "tool" || UNFOLDED_ACTIONS.has(item.action) || TERMINAL_ACTIONS.has(item.action)) return false
+  return item.result.ok && (item.action !== "run_shell" || (item.result.exit_code ?? 0) === 0)
 }
 
 // Items that add nothing between two folded ones: reasoning is not printed, a hidden debug note or a terminal
@@ -543,7 +564,14 @@ export function collapse(items: readonly Item[], showDebug = false): Entry[] {
       counts.lists += item.counts.lists
       counts.git += item.counts.git
     }
-    entries.push({ key: run[0]!.id, fold: { counts, shells: run.filter((item) => item.kind === "tool").length } })
+    const others: Record<string, number> = {}
+    let shells = 0
+    for (const item of run) {
+      if (item.kind !== "tool") continue
+      if (item.action === "run_shell") shells++
+      else others[item.action] = (others[item.action] ?? 0) + 1
+    }
+    entries.push({ key: run[0]!.id, fold: { counts, shells, others } })
   }
   return entries
 }
