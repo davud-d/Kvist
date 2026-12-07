@@ -14,8 +14,8 @@ pub enum Depth {
 }
 
 /// What the terminal says about itself: `COLORTERM`, then `TERM`.
-pub fn depth(colorterm: Option<&str>, term: Option<&str>, windows_terminal: bool) -> Depth {
-    if matches!(colorterm, Some("truecolor" | "24bit")) || windows_terminal {
+pub fn depth(colorterm: Option<&str>, term: Option<&str>, windows: bool) -> Depth {
+    if matches!(colorterm, Some("truecolor" | "24bit")) || windows {
         return Depth::True;
     }
     match term {
@@ -99,7 +99,8 @@ impl Palette {
     pub fn from_env() -> Palette {
         let colorterm = std::env::var("COLORTERM").ok();
         let term = std::env::var("TERM").ok();
-        Palette::new(depth(colorterm.as_deref(), term.as_deref(), std::env::var_os("WT_SESSION").is_some()))
+        // Every console of Windows 10 and later takes 24-bit colour, the classic window as well, and says nothing about it.
+        Palette::new(depth(colorterm.as_deref(), term.as_deref(), cfg!(windows)))
     }
 
     /// A grey of `level` (0 black … 255 white), as close as the terminal allows.

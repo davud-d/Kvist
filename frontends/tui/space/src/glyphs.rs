@@ -131,13 +131,23 @@ const CONSOLE: Glyphs = Glyphs {
     dash: "-",
 };
 
-pub fn for_term(term: &str) -> &'static Glyphs {
-    if term == "linux" { &CONSOLE } else { &UNICODE }
+pub fn for_term(term: &str, windows_console: bool) -> &'static Glyphs {
+    if term == "linux" || windows_console { &CONSOLE } else { &UNICODE }
+}
+
+/// The classic Windows console window (conhost: PowerShell or cmd opened on their own). It draws with
+/// one font, Consolas or Lucida Console, and has no fallback, so braille, quadrants and round corners
+/// come out as boxes with a question mark; its font does carry the CP437 set. Windows Terminal says
+/// so with WT_SESSION, VS Code and the like with TERM_PROGRAM, and those fall back to other fonts.
+pub fn windows_console(env: &dyn Fn(&str) -> bool) -> bool {
+    cfg!(windows) && !env("WT_SESSION") && !env("TERM_PROGRAM")
 }
 
 pub fn glyphs() -> &'static Glyphs {
     static CHOSEN: OnceLock<&'static Glyphs> = OnceLock::new();
-    CHOSEN.get_or_init(|| for_term(&std::env::var("TERM").unwrap_or_default()))
+    CHOSEN.get_or_init(|| {
+        for_term(&std::env::var("TERM").unwrap_or_default(), windows_console(&|name| std::env::var_os(name).is_some()))
+    })
 }
 
 #[cfg(test)]
@@ -148,7 +158,7 @@ mod tests {
     #[test]
     fn the_console_set_stays_inside_cp437() {
         const CP437: &str = "→←↑↓│─┌┐└┘├┤┬┴┼░▒▓█▀▄▌▐■►▼√·∙≈±°";
-        let g = for_term("linux");
+        let g = for_term("linux", false);
         let mut all: Vec<&str> = vec![
             g.done, g.failed, g.nested, g.read, g.write, g.shell, g.search, g.web_search, g.page, g.browser,
             g.other, g.thought, g.error, g.bullet, g.ellipsis, g.rule, g.bar_full, g.bar_empty, g.meteor, g.meteor_tail,

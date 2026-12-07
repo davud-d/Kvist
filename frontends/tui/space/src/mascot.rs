@@ -14,8 +14,8 @@
 // the kitty graphics protocol's Unicode placeholders work (kitty, Ghostty), so
 // the picture is still ordinary text cells to this program; octants (2x4
 // pixels a cell) where the font is known to have them; quadrants (2x2) in any
-// other terminal; and on the Linux console, whose fonts have no quadrants, half
-// blocks (1x2) in its 16 colours. KVIST_MASCOT names a look by hand, or `off`.
+// other terminal; and on the Linux console and the classic Windows console,
+// whose fonts have no quadrants, half blocks (1x2), in 16 colours on Linux. KVIST_MASCOT names a look by hand, or `off`.
 
 use std::io::{self, Write};
 use std::sync::OnceLock;
@@ -66,7 +66,7 @@ impl Look {
             Some("halves") => return Look::Halves,
             _ => {}
         }
-        if term == "linux" {
+        if term == "linux" || crate::glyphs::windows_console(env) {
             return Look::Halves;
         }
         let multiplexed = env("TMUX") || term.starts_with("screen") || term.starts_with("tmux");

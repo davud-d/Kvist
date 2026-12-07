@@ -13,10 +13,13 @@ import runpy
 import sys
 from pathlib import Path
 
-# Frontends read the core's stderr as UTF-8; on Windows a pipe would otherwise get the locale's code page
-# (cp1251 and the like), and every Russian line arrives as question marks. A console needs none of this.
-if sys.platform == "win32" and sys.stderr is not None and not sys.stderr.isatty():
-    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+# Frontends talk to the core in UTF-8 over pipes; on Windows a pipe would otherwise use the locale's code
+# page (cp1251 and the like): a Russian "ку" typed in a frontend reached the model as "РєСѓ", and Russian
+# lines going out arrived as question marks. A console needs none of this.
+if sys.platform == "win32":
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if _stream is not None and not _stream.isatty():
+            _stream.reconfigure(encoding="utf-8", errors="replace" if _stream is sys.stdin else "backslashreplace")
 
 if not __package__ and not getattr(sys, "frozen", False):
     sys.path[0] = str(Path(__file__).resolve().parent.parent)
