@@ -365,6 +365,8 @@ def test_work_that_ends_during_a_turn_wakes_the_agent_right_after_it():
 
 def test_no_wake_turn_when_the_news_was_already_told():
     agent, _ui, reader, out, thread = _run_wake(_simple_handler)
+    # hello is the frontend's signal that the loop serves; the listener is live by then.
+    assert agent.wake_listener is not None
     agent.wake_listener()  # a finish the person's next turn already reported
     reader.push("hello")
     out.wait_for(lambda e: e["type"] == "turn_end")

@@ -644,12 +644,6 @@ def serve_session_multi(
         approval_mode=approval_mode,
         commands=served,
     )
-    out_stream.write(json.dumps(hello.to_dict()) + "\n")
-    out_stream.flush()
-    _write_manifest(out_stream, served, workspace=_workspace_of(session.agent))
-    # After hello: the interface is up, and a later provider switch need not wait for an SDK.
-    preload_sdks_in_background()
-
     goal_queue: queue.Queue = queue.Queue()
     if resume:
         goal_queue.put(_RESUME)
@@ -657,8 +651,16 @@ def serve_session_multi(
     # This loop starts the best-of turn the person agreed to after the turn that offered it (below), so the
     # model may offer it here; a transport without that step must not.
     session.agent.bestof_follow_up = True
+    # Before hello: a frontend treats it as the signal that the loop is serving,
+    # and a job finishing first must still find somewhere to report itself.
     if wake:
         session.agent.wake_listener = lambda: _queue_wake(goal_queue, gate)
+    out_stream.write(json.dumps(hello.to_dict()) + "\n")
+    out_stream.flush()
+    _write_manifest(out_stream, served, workspace=_workspace_of(session.agent))
+    # After hello: the interface is up, and a later provider switch need not wait for an SDK.
+    preload_sdks_in_background()
+
     context = CommandContext(session, ui, rebuild, routed_role)
     reader = threading.Thread(
         target=_read_multi,
