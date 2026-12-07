@@ -53,6 +53,7 @@ from kernel.llm.llm_clients import (
     DEEPSEEK_PROVIDER,
     CHATGPT_PROVIDER,
     OPENROUTER_PROVIDER,
+    RELAY_PROVIDER,
     MANUAL_MODEL_PROVIDERS,
 )
 from kernel.plan import end_session
@@ -97,13 +98,13 @@ except ImportError:
     tiktoken = None  # type: ignore[assignment]
 
 _TOKEN_ENCODING_UNINITIALIZED = object()
-# Direct official-API providers (OpenAI, ChatGPT, Anthropic, DeepSeek) and
-# AnyModel are never paced by default. Other relay and aggregator providers
-# (OpenRouter, FreeFlow, OmniRoute, custom endpoints) are paced by the table
-# below only after one of them has answered "too many requests".
+# Direct official-API providers (OpenAI, ChatGPT, Anthropic, DeepSeek),
+# AnyModel and Codex Relay are never paced by default. Other relay and
+# aggregator providers (OpenRouter, FreeFlow, OmniRoute, custom endpoints) are
+# paced by the table below only after one of them has answered "too many requests".
 _FAST_DIRECT_PROVIDERS: frozenset[str] = frozenset(
     {OPENAI_PROVIDER, CHATGPT_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER,
-     ANYMODEL_PROVIDER}
+     ANYMODEL_PROVIDER, RELAY_PROVIDER}
 )
 
 # Per-provider API request interval overrides (seconds) on top of the config
