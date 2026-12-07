@@ -663,7 +663,7 @@ test("a finished thought stays under 'Thought for 5s' until the model says a wor
   let state = running()
   state = reduce(state, { type: "event", event: { type: "reasoning_start", stream_id: "r" } })
   state = reduce(state, { type: "event", event: { type: "reasoning_chunk", stream_id: "r", text: "Check the tests first." } })
-  assert.match(live(state), /∴ Thinking…\n {2}Check the tests first\./)
+  assert.match(live(state), /∴ Thinking… \d+s\n {2}Check the tests first\./)
   state = reduce(state, { type: "event", event: { type: "reasoning_commit", stream_id: "r", duration_seconds: 5 } })
   assert.match(live(state), /∴ Thought for 5s\n {2}Check the tests first\./)
   const after = reduce(state, { type: "event", event: { type: "stream_chunk", stream_id: "s", text: "Here" } })

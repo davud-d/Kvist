@@ -141,9 +141,10 @@ function trailingThought(state: State, running: boolean): Extract<State["items"]
   return last?.kind === "thought" ? last : null
 }
 
-function Streaming({ answer, reasoning, rows }: { answer: string; reasoning: string; rows: number }) {
+// `thinking`: how long the reasoning that is streaming now has run, in seconds.
+function Streaming({ answer, reasoning, thinking, rows }: { answer: string; reasoning: string; thinking: number; rows: number }) {
   const width = useContext(WidthContext)
-  if (reasoning && !answer) return <Reasoning header="Thinking…" text={reasoning} />
+  if (reasoning && !answer) return <Reasoning header={`Thinking… ${formatSeconds(thinking)}`} text={reasoning} />
   if (!answer) return null
   // The tail only: the text above scrolls out of the live region, and the whole answer is printed when it is committed.
   const all = markdownRows(answer, Math.max(10, width - 2))
@@ -209,7 +210,7 @@ export function ClaudeLive({ state, held, queued, rows, effort, paused, pinned =
       {state.aside ? <Aside text={state.aside.text} /> : null}
       {thought ? <Reasoning header={`Thought for ${formatSeconds(thought.seconds)}`} text={thought.text} /> : null}
       {state.shell ? <TypedOutput output={state.shell.output} russian={russian} /> : null}
-      {streaming ? <Streaming answer={streaming.answer} reasoning={streaming.thinking ? streaming.reasoning : ""} rows={room} /> : null}
+      {streaming ? <Streaming answer={streaming.answer} reasoning={streaming.thinking ? streaming.reasoning : ""} thinking={streaming.thinkingSince ? Math.max(0, (now - streaming.thinkingSince) / 1000) : 0} rows={room} /> : null}
       {pinned ? null : <QueuedAndSpinner state={state} queued={queued} now={now} effort={effort} paused={paused} />}
     </Box>
   )
