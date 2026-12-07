@@ -116,6 +116,8 @@ export class Pointer {
   private clicks = 0
   private lastPress: { at: number; row: number; col: number } | null = null
   private image: ShownImage | null = null
+  // Where the terminal's own cursor stands (0-based cell), or null to keep it hidden.
+  private cursor: { x: number; y: number } | null = null
   // What is on the terminal now, as "key@row,col,columns,rows", or null for nothing.
   private imageDrawn: string | null = null
   readonly pictures: "kitty" | "sixel" | null
@@ -147,6 +149,19 @@ export class Pointer {
   stop(): void {
     disableMouse()
     this.showImage(null)
+    this.output.write("\x1b[?25h")
+  }
+
+  // Shows the terminal's own cursor at a cell of the frame, or hides it. Ink's own cursor moves are relative to
+  // the bottom of its output, which this painter does not keep, so the cursor is placed here after every paint.
+  setCursor(at: { x: number; y: number } | null): void {
+    if (at?.x === this.cursor?.x && at?.y === this.cursor?.y) return
+    this.cursor = at
+    if (this.painted) this.output.write(this.cursorSequence())
+  }
+
+  private cursorSequence(): string {
+    return this.cursor ? `\x1b[${this.cursor.y + 1};${this.cursor.x + 1}H\x1b[?25h` : "\x1b[?25l"
   }
 
   // Keeps `image` over its cells until told otherwise. A kitty picture belongs to the terminal's
@@ -264,7 +279,8 @@ export class Pointer {
     // A copy: a Sixel eraser marks rows of it for repainting, and the frame's own rows must stay as they are.
     this.painted = [...lines]
     this.paintedColumns = columns
-    if (out) this.output.write(out)
+    // Painting moved the terminal's cursor; a shown one goes back where it belongs.
+    if (out) this.output.write(this.cursor ? out + this.cursorSequence() : out)
     // Clearing the screen took the picture with it.
     if (everything) {
       this.imageDrawn = null

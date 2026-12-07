@@ -474,7 +474,7 @@ export function App(props: AppProps) {
   const armed = stopArmedAt > 0
   // The claude skin speaks English only.
   const russian = props.skin === "claude" ? false : requestIsRussian(state)
-  const view = { workspace: props.workspace, info: state.info, effort: state.effort, russian, denied: denied.current }
+  const view = { workspace: props.workspace, info: state.info, effort: state.effort, russian, denied: denied.current, pointer: props.pointer ?? null }
 
   useEffect(() => {
     const pointer = props.pointer

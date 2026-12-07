@@ -1,7 +1,9 @@
 import { clipboardImage, pathImage, packImages, type ImageAttachment } from "../images.js"
-import { Box, Text, useInput, usePaste } from "ink"
+import { Box, Text, useCursor, useInput, usePaste, type DOMElement } from "ink"
+import stringWidth from "string-width"
 import { useWindowSize } from "./window-size.js"
-import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
+import { useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
+import { ViewContext } from "./context.js"
 
 import { NAME_WIDTH, resolveEnter, suggest, visibleBoxRows, visibleSuggestionCount, windowStart } from "../commands.js"
 import { atFragment, matchPaths, workspacePaths } from "../files.js"
@@ -46,6 +48,38 @@ export function lineCells(columns: number, claude = false): number {
   return claude ? Math.max(8, columns - 2) - 1 : Math.max(8, columns - 6) - 1
 }
 
+// Where a laid-out node stands in Ink's output: the sum of its own and its ancestors' offsets.
+function origin(node: DOMElement): { x: number; y: number } {
+  let x = 0
+  let y = 0
+  for (let at: DOMElement | undefined = node; at; at = at.parentNode) {
+    x += at.yogaNode?.getComputedLeft() ?? 0
+    y += at.yogaNode?.getComputedTop() ?? 0
+  }
+  return { x, y }
+}
+
+// The claude skin shows the terminal's own cursor, as Claude Code does, not a painted block: it takes the shape
+// the person set (a bar, a block). The row is measured after Ink has laid it out; `cells` is how far into it the
+// cursor stands. In full screen the pointer places the cursor, since it paints the frames itself.
+function CursorAnchor({ active, cells, children }: { active: boolean; cells: number; children: ReactNode }) {
+  const row = useRef<DOMElement>(null)
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const { setCursorPosition } = useCursor()
+  const { pointer } = useContext(ViewContext)
+  useLayoutEffect(() => {
+    const node = row.current
+    const next = active && node ? { ...origin(node), x: origin(node).x + cells } : null
+    if (next?.x !== at?.x || next?.y !== at?.y) setAt(next)
+  })
+  useEffect(() => {
+    pointer?.setCursor(at)
+  }, [pointer, at])
+  useEffect(() => () => pointer?.setCursor(null), [pointer])
+  setCursorPosition(pointer ? undefined : (at ?? undefined))
+  return <Box ref={row}>{children}</Box>
+}
+
 // The text wrapped to the box width; `maxRows` bounds how many rows show, scrolled to keep the cursor row in view.
 export function Line({ editor, mask, active, maxRows = 1 }: { editor: Editor; mask: boolean; active: boolean; maxRows?: number }) {
   const { columns } = useWindowSize()
@@ -60,6 +94,13 @@ export function Line({ editor, mask, active, maxRows = 1 }: { editor: Editor; ma
         const text = shown.text.slice(span.start, span.end)
         if (first + i !== row) return <Text key={first + i}>{text || " "}</Text>
         const column = shown.cursor - span.start
+        if (currentSkin() === "claude") {
+          return (
+            <CursorAnchor key={first + i} active={active} cells={stringWidth(text.slice(0, column))}>
+              <Text>{text || " "}</Text>
+            </CursorAnchor>
+          )
+        }
         return (
           <Text key={first + i}>
             {text.slice(0, column)}
@@ -282,10 +323,9 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   const line = editor.text || shell || !hint ? (
     <Line editor={editor} mask={mask} active={active} maxRows={boxRows} />
   ) : claude ? (
-    <Text wrap="truncate-end">
-      {active ? <Text inverse>{hint.slice(0, 1)}</Text> : <Text dimColor>{hint.slice(0, 1)}</Text>}
-      <Text dimColor>{hint.slice(1)}</Text>
-    </Text>
+    <CursorAnchor active={active} cells={0}>
+      <Text wrap="truncate-end" dimColor>{hint}</Text>
+    </CursorAnchor>
   ) : (
     <Text wrap="truncate-end">
       {active ? <Text inverse> </Text> : null}
