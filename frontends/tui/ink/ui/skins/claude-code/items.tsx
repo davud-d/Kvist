@@ -16,7 +16,7 @@ import { Mascot, welcomeSize } from "./mascot.js"
 import { HEIST_STARS, heistLine, isHeistDay } from "./heist.js"
 import { markdownRows, RowText, wrapSpans, type Row } from "./markdown.js"
 import { cc } from "./palette.js"
-import { doneLine, span } from "./verbs.js"
+import { ONE_WORD_DONE, doneLine, span } from "./verbs.js"
 
 type ToolItem = Extract<Item, { kind: "tool" }>
 
@@ -461,7 +461,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
       if (item.interrupted || item.paused) return <Box marginTop={1}><Text color={cc.dim} italic>{interruptedLine(item.russian)}</Text></Box>
       return (
         <Box marginTop={1}>
-          <Text color={cc.dim}>✻ {doneLine({ ...item, russian: false })}</Text>
+          <Text color={cc.dim}>✻ {doneLine({ ...item, russian: false }, ONE_WORD_DONE)}</Text>
         </Box>
       )
     case "shell":

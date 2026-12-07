@@ -11,7 +11,7 @@ import { markdownRows, RowText } from "./markdown.js"
 import { cc } from "./palette.js"
 import { sweepColor } from "./shimmer.js"
 import { tipFor } from "./tips.js"
-import { spinnerWord } from "./verbs.js"
+import { oneWordVerbAt } from "./verbs.js"
 import { FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
 
 // No ✽: many fonts draw it wider than a cell, and it runs into the verb.
@@ -254,19 +254,17 @@ function SpinnerLine({ state, now, russian, effort, paused }: { state: State; no
   if (state.command) return <Spinner glyph={glyph} verb={`${russian ? "Выполняю" : "Running"} /${state.command}`} detail={russian ? "команда" : "command"} thinking="" tip="" now={now} />
   if (!state.running) return null
   const seconds = state.startedAt ? Math.max(0, (now - state.startedAt) / 1000) : 0
-  const role = state.info.routedRole ?? state.info.role
   const tokens = Math.max(0, state.usage.output - state.turnStartOutput)
   const reasoning = effort && effort !== "false" ? ` with ${effort} effort` : ""
   const justThought = state.thought && now - state.thought.at < THOUGHT_SHOWN_MS ? `thought for ${formatSeconds(state.thought.seconds)}` : ""
   const thinking = state.live?.thinking ? (russian ? `думаю${reasoning ? ` (${effort})` : ""}` : `thinking${reasoning}`) : justThought
-  const status = thinking ? "" : clip(state.status?.text ?? "", 48)
-  const detail = [paused ? (russian ? "пауза…" : "pausing…") : "", formatSeconds(seconds), tokens > 0 ? `↓ ${tokenCount(tokens)} ${russian ? "токенов" : "tokens"}` : "", status].filter(Boolean).join(" · ")
+  const detail = [paused ? (russian ? "пауза…" : "pausing…") : "", formatSeconds(seconds), tokens > 0 ? `↓ ${tokenCount(tokens)} ${russian ? "токенов" : "tokens"}` : ""].filter(Boolean).join(" · ")
   const aside = state.aside?.text ?? lastAside(state)
   const tip = aside ? clip(aside, 120) : tipFor(state.startedAt ?? 0, "", seconds)
   return (
     <Spinner
       glyph={glyph}
-      verb={spinnerWord(role, state.startedAt ?? 0, seconds)}
+      verb={oneWordVerbAt(state.startedAt ?? 0, seconds)}
       detail={detail}
       thinking={thinking}
       tip={tip ? (aside ? tip : `Tip: ${tip}`) : ""}

@@ -180,6 +180,20 @@ const CYRILLIC = /\p{Script=Cyrillic}/u
 // time: both come from the turn's start time, so a redraw never flickers it.
 const ROTATE_SECONDS = 8
 
+// The claude skin's spinner: one word, as Claude Code shows it. Kvist's own words: a squirrel in a tree at work.
+export const ONE_WORD_VERBS: readonly string[] = [
+  "Twigging", "Branching", "Pruning", "Grafting", "Whittling", "Leafing", "Rooting", "Sprouting",
+  "Foraging", "Burrowing", "Scurrying", "Stashing", "Gathering", "Gnawing", "Climbing", "Rustling",
+  "Hoarding", "Nibbling", "Perching", "Scampering", "Unearthing", "Sifting", "Untangling", "Tinkering",
+  "Mulling", "Acorning", "Nesting", "Bark-reading", "Canopying", "Squirreling",
+]
+
+// A word of ONE_WORD_VERBS for the moment, rotating like verbAt.
+export function oneWordVerbAt(startedAt: number, elapsedSeconds: number): string {
+  const step = Math.floor(Math.max(0, elapsedSeconds) / ROTATE_SECONDS)
+  return ONE_WORD_VERBS[(Math.floor(startedAt / 1000) + step) % ONE_WORD_VERBS.length] ?? "Working"
+}
+
 // What the spinner says for a turn. The verbs belong to an agent run: a chat reply just
 // says it is being written, and before the router has picked a role there is nothing
 // true to say but that. `role` is the role that is running, or "auto" while it is unknown.
@@ -259,12 +273,19 @@ export function span(seconds: number, russian: boolean): string {
   return minutes ? `${minutes}m ${String(rest).padStart(2, "0")}s` : `${rest}s`
 }
 
-export function doneLine(turn: Finished): string {
+// The claude skin's closing word: one, past tense, as Claude Code's "Brewed for 12s".
+export const ONE_WORD_DONE: readonly string[] = [
+  "Twigged", "Branched", "Pruned", "Grafted", "Whittled", "Foraged", "Burrowed", "Stashed", "Gathered", "Gnawed",
+  "Climbed", "Rustled", "Hoarded", "Nibbled", "Unearthed", "Sifted", "Untangled", "Tinkered", "Mulled", "Nested",
+]
+
+// `words`: the list the closing word comes from instead of the agent's own.
+export function doneLine(turn: Finished, words?: readonly string[]): string {
   const { russian } = turn
   const time = clock(turn.at, russian)
   const duration = span(turn.seconds, russian)
   if (turn.interrupted) return russian ? `Остановлено через ${duration} · ${time}` : `Stopped after ${duration} · ${time}`
-  const agentWords = russian ? DONE_RU : DONE
+  const agentWords = words ?? (russian ? DONE_RU : DONE)
   const word = turn.role === "chat" ? (russian ? "Ответила" : "Replied") : agentWords[Math.floor(turn.seed / 1000) % agentWords.length]
   return russian ? `${word} за ${duration} · готово ${time}` : `${word} for ${duration} · done ${time}`
 }
