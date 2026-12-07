@@ -8,6 +8,7 @@ import { resolveCoreCommand } from "./core.js"
 import { farewellText } from "./farewell.js"
 import { sessionOp } from "./session.js"
 import { starterSet } from "./starters.js"
+import { Pointer } from "./pointer.js"
 import { renderWithRawInput } from "./terminal.js"
 import { routeWarningsToLog } from "./warnings.js"
 import { App } from "./ui/app.js"
@@ -30,6 +31,8 @@ const { values } = parseArgs({
     "smart-model": { type: "string" },
     "approval-mode": { type: "string", default: "ask" },
     skin: { type: "string", default: "ink" },
+    // With the claude skin: `claude-full`, the alternate screen with the mouse, as Claude Code's fullscreen mode.
+    fullscreen: { type: "boolean", default: false },
     // First-run setup instead of the agent: the launcher passes it when no provider is saved.
     setup: { type: "boolean", default: false },
     // With --setup: only configure a provider (the ACP login), no folder and no interface choice.
@@ -95,8 +98,11 @@ if (!launched.ok) {
   process.exit(2)
 }
 
-// Both skins print into the terminal's scrollback and leave the mouse to the terminal.
+// Both skins print into the terminal's scrollback and leave the mouse to the terminal, except `claude-full`:
+// the alternate screen, where the app scrolls and selects itself.
+const pointer = skin === "claude" && values.fullscreen ? new Pointer(process.stdin, process.stdout) : null
 let lastSession = ""
+let lastRussian = false
 
 const app = renderWithRawInput(process.stdin, () => render(
   <App
@@ -109,18 +115,26 @@ const app = renderWithRawInput(process.stdin, () => render(
     approvalMode={values["approval-mode"] ?? "ask"}
     skin={skin}
     starters={values.resume === undefined ? starterSet(workspace) : null}
-    onSession={(name) => (lastSession = name)}
+    pointer={pointer}
+    onSession={(name, russian) => {
+      lastSession = name
+      lastRussian = russian
+    }}
   />,
-  { exitOnCtrlC: false, kittyKeyboard: { mode: "auto" } },
+  pointer
+    ? { exitOnCtrlC: false, alternateScreen: true, stdin: pointer.stdin, stdout: pointer.stdout, kittyKeyboard: { mode: "auto" } }
+    : { exitOnCtrlC: false, kittyKeyboard: { mode: "auto" } },
 ))
+pointer?.start()
 await app.waitUntilExit()
+pointer?.stop()
 if (skin === "claude") {
   // Leave a way back to the session. One nothing happened in has nothing to come back to: the core
   // reports an empty journal and no checkpoint for it.
   const listed = lastSession ? await sessionOp(command, workspace, "list") : null
   const used = listed?.session_items?.find((item) => item.name === lastSession)
   const resumable = used && (used.journal_bytes > 0 || used.has_checkpoint) ? lastSession : null
-  process.stdout.write(farewellText(resumable, process.stdout.columns ?? 80))
+  process.stdout.write(farewellText(resumable, lastRussian))
 }
 // exitCode is set by /tui so the launcher can tell a switch from a normal quit.
 process.exit()

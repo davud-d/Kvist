@@ -156,3 +156,42 @@ export const MASCOT_THINKING_OCTANTS: MascotFrames = [
     [[" ", null, null], [" ", null, null], [" ", null, null], ["𜴢", "#e06720", null], ["𜴦", "#fd8733", "#bb410b"], ["▝", "#fdebcc", "#d9621e"], ["🮅", "#fdeccd", null], ["𜶫", "#f4c59b", null], ["🮅", "#fd8632", "#ba420b"], ["𜵰", "#e06922", null], ["𜴦", "#e86d24", null], ["▀", "#c6480e", null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null]],
   ],
 ]
+
+export const MASCOT_SMALL_OCTANTS: MascotFrames = [
+  [
+    [["𜷓", "#fd9e59", null], ["𜴉", "#fc8536", null], ["▗", "#be4d15", null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null]],
+    [["𜷥", "#fd8737", "#fde5bf"], ["▆", "#f37e32", null], ["𜵰", "#eb8341", null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null]],
+    [["▀", "#212135", "#fde7c2"], ["𜴇", "#212135", "#fdd4a7"], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null]],
+    [["𜴗", "#0264ea", null], ["𜶩", "#6a7ba3", null], ["𜴉", "#0265ec", null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null]],
+  ],
+  [
+    [["𜷥", "#d36122", null], ["𜷤", "#f37f31", null], ["𜷞", "#f1a167", null], ["▗", "#c5531b", null], ["▖", "#fc8635", null], [" ", null, null], [" ", null, null], [" ", null, null]],
+    [["𜴂", "#c2511a", "#fc8735"], ["𜷊", "#fcaf70", null], ["𜶺", "#e78a4a", null], ["𜴦", "#fc8736", null], ["𜴍", "#fca663", null], [" ", null, null], [" ", null, null], [" ", null, null]],
+    [["▟", "#ce987c", null], ["𜴣", "#2364d2", "#fdd1a2"], ["𜵄", "#fdd1a3", "#2364d2"], ["▀", "#fde4be", null], ["🮂", "#c1501a", null], [" ", null, null], [" ", null, null], [" ", null, null]],
+    [["𜴡", "#fc8736", null], ["▀", "#fc8836", null], ["🮂", "#2364d2", null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null], [" ", null, null]],
+  ],
+  [
+    [[" ", null, null], ["▗", "#fb8131", null], ["▂", "#fc8131", null], ["▂", "#dc6622", null], [" ", null, null], ["▂", "#da6622", null], [" ", null, null], [" ", null, null]],
+    [[" ", null, null], ["▝", "#dc6722", null], ["𜷚", "#d86420", null], ["𜵰", "#fb8131", "#bd4d14"], ["▗", "#724c54", null], ["𜷣", "#d48f64", null], ["𜵖", "#ec8d4e", null], [" ", null, null]],
+    [[" ", null, null], [" ", null, null], ["▜", "#d25e1e", null], ["𜵯", "#fb8131", "#bc4c14"], ["𜵰", "#d48150", null], ["𜵰", "#c08f76", null], ["▜", "#c28868", null], ["▖", "#2a4d94", null]],
+    [[" ", null, null], [" ", null, null], ["🮂", "#fb8131", null], [" ", null, null], ["🮂", "#bb4c14", null], ["🮂", "#fb8131", null], [" ", null, null], [" ", null, null]],
+  ],
+  [
+    [[" ", null, null], [" ", null, null], ["▂", "#fc8430", null], ["▖", "#fc8431", null], ["▄", "#dc6822", null], ["▂", "#bc4d14", null], ["𜶻", "#d15f1d", null], [" ", null, null]],
+    [[" ", null, null], ["▐", "#ec762a", null], ["𜵑", "#bd4f14", "#fd8431"], ["█", "#fd8431", null], ["𜷥", "#8f694d", null], ["𜴧", "#1e1e24", "#fda663"], ["𜵮", "#82593e", null], [" ", null, null]],
+    [[" ", null, null], [" ", null, null], ["𜶫", "#fc8431", "#bc4d13"], ["𜷤", "#ea7429", "#000000"], ["𜵓", "#0b4db1", "#fd9950"], ["𜵰", "#ac9fa6", null], ["▘", "#0264f8", null], [" ", null, null]],
+    [[" ", null, null], [" ", null, null], [" ", null, null], ["🮂", "#dc6822", null], ["🮂", "#db6822", null], ["🮂", "#feedcd", null], [" ", null, null], [" ", null, null]],
+  ],
+  [
+    [[" ", null, null], [" ", null, null], [" ", null, null], ["𜷡", "#e5955e", null], ["▄", "#fd802e", null], ["𜷡", "#ec8845", null], ["𜴉", "#fd802e", null], [" ", null, null]],
+    [[" ", null, null], ["▆", "#e87026", null], ["█", "#fd812e", null], ["𜷥", "#f49654", null], ["𜷝", "#fdc38f", null], ["𜷎", "#fdbd86", null], ["𜵅", "#e8b387", null], [" ", null, null]],
+    [[" ", null, null], ["𜶘", "#be5015", null], ["𜴃", "#1067ed", "#fd802e"], ["𜴏", "#1067ed", "#ed7528"], ["🮂", "#1067ed", "#fda25f"], ["🮂", "#1067ed", "#fdc38f"], ["𜵄", "#d16d30", "#feeacc"], ["▖", "#1067ed", null]],
+    [[" ", null, null], ["🮂", "#be5015", null], ["𜴅", "#d3601d", null], ["▀", "#d36320", null], ["▀", "#fdb277", null], ["▀", "#eda671", null], ["𜴂", "#e8935b", null], [" ", null, null]],
+  ],
+  [
+    [[" ", null, null], [" ", null, null], ["🯧", "#ba4a17", null], ["𜷞", "#ef8a48", null], ["▄", "#fd8130", null], ["▆", "#db763c", null], ["▂", "#de6824", null], ["▖", "#ba4917", null]],
+    [[" ", null, null], [" ", null, null], ["𜶑", "#fcc491", null], ["𜷎", "#fcbe87", null], ["𜷎", "#fcbe87", null], ["𜷎", "#fcd2a3", null], ["𜴉", "#fce6c0", "#fd8131"], ["𜵰", "#cd5a1e", null]],
+    [[" ", null, null], ["▗", "#1568e0", null], ["▀", "#ca571e", "#c4d5cc"], ["𜴅", "#1568e0", "#ef8a48"], ["▀", "#1568e0", "#fccd9c"], ["𜴤", "#1568e0", "#dc6624"], ["𜵈", "#ba4a17", "#fd8131"], ["𜵮", "#dc6524", null]],
+    [[" ", null, null], [" ", null, null], ["▝", "#c4d5cc", null], ["▀", "#ec8c4e", null], ["▀", "#fce6c0", null], ["▀", "#ec732a", null], ["𜴂", "#e76e28", null], ["🮂", "#ba4a17", null]],
+  ],
+]

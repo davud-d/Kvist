@@ -322,6 +322,7 @@ const handlers = {
     finish("role", true, `Role set to: ${value} / ${TR}`, { role: value })
   },
   async effort(args) {
+    if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `effort ${args.join(" ")}\n`)
     const value = args[0] ?? (await ask({ title: "Reasoning effort", options: EFFORT_OPTIONS, current_value: "medium" })).value
     if (value === null || value === undefined) return cancelled("effort")
     finish("effort", true, `Reasoning effort set to: ${value} / ${TR}`, { effort: value, advisory: "Maps to the provider's high tier." })

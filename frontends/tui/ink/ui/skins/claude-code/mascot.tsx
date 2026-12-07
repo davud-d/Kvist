@@ -4,9 +4,9 @@
 // show through.
 import { Box, Text } from "ink"
 
-import { MASCOT_OCTANTS, MASCOT_QUADRANTS, type MascotCell, type MascotFrames } from "./mascot-frames.js"
-import { MASCOT_OCTANTS as HEIST_OCTANTS, MASCOT_QUADRANTS as HEIST_QUADRANTS } from "./mascot-heist-frames.js"
-import { MASCOT_OCTANTS as WINTER_OCTANTS, MASCOT_QUADRANTS as WINTER_QUADRANTS } from "./mascot-winter-frames.js"
+import { MASCOT_OCTANTS, MASCOT_QUADRANTS, MASCOT_SMALL_OCTANTS, type MascotCell, type MascotFrames } from "./mascot-frames.js"
+import { MASCOT_OCTANTS as HEIST_OCTANTS, MASCOT_QUADRANTS as HEIST_QUADRANTS, MASCOT_SMALL_OCTANTS as HEIST_SMALL } from "./mascot-heist-frames.js"
+import { MASCOT_OCTANTS as WINTER_OCTANTS, MASCOT_QUADRANTS as WINTER_QUADRANTS, MASCOT_SMALL_OCTANTS as WINTER_SMALL } from "./mascot-winter-frames.js"
 import { isHeistDay } from "./heist.js"
 import { isWinter } from "./winter.js"
 
@@ -22,12 +22,14 @@ export type Glyphs = "octants" | "quadrants"
 
 // Octants are twice as sharp, but only a font that has Unicode 16's octants draws them, and a
 // terminal cannot be asked which glyphs its font has. Windows Terminal ships Cascadia Code, which
-// has them since 2404; anywhere else the quadrants that every font draws are used. KVIST_GLYPHS
-// overrides the guess, for a Windows Terminal set to another font or a terminal known to do octants.
+// has them since 2404; kitty and Ghostty draw block characters themselves, whatever the font. Anywhere
+// else the quadrants that every font draws are used. KVIST_GLYPHS overrides the guess, for a Windows
+// Terminal set to another font or a terminal known to do octants.
 export function mascotGlyphs(env: NodeJS.ProcessEnv): Glyphs {
   const chosen = (env.KVIST_GLYPHS ?? "").toLowerCase()
   if (chosen === "octants" || chosen === "quadrants") return chosen
-  return env.WT_SESSION ? "octants" : "quadrants"
+  if (env.WT_SESSION || env.TERM === "xterm-kitty" || env.TERM_PROGRAM === "ghostty" || env.TERM === "xterm-ghostty") return "octants"
+  return "quadrants"
 }
 
 export interface Run {
@@ -58,6 +60,18 @@ function restFrames(): { frames: MascotFrames; index: number } {
   return { frames, index: frames.length - 1 }
 }
 
+// The welcome block's squirrel: four rows of octants beside the three lines of text, like Claude Code's logo.
+// Where octants are not drawn it stays the eight rows of quadrants: at four rows quadrants lose the eyes.
+export function welcomeFrame(env: NodeJS.ProcessEnv = process.env): readonly (readonly MascotCell[])[] {
+  if (mascotGlyphs(env) !== "octants") {
+    const { frames, index } = restFrames()
+    return frames[index] ?? []
+  }
+  if (isHeistDay()) return HEIST_SMALL.at(-1) ?? []
+  if (wintry()) return WINTER_SMALL[0] ?? []
+  return MASCOT_SMALL_OCTANTS.at(-1) ?? []
+}
+
 export function MascotFrame({ index, frames = restFrames().frames }: { index: number; frames?: MascotFrames }) {
   const frame = frames[Math.min(index, frames.length - 1)] ?? []
   return (
@@ -74,6 +88,5 @@ export function MascotFrame({ index, frames = restFrames().frames }: { index: nu
 }
 
 export function Mascot() {
-  const { frames, index } = restFrames()
-  return <MascotFrame index={index} frames={frames} />
+  return <MascotFrame index={0} frames={[welcomeFrame()]} />
 }

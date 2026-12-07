@@ -36,9 +36,10 @@ test("the winter frames are the animation's nine, the size of the greeting's", (
 })
 
 test("the welcome block holds one still squirrel: the blanket one in winter, the greeting's last frame otherwise", () => {
-  const before = { winter: process.env.KVIST_WINTER, heist: process.env.KVIST_HEIST }
+  const before = { winter: process.env.KVIST_WINTER, heist: process.env.KVIST_HEIST, glyphs: process.env.KVIST_GLYPHS }
   try {
     process.env.KVIST_HEIST = "0"
+    process.env.KVIST_GLYPHS = "quadrants"
     const drawn = (winter: string) => {
       process.env.KVIST_WINTER = winter
       const app = render(createElement(Mascot))
@@ -51,7 +52,7 @@ test("the welcome block holds one still squirrel: the blanket one in winter, the
     assert.notEqual(plainDay, winterDay)
     assert.equal(plainDay.split("\n").length, MASCOT_ROWS)
   } finally {
-    for (const [name, value] of [["KVIST_WINTER", before.winter], ["KVIST_HEIST", before.heist]] as const) {
+    for (const [name, value] of [["KVIST_WINTER", before.winter], ["KVIST_HEIST", before.heist], ["KVIST_GLYPHS", before.glyphs]] as const) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }

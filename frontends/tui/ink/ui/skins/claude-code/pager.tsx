@@ -91,7 +91,9 @@ export function leavePager(): void {
 
 // Mounted while the transcript is open: it draws on the alternate screen itself and renders nothing into Ink's own
 // frame, which is why the live region is gone from the screen meanwhile.
-export function Pager({ lines, russian, columns, rows, onClose }: { lines: readonly string[]; russian: boolean; columns: number; rows: number; onClose: () => void }) {
+// `screen`: in `claude-full` the app is on the alternate screen already, so the transcript is drawn over it in
+// place, and on closing the screen is cleared through that stream, which makes the pointer repaint every row.
+export function Pager({ lines, russian, columns, rows, onClose, screen = null }: { lines: readonly string[]; russian: boolean; columns: number; rows: number; onClose: () => void; screen?: NodeJS.WriteStream | null }) {
   const { waitUntilRenderFlush } = useApp()
   const view = Math.max(1, rows - 2)
   const [top, setTop] = useState(Math.max(0, lines.length - view))
@@ -101,15 +103,18 @@ export function Pager({ lines, russian, columns, rows, onClose }: { lines: reado
     let alive = true
     void waitUntilRenderFlush().then(() => {
       if (!alive) return
-      process.stdout.write(ENTER)
-      inAlternate = true
+      if (screen) process.stdout.write("\x1b[2J")
+      else {
+        process.stdout.write(ENTER)
+        inAlternate = true
+      }
       ready.current = true
       setTop((now) => now)
       draw(top)
     })
     return () => {
       alive = false
-      leavePager()
+      if (!screen) leavePager()
     }
     // Opened once: the transcript is a snapshot of the moment it was asked for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -125,7 +130,9 @@ export function Pager({ lines, russian, columns, rows, onClose }: { lines: reado
 
   useInput((input, key) => {
     if ((key.ctrl && input === "o") || key.escape || input === "q") {
-      leavePager()
+      // Cleared before the app draws again: what the pointer last painted is gone, so it repaints every row.
+      if (screen) screen.write("\x1b[2J")
+      else leavePager()
       return onClose()
     }
     const page = Math.max(1, view - 1)

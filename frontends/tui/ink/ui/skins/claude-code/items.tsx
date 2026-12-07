@@ -11,7 +11,7 @@ import { actionTarget, type ActionResult, type ExploreCounts, type Item, type St
 import { ViewContext } from "../../context.js"
 import { jobFailed, jobLabel, jobsCopy, jobTail } from "../../jobs.js"
 import { DiffRows, diffSummary } from "./diff.js"
-import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot } from "./mascot.js"
+import { Mascot, welcomeFrame } from "./mascot.js"
 import { HEIST_STARS, heistLine, isHeistDay } from "./heist.js"
 import { markdownRows, RowText, wrapSpans, type Row } from "./markdown.js"
 import { cc } from "./palette.js"
@@ -328,14 +328,16 @@ export function Banner() {
   const { info, effort, workspace } = useContext(ViewContext)
   const reasoning = effort && effort !== "false" ? ` with ${effort} effort` : ""
   const detail = [`${info.model}${reasoning}`.trim(), info.provider].filter(Boolean).join(" · ")
+  const frame = welcomeFrame()
+  const columns = frame[0]?.length ?? 0
   return (
-    <Box marginTop={1}>
-      <Box flexShrink={0} marginRight={2}>
+    <Box>
+      <Box flexShrink={0} marginLeft={1} marginRight={2}>
         <Mascot />
       </Box>
-      <Box flexDirection="column" width={Math.max(10, useContext(WidthContext) - MASCOT_COLUMNS - 2)}>
-        {/* The three text rows sit in the middle of the squirrel. */}
-        <Box height={Math.max(0, Math.floor((MASCOT_ROWS - 3) / 2))} />
+      <Box flexDirection="column" width={Math.max(10, useContext(WidthContext) - columns - 3)}>
+        {/* The text rows sit in the middle of a tall squirrel and at the top of the small one. */}
+        <Box height={Math.max(0, Math.floor((frame.length - 3) / 2))} />
         <Text wrap="truncate-end">
           <Text bold>Kvist</Text>
           {info.kvistVersion ? <Text color={cc.dim}> v{info.kvistVersion}</Text> : null}

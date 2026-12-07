@@ -163,8 +163,11 @@ export function parseMarkdown(source: string): Block[] {
     if (!line.trim()) continue
     const previous = blocks.at(-1)
     // A line under a paragraph or an item continues it; the blank line between blocks is added at render time.
+    // In a paragraph the line break stays, as Claude Code keeps it: a model's line-per-entry answer is not
+    // prose to reflow. An item's next line is the item's text wrapped by hand.
     const continues = (previous?.kind === "para" || previous?.kind === "item") && (lines[i - 1] ?? "").trim() !== ""
-    if (continues && previous && (previous.kind === "para" || previous.kind === "item")) previous.text += ` ${line.trim()}`
+    if (continues && previous?.kind === "para") previous.text += `\n${line.trim()}`
+    else if (continues && previous?.kind === "item") previous.text += ` ${line.trim()}`
     else blocks.push({ kind: "para", text: line.trim() })
   }
   return blocks
@@ -264,7 +267,7 @@ export function markdownRows(source: string, width: number): Row[] {
         rows.push([{ text: "─".repeat(Math.min(width, 40)), dim: true }])
         break
       case "para":
-        rows.push(...wrapSpans(inlineSpans(block.text), width))
+        for (const line of block.text.split("\n")) rows.push(...wrapSpans(inlineSpans(line), width))
         break
       case "table":
         rows.push(...tableRows(block, width))

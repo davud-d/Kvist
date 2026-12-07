@@ -21,7 +21,8 @@ export type Item =
   // `calls` keeps each read-only call with its own result line, for a view that lists them one by one.
   | { id: number; kind: "explored"; counts: ExploreCounts; names: string[]; calls?: ExploredCall[] }
   | { id: number; kind: "answer"; text: string; done: boolean }
-  | { id: number; kind: "note"; tone: Tone; text: string }
+  // `skill`: said by a `skill` event, which the call that attached the skill already shows in the claude skin.
+  | { id: number; kind: "note"; tone: Tone; text: string; skill?: true }
   // The closing line of a live turn: how long it ran and when it ended. `role`, `russian` and
   // `seed` (the turn's start) let a view word it; a replayed journal has no such line.
   // `paused`: the run stopped at the person's Esc (it can be resumed), not by Ctrl+C.
@@ -755,7 +756,7 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
     case "screen":
       return { ...state, screen: event.state === "closed" || !event.url ? null : { title: event.title, state: event.state, url: event.url, stream: event.stream_url } }
     case "skill":
-      return push(state, (id) => ({ id, kind: "note", tone: "info", text: skillNote(event, requestIsRussian(state)) }))
+      return push(state, (id) => ({ id, kind: "note", tone: "info", text: skillNote(event, requestIsRussian(state)), skill: true }))
     case "helper":
       return event.event === "update_applied" ? state : push(state, (id) => ({ id, kind: "note", tone: event.event === "failed" ? "warn" : "info", text: helperNote(event, requestIsRussian(state)) }))
     case "artifact":

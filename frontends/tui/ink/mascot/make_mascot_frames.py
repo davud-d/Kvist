@@ -21,6 +21,10 @@ One more picture is made from ``mascot/idle/squirrel-thinking.png``, the squirre
 minutes: its empty thought bubble is erased (the UI draws a bubble of text beside it instead) and it
 is cut to a square, as ``MASCOT_THINKING_QUADRANTS`` / ``MASCOT_THINKING_OCTANTS`` (one frame each) and ``MASCOT_THINKING_PNG``.
 
+``MASCOT_SMALL_OCTANTS`` are the same frames only ``SMALL_ROWS`` rows tall, for the claude skin's welcome block,
+which sits beside three lines of text the way Claude Code's logo does. Only octants: at that size quadrants
+lose the eyes.
+
 Needs Pillow and numpy (dev-time only; the generated file is what ships).
 """
 from __future__ import annotations
@@ -55,6 +59,7 @@ OCTANT_OLDER_GLYPHS = {
     80: "▖", 85: "▌", 90: "▞", 95: "▛", 160: "▗", 165: "▚", 170: "▐", 175: "▜", 192: "▂",
     240: "▄", 245: "▙", 250: "▟", 252: "▆", 255: "█",
 }
+SMALL_ROWS = 4
 # A pixel counts as background when it is this close to the frame's corner colour.
 BACKGROUND_DISTANCE = 40
 # A downsampled pixel is painted from this opacity up.
@@ -252,6 +257,7 @@ def main() -> None:
         "MASCOT_OCTANTS": [frame_cells(frame, box, args.rows, 4, octant_glyphs()) for frame in frames],
         "MASCOT_THINKING_QUADRANTS": [frame_cells(thinking, thinking_box, args.rows, 2, QUADRANT_GLYPHS)],
         "MASCOT_THINKING_OCTANTS": [frame_cells(thinking, thinking_box, args.rows, 4, octant_glyphs())],
+        "MASCOT_SMALL_OCTANTS": [frame_cells(frame, box, SMALL_ROWS, 4, octant_glyphs()) for frame in frames],
     }
     (REPO / args.output).write_text(render_module(sets, args.source), encoding="utf-8")
     pictures = [frame_png(frame, box) for frame in frames]

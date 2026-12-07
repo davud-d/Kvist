@@ -12,7 +12,7 @@ import { createElement, type ReactElement } from "react"
 import { atFragment, matchPaths } from "../files.js"
 import type { InputRequest } from "../protocol.js"
 import { initialState, reduce, type Item, type State } from "../state.js"
-import { App } from "../ui/app.js"
+import { App, stepEffort } from "../ui/app.js"
 import { ViewContext } from "../ui/context.js"
 import { InputBox } from "../ui/input.js"
 import { ClaudeFooter, NoticeLine, ShortcutsPanel, modeOf, nextMode } from "../ui/skins/claude-code/chrome.js"
@@ -148,6 +148,29 @@ test("shift+tab sends the core's mode commands and the footer follows what the c
     // Leaving auto turns it off first, then sets the edit mode.
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["mode accept_edits", "permissions auto on", "permissions auto off", "mode manual"])
   })
+})
+
+test("←/→ in the empty box step the effort, shift+←/→ too, and the core is told once the box is idle", async () => {
+  const log = path.join(mkdtempSync(path.join(tmpdir(), "kvist-fake-")), "log")
+  writeFileSync(log, "")
+  await withApp({ FAKE_LOG: log }, async (app, { waitFor }) => {
+    await waitFor("fake-fast")
+    await sleep(100)
+    app.stdin.write("\x1b[C")
+    await waitFor("◕ high · /effort")
+    await sleep(200)
+    app.stdin.write("\x1b[1;2D")
+    await waitFor("◐ medium · /effort")
+    await sleep(200)
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["effort high", "effort medium"])
+  })
+})
+
+test("stepEffort climbs and descends the scale and stops at its ends", () => {
+  assert.equal(stepEffort("medium", 1), "high")
+  assert.equal(stepEffort("max", 1), "max")
+  assert.equal(stepEffort("false", -1), "false")
+  assert.equal(stepEffort("", 1), "high")
 })
 
 test("the footer starts from the core's hello: auto mode, or the saved edit mode", async () => {
@@ -663,4 +686,21 @@ test("the detailed transcript lists every call on its own, announces the answer 
   assert.match(plain(shown.rows.at(-1)), /^ {2}Showing detailed transcript · ctrl\+o to toggle · ↑\/↓ to scroll +verbose$/)
   assert.match(plain(shown.rows.at(-2)), /^─+$/)
   assert.equal(pagerFrame(lines, 999, 5, 80, false).top, lines.length - 5, "scrolling stops at the end")
+})
+
+test("full screen: a short transcript sits at the top and the input is pinned to the bottom edge", async () => {
+  const { Text } = await import("ink")
+  const { ClaudeScreen } = await import("../ui/skins/claude-code/screen.js")
+  const app = render(createElement(ClaudeScreen, { pointer: null, followKey: 0, russian: false, bottom: createElement(Text, null, "INPUT") }, createElement(Text, null, "WELCOME")))
+  await sleep(50)
+  const rows = plain(app.lastFrame()).split("\n")
+  app.unmount()
+  assert.equal(rows[0]?.trim(), "WELCOME")
+  assert.equal(rows.at(-1)?.trim(), "INPUT")
+  assert.ok(rows.length > 3, "the screen is as tall as the window")
+})
+
+test("a paragraph keeps its line breaks; a list item's next line goes on with the item", () => {
+  assert.deepEqual(markdownRows("1\n2\n3", 40).map(rowString), ["1", "2", "3"])
+  assert.deepEqual(markdownRows("- one\n  more", 40).map(rowString), ["- one more"])
 })

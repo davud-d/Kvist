@@ -7,7 +7,7 @@ import { createElement } from "react"
 import { initialState, reduce } from "../state.js"
 import { MASCOT_OCTANTS, MASCOT_QUADRANTS } from "../ui/skins/claude-code/mascot-frames.js"
 const MASCOT_FRAMES = MASCOT_QUADRANTS
-import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot, MascotFrame, mascotGlyphs, runsOf } from "../ui/skins/claude-code/mascot.js"
+import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot, MascotFrame, mascotGlyphs, runsOf, welcomeFrame } from "../ui/skins/claude-code/mascot.js"
 
 // These tests are about the greeting, which in January and February goes on into the winter loop.
 process.env.KVIST_WINTER = "0"
@@ -41,14 +41,40 @@ test("cells that share both colours are one run, so blank space is a single node
   ])
 })
 
+// Mascot() asks the environment which glyphs the terminal draws; a test names them itself.
+function withGlyphs<T>(glyphs: string, run: () => T): T {
+  const before = { glyphs: process.env.KVIST_GLYPHS, winter: process.env.KVIST_WINTER, heist: process.env.KVIST_HEIST }
+  process.env.KVIST_GLYPHS = glyphs
+  process.env.KVIST_WINTER = "0"
+  process.env.KVIST_HEIST = "0"
+  try {
+    return run()
+  } finally {
+    for (const [name, value] of [["KVIST_GLYPHS", before.glyphs], ["KVIST_WINTER", before.winter], ["KVIST_HEIST", before.heist]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
 test("the welcome block prints the frame the greeting ends on, and it does not move", () => {
-  const app = render(createElement(Mascot))
-  const shown = plain(app.lastFrame())
-  app.unmount()
-  const last = render(createElement(MascotFrame, { index: MASCOT_FRAMES.length - 1 }))
+  const shown = withGlyphs("quadrants", () => {
+    const app = render(createElement(Mascot))
+    const frame = plain(app.lastFrame())
+    app.unmount()
+    return frame
+  })
+  const last = render(createElement(MascotFrame, { index: MASCOT_FRAMES.length - 1, frames: MASCOT_FRAMES }))
   const final = plain(last.lastFrame())
   last.unmount()
   assert.equal(shown, final)
+})
+
+test("where octants are drawn the welcome squirrel is four rows tall, beside three lines of text", () => {
+  const frame = withGlyphs("octants", () => welcomeFrame())
+  assert.equal(frame.length, 4)
+  assert.equal(frame[0]?.length, 8)
+  assert.ok(frame.flat().some(([char]) => isOctant(char) && char !== " "))
 })
 
 const QUADRANT_CHARS = new Set([..." ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"])
@@ -77,6 +103,8 @@ test("octants are chosen for Windows Terminal, quadrants elsewhere, and KVIST_GL
   assert.equal(mascotGlyphs({ WT_SESSION: "abc" }), "octants")
   assert.equal(mascotGlyphs({}), "quadrants")
   assert.equal(mascotGlyphs({ TERM: "xterm-256color" }), "quadrants")
+  assert.equal(mascotGlyphs({ TERM: "xterm-kitty" }), "octants")
+  assert.equal(mascotGlyphs({ TERM_PROGRAM: "ghostty" }), "octants")
   assert.equal(mascotGlyphs({ WT_SESSION: "abc", KVIST_GLYPHS: "quadrants" }), "quadrants")
   assert.equal(mascotGlyphs({ KVIST_GLYPHS: "OCTANTS" }), "octants")
   assert.equal(mascotGlyphs({ KVIST_GLYPHS: "sextants" }), "quadrants")
