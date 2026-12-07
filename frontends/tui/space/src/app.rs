@@ -1198,6 +1198,7 @@ impl App {
             ("glass", "Classic", if ru { "фото и стекло; kitty или Ghostty" } else { "a photo and glass; kitty or Ghostty" }),
             ("tui", "Ink", if ru { "терминал на Node.js" } else { "the Node.js terminal" }),
             ("claude", "Claude-style", if ru { "как Claude Code, с белкой" } else { "like Claude Code, with the squirrel" }),
+            ("claude-full", "Claude-style full screen", if ru { "как Claude Code, на весь экран" } else { "like Claude Code, full screen" }),
             ("opencode", "OpenCode", if ru { "интерфейс OpenCode; нужен Bun" } else { "OpenCode's interface; needs Bun" }),
             ("codex", "Codex CLI", if ru { "в прокрутке терминала" } else { "in the terminal's scrollback" }),
             ("codex-full", "Codex CLI full screen", if ru { "на весь экран" } else { "full screen" }),

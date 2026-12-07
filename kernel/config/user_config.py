@@ -435,7 +435,7 @@ def get_saved_role(config_path: Path | None = None) -> str | None:
 FRONTEND_KEY = "frontend"
 
 
-SAVED_FRONTENDS = ("terminal", "tui", "claude", "glass", "voice", "opencode", "codex", "codex-full", "space")
+SAVED_FRONTENDS = ("terminal", "tui", "claude", "claude-full", "glass", "voice", "opencode", "codex", "codex-full", "space")
 
 
 def get_saved_frontend(config_path: Path | None = None) -> str:
@@ -450,7 +450,7 @@ def save_frontend(frontend: str, config_path: Path | None = None) -> None:
     normalized = str(frontend).strip().casefold()
     if normalized not in SAVED_FRONTENDS:
         raise ValueError(
-            "Frontend must be 'terminal', 'tui', 'claude', 'glass', 'voice', 'opencode', 'codex', 'codex-full' or 'space'."
+            "Frontend must be 'terminal', 'tui', 'claude', 'claude-full', 'glass', 'voice', 'opencode', 'codex', 'codex-full' or 'space'."
         )
 
     def update(payload: dict[str, object]) -> dict[str, object]:

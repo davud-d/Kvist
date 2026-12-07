@@ -72,14 +72,14 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--frontend",
         choices=(
-            "terminal", "tui", "claude", "glass", "voice", "opencode", "codex", "codex-full", "space", "stdio",
+            "terminal", "tui", "claude", "claude-full", "glass", "voice", "opencode", "codex", "codex-full", "space", "stdio",
             "stdio-multi",
         ),
         default=None,
         help=(
             "Frontend (defaults to the saved /tui preference). Use 'tui' for "
             "the Node/Ink terminal UI (frontends/tui/ink), 'claude' for the same app drawn "
-            "like Claude Code, 'glass' for Classic, the Rust interface over a photograph "
+            "like Claude Code, 'claude-full' for it full screen with the mouse, 'glass' for Classic, the Rust interface over a photograph "
             "(frontends/tui/glass; kitty graphics only), 'voice' for the voice screen "
             "(frontends/voice; kitty graphics only), 'opencode' for the OpenCode-style "
             "terminal UI (frontends/tui/opencode; runs on Bun), 'codex' for Codex CLI "
@@ -1127,7 +1127,7 @@ def parse_tui_choice(raw: str, current: str) -> str | None:
     value = parts[1].strip("<>").casefold()
     if value in {"true", "on", "1", "tui"}:
         return "tui"
-    if value in {"claude", "glass", "voice", "opencode", "codex", "codex-full", "space"}:
+    if value in {"claude", "claude-full", "glass", "voice", "opencode", "codex", "codex-full", "space"}:
         return value
     if value in {"false", "off", "0", "terminal"}:
         return "terminal"
@@ -1144,10 +1144,11 @@ _TUI_SETUP_CLASSIC_CODE = 65
 # Exit code of a provider-only setup that saved a provider (the ACP login).
 _TUI_SETUP_DONE_CODE = 66
 # The saved/--frontend values that run the Node app; the value picks its skin.
-TUI_FRONTENDS = ("tui", "claude")
+TUI_FRONTENDS = ("tui", "claude", "claude-full")
 _TUI_SAVED_NOTICE = {
     "tui": "The Ink terminal UI will open on the next launch.",
     "claude": "The Claude-style terminal UI will open on the next launch.",
+    "claude-full": "The Claude-style terminal UI will open full screen on the next launch.",
     "glass": "Classic will open on the next launch (kitty or Ghostty).",
     "voice": "Voice will open on the next launch (kitty or Ghostty).",
     "opencode": "The OpenCode-style terminal UI will open on the next launch (needs Bun).",
@@ -1622,13 +1623,16 @@ def launch_tui(args: argparse.Namespace, *, quiet: bool = False, provider_only: 
     # A provider-only setup has no workspace: resolving one would create the default folder.
     workspace = Path.cwd() if provider_only else _launch_workspace(args)
     core = _core_command(args)
+    chosen = args.frontend or get_saved_frontend()
     command = [
         node, str(_TUI_ENTRY),
         "--workspace", str(workspace),
         "--role", args.role,
         "--approval-mode", args.approval_mode,
-        "--skin", "claude" if (args.frontend or get_saved_frontend()) == "claude" else "ink",
+        "--skin", "claude" if chosen in ("claude", "claude-full") else "ink",
     ]
+    if chosen == "claude-full":
+        command.append("--fullscreen")
     if provider_only:
         command += ["--setup", "--setup-provider-only"]
     elif needs_setup(args):

@@ -427,6 +427,10 @@ def test_launch_tui_passes_the_skin_of_the_chosen_frontend(monkeypatch, tmp_path
     assert calls[-1][0][calls[-1][0].index("--skin") + 1] == "ink"
     main.launch_tui(_tui_args(frontend="claude"))
     assert calls[-1][0][calls[-1][0].index("--skin") + 1] == "claude"
+    assert "--fullscreen" not in calls[-1][0]
+    main.launch_tui(_tui_args(frontend="claude-full"))
+    assert calls[-1][0][calls[-1][0].index("--skin") + 1] == "claude"
+    assert "--fullscreen" in calls[-1][0]
 
 
 def test_tui_switch_between_node_interfaces_relaunches_with_the_new_skin(monkeypatch, tmp_path):

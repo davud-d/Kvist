@@ -72,6 +72,7 @@ export const EFFORTS = ["false", "low", "medium", "high", "xhigh", "max"] as con
 export const FRONTENDS = [
   { value: "tui", label: "Ink terminal", description: "Panels and a boxed input" },
   { value: "claude", label: "Claude-style terminal", description: "The Claude Code look: ● calls, ⎿ results, ruled input" },
+  { value: "claude-full", label: "Claude-style full screen", description: "The Claude Code look full screen: scrolled with the wheel, selected with the mouse" },
   { value: "opencode", label: "OpenCode terminal", description: "OpenCode's interface on Kvist: tool blocks, diffs, themes (needs Bun)" },
   { value: "codex", label: "Codex CLI", description: "Any terminal; the conversation stays in the scrollback" },
   { value: "codex-full", label: "Codex CLI full screen", description: "Full screen, scrolled with the wheel (kitty, Ghostty)" },

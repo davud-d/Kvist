@@ -1807,6 +1807,7 @@ impl App {
             ("glass", "Classic", s.frontend_glass),
             ("tui", "Ink", s.frontend_ink),
             ("claude", "Claude-style", s.frontend_claude),
+            ("claude-full", "Claude-style full screen", s.frontend_claude_full),
             ("opencode", "OpenCode", s.frontend_opencode),
             ("codex", "Codex CLI", s.frontend_codex),
             ("codex-full", "Codex CLI full screen", s.frontend_codex_full),

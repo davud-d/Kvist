@@ -865,6 +865,7 @@ impl Voice {
             ("glass", "Classic", s.voice_frontend_classic),
             ("tui", "Ink", others.frontend_ink),
             ("claude", "Claude-style", others.frontend_claude),
+            ("claude-full", "Claude-style full screen", others.frontend_claude_full),
             ("opencode", "OpenCode", others.frontend_opencode),
             ("codex", "Codex CLI", others.frontend_codex),
             ("codex-full", "Codex CLI full screen", others.frontend_codex_full),
@@ -3061,9 +3062,10 @@ mod tests {
         let ask = voice.ask.as_ref().expect("the picker opens");
         assert_eq!(ask.request_id, FRONTEND_REQUEST);
         let crate::dialog::Body::Choice { choices, .. } = &ask.body else { panic!("expected choices") };
-        assert_eq!(choices.len(), 9);
+        assert_eq!(choices.len(), 10);
         assert!(choices.iter().any(|choice| choice.value == "opencode" && choice.label == "OpenCode"));
         assert!(choices.iter().any(|choice| choice.value == "codex-full"));
+        assert!(choices.iter().any(|choice| choice.value == "claude-full"));
         assert_ne!(voice.resolve(now), OrbState::Approval, "the picker is not an approval");
         voice.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), now);
         assert!(voice.ask.is_none() && !voice.quit && voice.take_outbox().is_empty());

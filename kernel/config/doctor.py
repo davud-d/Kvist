@@ -349,7 +349,7 @@ def _check_frontends(say: _Say) -> list[Check]:
     checks += [
         _frontend_check(group, label, saved in values, problem)
         for label, values, problem in (
-            ("Ink / Claude-style", ("tui", "claude"), _ink_problem(say)),
+            ("Ink / Claude-style", ("tui", "claude", "claude-full"), _ink_problem(say)),
             ("OpenCode", ("opencode",), _opencode_problem(say)),
             ("Codex CLI (codex, codex-full)", ("codex", "codex-full"), _codex_problem(say)),
             ("Space", ("space",), _space_problem(say)),
