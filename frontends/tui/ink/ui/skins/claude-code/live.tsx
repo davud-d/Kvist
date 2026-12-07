@@ -14,9 +14,8 @@ import { tipFor } from "./tips.js"
 import { oneWordVerbAt } from "./verbs.js"
 import { Aside, FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
 
-// No ✽ or ✳: many fonts draw them wider than a cell, and they run into the verb.
 const REASONING_LINES = 8
-const SPINNER = ["·", "✢", "*", "✶", "✻", "✶", "*", "✢"]
+const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
 // Rows the live region keeps for what is not the stream: the spinner and its tip, the input box, the footer.
 const RESERVED_ROWS = 14
 const COMMAND_LINES = 4
@@ -106,7 +105,8 @@ function Spinner({ glyph, verb, detail, thinking, tip, now }: { glyph: string; v
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text wrap="truncate-end">
-        <Text color={cc.brand}>{glyph} </Text>
+        {/* Two spaces: many fonts draw ✳ and ✽ wider than a cell, and one space lets them touch the verb. */}
+        <Text color={cc.brand}>{glyph}  </Text>
         {chars.map((char, index) => (
           <Text key={index} color={sweepColor(chars.length, now, index)}>{char}</Text>
         ))}
