@@ -51,7 +51,7 @@ def test_build_config_info_reports_saved_defaults_and_credentials(isolated_confi
     assert [p["id"] for p in info["providers"]][:3] == ["openai", "anthropic", "deepseek"]
 
     provider_ids = [provider["id"] for provider in info["providers"]]
-    assert provider_ids.index("relay") == provider_ids.index("anymodel") + 1
+    assert provider_ids.index("relay") == provider_ids.index("deepseek") + 1
     relay = by_id["relay"]
     assert relay["label"] == "Codex Relay"
     assert relay["icon"] == "relay"

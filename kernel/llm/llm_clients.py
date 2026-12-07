@@ -49,6 +49,7 @@ ANTHROPIC_PROVIDER = "anthropic"
 DEEPSEEK_PROVIDER = "deepseek"
 OPENCODE_GO_PROVIDER = "opencode-go"
 OPENCODE_ZEN_PROVIDER = "opencode-zen"
+RELAY_PROVIDER = "relay"
 
 # Config keys and default endpoints (catalog.json "core_providers").
 _CORE: dict[str, dict[str, str]] = CATALOG["core_providers"]
@@ -76,13 +77,13 @@ DEEPSEEK_DEFAULT_BASE_URL: str = _CORE["deepseek"]["default_base_url"]
 MANUAL_MODEL_PROVIDERS: frozenset[str] = frozenset(MANUAL_OPENAI_PROVIDERS)
 
 SUPPORTED_LLM_PROVIDERS = (
-    OPENAI_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER,
+    OPENAI_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER, RELAY_PROVIDER,
     OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER,
     FREEFLOW_PROVIDER, OMNIROUTE_PROVIDER, OPENROUTER_PROVIDER, CHATGPT_PROVIDER,
 ) + tuple(
     provider
     for provider in MANUAL_OPENAI_PROVIDERS
-    if provider not in (OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER)
+    if provider not in (RELAY_PROVIDER, OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER)
 )
 
 # Manual-tier providers with more than one known regional/mirror endpoint. A
@@ -890,6 +891,10 @@ def provider_supports_streaming(provider: str) -> bool:
         # on the request either way. Zen is left on the safe default until its
         # own stream is checked.
         OPENCODE_GO_PROVIDER,
+        # Codex Relay: enabled on the owner's say-so (speed and reliability
+        # are fine in daily use); its stream was not checked against the
+        # live endpoint from here.
+        RELAY_PROVIDER,
     )
 
 

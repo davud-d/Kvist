@@ -104,6 +104,7 @@
     "openai",
     "anthropic",
     "deepseek",
+    "relay",
     "opencode-go",
     "opencode-zen",
     "openrouter",

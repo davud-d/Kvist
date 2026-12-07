@@ -797,6 +797,7 @@ from kernel.llm.llm_clients import (
     OPENCODE_ZEN_PROVIDER,
     OMNIROUTE_PROVIDER,
     OPENROUTER_PROVIDER,
+    RELAY_PROVIDER,
     provider_supports_streaming,
     SUPPORTED_LLM_PROVIDERS,
     fetch_available_models,
@@ -2463,8 +2464,8 @@ def choose_provider(
     if ui is None:
         ui = TerminalBannerUI(console=console, verbose=verbose)
 
-    # Built-in providers in order: OpenAI, Anthropic, DeepSeek, the two OpenCode
-    # gateways, OpenRouter, OmniRoute.
+    # Built-in providers in order: OpenAI, Anthropic, DeepSeek, Codex Relay, the
+    # two OpenCode gateways, OpenRouter, OmniRoute.
     options: list[dict[str, str]] = [
         {
             "value": "openai",
@@ -2480,6 +2481,11 @@ def choose_provider(
             "value": "deepseek",
             "label": "DeepSeek",
             "description": "Native DeepSeek models (V4 Pro, V4 Flash)",
+        },
+        {
+            "value": RELAY_PROVIDER,
+            "label": MANUAL_OPENAI_PROVIDERS[RELAY_PROVIDER]["label"],
+            "description": f"OpenAI-compatible — {MANUAL_OPENAI_PROVIDERS[RELAY_PROVIDER]['default_base_url']}",
         },
         {
             "value": OPENCODE_GO_PROVIDER,
@@ -2516,7 +2522,7 @@ def choose_provider(
     # Third-party OpenAI-compatible providers — one API key, manual model entry
     # (same tier as OmniRoute above; see MANUAL_OPENAI_PROVIDERS in llm_clients.py).
     for slug, config in MANUAL_OPENAI_PROVIDERS.items():
-        if slug in (OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER):
+        if slug in (RELAY_PROVIDER, OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER):
             # Already listed above; skip them so none is offered twice.
             continue
         options.append({

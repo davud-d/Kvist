@@ -956,9 +956,11 @@ def test_anymodel_stays_a_manual_provider_in_the_middle_of_the_list():
     assert llm_clients.MANUAL_OPENAI_PROVIDERS["anymodel"]["api_key_key"] == "anymodel_api_key"
 
 
-def test_relay_follows_anymodel_and_uses_its_own_endpoint():
+def test_relay_is_listed_after_deepseek_and_uses_its_own_endpoint():
     providers = list(llm_clients.SUPPORTED_LLM_PROVIDERS)
-    assert providers.index("relay") == providers.index("anymodel") + 1
+    assert providers.index("relay") == providers.index("deepseek") + 1
+    assert providers.count("relay") == 1
+    assert llm_clients.provider_supports_streaming("relay") is True
     assert llm_clients.MANUAL_OPENAI_PROVIDERS["relay"] == {
         "label": "Codex Relay",
         "api_key_key": "relay_api_key",
