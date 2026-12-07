@@ -192,11 +192,29 @@ impl Core {
 
     pub fn send(&mut self, message: &Value) -> io::Result<()> {
         let stdin = self.stdin.as_mut().ok_or_else(|| io::Error::other("the core's input is closed"))?;
-        let mut line = serde_json::to_vec(message)?;
-        line.push(b'\n');
-        stdin.write_all(&line)?;
+        let mut line = ascii_json(&serde_json::to_string(message)?);
+        line.push('\n');
+        stdin.write_all(line.as_bytes())?;
         stdin.flush()
     }
+}
+
+/// JSON with every character outside ASCII written as `\uXXXX`. A core before the Windows fix decodes
+/// its input pipe in the locale's code page (cp1251 and the like), so UTF-8 Russian reached it as
+/// "РєСѓ"; ASCII reads the same in every code page. Outside strings JSON has only ASCII.
+fn ascii_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_ascii() {
+            out.push(c);
+            continue;
+        }
+        let mut units = [0u16; 2];
+        for unit in c.encode_utf16(&mut units) {
+            out.push_str(&format!("\\u{unit:04x}"));
+        }
+    }
+    out
 }
 
 impl Drop for Core {
@@ -292,6 +310,15 @@ fn localized_line(line: &str, russian: bool) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_goes_to_the_core_is_ascii_and_means_the_same() {
+        let message = serde_json::json!({"type": "user", "text": "ку 🐿 \"q\""});
+        let line = ascii_json(&serde_json::to_string(&message).unwrap());
+        assert!(line.is_ascii(), "{line}");
+        assert!(line.contains("\\u043a\\u0443 \\ud83d\\udc3f"), "{line}");
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), message);
+    }
 
     #[test]
     fn the_core_command_comes_from_the_launcher_or_the_checkout() {
