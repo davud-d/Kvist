@@ -22,7 +22,7 @@ import { ClaudeLive } from "../ui/skins/claude-code/live.js"
 import { markdownRows, rowString } from "../ui/skins/claude-code/markdown.js"
 import { pagerFrame, transcriptLines } from "../ui/skins/claude-code/pager.js"
 import { cc } from "../ui/skins/claude-code/palette.js"
-import { doneLine } from "../ui/skins/claude-code/verbs.js"
+import { ONE_WORD_DONE, doneLine } from "../ui/skins/claude-code/verbs.js"
 import { applySkin } from "../ui/theme.js"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
@@ -398,9 +398,10 @@ test("the turn's closing line: a past-tense word, how long and when; an interrup
   const done: Item = { id: 9, kind: "done", seconds: 4, at, role: "coder", russian: false, seed: 1000, interrupted: false }
   const out = frame(createElement(ClaudeItemView, { item: done }))
   assert.match(out, /^✻ \S.* for 4s · done 3:18 AM$/m)
-  assert.equal(out.trim(), `✻ ${doneLine(done)}`)
+  assert.equal(out.trim(), `✻ ${doneLine(done, ONE_WORD_DONE)}`)
   assert.match(frame(createElement(ClaudeItemView, { item: { ...done, paused: true } })), /^∷ Interrupted · What should Kvist do instead\?$/m)
-  assert.match(frame(createElement(ClaudeItemView, { item: { ...done, interrupted: true, russian: true } })), /∷ Прервано/)
+  // English only, after a Russian request too.
+  assert.match(frame(createElement(ClaudeItemView, { item: { ...done, interrupted: true, russian: true } })), /∷ Interrupted/)
 })
 
 test("the welcome block names Kvist, its version, the model with its effort, the provider and the folder", () => {
@@ -667,7 +668,8 @@ test("everything but file edits and helpers folds into one line: shell commands,
   const items: Item[] = [
     explored(2, 1),
     shellItem(2, "ls"),
-    tool("skills", { action: "attach", name: "design" }, {}, 3),
+    tool("skills", { op: "attach", skill: "design" }, {}, 3),
+    tool("skills", { op: "read", skill: "design", reference: "a.md" }, {}, 3),
     tool("web_search", { query: "ink" }, {}, 4),
     shellItem(5, "pwd"),
     tool("replace_in_file", { path: "app.py" }, {}, 6),
@@ -676,7 +678,7 @@ test("everything but file edits and helpers folds into one line: shell commands,
   assert.equal(entries.length, 2)
   const first = entries[0]!
   assert.ok("fold" in first)
-  assert.equal(exploreLine(first.fold.counts, first.fold.shells, false, first.fold.others), "Read 2 files, ran 2 shell commands, called 1 skill, searched the web 1 time")
+  assert.equal(exploreLine(first.fold.counts, first.fold.shells, false, first.fold.others), "Read 2 files, ran 2 shell commands, called design ×2, searched the web 1 time")
   assert.ok("item" in entries[1]!)
 })
 

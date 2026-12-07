@@ -95,7 +95,7 @@ function otherParts(others: Readonly<Record<string, number>>): string[] {
   let rest = 0
   const parts: string[] = []
   for (const [action, count] of Object.entries(others)) {
-    if (action === "skills") parts.push(`called ${plural(count, "skill", "skills")}`)
+    if (action.startsWith("skill:")) parts.push(`called ${action.slice("skill:".length)} ×${count}`)
     else if (action === "web_search") parts.push(`searched the web ${plural(count, "time", "times")}`)
     else if (action === "fetch_url") parts.push(`fetched ${plural(count, "page", "pages")}`)
     else rest += count
@@ -458,7 +458,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
     case "aside":
       return detailed ? <Box marginTop={1}><Text color={cc.dim} italic>{item.text}</Text></Box> : null
     case "done":
-      if (item.interrupted || item.paused) return <Box marginTop={1}><Text color={cc.dim} italic>{interruptedLine(item.russian)}</Text></Box>
+      if (item.interrupted || item.paused) return <Box marginTop={1}><Text color={cc.dim} italic>{interruptedLine(false)}</Text></Box>
       return (
         <Box marginTop={1}>
           <Text color={cc.dim}>✻ {doneLine({ ...item, russian: false }, ONE_WORD_DONE)}</Text>
@@ -569,7 +569,11 @@ export function collapse(items: readonly Item[], showDebug = false): Entry[] {
     for (const item of run) {
       if (item.kind !== "tool") continue
       if (item.action === "run_shell") shells++
-      else others[item.action] = (others[item.action] ?? 0) + 1
+      else {
+        // A skill counts under its own id: "called design ×2".
+        const key = item.action === "skills" ? `skill:${str(item.args.skill) || str(item.args.op) || "skills"}` : item.action
+        others[key] = (others[key] ?? 0) + 1
+      }
     }
     entries.push({ key: run[0]!.id, fold: { counts, shells, others } })
   }
