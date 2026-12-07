@@ -12,21 +12,25 @@
 //
 // It is drawn as sharp as the terminal allows (`Look`): the real picture where
 // the kitty graphics protocol's Unicode placeholders work (kitty, Ghostty), so
-// the picture is still ordinary text cells to this program; octants (2x4
-// pixels a cell) where the font is known to have them; quadrants (2x2) in any
-// other terminal; and on the Linux console and the classic Windows console,
-// whose fonts have no quadrants, half blocks (1x2), in 16 colours on Linux. KVIST_MASCOT names a look by hand, or `off`.
+// the picture is still ordinary text cells to this program; the same picture
+// as sixel where Windows Terminal says it draws sixels (`prepare_sixel`);
+// octants (2x4 pixels a cell) where the font is known to have them; quadrants
+// (2x2) in any other terminal; and on the Linux console and the classic
+// Windows console, whose fonts have no quadrants, half blocks (1x2), in 16
+// colours on Linux. KVIST_MASCOT names a look by hand, or `off`.
 
 use std::io::{self, Write};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::Datelike;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 use serde_json::Value;
 
 use crate::palette::{self, Depth, Palette};
+use crate::sixel::{self, Painter, Placement};
 
 const GREETING_FRAME: Duration = Duration::from_millis(500);
 const WINTER_FRAME: Duration = Duration::from_millis(130);
@@ -49,6 +53,7 @@ const DIACRITICS: [char; 24] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
     Pictures,
+    Sixel,
     Octants,
     Quadrants,
     Halves,
@@ -61,6 +66,7 @@ impl Look {
         match chosen.map(str::to_lowercase).as_deref() {
             Some("off") => return Look::Off,
             Some("pictures") => return Look::Pictures,
+            Some("sixel") => return Look::Sixel,
             Some("octants") => return Look::Octants,
             Some("quadrants") => return Look::Quadrants,
             Some("halves") => return Look::Halves,
@@ -86,10 +92,51 @@ impl Look {
     pub fn from_env() -> Look {
         let var = |name: &str| std::env::var(name).ok();
         let term = var("TERM").unwrap_or_default();
-        Look::pick(var("KVIST_MASCOT").as_deref(), var("KVIST_GLYPHS").as_deref(), &term, &|name| {
+        let look = Look::pick(var("KVIST_MASCOT").as_deref(), var("KVIST_GLYPHS").as_deref(), &term, &|name| {
             std::env::var_os(name).is_some()
-        })
+        });
+        if look == Look::Octants && sixel_cell().is_some() { Look::Sixel } else { look }
     }
+}
+
+/// The cell size sixels are drawn at, once the terminal said it draws them.
+static SIXEL_CELL: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+
+fn sixel_cell() -> Option<(u32, u32)> {
+    SIXEL_CELL.get().copied().flatten()
+}
+
+/// Asks Windows Terminal whether it draws sixels, before the squirrel is first wanted; it must be
+/// in raw mode. Only there by itself: older versions draw none and say so, and in WSL the answer
+/// does not reach this program. `KVIST_MASCOT=sixel` asks any terminal, and trusts it without an answer.
+pub fn prepare_sixel() {
+    let chosen = std::env::var("KVIST_MASCOT").ok().map(|look| look.to_lowercase());
+    let forced = chosen.as_deref() == Some("sixel");
+    let windows_terminal = cfg!(windows) && std::env::var_os("WT_SESSION").is_some() && chosen.is_none();
+    if !forced && !windows_terminal {
+        return;
+    }
+    let cell = if cfg!(windows) { sixel::probe_windows() } else { None };
+    let _ = SIXEL_CELL.set(if forced { cell.or(Some(sixel::WINDOWS_TERMINAL_CELL)) } else { cell });
+}
+
+/// Where the sixel squirrel goes this frame (set while drawing), and what the screen shows now.
+static SIXEL_WANTED: Mutex<Option<Placement>> = Mutex::new(None);
+static SIXEL_PAINTER: Mutex<Option<Painter>> = Mutex::new(None);
+
+/// After a frame is drawn: puts the sixel squirrel where this frame wanted it, if it is not there yet.
+pub fn paint_sixel(out: &mut impl Write, buffer: &Buffer, screen: Rect) -> io::Result<()> {
+    let s = squirrel();
+    if s.look != Look::Sixel {
+        return Ok(());
+    }
+    let wanted = SIXEL_WANTED.lock().map_err(|_| io::Error::other("sixel placement lock"))?.take();
+    let picture = wanted.and_then(|placement| {
+        let sixel = if placement.picture == image_id(None) { &s.thinking_sixel } else { s.sixels.get((placement.picture - image_id(Some(0))) as usize)? };
+        Some((placement, sixel.as_str()))
+    });
+    let mut painter = SIXEL_PAINTER.lock().map_err(|_| io::Error::other("sixel painter lock"))?;
+    painter.get_or_insert_with(Painter::default).paint(out, buffer, screen, picture)
 }
 
 pub fn heist_day() -> bool {
@@ -124,6 +171,9 @@ pub struct Squirrel {
     /// The same as base64 PNGs (the picture look).
     pngs: Vec<String>,
     thinking_png: String,
+    /// The same as sixel (the sixel look).
+    sixels: Vec<String>,
+    thinking_sixel: String,
     greeting: usize,
     thoughts: Vec<String>,
     rows: u16,
@@ -152,17 +202,26 @@ fn load(look: Look, heist: bool, winter: bool) -> Squirrel {
         frames.extend(frames_of(&set["winter"]));
         pngs.extend(strings_of(&skin["mascot-winter-images"]["MASCOT_PNGS"]));
     }
+    let thinking_png = skin["mascot-images"]["MASCOT_THINKING_PNG"].as_str().unwrap_or_default().to_string();
+    let rows = cells["rows"].as_u64().unwrap_or(0) as u16;
+    let columns = cells["columns"].as_u64().unwrap_or(0) as u16;
+    let as_sixel = |png: &String| match (look, sixel_cell()) {
+        (Look::Sixel, Some(cell)) => sixel::from_png(png, columns, rows, cell).unwrap_or_default(),
+        _ => String::new(),
+    };
     Squirrel {
         look,
         heist,
         thinking: frames_of(&set["thinking"]).into_iter().next().unwrap_or_default(),
         frames,
+        sixels: pngs.iter().map(as_sixel).collect(),
+        thinking_sixel: as_sixel(&thinking_png),
         pngs,
-        thinking_png: skin["mascot-images"]["MASCOT_THINKING_PNG"].as_str().unwrap_or_default().to_string(),
+        thinking_png,
         greeting,
         thoughts: strings_of(&skin["idle-thoughts"]["IDLE_THOUGHTS"]),
-        rows: cells["rows"].as_u64().unwrap_or(0) as u16,
-        columns: cells["columns"].as_u64().unwrap_or(0) as u16,
+        rows,
+        columns,
     }
 }
 
@@ -220,6 +279,13 @@ impl Squirrel {
         };
         if self.look == Look::Pictures {
             self.placeholders(buf, x, y, image_id(index));
+            return next;
+        }
+        if self.look == Look::Sixel {
+            let placement = Placement { area: Rect::new(x, y, self.columns, self.rows), picture: image_id(index) };
+            if let Ok(mut wanted) = SIXEL_WANTED.lock() {
+                *wanted = Some(placement);
+            }
             return next;
         }
         let frame = match index {
@@ -360,6 +426,16 @@ mod tests {
         let heist = load(Look::Quadrants, true, true);
         assert_eq!(heist.frames.len(), heist.greeting, "the heist day keeps its own squirrel");
         assert!(load(Look::Pictures, false, false).thoughts.len() > 5);
+    }
+
+    #[test]
+    fn every_picture_becomes_a_sixel_the_squirrels_size() {
+        let squirrel = load(Look::Pictures, false, true);
+        for png in squirrel.pngs.iter().chain(std::iter::once(&squirrel.thinking_png)) {
+            let sixel = sixel::from_png(png, squirrel.columns, squirrel.rows, sixel::WINDOWS_TERMINAL_CELL).expect("a PNG");
+            assert!(sixel.starts_with("\x1bP0;1;0q\"1;1;240;240#0;2;"), "{}", &sixel[..40]);
+            assert!(sixel.ends_with("-\x1b\\"));
+        }
     }
 
     #[test]

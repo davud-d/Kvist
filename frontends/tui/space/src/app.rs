@@ -1317,6 +1317,7 @@ pub fn run(workspace: &Path) -> io::Result<u8> {
     app.starting = Some(starting);
 
     term::enter()?;
+    mascot::prepare_sixel();
     let mut out = io::stdout();
     if let Err(error) = mascot::squirrel().upload(&mut out) {
         app.notify(error.to_string(), now);
@@ -1342,7 +1343,8 @@ pub fn run(workspace: &Path) -> io::Result<u8> {
 /// is one synchronized update, which terminals that know mode 2026 show whole.
 fn draw_frame(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> io::Result<()> {
     crossterm::execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate, crossterm::cursor::Hide)?;
-    terminal.draw(|frame| app.draw(frame))?;
+    let drawn = terminal.draw(|frame| app.draw(frame))?;
+    mascot::paint_sixel(&mut io::stdout(), drawn.buffer, drawn.area)?;
     crossterm::execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)
 }
 

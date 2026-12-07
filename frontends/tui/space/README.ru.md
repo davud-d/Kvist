@@ -118,14 +118,16 @@ Space, не загружая сначала ядро (`kernel/launcher.py`), и 
 ## Насколько чёткая белка
 
 Она рисуется так чётко, как позволяет терминал (`KVIST_MASCOT` выбирает руками:
-`pictures`, `octants`, `quadrants`, `halves` или `off`):
+`pictures`, `sixel`, `octants`, `quadrants`, `halves` или `off`):
 
 | Терминал | Белка |
 |---|---|
 | kitty, Ghostty (не внутри tmux) | настоящая картинка через Unicode-плейсхолдеры |
-| Windows Terminal или `KVIST_GLYPHS=octants` | октанты, 2×4 пикселя в клетке |
+| Windows Terminal 1.22+ (спрашивается при запуске: атрибут 4 в DA1) | настоящая картинка через Sixel |
+| старый Windows Terminal или `KVIST_GLYPHS=octants` | октанты, 2×4 пикселя в клетке |
 | любой другой эмулятор | квадранты, 2×2 пикселя в клетке |
 | консоль Linux (`TERM=linux`) | полублоки `▀▄█` в 16 цветах консоли |
+| классическая консоль Windows (PowerShell или cmd без Windows Terminal) | полублоки `▀▄█` в 24-битном цвете; остальной интерфейс — теми же символами, что в консоли Linux |
 
 Текстовые клетки лежат в `assets/squirrel.json`, их делает из PNG скина
 `mascot/make_squirrel.py` (он использует `make_mascot_frames.py` из Ink; нужен

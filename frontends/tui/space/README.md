@@ -116,14 +116,16 @@ paging or a modified arrow; the footer then says `ctrl+c to copy`.
 ## How sharp the squirrel is
 
 It is drawn as sharp as the terminal allows (`KVIST_MASCOT` picks by hand:
-`pictures`, `octants`, `quadrants`, `halves` or `off`):
+`pictures`, `sixel`, `octants`, `quadrants`, `halves` or `off`):
 
 | Terminal | Squirrel |
 |---|---|
 | kitty, Ghostty (not inside tmux) | the real picture, through Unicode placeholders |
-| Windows Terminal, or `KVIST_GLYPHS=octants` | octants, 2×4 pixels a cell |
+| Windows Terminal 1.22+ (asked at start: DA1 attribute 4) | the real picture, as sixel |
+| older Windows Terminal, or `KVIST_GLYPHS=octants` | octants, 2×4 pixels a cell |
 | any other emulator | quadrants, 2×2 pixels a cell |
 | Linux console (`TERM=linux`) | half blocks `▀▄█` in the console's 16 colours |
+| the classic Windows console (PowerShell or cmd without Windows Terminal) | half blocks `▀▄█` in 24-bit colour; the rest of the interface uses the same symbols as on the Linux console |
 
 The text cells come from `assets/squirrel.json`, made from the skin's PNGs by
 `mascot/make_squirrel.py` (it reuses Ink's `make_mascot_frames.py`; needs a

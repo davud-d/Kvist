@@ -27,6 +27,7 @@ mod mascot;
 mod palette;
 mod scanner;
 mod sidebar;
+mod sixel;
 mod stars;
 mod state;
 mod strings;
