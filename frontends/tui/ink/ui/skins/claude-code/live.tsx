@@ -12,7 +12,7 @@ import { cc } from "./palette.js"
 import { sweepColor } from "./shimmer.js"
 import { tipFor } from "./tips.js"
 import { oneWordVerbAt } from "./verbs.js"
-import { FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
+import { Aside, FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
 
 // No ✽: many fonts draw it wider than a cell, and it runs into the verb.
 const REASONING_LINES = 8
@@ -206,6 +206,7 @@ export function ClaudeLive({ state, held, queued, rows, effort, paused, pinned =
       {waiting && !shell ? <Reading now={now} text={exploreProgress(addCounts(NONE, state.exploring), 0, russian)} target={latestRead} /> : null}
       {shell ? <RunningShell call={shell} now={now} russian={russian} label={runningLabel(shell.note, russian)} /> : null}
       {others.map((call) => <RunningCall key={call.callId || call.step} call={call} now={now} russian={russian} />)}
+      {state.aside ? <Aside text={state.aside.text} /> : null}
       {thought ? <Reasoning header={`Thought for ${formatSeconds(thought.seconds)}`} text={thought.text} /> : null}
       {state.shell ? <TypedOutput output={state.shell.output} russian={russian} /> : null}
       {streaming ? <Streaming answer={streaming.answer} reasoning={streaming.thinking ? streaming.reasoning : ""} rows={room} /> : null}
@@ -259,26 +260,16 @@ function SpinnerLine({ state, now, russian, effort, paused }: { state: State; no
   const justThought = state.thought && now - state.thought.at < THOUGHT_SHOWN_MS ? `thought for ${formatSeconds(state.thought.seconds)}` : ""
   const thinking = state.live?.thinking ? (russian ? `думаю${reasoning ? ` (${effort})` : ""}` : `thinking${reasoning}`) : justThought
   const detail = [paused ? (russian ? "пауза…" : "pausing…") : "", formatSeconds(seconds), tokens > 0 ? `↓ ${tokenCount(tokens)} ${russian ? "токенов" : "tokens"}` : ""].filter(Boolean).join(" · ")
-  const aside = state.aside?.text ?? lastAside(state)
-  const tip = aside ? clip(aside, 120) : tipFor(state.startedAt ?? 0, "", seconds)
+  const tip = tipFor(state.startedAt ?? 0, "", seconds)
   return (
     <Spinner
       glyph={glyph}
       verb={oneWordVerbAt(state.startedAt ?? 0, seconds)}
       detail={detail}
       thinking={thinking}
-      tip={tip ? (aside ? tip : `Tip: ${tip}`) : ""}
+      tip={tip ? `Tip: ${tip}` : ""}
       now={now}
     />
   )
 }
 
-// The newest line the agent said in its own voice since the person's request.
-function lastAside(state: State): string {
-  for (let index = state.items.length - 1; index >= 0; index -= 1) {
-    const item = state.items[index]!
-    if (item.kind === "aside") return item.text
-    if (item.kind === "user") return ""
-  }
-  return ""
-}

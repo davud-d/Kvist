@@ -330,6 +330,23 @@ export function UserBlock({ text, tone = cc.userText, shell = false, trailing }:
   )
 }
 
+// A line a fast model says about the work in the agent's voice: "● text · summary", the grey mark saying it is a
+// summary of the work, not the agent's own words (as Space and Claude Code draw it).
+export function Aside({ text }: { text: string }) {
+  const width = useContext(WidthContext)
+  const rows = wrapSpans([{ text: text.trim() }, { text: " · summary", color: cc.dim }], Math.max(10, width - 2))
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {rows.map((row, index) => (
+        <Box key={index}>
+          <Box flexShrink={0}><Text color={cc.userText}>{index === 0 ? "● " : "  "}</Text></Box>
+          <RowText row={row} />
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
 export function Said({ text, tone = cc.userText }: { text: string; tone?: string }) {
   const width = useContext(WidthContext)
   const rows = markdownRows(text, Math.max(10, width - 2))
@@ -456,7 +473,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
     case "answer":
       return <Said text={item.text} />
     case "aside":
-      return detailed ? <Box marginTop={1}><Text color={cc.dim} italic>{item.text}</Text></Box> : null
+      return <Aside text={item.text} />
     case "done":
       if (item.interrupted || item.paused) return <Box marginTop={1}><Text color={cc.dim} italic>{interruptedLine(false)}</Text></Box>
       return (
@@ -526,7 +543,7 @@ function quiet(item: Item): boolean {
 // Items that add nothing between two folded ones: reasoning is not printed, a hidden debug note or a terminal
 // step draws nothing. Left in place they would split one run into a line per call.
 function inconsequential(item: Item, showDebug: boolean): boolean {
-  if (item.kind === "thought" || item.kind === "aside") return true
+  if (item.kind === "thought") return true
   if (item.kind === "note") return item.tone === "debug" && !showDebug
   return item.kind === "step" && TERMINAL_ACTIONS.has(item.action)
 }

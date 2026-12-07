@@ -347,9 +347,16 @@ test("an answer or an edit between two groups keeps them apart, and a failed com
   assert.deepEqual(collapse(items).map((entry) => ("fold" in entry ? "fold" : entry.item.kind)), ["fold", "answer", "fold", "tool"])
 })
 
-test("a thought, an aside and a hidden debug note do not split a group", () => {
-  const between: Item[] = [{ id: 2, kind: "thought", seconds: 0, text: "" }, { id: 3, kind: "aside", text: "hm" }, { id: 4, kind: "note", tone: "debug", text: "x" }]
+test("a thought and a hidden debug note do not split a group; an aside is a line of its own between two", () => {
+  const between: Item[] = [{ id: 2, kind: "thought", seconds: 0, text: "" }, { id: 4, kind: "note", tone: "debug", text: "x" }]
   assert.equal(collapse([explored(1, 1), ...between, explored(1, 5)]).length, 1)
+  const split = collapse([explored(1, 1), { id: 3, kind: "aside", text: "checking the tests next" }, explored(1, 5)])
+  assert.equal(split.length, 3)
+})
+
+test("an aside is the agent's line with a grey '· summary' after it, as Space draws it", () => {
+  const out = frame(createElement(ClaudeItemView, { item: { id: 3, kind: "aside", text: "checking the tests next" } }))
+  assert.match(out, /^● checking the tests next · summary$/m)
 })
 
 test("a call is ● Name(target) with the result under ⎿, numbers in the summary bold", () => {
@@ -647,7 +654,8 @@ test("a read in flight is 'Reading 1 file…' with the file under it, a shell ca
   const trailing = collapse(state.items).at(-1)
   const out = live(state, { held: trailing && "fold" in trailing ? trailing.fold : null })
   // Only the call that runs: its description and its command, not a count of the run so far.
-  assert.match(out, /● Running app\.py\n {2}⎿ {2}\$ python3 app\.py/)
+  // The dot blinks, so either phase.
+  assert.match(out, /[● ] Running app\.py\n {2}⎿ {2}\$ python3 app\.py/)
   assert.doesNotMatch(out, /Read 1 file/)
 })
 

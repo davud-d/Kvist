@@ -668,11 +668,11 @@ export function App(props: AppProps) {
   )
 }
 
-// What an entry of the claude skin draws; reasoning, the agent's asides and hidden debug notes draw nothing.
+// What an entry of the claude skin draws; reasoning and hidden debug notes draw nothing.
 function printed(entry: Entry, showDebug: boolean): boolean {
   if (!("item" in entry)) return true
   const { item } = entry
-  if (item.kind === "thought" || item.kind === "aside") return false
+  if (item.kind === "thought") return false
   if (item.kind === "note") return item.skill !== true && (item.tone !== "debug" || showDebug)
   return !(item.kind === "step" && isTerminalAction(item.action))
 }
