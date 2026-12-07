@@ -89,13 +89,13 @@ export function ShortcutsPanel({ russian }: { russian: boolean }) {
         ["! — режим shell", "/ — команды", "esc — прервать запуск"],
         ["@ — пути к файлам", "shift+tab — режим", "esc esc — откат (/revert)"],
         ["ctrl+o — полный журнал", "ctrl+c — стоп; дважды — выход", "\\ + enter — новая строка"],
-        ["←/→ — усилие (с текстом: shift)"],
+        ["shift+↑/↓ — усилие"],
       ]
     : [
         ["! for shell mode", "/ for commands", "esc to interrupt a run"],
         ["@ for file paths", "shift+tab to cycle mode", "esc esc to undo changes (/revert)"],
         ["ctrl+o detailed transcript", "ctrl+c stop · twice to exit", "\\ + enter for a new line"],
-        ["←/→ to change effort (shift+ with text)"],
+        ["shift+↑/↓ to change effort"],
       ]
   return (
     <Box flexDirection="column">

@@ -150,16 +150,19 @@ test("shift+tab sends the core's mode commands and the footer follows what the c
   })
 })
 
-test("←/→ in the empty box step the effort, shift+←/→ too, and the core is told once the box is idle", async () => {
+test("shift+↑/↓ step the effort and the core is told once the box is idle; ←/→ leave it alone", async () => {
   const log = path.join(mkdtempSync(path.join(tmpdir(), "kvist-fake-")), "log")
   writeFileSync(log, "")
   await withApp({ FAKE_LOG: log }, async (app, { waitFor }) => {
     await waitFor("fake-fast")
     await sleep(100)
     app.stdin.write("\x1b[C")
+    app.stdin.write("\x1b[1;2C")
+    await sleep(200)
+    app.stdin.write("\x1b[1;2A")
     await waitFor("◕ high · /effort")
     await sleep(200)
-    app.stdin.write("\x1b[1;2D")
+    app.stdin.write("\x1b[1;2B")
     await waitFor("◐ medium · /effort")
     await sleep(200)
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["effort high", "effort medium"])

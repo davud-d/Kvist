@@ -202,8 +202,8 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
         if (model.current.help) model.current.help = false
         if (input === "?" && current.text === "" && !model.current.shell) return update({ help: true })
         if (key.tab && key.shift) return
-        // ←/→ in the empty box and Shift+←/→ anywhere change the effort (the app handles them), not the cursor.
-        if ((key.shift || (current.text === "" && !model.current.shell)) && (key.leftArrow || key.rightArrow)) return
+        // Shift+↑/↓ change the effort (the app handles them), not the history.
+        if (key.shift && (key.upArrow || key.downArrow)) return
         if (key.escape && !running) {
           if (model.current.shell) return update({ shell: false })
           if (current.text) return change(emptyEditor)

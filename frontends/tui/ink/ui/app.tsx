@@ -121,7 +121,7 @@ export function App(props: AppProps) {
   const [queued, setQueued] = useState<string[]>([])
   // The mode the person asked for with shift+tab; it is sent once no turn is running (commands wait for the turn's end).
   const [wantedMode, setWantedMode] = useState<Mode | null>(null)
-  // An effort picked with Shift+←/→: sent when no turn runs, the core taking no command during one.
+  // An effort picked with Shift+↑/↓: sent when no turn runs, the core taking no command during one.
   const [wantedEffort, setWantedEffort] = useState<string | null>(null)
   // When the effort was last changed from the keyboard: the line above the box shows it for a while.
   const [effortChangedAt, setEffortChangedAt] = useState(0)
@@ -416,9 +416,9 @@ export function App(props: AppProps) {
     if (props.skin === "claude" && key.tab && key.shift && !current.pending && current.closed === null && current.observer === null) {
       return setWantedMode((wanted) => nextMode(wanted ?? modeOf(current.info)))
     }
-    if (props.skin === "claude" && (key.shift || !inputBox.current?.text) && (key.leftArrow || key.rightArrow) && !current.pending && current.closed === null && current.observer === null) {
+    if (props.skin === "claude" && key.shift && (key.upArrow || key.downArrow) && !current.pending && current.closed === null && current.observer === null) {
       setEffortChangedAt(Date.now())
-      return setWantedEffort((wanted) => stepEffort(wanted ?? current.effort, key.rightArrow ? 1 : -1))
+      return setWantedEffort((wanted) => stepEffort(wanted ?? current.effort, key.upArrow ? 1 : -1))
     }
     if (key.ctrl && input === "c") {
       // The claude box clears what is typed before Ctrl+C means anything else.
