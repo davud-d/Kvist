@@ -101,9 +101,9 @@ function Reading({ now, text, target }: { now: number; text: string; target: str
 function Spinner({ glyph, verb, detail, thinking, tip, now }: { glyph: string; verb: string; detail: string; thinking: string; tip: string; now: number }) {
   const text = `${verb}…`
   const chars = [...text]
-  // A blank row under it too, between the spinner and the input's rule, as in Claude Code.
+  // Nothing under it but the row of notices above the input's rule, as in Claude Code.
   return (
-    <Box flexDirection="column" marginTop={1} marginBottom={1}>
+    <Box flexDirection="column" marginTop={1}>
       <Text wrap="truncate-end">
         <Text color={cc.brand}>{glyph} </Text>
         {chars.map((char, index) => (
