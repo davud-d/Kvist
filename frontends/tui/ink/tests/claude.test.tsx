@@ -191,28 +191,28 @@ test("the footer starts from the core's hello: auto mode, or the saved edit mode
 })
 
 test("a message written while a turn runs is queued under it and sent when the turn ends", async () => {
-  // A turn long enough that a second message typed into it lands during the turn, not after it:
-  // typing it takes about 150 ms, and the runner may be slow.
-  await withApp({ FAKE_DELAY_MS: "600" }, async (app, { frame: now, waitFor, type }) => {
-    await type("explore")
-    await sleep(150)
+  await withApp({}, async (app, { frame: now, waitFor, type }) => {
+    await waitFor("fake-fast")
+    await type("hold")
+    await waitFor("esc to interrupt")
     await type("and later")
     await waitFor("Queued")
     assert.match(now(), /Press up to edit queued messages/)
+    app.stdin.write("\x1b")
     await waitFor("done: and later")
   })
 })
 
 test("up on the empty box takes a queued message back for editing", async () => {
-  await withApp({ FAKE_DELAY_MS: "250" }, async (app, { frame: now, waitFor, type }) => {
-    await type("explore")
-    await sleep(150)
+  await withApp({}, async (app, { frame: now, waitFor, type }) => {
+    await waitFor("fake-fast")
+    await type("hold")
+    await waitFor("esc to interrupt")
     await type("fix me")
     await waitFor("Queued")
     app.stdin.write("\x1b[A")
-    await sleep(100)
+    await waitFor("❯ fix me")
     assert.doesNotMatch(now(), /Queued/)
-    assert.match(now(), /❯ fix me/)
   })
 })
 

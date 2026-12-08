@@ -85,7 +85,12 @@ async function turn(goal) {
   busy = true
   out({ type: "live_start" })
   out({ type: "status", user_message: "Reading files", status: "working", step: 1, progress: 0, plan_step: "inspect", is_error: false })
-  if (goal === "ask") {
+  if (goal === "hold") {
+    // Queue tests decide when the turn ends by sending Esc.
+    await new Promise((resolve) => { stopTurnCommand = resolve })
+    stopTurnCommand = null
+    out({ type: "final", message: "Stopped by the user.", user_messages: [] })
+  } else if (goal === "ask") {
     out({ type: "input_request", request_id: "r1", kind: "confirm", title: "Run command?", body: "rm -rf build", options: null, current_value: "", help_text: "" })
     const reply = await new Promise((resolve) => waiting.set("r1", resolve))
     out({ type: "final", message: reply.approved ? "approved" : "denied", user_messages: [] })
