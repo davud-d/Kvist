@@ -424,6 +424,8 @@ class SafeExecutor:
             "learn.microsoft.com",
             "docs.github.com",
             "git-scm.com",
+            "anthropic.com",
+            "platform.deepseek.com",
         }
         self.allowed_web_domains.update(self._extra_fetch_domains())
         self._session_web_domains: set[str] = set()
