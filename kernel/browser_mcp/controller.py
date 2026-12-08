@@ -65,10 +65,11 @@ def normalize_url(url: str) -> str:
 
 
 class Controller:
-    def __init__(self, spec: str = "", connect: Callable[[str], Any] = endpoint.connect) -> None:
+    def __init__(self, spec: str = "", connect: Callable[..., Any] = endpoint.connect) -> None:
         self._spec = spec
         self._connect = connect
         self._driver: Any = None
+        self._browser = ""
         self.tab = ""
         self._preload = ""
         self._aliases: dict[str, str] = {}
@@ -88,6 +89,20 @@ class Controller:
             except endpoint.EndpointError as error:
                 raise ToolError(str(error)) from None
         return self._driver
+
+    def select_browser(self, browser: str) -> None:
+        if self.stopped:
+            raise ToolError(STOPPED)
+        if self._driver is not None:
+            if browser == self._browser:
+                return
+            raise ToolError("A browser is already selected for this turn. Start a new turn to choose another. "
+                            "/ Браузер уже выбран для этого хода. Чтобы выбрать другой, начни новый ход.")
+        try:
+            self._driver = self._connect(self._spec, browser=browser)
+        except endpoint.EndpointError as error:
+            raise ToolError(str(error)) from None
+        self._browser = browser
 
     def _alias(self, tab: str) -> str:
         if tab not in self._aliases:

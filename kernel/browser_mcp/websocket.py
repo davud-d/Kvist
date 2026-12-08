@@ -47,7 +47,14 @@ class WebSocket:
             raise WebSocketError(f"cannot connect to {parts.hostname}:{port}: {error}") from None
         self._send_lock = threading.Lock()
         self._buffer = b""
-        self._handshake(parts.hostname, port, path)
+        try:
+            self._handshake(parts.hostname, port, path)
+        except OSError as error:
+            self._sock.close()
+            raise WebSocketError(f"WebSocket handshake failed: {error}") from None
+        except WebSocketError:
+            self._sock.close()
+            raise
         self._sock.settimeout(None)
 
     def _handshake(self, host: str, port: int, path: str) -> None:

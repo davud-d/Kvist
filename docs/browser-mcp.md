@@ -73,6 +73,17 @@ kvist --mcp-op add --mcp-name browser --mcp-payload "{
 `sandbox` must be `none`: the server has to reach the bridge socket, or the browser's local port and its profile folder.
 Add tools to `confirm_tools` (for example `browser_act`) if you want to approve every action.
 
+## Choose among open browsers
+
+When several browsers expose a connection, Kvist asks which one to use before working in a tab.
+After you answer, for example “Zen”, Kvist retries the tool call with the listed ID in its optional
+`browser` argument. The selection lasts for the turn. A single available browser is chosen automatically,
+and several windows served by the same browser connection count as one choice.
+
+Discovery checks the Kvist bridge, Chromium debugging endpoints, and the BiDi endpoint files in registered
+Firefox, Waterfox, LibreWolf and Zen profiles. The browser must have its bridge or debugging endpoint
+enabled to appear. To dedicate this MCP server to one endpoint, set `--browser-endpoint` in its command.
+
 ## Tools
 
 | Tool | What it does |

@@ -19,6 +19,7 @@ PROTOCOL_VERSION = "2025-06-18"
 INSTRUCTIONS = (
     "These tools work in the person's own browser, with their logins, mail, payments and open tabs. "
     "Act there only for what the person asked: a wrong click is done under their name. "
+    "If a tool reports several browsers, ask the person which to use, then retry with that browser's exact ID. "
     "Work in the tab the person is looking at: the tools act in it from the first call, so a request like "
     "\"search YouTube\" while they have YouTube open means that tab. Open a new tab only when they ask for one, "
     "or when the task would otherwise replace a page they are in the middle of (a form, a video, a letter). "
@@ -96,6 +97,13 @@ TOOLS: list[dict[str, Any]] = [
          "required": ["steps"]}},
 ]
 
+for tool in TOOLS:
+    tool["inputSchema"]["properties"]["browser"] = {
+        "type": "string",
+        "description": "Exact browser ID from the tool's choices. If several browsers are available, ask the user "
+                       "which browser to use, then retry with its ID. Omit after connecting.",
+    }
+
 
 def _text(value: str, error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": value}], "isError": error}
@@ -172,6 +180,8 @@ class Server:
 
     def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         control = self.controller
+        if browser := args.get("browser"):
+            control.select_browser(str(browser))
         if name == "browser_tabs":
             return _text(control.list_tabs())
         if name == "browser_open_tab":
@@ -207,8 +217,8 @@ class Server:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kvist --browser-mcp", description="MCP server for the person's own browser.")
     parser.add_argument("--browser-endpoint", default="",
-                        help="Port, host:port or ws:// address of the browser's debugging endpoint "
-                             "(default: DevToolsActivePort of a Chromium browser, then port 9222).")
+                        help="Fix the browser to a port, host:port, ws:// address, or 'bridge'. "
+                             "By default, discover available browsers and ask when several are found.")
     args, _unknown = parser.parse_known_args(argv)
     lock = threading.Lock()
 

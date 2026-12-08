@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Finding the person's browser: the Kvist bridge, an address they gave, a DevToolsActivePort file, or port 9222.
+"""Find browsers exposed through the Kvist bridge, CDP or WebDriver BiDi.
 
 Chromium family browsers write ``DevToolsActivePort`` into their profile folder
 while remote debugging is on (``--remote-debugging-port``, or the switch on
@@ -14,6 +14,7 @@ import socket
 import sys
 import urllib.error
 import urllib.request
+from configparser import ConfigParser, Error as ConfigError
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -78,6 +79,13 @@ class Candidate:
     ws_path: str  # known browser WebSocket path, or "" to discover it
 
 
+@dataclass(frozen=True, slots=True)
+class Browser:
+    id: str
+    name: str
+    candidate: Candidate | None  # None for the local bridge
+
+
 def _config_root() -> Path:
     if sys.platform == "win32":
         return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
@@ -99,9 +107,51 @@ def read_port_file(path: Path) -> Candidate | None:
         lines = path.read_text(encoding="utf-8").split()
     except OSError:
         return None
-    if len(lines) < 2 or not lines[0].isdigit():
+    if len(lines) < 2 or not lines[0].isascii() or not lines[0].isdigit() or len(lines[0]) > 5:
         return None
-    return Candidate("127.0.0.1", int(lines[0]), lines[1])
+    port = int(lines[0])
+    if 0 < port <= 65535 and lines[1].startswith("/devtools/"):
+        return Candidate("127.0.0.1", port, lines[1])
+    return None
+
+
+def _gecko_profiles() -> list[tuple[str, Path]]:
+    home = Path.home()
+    if sys.platform == "darwin":
+        root = _config_root()
+        locations = [(name, root / name) for name in ("Firefox", "Waterfox", "LibreWolf", "Zen")]
+    elif sys.platform == "win32":
+        root = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+        locations = [(name, root / directory) for name, directory in (
+            ("Firefox", "Mozilla/Firefox"), ("Waterfox", "Waterfox"), ("LibreWolf", "LibreWolf"), ("Zen", "zen"))]
+    else:
+        locations = [("Firefox", home / ".mozilla/firefox"), ("Waterfox", home / ".waterfox"),
+                     ("LibreWolf", home / ".librewolf"), ("Zen", _config_root() / "zen"), ("Zen", home / ".zen")]
+    profiles = []
+    for name, directory in locations:
+        config = ConfigParser(interpolation=None)
+        try:
+            config.read(directory / "profiles.ini", encoding="utf-8")
+        except (ConfigError, OSError, UnicodeError):
+            continue  # one damaged profile registry must not hide the other browsers
+        for section in config.sections():
+            path = config.get(section, "Path", fallback="")
+            if section.startswith("Profile") and path:
+                profiles.append((name, directory / path))
+    return profiles
+
+
+def _bidi_candidate(profile: Path) -> Candidate | None:
+    try:
+        data = json.loads((profile / "WebDriverBiDiServer.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("ws_host") not in ("localhost", "127.0.0.1"):
+        return None
+    port = data.get("ws_port")
+    if type(port) is int and 0 < port <= 65535:
+        return Candidate("127.0.0.1", port, "/session")
+    return None
 
 
 def parse_spec(spec: str) -> Candidate:
@@ -126,6 +176,26 @@ def _listening(candidate: Candidate) -> bool:
         return False
 
 
+def _bidi_listening(candidate: Candidate) -> bool:
+    # Verify the endpoint without starting the browser's single BiDi session.
+    if not _listening(candidate):
+        return False
+    if socket_path(candidate.port).exists():
+        try:
+            relay = LineSocket(socket_path(candidate.port))
+        except WebSocketError:
+            pass
+        else:
+            relay.close()
+            return True
+    try:
+        ws = WebSocket(f"ws://{candidate.host}:{candidate.port}/session", timeout=1.0)
+    except WebSocketError:
+        return False
+    ws.close()
+    return True
+
+
 def _cdp_version(candidate: Candidate) -> dict | None:
     url = f"http://{candidate.host}:{candidate.port}/json/version"
     try:
@@ -133,7 +203,53 @@ def _cdp_version(candidate: Candidate) -> dict | None:
             value = json.loads(response.read(65536))
     except (urllib.error.URLError, OSError, ValueError):
         return None
-    return value if isinstance(value, dict) and value.get("webSocketDebuggerUrl") else None
+    if isinstance(value, dict) and isinstance(value.get("webSocketDebuggerUrl"), str):
+        return value if value["webSocketDebuggerUrl"] else None
+    return None
+
+
+def _desktop_app(version: dict) -> str:
+    agent = str(version.get("User-Agent", ""))
+    return next((name.rstrip("/") for name in _NOT_BROWSERS if name in agent), "")
+
+
+def _cdp_browser(candidate: Candidate, profile: Path) -> Browser | None:
+    if not _listening(candidate):
+        return None
+    version = _cdp_version(candidate)
+    if version is not None and (
+        _desktop_app(version)
+        or not version["webSocketDebuggerUrl"].endswith(candidate.ws_path)
+    ):
+        return None
+    folder = profile.parent
+    name = folder.parent.name if folder.name == "User Data" else folder.name
+    return Browser(f"cdp:{candidate.port}", name, candidate)
+
+
+def _debug_browsers() -> list[Browser]:
+    browsers: dict[int, Browser] = {}
+    for path in port_files():
+        candidate = read_port_file(path)
+        if candidate is not None and candidate.port not in browsers:
+            browser = _cdp_browser(candidate, path)
+            if browser is not None:
+                browsers[candidate.port] = browser
+    for name, profile in _gecko_profiles():
+        candidate = _bidi_candidate(profile)
+        if candidate is not None and candidate.port not in browsers and _bidi_listening(candidate):
+            browsers[candidate.port] = Browser(f"bidi:{candidate.port}", name, candidate)
+    if DEFAULT_PORT not in browsers:
+        candidate = Candidate("127.0.0.1", DEFAULT_PORT, "")
+        version = _cdp_version(candidate) if _listening(candidate) else None
+        if version is not None:
+            if not _desktop_app(version):
+                name = str(version.get("Browser") or "Chromium")
+                browsers[DEFAULT_PORT] = Browser(f"cdp:{DEFAULT_PORT}", name, candidate)
+        elif _bidi_listening(candidate):
+            bidi = Candidate(candidate.host, candidate.port, "/session")
+            browsers[DEFAULT_PORT] = Browser(f"bidi:{DEFAULT_PORT}", "Firefox-family browser", bidi)
+    return list(browsers.values())
 
 
 def _bidi(candidate: Candidate) -> BidiDriver:
@@ -159,10 +275,9 @@ def connect_candidate(candidate: Candidate) -> CdpDriver | BidiDriver:
         return _bidi(candidate)
     version = _cdp_version(candidate)
     if version is not None:
-        agent = str(version.get("User-Agent", ""))
-        app = next((name for name in _NOT_BROWSERS if name in agent), "")
+        app = _desktop_app(version)
         if app:
-            raise NotABrowser(f"port {candidate.port} belongs to {app.rstrip('/')}, an app, not a browser")
+            raise NotABrowser(f"port {candidate.port} belongs to {app}, an app, not a browser")
         return CdpDriver(version["webSocketDebuggerUrl"], product=str(version.get("Browser", "")))
     return _bidi(candidate)
 
@@ -178,28 +293,44 @@ def _bridge(errors: list[str]) -> BridgeDriver | None:
     return None
 
 
-def connect(spec: str = "") -> CdpDriver | BidiDriver | BridgeDriver:
+def connect(spec: str = "", *, browser: str = "") -> CdpDriver | BidiDriver | BridgeDriver:
     errors: list[str] = []
-    if spec in ("", "bridge"):
-        bridge = _bridge(errors)
-        if bridge is not None:
-            return bridge
-    if spec == "bridge":
-        candidates = []
-    elif spec:
-        candidates = [parse_spec(spec)]
-    else:
-        candidates = [found for found in map(read_port_file, port_files()) if found is not None]
-        candidates.append(Candidate("127.0.0.1", DEFAULT_PORT, ""))
-    for candidate in candidates:
-        if not _listening(candidate):
-            continue
+    if spec and browser:
+        raise EndpointError("This MCP server already has a fixed --browser-endpoint. / У сервера задан фиксированный адрес браузера.")
+    if spec and spec != "bridge":
+        candidate = parse_spec(spec)
         try:
-            return connect_candidate(candidate)
-        except NotABrowser:
-            continue
+            if _listening(candidate):
+                return connect_candidate(candidate)
         except (DriverError, WebSocketError, EndpointError) as error:
             errors.append(f"{candidate.host}:{candidate.port}: {error}")
+    else:
+        bridge = _bridge(errors)
+        if spec == "bridge" and bridge is not None:
+            return bridge
+        options = [] if spec else _debug_browsers()
+        if bridge is not None:
+            options.insert(0, Browser(f"bridge:{bridge.product}", bridge.product, None))
+        chosen = next((option for option in options if option.id == browser), None) if browser else None
+        if not browser and len(options) == 1:
+            chosen = options[0]
+        if chosen is not None and chosen.candidate is None and bridge is not None:
+            return bridge
+        if bridge is not None:
+            bridge.close()
+        if chosen is not None and chosen.candidate is not None:
+            try:
+                return connect_candidate(chosen.candidate)
+            except (DriverError, WebSocketError, EndpointError) as error:
+                raise EndpointError(f"{chosen.name}: {error}") from None
+        if options or browser:
+            listed = "\n".join(f"- {option.name} (browser: {json.dumps(option.id, ensure_ascii=False)})"
+                               for option in options) or "No browsers available / Нет доступных браузеров"
+            reason = ("That browser is no longer available. / Выбранный браузер больше недоступен." if browser else
+                      "Several browsers are available. / Доступно несколько браузеров.")
+            raise EndpointError(f"{reason}\n{listed}\n"
+                                "Ask the user which browser to use. After they answer, retry with its exact browser ID.\n"
+                                "Спроси пользователя, какой браузер использовать. После ответа повтори вызов с его ID в поле browser.")
     if errors:
         raise EndpointError("A browser is listening, but Kvist could not use it:\n" + "\n".join(errors))
     if (bridge_folder() / "bridge.js").is_file():

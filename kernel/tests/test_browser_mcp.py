@@ -298,6 +298,56 @@ def test_the_server_returns_a_look_after_the_batch(fake):
     assert STOPPED.startswith("The person pressed Stop")
 
 
+def test_the_server_asks_which_browser_to_use_and_retries_with_the_selected_id(fake, monkeypatch):
+    driver, _control = fake
+    bridge = FakeDriver()
+    bridge.product = "Waterfox 140"
+    bridge.close = lambda: None
+    zen = endpoint.Candidate("127.0.0.1", 9444, "/session")
+    connections = []
+    monkeypatch.setattr(endpoint, "_bridge", lambda _errors: bridge)
+    monkeypatch.setattr(endpoint, "_debug_browsers", lambda: [endpoint.Browser("bidi:9444", "Zen", zen)])
+    monkeypatch.setattr(endpoint, "connect_candidate", lambda candidate: connections.append(candidate) or driver)
+    replies = queue.Queue()
+    server = Server(Controller(), replies.put)
+    try:
+        server.handle({"method": "tools/call", "id": 1, "params": {"name": "browser_tabs"}})
+        result = replies.get(timeout=2)["result"]
+        message = result["content"][0]["text"]
+        assert result["isError"] and "Ask the user which browser" in message
+        assert 'Zen (browser: "bidi:9444")' in message and "Waterfox 140" in message
+        assert not connections and not bridge.input
+        assert all("browser" in tool["inputSchema"]["properties"] for tool in TOOLS)
+
+        server.handle({"method": "tools/call", "id": 2, "params": {
+            "name": "browser_tabs", "arguments": {"browser": "bidi:9444"},
+        }})
+        assert not replies.get(timeout=2)["result"]["isError"]
+        assert not server.call("browser_snapshot", {})["isError"]
+        assert connections == [zen]
+    finally:
+        server.shutdown()
+
+
+def test_discovery_reads_zen_profiles_and_ignores_stale_bidi_endpoints(tmp_path, monkeypatch):
+    config = tmp_path / "zen"
+    config.mkdir()
+    (config / "profiles.ini").write_text("[Profile0]\nPath=active\n[Profile1]\nPath=closed\n", encoding="utf-8")
+    for name, port in (("active", 9444), ("closed", 9555)):
+        profile = config / name
+        profile.mkdir()
+        (profile / "WebDriverBiDiServer.json").write_text(
+            json.dumps({"ws_host": "127.0.0.1", "ws_port": port}), encoding="utf-8")
+    monkeypatch.setattr(endpoint, "_config_root", lambda: tmp_path)
+    monkeypatch.setattr(endpoint.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(endpoint.sys, "platform", "linux")
+    monkeypatch.setattr(endpoint, "_listening", lambda candidate: candidate.port == 9444)
+    monkeypatch.setattr(endpoint, "_bidi_listening", lambda candidate: candidate.port == 9444)
+
+    assert endpoint._debug_browsers() == [
+        endpoint.Browser("bidi:9444", "Zen", endpoint.Candidate("127.0.0.1", 9444, "/session"))]
+
+
 # --- the real thing ---------------------------------------------------------------------
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>Form</title>
