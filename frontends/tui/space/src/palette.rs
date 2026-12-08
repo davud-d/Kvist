@@ -45,6 +45,8 @@ pub struct Palette {
     pub selection: Color,
     /// Shell mode: the input's frame and the person's own commands in the conversation.
     pub shell: Color,
+    /// Inline and fenced Markdown code. ANSI has no orange, so it uses bright yellow.
+    pub code: Color,
     pub depth: Depth,
 }
 
@@ -63,6 +65,7 @@ impl Palette {
                 added: Color::Rgb(87, 199, 120),
                 selection: Color::Rgb(38, 79, 120),
                 shell: Color::Rgb(214, 51, 140),
+                code: Color::Rgb(255, 164, 90),
                 depth,
             },
             Depth::Indexed => Palette {
@@ -77,6 +80,7 @@ impl Palette {
                 added: Color::Indexed(78),
                 selection: Color::Indexed(24),
                 shell: Color::Indexed(162),
+                code: Color::Indexed(215),
                 depth,
             },
             Depth::Basic => Palette {
@@ -91,6 +95,7 @@ impl Palette {
                 added: Color::LightGreen,
                 selection: Color::Blue,
                 shell: Color::Magenta,
+                code: Color::LightYellow,
                 depth,
             },
         }

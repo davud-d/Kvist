@@ -1,8 +1,6 @@
-// The agent's Markdown as lines of styled text, wrapped to a width, in the
-// interface's three colours: weight, slant and underline do the work that
-// colour does elsewhere.
+// The conversation's Markdown as lines of styled terminal cells.
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -114,9 +112,14 @@ struct Builder<'p> {
     lists: Vec<Option<u64>>,
     item_marker: Option<String>,
     quote: usize,
-    code: Option<String>,
+    code: Option<(String, String)>,
     link: Option<String>,
-    table: Option<Vec<Vec<Spans>>>,
+    table: Option<Table>,
+}
+
+struct Table {
+    alignments: Vec<Alignment>,
+    rows: Vec<Vec<Spans>>,
 }
 
 impl Builder<'_> {
@@ -142,7 +145,7 @@ impl Builder<'_> {
     }
 
     fn gap(&mut self) {
-        if !self.lines.is_empty() && self.lists.is_empty() {
+        if self.lines.last().is_some_and(|line| !line.spans.is_empty()) && self.lists.is_empty() {
             self.lines.push(Line::default());
         }
     }
@@ -153,11 +156,8 @@ impl Builder<'_> {
             self.spans.clear();
             return;
         }
-        let pad = " ".repeat(self.indent());
-        let mut first = self.gutter();
-        let mut rest = self.gutter();
-        first.push((pad.clone(), self.base));
-        rest.push((pad, self.base));
+        let mut rest = self.block_prefix();
+        let mut first = rest.clone();
         if let Some(marker) = self.item_marker.take() {
             let width = marker.width();
             first.push((marker, Style::default().fg(self.palette.gray)));
@@ -168,7 +168,7 @@ impl Builder<'_> {
     }
 
     fn text(&mut self, text: &str) {
-        if let Some(code) = self.code.as_mut() {
+        if let Some((_, code)) = self.code.as_mut() {
             code.push_str(text);
             return;
         }
@@ -176,41 +176,123 @@ impl Builder<'_> {
         self.spans.push((text.to_string(), style));
     }
 
-    fn code_block(&mut self, code: String) {
-        let gutter = Style::default().fg(self.palette.faint);
-        let text = Style::default().fg(self.palette.white);
-        let prefix = vec![(format!("{} ", glyphs().thought), gutter)];
-        for line in code.trim_end_matches('\n').split('\n') {
-            self.lines.extend(wrap(&[(keep_indent(line), text)], self.width, &prefix, &prefix));
+    fn code_block(&mut self, language: &str, code: &str) {
+        let bar = Style::default().fg(self.palette.gray);
+        let text = Style::default().fg(self.palette.code).bg(self.palette.raised);
+        let mut prefix = self.block_prefix();
+        prefix.push((format!("{} ", glyphs().thought), bar));
+        let mut first = prefix.clone();
+        if let Some(marker) = self.item_marker.take() {
+            let at = first.len() - 1;
+            prefix.insert(at, (" ".repeat(marker.width()), self.base));
+            first.insert(at, (marker, bar));
+        }
+        if !language.is_empty() {
+            self.lines.extend(wrap(&[(language.to_string(), bar)], self.width, &first, &prefix));
+            first.clone_from(&prefix);
+        }
+        for line in code.strip_suffix('\n').unwrap_or(code).split('\n') {
+            let line = keep_indent(&line.replace('\t', "    "));
+            self.lines.extend(wrap(&[(line, text)], self.width, &first, &prefix));
+            first.clone_from(&prefix);
         }
     }
 
-    fn end_table(&mut self, rows: Vec<Vec<Spans>>) {
-        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-        let mut widths = vec![0usize; columns];
+    fn block_prefix(&self) -> Spans {
+        let mut prefix = self.gutter();
+        prefix.push((" ".repeat(self.indent()), self.base));
+        prefix
+    }
+
+    fn end_table(&mut self, table: Table) {
+        let Table { alignments, rows } = table;
+        let columns = alignments.len();
+        if columns == 0 || rows.is_empty() {
+            return;
+        }
+        let prefix = self.block_prefix();
+        let available = self.width.saturating_sub(prefix.iter().map(|(t, _)| t.width()).sum());
+        let white = Style::default().fg(self.palette.white);
+        let divider = 3 * (columns - 1);
+        // Each column needs room for at least one wide character. If the grid cannot fit, show records.
+        if available < 2 * columns + divider {
+            let (header, body) = rows.split_first().unwrap();
+            for row in body {
+                for (label, value) in header.iter().zip(row) {
+                    let mut field = label.clone();
+                    field.push((": ".into(), white));
+                    field.extend(value.iter().cloned());
+                    self.lines.extend(wrap(&field, self.width, &prefix, &prefix));
+                }
+                self.lines.push(Line::default());
+            }
+            if body.is_empty() {
+                for cell in header {
+                    self.lines.extend(wrap(cell, self.width, &prefix, &prefix));
+                }
+            } else {
+                self.lines.pop();
+            }
+            return;
+        }
+        let mut widths = vec![1; columns];
         for row in &rows {
-            for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(cell.iter().map(|(t, _)| t.width()).sum());
+            for (cell, width) in row.iter().zip(&mut widths) {
+                *width = (*width).max(cell.iter().map(|(t, _)| t.width()).sum());
             }
         }
-        let rule = Style::default().fg(self.palette.gray);
-        for (r, row) in rows.iter().enumerate() {
-            let mut spans: Spans = Vec::new();
-            for (i, cell) in row.iter().enumerate() {
-                if i > 0 {
-                    spans.push((" │ ".into(), rule));
-                }
-                let used: usize = cell.iter().map(|(t, _)| t.width()).sum();
-                for (t, s) in cell {
-                    let s = if r == 0 { s.add_modifier(Modifier::BOLD) } else { *s };
-                    spans.push((t.clone(), s));
-                }
-                spans.push((" ".repeat(widths[i] - used), self.base));
+        let budget = available - divider;
+        if widths.iter().sum::<usize>() > budget {
+            // Give short columns what they need, sharing the rest between the long ones.
+            let mut order: Vec<usize> = (0..columns).collect();
+            order.sort_by_key(|&i| widths[i]);
+            let mut remaining = budget;
+            for (n, i) in order.into_iter().enumerate() {
+                widths[i] = widths[i].min(remaining / (columns - n));
+                remaining -= widths[i];
             }
-            self.lines.extend(wrap(&spans, self.width, &[], &[]));
+        }
+        let g = glyphs();
+        let separator = format!(" {} ", g.line_v);
+        for (r, row) in rows.iter().enumerate() {
+            let cells: Vec<_> = row.iter().zip(&widths).map(|(cell, &width)| wrap(cell, width, &[], &[])).collect();
+            let height = cells.iter().map(Vec::len).max().unwrap_or(0);
+            for y in 0..height {
+                let mut spans: Vec<_> = prefix.iter().map(|(t, s)| Span::styled(t.clone(), *s)).collect();
+                for (i, (&width, alignment)) in widths.iter().zip(&alignments).enumerate() {
+                    let cell = cells.get(i).and_then(|lines| lines.get(y));
+                    if i + 1 == columns && cell.is_none_or(|line| line.width() == 0) {
+                        if i > 0 {
+                            spans.push(Span::styled(format!(" {}", g.line_v), white));
+                        }
+                        break;
+                    }
+                    if i > 0 {
+                        spans.push(Span::styled(separator.clone(), white));
+                    }
+                    let spare = width.saturating_sub(cell.map_or(0, Line::width));
+                    let left = match alignment {
+                        Alignment::Right => spare,
+                        Alignment::Center => spare / 2,
+                        _ => 0,
+                    };
+                    if left > 0 {
+                        spans.push(Span::raw(" ".repeat(left)));
+                    }
+                    if let Some(cell) = cell {
+                        spans.extend(cell.spans.iter().cloned());
+                    }
+                    if i + 1 < columns && spare > left {
+                        spans.push(Span::raw(" ".repeat(spare - left)));
+                    }
+                }
+                self.lines.push(Line::from(spans));
+            }
             if r == 0 {
-                let total = widths.iter().sum::<usize>() + 3 * columns.saturating_sub(1);
-                self.lines.push(Line::from(Span::styled(glyphs().rule.repeat(total.min(self.width)), rule)));
+                let mut spans: Vec<_> = prefix.iter().map(|(t, s)| Span::styled(t.clone(), *s)).collect();
+                let rule = widths.iter().map(|&w| g.rule.repeat(w)).collect::<Vec<_>>().join("─┼─");
+                spans.push(Span::styled(rule, white));
+                self.lines.push(Line::from(spans));
             }
         }
     }
@@ -225,17 +307,35 @@ impl Builder<'_> {
             Tag::Heading { level, .. } => {
                 self.gap();
                 let marker = if level <= HeadingLevel::H2 { Modifier::BOLD | Modifier::UNDERLINED } else { Modifier::BOLD };
-                self.push_style(|s| s.add_modifier(marker));
+                let color = if level <= HeadingLevel::H2 && self.quote == 0 {
+                    self.base.fg.unwrap_or(self.palette.white)
+                } else {
+                    self.palette.gray
+                };
+                self.push_style(|s| s.fg(color).add_modifier(marker));
             }
             Tag::BlockQuote(_) => {
                 self.gap();
                 self.quote += 1;
-                self.push_style(|s| s.add_modifier(Modifier::ITALIC));
+                let gray = self.palette.gray;
+                self.push_style(|s| s.fg(gray).add_modifier(Modifier::ITALIC));
             }
-            Tag::CodeBlock(_) => {
-                self.flush();
+            Tag::FootnoteDefinition(label) => {
                 self.gap();
-                self.code = Some(String::new());
+                let gray = self.palette.gray;
+                self.push_style(|s| s.fg(gray));
+                self.text(&format!("[{label}] "));
+            }
+            Tag::CodeBlock(kind) => {
+                if self.item_marker.is_none() {
+                    self.flush();
+                    self.gap();
+                }
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or_default().to_string(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((language, String::new()));
             }
             Tag::List(start) => {
                 self.flush();
@@ -263,14 +363,19 @@ impl Builder<'_> {
                 self.link = Some(dest_url.to_string());
                 self.push_style(|s| s.add_modifier(Modifier::UNDERLINED));
             }
-            Tag::Table(_) => {
+            Tag::Table(alignments) => {
                 self.flush();
                 self.gap();
-                self.table = Some(Vec::new());
+                let white = self.palette.white;
+                self.push_style(|s| s.fg(white));
+                self.table = Some(Table { alignments, rows: Vec::new() });
             }
             Tag::TableHead | Tag::TableRow => {
                 if let Some(table) = self.table.as_mut() {
-                    table.push(Vec::new());
+                    table.rows.push(Vec::new());
+                }
+                if matches!(tag, Tag::TableHead) {
+                    self.push_style(|s| s.add_modifier(Modifier::BOLD));
                 }
             }
             Tag::TableCell => self.spans.clear(),
@@ -290,9 +395,13 @@ impl Builder<'_> {
                 self.quote = self.quote.saturating_sub(1);
                 self.styles.pop();
             }
+            TagEnd::FootnoteDefinition => {
+                self.flush();
+                self.styles.pop();
+            }
             TagEnd::CodeBlock => {
-                if let Some(code) = self.code.take() {
-                    self.code_block(code);
+                if let Some((language, code)) = self.code.take() {
+                    self.code_block(&language, &code);
                 }
             }
             TagEnd::List(_) => {
@@ -313,13 +422,17 @@ impl Builder<'_> {
             }
             TagEnd::TableCell => {
                 let cell = std::mem::take(&mut self.spans);
-                if let Some(row) = self.table.as_mut().and_then(|t| t.last_mut()) {
+                if let Some(row) = self.table.as_mut().and_then(|t| t.rows.last_mut()) {
                     row.push(cell);
                 }
             }
+            TagEnd::TableHead => {
+                self.styles.pop();
+            }
             TagEnd::Table => {
-                if let Some(rows) = self.table.take() {
-                    self.end_table(rows);
+                self.styles.pop();
+                if let Some(table) = self.table.take() {
+                    self.end_table(table);
                 }
             }
             _ => {}
@@ -327,8 +440,13 @@ impl Builder<'_> {
     }
 }
 
-/// `markdown` as lines at most `width` cells wide, its text in `base`.
+/// `markdown` wrapped to the chat column, its text in `base`.
 pub fn render(markdown: &str, width: u16, palette: &Palette, base: Style) -> Vec<Line<'static>> {
+    render_with_label(markdown, width, palette, base, None)
+}
+
+/// A label is UI text, not Markdown. Put it after the last paragraph, or on its own line after a block.
+pub fn render_with_label(markdown: &str, width: u16, palette: &Palette, base: Style, label: Option<&str>) -> Vec<Line<'static>> {
     let mut builder = Builder {
         width: usize::from(width.max(8)),
         palette,
@@ -343,16 +461,30 @@ pub fn render(markdown: &str, width: u16, palette: &Palette, base: Style) -> Vec
         link: None,
         table: None,
     };
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for event in Parser::new_ext(markdown, options) {
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES;
+    let mut events = Parser::new_ext(markdown, options).peekable();
+    let mut label = label;
+    while let Some(event) = events.next() {
         match event {
             Event::Start(tag) => builder.start(tag),
-            Event::End(tag) => builder.end(tag),
+            Event::End(tag) => {
+                if tag == TagEnd::Paragraph && events.peek().is_none() && let Some(label) = label.take() {
+                    builder.flush();
+                    let style = Style::default().fg(palette.gray);
+                    if let Some(last) = builder.lines.last_mut().filter(|line| line.width() + 1 + label.width() <= builder.width) {
+                        last.spans.push(Span::styled(format!(" {label}"), style));
+                    } else {
+                        builder.lines.extend(wrap(&[(label.to_string(), style)], builder.width, &[], &[]));
+                    }
+                }
+                builder.end(tag);
+            }
             Event::Text(text) => builder.text(&text),
             Event::Code(code) => {
-                let style = Style::default().fg(palette.white).bg(palette.raised);
+                let style = builder.style().fg(palette.code).bg(palette.raised);
                 builder.spans.push((code.to_string(), style));
             }
+            Event::FootnoteReference(label) => builder.spans.push((format!("[{label}]"), builder.style().fg(palette.gray))),
             Event::SoftBreak => builder.text(" "),
             Event::HardBreak => builder.text("\n"),
             Event::Rule => {
@@ -367,6 +499,10 @@ pub fn render(markdown: &str, width: u16, palette: &Palette, base: Style) -> Vec
         }
     }
     builder.flush();
+    if let Some(label) = label {
+        let label = (label.to_string(), Style::default().fg(palette.gray));
+        builder.lines.extend(wrap(&[label], builder.width, &[], &[]));
+    }
     builder.lines
 }
 
@@ -400,5 +536,44 @@ mod tests {
         let code = plain(&render("```\nif x:\n    go()\n```", 40, &palette, Style::default()));
         assert_eq!(code[1].chars().filter(|c| *c == '\u{a0}').count(), 4);
         assert!(text.iter().any(|l| l.contains("1 │ 22")));
+    }
+
+    #[test]
+    fn headings_inline_code_and_notes_have_distinct_styles() {
+        let palette = Palette::new(Depth::True);
+        let md = "# Main\n\n### Detail\n\n**`command`**[^note]\n\n> Aside\n\n[^note]: Explanation\n\n```rust\n    example()\n```";
+        let lines = render(md, 40, &palette, Style::default().fg(palette.white));
+        let style = |text: &str| lines.iter().flat_map(|line| &line.spans).find(|span| span.content.contains(text)).unwrap().style;
+        assert_eq!(style("Main"), Style::default().fg(palette.white).add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
+        assert_eq!(style("Detail"), Style::default().fg(palette.gray).add_modifier(Modifier::BOLD));
+        assert_eq!(style("command"), Style::default().fg(palette.code).bg(palette.raised).add_modifier(Modifier::BOLD));
+        assert!(style("Aside").add_modifier.contains(Modifier::ITALIC));
+        for text in ["Aside", "[note]", "Explanation", "rust"] {
+            assert_eq!(style(text).fg, Some(palette.gray), "{text}");
+        }
+        assert_eq!(style("example()").fg, Some(palette.code));
+    }
+
+    #[test]
+    fn a_table_wraps_cells_without_moving_columns_or_losing_content() {
+        let palette = Palette::new(Depth::Indexed);
+        let md = "| задача | вес |\n| :--- | ---: |\n| длинное описание | 2 |\n| 界 | 321 |";
+        let lines = render(md, 15, &palette, Style::default().fg(palette.gray));
+        assert_eq!(plain(&lines), ["задача    │ вес", "──────────┼────", "длинное   │   2", "описание  │", "界        │ 321"]);
+        assert!(lines.iter().all(|line| line.width() <= 15));
+        let find = |text: &str| lines.iter().flat_map(|line| &line.spans).find(|span| span.content.as_ref() == text).unwrap().style;
+        assert_eq!(find("задача").fg, Some(palette.white));
+        assert!(find("задача").add_modifier.contains(Modifier::BOLD));
+        assert_eq!(find("длинное").fg, Some(palette.white));
+        assert!(!find("длинное").add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn a_table_with_too_many_columns_becomes_labelled_records() {
+        let palette = Palette::new(Depth::Basic);
+        let md = "| A | B | C |\n| - | - | - |\n| x | y | z |\n| 1 | 2 | `c` |";
+        let lines = render(md, 10, &palette, Style::default());
+        assert_eq!(plain(&lines), ["A: x", "B: y", "C: z", "", "A: 1", "B: 2", "C: c"]);
+        assert_eq!(lines.last().unwrap().spans.last().unwrap().style.fg, Some(palette.code));
     }
 }

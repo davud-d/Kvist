@@ -51,9 +51,11 @@ editing the text or pressing Esc takes that Enter back.
 - **The conversation**, in the middle as in OpenCode: your messages are blue
   bubbles on the right; the agent's words, thinking and calls run down the
   left. Removed lines of a diff are red, added ones green. A call is one row (`→` read, `←` write with `+N −M`, `$` command, `◈`
-  search, `%` page, `◉` browser); a click opens its command output or diff. A
-  line the fast model says about the work (`aside`) is in the text colour with a
-  grey `· summary` after it: it is a summary, not the agent speaking.
+  search, `%` page, `◉` browser); a click opens its command output or diff.
+  Replies and progress summaries (`aside`) both render Markdown: white tables,
+  orange code (bright yellow on 16-colour terminals), bold headings, and grey
+  quotes and footnotes. Tables wrap inside each column and become labelled
+  records if the columns cannot fit. A grey `· summary` marks the summary.
 - **Helpers**, as OpenCode shows its subagents:
   - each is a Task in the conversation, `Reader Task — what it does`, with `↳`
     the call it makes now under it, then `↳ 3 toolcalls · 12s`; when it ends, a

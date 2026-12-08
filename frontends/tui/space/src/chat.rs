@@ -182,13 +182,10 @@ fn said(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palet
     rows.extend(markdown::render(text, width, palette, base).into_iter().map(Row::plain));
 }
 
-/// The aside in the text's own colour, with a grey "· summary" after it: a summary of the work, not the agent speaking.
+/// The aside uses the same Markdown as a reply, with a grey label to tell them apart.
 fn aside(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette) {
-    let spans = [
-        (text.trim().to_string(), Style::default().fg(palette.white)),
-        (" · summary".to_string(), Style::default().fg(palette.gray)),
-    ];
-    rows.extend(wrap(&spans, usize::from(width), &[], &[]).into_iter().map(Row::plain));
+    let base = Style::default().fg(palette.white);
+    rows.extend(markdown::render_with_label(text, width, palette, base, Some("· summary")).into_iter().map(Row::plain));
 }
 
 fn note(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palette) {
@@ -439,6 +436,22 @@ mod tests {
         let rows = layout(&session, 60, &palette);
         assert_eq!(text(&rows), ["checking the tests next · summary"]);
         assert_eq!(rows[0].line.spans.last().map(|s| s.style.fg), Some(Some(palette.gray)));
+    }
+
+    #[test]
+    fn streamed_asides_render_markdown_and_keep_the_label_outside_blocks() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        let now = Instant::now();
+        session.apply(&json!({"type": "aside", "aside_id": "a", "text": "opening `src/", "done": false}), now, false);
+        session.apply(&json!({"type": "aside", "aside_id": "a", "text": "lib.rs`", "done": false}), now, false);
+        let rows = layout(&session, 24, &palette);
+        assert_eq!(text(&rows), ["opening src/lib.rs", "· summary"]);
+        assert!(rows[0].line.spans.iter().any(|span| span.content == "src/lib.rs" && span.style.fg == Some(palette.code)));
+        session.apply(&json!({"type": "aside", "aside_id": "a", "text": "### Output\n\n```\nready\n```", "done": true}), now, false);
+        let rows = layout(&session, 24, &palette);
+        assert_eq!(text(&rows), ["Output", "", &format!("{} ready", glyphs().thought), "· summary"]);
+        assert!(rows.last().unwrap().line.spans.iter().all(|span| span.style.fg == Some(palette.gray)));
     }
 
     #[test]
