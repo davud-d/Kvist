@@ -24,3 +24,12 @@ def is_system_workspace(workspace: str | Path) -> bool:
         return Path(workspace).resolve() == system_workspace_path().resolve()
     except (OSError, RuntimeError):
         return False
+
+
+def is_system_workspace_project(workspace: Path) -> bool:
+    """Recognise project directories under the configured workspace, excluding private state."""
+    try:
+        relative = workspace.resolve().relative_to(system_workspace_path().resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return all(part.casefold() != ".kvist" for part in relative.parts)

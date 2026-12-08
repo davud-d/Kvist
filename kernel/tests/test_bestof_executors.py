@@ -1042,3 +1042,19 @@ def test_an_executors_sandbox_protects_the_notebooks_and_its_attempt_to_write_on
     assert pool.get("e1").agent.executor.protect_instruction_files is True
     assert (pool.get("e1").workspace / "KVIST.md").read_text(encoding="utf-8") == "the user's notes\n"
     assert pool.summary("e1")["diff"] == {"files": 0, "added": 0, "removed": 0}
+
+
+@pytest.mark.parametrize("subdir", ["", "project"])
+def test_git_and_shell_in_system_workspace_projects(tmp_path, monkeypatch, subdir):
+    config = tmp_path / ".kvist"
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(config))
+    folder = config / "workspace" / subdir
+    folder.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / "note.txt").write_text("hello", encoding="utf-8")
+    sandbox = SafeExecutor(folder, approvals=DenyApprovalGate())
+
+    status = sandbox.execute(AgentCommand("verify", Action("git_status", {})))
+    assert status.data["git_available"] and "note.txt" in status.data["stdout"], status.data
+    read = _shell(sandbox, [*READ, str(folder / "note.txt")])
+    assert read.data["stdout"].strip() == "hello", read.data

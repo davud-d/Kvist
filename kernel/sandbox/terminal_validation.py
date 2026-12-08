@@ -524,7 +524,13 @@ class ArgumentValidationMixin:
             # Secret paths are forbidden for every command, including
             # read-only ones, on both relative and absolute paths.
             self._check_secret_token(token)
-            if _INTERNAL_TOKEN_RE.search(token.replace("\\", "/")):
+            internal_path = token.replace("\\", "/")
+            if self.workspace_inside_kvist and _INTERNAL_TOKEN_RE.search(internal_path):
+                raw = Path(token)
+                if raw.is_absolute() and raw.is_relative_to(self.workspace):
+                    self._resolve_workspace_reference(token, self.workspace, "command argument")
+                    internal_path = raw.relative_to(self.workspace).as_posix()
+            if _INTERNAL_TOKEN_RE.search(internal_path):
                 raise HardDenyError("Hard security denial: access to internal .kvist paths is forbidden")
 
             # Reapply path-boundary checks to attached option/response values;

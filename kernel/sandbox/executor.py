@@ -51,7 +51,7 @@ from kernel.session.change_journal import (
 )
 from kernel.session.durable_json import JsonStorageError, exclusive_storage_lock
 from kernel.config.env_utils import read_float_env, read_int_env
-from kernel.config.system_workspace import is_system_workspace
+from kernel.config.system_workspace import is_system_workspace_project
 from kernel.protocol.protocol import AgentCommand
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
@@ -289,7 +289,7 @@ class SafeExecutor:
         self.scratchpad = scratchpad or Scratchpad()
         self.workspace = Path(workspace).expanduser().resolve()
         # The system folder is ~/.kvist/workspace: its own path contains ".kvist" too.
-        workspace_inside_kvist = workspace_inside_kvist or is_system_workspace(self.workspace)
+        workspace_inside_kvist = workspace_inside_kvist or is_system_workspace_project(self.workspace)
         self.workspace_inside_kvist = workspace_inside_kvist
         self.workspace.mkdir(parents=True, exist_ok=True)
         # Extra directories the read-only actions may leave the workspace for.
