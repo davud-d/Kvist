@@ -31,7 +31,9 @@ docs, tests, CI and style. Kvist is in beta and has no newer tag yet.
   (a Rust terminal interface over a photo), a voice frontend, Kvist Desktop,
   a tablet layout for the phone page, an Android companion app, a first-run setup
   screen and an installer screen for `curl | bash`, a web client, a Zed
-  integration, inline completion and commit message generation in the IDE plugins.
+  integration, inline completion (a fill-in-the-middle code model where the
+  provider's API has one: Inception, DeepSeek) and commit message generation in
+  the IDE plugins.
 - **Remote and platforms.** A core on a server that outlives its frontends over
   ssh (PuTTY's `plink` on Windows), an experimental FreeBSD, OpenBSD and NetBSD
   run, a Termux build.

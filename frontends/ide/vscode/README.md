@@ -14,7 +14,7 @@ The agent runs on your machine as a bundled program. It talks to the model provi
 
 - A chat panel in the secondary side bar, also available as an editor tab. Streamed answers, file edits shown as diffs, and a question box when the agent needs a decision.
 - Commit messages. Click the sparkle icon in Source Control and the message is written from your staged diff and the style of your recent commits.
-- Inline completion. Ghost text from your configured fast model.
+- Inline completion. Ghost text from a fill-in-the-middle code model when your provider's API has one (Inception: `mercury-edit-2`; DeepSeek: its `/beta/completions` endpoint), otherwise from your configured fast model.
 - Selection actions in the editor context menu under Kvist: Rewrite as Senior, Translate Selection, Explain and Fix. Each opens a diff and applies nothing until you press Apply.
 - The same agent in a terminal, started from the Command Palette with `Kvist: Open Kvist in Terminal`.
 
@@ -57,7 +57,7 @@ The Claude-style interface follows the layout of Claude Code: a transcript with 
 
 Inline suggestions go to a separate `kvist --complete-server` process, so a running agent task never delays them. A manual inline-suggestion request skips the pause.
 
-When the text you typed is wrong (a typo, a stale name), Kvist can suggest a replacement and VS Code can show the old text struck through. That display needs a VS Code proposed API, which the Marketplace does not allow in a published extension. To get it, install the package ending in `-proposals.vsix` from the [GitHub releases](https://github.com/davud-d/Kvist/releases) and start VS Code with `--enable-proposed-api kvist.kvist` (or add `"enable-proposed-api": ["kvist.kvist"]` to `argv.json`). Without it, the same suggestion appears as ordinary ghost text or not at all. A newly entered API key needs a window reload.
+When the text you typed is wrong (a typo, a stale name) and you trigger the suggestion yourself, Kvist can suggest a replacement and VS Code can show the old text struck through; suggestions while typing only continue. That display needs a VS Code proposed API, which the Marketplace does not allow in a published extension. To get it, install the package ending in `-proposals.vsix` from the [GitHub releases](https://github.com/davud-d/Kvist/releases) and start VS Code with `--enable-proposed-api kvist.kvist` (or add `"enable-proposed-api": ["kvist.kvist"]` to `argv.json`). Without it, the same suggestion appears as ordinary ghost text or not at all. A newly entered API key needs a window reload.
 
 ## Requirements
 

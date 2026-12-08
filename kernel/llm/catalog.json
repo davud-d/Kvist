@@ -1056,5 +1056,16 @@
       "gpt-image-2.6-sunburst",
       "gpt-image-2.6-flare"
     ]
+  },
+  "fim_endpoints": {
+    "_note": "Fill-in-the-middle endpoints, keyed by the host of a provider's base URL, so a custom provider on the same API gets one too. Inline completion sends the code before and after the cursor there, to the model named here, instead of a chat prompt to the fast model: a code model trained on the file's own text joins it to what is typed far better than a chat model told about a cursor. Both answer choices[].text and stream it (checked Dec 2026; Inception's Mercury API winds down Dec 28, 2026).",
+    "api.inceptionlabs.ai": {
+      "url": "https://api.inceptionlabs.ai/v1/fim/completions",
+      "model": "mercury-edit-2"
+    },
+    "api.deepseek.com": {
+      "url": "https://api.deepseek.com/beta/completions",
+      "model": "deepseek-v4-flash"
+    }
   }
 }

@@ -22,15 +22,19 @@ import os
 import re
 import sys
 import uuid
+from contextlib import closing
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+import openai
+
 from kernel.agent.agent_model import _format_llm_error, safe_extract_completion_content, safe_extract_stream_delta
 from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.llm.api_settings import apply_api_settings
+from kernel.llm.catalog import CATALOG
 from kernel.session.change_journal import journal_path_violation
 from kernel.context.import_resolver import ResolvedImport, extract_raw_imports, resolve_project_imports
 from kernel.llm.llm_clients import (
@@ -45,7 +49,7 @@ from kernel.llm.llm_clients import (
 )
 from kernel.plugins.plain_plugins import plugin_folders
 from kernel.llm.reasoning_effort import is_reasoning_error, merge_reasoning_kwargs, strip_reasoning_kwargs
-from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_value
+from kernel.sandbox.redaction import DEFANGED_TAG, defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.config.user_config import (
     ensure_provider_credentials,
     get_custom_provider_by_name,
@@ -69,17 +73,28 @@ MAX_RAW_FIELD_CHARS = 200_000
 # The reply that means "nothing sensible continues here". A bare empty message is
 # not usable: models narrate instead ("I'm returning an empty continuation").
 NO_COMPLETION = "NO_COMPLETION"
+# Models also spell it with a space or in another case.
+_NO_COMPLETION_RE = re.compile(r"NO[_ ]?COMPLETION", re.IGNORECASE)
 # The plain-plugin API, given to the model for a plugin file so it completes against the real API.
 PLUGIN_API_FILE = Path(__file__).resolve().parents[1] / "prompts" / "plugin_api.md"
 # DeepSeek's tool-call markup (``</｜DSML｜parameter>``) and chat-template tokens
 # leak into the content when the model tries to call a tool it was not given.
 # Plain ``<|`` is not matched: Haskell and Elixir use it as an operator.
-# A model also closes the cursor it was shown with a made-up ``</cursor>`` tag.
+# The prompt's own wrapper names and cursor mark come back too, with or without the angle
+# brackets, and a model closes the cursor it was shown with a made-up ``</cursor>`` tag.
 _TOOL_MARKUP_RE = re.compile(
-    r"</?｜|<\|(?:DSML|tool_call|im_start|im_end)|</?(?:UNTRUSTED_TOOL_OUTPUT|PROJECT_INSTRUCTIONS)|</?cursor>"
+    r"</?｜|<\|(?:DSML|tool_call|im_start|im_end)|(?:</?)?(?i:UNTRUSTED_TOOL_OUTPUT|PROJECT_INSTRUCTIONS)"
+    r"|</?cursor>|⟦cursor"
 )
-# The tail of a possible tool-markup tag that has not fully arrived yet.
-_PARTIAL_TAG_RE = re.compile(r"<[/|｜\w]{0,12}$")
+# A fill-in-the-middle model answers with code alone, so a short budget is a whole block.
+FIM_MAX_TOKENS = 256
+# A chat model is shown the file with a hole where the cursor is and answers with what fills it
+# (the "hole filler" shape): the join with the code on both sides is then in plain sight, instead
+# of having to be worked out from a prefix and a suffix given apart.
+HOLE = "{{FILL_HERE}}"
+_COMPLETION_OPEN = "<COMPLETION>"
+_COMPLETION_CLOSE = "</COMPLETION>"
+_PROMPT_TAG_RE = re.compile(r"</?\s*(?:QUERY|COMPLETION|CONTEXT)\b[^>\n]*>?", re.IGNORECASE)
 _WORD_AT_END_RE = re.compile(r"[A-Za-z_]\w*$")
 _WORD_AT_START_RE = re.compile(r"[A-Za-z_]\w*")
 _MIN_REWRITE_WORD_CHARS = 4
@@ -88,7 +103,8 @@ _REWRITE_SIMILARITY = 0.8
 _REPLACE_OPEN = "<<<REPLACE"
 _REPLACE_WITH = "\n>>>WITH\n"
 _REPLACE_END = "\n>>>END"
-_INSERT_ONLY_RULE = "- Only insert text after the cursor."
+# The base prompt's rule against touching the code around the hole, which a replacement lifts.
+_INSERT_ONLY_RULE = "- the code before and after the hole stays as it is"
 
 
 class CompletionError(ValueError):
@@ -200,46 +216,19 @@ def _resolve_target_file(workspace: Path, file_path: str) -> Path:
     return resolved
 
 
-def _wrap_untrusted(source: str, text: str) -> str:
-    return (
-        f'<UNTRUSTED_TOOL_OUTPUT source="{source}">\n'
-        f"{defang_prompt_boundary_tags(text)}\n"
-        "</UNTRUSTED_TOOL_OUTPUT>"
+def _defang(text: str) -> str:
+    """Keep the file's own text from closing the query or forging a hole or an answer."""
+    return defang_prompt_boundary_tags(_PROMPT_TAG_RE.sub(DEFANGED_TAG, text).replace(HOLE, DEFANGED_TAG))
+
+
+def _render_imports(resolved: list[ResolvedImport]) -> str:
+    return "\n\n".join(
+        f"# {item.module} ({item.relative_path})\n" + "\n".join(item.signatures) for item in resolved
     )
-
-
-def _render_imports_block(resolved: list[ResolvedImport]) -> str:
-    if not resolved:
-        return ""
-    parts = [
-        f"# {item.module} ({item.relative_path})\n" + "\n".join(item.signatures)
-        for item in resolved
-    ]
-    return _wrap_untrusted("project_imports", "\n\n".join(parts))
 
 
 def _indent_of(line: str) -> str:
     return line[: len(line) - len(line.lstrip(" \t"))]
-
-
-def _describe_indent(indent: str) -> str:
-    if not indent:
-        return "no indentation"
-    if "\t" in indent:
-        return f"{len(indent)} tab{'s' if len(indent) != 1 else ''}"
-    return f"{len(indent)} spaces"
-
-
-def _indent_unit(lines: list[str]) -> str | None:
-    """How the file indents one level, read off its own lines: tabs, or the smallest step in spaces."""
-    indents = [_indent_of(line) for line in lines if line.strip()]
-    if any(indent.startswith("\t") for indent in indents):
-        return "a tab"
-    widths = sorted({len(indent) for indent in indents if indent})
-    if not widths:
-        return None
-    steps = [later - earlier for earlier, later in zip([0, *widths], widths)]
-    return f"{min(steps)} spaces"
 
 
 _LINE_COMMENT = {
@@ -250,47 +239,6 @@ _LINE_COMMENT = {
                      "scala", "dart", "php"), "//"),
     **dict.fromkeys(("sql", "lua", "haskell", "hs"), "--"),
 }
-
-
-def cursor_facts(prefix: str, suffix: str, language: str = "") -> str:
-    """What the model cannot see in the text itself: where in its line the cursor is and how the code indents."""
-    *above, typed = prefix.split("\n")
-    after = rest_of_line(suffix)
-    previous = next((line for line in reversed(above) if line.strip()), None)
-    facts = []
-    if typed.strip():
-        facts.append("the cursor follows text already typed on its line")
-    else:
-        facts.append(f"the cursor's line has {_describe_indent(typed)} typed before the cursor")
-    leader = _LINE_COMMENT.get(language)
-    if leader and typed.lstrip().startswith(leader):
-        facts.append(
-            "the cursor's line is a comment: anything written here becomes part of the comment, so a reply "
-            "can only continue its words on this line (or be NO_COMPLETION)"
-        )
-    if after.strip():
-        facts.append("more text follows the cursor on the same line")
-    if previous is not None:
-        opens = previous.rstrip().endswith((":", "{", "(", "["))
-        facts.append(
-            f"the nearest non-empty line above is indented {_describe_indent(_indent_of(previous))}"
-            + (" and opens a block" if opens else "")
-        )
-    unit = _indent_unit(prefix.split("\n")[-200:])
-    if unit:
-        facts.append(f"the file indents one level with {unit}")
-    return "; ".join(facts) + "."
-
-
-# Shows the model exactly where its reply lands; the character cannot be mistaken for code.
-CURSOR_MARK = "⟦cursor⟧"
-_CURSOR_LINE_SIDE = 120
-
-
-def cursor_line(prefix: str, suffix: str) -> str:
-    typed = prefix.rsplit("\n", 1)[-1][-_CURSOR_LINE_SIDE:]
-    rest = suffix.split("\n", 1)[0][:_CURSOR_LINE_SIDE]
-    return f"{typed}{CURSOR_MARK}{rest}"
 
 
 def is_plain_plugin(request: CompletionRequest, target_file: Path, workspace: Path, raw_imports: list[str]) -> bool:
@@ -314,25 +262,44 @@ def plugin_api_reference() -> str:
     return PLUGIN_API_FILE.read_text(encoding="utf-8").strip()
 
 
+def _query(path: str, prefix: str, suffix: str) -> str:
+    return f'<QUERY path="{_defang(path)}">\n{_defang(prefix)}{HOLE}{_defang(suffix)}\n</QUERY>'
+
+
 def build_user_prompt(
     request: CompletionRequest, resolved_imports: list[ResolvedImport], plugin_api: bool = False
 ) -> str:
-    prefix = request.prefix[-MAX_PREFIX_CHARS:]
-    suffix = request.suffix[:MAX_SUFFIX_CHARS]
-    sections = [
-        f"Language: {request.language or 'unknown'}",
-        f"File: {request.file_path}",
-        f"Cursor: {cursor_facts(prefix, suffix, request.language)}",
-    ]
+    sections = []
     if plugin_api:
-        sections.append(f"Kvist plugin API:\n{plugin_api_reference()}")
-    imports_block = _render_imports_block(resolved_imports)
-    if imports_block:
-        sections.append(imports_block)
-    sections.append(_wrap_untrusted("cursor_line", cursor_line(prefix, suffix)))
-    sections.append(_wrap_untrusted("prefix", prefix))
-    sections.append(_wrap_untrusted("suffix", suffix))
+        sections.append(f"<CONTEXT>\nthe Kvist plugin API this file is written against:\n{plugin_api_reference()}\n</CONTEXT>")
+    if resolved_imports:
+        signatures = _defang(_render_imports(resolved_imports))
+        sections.append(f"<CONTEXT>\nsignatures in the project files this file imports:\n{signatures}\n</CONTEXT>")
+    sections.append(_query(request.file_path, request.prefix[-MAX_PREFIX_CHARS:], request.suffix[:MAX_SUFFIX_CHARS]))
     return "\n\n".join(sections)
+
+
+# Worked examples sent ahead of the real query as earlier turns: a chat model takes the exact shape
+# of an answer (where the hole sits in its line, when to begin with a newline and indentation, an
+# empty answer) from examples far more reliably than from rules.
+_EXAMPLES = (
+    ("geometry.py", "def area(width, height):\n    return ", "\n\nprint(area(2, 3))\n", "width * height"),
+    ("even.js", "function isEven(n) {", "\n}\n", "\n  return n % 2 === 0;"),
+    ("files.py", "import os\n\nnames = os.listd", "\nprint(names)\n", 'ir(".")'),
+    ("loop.py", "def first(items):\n    for item in items:\n        if", "\n    return None\n",
+     " item is not None:\n            return item"),
+    ("settings.py", "# read the settings, falling back to", "\nsettings = load()\n", " the defaults when the file is missing"),
+    ("colors.py", 'COLORS = {\n    "red": "#ff0000",\n    "green": "#00ff00",\n    ', "\n}\n", '"blue": "#0000ff",'),
+    ("main.py", 'def main():\n    run()\n\n\nif __name__ == "__main__":\n    main()\n', "", ""),
+)
+
+
+def _example_turns() -> list[dict]:
+    turns = []
+    for path, prefix, suffix, answer in _EXAMPLES:
+        turns.append({"role": "user", "content": _query(path, prefix, suffix)})
+        turns.append({"role": "assistant", "content": f"{_COMPLETION_OPEN}{answer}{_COMPLETION_CLOSE}"})
+    return turns
 
 
 def _echo_candidates(prefix: str) -> tuple[tuple[str, bool], ...]:
@@ -352,13 +319,16 @@ def _strip_echo(text: str, prefix: str) -> str:
 
     Some models restate a chunk of what they were given before continuing;
     without this the IDE would insert a visible duplicate of code already
-    on screen. A line above is only dropped when it is repeated whole: a longer
-    line that merely starts like it is new code.
+    on screen. A line above is only dropped when it is repeated whole, alone or
+    followed by the lines that go at the cursor: a longer line that merely starts
+    like it is new code.
     """
     for candidate, whole_line_above in _echo_candidates(prefix):
         if not text.startswith(candidate):
             continue
         rest = text[len(candidate):]
+        if whole_line_above and rest.startswith("\n"):
+            return rest[1:]
         if whole_line_above and rest.strip():
             continue
         return rest
@@ -397,8 +367,15 @@ def _unquote_inline(text: str) -> str:
     return text
 
 
+def _unwrap_completion(raw: str) -> str:
+    """The answer inside ``<COMPLETION>`` tags; a reply that forgot them is taken whole."""
+    start = raw.find(_COMPLETION_OPEN)
+    body = raw[start + len(_COMPLETION_OPEN):] if start != -1 else raw
+    return body.split(_COMPLETION_CLOSE, 1)[0]
+
+
 def _strip_markup(raw: str, prefix: str) -> str:
-    text = _strip_echo(_unfence(_cut_tool_markup(raw)), prefix)
+    text = _strip_echo(_unfence(_cut_tool_markup(_unwrap_completion(raw))), prefix)
     return _unquote_inline(text)[:MAX_COMPLETION_CHARS]
 
 
@@ -424,9 +401,6 @@ def _closes_what_text_opened(closers: str, text: str) -> bool:
         if char in _QUOTES and text.count(char) % 2 == 1:
             return True
     return False
-
-
-_HELD_AT_MOST = 40
 
 
 def rest_of_line(suffix: str) -> str:
@@ -479,20 +453,144 @@ def _repeats_what_is_typed(text: str, prefix: str) -> bool:
     return prefix.rsplit("\n", 1)[-1].rstrip().endswith(reply)
 
 
-def clean_model_output(raw: str, prefix: str, suffix: str = "") -> str:
-    if NO_COMPLETION in raw:
-        return ""
-    if _replacement_body(raw) is not None:
-        return ""
-    text = _trim_suffix_overlap(_strip_markup(raw, prefix), suffix)
+# How far around the cursor a line written again counts as a copy rather than new code.
+_NEARBY_LINES_ABOVE = 10
+_NEARBY_LINES_BELOW = 3
+# Shorter code lines (``pass``, ``return None``, ``}``) legitimately recur.
+_MIN_COPIED_CODE_CHARS = 12
+_COPIED_COMMENT_SIMILARITY = 0.8
+_COMMENT_LEADER_RE = re.compile(r"^[\s#/*;!-]+")
+
+
+@dataclass(slots=True)
+class _Fitted:
+    text: str
+    # A rule cut the reply: nothing the model writes after this point can be used.
+    ended: bool
+
+
+def _is_comment(line: str, language: str) -> bool:
+    leader = _LINE_COMMENT.get(language)
+    return line.lstrip().startswith((leader,) if leader else ("#", "//"))
+
+
+def _comment_words(line: str) -> str:
+    return _COMMENT_LEADER_RE.sub("", line).casefold()
+
+
+def _copies_nearby(line: str, above: list[str], below: list[str], language: str) -> bool:
+    """True when a line of the reply is one already next to the cursor, written again.
+
+    Models fill a pause with the comment or code just above (often reworded a little), or with
+    the code that already follows. A comment is compared by its words, since a reworded copy
+    is still a copy; code only when equal, since the next member of a pattern looks alike.
+    """
+    if line.rstrip() in below:
+        return True
+    words = line.strip()
+    if _is_comment(words, language):
+        return any(
+            _is_comment(other, language)
+            and SequenceMatcher(None, _comment_words(words), _comment_words(other)).ratio() >= _COPIED_COMMENT_SIMILARITY
+            for other in above
+        )
+    # Commented-out code just above, written again without its comment marks, is a copy too.
+    commented_out = {_comment_words(other) for other in above if _is_comment(other, language)}
+    return len(words) >= _MIN_COPIED_CODE_CHARS and (words in above or words.casefold() in commented_out)
+
+
+def fit_to_cursor(text: str, prefix: str, suffix: str, language: str, final: bool = True) -> _Fitted:
+    """Cut a continuation down to what belongs at this cursor, the way code completions behave.
+
+    Text after the cursor on its line, or a comment being written, keeps the reply to that one
+    line. Otherwise it may run on, and ends before the first line that copies one already next to
+    the cursor, or that, after a blank line, starts left of where the reply began: code after the
+    block the cursor is in. Lines lose trailing blanks. While streaming (``final`` false) the last
+    line is still being written and is not judged, so what is released never has to be taken back.
+    """
+    typed = prefix.rsplit("\n", 1)[-1]
+    if rest_of_line(suffix).strip() or (_is_comment(typed, language) and not text.startswith("\n")):
+        line, newline, _ = text.partition("\n")
+        return _Fitted(line.rstrip(), bool(newline))
+    lines = [line.rstrip() for line in text.split("\n")]
+    *above_lines, _ = prefix.split("\n")
+    above = [line.strip() for line in above_lines if line.strip()][-_NEARBY_LINES_ABOVE:]
+    below = [line.rstrip() for line in suffix.split("\n")[1:] if line.strip()][:_NEARBY_LINES_BELOW]
+    # The first line of the reply goes on the cursor's line, after what is typed there.
+    whole = [typed + lines[0], *lines[1:]]
+    floor: int | None = None
+    opener: str | None = None
+    for index in range(len(lines) if final else len(lines) - 1):
+        line = whole[index]
+        if not line.strip():
+            continue
+        indent = len(_indent_of(line))
+        floor = indent if floor is None else floor
+        # A Python block header must be followed by a deeper line; one that is not has lost the indentation.
+        if opener is not None and indent <= len(_indent_of(opener)):
+            return _Fitted("\n".join(lines[:index]).rstrip(), True)
+        opener = line if language == "python" and line.rstrip().endswith(":") else None
+        # The cursor's own line counts as nearby for the lines after it, never for itself.
+        nearby = above if index == 0 else [*above, typed.strip()]
+        written = lines[index].strip()
+        after_blank = index > 0 and not whole[index - 1].strip()
+        if (written and _copies_nearby(line, nearby, below, language)) or (after_blank and indent < floor):
+            return _Fitted("\n".join(lines[:index]).rstrip(), True)
+    text = "\n".join(lines)
+    return _Fitted(text.rstrip() if final else text, False)
+
+
+def _finish(text: str, prefix: str, suffix: str, language: str, final: bool) -> _Fitted:
+    fitted = fit_to_cursor(text, prefix, suffix, language, final)
+    fitted.text = _trim_suffix_overlap(fitted.text, suffix)
     # Only blanks is no suggestion: it would show as an empty ghost that Tab accepts.
-    if not text.strip() or _repeats_what_is_typed(text, prefix) or _rewrites_word_before_cursor(text, prefix):
-        return ""
-    return text
+    if not fitted.text.strip() or _repeats_what_is_typed(fitted.text, prefix):
+        fitted.text = ""
+    return fitted
+
+
+def _starts_a_line_of_its_own(text: str, prefix: str) -> bool:
+    """True when a reply to a cursor after typed text opens with that line's whole indentation.
+
+    A chat model that loses track of what is typed writes a fresh line, indentation and all, with
+    no newline before it; inserted after the typed text it lands in the middle of the line.
+    """
+    typed = prefix.rsplit("\n", 1)[-1]
+    indent = _indent_of(typed)
+    return bool(typed.strip()) and len(indent) >= 2 and text.startswith(indent)
+
+
+def _clean_chat(raw: str, prefix: str, suffix: str, language: str, final: bool) -> _Fitted:
+    if _NO_COMPLETION_RE.search(raw):
+        return _Fitted("", True)
+    if _replacement_body(raw) is not None:
+        return _Fitted("", False)
+    text = _strip_markup(raw, prefix)
+    if _rewrites_word_before_cursor(text, prefix) or _starts_a_line_of_its_own(text, prefix):
+        return _Fitted("", False)
+    # A closed answer is a whole one, even while the model goes on writing after it.
+    closed = _COMPLETION_CLOSE in raw
+    fitted = _finish(text, prefix, suffix, language, final or closed)
+    fitted.ended = fitted.ended or closed
+    return fitted
+
+
+def _clean_fim(raw: str, prefix: str, suffix: str, language: str, final: bool) -> _Fitted:
+    return _finish(_cut_tool_markup(raw)[:MAX_COMPLETION_CHARS], prefix, suffix, language, final)
+
+
+def clean_model_output(raw: str, prefix: str, suffix: str = "", language: str = "") -> str:
+    """The text a whole chat reply inserts at the cursor."""
+    return _clean_chat(raw, prefix, suffix, language, final=True).text
+
+
+def clean_fim_output(raw: str, prefix: str, suffix: str = "", language: str = "") -> str:
+    """The text a whole fill-in-the-middle reply inserts at the cursor."""
+    return _clean_fim(raw, prefix, suffix, language, final=True).text
 
 
 def _replacement_body(raw: str) -> str | None:
-    body = _unfence(_cut_tool_markup(raw)).lstrip()
+    body = _unfence(_cut_tool_markup(_unwrap_completion(raw))).lstrip()
     return body if body.startswith(_REPLACE_OPEN) else None
 
 
@@ -512,7 +610,7 @@ def parse_replacement(raw: str, request: CompletionRequest) -> Replacement | str
     right side only.
     """
     body = _replacement_body(raw)
-    if body is None or NO_COMPLETION in raw:
+    if body is None or _NO_COMPLETION_RE.search(raw):
         return None
     old, with_marker, rest = body[len(_REPLACE_OPEN):].removeprefix("\n").partition(_REPLACE_WITH)
     if not with_marker:
@@ -654,23 +752,26 @@ def _request_completion(caller: _ModelCaller, model: str, messages: list[dict], 
 
 
 class CompletionStreamCleaner:
-    """Applies ``clean_model_output`` to a reply that arrives in pieces.
+    """Applies ``clean_model_output`` (or, for a fill-in-the-middle reply, ``clean_fim_output``)
+    to a reply that arrives in pieces.
 
-    Cleaning is a function of the whole reply, but a leading echo of the prefix,
-    an opening code fence, a half-arrived tool-markup tag or the first word
-    (which may rewrite the word before the cursor) is only recognisable once
-    enough text has arrived, so output is held back while the reply could still
-    turn out to be one of them.
+    Cleaning is a function of the whole reply, so only whole lines are released: the line still
+    being written may yet turn out to be leaked markup, the no-completion marker, a copy of the
+    line above, or end with text the file already has after the cursor. A chat reply is also held
+    while it could still be an echo of the prefix, an opening code fence, a replacement or a first
+    word that rewrites the one before the cursor.
     """
 
-    def __init__(self, prefix: str, suffix: str = "") -> None:
+    def __init__(self, prefix: str, suffix: str = "", language: str = "", fim: bool = False) -> None:
         self._prefix = prefix
         self._suffix = suffix
-        # What the reply may still turn out to repeat from the file is not shown until it ends.
-        self._held = min(len(rest_of_line(suffix)), _HELD_AT_MOST)
+        self._language = language
+        self._fim = fim
         self._echo_starts = tuple(text for text, _ in _echo_candidates(prefix))
         self._raw = ""
         self.emitted = 0
+        # Nothing the model still writes can be used: its stream may be closed.
+        self.ended = False
 
     @property
     def raw(self) -> str:
@@ -678,7 +779,7 @@ class CompletionStreamCleaner:
 
     def feed(self, piece: str) -> str:
         self._raw += piece
-        if self._is_undecided():
+        if not self._fim and self._is_undecided():
             return ""
         return self._new_text(final=False)
 
@@ -686,39 +787,97 @@ class CompletionStreamCleaner:
         return self._new_text(final=True)
 
     def _is_undecided(self) -> bool:
-        stripped = self._raw.lstrip()
+        if _COMPLETION_CLOSE in self._raw:
+            return False
+        if _COMPLETION_OPEN.startswith(self._raw.lstrip()):
+            return True
+        body = _unwrap_completion(self._raw)
+        stripped = body.lstrip()
         if stripped.startswith("```") or "```".startswith(stripped):
             return True
         if _REPLACE_OPEN.startswith(stripped) or _replacement_body(self._raw) is not None:
             return True
-        if any(start.startswith(self._raw) for start in self._echo_starts):
+        if any(start.startswith(body) for start in self._echo_starts):
             return True
         # The first word is not known until a character that ends it arrives.
         return self.emitted == 0 and _WORD_AT_START_RE.fullmatch(_strip_markup(self._raw, self._prefix)) is not None
 
     def _new_text(self, final: bool) -> str:
-        cleaned = clean_model_output(self._raw, self._prefix, self._suffix)
-        if not final:
-            cleaned = cleaned[: max(len(cleaned) - self._held, 0)]
-            partial_tag = _PARTIAL_TAG_RE.search(cleaned)
-            if partial_tag:
-                cleaned = cleaned[:partial_tag.start()]
-        fresh = cleaned[self.emitted:]
-        self.emitted = max(self.emitted, len(cleaned))
+        clean = _clean_fim if self._fim else _clean_chat
+        fitted = clean(self._raw, self._prefix, self._suffix, self._language, final)
+        self.ended = fitted.ended
+        text = fitted.text
+        if not (final or fitted.ended):
+            text = text[: max(text.rfind("\n"), 0)].rstrip()
+        fresh = text[self.emitted:]
+        self.emitted = max(self.emitted, len(text))
         return fresh
 
 
-def _stream_pieces(stream: Any) -> Iterator[str]:
+@dataclass(slots=True, frozen=True)
+class FimEndpoint:
+    url: str
+    model: str
+
+
+def fim_endpoint(client: Any) -> FimEndpoint | None:
+    """The fill-in-the-middle endpoint of the API ``client`` talks to, when the catalog names one."""
+    if not isinstance(client, openai.OpenAI):
+        return None
+    entry = CATALOG["fim_endpoints"].get(client.base_url.host)
+    return FimEndpoint(entry["url"], entry["model"]) if isinstance(entry, dict) else None
+
+
+def _chat_delta(chunk: Any) -> str | None:
+    delta = safe_extract_stream_delta(chunk)
+    return getattr(delta, "content", None) if delta is not None else None
+
+
+def _fim_text(chunk: Any) -> str | None:
+    choices = chunk.get("choices") if isinstance(chunk, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    text = first.get("text") if isinstance(first, dict) else None
+    return text if isinstance(text, str) else None
+
+
+def _stream_pieces(stream: Any, text_of: Callable[[Any], str | None]) -> Iterator[str]:
     try:
         for chunk in stream:
-            delta = safe_extract_stream_delta(chunk)
-            piece = getattr(delta, "content", None) if delta is not None else None
+            piece = text_of(chunk)
             if piece:
                 yield piece
     finally:
         close = getattr(stream, "close", None)
         if close is not None:
             close()
+
+
+def _chat_pieces(caller: _ModelCaller, model: str, messages: list[dict]) -> Iterator[str]:
+    provider = caller.config.provider
+    if not provider_supports_streaming(provider):
+        response = _request_completion(caller, model, messages, stream=False)
+        yield safe_extract_completion_content(response, provider, model) or ""
+        return
+    yield from _stream_pieces(_request_completion(caller, model, messages, stream=True), _chat_delta)
+
+
+def _fim_pieces(caller: _ModelCaller, endpoint: FimEndpoint, prefix: str, suffix: str) -> Iterator[str]:
+    body = {
+        "model": endpoint.model,
+        "prompt": redact_text(prefix),
+        "suffix": redact_text(suffix),
+        "max_tokens": FIM_MAX_TOKENS,
+        "stream": True,
+    }
+    stream = caller.client.post(
+        endpoint.url,
+        body=body,
+        cast_to=object,
+        stream=True,
+        stream_cls=openai.Stream[object],
+        options={"timeout": min(caller.config.api_timeout, 4.0)},
+    )
+    yield from _stream_pieces(stream, _fim_text)
 
 
 def _system_prompt(request: CompletionRequest) -> str:
@@ -738,6 +897,7 @@ def prepare_completion(request: CompletionRequest, workspace: Path) -> list[dict
     plugin_api = is_plain_plugin(request, target_file, workspace, raw_imports)
     return [
         {"role": "system", "content": _system_prompt(request)},
+        *_example_turns(),
         {"role": "user", "content": build_user_prompt(request, resolved_imports, plugin_api)},
     ]
 
@@ -751,29 +911,31 @@ def iter_completion(
 ) -> Iterator[str | Replacement]:
     """Yield the completion text in pieces as the model produces it.
 
-    Providers without verified streaming answer with one piece. Stops early,
-    closing the provider stream, once ``should_stop`` is true or the reply
-    reaches ``MAX_COMPLETION_CHARS``. A replacement is only known once the
-    whole reply is in, so it comes as a single last item.
+    Where the provider's API has a fill-in-the-middle endpoint (``fim_endpoints`` in the
+    catalog), the code around the cursor goes there and ``messages`` is not used; otherwise
+    ``messages`` goes to the chat endpoint. Providers without verified chat streaming answer
+    with one piece. Stops early, closing the provider stream, once ``should_stop`` is true,
+    nothing more the model writes could be used, or the reply reaches ``MAX_COMPLETION_CHARS``.
+    A replacement is only known once the whole reply is in, so it comes as a single last item.
     """
     provider = caller.config.provider
-    streaming = provider_supports_streaming(provider)
-    cleaner = CompletionStreamCleaner(request.prefix[-MAX_PREFIX_CHARS:], request.suffix[:MAX_SUFFIX_CHARS])
+    fim = fim_endpoint(caller.client)
+    prefix, suffix = request.prefix[-MAX_PREFIX_CHARS:], request.suffix[:MAX_SUFFIX_CHARS]
+    cleaner = CompletionStreamCleaner(prefix, suffix, request.language, fim=fim is not None)
     try:
         if should_stop():
             return
-        response = _request_completion(caller, model, messages, streaming)
-        if streaming:
-            pieces = _stream_pieces(response)
-        else:
-            pieces = iter([safe_extract_completion_content(response, provider, model) or ""])
-        for piece in pieces:
-            fresh = cleaner.feed(piece)
-            if fresh:
-                yield fresh
-            if should_stop() or cleaner.emitted >= MAX_COMPLETION_CHARS or len(cleaner.raw) >= 2 * MAX_COMPLETION_CHARS:
-                return
-        replacement = parse_replacement(cleaner.raw, request) if request.edits else None
+        pieces = _fim_pieces(caller, fim, prefix, suffix) if fim else _chat_pieces(caller, model, messages)
+        with closing(pieces):
+            for piece in pieces:
+                fresh = cleaner.feed(piece)
+                if fresh:
+                    yield fresh
+                if should_stop():
+                    return
+                if cleaner.ended or cleaner.emitted >= MAX_COMPLETION_CHARS or len(cleaner.raw) >= 2 * MAX_COMPLETION_CHARS:
+                    break
+        replacement = parse_replacement(cleaner.raw, request) if request.edits and not fim else None
         if replacement:
             yield replacement
             return

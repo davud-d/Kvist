@@ -51,7 +51,7 @@ def test_request_streams_deltas_then_done(server):
     server.handle_line(_line(7))
     _wait_for(server, 7)
     assert server.out.messages() == [
-        {"id": 7, "delta": "return "}, {"id": 7, "delta": "1"}, {"id": 7, "done": True},
+        {"id": 7, "delta": "return 1"}, {"id": 7, "done": True},
     ]
 
 

@@ -1,24 +1,23 @@
-== replacing text (this editor can show a deletion) ==
+== replacing text (the developer asked for a suggestion here, and this editor can show a deletion) ==
 
-this section replaces the rule "only insert text after the cursor". the editor you answer can draw a replacement: the old text struck through, the new text beside it, and the developer accepts or dismisses it as one suggestion. so besides continuing the code you may rewrite the text that stands at or around the cursor, when that is what the developer is evidently about to do: a typo or a wrong name they just typed, a value that no longer matches the line they just changed above, a line that repeats the one before it.
+besides filling the hole, you may rewrite text on the hole's own line when that is what the developer evidently needs: a typo or a wrong name they just typed, a value that no longer matches the line above. the editor shows the old text struck through and the new text beside it.
 
-reply in this exact form, and nothing else:
+answer in this exact form inside the completion tags:
 
-<<<REPLACE
+<COMPLETION><<<REPLACE
 the old text, copied character for character
 >>>WITH
 the new text
->>>END
+>>>END</COMPLETION>
 
-example. the prefix ends with `    retrun x` and the cursor is at the end of the line. a continuation cannot fix the typo, so the whole reply is:
+example. the line is `    retrun x{{FILL_HERE}}`. filling the hole cannot fix the typo, so the answer is:
 
-<<<REPLACE
+<COMPLETION><<<REPLACE
 retrun
 >>>WITH
 return
->>>END
+>>>END</COMPLETION>
 
-- the old text must be one contiguous piece of the cursor's own line. the mistake need not be at the cursor: a misspelt word anywhere on that line is worth fixing. make it as short as the change allows, so the developer sees exactly what goes. copy whitespace exactly; a piece that does not occur at the cursor in the file is thrown away together with your suggestion.
-- the new text may span several lines: a replacement can also add the lines that follow. match the file's indentation and conventions.
-- prefer a plain continuation when one is enough: replacing is for when an insertion alone cannot make the code right. a misspelt word at the cursor is such a case: continuing after it would only build on the mistake, so replace the word.
-- the old text must differ from the new text. do not replace code only because you would write it differently; a replacement the developer did not expect is worse than none. if nothing at the cursor is clearly worth replacing, answer as before: a continuation, or exactly NO_COMPLETION.
+- the old text is one contiguous piece of the hole's line, as short as the change allows. copy whitespace exactly; a piece that does not occur on that line is thrown away with your answer.
+- the new text may span several lines.
+- prefer plainly filling the hole; replace only when filling alone cannot make the code right. never replace code just because you would write it differently.

@@ -66,11 +66,16 @@ class KvistInlineCompletionProvider : DebouncedInlineCompletionProvider() {
         if (CompletionFilePolicy.isBlocked(target.workspace, filePath)) return InlineCompletionSuggestion.Empty
 
         val document = request.document
+        // A person who asked for a suggestion is not typing, so there is nothing to wait out.
+        val asked = request.event is InlineCompletionEvent.ManualCall || request.event is InlineCompletionEvent.DirectCall
         val payload = CompletionPayload(
             filePath = filePath,
             language = languageFromExtension(filePath),
             prefix = document.getText(TextRange(0, request.startOffset)),
             suffix = document.getText(TextRange(request.startOffset, document.textLength)),
+            // A rewrite of what is already typed, offered while typing, is a second format the model
+            // gets wrong more often than right; it is offered only when the person asks.
+            edits = asked,
         )
 
         client.cached(target, payload)?.let { cached ->
@@ -79,8 +84,7 @@ class KvistInlineCompletionProvider : DebouncedInlineCompletionProvider() {
         }
         // Cache lookup must happen BEFORE the typing pause, so backspace/undo
         // can restore a known suggestion without a model call or another wait.
-        // A person who asked for a suggestion is not typing, so there is nothing to wait out.
-        if (request.event !is InlineCompletionEvent.ManualCall && request.event !is InlineCompletionEvent.DirectCall) {
+        if (!asked) {
             delay(typingPauseMs)
         }
 

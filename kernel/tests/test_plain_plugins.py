@@ -252,11 +252,11 @@ def test_the_manifest_lists_plugins_and_problems(tmp_path):
 ])
 def test_completion_gets_the_plugin_api_for_a_plugin_file(tmp_path, file_path, prefix, expected):
     request = CompletionRequest(file_path=file_path, language="python", prefix=prefix, suffix="")
-    prompt = prepare_completion(request, tmp_path)[1]["content"]
-    assert ("Kvist plugin API" in prompt) is expected
+    prompt = prepare_completion(request, tmp_path)[-1]["content"]
+    assert ("the Kvist plugin API" in prompt) is expected
     if expected:
         assert "kvist.read(name)" in prompt
 
 
 def test_a_made_up_cursor_tag_is_not_inserted():
-    assert clean_model_output('def run(request):\n    return ""\n</cursor>', "x = 1\n\n") == 'def run(request):\n    return ""\n'
+    assert clean_model_output('def run(request):\n    return ""\n</cursor>', "x = 1\n\n") == 'def run(request):\n    return ""'

@@ -238,8 +238,10 @@ export class CompletionClient {
                     onFail: () => finish(NO_COMPLETION, false)
                 });
                 timeout = setTimeout(cancel, REQUEST_TIMEOUT_MS);
-                // `edits`: this editor can draw a replacement, so the core may offer one.
-                server.child.stdin?.write(JSON.stringify({ id, edits: true, ...request }) + '\n');
+                // `edits`: this editor can draw a replacement, and the person asked for a suggestion here,
+                // so the core may offer one. While typing it is not asked for: a second answer format
+                // the model gets wrong more often than right.
+                server.child.stdin?.write(JSON.stringify({ id, edits: explicit, ...request }) + '\n');
             }, explicit ? 0 : this.debounceMs);
         });
     }

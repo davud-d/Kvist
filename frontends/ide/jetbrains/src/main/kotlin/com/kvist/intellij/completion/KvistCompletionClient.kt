@@ -26,6 +26,8 @@ data class CompletionPayload(
     val language: String,
     val prefix: String,
     val suffix: String,
+    /** The person asked for a suggestion here, so a replacement (which this editor can draw) may be offered. */
+    val edits: Boolean = false,
 ) {
     fun toRequest(id: Long): JsonObject {
         val json = JsonObject()
@@ -34,8 +36,7 @@ data class CompletionPayload(
         json.addProperty("language", language)
         json.addProperty("prefix", prefix)
         json.addProperty("suffix", suffix)
-        // This editor can draw a deletion, so the core may offer a replacement.
-        json.addProperty("edits", true)
+        json.addProperty("edits", edits)
         return json
     }
 }
