@@ -18,6 +18,7 @@ mod slash;
 mod app;
 mod attach;
 mod chat;
+mod fx;
 mod glyphs;
 mod helpers;
 mod input;

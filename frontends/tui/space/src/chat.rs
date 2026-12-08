@@ -163,7 +163,7 @@ fn typed_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palett
     if running {
         // The spinner stands where the next line will come, so a command that prints nothing still shows it works.
         let x = if first { 2 } else { 4 };
-        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinner[0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true });
+        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinners[0][0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true });
         return;
     }
     if lines.is_empty() && tool.run == Run::Done {

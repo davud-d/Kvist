@@ -34,6 +34,12 @@ editing the text or pressing Esc takes that Enter back.
   the input under it. A new session comes back to it.
 - **Stars**: small ones falling like snow in three layers at different speeds,
   each swaying and twinkling on its own, and a shooting star every fourteen seconds.
+- **Effects**: the spinner changes its step every five seconds (braille dots, a block
+  pulse, an orbit, arrows, moon phases; `|/-\` on the console), a band of light runs
+  across the "Working…" line, the input's frame breathes while a turn runs, the
+  wordmark catches a glint on the first screen, and a turn's end throws a fountain of
+  sparks. All of it is plain characters and colour escapes — no graphics, no terminal
+  queries — so it works on Windows, Linux and macOS, over ssh too.
 - **Pictures**: Ctrl+V pastes a picture from the clipboard, or picture files copied in
   the file manager (Linux: wl-paste or xclip; macOS: osascript and pbpaste; Windows:
   PowerShell), and dropping PNG or JPEG files on the terminal attaches them (quoted,

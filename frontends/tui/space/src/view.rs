@@ -15,6 +15,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Viewer};
 use crate::chat::{self, line_width};
+use crate::fx;
 use crate::glyphs::glyphs;
 use crate::helpers;
 use crate::logo;
@@ -161,10 +162,24 @@ pub fn areas(screen: Rect, boxed: u16, home: bool, strip: u16) -> Areas {
     Areas { main, chat, status, strip, input, footer, sidebar, home }
 }
 
-fn spinner(now: Instant, start: Instant) -> &'static str {
-    let frames = glyphs().spinner;
-    let tick = (now.saturating_duration_since(start).as_millis() / 80) as usize;
-    frames[tick % frames.len()]
+/// Text whose letters light up as a band passes over them: the status line while the agent works.
+fn put_band(buf: &mut Buffer, x: u16, y: u16, text: &str, width: u16, palette: &Palette, t: f32) {
+    for (at, ch) in text.chars().enumerate() {
+        let at = at as u16;
+        if at >= width {
+            break;
+        }
+        let glow = fx::shimmer(at, width, t);
+        let color = if glow > 0.55 {
+            palette.white
+        } else if glow > 0.2 {
+            palette.grey(190)
+        } else {
+            palette.gray
+        };
+        let mut raw = [0u8; 4];
+        put(buf, x + at, y, ch.encode_utf8(&mut raw), 1, Style::default().fg(color).bg(palette.black));
+    }
 }
 
 /// Cells from the footer's right edge to the scanner's first one.
@@ -206,10 +221,17 @@ impl App {
         };
         let areas = areas(screen, boxed, home, strip);
         let t = now.saturating_duration_since(self.start).as_secs_f32();
+        // A turn just ended: a fountain of sparks from the status line.
+        if self.was_busy && !self.session.busy {
+            let seed = now.saturating_duration_since(self.start).as_millis() as u64;
+            self.sparks.push(fx::Sparks::burst(now, areas.status.x, areas.status.y, areas.status.width, seed));
+        }
+        self.was_busy = self.session.busy;
+        self.sparks.retain(|sparks| sparks.alive(now));
         self.field.draw(frame.buffer_mut(), screen, t, &palette);
         if home {
             self.chat_area = None;
-            self.welcome(frame.buffer_mut(), areas.chat);
+            self.welcome(frame.buffer_mut(), areas.chat, t);
         } else {
             self.conversation(frame.buffer_mut(), areas.chat, now);
         }
@@ -227,7 +249,7 @@ impl App {
             }
             None => {
                 self.input_area = Some(areas.input);
-                self.input_box(frame.buffer_mut(), areas.input)
+                self.input_box(frame.buffer_mut(), areas.input, now)
             }
         };
         self.footer(frame.buffer_mut(), areas.footer, now);
@@ -256,6 +278,9 @@ impl App {
         self.toasts(frame.buffer_mut(), areas.main, now);
         self.context_menu(frame.buffer_mut(), screen);
         self.hover(frame.buffer_mut());
+        for sparks in &self.sparks {
+            sparks.draw(frame.buffer_mut(), now, &palette);
+        }
         if let Some(position) = cursor {
             frame.set_cursor_position(position);
         }
@@ -323,7 +348,7 @@ impl App {
     }
 
     /// The first screen above the input: the Kvist logo, what Kvist is, and the folder.
-    fn welcome(&self, buf: &mut Buffer, area: Rect) {
+    fn welcome(&self, buf: &mut Buffer, area: Rect, t: f32) {
         let p = &self.palette;
         let s = strings();
         let size = logo::Size::for_room(area.width, buf.area.height);
@@ -331,7 +356,7 @@ impl App {
         let width = logo::width(size);
         let x = area.x + area.width.saturating_sub(width) / 2;
         fill(buf, Rect::new(x, top, width.min(area.width), size.rows()), Style::default().bg(p.black));
-        logo::draw(buf, x, top, size, p);
+        logo::draw(buf, x, top, size, t, p);
         let lines: [(String, Style); 2] = [
             (s.welcome.to_string(), Style::default().fg(p.gray).bg(p.black)),
             (
@@ -365,7 +390,7 @@ impl App {
         let start = end.saturating_sub(height);
         self.chat_area = Some(area);
         self.view_start = start;
-        let spin = spinner(now, self.start);
+        let spin = fx::spinner(now, self.start);
         for (n, row) in self.rows[start..end].iter().enumerate() {
             let y = area.y + n as u16;
             let x = area.x + row.x;
@@ -428,7 +453,7 @@ impl App {
         // Over a helper's session the line is about that helper, and Esc leads back instead of stopping.
         if let Some(child) = self.helpers.as_ref().and_then(|h| h.child.as_ref()) {
             if let Some((working, text)) = helpers::status_text(child, &self.session, now) {
-                let mark = if working { spinner(now, self.start) } else { glyphs().bullet };
+                let mark = if working { fx::spinner(now, self.start) } else { glyphs().bullet };
                 put(buf, area.x, area.y, &format!("{mark} {text}"), usize::from(area.width), Style::default().fg(p.white).bg(p.black));
             }
             return;
@@ -444,7 +469,7 @@ impl App {
             String::new()
         } else {
             let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
-            format!("{} {}{}  {}", spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since))
+            format!("{} {}{}  {}", fx::spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since))
         };
         if !self.queued.is_empty() {
             if !text.is_empty() {
@@ -456,7 +481,9 @@ impl App {
         let hint_width = hint.width() as u16 + 2;
         let show_hint = !self.session.talking && hint_width < area.width && text.width() + usize::from(hint_width) <= usize::from(area.width);
         let text_width = area.width.saturating_sub(if show_hint { hint_width } else { 0 });
-        put(buf, area.x, area.y, &text, usize::from(text_width), Style::default().fg(p.white).bg(p.black));
+        if !text.is_empty() {
+            put_band(buf, area.x, area.y, &text, text_width, &p, now.saturating_duration_since(self.start).as_secs_f32());
+        }
         if show_hint {
             let x = area.right() - hint_width;
             put(buf, x, area.y, &format!(" {hint} "), usize::from(hint_width), Style::default().fg(p.gray).bg(p.black));
@@ -465,8 +492,9 @@ impl App {
     }
 
     /// The input box; returns where the cursor goes.
-    fn input_box(&self, buf: &mut Buffer, area: Rect) -> Option<Position> {
+    fn input_box(&self, buf: &mut Buffer, area: Rect, now: Instant) -> Option<Position> {
         let p = self.palette;
+        let t = now.saturating_duration_since(self.start).as_secs_f32();
         fill(buf, area, Style::default().bg(p.black));
         // While the core starts the message can be written already; only a failed start takes the field away.
         if !self.session.ready
@@ -479,7 +507,7 @@ impl App {
             self.closed_box(buf, area, notice);
             return None;
         }
-        let border = if self.input.shell { p.shell } else if self.session.busy { p.faint } else { p.gray };
+        let border = if self.input.shell { p.shell } else if self.session.busy { p.grey(fx::breath(t)) } else { p.gray };
         frame_box(buf, area, Style::default().fg(border).bg(p.black));
         let mut inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(2));
         if self.input.shell {
@@ -568,7 +596,7 @@ impl App {
                 .join(" · ")
         } else {
             let waiting = if self.send_when_ready { s.starting_queued } else { s.starting };
-            format!("{} {waiting}{}", spinner(now, self.start), glyphs().ellipsis)
+            format!("{} {waiting}{}", fx::spinner(now, self.start), glyphs().ellipsis)
         };
         // Enter, new lines and quitting need no words; only a selection says how to copy it, as Claude Code does.
         let right = if self.selection.is_some() { s.copy_hint.to_string() } else { String::new() };
@@ -903,5 +931,20 @@ mod tests {
         assert!(home.input.y > 15 && home.input.bottom() < 35, "{:?}", home.input);
         assert_eq!(home.footer.y, home.input.bottom());
         assert_eq!(home.chat.bottom(), home.input.y);
+    }
+
+    #[test]
+    fn the_end_of_a_turn_throws_sparks() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        app.session.busy = true;
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(app.sparks.is_empty(), "nothing is thrown while the turn runs");
+        app.session.busy = false;
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(!app.sparks.is_empty(), "the end of the turn is worth a burst");
     }
 }

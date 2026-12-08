@@ -92,15 +92,32 @@ pub fn width(size: Size) -> u16 {
     rows(size).first().map_or(0, |(shade, main)| (shade.chars().count() + main.chars().count()) as u16)
 }
 
-/// Draws the mark with its top left corner at (`x`, `y`).
-pub fn draw(buf: &mut Buffer, x: u16, y: u16, size: Size, palette: &Palette) {
-    let shade = Style::default().fg(palette.hex(SHADE).unwrap_or(palette.blue));
-    let main = Style::default().fg(palette.hex(MAIN).unwrap_or(palette.white));
-    for (n, (left, right)) in rows(size).iter().enumerate() {
-        let left_width = left.chars().count();
-        put(buf, x, y + n as u16, left, left_width, shade);
-        put(buf, x + left_width as u16, y + n as u16, right, right.chars().count(), main);
+/// Draws the mark with its top left corner at (`x`, `y`), a band of light running across it at
+/// `t` seconds. Every cell is one block (or a space), so the shine is just its colour.
+pub fn draw(buf: &mut Buffer, x: u16, y: u16, size: Size, t: f32, palette: &Palette) {
+    let shade = crate::palette::rgb(SHADE).unwrap_or((31, 111, 224));
+    let main = crate::palette::rgb(MAIN).unwrap_or((18, 200, 255));
+    let width = f32::from(width(size));
+    let head = (t * 16.0).rem_euclid(width + 28.0) - 14.0;
+    for (row, (left, right)) in rows(size).iter().enumerate() {
+        let split = left.chars().count();
+        for (col, ch) in left.chars().chain(right.chars()).enumerate() {
+            if ch == ' ' {
+                continue;
+            }
+            let glow = (1.0 - (col as f32 - head).abs() / 9.0).clamp(0.0, 1.0);
+            let base = if col < split { shade } else { main };
+            let color = palette.hex(&lighten(base, 0.85 * glow)).unwrap_or(palette.white);
+            let mut raw = [0u8; 4];
+            put(buf, x + col as u16, y + row as u16, ch.encode_utf8(&mut raw), 1, Style::default().fg(color).bg(palette.black));
+        }
     }
+}
+
+/// `base` mixed towards white by `amount` (0..=1), as `#rrggbb`.
+fn lighten(base: (u8, u8, u8), amount: f32) -> String {
+    let mix = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * amount.clamp(0.0, 1.0)) as u8;
+    format!("#{:02x}{:02x}{:02x}", mix(base.0), mix(base.1), mix(base.2))
 }
 
 #[cfg(test)]
@@ -122,5 +139,16 @@ mod tests {
         assert_eq!(Size::for_room(120, 40), Size::Large);
         assert_eq!(Size::for_room(50, 40), Size::Compact);
         assert_eq!(Size::for_room(120, 20), Size::Compact);
+    }
+
+    #[test]
+    fn the_shine_lightens_but_stays_inside_the_mark() {
+        assert_eq!(lighten((0, 0, 0), 1.0), "#ffffff");
+        assert_eq!(lighten((0, 0, 0), 0.0), "#000000");
+        let palette = Palette::new(crate::palette::Depth::True);
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, LARGE_WIDTH + 2, 8));
+        draw(&mut buf, 1, 1, Size::Large, 0.4, &palette);
+        let lit = buf.content.iter().filter(|cell| cell.symbol() == "█").count();
+        assert_eq!(lit as u16, rows(Size::Large).iter().map(|(a, b)| a.chars().chain(b.chars()).filter(|c| *c == '█').count() as u16).sum::<u16>());
     }
 }

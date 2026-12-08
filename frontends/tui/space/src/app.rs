@@ -118,6 +118,10 @@ pub struct App {
     stop_at: Option<Instant>,
     quit_at: Option<Instant>,
     toasts: Vec<Toast>,
+    /// Sparks of a finished turn, falling over the screen for a second.
+    pub(crate) sparks: Vec<crate::fx::Sparks>,
+    /// Whether the last frame was drawn during a running turn, so its end can be noticed.
+    pub(crate) was_busy: bool,
     /// Where the conversation was drawn and its first visible row, to find what a click points at.
     pub chat_area: Option<Rect>,
     pub view_start: usize,
@@ -174,6 +178,8 @@ impl App {
             stop_at: None,
             quit_at: None,
             toasts: Vec::new(),
+            sparks: Vec::new(),
+            was_busy: false,
             chat_area: None,
             view_start: 0,
             selection: None,

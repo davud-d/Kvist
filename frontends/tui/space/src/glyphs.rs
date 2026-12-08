@@ -5,7 +5,11 @@
 use std::sync::OnceLock;
 
 pub struct Glyphs {
-    pub spinner: &'static [&'static str],
+    /// The spinner's families, one after another every few seconds: braille dots, a block
+    /// pulse, an orbit, arrows, moon phases. The console gets the plain set alone.
+    pub spinners: &'static [&'static [&'static str]],
+    /// Sparks of the burst that ends a turn.
+    pub spark: &'static [&'static str],
     /// The scanner's cell under its trail, and at rest.
     pub scan_on: &'static str,
     pub scan_off: &'static str,
@@ -50,7 +54,14 @@ pub struct Glyphs {
 }
 
 const UNICODE: Glyphs = Glyphs {
-    spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+    spinners: &[
+        &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+        &["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"],
+        &["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█", "▇", "▆", "▅", "▄", "▃", "▂"],
+        &["◐", "◓", "◑", "◒"],
+        &["←", "↖", "↑", "↗", "→", "↘", "↓", "↙"],
+    ],
+    spark: &["✦", "✧", "*", "+", "·"],
     scan_on: "■",
     scan_off: "⬝",
     done: "✓",
@@ -91,7 +102,8 @@ const UNICODE: Glyphs = Glyphs {
 };
 
 const CONSOLE: Glyphs = Glyphs {
-    spinner: &["|", "/", "-", "\\"],
+    spinners: &[&["|", "/", "-", "\\"]],
+    spark: &["*", "+", ".", "·"],
     scan_on: "■",
     scan_off: "·",
     done: "√",
@@ -164,7 +176,10 @@ mod tests {
             g.other, g.thought, g.error, g.bullet, g.ellipsis, g.rule, g.bar_full, g.bar_empty, g.meteor, g.meteor_tail,
             g.wanted, g.minus, g.approx, g.dash, g.scan_on, g.scan_off, g.line_v, g.closed, g.opened, g.pointer, g.image,
         ];
-        all.extend(g.spinner);
+        for family in g.spinners {
+            all.extend(*family);
+        }
+        all.extend(g.spark);
         all.extend(g.corners);
         all.extend(g.bubble);
         all.extend(g.star_far.iter().chain(g.star_mid).chain(g.star_near));
