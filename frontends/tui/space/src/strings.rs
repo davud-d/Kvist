@@ -18,6 +18,7 @@ pub struct Strings {
     pub placeholder_busy: &'static str,
     /// Before a message held until the turn ends.
     pub queued: &'static str,
+    pub queued_count: &'static str,
     pub stopped_returned: &'static str,
     pub working: &'static str,
     pub stop_hint: &'static str,
@@ -101,6 +102,7 @@ const EN: Strings = Strings {
     command_failed: "the command failed",
     placeholder_busy: "Write the next message: it waits for this turn",
     queued: "Waiting for this turn",
+    queued_count: "queued",
     stopped_returned: "Stopped · your message is back in the input",
     working: "Working",
     stop_hint: "esc twice to stop",
@@ -181,6 +183,7 @@ const RU: Strings = Strings {
     command_failed: "команда не удалась",
     placeholder_busy: "Пиши следующее: оно подождёт этот ход",
     queued: "Ждёт этот ход",
+    queued_count: "в очереди",
     stopped_returned: "Остановлено · сообщение вернулось в поле ввода",
     working: "Работаю",
     stop_hint: "esc дважды — стоп",

@@ -389,10 +389,11 @@ impl App {
         }
         self.paint_selection(buf, area, start, end);
         if self.scroll > 0 {
-            let label = format!(" {} ", "↓");
-            let x = area.right().saturating_sub(4);
-            put(buf, x, area.bottom().saturating_sub(1), &label, 3, Style::default().fg(self.palette.black).bg(self.palette.white));
-            self.hits.push((Rect::new(x, area.bottom().saturating_sub(1), 3, 1), Hit::Bottom));
+            let label = format!(" ↓ {} ", self.scroll);
+            let width = (label.width() as u16).min(area.width);
+            let x = area.right() - width;
+            put(buf, x, area.bottom().saturating_sub(1), &label, usize::from(width), Style::default().fg(self.palette.black).bg(self.palette.white));
+            self.hits.push((Rect::new(x, area.bottom().saturating_sub(1), width, 1), Hit::Bottom));
         }
     }
 
@@ -436,18 +437,31 @@ impl App {
         if self.session.closed.is_some() {
             return;
         }
-        // While the agent's words arrive they are the sign of life; the spinner is for the silent work.
-        if !self.session.busy || self.session.talking {
+        if !self.session.busy {
             return;
         }
-        let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
-        let text = format!("{} {}{}  {}", spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since));
-        put(buf, area.x, area.y, &text, usize::from(area.width), Style::default().fg(p.white).bg(p.black));
+        let mut text = if self.session.talking {
+            String::new()
+        } else {
+            let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
+            format!("{} {}{}  {}", spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since))
+        };
+        if !self.queued.is_empty() {
+            if !text.is_empty() {
+                text.push_str("  ·  ");
+            }
+            text.push_str(&format!("{} {}", self.queued.len(), s.queued_count));
+        }
         let hint = if self.stop_armed(now) { s.stop_again } else { s.stop_hint };
-        let w = hint.width() as u16 + 2;
-        let x = area.right().saturating_sub(w);
-        put(buf, x, area.y, &format!(" {hint} "), usize::from(w), Style::default().fg(p.gray).bg(p.black));
-        self.hits.push((Rect::new(x, area.y, w, 1), Hit::Stop));
+        let hint_width = hint.width() as u16 + 2;
+        let show_hint = !self.session.talking && hint_width < area.width && text.width() + usize::from(hint_width) <= usize::from(area.width);
+        let text_width = area.width.saturating_sub(if show_hint { hint_width } else { 0 });
+        put(buf, area.x, area.y, &text, usize::from(text_width), Style::default().fg(p.white).bg(p.black));
+        if show_hint {
+            let x = area.right() - hint_width;
+            put(buf, x, area.y, &format!(" {hint} "), usize::from(hint_width), Style::default().fg(p.gray).bg(p.black));
+            self.hits.push((Rect::new(x, area.y, hint_width, 1), Hit::Stop));
+        }
     }
 
     /// The input box; returns where the cursor goes.
@@ -844,6 +858,25 @@ fn looks_like_patch(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_messages_remain_visible_while_talking_and_on_narrow_screens() {
+        let now = Instant::now();
+        let mut app = App::new(Palette::new(crate::palette::Depth::True), now);
+        app.session.busy = true;
+        app.session.talking = true;
+        app.queued.extend(["one".to_string(), "two".to_string()]);
+        let area = Rect::new(0, 0, 40, 1);
+        let mut buf = Buffer::empty(area);
+        app.status_line(&mut buf, area, now);
+        let text: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(text.contains(&format!("2 {}", strings().queued_count)), "{text}");
+        app.session.talking = false;
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+        app.status_line(&mut buf, area, now);
+        assert!(!app.hits.iter().any(|(_, hit)| *hit == Hit::Stop));
+    }
 
     #[test]
     fn the_side_panel_appears_on_wide_screens_only() {
