@@ -93,6 +93,8 @@
     "claude": "anthropic",
     "ant": "anthropic",
     "ds": "deepseek",
+    "relay": "codex-relay",
+    "codex relay": "codex-relay",
     "opencode go": "opencode-go",
     "opencode_go": "opencode-go",
     "oc-go": "opencode-go",
@@ -104,7 +106,7 @@
     "openai",
     "anthropic",
     "deepseek",
-    "relay",
+    "codex-relay",
     "opencode-go",
     "opencode-zen",
     "openrouter",
@@ -289,7 +291,7 @@
       "base_url_key": "anymodel_base_url",
       "default_base_url": "https://anymodel.org/v1"
     },
-    "relay": {
+    "codex-relay": {
       "label": "Codex Relay",
       "api_key_key": "relay_api_key",
       "base_url_key": "relay_base_url",
@@ -784,7 +786,7 @@
   },
   "provider_brands": {
     "anymodel": "anymodel",
-    "relay": "relay",
+    "codex-relay": "relay",
     "openai": "openai",
     "chatgpt": "openai",
     "anthropic": "anthropic",

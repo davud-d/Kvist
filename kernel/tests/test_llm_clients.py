@@ -956,20 +956,22 @@ def test_anymodel_stays_a_manual_provider_in_the_middle_of_the_list():
     assert llm_clients.MANUAL_OPENAI_PROVIDERS["anymodel"]["api_key_key"] == "anymodel_api_key"
 
 
-def test_relay_is_listed_after_deepseek_and_uses_its_own_endpoint():
+def test_codex_relay_is_listed_after_deepseek_and_uses_its_own_endpoint():
     providers = list(llm_clients.SUPPORTED_LLM_PROVIDERS)
-    assert providers.index("relay") == providers.index("deepseek") + 1
-    assert providers.count("relay") == 1
-    assert llm_clients.provider_supports_streaming("relay") is True
-    assert llm_clients.MANUAL_OPENAI_PROVIDERS["relay"] == {
+    assert providers.index("codex-relay") == providers.index("deepseek") + 1
+    assert providers.count("codex-relay") == 1
+    assert llm_clients.provider_supports_streaming("codex-relay") is True
+    # A config saved under the old id keeps working.
+    assert llm_clients.normalize_provider("relay") == "codex-relay"
+    assert llm_clients.MANUAL_OPENAI_PROVIDERS["codex-relay"] == {
         "label": "Codex Relay",
         "api_key_key": "relay_api_key",
         "base_url_key": "relay_base_url",
         "default_base_url": "https://codex-relay.codes/v1",
     }
-    assert llm_clients.get_model_options("relay") == []
-    assert llm_clients.required_secret_keys_for_provider("relay", []) == ("relay_api_key",)
-    assert llm_clients._discovery_endpoints("relay", {"relay_api_key": "test-key"}) == [
+    assert llm_clients.get_model_options("codex-relay") == []
+    assert llm_clients.required_secret_keys_for_provider("codex-relay", []) == ("relay_api_key",)
+    assert llm_clients._discovery_endpoints("codex-relay", {"relay_api_key": "test-key"}) == [
         {"kind": "openai", "base_url": "https://codex-relay.codes/v1", "api_key": "test-key", "label": "Codex Relay"}
     ]
 

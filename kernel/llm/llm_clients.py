@@ -49,7 +49,7 @@ ANTHROPIC_PROVIDER = "anthropic"
 DEEPSEEK_PROVIDER = "deepseek"
 OPENCODE_GO_PROVIDER = "opencode-go"
 OPENCODE_ZEN_PROVIDER = "opencode-zen"
-RELAY_PROVIDER = "relay"
+RELAY_PROVIDER = "codex-relay"
 
 # Config keys and default endpoints (catalog.json "core_providers").
 _CORE: dict[str, dict[str, str]] = CATALOG["core_providers"]

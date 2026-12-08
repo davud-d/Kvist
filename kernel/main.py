@@ -4622,6 +4622,9 @@ def _failure_detail(error: Exception) -> str:
 
 def _known_provider(raw: str) -> str | None:
     candidate = raw.strip().lower()
+    # An alias is a name the person may still type or a saved config may carry
+    # (the old id of Codex Relay, "ds", "claude"): it resolves like the real id.
+    candidate = CATALOG["provider_aliases"].get(candidate, candidate)
     if candidate in SUPPORTED_LLM_PROVIDERS:
         return candidate
     if is_custom_provider(candidate) and get_custom_provider_by_name(

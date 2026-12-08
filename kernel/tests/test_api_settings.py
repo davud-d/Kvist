@@ -104,7 +104,7 @@ def test_a_provider_that_never_complained_is_not_paced(monkeypatch, provider):
 
 @pytest.mark.parametrize(
     "provider, paced",
-    [("custom:fast-model", 5.0), ("openrouter", 2.5), ("openai", 0.0), ("relay", 0.0)],
+    [("custom:fast-model", 5.0), ("openrouter", 2.5), ("openai", 0.0), ("codex-relay", 0.0)],
 )
 @pytest.mark.parametrize("complaint", ["Error code: 429 - Too Many Requests", "Rate limit reached for model"])
 def test_the_first_rate_limit_turns_the_default_pacing_on(monkeypatch, provider, paced, complaint):
