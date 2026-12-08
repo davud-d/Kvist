@@ -145,8 +145,12 @@ test("shift+tab sends the core's mode commands and the footer follows what the c
     await sleep(200)
     app.stdin.write("\x1b[Z")
     await waitFor("manual mode on").catch((error) => { throw new Error(`${error}\nLOG:\n${readFileSync(log, "utf8")}`) })
+    // The footer turns as the interface sends the commands, and the core writes each one down as it
+    // arrives: on a slow runner the file can lag the frame, so wait for it instead of reading once.
+    const asked = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
+    for (let waited = 0; waited < 8000 && asked().length < 4; waited += 40) await sleep(40)
     // Leaving auto turns it off first, then sets the edit mode.
-    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["mode accept_edits", "permissions auto on", "permissions auto off", "mode manual"])
+    assert.deepEqual(asked(), ["mode accept_edits", "permissions auto on", "permissions auto off", "mode manual"])
   })
 })
 
@@ -187,7 +191,9 @@ test("the footer starts from the core's hello: auto mode, or the saved edit mode
 })
 
 test("a message written while a turn runs is queued under it and sent when the turn ends", async () => {
-  await withApp({ FAKE_DELAY_MS: "250" }, async (app, { frame: now, waitFor, type }) => {
+  // A turn long enough that a second message typed into it lands during the turn, not after it:
+  // typing it takes about 150 ms, and the runner may be slow.
+  await withApp({ FAKE_DELAY_MS: "600" }, async (app, { frame: now, waitFor, type }) => {
     await type("explore")
     await sleep(150)
     await type("and later")

@@ -97,5 +97,5 @@ await renderer.closed.catch(() => {})
 const listed = lastSession ? await sessionOp(command, workspace, "list") : null
 const used = listed?.session_items?.find((item) => item.name === lastSession)
 const resumable = used && (used.journal_bytes > 0 || used.has_checkpoint) ? lastSession : null
-process.stdout.write(farewellText(resumable, process.stdout.columns ?? 80))
+process.stdout.write(farewellText(resumable))
 process.exit(exitCode)

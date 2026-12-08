@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 import { mount, type Mounted } from "./helpers.js"
+import { FRONTENDS } from "../../ink/commands.js"
 
 let app: Mounted | undefined
 afterEach(() => {
@@ -261,9 +262,9 @@ describe("commands and dialogs", () => {
     app.enter()
     await app.waitFor("Terminal interface")
     expect(app.frame()).toContain("OpenCode terminal")
-    // The running interface is highlighted first; Ink's is two rows up.
-    app.press("up")
-    app.press("up")
+    // The running interface is highlighted where it sits in the list; Ink's is the first row, so
+    // walk up to the top instead of counting the skins that may be added above OpenCode.
+    for (let row = FRONTENDS.findIndex((frontend) => frontend.value === "opencode"); row > 0; row -= 1) app.press("up")
     app.enter()
     for (let tries = 0; tries < 100 && !app.quitCodes.length; tries += 1) await app.settle(50)
     expect(readFileSync(path.join(app.workspace, "switch"), "utf8")).toBe("tui")
