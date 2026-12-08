@@ -440,6 +440,30 @@ impl Builder<'_> {
     }
 }
 
+/// Highlight code spans in a user bubble without interpreting any other markup.
+pub fn inline_code_spans(text: &str, palette: &Palette, base: Style) -> Spans {
+    let mut spans = Vec::new();
+    let mut end = 0;
+    let accent = inline_code_style(palette, base);
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        if let Event::Code(code) = event {
+            if range.start > end {
+                spans.push((text[end..range.start].to_string(), base));
+            }
+            spans.push((code.into_string(), accent));
+            end = range.end;
+        }
+    }
+    if end < text.len() {
+        spans.push((text[end..].to_string(), base));
+    }
+    spans
+}
+
+fn inline_code_style(palette: &Palette, base: Style) -> Style {
+    base.fg(palette.inline_code).bg(palette.raised)
+}
+
 /// `markdown` wrapped to the chat column, its text in `base`.
 pub fn render(markdown: &str, width: u16, palette: &Palette, base: Style) -> Vec<Line<'static>> {
     render_with_label(markdown, width, palette, base, None)
@@ -481,7 +505,7 @@ pub fn render_with_label(markdown: &str, width: u16, palette: &Palette, base: St
             }
             Event::Text(text) => builder.text(&text),
             Event::Code(code) => {
-                let style = builder.style().fg(palette.code).bg(palette.raised);
+                let style = inline_code_style(palette, builder.style());
                 builder.spans.push((code.to_string(), style));
             }
             Event::FootnoteReference(label) => builder.spans.push((format!("[{label}]"), builder.style().fg(palette.gray))),
@@ -546,7 +570,7 @@ mod tests {
         let style = |text: &str| lines.iter().flat_map(|line| &line.spans).find(|span| span.content.contains(text)).unwrap().style;
         assert_eq!(style("Main"), Style::default().fg(palette.white).add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
         assert_eq!(style("Detail"), Style::default().fg(palette.gray).add_modifier(Modifier::BOLD));
-        assert_eq!(style("command"), Style::default().fg(palette.code).bg(palette.raised).add_modifier(Modifier::BOLD));
+        assert_eq!(style("command"), Style::default().fg(palette.inline_code).bg(palette.raised).add_modifier(Modifier::BOLD));
         assert!(style("Aside").add_modifier.contains(Modifier::ITALIC));
         for text in ["Aside", "[note]", "Explanation", "rust"] {
             assert_eq!(style(text).fg, Some(palette.gray), "{text}");
@@ -574,6 +598,6 @@ mod tests {
         let md = "| A | B | C |\n| - | - | - |\n| x | y | z |\n| 1 | 2 | `c` |";
         let lines = render(md, 10, &palette, Style::default());
         assert_eq!(plain(&lines), ["A: x", "B: y", "C: z", "", "A: 1", "B: 2", "C: c"]);
-        assert_eq!(lines.last().unwrap().spans.last().unwrap().style.fg, Some(palette.code));
+        assert_eq!(lines.last().unwrap().spans.last().unwrap().style.fg, Some(palette.inline_code));
     }
 }

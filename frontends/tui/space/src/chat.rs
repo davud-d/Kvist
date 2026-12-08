@@ -91,7 +91,8 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
 fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette, ground: Color) {
     let most = (usize::from(width) * 3 / 4).max(12);
     let style = Style::default().fg(palette.white).bg(ground);
-    let lines = wrap(&[(text.to_string(), style)], most - 4, &[], &[]);
+    let spans = markdown::inline_code_spans(text, palette, style);
+    let lines = wrap(&spans, most - 4, &[], &[]);
     let inner = lines.iter().map(line_width).max().unwrap_or(0);
     let outer = (inner + 4) as u16;
     let x = width.saturating_sub(outer);
@@ -429,6 +430,25 @@ mod tests {
     }
 
     #[test]
+    fn backtick_text_has_the_flame_accent_in_messages_and_replies() {
+        for depth in [Depth::True, Depth::Indexed, Depth::Basic] {
+            let palette = Palette::new(depth);
+            let mut session = Session::new();
+            let now = Instant::now();
+            session.apply(&json!({"type": "user", "text": "`огонь` **как есть** `"}), now, false);
+            session.apply(&json!({"type": "message", "markdown": "`огонь`"}), now, false);
+            let rows = layout(&session, 60, &palette);
+            assert_eq!(text(&rows)[1], "  огонь **как есть** `");
+            assert_eq!(text(&rows).last().unwrap(), "огонь");
+            for row in [&rows[1], rows.last().unwrap()] {
+                let code = row.line.spans.iter().find(|span| span.content == "огонь").unwrap();
+                assert_eq!(code.style.fg, Some(palette.inline_code));
+                assert_eq!(code.style.bg, Some(palette.raised));
+            }
+        }
+    }
+
+    #[test]
     fn an_aside_ends_with_a_grey_summary_mark() {
         let palette = Palette::new(Depth::True);
         let mut session = Session::new();
@@ -447,7 +467,7 @@ mod tests {
         session.apply(&json!({"type": "aside", "aside_id": "a", "text": "lib.rs`", "done": false}), now, false);
         let rows = layout(&session, 24, &palette);
         assert_eq!(text(&rows), ["opening src/lib.rs", "· summary"]);
-        assert!(rows[0].line.spans.iter().any(|span| span.content == "src/lib.rs" && span.style.fg == Some(palette.code)));
+        assert!(rows[0].line.spans.iter().any(|span| span.content == "src/lib.rs" && span.style.fg == Some(palette.inline_code)));
         session.apply(&json!({"type": "aside", "aside_id": "a", "text": "### Output\n\n```\nready\n```", "done": true}), now, false);
         let rows = layout(&session, 24, &palette);
         assert_eq!(text(&rows), ["Output", "", &format!("{} ready", glyphs().thought), "· summary"]);
