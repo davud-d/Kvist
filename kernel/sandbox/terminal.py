@@ -70,7 +70,7 @@ from kernel.sandbox.terminal_env import (
 from kernel.sandbox.terminal_git import GitValidationMixin
 from kernel.sandbox.terminal_hitl import _alt_screen, _enter_hitl, _exit_hitl, is_hitl_active  # noqa: F401  is_hitl_active is re-exported
 from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
-from kernel.config.system_workspace import is_system_workspace
+from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
 from kernel.sandbox.terminal_limits import (
     _MAX_COMMAND_CHARS,
     _MAX_COMMAND_ITEMS,
@@ -175,7 +175,7 @@ class TerminalExecutor(
         self._approvals = approvals or TerminalApprovalGate()
         self.scratch = scratch
         # See SafeExecutor: the .kvist rule reads paths below the workspace, not the workspace's own location.
-        self.workspace_inside_kvist = workspace_inside_kvist
+        self.workspace_inside_kvist = workspace_inside_kvist or is_system_workspace_project(workspace)
         # Set by the caller around one command to watch its output live; the
         # captured, bounded result is unaffected.
         self.output_sink: Callable[[str], None] | None = None

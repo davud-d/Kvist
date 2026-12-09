@@ -86,6 +86,19 @@ def test_the_system_folder_is_recognised_by_its_place_only(system_folder, tmp_pa
     assert not is_system_workspace(other)
 
 
+def test_terminal_recognises_system_workspace_and_protects_its_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / ".kvist"))
+    system_folder = system_workspace_path()
+    system_folder.mkdir(parents=True)
+    executor = TerminalExecutor(system_folder, approvals=_Gate())
+
+    assert executor._resolve_cwd(None) == system_folder.resolve()
+    internal = system_folder / ".kvist"
+    internal.mkdir()
+    with pytest.raises(HardDenyError, match="internal .kvist state"):
+        executor._resolve_cwd(".kvist")
+
+
 def test_the_model_is_told_the_system_folder_is_not_a_project(system_folder, tmp_path):
     assert "not a project" in current_workspace_context(system_folder)
     project = tmp_path / "project"
