@@ -93,7 +93,9 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
         ("path", "old_text", "new_text"),
     ),
     "delete_file": ToolSpec(
-        "Delete one file (not a folder). It is journaled like an edit, so /revert can restore it.",
+        "Delete one file (not a folder). A text file is journaled like an edit, so /revert can restore it; "
+        "a binary or very large file cannot be, so it is deleted only when the person's own message asks for it "
+        "and they confirm it themselves.",
         {"path": _PATH},
         ("path",),
     ),

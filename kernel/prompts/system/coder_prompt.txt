@@ -57,7 +57,7 @@ read_multiple_files: {"paths": ["<rel>",...]}
 write_file: {"path": "<rel>", "content": "<str>"}
 append_file: {"path": "<rel>", "content": "<str>"}
 replace_in_file: {"path": "<rel>", "old_text": "<str>", "new_text": "<str>", "count": 1} — count optional, int 1..1000
-delete_file: {"path": "<rel>"} — removes one text file; journaled, so /revert restores it. the way to delete a file: rm is denied, and deleting from a script or git rm leaves the person nothing to restore.
+delete_file: {"path": "<rel>"} — removes one file; a text file is journaled, so /revert restores it. the way to delete a file: rm is denied, and deleting from a script or git rm leaves the person nothing to restore. a binary or very large file cannot be journaled, so its deletion is final: it goes through only when the person's own latest message asks for a deletion and they confirm that file themselves; otherwise ask them in your reply.
 list_dir: {"path": "<rel>"}
 list_tree: {"path": "<rel>", "max_depth": 6} — max_depth optional, 1..10
 find_files: {"pattern": "<glob>", "path": "<rel_opt>"} — path optional

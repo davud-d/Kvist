@@ -256,8 +256,22 @@ class TerminalApprovalGate:
 
 
 def nobody_answers(gate: object) -> bool:
-    """True for a gate with no person behind it, whose every answer is a refusal."""
+    """True for a gate with no person behind it: one that refuses everything or allows everything."""
     return bool(getattr(gate, "nobody_answers", False))
+
+
+def person_confirms(gate: object, title: str, body: str, question: str) -> bool:
+    """A yes that only the person can give: never a classifier's, never an automatic one.
+
+    For steps that cannot be undone. Auto mode's classifier is skipped
+    (``confirm_by_person``), and a gate with no person behind it answers no.
+    """
+    if nobody_answers(gate):
+        return False
+    ask = getattr(gate, "confirm_by_person", None)
+    if ask is not None:
+        return ask(title, body, question)
+    return gate.confirm(title, body, question)
 
 
 class DenyApprovalGate:
@@ -286,6 +300,9 @@ class ContainerApprovalGate:
     would only hang the run. Every answer is written to stderr, so the task's log
     shows what was let through. It refuses to exist outside a container.
     """
+
+    # Its yes is automatic, so a step only the person may approve is refused here.
+    nobody_answers = True
 
     def __init__(self) -> None:
         from kernel.sandbox.sandbox import running_in_container

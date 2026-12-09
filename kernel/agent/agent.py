@@ -969,6 +969,8 @@ class LocalAgent:
             )
         )
         self._last_response_language = self._state.response_language
+        # A deletion that cannot be undone needs the person's own words for it (delete_intent).
+        self.executor.person_request = "" if woken else user_goal
         self._warm_token_encoding()
 
         # ── Role routing: either passed from outside or detected locally ─────

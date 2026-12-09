@@ -587,6 +587,15 @@ class AutoApprovalGate:
             lambda: self._inner.confirm(title, body, question, timeout=USER_DECISION_SECONDS),
         )
 
+    def confirm_by_person(self, title: str, body: str, question: str) -> bool:
+        """The person answers, never the classifier: for steps that cannot be undone."""
+        if self.classifier is None:
+            return self._inner.confirm(title, body, question)
+        self._note("confirm", "ask", title, "only the person may approve this")
+        return self._ask_person(
+            lambda: self._inner.confirm(title, body, question, timeout=USER_DECISION_SECONDS), False
+        )
+
     def confirm_capability(self, identity: str, title: str, body: str) -> bool:
         """A skill or tool server asks for its permissions; ``identity`` is "" when it must be judged on its body."""
         if self.classifier is None:

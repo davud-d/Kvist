@@ -58,7 +58,8 @@ from kernel.sandbox.secret_paths import (
     count_workspace_inode_aliases,
     is_secret_path,
 )
-from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers
+from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
+from kernel.sandbox.delete_intent import asks_to_delete
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
@@ -265,6 +266,10 @@ def _validated_read_roots(
 
 
 
+class UnrestorableFile(Exception):
+    """The change journal cannot keep this file's content; the message says why."""
+
+
 def no_one_to_ask(path: str) -> str:
     """The refusal for a change when no person stands behind the approval gate (a helper, best-of)."""
     return (
@@ -362,6 +367,8 @@ class SafeExecutor:
         # Private directory for an exposed server's socket; set by the agent
         # from its resource manager. None means exposing is unavailable.
         self.service_dir_factory: Callable[[str], Path] | None = None
+        # The person's latest message, set by the agent each turn; "" on a turn the core started itself.
+        self.person_request = ""
         self._terminal_args = {
             "workspace": self.workspace,
             "timeout": terminal_timeout,
@@ -2007,7 +2014,10 @@ class SafeExecutor:
         if not target.is_file():
             raise ExecutorError(f"Not a file: {path}; delete_file removes one file at a time, never a folder")
         expected_identity = self._file_write_identity(target)
-        old_text = self._restorable_text(path, target)
+        try:
+            old_text = self._restorable_text(path, target)
+        except UnrestorableFile as unrestorable:
+            return self._delete_unrestorable(path, target, expected_identity, str(unrestorable))
         self._require_unchanged_file(target, expected_identity)
         self._confirm_delete(path, old_text)
         self._require_unchanged_file(target, expected_identity)
@@ -2029,18 +2039,51 @@ class SafeExecutor:
     def _restorable_text(self, path: str, target: Path) -> str:
         """The file's content, if the change journal can put it back byte for byte."""
         if target.stat().st_size > self.max_writable_file_bytes:
-            raise ExecutorError(
-                f"{path} is too large for the change journal ({self.max_writable_file_bytes} bytes at most), "
-                "so it could not be restored; ask the person to delete it"
-            )
+            raise UnrestorableFile(f"is larger than the change journal keeps ({self.max_writable_file_bytes} bytes)")
         try:
             return target.read_bytes().decode("utf-8")
         except UnicodeDecodeError as error:
-            raise ExecutorError(
-                f"{path} is not UTF-8 text, so the change journal could not restore it; ask the person to delete it"
-            ) from error
+            raise UnrestorableFile("is not UTF-8 text, and the change journal keeps text only") from error
         except OSError as error:
             raise ExecutorError(f"Cannot read {path} before deleting it") from error
+
+    def _delete_unrestorable(self, path: str, target: Path, identity: Any, why: str) -> ExecutionResult:
+        """Delete a file the change journal cannot keep a copy of: gone for good once removed.
+
+        So it takes two things only the person gives: their own latest message asks for a
+        deletion (and forbids none), and they themselves say yes to this file. Auto mode's
+        classifier, a helper's gate and a container's automatic yes cannot stand in for them,
+        and edits that otherwise need no approval still ask here.
+        """
+        if not asks_to_delete(self.person_request):
+            raise ExecutorError(
+                f"{path} {why}, so a deletion could not be undone, and Kvist deletes such a file only when "
+                "the person's own message asks for a deletion. Their latest message does not (or also says not "
+                "to delete), so it was not deleted. If it should go, ask them in your reply."
+            )
+        approved = person_confirms(
+            self._approvals,
+            title="File deletion that cannot be undone",
+            body=f"The agent wants to delete {path}. It {why}, so /revert will not bring it back.",
+            question=f"Delete '{path}' for good?",
+        )
+        if not approved:
+            raise ExecutorError(
+                f"{path} was not deleted: deleting a file that cannot be restored needs the person's own yes, "
+                "and it was not given. Do not try to remove it another way; tell them what you wanted to delete and why."
+            )
+        self._require_unchanged_file(target, identity)
+        try:
+            with _SafeChild(self.workspace, str(target.relative_to(self.workspace))) as child:
+                child.unlink()
+        except (OSError, JournalPathBindingError) as error:
+            raise ExecutorError(f"Cannot delete {path} safely: {error}") from error
+        return ExecutionResult(
+            ok=True,
+            action_type="delete_file",
+            data={"path": path, "restorable": False,
+                  "note": "deleted for good: the change journal kept no copy, /revert cannot restore it"},
+        )
 
     def _confirm_delete(self, path: str, old_text: str) -> None:
         """The same gate as an overwrite: asked when edits are manual."""
