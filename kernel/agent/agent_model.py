@@ -569,6 +569,11 @@ def is_tools_rejection(error: Exception) -> bool:
     return names_tools and refuses
 
 
+def native_input_tokens(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int:
+    tokens = sum(self._count_tokens(json.dumps(message, ensure_ascii=False)) for message in messages)
+    return tokens + self._count_tokens(json.dumps(tools, ensure_ascii=False))
+
+
 def call_native_action_model(
     self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
 ) -> NativeTurn:
@@ -581,8 +586,7 @@ def call_native_action_model(
         # The limit is in the provider's tokens, the counts below are local.
         scale = self._context_ledger.scale
         compact_history(messages, self._count_tokens, int(context_token_limit(self) / scale))
-        input_tokens = sum(self._count_tokens(json.dumps(message, ensure_ascii=False)) for message in messages)
-        input_tokens += self._count_tokens(json.dumps(tools, ensure_ascii=False))
+        input_tokens = native_input_tokens(self, messages, tools)
         begin_call(self, input_tokens)
         _throttle_request_rate(self)
         try:

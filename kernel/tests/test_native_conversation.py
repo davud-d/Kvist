@@ -7,6 +7,7 @@ and a second agent plays the process that resumes it.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,11 +34,11 @@ BLOCKS = [
 ]
 
 
-def _reply(thought: str = THOUGHT, *, call: bool = True) -> Any:
+def _reply(thought: str = THOUGHT, *, call: bool = True, text: str = "Looking.") -> Any:
     content: list[Any] = [
         ThinkingBlock(type="thinking", thinking=thought, signature=SIGNATURE),
         RedactedThinkingBlock(type="redacted_thinking", data=OPAQUE),
-        TextBlock(type="text", text="Looking."),
+        TextBlock(type="text", text=text),
     ]
     if call:
         content.append(ToolUseBlock(type="tool_use", id="toolu_1", name="read_file", input={"path": "a.py"}))
@@ -236,6 +237,44 @@ def test_another_run_does_not_continue_a_conversation_that_is_not_its_own(tmp_pa
 
     assert SIGNATURE not in json.dumps(sdk.requests[0])
     assert len(sdk.requests[0]["messages"]) == 1
+
+
+@pytest.mark.parametrize("followup", ["same process", "reopened", "instructions changed", "missing log"])
+def test_launch_followup_uses_the_completed_session(tmp_path, monkeypatch, followup):
+    agent, sdk = _run_agent(tmp_path)
+    (tmp_path / "a.py").write_text("# Launch with: runner start demo\n", encoding="utf-8")
+    monkeypatch.setattr(agent_model, "native_tools_verdict", lambda *args: (True, "test"))
+    monkeypatch.setattr(agent, "_request_session_title", lambda *args: None)
+    sdk.replies.extend([_reply(), _reply(call=False)])
+    agent.run("Read the launch script", routed_role="universal")
+    previous = sdk.requests[-1]
+    if followup == "instructions changed":
+        (tmp_path / "KVIST.md").write_text("Use short answers.", encoding="utf-8")
+
+    if followup == "missing log":
+        get_native_path(agent, agent.current_session).unlink()
+    if followup == "reopened":
+        agent, sdk = _run_agent(tmp_path)
+    before = len(sdk.requests)
+    sdk.replies.append(_reply(call=False, text="Run `runner start demo`."))
+    assert agent.run("How do I start it?", routed_role="universal") == "Run `runner start demo`."
+
+    assert len(sdk.requests) == before + 1
+    current = sdk.requests[-1]
+    assert "How do I start it?" in str(current["messages"][-1])
+    assert "runner start demo" in str(current["messages"])
+    if followup == "instructions changed":
+        assert "Use short answers." in str(current["system"])
+    if followup in {"instructions changed", "missing log"}:
+        assert len(current["messages"]) == 1
+    else:
+        # Anthropic moves its ephemeral cache marker to the new last block.
+        cached = deepcopy(previous["messages"])
+        cached[-1]["content"][-1].pop("cache_control", None)
+        assert current["messages"][:-2] == cached
+        assert current["system"] == previous["system"]
+        assert current["tools"] == previous["tools"]
+        assert "runner start demo" not in str(current["messages"][-1])
 
 
 def test_a_block_whose_text_changed_on_disk_is_left_out_and_the_rest_continues(tmp_path):

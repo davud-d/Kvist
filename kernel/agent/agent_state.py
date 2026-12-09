@@ -214,8 +214,7 @@ class RunState:
     # recent_result_details ("" when unknown, e.g. an older checkpoint).
     recent_result_signatures: list[str] = field(default_factory=list)
     # Native tool calling (native_tools.py): None until the first step decides.
-    # The conversation is not checkpointed; a resumed run starts a new one from
-    # the runtime prompt, which already carries the recent results.
+    # The native conversation has its own session log for resume and follow-ups.
     native_tools: bool | None = None
     # Probes of this run that got no answer; the run asks again on its next step
     # until the count reaches the limit in agent_runtime, then stays on text.

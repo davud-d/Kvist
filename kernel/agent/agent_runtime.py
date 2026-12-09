@@ -762,7 +762,6 @@ def _native_tool_defs(self, role: str) -> list[dict[str, Any]]:
 
 def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
     from kernel.agent.agent_model import call_native_action_model
-    from kernel.agent.system_prompt import build_role_system_prompt
 
     state = self._state
     role = state.current_agent_role
@@ -774,10 +773,7 @@ def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
     if not state.native_messages:
         _restore_native_conversation(self)
     if not state.native_messages:
-        state.native_messages = [
-            {"role": "system", "content": build_role_system_prompt(self, role, native_tools=True)},
-            {"role": "user", "content": self._build_runtime_prompt(user_goal, step) + opening_note(state.response_language)},
-        ]
+        state.native_messages = _native_opening_messages(self, user_goal, step)
         state.native_note_sent = state.pending_instruction
     elif state.pending_instruction and state.pending_instruction != state.native_note_sent:
         state.native_messages.append(
@@ -843,6 +839,62 @@ _INTERRUPTED_CALL = (
 )
 
 
+def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, Any]]:
+    from kernel.agent.agent_model import context_token_limit, native_input_tokens
+    from kernel.agent.system_prompt import build_role_system_prompt
+
+    state = self._state
+    system = build_role_system_prompt(self, state.current_agent_role, native_tools=True)
+    system_message = {"role": "system", "content": system}
+    note = opening_note(state.response_language)
+    prior = _previous_native_turn(self, system_message) if step == 1 else None
+    if prior:
+        prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
+        messages = [*prior, {"role": "user", "content": prompt}]
+        size = native_input_tokens(self, messages, state.native_tool_defs)
+        if self._context_ledger.scaled(size) <= context_token_limit(self):
+            return messages
+
+    prompt = self._build_runtime_prompt(user_goal, step)
+    overhead = system + note + json.dumps(state.native_tool_defs, ensure_ascii=False)
+    prompt = self._trim_prompt_to_token_limit(overhead, prompt)
+    return [system_message, {"role": "user", "content": prompt + note}]
+
+
+def _previous_native_turn(self, system: dict[str, str]) -> list[dict[str, Any]] | None:
+    """Replay only the last completed exchange in the active session."""
+    history = self._session_history
+    if not history or not isinstance(history[-1], dict):
+        return None
+    previous = history[-1]
+    run_id = previous.get("native_run_id")
+    if not run_id or run_id == self._run_id:
+        return None
+    messages = _read_native_run(self, run_id, require_intact_prefix=True)
+    if not messages or messages[0] != system:
+        return None
+    last = messages[-1]
+    if last.get("role") != "assistant" or last.get("tool_calls"):
+        return None
+    return messages if str(last.get("content", "")).strip() == previous.get("result") else None
+
+
+def _read_native_run(self, run_id: str, *, require_intact_prefix: bool) -> list[dict[str, Any]] | None:
+    try:
+        return read_native_conversation(
+            get_native_path(self, getattr(self, "current_session", "default")),
+            session_root(self),
+            run_id=run_id,
+            provider=self.config.provider,
+            model=self._state.selected_action_model,
+            tools=digest_of(self._state.native_tool_defs),
+            require_intact_prefix=require_intact_prefix,
+        )
+    except (JsonStorageError, OSError) as error:
+        self._ui.debug_print(f"[native conversation] unreadable, rebuilding it: {redact_text(str(error))}")
+        return None
+
+
 def _restore_native_conversation(self) -> None:
     """Continue the conversation an interrupted run was having, when the file holds this run's on this model.
 
@@ -853,18 +905,10 @@ def _restore_native_conversation(self) -> None:
     run_id = getattr(self, "_run_id", None)
     if not run_id:
         return
-    try:
-        messages = read_native_conversation(
-            get_native_path(self, getattr(self, "current_session", "default")),
-            session_root(self),
-            run_id=run_id,
-            provider=self.config.provider,
-            model=state.selected_action_model,
-            tools=digest_of(state.native_tool_defs),
-        )
-    except (JsonStorageError, OSError) as error:
-        self._ui.debug_print(f"[native conversation] unreadable, rebuilding it: {redact_text(str(error))}")
-        return
+    # After a cross-turn replay, trimming the middle may have removed this run's request.
+    history = self._session_history
+    replay_possible = bool(history and isinstance(history[-1], dict) and history[-1].get("native_run_id"))
+    messages = _read_native_run(self, run_id, require_intact_prefix=replay_possible)
     last = messages[-1] if messages else None
     # A conversation that ended on a plain answer has nothing left to continue.
     if last is None or (last["role"] == "assistant" and not last.get("tool_calls")):

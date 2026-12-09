@@ -254,7 +254,7 @@ def write_native_messages(
     messages: list[dict[str, Any]],
     start: int,
 ) -> None:
-    """Record ``messages[start:]``; from 0 the file starts over, as an earlier run's conversation is no use.
+    """Record ``messages[start:]``; from 0 the file starts over with the current run's opening messages.
 
     ``tools`` is the digest of the tool list the messages were sent with: a
     block is signed over it, so it is checked again when the file is read.
@@ -263,6 +263,8 @@ def write_native_messages(
         _native_line(index, messages[index], run_id, provider, model, tools) for index in range(start, len(messages))
     )
     if start == 0:
+        if len(data) > MAX_SESSION_BYTES:
+            data = _trimmed_native(data)
         update_private_bytes(path, lambda _current: data, boundary=workspace)
         return
     if append_private_bytes(path, data, boundary=workspace, sync=True) > MAX_SESSION_BYTES:
@@ -280,7 +282,7 @@ def _trimmed_native(raw: bytes) -> bytes:
     total = sum(map(len, lines))
     while rest and (total > KEEP_SESSION_BYTES or _native_role(rest[0]) != "assistant"):
         total -= len(rest.pop(0))
-    return b"".join([*head, _TRIMMED, *rest]) if rest else b"".join(head)
+    return b"".join([*head, _TRIMMED, *rest])
 
 
 def _native_role(line: bytes) -> str | None:
@@ -298,6 +300,7 @@ def read_native_conversation(
     provider: str,
     model: str,
     tools: str,
+    require_intact_prefix: bool = False,
 ) -> list[dict[str, Any]] | None:
     """The conversation of run ``run_id``, or None when the file holds no usable one.
 
@@ -311,6 +314,8 @@ def read_native_conversation(
     """
     records, trimmed = _native_records(read_private_bytes(path, boundary=workspace) or b"", run_id)
     if not records or (records[-1]["provider"], records[-1]["model"]) != (provider, model):
+        return None
+    if require_intact_prefix and (trimmed or records[-1]["tools"] != tools):
         return None
     stale = [index for index, record in enumerate(records) if not _blocks_hold(record, tools, trimmed)]
     last_stale = max(stale, default=-1)

@@ -296,7 +296,7 @@ def auto_approval_fact(enabled: bool) -> str:
     )
 
 
-def build_runtime_prompt(self, user_goal: str, step: int) -> str:
+def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bool = True) -> str:
     if self._state.task_updates:
         user_goal += "\n\nuser follow-ups for this active task (in order; later instructions take precedence):\n"
         user_goal += "\n\n".join(self._state.task_updates)
@@ -308,7 +308,7 @@ def build_runtime_prompt(self, user_goal: str, step: int) -> str:
     )
 
     # ── static prefix (computed once per run, cached) ──────────
-    cached_prefix = self._state.cached_static_prompt
+    cached_prefix = self._state.cached_static_prompt if include_history else ""
     if not cached_prefix:
         dependency_versions = self._format_dependency_versions_for_prompt("en")
         current_time = current_time_context()["current_time"]
@@ -342,7 +342,7 @@ def build_runtime_prompt(self, user_goal: str, step: int) -> str:
         with_ids = end_session.available(self, self._state.current_agent_role)
         session_history = render_session_history(
             getattr(self, "_session_history", None), include_outputs=True, with_ids=with_ids
-        )
+        ) if include_history else ""
         message_line = (
             f"[the person's message #{self._state.message_id}]\n"
             if with_ids and self._state.message_id
@@ -371,8 +371,9 @@ def build_runtime_prompt(self, user_goal: str, step: int) -> str:
             # prompt cache prefix on every run.
             f"local time: {current_time}\n"
         )
-        self._state.cached_static_prompt = cached_prefix
-        self._state.cached_static_suffix = cached_suffix
+        if include_history:
+            self._state.cached_static_prompt = cached_prefix
+            self._state.cached_static_suffix = cached_suffix
     else:
         cached_suffix = getattr(self._state, "cached_static_suffix", "")
 

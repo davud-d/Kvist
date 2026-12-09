@@ -477,6 +477,12 @@ class LocalAgent:
             "result": result,
             "reply_id": end_session.next_message_id(self, from_person=False),
         }
+        native = self._state.native_messages
+        if (
+            not stopped_by_user and native and native[-1].get("role") == "assistant"
+            and not native[-1].get("tool_calls") and str(native[-1].get("content", "")).strip() == result
+        ):
+            entry["native_run_id"] = self._run_id
         if self._state.message_id:
             entry["msg_id"] = self._state.message_id
         actions = [log for log in self._state.step_logs if "command" in log]
