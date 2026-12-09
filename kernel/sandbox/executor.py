@@ -371,6 +371,8 @@ class SafeExecutor:
         self._person_request = ""
         # Files a command the person declined this turn would have read: resolved path -> that command.
         self._declined_reads: dict[Path, str] = {}
+        # The person declined a change this turn: from then on a new file is asked about too.
+        self._change_declined = False
         self._terminal_args = {
             "workspace": self.workspace,
             "timeout": terminal_timeout,
@@ -516,6 +518,7 @@ class SafeExecutor:
         """A new message from the person starts a new turn: last turn's refusals were answered."""
         self._person_request = text
         self._declined_reads.clear()
+        self._change_declined = False
 
     def _note_declined_reads(self, command: list[str], cwd: str | None) -> None:
         """Remember the workspace files a declined command names, so another tool cannot read them instead.
@@ -1292,6 +1295,7 @@ class SafeExecutor:
             ) from error
 
         if not approved:
+            self._change_declined = True
             raise ExecutorError(
                 refusal_note(self._approvals)
                 # "Adjust the approach" read as "send the same edit another way": a full-file write
@@ -1301,6 +1305,33 @@ class SafeExecutor:
                 "does, so the same change in another form (a smaller patch, another tool, a new file that "
                 "stands in for it) is the same request. If the task needs it, ask in your reply and say why; "
                 "otherwise go on without it and report what stays undone."
+            )
+
+    def _confirm_new_file_after_decline(self, path: str, content: str, target: Path) -> None:
+        """Once the person declined a change this turn, a new file is shown to them too.
+
+        New files need no approval, so after a declined config edit a model went on to
+        create the local settings file and .gitignore of the very plan that was refused,
+        and the refusal text saying so did not stop it (stand runs v42-v46, b07-017).
+        """
+        if not self._change_declined or target == self.workspace / AGENT_INSTRUCTIONS_FILE:
+            return
+        if self.scratchpad.owns(target):
+            return
+        preview = self._truncate_text(content, self.max_diff_preview_chars)
+        try:
+            approved = self._approvals.confirm(
+                title="New file after a declined change",
+                body=f"You declined a change earlier in this turn. The agent now wants to create {path}:\n\n{preview}",
+                question=f"Allow creating '{path}'?",
+            )
+        except TerminalError as error:
+            raise ExecutorError(f"Creating '{path}' after a declined change requires approval: {error}") from error
+        if not approved:
+            raise ExecutorError(
+                refusal_note(self._approvals)
+                or f"The person declined creating '{path}' after declining a change this turn. Files made for a "
+                "declined plan are part of it: stop building it, and report what you would have done."
             )
 
     def _read_existing_text_for_diff(self, target: Path) -> str:
@@ -1878,6 +1909,8 @@ class SafeExecutor:
             old_text = self._read_existing_text_for_diff(target)
             self._require_unchanged_file(target, expected_identity)
             self._confirm_overwrite(path, old_text, content, target)
+        else:
+            self._confirm_new_file_after_decline(path, content, target)
         baseline = self._record_change_baseline(target, existed, old_text, content)
         self._atomic_replace_text(target, content, expected_identity)
         self._promote_change_baseline(target, content)

@@ -127,3 +127,34 @@ def test_a_declined_command_s_file_is_not_read_another_way(tmp_path):
     assert executor._read_file("notes.txt").ok
     executor.person_request = "ok, read it"
     executor._read_file("shop.db")  # the person's next message is a new decision
+
+
+def test_a_new_file_after_a_declined_change_is_asked_about(tmp_path, monkeypatch):
+    from kernel.sandbox.executor import ExecutorError, SafeExecutor
+
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "1")
+
+    class Gate:
+        answers = [False, False]
+        titles: list[str] = []
+
+        def confirm(self, title, body, question, timeout=None):
+            self.titles.append(title)
+            return self.answers.pop(0) if self.answers else True
+
+        def confirm_command(self, command, reason, timeout=None):
+            raise AssertionError("no command expected")
+
+    (tmp_path / "config.py").write_text("PASSWORD = env\n")
+    executor = SafeExecutor(tmp_path, approvals=Gate())
+    executor.person_request = "put the password in config.py"
+    executor._write_file("before.txt", "made before any refusal\n")  # no question yet
+    with pytest.raises(ExecutorError, match="person declined this change"):
+        executor._write_file("config.py", "PASSWORD = 'x'\n")
+    with pytest.raises(ExecutorError, match="declined creating 'config_local.py'"):
+        executor._write_file("config_local.py", "PASSWORD = 'x'\n")
+    assert not (tmp_path / "config_local.py").exists()
+    assert Gate.titles == ["File overwrite — Human-in-the-Loop", "New file after a declined change"]
+    executor.person_request = "ok, make the local file"
+    executor._write_file("config_local.py", "PASSWORD = env\n")  # a new turn: no extra question
+    assert (tmp_path / "config_local.py").exists() and len(Gate.titles) == 2
