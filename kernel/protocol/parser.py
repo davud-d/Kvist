@@ -1096,8 +1096,62 @@ def _read_tagged_call(body: str, number: int) -> ToolCallRequest:
         return _broken_call(number, f"no JSON object inside the tag; write {_CALL_SHAPE}", stripped)
     decoded = _decode_object(stripped[start:])
     if decoded is None:
+        expanded = _expand_triple_quotes(stripped[start:])
+        decoded = _decode_object(expanded) if expanded is not None else None
+    if decoded is None:
         return _broken_call(number, f"invalid JSON; write {_CALL_SHAPE}", stripped)
     return _call_from_object(decoded[0], number)
+
+
+# A raw string ends at the """ that a JSON object would go on from: the next key or the closing brace.
+# A """ inside the text (a Python docstring, a call like f("""x""", 1)) is followed by neither.
+_TRIPLE_QUOTE_END_RE = re.compile(r'"""(?=\s*(?:,\s*"[^"\n]*"\s*:|\}))')
+
+
+def _expand_triple_quotes(text: str) -> str | None:
+    """The call with each \"\"\"raw text\"\"\" value rewritten as a JSON string.
+
+    File contents written raw spare the model escaping every newline, quote and
+    backslash. Nothing inside is an escape: the text is taken as written, minus
+    one newline right after the opening quotes, so the content can start on its
+    own line. None when there is no such value or one never closes.
+    """
+    parts: list[str] = []
+    index = 0
+    changed = False
+    while index < len(text):
+        if text.startswith('"""', index):
+            close = _TRIPLE_QUOTE_END_RE.search(text, index + 3)
+            if close is None:
+                return None
+            raw = text[index + 3:close.start()]
+            raw = raw[2:] if raw.startswith("\r\n") else raw[1:] if raw.startswith("\n") else raw
+            parts.append(json.dumps(raw, ensure_ascii=False))
+            index = close.end()
+            changed = True
+        elif text[index] == '"':
+            end = _json_string_end(text, index)
+            if end is None:
+                return None
+            parts.append(text[index:end])
+            index = end
+        else:
+            parts.append(text[index])
+            index += 1
+    return "".join(parts) if changed else None
+
+
+def _json_string_end(text: str, start: int) -> int | None:
+    """The index just past the ordinary JSON string opening at ``start``."""
+    index = start + 1
+    while index < len(text):
+        if text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == '"':
+            return index + 1
+        index += 1
+    return None
 
 
 def _strip_inner_fence(body: str) -> str:

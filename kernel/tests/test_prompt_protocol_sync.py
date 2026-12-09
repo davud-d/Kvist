@@ -90,13 +90,15 @@ def test_prompt_marks_web_content_untrusted(role):
 
 @pytest.mark.parametrize("role", ["coder", "devops", "reader", "universal"])
 def test_every_shell_example_names_its_purpose(role):
-    """The person sees run_shell's purpose in place of the argv."""
-    import json
+    """The person sees run_shell's purpose in place of the command."""
+    from kernel.protocol.parser import parse_model_response
 
     for example in _example_calls(_load_role_prompt(role)):
-        call = json.loads(example[len("<tool_call>"):-len("</tool_call>")])
-        if call["name"] == "run_shell":
-            assert call["arguments"].get("purpose"), call
+        # The runtime's own reader: an example may use the raw """...""" form strict JSON lacks.
+        (call,) = parse_model_response(example).calls
+        assert not call.error, example
+        if call.name == "run_shell":
+            assert call.arguments.get("purpose"), example
 
 
 @pytest.mark.parametrize("role", ["coder", "devops", "reader", "universal"])

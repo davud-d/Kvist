@@ -441,3 +441,30 @@ def test_speakable_prefix_keeps_the_words_and_drops_calls_and_json(text, words):
     from kernel.protocol.parser import speakable_prefix
 
     assert speakable_prefix(text) == words
+
+
+# --- raw """...""" values in a <tool_call> -------------------------------------
+
+def test_triple_quoted_content_is_taken_raw():
+    content = 'def f(x):\n    """Doc with "quotes" and \\n kept."""\n    return g("""inner""", 1)\n'
+    response = parse_model_response(
+        '<tool_call>{"name": "write_file", "arguments": {"path": "a.py", "content": """\n' + content + '"""}}</tool_call>'
+    )
+    assert not response.calls[0].error
+    assert response.calls[0].arguments == {"path": "a.py", "content": content}
+
+
+def test_triple_quoted_values_end_before_the_next_key():
+    response = parse_model_response(
+        '<tool_call>{"name": "replace_in_file", "arguments": {"path": "a.py", '
+        '"old_text": """a = 1""", "new_text": """a = "2"\n""", "count": 1}}</tool_call>'
+    )
+    assert response.calls[0].arguments == {"path": "a.py", "old_text": "a = 1", "new_text": 'a = "2"\n', "count": 1}
+
+
+def test_unclosed_triple_quotes_are_a_broken_call():
+    response = parse_model_response(
+        '<tool_call>{"name": "write_file", "arguments": {"path": "x", "content": """never closed}}</tool_call>'
+    )
+    assert response.calls[0].arguments is None
+    assert "invalid JSON" in response.calls[0].error
