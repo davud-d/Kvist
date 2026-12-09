@@ -74,3 +74,29 @@ def test_error_limit_asks_for_a_report_before_stopping(agent_factory):
     assert agent._state.pending_instruction.count("actions in a row have failed") == 1
     agent._state.consecutive_errors = limit + 1
     assert "Too many consecutive errors" in agent._build_early_stop_message(7)
+
+
+def test_git_lines_about_a_masked_secret_are_marked(tmp_path):
+    from kernel.sandbox.terminal import MASKED_NOTE, mark_masked_paths
+
+    targets = ([tmp_path / ".env"], [tmp_path / "secrets"])
+    text = " M .env\n M config/.env\n?? secrets/key.pem\n M app.py\n"
+    marked = mark_masked_paths(text, targets, tmp_path).splitlines()
+    assert marked[0].endswith(MASKED_NOTE)
+    assert not marked[1].endswith(MASKED_NOTE)  # another file that only ends in .env
+    assert marked[2].endswith(MASKED_NOTE)
+    assert marked[3] == " M app.py"
+
+
+def test_mask_file_names_itself(tmp_path):
+    from kernel.sandbox.sandbox import MASK_TEXT, secret_mask_file
+
+    mask = secret_mask_file()
+    assert mask == "/dev/null" or open(mask, encoding="utf-8").read() == MASK_TEXT
+
+
+def test_refusal_reason_does_not_read_as_a_ban():
+    text = denial_text("Command 'sqlite3' is not allowed. Allowed: awk, bash", asked=True)
+    assert "is not allowed" not in text and "'sqlite3' is not among the commands that run without asking" in text
+    text = denial_text("Subcommand 'rm' is not allowed for 'git'", asked=True)
+    assert "'git rm' is not among the commands that run without asking" in text

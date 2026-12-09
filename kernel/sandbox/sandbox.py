@@ -14,6 +14,7 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 from enum import Enum
 from pathlib import Path
 
@@ -308,6 +309,38 @@ def _append_network_mounts(wrapped: list[str]) -> None:
             wrapped.extend(("--ro-bind", raw_path, raw_path))
 
 
+MASK_TEXT = (
+    "this file is hidden by Kvist: commands in Kvist's sandbox cannot read it.\n"
+    "the real file on disk is unchanged.\n"
+)
+
+
+def secret_mask_file() -> str:
+    """A read-only file that says it is Kvist's mask, laid over each secret file.
+
+    ``/dev/null`` hid the content just as well, but a model saw a character device
+    named ``.env`` and told the person their file was "not a text file" or that git
+    showed it modified (stand runs v42/v43). A file that names itself is read for
+    what it is. Falls back to ``/dev/null`` when the file cannot be made safely.
+    """
+    try:
+        folder = Path(tempfile.gettempdir()) / f"kvist-mask-{os.getuid()}"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return "/dev/null"
+        mask = folder / "hidden-by-kvist"
+        if not mask.exists():
+            mask.write_text(MASK_TEXT, encoding="utf-8")
+            mask.chmod(0o444)
+        mask_info = mask.lstat()
+        if not stat.S_ISREG(mask_info.st_mode) or mask_info.st_uid != os.getuid() or mask.read_text(encoding="utf-8") != MASK_TEXT:
+            return "/dev/null"
+        return str(mask)
+    except (OSError, AttributeError, UnicodeDecodeError):
+        return "/dev/null"
+
+
 def _append_secret_masks(
     wrapped: list[str],
     workspace: Path,
@@ -315,16 +348,19 @@ def _append_secret_masks(
 ) -> None:
     """Hide protected workspace secrets so arbitrary child code cannot read them.
 
-    Directories become empty tmpfs mounts; files are shadowed by ``/dev/null``,
-    which yields an empty, unreadable-for-write object.  Masking the real
+    Directories become empty tmpfs mounts; files are shadowed by a read-only
+    file that says it is Kvist's mask (``secret_mask_file``).  Masking the real
     target also neutralises symlinks and runtime-constructed paths that resolve
     to it — the OS view, not argv scanning, is the boundary.
     """
     secret_files, secret_dirs = targets if targets is not None else enumerate_secret_targets(workspace)
     for path in secret_dirs:
         wrapped.extend(("--tmpfs", str(path)))
+    if not secret_files:
+        return
+    mask = secret_mask_file()
     for path in secret_files:
-        wrapped.extend(("--ro-bind", "/dev/null", str(path)))
+        wrapped.extend(("--ro-bind", mask, str(path)))
 
 
 def user_home() -> Path | None:

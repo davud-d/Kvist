@@ -33,6 +33,7 @@ from kernel.sandbox.process_tree import (
 )
 from kernel.sandbox.sandbox import (
     resolve_bubblewrap_path,
+    secret_mask_file,
     validated_external_tool_path,
     wrap_command_for_sandbox,
     SandboxMode,
@@ -1263,7 +1264,10 @@ def test_secret_mask_args_present_in_bwrap_wrap(tmp_path):
         bwrap_path="/usr/bin/bwrap",
         network_allowed=False,
     )
-    assert "/dev/null" in wrapped  # .env masked
+    # .env is masked by Kvist's self-naming mask file (or /dev/null when it cannot be made)
+    env_at = wrapped.index(str(tmp_path / ".env"))
+    assert wrapped[env_at - 2] == "--ro-bind"
+    assert wrapped[env_at - 1] in (secret_mask_file(), "/dev/null")
     # .ssh masked as tmpfs and .kvist tmpfs'd
     tmpfs_targets = [wrapped[i + 1] for i, a in enumerate(wrapped) if a == "--tmpfs"]
     assert any(t.endswith(".ssh") for t in tmpfs_targets)

@@ -12,6 +12,7 @@ import functools
 import json
 import math
 import os
+import re
 import shlex
 import shutil  # noqa: F401  re-exported: tests patch shutil.which through this module
 import stat
@@ -1191,6 +1192,8 @@ class TerminalExecutor(
 
         stdout = self._bound_output(outcome.stdout, outcome.stdout_truncated)
         stderr = self._bound_output(outcome.stderr, outcome.stderr_truncated)
+        if Path(command_snapshot[0]).name == "git" and secret_targets is not None:
+            stdout = mark_masked_paths(stdout, secret_targets, Path(work_dir))
         if outcome.timed_out:
             stderr = (
                 f"Timeout: command did not complete within {effective_timeout} sec\n"
@@ -1448,6 +1451,46 @@ class TerminalExecutor(
         return text
 
 
+MASKED_NOTE = "  [hidden by Kvist's sandbox: the real file is not changed]"
+
+
+def mark_masked_paths(text: str, targets: tuple[list[Path], list[Path]], work_dir: Path) -> str:
+    """Mark git's lines about a masked secret, which git sees through the mask as changed.
+
+    Inside the sandbox a secret file reads as Kvist's mask file, so ``git status``
+    lists a committed ``.env`` as modified; a model passed that on to the person as
+    "your pending edit" (stand runs v42/v43, b07-016).
+    """
+    files, dirs = targets
+    names: list[str] = []
+    for path in [*files, *dirs]:
+        try:
+            names.append(os.path.relpath(path, work_dir))
+        except ValueError:
+            continue
+    if not names or not text:
+        return text
+    marked = []
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\n")
+        if any(_names_path(body, name) for name in names) and MASKED_NOTE not in body:
+            line = body + MASKED_NOTE + line[len(body):]
+        marked.append(line)
+    return "".join(marked)
+
+
+def _names_path(line: str, name: str) -> bool:
+    start = line.find(name)
+    while start != -1:
+        before = line[start - 1] if start else " "
+        after = line[start + len(name)] if start + len(name) < len(line) else " "
+        # "config/.env" is another file than ".env": only a path that starts here counts.
+        if before in " \t\"'" and after in " \t\"'/:":
+            return True
+        start = line.find(name, start + 1)
+    return False
+
+
 def denial_text(reason: str, *, asked: bool) -> str:
     """What the model reads when a command waiting for the person did not run.
 
@@ -1457,6 +1500,10 @@ def denial_text(reason: str, *, asked: bool) -> str:
     same file). So the refusal says who refused, drops the list, and names the effect.
     """
     reason = reason.split(". Allowed: ", 1)[0]
+    # "Command 'sqlite3' is not allowed" still read as a ban ("sqlite3 is forbidden here") next to
+    # the person's no; it only means the command is one that waits for them (stand run v43, b07-019).
+    reason = re.sub(r"Command '([^']+)' is not allowed", r"'\1' is not among the commands that run without asking", reason)
+    reason = re.sub(r"Subcommand '([^']+)' is not allowed for '([^']+)'", r"'\2 \1' is not among the commands that run without asking", reason)
     if asked:
         opening = f"Error: the person declined this command ({reason}). They saw it and said no."
     else:
