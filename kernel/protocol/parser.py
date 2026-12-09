@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import uuid
 from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
@@ -345,13 +346,12 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
         needs_reason = args.get("sandbox") == "host" or args.get("network") or args.get("home")
         if needs_reason and not str(args.get("justification") or "").strip():
             raise CommandValidationError("'justification' is required for host, home or network access")
-        command = args["command"]
-        if not isinstance(command, list):
-            raise CommandValidationError("'command' must be a list of strings")
+        command = _command_argv(args["command"])
         if not command:
             raise CommandValidationError("'command' must not be empty")
         if not all(isinstance(x, str) and x for x in command):
             raise CommandValidationError("'command' must contain only non-empty strings")
+        args["command"] = command
         require_optional_str(args, "cwd")
         timeout = args.get("timeout")
         if timeout is not None:
@@ -617,6 +617,28 @@ def _optional_str_list(args: dict[str, Any], key: str, limit: int) -> None:
         raise CommandValidationError(f"'{key}' must be a list of at most {limit} non-empty strings")
 
 
+def _command_argv(value: Any) -> list[str]:
+    """Split a command line the model writes as one string into argv.
+
+    Operators become tokens of their own ("a&&b" -> "a", "&&", "b") so the
+    terminal's operator checks see them exactly as they did in the argv form;
+    nothing is ever handed to a shell as the raw string. "#" is not a comment:
+    a URL fragment or a commit message must survive. An argv list (an older
+    session, a caller inside the core) passes through unchanged.
+    """
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, str):
+        raise CommandValidationError("'command' must be a command line string")
+    lexer = shlex.shlex(value, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        return list(lexer)
+    except ValueError as error:
+        raise CommandValidationError(f"'command' could not be split into arguments: {error}") from error
+
+
 def _validate_skills(args: dict[str, Any]) -> None:
     op = _require_op(args, _SKILL_OPS)
     if op != "list":
@@ -809,9 +831,10 @@ def _validate_executor(args: dict[str, Any]) -> None:
             require_str(args, key)
     require_optional_str(args, "path")
     if "command" in args:
+        args["command"] = _command_argv(args["command"])
         _optional_str_list(args, "command", limit=64)
         if not args["command"]:
-            raise CommandValidationError("'command' must be an argv list with at least one string")
+            raise CommandValidationError("'command' must not be empty")
     timeout = args.get("timeout")
     if timeout is not None:
         _require_number(args, "timeout", 0, MAX_EXECUTOR_WAIT_SECONDS)

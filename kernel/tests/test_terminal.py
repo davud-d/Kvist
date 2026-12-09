@@ -41,6 +41,9 @@ def test_terminal_allows_common_read_only_command(
         (["python", "-cprint(1)"], "unsupported or clustered"),
         (["python", "script.py", "-c", "print(1)"], "allowed only"),
         (["echo", "$(whoami)"], "Command substitution"),
+        # "ls 2>&1" written as one string splits into these tokens.
+        (["ls", "2", ">&", "1"], "shell operator"),
+        (["ls", "&>", "out.txt"], "shell operator"),
         # Outside the workspace and never granted: only a run asks about such a path.
         (["cat", "../secret"], "granted"),
         # On Windows a path without a drive is not absolute, so it is refused before any grant is looked up.

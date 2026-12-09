@@ -667,15 +667,13 @@ def test_devops_run_shell_parsed_and_executed(agent_factory):
     assert len(parse_errors) == 0
 
 
-def test_devops_run_shell_string_command_rejected(agent_factory):
-    """DevOps run_shell: command as string → clear parse error, not generic 'Invalid model response'."""
-    from kernel.protocol.parser import CommandValidationError
+def test_devops_run_shell_string_command_split_into_argv(agent_factory):
+    """DevOps run_shell: one command-line string reaches the executor as argv."""
     from kernel.tests.conftest import commands_from_response
 
-    devops_response_bad = json.dumps({
+    devops_response = json.dumps({
         "thought": "Проверяю статус systemd сервиса",
         "plan_step": "edit",
-        "progress": 60,
         "user_message": "Проверяю статус nginx",
         "action": {
             "type": "run_shell",
@@ -686,16 +684,8 @@ def test_devops_run_shell_string_command_rejected(agent_factory):
         },
     }, ensure_ascii=False)
 
-    with pytest.raises(CommandValidationError) as exc_info:
-        commands_from_response(devops_response_bad)
-
-    error_msg = str(exc_info.value)
-    assert "must be a list of strings" in error_msg, (
-        f"Expected 'must be a list of strings' in error, got: {error_msg!r}"
-    )
-    # Must NOT be a generic message
-    assert "Invalid model response" not in error_msg
-    assert "Invalid JSON" not in error_msg
+    (command,) = commands_from_response(devops_response)
+    assert command.action.args["command"] == ["systemctl", "status", "nginx", "--no-pager"]
 
 
 # ── P4: reader read-only sqlite3 shell allowlist ────────────────────────

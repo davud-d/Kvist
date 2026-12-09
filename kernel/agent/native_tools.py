@@ -33,12 +33,12 @@ _PATHS: dict[str, Any] = {
     "items": {"type": "string"},
     "description": "Paths relative to the workspace root.",
 }
-_ARGV: dict[str, Any] = {
-    "type": "array",
-    "items": {"type": "string"},
+_COMMAND: dict[str, Any] = {
+    "type": "string",
     "description": (
-        'The argv list, e.g. ["git", "status"]. Paths relative to cwd, no shell operators; '
-        "git takes no global options such as -C."
+        'One command line, e.g. "python -m pytest -q". Quote an argument with spaces as in sh. '
+        "It runs without a shell: | pipes work; ; && || > $() and variables do not. "
+        "Paths relative to cwd; git takes no global options such as -C."
     ),
 }
 _CWD: dict[str, Any] = {"type": "string", "description": "Directory relative to the workspace root; defaults to it."}
@@ -124,7 +124,7 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
     "run_shell": ToolSpec(
         "Run one command as an argv list. Host, home and network access each require separate approval for this command; give a justification when requesting any. A path outside the workspace in the command is asked about the same way and then shown to it.",
         {
-            "command": _ARGV, "purpose": _SHELL_PURPOSE, "cwd": _CWD,
+            "command": _COMMAND, "purpose": _SHELL_PURPOSE, "cwd": _CWD,
             "timeout": {
                 "type": "number",
                 "description": "Seconds the command may run. Leave it out: the runtime picks a limit, and a command that hits it returns as timed out. A command with a limit over 90 s that is still running at 90 s continues as a background job. Ignored for background commands.",
@@ -427,7 +427,7 @@ ACTION_TOOLS.update({
             "text": _STRING,
             "instruction": _STRING,
             "path": _STRING,
-            "command": _ARGV,
+            "command": _COMMAND,
             "reason": {"type": "string", "description": "Why, in the person's language: they read it."},
         },
         ("op",),

@@ -26,7 +26,7 @@ your text is the person's only account of the run: write a line in your first re
 
 batching: up to 40 read-only calls per response and at most 30 others, and only calls whose inputs you already have (search, then read the hit = two responses). run_shell calls that follow each other and need no approval run at the same time, so commands in a row must not depend on each other; a command that needs approval, git_status, git_diff and delegate_task run alone, in order; the other calls of a response run at the same time. each call gets its own result, in call order; a failed call costs only itself, and read_multiple_files reports a missing path by itself while still returning the other files. every response sends the whole conversation again, so one response with six reads is faster and cheaper than three responses with two: put every file, search and listing you already know you need into one response (a dozen is fine when the task really needs that many), but only those you need now, not everything that might be useful. commands too: 20 independent ones in one response beat 20 responses, since some providers do not cache the conversation and every extra response pays for the whole history again.
 
-run_shell takes "purpose": up to 10 words in the person's language, shown to the person in place of the argv.
+run_shell takes "purpose": up to 10 words in the person's language, shown to the person in place of the command.
 
 == 3. allowed actions ==
 
@@ -44,7 +44,7 @@ find_files: {"pattern":"<glob>","path":"<rel_opt>"}
 search_code: {"query":"<str>","path":"<rel_opt>","max_results":20}
 git_status: {}
 git_diff: {"path":"<rel_opt>","ref":"<opt>","staged":false}
-run_shell: {"command":["cmd","arg1"],"purpose":"<why, ≤10 words>","cwd":"<rel_opt>"}
+run_shell: {"command":"cmd arg1","purpose":"<why, ≤10 words>","cwd":"<rel_opt>"}
 web_search: {"query":"<str>","max_results":5,"freshness":"any"}
 fetch_url: {"url":"<https>","max_chars":12000,"extract_mode":"text"}
 delegate_task: {"target_role":"coder|devops","task":"<str>"} — record a change; omit commands; starts no agent, see handoff in section 1

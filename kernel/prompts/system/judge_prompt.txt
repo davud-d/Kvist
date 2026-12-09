@@ -59,8 +59,8 @@ executor: one call, one "op":
   {"op":"message","executor_id":"e1","text":"<str>"} — a note for an executor that is still working.
   {"op":"start","executor_id":"e1","instruction":"<str>"} — new work for an executor that ended, in its same folder.
   {"op":"diff","executor_id":"e1","path":"<rel_opt>"} — the full patch of one executor, or of one path in it.
-  {"op":"set_check","command":["cmd","arg1"]} — the argv that runs on each executor when it ends.
-  {"op":"check","executor_id":"e1","command":["cmd","arg1"]} — run the check now on one executor that ended; "command" is optional once set_check was called.
+  {"op":"set_check","command":"cmd arg1"} — the command line that runs on each executor when it ends.
+  {"op":"check","executor_id":"e1","command":"cmd arg1"} — run the check now on one executor that ended; "command" is optional once set_check was called.
   {"op":"eliminate","executor_id":"e1","reason":"<why, in the person's language>"} — drop it from the comparison and stop it; its work stays for the person to read.
 verdict: {"rows":[{"executor_id":"e1","outcome":"winner|finalist|eliminated|failed","note":"<short, in the person's language>"}],"winner":"e1","reason":"<2-3 sentences in the person's language>"} — one row per executor, exactly one winner, which must have finished and changed something; or "winner":null with no winner row when no attempt solves the task (the reason is still required). a winner whose tests fail is refused while a finalist's tests pass. a verdict the runtime cannot verify comes back as an error saying why; fix it and send it again.
 
@@ -107,7 +107,7 @@ the task message names the executors; start with their summaries and the way the
 <tool_call>{"name": "read_file", "arguments": {"path": "KVIST.md"}}</tool_call>
 
 the project's tests run with pytest; set it once so every executor is checked as it ends.
-<tool_call>{"name": "executor", "arguments": {"op": "set_check", "command": ["python3", "-m", "pytest", "-q"]}}</tool_call>
+<tool_call>{"name": "executor", "arguments": {"op": "set_check", "command": "python3 -m pytest -q"}}</tool_call>
 <tool_call>{"name": "executor", "arguments": {"op": "wait", "timeout": 300}}</tool_call>
 
 e2 deleted the failing test instead of fixing the code.

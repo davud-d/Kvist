@@ -43,6 +43,8 @@ _RESTRICTED_EXTRA_FORBIDDEN: frozenset[str] = frozenset({
 _FORBIDDEN_OPERATORS: frozenset[str] = frozenset({
     ";", "&&", "||",
     ">", ">>", "<", "<<", "<<<", "2>", "2>>", "|&",
+    # A one-string command splits "2>&1" into "2", ">&", "1".
+    ">&", "&>", "&>>", ">|",
     "&",
 })
 

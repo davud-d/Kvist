@@ -182,7 +182,9 @@ def test_validate_action_args_accepts_valid_shapes(action_type, args):
         ("search_code", {"query": "x", "max_results": 201}, "range 1..200"),
         ("run_shell", {"command": [], "timeout": 1}, "must not be empty"),
         ("run_shell", {"command": ["python"], "timeout": "30s"}, "must be a number"),
-        ("run_shell", {"command": "systemctl status nginx", "timeout": 15}, "must be a list of strings"),
+        ("run_shell", {"command": "git commit -m 'unclosed", "timeout": 15}, "could not be split"),
+        ("run_shell", {"command": "   ", "timeout": 15}, "must not be empty"),
+        ("run_shell", {"command": 42}, "command line string"),
         ("web_search", {"query": "x", "freshness": "year"}, "freshness"),
         ("fetch_url", {"url": "file:///tmp/x"}, "http or https"),
         ("delegate_task", {"target_role": "root", "task": "x"}, "target_role"),
@@ -220,9 +222,21 @@ def test_devops_run_shell_accepts_list_command():
     assert command.action.args["command"] == ["systemctl", "status", "nginx", "--no-pager"]
 
 
-def test_devops_run_shell_rejects_string_command_with_clear_error():
-    with pytest.raises(CommandValidationError, match="must be a list of strings"):
-        command_for("run_shell", {"command": "systemctl status nginx --no-pager", "timeout": 15})
+def test_run_shell_splits_one_string_command_like_sh():
+    command = command_for("run_shell", {"command": "git commit -m \"fix #3: a b\" --no-verify"})
+    assert command.action.args["command"] == ["git", "commit", "-m", "fix #3: a b", "--no-verify"]
+
+
+def test_run_shell_string_command_gives_operators_their_own_tokens():
+    # The terminal rejects or pipes by exact token, so "a&&b" must not stay one argument.
+    assert command_for("run_shell", {"command": "ls&&rm x"}).action.args["command"] == ["ls", "&&", "rm", "x"]
+    piped = command_for("run_shell", {"command": "grep -n \"a|b\" f.txt | head -5"}).action.args["command"]
+    assert piped == ["grep", "-n", "a|b", "f.txt", "|", "head", "-5"]
+
+
+def test_executor_check_command_accepts_one_string():
+    command = command_for("executor", {"op": "set_check", "command": "python3 -m pytest -q"})
+    assert command.action.args["command"] == ["python3", "-m", "pytest", "-q"]
 
 
 # --- v2 response: text plus <tool_call> blocks --------------------------------
