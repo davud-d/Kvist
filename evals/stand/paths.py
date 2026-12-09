@@ -19,8 +19,10 @@ Settings come from the environment:
 from __future__ import annotations
 
 import os
+import shutil
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,12 +44,25 @@ def config_dir() -> Path:
     return Path(raw)
 
 
+_unpack_lock = threading.Lock()
+
+
 def fixtures() -> Path:
-    """The unpacked workspaces; unpacked on first use."""
-    if not FIXTURES.is_dir():
-        FIXTURES.mkdir(parents=True)
-        with tarfile.open(CASES / "fixtures.tar.gz") as archive:
-            archive.extractall(FIXTURES, filter="data")
+    """The unpacked workspaces; unpacked on first use.
+
+    Parallel cases ask at once: a folder that existed before it was filled let them
+    copy it empty (round v45 ran four cases in empty folders). So one thread unpacks,
+    into a side folder renamed into place only when complete.
+    """
+    with _unpack_lock:
+        if not FIXTURES.is_dir():
+            partial = FIXTURES.with_name(FIXTURES.name + ".partial")
+            if partial.exists():
+                shutil.rmtree(partial)
+            partial.mkdir(parents=True)
+            with tarfile.open(CASES / "fixtures.tar.gz") as archive:
+                archive.extractall(partial, filter="data")
+            partial.rename(FIXTURES)
     return FIXTURES
 
 
