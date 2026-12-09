@@ -678,7 +678,14 @@ def _read_for_update(
     return {}
 
 
-def _read_regular_bytes(path: Path, max_bytes: int) -> bytes | None:
+def read_private_range(path: Path, *, boundary: Path, offset: int, length: int) -> bytes | None:
+    """Read one indexed record, using the same file checks as a whole-document read."""
+    if offset < 0 or length <= 0:
+        raise JsonStorageError("Invalid record range")
+    return _read_regular_bytes(validate_storage_path(path, boundary), length, offset=offset)
+
+
+def _read_regular_bytes(path: Path, max_bytes: int, *, offset: int | None = None) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -696,13 +703,18 @@ def _read_regular_bytes(path: Path, max_bytes: int) -> bytes | None:
     try:
         _validate_open_file(descriptor, path)
         size = os.fstat(descriptor).st_size
-        if size > max_bytes:
+        if offset is None and size > max_bytes:
             raise JsonStorageError(
                 f"JSON storage {path.name!r} exceeds {max_bytes} bytes"
             )
         # BufferedReader fills one result object instead of retaining hundreds
         # of chunks and allocating a second full-size b"".join result.
         with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            if offset is not None:
+                if offset + max_bytes > size:
+                    raise JsonStorageError("Incomplete indexed record")
+                handle.seek(offset)
+                return handle.read(max_bytes)
             raw = handle.read(max_bytes + 1)
         if len(raw) > max_bytes:
             raise JsonStorageError(

@@ -4,7 +4,10 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from kernel.agent import agent_model, agent_runtime, trajectory
+from kernel.agent.agent_state import RunCancelled
 from kernel.tests.conftest import FakeLLMClient
 
 
@@ -33,14 +36,18 @@ class _StreamingReasoningClient:
         return [SimpleNamespace(choices=[SimpleNamespace(delta=delta)]) for delta in deltas]
 
 
-def test_nothing_is_recorded_without_the_variable(agent_factory, tmp_path):
+def test_session_records_calls_locally_without_enabling_training_export(agent_factory, tmp_path):
     agent = agent_factory(stream=False, cache_enabled=False)
     agent._run_id = "run1"
 
     agent._call_model("m", "system", "user", usage_kind="step", json_mode=False)
 
     assert getattr(agent, "_trajectory", None) is None
-    assert not list(tmp_path.rglob("*.jsonl"))
+    path = tmp_path / ".kvist" / "sessions" / "default.exchanges.jsonl"
+    [request, call] = trajectory.read_trajectory(path)
+    assert request["type"] == "request" and request["messages"] == call["messages"]
+    assert [message["content"] for message in call["messages"]] == ["system", "user"]
+    assert call["response"]["content"] == agent.client.content
 
 
 def test_text_call_keeps_the_exact_prompt_and_the_streamed_reasoning(agent_factory, tmp_path, monkeypatch):
@@ -57,6 +64,61 @@ def test_text_call_keeps_the_exact_prompt_and_the_streamed_reasoning(agent_facto
         {"role": "user", "content": "the task"},
     ]
     assert call["response"] == {"content": content, "reasoning": "Read it first."}
+
+
+def test_text_tool_exchange_survives_reopening_as_chat(agent_factory, tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_NATIVE_TOOLS", "0")
+    agent = agent_factory(stream=False)
+    monkeypatch.setattr(agent, "_request_session_title", lambda *args: None)
+    (tmp_path / "launch.txt").write_text("demo --listen 7351", encoding="utf-8")
+    raw = 'Checking launch.\n<tool_call>{"name":"read_file","arguments":{"path":"launch.txt"}}</tool_call>'
+    replies = iter([raw, "Finished."])
+    client = FakeLLMClient()
+
+    def reply(**kwargs):
+        client.content = next(replies)
+        return client.create(**kwargs)
+
+    agent.client.chat.completions.create = reply
+    assert agent.run("Read launch.txt", routed_role="universal") == "Finished."
+
+    reopened = agent_factory(stream=False)
+    reopened.client = FakeLLMClient(content="demo --listen 7351")
+    assert reopened.run("How do I start it?", routed_role="chat") == "demo --listen 7351"
+    [followup] = reopened.client.requests
+    assert "Checking launch." in str(followup["messages"])
+    assert "demo --listen 7351" in str(followup["messages"])
+
+    records = trajectory.read_trajectory(tmp_path / ".kvist/sessions/default.exchanges.jsonl")
+    calls = [record for record in records if record["type"] == "call"]
+    assert [call["messages"] for call in calls] == [request["messages"] for request in [*client.requests, followup]]
+    assert [call["response"]["content"] for call in calls] == [raw, "Finished.", "demo --listen 7351"]
+    [result] = [record for record in records if record["type"] == "results"]
+    assert result["calls"][0]["arguments"] == {"path": "launch.txt"}
+    assert "demo --listen 7351" in result["calls"][0]["result"]
+    [execution] = [record for record in records if record["type"] == "execution"]
+    assert execution["feedback"]["data"]["content"] == "demo --listen 7351"
+
+
+def test_interrupted_model_stream_keeps_the_received_text(agent_factory, tmp_path, monkeypatch):
+    agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=True)
+    client = _StreamingReasoningClient()
+
+    def interrupted(**kwargs):
+        yield from client.create(**kwargs)
+        raise RunCancelled
+
+    agent.client.chat.completions.create = interrupted
+    with pytest.raises(RunCancelled):
+        agent._call_model("m", "system", "task", usage_kind="step", json_mode=False)
+
+    records = trajectory.read_trajectory(path)
+    assert [record["type"] for record in records] == ["request", "call"]
+    assert records[-1]["response"] == {
+        "content": '<tool_call>{"name": "read_file"}</tool_call>',
+        "reasoning": "Read it first.",
+        "interrupted": True,
+    }
 
 
 def test_non_streaming_reasoning_is_kept(agent_factory, tmp_path, monkeypatch):

@@ -7,7 +7,7 @@ import textwrap
 from typing import Any
 
 from kernel.plan import end_session
-from kernel.agent import scheduled_report
+from kernel.agent import scheduled_report, trajectory
 from kernel.agent.agent_state import PLAN_APPROVED, PLAN_PLANNING
 from kernel.sandbox.redaction import defang_prompt_boundary_tags
 from kernel.context.system_context import current_time_context, identity_fact
@@ -202,7 +202,7 @@ def _message_tag(entry: dict[str, Any], key: str, with_ids: bool) -> str:
     return f" (message #{value})" if with_ids and type(value) is int else ""
 
 
-def render_session_history(history: Any, *, include_outputs: bool, with_ids: bool = False) -> str:
+def render_session_history(history: Any, *, include_outputs: bool, with_ids: bool = False, agent=None) -> str:
     """Render earlier turns of this session as one trimmable prompt section.
 
     Nothing is cut here: the per-model budget in ``trim_prompt_to_token_limit``
@@ -245,7 +245,8 @@ def render_session_history(history: Any, *, include_outputs: bool, with_ids: boo
             lines.append(f"  agent answered{_message_tag(entry, 'reply_id', with_ids)}:")
             lines.append(_indent_turn_text(result))
         if include_outputs:
-            for action in entry.get("actions", []):
+            exchanges = trajectory.exchange_context(agent, entry) if agent is not None else None
+            for action in exchanges if exchanges is not None else entry.get("actions", []):
                 lines.append("  action and result:")
                 lines.append(_indent_turn_text(json.dumps(action, ensure_ascii=False, default=str)))
             for output in entry.get("outputs", []):
@@ -275,7 +276,7 @@ def _render_stopped_trail(trail: dict[str, Any]) -> list[str]:
     ]
     if trail.get("read"):
         lines.append(
-            "  what it read was not kept; read again only the part you need, by line range"
+            "  use the recorded results first; read a missing part by line range if needed"
         )
     return lines
 
@@ -341,7 +342,7 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
         # is about; a run without the tool never sees them.
         with_ids = end_session.available(self, self._state.current_agent_role)
         session_history = render_session_history(
-            getattr(self, "_session_history", None), include_outputs=True, with_ids=with_ids
+            getattr(self, "_session_history", None), include_outputs=True, with_ids=with_ids, agent=self
         ) if include_history else ""
         message_line = (
             f"[the person's message #{self._state.message_id}]\n"

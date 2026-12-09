@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Training-data record of a run: every model call as sent and received, and what its calls returned.
 
-Off unless ``KVIST_TRAJECTORY_DIR=<dir>`` is set. One JSON-lines file per run,
+The session owns an append-only exchange log. Setting ``KVIST_TRAJECTORY_DIR=<dir>``
+also writes training data, one JSON-lines file per run,
 ``<dir>/<session folder>/<run_id>.jsonl``; a resumed run appends to its own file.
 The session folder is ``<workspace hash>-<session name>``: session names repeat
 across workspaces. ``/rate`` moves a session's folder into ``good/`` or ``bad/``
@@ -12,6 +13,9 @@ across workspaces. ``/rate`` moves a session's folder into ``good/`` or ``bad/``
 ``call``       one model call that got an answer: ``kind`` ("step", "report", ...),
                ``protocol`` ("native" or "text"), the ids of the messages and tools
                exactly as sent, and the response: content, reasoning, tool calls.
+``request``    an attempted model request with its options and references to the input.
+``request_error``  an error from submitting a request.
+``execution``  the full feedback received from one tool.
 ``results``    the calls of one response with their arguments and the result text
                the model was given back for each.
 ``run_end``    how the run ended and its final message.
@@ -39,7 +43,8 @@ from pathlib import Path
 from typing import Any
 
 from kernel.sandbox.redaction import redact_text, redact_value
-from kernel.session.durable_json import JsonStorageError, append_private_bytes
+from kernel.session.agent_logging import get_exchange_path, session_root
+from kernel.session.durable_json import JsonStorageError, append_private_bytes, read_private_range
 
 TRAJECTORY_DIR_ENV = "KVIST_TRAJECTORY_DIR"
 
@@ -63,17 +68,12 @@ class Trajectory:
     failed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def write(self, records: list[dict[str, Any]]) -> str | None:
-        """Append the records; the error text when the disk refused them."""
-        if self.failed:
-            return None
-        data = "".join(json.dumps(record, ensure_ascii=False, default=str) + "\n" for record in records)
-        try:
-            append_private_bytes(self.path, data.encode("utf-8"), boundary=self.root)
-        except (JsonStorageError, OSError) as error:
-            self.failed = True
-            return redact_text(str(error))
-        return None
+    def write(self, records: list[dict[str, Any]]) -> list[int]:
+        """Append interned inputs and the event under the same lock and locate the event for replay."""
+        lines = [(json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8") for record in records]
+        sync = records[-1]["type"] in {"call", "execution", "results", "request_error"}
+        end = append_private_bytes(self.path, b"".join(lines), boundary=self.root, sync=sync)
+        return [end - len(lines[-1]), len(lines[-1])]
 
     def intern(self, value: Any, records: list[dict[str, Any]]) -> str:
         """The id of ``value``, adding its ``message`` record the first time it is seen."""
@@ -119,16 +119,69 @@ def _now() -> str:
 
 
 def _append(agent: Any, build: Any) -> None:
-    """Build the records under the run's lock and write them; ``build`` gets the trajectory."""
-    trajectory = _recorder(agent)
-    if trajectory is None:
+    run_id = getattr(agent, "_run_id", None)
+    if not run_id:
         return
-    with trajectory.lock:
-        if trajectory.failed:
-            return
-        error = trajectory.write(build(trajectory))
-    if error:
-        agent._ui.debug_print(f"[trajectory] recording stopped for this run: {error}")
+    local = getattr(agent, "_exchange_log", None)
+    path = get_exchange_path(agent, agent.current_session)
+    if local is None or local.run_id != run_id or local.path != path:
+        local = agent._exchange_log = Trajectory(run_id, path, session_root(agent))
+    for recorder in (local, _recorder(agent)):
+        if recorder is None:
+            continue
+        with recorder.lock:
+            if recorder.failed:
+                continue
+            records = build(recorder)
+            event = records[-1]
+            event["run_id"] = run_id
+            try:
+                location = recorder.write(records)
+            except (JsonStorageError, OSError) as error:
+                recorder.failed = True
+                agent._ui.debug_print(f"[trajectory] recording stopped for this run: {redact_text(str(error))}")
+                continue
+            if recorder is local and event["type"] in {"call", "execution", "results"}:
+                agent._state.exchange_records.append(location)
+
+
+def exchange_context(agent: Any, entry: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Replay this turn's new evidence without nesting prior request prompts inside each other."""
+    locations = entry.get("exchange_records")
+    if not locations:
+        return None
+    context = []
+    pending = {}
+    try:
+        path = get_exchange_path(agent, agent.current_session)
+        for offset, length in locations:
+            if type(offset) is not int or type(length) is not int:
+                return None
+            raw = read_private_range(path, boundary=session_root(agent), offset=offset, length=length)
+            if raw is None:
+                return None
+            event = json.loads(raw)
+            if event["run_id"] != entry.get("exchange_run_id"):
+                return None
+            if event["type"] == "execution":
+                pending[event["command"]["call_id"]] = event
+            elif event["type"] == "results":
+                context.extend(event["calls"])
+                for call in event["calls"]:
+                    pending.pop(call["call_id"], None)
+            elif event["type"] == "call":
+                response = event["response"]
+                # Signed thinking belongs to its originating provider. The archive preserves it.
+                visible = {key: response[key] for key in ("content", "tool_calls", "text_after_calls") if response.get(key)}
+                if response.get("interrupted"):
+                    visible["interrupted"] = True
+                if visible and visible != {"content": entry.get("result")}:
+                    context.append({"assistant": visible})
+    except (JsonStorageError, OSError, KeyError, ValueError, TypeError) as error:
+        agent._ui.debug_print(f"[session exchanges] using saved action history: {redact_text(str(error))}")
+        return None
+    context.extend({"command": event["command"], "feedback": event["feedback"]} for event in pending.values())
+    return context
 
 
 def note_run_start(agent: Any, user_goal: str, start_step: int) -> None:
@@ -148,6 +201,27 @@ def note_run_start(agent: Any, user_goal: str, start_step: int) -> None:
         "goal": redact_text(user_goal),
     }
     _append(agent, lambda _trajectory: [record])
+
+
+def note_request(agent: Any, request: dict[str, Any]) -> None:
+    """Record the model input before a transport failure or cancellation can lose it."""
+
+    def build(recorder: Trajectory) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        messages = [recorder.intern(message, records) for message in request["messages"]]
+        tools = recorder.intern(request["tools"], records) if "tools" in request else None
+        options = {k: v for k, v in request.items() if k not in {"messages", "tools", "extra_headers"}}
+        records.append({"type": "request", "ts": _now(), "provider": agent.config.provider,
+                        "messages": messages, "tools": tools, "options": redact_value(options)})
+        return records
+
+    _append(agent, build)
+
+
+def note_request_error(agent: Any, model: str, error: Exception) -> None:
+    record = {"type": "request_error", "ts": _now(), "model": model,
+              "error": redact_text(str(error)), "error_type": type(error).__name__}
+    _append(agent, lambda _recorder: [record])
 
 
 def note_call(
@@ -172,6 +246,7 @@ def note_call(
             {
                 "type": "call",
                 "ts": _now(),
+                "provider": agent.config.provider,
                 "step": getattr(agent, "_current_step", 0),
                 "kind": kind,
                 "protocol": protocol,
@@ -186,6 +261,11 @@ def note_call(
         return records
 
     _append(agent, build)
+
+
+def note_execution(agent: Any, execution: dict[str, Any]) -> None:
+    """The full executor feedback, before rendering the result for the model."""
+    _append(agent, lambda _recorder: [{"type": "execution", **redact_value(execution)}])
 
 
 def note_results(agent: Any, step: int, calls: list[dict[str, Any]]) -> None:
@@ -327,7 +407,7 @@ def read_trajectory(path: Path) -> list[dict[str, Any]]:
         if record["type"] == "message":
             table[record["id"]] = record["message"]
             continue
-        if record["type"] == "call":
+        if record["type"] in {"request", "call"}:
             record["messages"] = [table[key] for key in record["messages"]]
             record["tools"] = table[record["tools"]] if record["tools"] else None
         out.append(record)

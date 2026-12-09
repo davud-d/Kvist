@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -48,7 +49,7 @@ from kernel.session.agent_logging import (
     save_session,
     store_session_title,
 )
-from kernel.agent import scheduled_report
+from kernel.agent import scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import memory_model, memory_prompt_section
 from kernel.memory.auto import AutoProcessor
@@ -483,10 +484,14 @@ class LocalAgent:
             and not native[-1].get("tool_calls") and str(native[-1].get("content", "")).strip() == result
         ):
             entry["native_run_id"] = self._run_id
+        archive = getattr(self, "_exchange_log", None)
+        if self._state.exchange_records and archive is not None and not archive.failed:
+            entry["exchange_run_id"] = self._run_id
+            entry["exchange_records"] = list(self._state.exchange_records)
         if self._state.message_id:
             entry["msg_id"] = self._state.message_id
         actions = [log for log in self._state.step_logs if "command" in log]
-        if actions:
+        if actions and ("exchange_records" not in entry or stopped_by_user):
             entry["actions"] = actions
         if self._state.plan_outcome:
             entry["plan_outcome"] = self._state.plan_outcome
@@ -1003,6 +1008,7 @@ class LocalAgent:
 
         # ── Chat mode: lightweight path, no JSON protocol ────────
         if self._state.current_agent_role == "chat":
+            self._run_id = uuid.uuid4().hex
             try:
                 from kernel.vision.vision import prepare_goal
                 user_goal = prepare_goal(self, user_goal, images or [])
@@ -1618,7 +1624,8 @@ class LocalAgent:
             # A chat reply is already in _chat_history as an assistant message.
             if entry["role"] != "chat" and entry.get("result"):
                 history_lines.append(f"    Answered: {entry['result']}")
-            for action in entry.get("actions", []):
+            exchanges = trajectory.exchange_context(self, entry)
+            for action in exchanges if exchanges is not None else entry.get("actions", []):
                 history_lines.append(f"    Action and result: {json.dumps(action, ensure_ascii=False, default=str)}")
             for output in entry.get("outputs", []):
                 history_lines.append(f"    Output: {output}")
@@ -1634,6 +1641,8 @@ class LocalAgent:
         return content
 
     def _complete_chat(self, messages: list, model: str) -> str:
+        from kernel.agent.agent_model import _completion_reasoning
+
         safe_history = redact_value(messages)
         assert isinstance(safe_history, list)
         chat_kwargs: dict[str, Any] = {
@@ -1645,22 +1654,24 @@ class LocalAgent:
             self.config.provider,
             self.config.reasoning_effort,
         )
+        started = time.monotonic()
         response = _create_completion_with_reasoning_fallback(self, chat_kwargs)
         content = safe_extract_completion_content(response, self.config.provider, model)
-        self._emit_chat_usage(safe_history, model, content)
+        self._emit_chat_usage(safe_history, model, content, _completion_reasoning(response), time.monotonic() - started)
         return content
 
-    def _emit_chat_usage(self, messages: list, model: str, content: str, reasoning: str = "") -> None:
+    def _emit_chat_usage(self, messages: list, model: str, content: str, reasoning: str, seconds: float) -> None:
         """Report one completed chat call; thinking tokens are billed output too."""
+        input_tokens = sum(self._count_tokens(str(message.get("content", ""))) for message in messages)
+        output_tokens = self._count_tokens(content) + self._count_tokens(reasoning)
+        trajectory.note_call(
+            self, kind="chat", protocol="text", model=model, messages=messages, tools=None,
+            response={"content": content, "reasoning": reasoning},
+            usage={"input_tokens": input_tokens, "output_tokens": output_tokens, "source": "estimated"},
+            seconds=seconds,
+        )
         _emit_usage(
-            self,
-            model=model,
-            input_tokens=sum(
-                self._count_tokens(str(message.get("content", "")))
-                for message in messages
-                if isinstance(message, dict)
-            ),
-            output_tokens=self._count_tokens(content) + self._count_tokens(reasoning),
+            self, model=model, input_tokens=input_tokens, output_tokens=output_tokens,
             kind="chat",
             usage_source="estimated",
         )
@@ -1800,14 +1811,18 @@ class LocalAgent:
                 if isinstance(message, dict)
             ),
         )
+        started = time.monotonic()
         try:
             stream = _create_completion_with_reasoning_fallback(self, stream_kwargs)
         except KeyboardInterrupt as error:
             raise ChatRequestCancelled from error
+        complete = False
         try:
             content = self._consume_chat_stream(stream, hold_tag=hold_tag, hold_thought=hold_thought)
+            complete = True
             self._emit_chat_usage(
-                safe_messages, stream_model, content, "".join(getattr(self, "_last_chat_reasoning", []) or [])
+                safe_messages, stream_model, content, "".join(getattr(self, "_last_chat_reasoning", []) or []),
+                time.monotonic() - started,
             )
             return content
         except KeyboardInterrupt as error:
@@ -1816,6 +1831,13 @@ class LocalAgent:
             # Applies to cancellation, provider failure, and success alike:
             # an abandoned HTTP stream would otherwise hold its connection.
             self._close_chat_stream(stream)
+            if not complete:
+                trajectory.note_call(
+                    self, kind="chat", protocol="text", model=stream_model, messages=safe_messages, tools=None,
+                    response={"interrupted": True, "content": "".join(self._chat_answer_chunks),
+                              "reasoning": "".join(self._last_chat_reasoning)},
+                    usage={}, seconds=time.monotonic() - started,
+                )
 
     def _close_chat_stream(self, stream: Any) -> None:
         close = getattr(stream, "close", None)
@@ -1847,8 +1869,8 @@ class LocalAgent:
         # is recorded with whatever had arrived by then.
         self._chat_answer_chunks = chunks
         reasoning_chunks: list[str] = []
+        self._last_chat_reasoning = reasoning_chunks
 
-        import time
         last_update = time.monotonic()
         last_reasoning_update = last_update
 
@@ -1885,10 +1907,10 @@ class LocalAgent:
 
                 note_generated(self, lambda: "".join(reasoning_chunks) + "".join(chunks))
                 reasoning_text = safe_extract_reasoning_delta(delta)
-                if reasoning_text and reasoning_update is not None and not chunks:
+                if reasoning_text:
                     append_reasoning_delta(reasoning_chunks, reasoning_text)
                     now = time.monotonic()
-                    if not holding_thought and now - last_reasoning_update > 0.1:
+                    if reasoning_update is not None and not chunks and not holding_thought and now - last_reasoning_update > 0.1:
                         reasoning_update("".join(reasoning_chunks))
                         last_reasoning_update = now
 
@@ -1925,6 +1947,4 @@ class LocalAgent:
             if not hidden:
                 update_markdown(reply)
 
-        # Kept for the caller's usage accounting: thinking tokens are billed.
-        self._last_chat_reasoning = reasoning_chunks
         return "".join(chunks)

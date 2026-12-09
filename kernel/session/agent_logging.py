@@ -99,6 +99,18 @@ def get_native_path(self, session_name: str):
     )
 
 
+def get_exchange_path(self, session_name: str) -> Path:
+    if not is_valid_session_name(session_name):
+        raise ValueError(f"Invalid session name: {session_name!r}")
+    return session_root(self) / ".kvist" / "sessions" / f"{session_name}.exchanges.jsonl"
+
+
+def _delete_conversations(self, session: str) -> None:
+    root = session_root(self)
+    delete_native_conversation(get_native_path(self, session), root)
+    delete_journal(get_exchange_path(self, session), root)
+
+
 def get_active_session_path(self):
     return validate_storage_path(
         session_root(self) / ".kvist" / "active_session.json",
@@ -355,7 +367,7 @@ def create_session(self, session: str, fields: dict[str, Any] | None = None) -> 
         # A journal left behind by a session of the same name must not be
         # replayed into this one, nor a conversation continued.
         delete_journal(get_journal_path(self, session), session_root(self))
-        delete_native_conversation(get_native_path(self, session), session_root(self))
+        _delete_conversations(self, session)
     return created
 
 
@@ -465,7 +477,7 @@ def delete_session(self, name: str) -> bool:
     path = get_state_path(self, name)
     removed = delete_json_object(path, boundary=session_root(self))
     delete_journal(get_journal_path(self, name), session_root(self))
-    delete_native_conversation(get_native_path(self, name), session_root(self))
+    _delete_conversations(self, name)
     _delete_session_attachments(self, name)
     if removed:
         # Re-assert the marker so a stale marker pointing at the deleted
@@ -516,7 +528,7 @@ def reset_session(self) -> None:
     # The journal goes first: a crash in between must leave the conversation
     # without its display log, never a reset session that still shows its old feed.
     delete_journal(get_journal_path(self, session), session_root(self))
-    delete_native_conversation(get_native_path(self, session), session_root(self))
+    _delete_conversations(self, session)
     _delete_session_attachments(self, session)
     _write_json_object(
         get_state_path(self, session),
@@ -880,6 +892,7 @@ def save_checkpoint(
         "recovery_signatures": list(self._state.recovery_signatures),
         "recovery_pending": self._state.recovery_pending,
         "user_messages": self._state.user_messages,
+        "exchange_records": self._state.exchange_records,
         "dependency_versions": self._state.dependency_versions,
         "web_facts": self._state.web_facts,
         "web_sources": self._state.web_sources,
@@ -978,6 +991,7 @@ def load_checkpoint(self) -> tuple[str, int] | None:
     self._state.recovery_signatures = set(data.get("recovery_signatures", []))
     self._state.recovery_pending = bool(data.get("recovery_pending", False))
     self._state.user_messages = data.get("user_messages", [])
+    self._state.exchange_records = data.get("exchange_records", [])
     self._state.dependency_versions = data.get("dependency_versions", {})
     self._state.web_facts = data.get("web_facts", [])
     self._state.web_sources = data.get("web_sources", [])

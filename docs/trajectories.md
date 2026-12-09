@@ -1,8 +1,10 @@
 # Trajectories (training data)
 
-`KVIST_TRAJECTORY_DIR=<dir>` makes Kvist record every run as training data: each model
-call exactly as it was sent and received, with its reasoning, and the result of every
-tool call. It is off by default. The code is `kernel/agent/trajectory.py`.
+Kvist records model requests, replies and tool results in `.kvist/sessions/<session>.exchanges.jsonl`.
+The session can reuse tool results and intermediate replies after reopening. Resetting or deleting
+the session removes its exchange log.
+
+Set `KVIST_TRAJECTORY_DIR=<dir>` to also write a copy of each run as training data.
 
 ```bash
 export KVIST_TRAJECTORY_DIR=~/kvist-trajectories
@@ -42,7 +44,10 @@ its own file, so it can hold more than one `run_start`.
 |---|---|
 | `run_start` | `goal`, `session`, `provider`, `model`, `role`, `reasoning_effort`, `response_language`, `start_step` |
 | `message` | one distinct chat message (or tool list) under `id`, written the first time it is sent |
+| `request` | model input, tool schemas and request options before submission |
+| `request_error` | error raised while submitting a model request |
 | `call` | one model call that got an answer: `step`, `kind` (`step` for the action loop; reports and other calls have their own kinds), `protocol` (`native` or `text`), `model`, `messages` (ids, in the order sent), `tools` (id or null), `response`, `usage`, `seconds` |
+| `execution` | tool arguments and full executor feedback before rendering the result for the model |
 | `results` | the calls of one response: `call_id`, `name`, `arguments`, `valid` (passed validation), `result` (the text the model was given back) |
 | `run_end` | `outcome` (`done`, `incomplete`, `closed`, `stopped`, `paused`, `error`), `final_message`, `steps`, `files_changed`, `finished_incomplete` |
 
@@ -68,8 +73,7 @@ for record in read_trajectory(path):
 
 - **Secrets** pass through the same redaction as the logs, but the prompts hold the
   workspace's code and paths. Look at the data before it leaves the machine.
-- **A call that failed** (an error, a retry, a cancelled stream) is not recorded; the
-  retry that got an answer is.
-- **Cached answers** (`cache_enabled`) are not recorded: they were not a model call.
+- Interrupted streams retain the text received so far with `interrupted` set in `response`.
+- Cached answers have `usage.source` set to `local_cache`.
 - **Not every call is a step.** Filter on `kind == "step"` for the action loop.
 - **Usage** on the text protocol is estimated locally (`source: "estimated"`).

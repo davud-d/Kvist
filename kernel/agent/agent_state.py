@@ -247,6 +247,8 @@ class RunState:
     # Legacy diff heuristic, ignored by completion and cleared on checkpoint load.
     destructive_diff: str = ""
     stalled_reasons: list[str] = field(default_factory=list)
+    # Byte ranges of this turn's replies and results in the session exchange log.
+    exchange_records: list[list[int]] = field(default_factory=list)
     step_logs: list[dict[str, Any]] = field(default_factory=list)
     user_messages: list[str] = field(default_factory=list)
     dependency_versions: dict[str, str] = field(default_factory=dict)

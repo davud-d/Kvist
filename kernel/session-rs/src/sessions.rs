@@ -62,6 +62,12 @@ fn native_path(workspace: &Path, name: &str) -> Result<PathBuf> {
     durable::validate_storage_path(&sessions_folder(workspace).join(format!("{name}{NATIVE_SUFFIX}")), workspace)
 }
 
+fn delete_conversations(workspace: &Path, session: &str) -> Result<()> {
+    journal::delete_native_conversation(&native_path(workspace, session)?, workspace)?;
+    journal::delete_journal(&state_path(workspace, session)?.with_extension("exchanges.jsonl"), workspace)?;
+    Ok(())
+}
+
 fn active_session_path(workspace: &Path) -> Result<PathBuf> {
     durable::validate_storage_path(&workspace.join(".kvist").join("active_session.json"), workspace)
 }
@@ -268,7 +274,7 @@ pub fn create(workspace: &Path, session: &str) -> Result<bool> {
         // A journal left behind by a session of the same name must not be
         // replayed into this one, nor a conversation continued.
         journal::delete_journal(&journal_path(workspace, session)?, workspace)?;
-        journal::delete_native_conversation(&native_path(workspace, session)?, workspace)?;
+        delete_conversations(workspace, session)?;
     }
     Ok(created)
 }
@@ -280,7 +286,7 @@ pub fn delete(workspace: &Path, name: &str, current: &str) -> Result<bool> {
     }
     let removed = durable::delete_json_object(&state_path(workspace, name)?, workspace)?;
     journal::delete_journal(&journal_path(workspace, name)?, workspace)?;
-    journal::delete_native_conversation(&native_path(workspace, name)?, workspace)?;
+    delete_conversations(workspace, name)?;
     attachments::delete_session(workspace, name)?;
     if removed {
         // Re-assert the marker so a stale marker pointing at the deleted
@@ -303,7 +309,7 @@ pub fn reset(workspace: &Path, session: &str) -> Result<()> {
     // The journal goes first: a crash in between must leave the conversation
     // without its display log, never a reset session that still shows its old feed.
     journal::delete_journal(&journal_path(workspace, session)?, workspace)?;
-    journal::delete_native_conversation(&native_path(workspace, session)?, workspace)?;
+    delete_conversations(workspace, session)?;
     attachments::delete_session(workspace, session)?;
     durable::write_json_object(&state_path(workspace, session)?, &empty_document(session)?, workspace)?;
     save_active(workspace, session)

@@ -660,6 +660,8 @@ def _request_native_turn(
             "tool_calls": [
                 {"id": call.call_id, "name": call.name, "arguments": call.arguments} for call in turn.tool_calls
             ],
+            "thinking_blocks": turn.thinking_blocks,
+            "last_call_open": turn.last_call_open,
             "text_after_calls": turn.text_after_calls,
             "cut_off": turn.cut_off,
         },
@@ -667,6 +669,7 @@ def _request_native_turn(
             "input_tokens": turn.input_tokens,
             "output_tokens": turn.output_tokens,
             "cache_read_tokens": turn.cache_read_tokens,
+            "cache_write_tokens": turn.cache_write_tokens,
             "source": turn.usage_source,
         },
         seconds=time.monotonic() - started,
@@ -698,7 +701,7 @@ def _send_native_turn(
         self._cancel_event, lambda: _create_completion_with_reasoning_fallback(self, streamed)
     )
     try:
-        return _native_turn_from_stream(self, response, started)
+        return _native_turn_from_stream(self, response, started, request=request)
     except StreamedArgumentsLost:
         # Learned once per process: the same gateway route would lose them again.
         _STREAM_LOSES_ARGUMENTS.add(key)
@@ -823,7 +826,7 @@ class StreamedArgumentsLost(Exception):
     """
 
 
-def _native_turn_from_stream(self, stream: Any, started: float) -> NativeTurn:
+def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict | None = None) -> NativeTurn:
     """Collect a streamed turn; tool-call fragments arrive keyed by index.
 
     Thinking ends at the first output — text or a call — not at the end of the
@@ -850,6 +853,7 @@ def _native_turn_from_stream(self, stream: Any, started: float) -> NativeTurn:
     announced: set[str] = set()
     spoken = _SpokenStream(self)
     words_flushed = False
+    complete = False
     try:
         for chunk in iterate_cancellable(self._cancel_event, stream):
             if self._cancel_event.is_set():
@@ -909,7 +913,18 @@ def _native_turn_from_stream(self, stream: Any, started: float) -> NativeTurn:
                 + "".join(content)
                 + "".join(call["arguments"] for call in calls.values()),
             )
+        if any(not entry["arguments"] for entry in calls.values()):
+            raise StreamedArgumentsLost
+        complete = True
     finally:
+        if not complete and request is not None:
+            partial = {"interrupted": True, "content": "".join(content), "reasoning": "".join(reasoning),
+                       "thinking_blocks": thinking_blocks, "text_after_calls": "".join(after_calls),
+                       "tool_calls": [calls[i] for i in sorted(calls)]}
+            trajectory.note_call(self, kind="step", protocol="native", model=request["model"],
+                                 messages=request["messages"], tools=request["tools"], response=partial,
+                                 usage={"input_tokens": input_tokens, "output_tokens": output_tokens},
+                                 seconds=time.monotonic() - started)
         ends_session = _calls_end_session(entry["name"] for entry in calls.values())
         spoken.close("" if ends_session else speakable_prefix("".join(content)))
         close = getattr(stream, "close", None)
@@ -928,8 +943,6 @@ def _native_turn_from_stream(self, stream: Any, started: float) -> NativeTurn:
         self._ui.debug_print(
             f"Dropped {len(''.join(after_calls))} characters the model wrote after its tool call began"
         )
-    if any(not entry["arguments"] for entry in calls.values()):
-        raise StreamedArgumentsLost
     return NativeTurn(
         content="".join(content),
         text_after_calls="".join(after_calls),
@@ -1244,7 +1257,11 @@ def call_model(
         ).hexdigest()
 
         if self.config.cache_enabled and cache_key in self._cache:
-            return self._cache[cache_key]
+            content = self._cache[cache_key]
+            trajectory.note_call(self, kind=usage_kind, protocol="text", model=current_model,
+                                 messages=list(messages), tools=None, response={"content": content},
+                                 usage={"source": "local_cache"}, seconds=0)
+            return content
 
         for attempt in range(1, self.config.max_retries + 1):
             if usage_kind in _CONTEXT_USAGE_KINDS:
@@ -1509,6 +1526,7 @@ def call_model_streaming(
     total_chunk_bytes = 0
     renderer = ThrottledRenderer(max_fps=10)
     spoken = _SpokenStream(self)
+    complete = False
     try:
         for chunk in iterate_cancellable(self._cancel_event, stream):
             # Checked each chunk so a cancellation stops generation without
@@ -1548,8 +1566,14 @@ def call_model_streaming(
                     if rendered and len(rendered) > 80:
                         preview_shown = True
                         print(f"  [streaming] {rendered[:120]}...", flush=True)
+        complete = True
     finally:
         text = "".join(chunks)
+        if not complete:
+            trajectory.note_call(self, kind="stream", protocol="text", model=model, messages=list(messages),
+                                 tools=None, response={"interrupted": True, "content": text,
+                                                       "reasoning": "".join(reasoning_chunks)},
+                                 usage={}, seconds=time.monotonic() - stream_start)
         ends_session = _calls_end_session(call.name for call in parse_model_response(text).calls)
         spoken.close("" if ends_session else speakable_prefix(text))
         # An abandoned HTTP stream would otherwise hold its connection open;
@@ -1663,6 +1687,15 @@ _REASONING_UNSUPPORTED: set[tuple[str, str]] = set()
 _ANTHROPIC_THINKING_STYLE: dict[tuple[str, str], str] = {}
 
 
+def _send_completion(self, request: dict[str, Any]):
+    trajectory.note_request(self, request)
+    try:
+        return self.client.chat.completions.create(**request)
+    except Exception as error:
+        trajectory.note_request_error(self, str(request.get("model", "")), error)
+        raise
+
+
 def _retry_other_thinking_style(self, request_kwargs: dict[str, Any], key: tuple[str, str]):
     """Resend with the other form of thinking; ``None`` when that is rejected too.
 
@@ -1672,7 +1705,7 @@ def _retry_other_thinking_style(self, request_kwargs: dict[str, Any], key: tuple
     style = other_thinking_style(key[1])
     self._ui.debug_print(f"[reasoning] retrying with {style} thinking")
     try:
-        response = self.client.chat.completions.create(**{**request_kwargs, THINKING_STYLE_KEY: style})
+        response = _send_completion(self, {**request_kwargs, THINKING_STYLE_KEY: style})
     except Exception as error:
         if not is_reasoning_error(error):
             raise
@@ -1695,8 +1728,8 @@ def _retry_with_demanded_header(self, request_kwargs: dict[str, Any], error: Exc
     if any(known.lower() == name for known in sent):
         return None
     self._ui.debug_print(f"[headers] the gateway asked for {name}; retrying with it")
-    response = self.client.chat.completions.create(
-        **{**request_kwargs, "extra_headers": {**sent, name: self.llm_session_id}}
+    response = _send_completion(
+        self, {**request_kwargs, "extra_headers": {**sent, name: self.llm_session_id}}
     )
     notify = getattr(self._ui, "print_notice", None)
     try:
@@ -1728,12 +1761,12 @@ def _create_completion_with_reasoning_fallback(self, request_kwargs: dict[str, A
     key = (self.config.provider, str(request_kwargs.get("model", "")))
     if stripped != request_kwargs and key in _REASONING_UNSUPPORTED:
         _warn_reasoning_unsupported(self, key)
-        return self.client.chat.completions.create(**stripped)
+        return _send_completion(self, stripped)
     anthropic = "reasoning_effort" in request_kwargs and uses_anthropic_protocol(self.config.provider)
     if anthropic and key in _ANTHROPIC_THINKING_STYLE:
         request_kwargs = {**request_kwargs, THINKING_STYLE_KEY: _ANTHROPIC_THINKING_STYLE[key]}
     try:
-        return self.client.chat.completions.create(**request_kwargs)
+        return _send_completion(self, request_kwargs)
     except Exception as error:
         repaired = _retry_with_demanded_header(self, request_kwargs, error)
         if repaired is not None:
@@ -1747,7 +1780,7 @@ def _create_completion_with_reasoning_fallback(self, request_kwargs: dict[str, A
                 return response
         _REASONING_UNSUPPORTED.add(key)
         _warn_reasoning_unsupported(self, key)
-        return self.client.chat.completions.create(**stripped)
+        return _send_completion(self, stripped)
 
 
 def _warn_json_mode_dropped(self, error: Exception | None, key: tuple[str, str]) -> None:
@@ -1858,7 +1891,7 @@ def _create_json_completion(
         fallback_kwargs["temperature"] = self.config.model_temperature
     if stream:
         fallback_kwargs["stream"] = True
-    return self.client.chat.completions.create(**fallback_kwargs)
+    return _send_completion(self, fallback_kwargs)
 
 
 def _keep_tiktoken_cache_in_config() -> None:

@@ -217,6 +217,7 @@ def seed_workspace(workspace: Path) -> None:
                                "message": {"role": "user", "content": "hello"}}, separators=(",", ":")) + "\n"
     for name in ("goal-first", "interrupted", "titled", "ghost"):
         (sessions / f"{name}.native.jsonl").write_text(conversation, encoding="utf-8")
+        (sessions / f"{name}.exchanges.jsonl").write_text(conversation, encoding="utf-8")
     _write_json(workspace / ".kvist" / "active_session.json", {"session": "titled", "updated_at": 5.0})
 
     attachments = workspace / ".kvist" / "attachments"
@@ -371,7 +372,9 @@ def test_a_workspace_with_every_kind_of_session_is_changed_identically(tmp_path,
         # Deleted (goal-first, and ghost which has no document) or reset (interrupted): the conversation goes too.
         for gone in ("goal-first", "ghost", "interrupted"):
             assert not (kvist / "sessions" / f"{gone}.native.jsonl").exists(), gone
+            assert not (kvist / "sessions" / f"{gone}.exchanges.jsonl").exists(), gone
         assert (kvist / "sessions" / "titled.native.jsonl").exists()
+        assert (kvist / "sessions" / "titled.exchanges.jsonl").exists()
 
 
 def test_a_new_session_does_not_continue_the_conversation_left_under_its_name(tmp_path, binary):

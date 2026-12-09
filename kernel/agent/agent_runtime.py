@@ -2005,6 +2005,7 @@ def register_feedback(
         }
     )
 
+    trajectory.note_execution(self, self._state.step_logs[-1])
     self._ui.debug_print(self._render_feedback(summary_line, feedback))
 
 
