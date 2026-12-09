@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+from kernel.agent import person_name
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_titler import known_session_title
@@ -160,6 +161,7 @@ def build_session_hello(
         workspace=_workspace_of(agent),
         auto_approval=getattr(agent, "auto_approval", None),
         edit_mode=_edit_mode_of(agent),
+        person=person_name.current(),
     )
 
 

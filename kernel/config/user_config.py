@@ -78,6 +78,8 @@ StyleType = Literal["chat", "agents"]
 
 STYLES_KEY = "styles"
 IMAGE_MODEL_KEY = "image_model"
+# The name or nickname /name saved, and optionally the grammatical form to address the person with.
+PERSON_KEY = "person"
 IMAGE_MODEL_OFF = "off"
 DEFAULT_STYLE = "Default"
 # An agent style name here overrides the saved one; Kvist Cloud starts every task with it set.
@@ -1144,6 +1146,33 @@ def save_image_model(choice: tuple[str, str] | None, config_path: Path | None = 
         return config
 
     _update_user_config(set_choice, config_path)
+
+
+def get_saved_person(config_path: Path | None = None) -> dict[str, str] | None:
+    """What /name saved: ``{"name": ..., "form": ...}`` (form may be absent), None when nothing was saved."""
+    entry = load_user_config(config_path).get(PERSON_KEY)
+    if not isinstance(entry, dict):
+        return None
+    name, form = entry.get("name"), entry.get("form", "")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    person = {"name": name.strip()}
+    if isinstance(form, str) and form:
+        person["form"] = form
+    return person
+
+
+def save_person(person: dict[str, str] | None, config_path: Path | None = None) -> None:
+    """Remember how to address the person; None forgets it."""
+
+    def set_person(config: dict) -> dict:
+        if person is None:
+            config.pop(PERSON_KEY, None)
+        else:
+            config[PERSON_KEY] = dict(person)
+        return config
+
+    _update_user_config(set_person, config_path)
 
 
 def _normalize_provider_headers(headers: object) -> dict[str, str]:

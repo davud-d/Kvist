@@ -45,6 +45,9 @@ class HelloEvent:
     # "manual" (file edits ask first) or "accept_edits". ``approval_mode`` above is only the launch argument.
     auto_approval: bool | None = None
     edit_mode: str | None = None
+    # What /name saved, ``{"name": str, "form"?: "masculine"|"feminine"}``, for a frontend that greets the person
+    # by name. Absent when no name is set.
+    person: dict[str, str] | None = None
     type: ClassVar[str] = "hello"
 
     def to_dict(self) -> dict:
@@ -76,6 +79,8 @@ class HelloEvent:
             payload["auto_approval"] = self.auto_approval
         if self.edit_mode is not None:
             payload["edit_mode"] = self.edit_mode
+        if self.person is not None:
+            payload["person"] = self.person
         return payload
 
 

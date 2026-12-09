@@ -4254,6 +4254,13 @@ def _stdio_image_model(ctx: CommandContext) -> CommandResult:
     return CommandResult(ok, message)
 
 
+def _stdio_name(ctx: CommandContext) -> CommandResult:
+    from kernel.agent import person_name
+
+    ok, message = person_name.run(ctx.ui, " ".join(ctx.args))
+    return CommandResult(ok, message, {"person": person_name.current()})
+
+
 def _session_effects(agent) -> dict:
     return {
         "session": agent.current_session,
@@ -5056,6 +5063,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "verbose": _stdio_verbose,
     "style": _stdio_style,
     "image-model": _stdio_image_model,
+    "name": _stdio_name,
     "session": _stdio_session,
     "machines": _stdio_machines,
     "remote": _stdio_remote,
@@ -6124,6 +6132,16 @@ def main() -> None:
 
                 with paused_interactive_screen(interactive_screen):
                     ok, text = image_model_choice.run(agent, TerminalBannerUI(console=console, verbose=verbose))
+                console.print(_display_text(text, "green" if ok else "yellow"))
+                continue
+
+            if user_goal.split(maxsplit=1)[0].lower() == "/name":
+                from kernel.agent import person_name
+
+                with paused_interactive_screen(interactive_screen):
+                    ok, text = person_name.run(
+                        TerminalBannerUI(console=console, verbose=verbose), user_goal[len("/name"):]
+                    )
                 console.print(_display_text(text, "green" if ok else "yellow"))
                 continue
 

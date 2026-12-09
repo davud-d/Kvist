@@ -23,6 +23,7 @@ from typing import Any
 from kernel.agent.native_tools import native_role_prompt, opening_note
 from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER
 from kernel.agent import image_generation
+from kernel.agent import person_name
 from kernel.context.system_context import workspace_instructions_context
 from kernel.plan import end_session
 from kernel.plan import plan_mode
@@ -257,6 +258,9 @@ def build_role_system_prompt(
     project = workspace_instructions_context(session_root(self), role)
     if project:
         base = f"{base}\n\n{project}"
+    person = person_name.prompt_section()
+    if person:
+        base = f"{base}\n\n{person}"
     # The style is the only thing best-of executors differ in, so it goes last
     # and everything before it stays byte-identical for the provider's prompt cache.
     shared_style, selected_style = _style_sections(self, role)

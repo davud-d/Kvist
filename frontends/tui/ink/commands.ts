@@ -30,6 +30,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   { name: "web-search-provider", route: "core", hint: "Web search provider and its API key" },
   { name: "image-model", route: "core", hint: "Provider and model the agent draws pictures with" },
   { name: "style", route: "core", hint: "Working style of the agent and the chat" },
+  { name: "name", route: "core", hint: "What Kvist calls you: /name, /name <name>, /name clear" },
   { name: "verbose", route: "core", hint: "Toggle verbose mode (on | off)" },
   { name: "changes", route: "core", hint: "Files the agent changed, across sessions" },
   { name: "context", route: "core", hint: "Context size of the model and how much is used" },

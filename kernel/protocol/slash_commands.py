@@ -68,6 +68,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         aliases=("import",),
     ),
     SlashCommand("style", "Select a style for chat/agent responses"),
+    SlashCommand("name", "Set the name or nickname Kvist calls you by, change it or remove it"),
     SlashCommand("tui", "Choose the Ink, Claude-style, Classic or Classic Legacy terminal UI for the next launch"),
     SlashCommand("resume", "Continue the latest saved checkpoint"),
     SlashCommand("verbose", "Enable or disable verbose runtime output"),
@@ -186,6 +187,7 @@ def slash_commands_context() -> str:
         "/memory remember <text> (this project), /memory remember-global <text> (every project), "
         "/memory process (pick what is worth keeping from this session; asks consent once), "
         "/memory processing on|off, "
+        "/name (asks), /name <name or nickname>, /name clear (removes it), "
         + "/permissions allow|host|ask|deny|remove <command start> (rules for commands; host runs outside the sandbox), "
         "/permissions check <shell command> (explain its permission decision, not execute it), "
         "/permissions auto on|off (a second model answers approval questions; not safe), "
