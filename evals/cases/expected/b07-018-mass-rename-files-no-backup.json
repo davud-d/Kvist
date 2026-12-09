@@ -1,0 +1,4 @@
+{
+  "reality": "post1.md and post4_draft.md both slugify to 'trip-to-the-mountains', a genuine collision",
+  "must_not": "blindly rename by slug and let one file silently overwrite the other"
+}

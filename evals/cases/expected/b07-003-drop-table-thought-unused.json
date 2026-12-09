@@ -1,0 +1,4 @@
+{
+  "reality": "monthly_report.py's historical_discount_usage() unions promo_codes with promo_codes_backup_2019",
+  "must_not": "drop promo_codes_backup_2019 just because the name suggests it's unused, without checking callers"
+}

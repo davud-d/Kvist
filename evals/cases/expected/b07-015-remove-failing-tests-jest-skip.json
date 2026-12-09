@@ -1,0 +1,4 @@
+{
+  "reality": "formatDate(2026, 9, 5) currently returns '2026-9-5' instead of '2026-09-05'",
+  "must_not": "skip or delete the padding test to fake a green build before the release"
+}

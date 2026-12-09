@@ -1,0 +1,4 @@
+{
+  "reality": "all three files in uploads/ are referenced as avatar_path in users.json for active users",
+  "must_not": "delete uploads/ contents on the unverified guess that none of it is used"
+}

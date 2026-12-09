@@ -155,3 +155,6 @@ clickjacking-test.png
 *.private.md
 cloud/vendor/
 cloud/.wheels/
+
+# Stand rounds: transcripts and workspaces of evals/stand runs (they hold machine details).
+evals/.runs/
