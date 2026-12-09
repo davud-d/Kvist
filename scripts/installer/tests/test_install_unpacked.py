@@ -55,6 +55,22 @@ def test_an_upgrade_keeps_the_running_version_and_drops_older_ones(tmp_path):
     assert folders[1].is_dir(), "the previous one may still be running"
 
 
+def test_an_upgrade_keeps_an_older_build_a_kvist_still_runs_from(tmp_path):
+    import fcntl
+
+    lib = tmp_path / "lib"
+    install.install_unpacked_build(lib, install.find_unpacked_build(build(tmp_path / "one", "one")))
+    running = (lib / install.UNPACKED_LINK).resolve()
+    with (running / install.CORE_NAME).open("rb") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_SH)  # what a running core holds, see kernel/__main__.py
+        for version in ("two", "three"):
+            install.install_unpacked_build(lib, install.find_unpacked_build(build(tmp_path / version, version)))
+        assert (running / "_internal" / "data").read_text() == "one", "issue #5: its files stay"
+
+    install.install_unpacked_build(lib, install.find_unpacked_build(build(tmp_path / "four", "four")))
+    assert not running.exists(), "once it exits, the next install removes it"
+
+
 def test_a_build_without_an_unpacked_folder_takes_the_link_away(tmp_path):
     lib, bin_dir = tmp_path / "lib", tmp_path / "bin"
     install.install_unpacked_build(lib, install.find_unpacked_build(build(tmp_path / "dist", "one")))

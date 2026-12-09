@@ -21,6 +21,25 @@ if sys.platform == "win32":
         if _stream is not None and not _stream.isatty():
             _stream.reconfigure(encoding="utf-8", errors="replace" if _stream is sys.stdin else "backslashreplace")
 
+
+def _hold_unpacked_build() -> object | None:
+    """A shared lock on this unpacked build's program, held for as long as the process lives.
+
+    A later install removes older ``unpacked-*`` folders; it skips one whose program is locked, so a
+    Kvist still running from it keeps its files (issue #5: prompts vanished mid-session).
+    """
+    executable = Path(sys.executable)
+    if not getattr(sys, "frozen", False) or sys.platform == "win32" or not (executable.parent / "_internal").is_dir():
+        return None
+    import fcntl
+
+    handle = executable.open("rb")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+    return handle
+
+
+_build_lock = _hold_unpacked_build()
+
 if not __package__ and not getattr(sys, "frozen", False):
     sys.path[0] = str(Path(__file__).resolve().parent.parent)
 

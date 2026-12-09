@@ -604,6 +604,22 @@ def find_unpacked_build(binary: Path) -> Path | None:
     return folder
 
 
+def is_build_running(folder: Path) -> bool:
+    """Whether a Kvist runs from this unpacked build: its core holds a shared lock on its program."""
+    import fcntl  # only reached off Windows, which keeps no unpacked builds
+
+    program = folder / CORE_NAME
+    if not program.is_file():
+        return False
+    with program.open("rb") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return False
+
+
 def install_unpacked_build(lib_dir: Path, folder: Path | None) -> Path | None:
     """Copy the unpacked build to ``<lib>/unpacked-<random>/`` and point ``<lib>/unpacked`` at it; its program, or None.
 
@@ -629,6 +645,9 @@ def install_unpacked_build(lib_dir: Path, folder: Path | None) -> Path | None:
         temporary.unlink(missing_ok=True)
     for old in lib_dir.glob(f"{UNPACKED_LINK}-*"):
         if old.name in (target.name, previous) or old.is_symlink() or not old.is_dir():
+            continue
+        if is_build_running(old):
+            log(f"kept the old build {old}: a Kvist still runs from it")
             continue
         try:
             shutil.rmtree(old)
