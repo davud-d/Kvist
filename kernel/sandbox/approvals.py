@@ -255,8 +255,16 @@ class TerminalApprovalGate:
                 TerminalExecutor._hitl_resume_fn()
 
 
+def nobody_answers(gate: object) -> bool:
+    """True for a gate with no person behind it, whose every answer is a refusal."""
+    return bool(getattr(gate, "nobody_answers", False))
+
+
 class DenyApprovalGate:
     """For an agent nobody can answer for (a helper): every approval is refused, never assumed."""
+
+    # Read by the refusal texts: "the person declined" would be false here, no one was asked.
+    nobody_answers = True
 
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
         return False

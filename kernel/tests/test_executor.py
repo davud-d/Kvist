@@ -804,7 +804,7 @@ def test_overwrite_gate_shows_diff_and_respects_answer(tmp_path, monkeypatch):
     assert prompts and "-old line" in prompts[0] and "+new line" in prompts[0]
 
     executor._approvals.answer = False
-    with pytest.raises(ExecutorError, match="denied by user"):
+    with pytest.raises(ExecutorError, match="person declined"):
         executor._write_file("app.py", "third version\n")
 
 

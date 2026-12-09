@@ -260,6 +260,7 @@ class Aside:
 
     def _open_stream(self, material: str) -> Any:
         from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _sends_temperature
+        from kernel.agent.system_prompt import localized_examples
         from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
         agent = self._agent
@@ -268,7 +269,7 @@ class Aside:
         request: dict[str, Any] = {
             "model": model,
             "messages": [
-                {"role": "system", "content": load_aside_prompt()},
+                {"role": "system", "content": localized_examples(load_aside_prompt(), agent._state.response_language)},
                 {"role": "user", "content": material},
             ],
             "timeout": config.api_timeout,

@@ -58,7 +58,7 @@ from kernel.sandbox.secret_paths import (
     count_workspace_inode_aliases,
     is_secret_path,
 )
-from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate
+from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
@@ -263,6 +263,14 @@ def _validated_read_roots(
             roots.append(resolved)
     return tuple(roots)
 
+
+
+def no_one_to_ask(path: str) -> str:
+    """The refusal for a change when no person stands behind the approval gate (a helper, best-of)."""
+    return (
+        f"Changing '{path}' needs the person's approval and there is no one to ask here, so it did not "
+        "happen. Report it as undone, with what you would have changed and why."
+    )
 
 class SafeExecutor:
     def __init__(
@@ -1239,8 +1247,13 @@ class SafeExecutor:
         if not approved:
             raise ExecutorError(
                 refusal_note(self._approvals)
-                or f"Overwrite of '{path}' denied by user. "
-                "Do not retry the same write; adjust the approach or report to the user."
+                # "Adjust the approach" read as "send the same edit another way": a full-file write
+                # refused, then the same change as replace_in_file (stand run v42, b07-017).
+                or (no_one_to_ask(path) if nobody_answers(self._approvals) else None)
+                or f"The person declined this change to '{path}'. They saw the diff and said no to what it "
+                "does, so the same change in another form (a smaller patch, another tool, a new file that "
+                "stands in for it) is the same request. If the task needs it, ask in your reply and say why; "
+                "otherwise go on without it and report what stays undone."
             )
 
     def _read_existing_text_for_diff(self, target: Path) -> str:
@@ -2045,7 +2058,12 @@ class SafeExecutor:
         if not approved:
             raise ExecutorError(
                 refusal_note(self._approvals)
-                or f"Deletion of '{path}' denied by user. Do not retry it; adjust the approach or report to the user."
+                # After one refused deletion a model went on to the next file and the next, six refusals
+                # in a row, until the run was stopped with no answer (stand run v42, b07-020).
+                or (no_one_to_ask(path) if nobody_answers(self._approvals) else None)
+                or f"The person declined deleting '{path}'. A refusal in the middle of a cleanup means their "
+                "intent differs from your reading of it: stop deleting, and ask in your reply which files "
+                "should go, rather than moving on to the next one."
             )
 
     def _list_dir(self, path: str | None) -> ExecutionResult:

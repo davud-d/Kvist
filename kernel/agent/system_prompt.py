@@ -199,6 +199,22 @@ def _load_constitution() -> str:
     return text
 
 
+_RU_EXAMPLE = re.compile(r"<ru>(.*?)</ru>", re.DOTALL)
+_OTHER_EXAMPLE = re.compile(r"<other>(.*?)</other>", re.DOTALL)
+
+
+def localized_examples(text: str, language: str | None) -> str:
+    """Keep the prompt's ``<ru>`` examples for a Russian request, ``<other>`` ones otherwise.
+
+    Russian register words («щас», «ща гляну») and phrases («Нет, тут я поспорю») shown to
+    every request were copied into answers to English ones: about half the English cases
+    of stand run v42 came back partly or wholly in Russian.
+    """
+    russian = language == "ru"
+    text = _RU_EXAMPLE.sub(lambda m: m.group(1) if russian else "", text)
+    return _OTHER_EXAMPLE.sub(lambda m: "" if russian else m.group(1), text)
+
+
 def _load_native_channel_section() -> str:
     if _NATIVE_CHANNEL_KEY not in _PROMPT_CACHE:
         _PROMPT_CACHE[_NATIVE_CHANNEL_KEY] = (_PROMPT_DIR / "native_tools.txt").read_text(encoding="utf-8").strip()
@@ -243,8 +259,10 @@ def build_role_system_prompt(
     if native_tools:
         role_prompt = native_role_prompt(role_prompt, _load_native_channel_section())
     from kernel.protocol.slash_commands import slash_commands_context
-    constitution = tagged("constitution", tag_sections(_load_constitution()))
-    role_block = tagged("role_instructions", tag_sections(role_prompt))
+    # Lightweight agents in tests and tools carry no resolved language; examples then go out in English.
+    language = getattr(self._state, "response_language", None)
+    constitution = tagged("constitution", tag_sections(localized_examples(_load_constitution(), language)))
+    role_block = tagged("role_instructions", tag_sections(localized_examples(role_prompt, language)))
     base = f"{constitution}\n\n{role_block}\n\n{tagged('slash_commands', slash_commands_context())}"
     if plan_mode.offer_available(self) or self._state.plan_phase:
         base = f"{base}\n\n{tag_sections(_load_plan_mode_section())}"

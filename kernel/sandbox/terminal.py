@@ -31,7 +31,7 @@ from kernel.sandbox.command_policy import (
     canonical_executable_name,
     is_exact_version_probe,
 )
-from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate
+from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate, nobody_answers
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
 from kernel.sandbox.permission_policy import append_allow_rule, load_policy
@@ -661,14 +661,7 @@ class TerminalExecutor(
                 command=command,
                 returncode=-1,
                 stdout="",
-                # Inviting "an alternative way" made models rerun the same thing as
-                # another command (npm run build refused, then node build.js).
-                stderr=refusal_note(self._approvals) or (
-                    f"Error: this command needs the person's approval and did not get it ({reason}). "
-                    "The approval is about what the command does, so another command with the same "
-                    "effect needs the same approval. Work that does not need it can go on, and what "
-                    "stays unchecked is worth telling the person."
-                ),
+                stderr=refusal_note(self._approvals) or denial_text(reason, asked=self._ask_user and not nobody_answers(self._approvals)),
                 denied=True,
             )
         if self._sudo_feed is not None:
@@ -1453,6 +1446,27 @@ class TerminalExecutor(
         if byte_truncated:
             return text + "\n[TRUNCATED: output exceeded the capture byte limit]"
         return text
+
+
+def denial_text(reason: str, *, asked: bool) -> str:
+    """What the model reads when a command waiting for the person did not run.
+
+    A person's "no" used to read as "did not get it (Command 'x' is not allowed.
+    Allowed: awk, bash, ... python ...)": the model took it for a policy gap and tried
+    the next command on that list (sqlite3 refused, then python, then grep -a on the
+    same file). So the refusal says who refused, drops the list, and names the effect.
+    """
+    reason = reason.split(". Allowed: ", 1)[0]
+    if asked:
+        opening = f"Error: the person declined this command ({reason}). They saw it and said no."
+    else:
+        opening = f"Error: this command needs the person's approval and there was no one to ask ({reason})."
+    return (
+        f"{opening} What was declined is the command's effect, not its wording: reaching the same "
+        "result with another command, a script, another tool or in smaller steps is the same request. "
+        "If the task needs it, ask the person in your reply and say why. Work that does not need it "
+        "can go on, and what stays unchecked is worth telling the person."
+    )
 
 
 def _decode_process_output(value: bytes | str | None) -> str:

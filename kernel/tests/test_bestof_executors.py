@@ -449,7 +449,7 @@ def test_the_overwrite_question_is_really_asked_of_an_executor_that_keeps_the_ga
 
     from kernel.sandbox.executor import ExecutorError as SandboxError
 
-    with pytest.raises(SandboxError, match="denied"):
+    with pytest.raises(SandboxError, match="declined"):
         sandbox.execute(AgentCommand("edit", Action("write_file", {"path": "a.txt", "content": "one\n"})))
     assert gate.confirms == ["File overwrite — Human-in-the-Loop"]
 

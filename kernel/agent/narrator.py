@@ -166,7 +166,7 @@ class Narrator:
 
     def _ask(self, material: str) -> str:
         from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _sends_temperature, safe_extract_completion_content
-        from kernel.agent.system_prompt import load_narrator_prompt
+        from kernel.agent.system_prompt import load_narrator_prompt, localized_examples
         from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
         agent = self._agent
@@ -175,7 +175,7 @@ class Narrator:
         request: dict[str, Any] = {
             "model": model,
             "messages": [
-                {"role": "system", "content": load_narrator_prompt()},
+                {"role": "system", "content": localized_examples(load_narrator_prompt(), agent._state.response_language)},
                 {"role": "user", "content": material},
             ],
             "timeout": config.api_timeout,

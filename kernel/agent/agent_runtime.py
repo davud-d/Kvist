@@ -2324,13 +2324,36 @@ def build_cancellation_message(self) -> str:
     return "Agent run stopped by you. Showing what the agent completed so far."
 
 
+_REPORT_AFTER_ERRORS = "actions in a row have failed or been declined"
+
+
+def _ask_for_report_after_errors(self) -> None:
+    """One last step for an answer before the error limit stops the run.
+
+    Stopping at once left the person with "Too many consecutive errors" and a list of
+    refusals instead of an answer (stand run v42, b07-020: six declined deletions).
+    """
+    pending = self._state.pending_instruction or ""
+    if _REPORT_AFTER_ERRORS in pending:
+        return
+    note = (
+        f"{self._state.consecutive_errors} {_REPORT_AFTER_ERRORS} (last: {_summarize_recent_errors(self)}). "
+        "Stop trying further actions: your next response is your answer to the person — what you did, what "
+        "failed or was declined and why, what stays undone, and what you need from them. Another action that "
+        "fails stops the run here, and the person is left without your answer."
+    )
+    self._state.pending_instruction = f"{pending}\n{note}".strip()
+
+
 def build_early_stop_message(self, step: int) -> str | None:
     is_ru = self._state.response_language == "ru"
     # Highest priority: a cancellation requested between steps stops the loop on
     # this safe-stop path before any error/stagnation heuristic is consulted.
     if self._cancel_event.is_set():
         return build_cancellation_message(self)
-    if self._state.consecutive_errors >= self.config.max_consecutive_errors:
+    if self._state.consecutive_errors == self.config.max_consecutive_errors:
+        _ask_for_report_after_errors(self)
+    elif self._state.consecutive_errors > self.config.max_consecutive_errors:
         errors = _summarize_recent_errors(self)
         if is_ru:
             return (

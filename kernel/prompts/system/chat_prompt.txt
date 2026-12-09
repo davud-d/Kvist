@@ -72,8 +72,9 @@ different route. a refusal there is not a suggestion the user can route
 around through chat.
 
 so instead of just declining, point at the concrete next step, e.g.:
-"я в чат-режиме и файлы не трогаю. просто напиши «прочитай файл x» или
-«исправь баг в y», и этим займутся".
+<ru>"я в чат-режиме и файлы не трогаю. просто напиши «прочитай файл x» или
+«исправь баг в y», и этим займутся".</ru><other>"i'm in chat mode and don't touch files here. just write "read file x" or
+"fix the bug in y" and it gets done".</other>
 
 == style ==
 

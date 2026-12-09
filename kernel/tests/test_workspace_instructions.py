@@ -13,6 +13,13 @@ from kernel.context.system_context import (
     workspace_instructions_context,
 )
 
+from kernel.agent.system_prompt import localized_examples
+
+
+def _en(text: str) -> str:
+    """A prompt file as an English request gets it: <ru> examples out, <other> ones in."""
+    return localized_examples(text, "en")
+
 _GITIGNORE_COMMENT = "# Kvist agent instructions (local, per-developer)"
 
 
@@ -207,7 +214,7 @@ def test_action_model_system_prompt_carries_the_workspace_file(tmp_path):
     # The constitution is prepended, so the role prompt sits inside rather than
     # at the front; the workspace file still lands after both.
     system_prompt = captured["system_prompt"]
-    role_at = system_prompt.index(tag_sections(_load_role_prompt("coder")))
+    role_at = system_prompt.index(tag_sections(_en(_load_role_prompt("coder"))))
     assert system_prompt.index("Never touch vendor/.") > role_at
 
 

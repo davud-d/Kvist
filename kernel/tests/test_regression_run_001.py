@@ -62,7 +62,7 @@ def test_large_rewrite_uses_normal_approval_and_keeps_recovery(tmp_path, approve
     executor._approvals.confirm = confirm
     command = _command("write_file", {"path": "main.py", "content": HALLUCINATED_STUB})
     if not approved:
-        with pytest.raises(ExecutorError, match="denied by user"):
+        with pytest.raises(ExecutorError, match="person declined"):
             executor.execute(command)
         assert (tmp_path / "main.py").read_text() == original
         assert load_baseline(tmp_path) == {}
