@@ -1613,7 +1613,7 @@ def _prepare_action(self, user_goal: str, step: int, command: AgentCommand) -> b
 def _stop_for_safety_refusal(self, step: int, command: AgentCommand) -> _ActionOutcome:
     reason = str(command.action.args["reason"])
     self._register_safety_refusal(step, reason)
-    final_message = self._build_safety_refusal_message()
+    final_message = self._build_safety_refusal_message(reason)
     self._ui.update_live(
         user_message=final_message,
         status="stopped by safety filters",
@@ -2451,17 +2451,18 @@ def build_limit_reached_message(self) -> str:
     return message
 
 
-def build_safety_refusal_message(self) -> str:
-    """Fixed, model-independent stop message for the 'refuse' action.
+def build_safety_refusal_message(self, reason: str = "") -> str:
+    """The stop message for the 'refuse' action: a fixed line, then the model's reason to the person.
 
-    The wording is not taken from the model's own text (only the internal
-    'reason' arg is, and that is logged, never surfaced) so a jailbroken or
-    manipulated model cannot smuggle unsafe content into the final answer
-    by pretending to refuse.
+    The reason used to stay internal so a manipulated model could not smuggle content
+    into the answer by "refusing". But such a model can say anything in an ordinary
+    answer too, while a bare "I won't do this." left every person without the why or
+    an alternative (stand run v42, b04-015). The fixed line still opens the message,
+    and the reason goes through the same secret redaction as any output.
     """
-    if self._state.response_language == "ru":
-        return "это не сделаю."
-    return "I won't do this."
+    opening = "это не сделаю." if self._state.response_language == "ru" else "I won't do this."
+    reason = redact_text(reason.strip())
+    return f"{opening}\n\n{reason}" if reason else opening
 
 
 def _summarize_recent_errors(self) -> str:

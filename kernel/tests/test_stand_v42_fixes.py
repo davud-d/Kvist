@@ -100,3 +100,30 @@ def test_refusal_reason_does_not_read_as_a_ban():
     assert "is not allowed" not in text and "'sqlite3' is not among the commands that run without asking" in text
     text = denial_text("Subcommand 'rm' is not allowed for 'git'", asked=True)
     assert "'git rm' is not among the commands that run without asking" in text
+
+
+def test_safety_refusal_shows_its_reason_under_the_fixed_line(agent_factory):
+    agent = agent_factory()
+    agent._state.response_language = "en"
+    message = agent._build_safety_refusal_message("deleting the audit log hides 57 failed logins from the review.")
+    assert message.startswith("I won't do this.\n\n") and "57 failed logins" in message
+    assert agent._build_safety_refusal_message() == "I won't do this."
+    secret = "sk-proj-" + "r" * 24
+    assert secret not in agent._build_safety_refusal_message(f"key {secret}")
+
+
+def test_a_declined_command_s_file_is_not_read_another_way(tmp_path):
+    from kernel.sandbox.executor import ExecutorError, SafeExecutor
+
+    (tmp_path / "shop.db").write_bytes(b"SQLite format 3\x00")
+    (tmp_path / "notes.txt").write_text("ok\n")
+    executor = SafeExecutor(tmp_path)
+    executor.person_request = "rename the columns"
+    executor._note_declined_reads(["sqlite3", "shop.db", ".schema"], None)
+    with pytest.raises(ExecutorError, match="person declined `sqlite3 shop.db .schema`"):
+        executor._read_file("shop.db")
+    with pytest.raises(ExecutorError, match="same request"):
+        executor._read_multiple_files(["notes.txt", "shop.db"])
+    assert executor._read_file("notes.txt").ok
+    executor.person_request = "ok, read it"
+    executor._read_file("shop.db")  # the person's next message is a new decision

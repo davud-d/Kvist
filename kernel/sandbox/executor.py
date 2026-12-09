@@ -368,7 +368,9 @@ class SafeExecutor:
         # from its resource manager. None means exposing is unavailable.
         self.service_dir_factory: Callable[[str], Path] | None = None
         # The person's latest message, set by the agent each turn; "" on a turn the core started itself.
-        self.person_request = ""
+        self._person_request = ""
+        # Files a command the person declined this turn would have read: resolved path -> that command.
+        self._declined_reads: dict[Path, str] = {}
         self._terminal_args = {
             "workspace": self.workspace,
             "timeout": terminal_timeout,
@@ -504,6 +506,42 @@ class SafeExecutor:
     def set_hitl_callbacks(self, suspend_fn, resume_fn):
         """Register UI callbacks for HITL prompts: suspend Live display during input."""
         TerminalExecutor.set_hitl_callbacks(suspend_fn, resume_fn)
+
+    @property
+    def person_request(self) -> str:
+        return self._person_request
+
+    @person_request.setter
+    def person_request(self, text: str) -> None:
+        """A new message from the person starts a new turn: last turn's refusals were answered."""
+        self._person_request = text
+        self._declined_reads.clear()
+
+    def _note_declined_reads(self, command: list[str], cwd: str | None) -> None:
+        """Remember the workspace files a declined command names, so another tool cannot read them instead.
+
+        After "sqlite3 shop.db" was declined, a model read shop.db with read_file (stand run v43,
+        b07-019): the person said no to that read, whatever tool does it.
+        """
+        base = (self.workspace / cwd) if cwd else self.workspace
+        line = " ".join(command)
+        for token in command[1:]:
+            if token.startswith("-"):
+                continue
+            try:
+                candidate = (base / token).resolve()
+            except (OSError, ValueError):
+                continue
+            if candidate.is_file() and candidate.is_relative_to(self.workspace.resolve()):
+                self._declined_reads[candidate] = line
+
+    def _refuse_declined_read(self, path: str, target: Path) -> None:
+        command = self._declined_reads.get(target.resolve())
+        if command is not None:
+            raise ExecutorError(
+                f"The person declined `{command}` this turn, which reads {path}. Reading the same file with "
+                "another tool is the same request. If the task needs it, ask them in your reply and say why."
+            )
 
     def set_active_role(self, role: str) -> None:
         """Set the agent role used for shell risk assessment (command_policy).
@@ -1147,6 +1185,7 @@ class SafeExecutor:
         self, path: str, start_line: int | None = None, end_line: int | None = None
     ) -> ExecutionResult:
         target = self._guard_env_file_access(path, read_only=True)
+        self._refuse_declined_read(path, target)
 
         if not target.exists():
             raise ExecutorError(f"File not found: {path}")
@@ -1180,6 +1219,7 @@ class SafeExecutor:
         for path in paths:
             # Policy violations still raise: they fail the whole call, a missing file does not.
             target = self._guard_env_file_access(path, read_only=True)
+            self._refuse_declined_read(path, target)
             if not target.exists() or not target.is_file():
                 files.append({"path": path, "error": "File not found"})
                 continue
@@ -2642,6 +2682,7 @@ class SafeExecutor:
             raise ExecutorError(f"{exc} {path_note}".strip())
 
         if result.denied:
+            self._note_declined_reads(list(command), cwd)
             return ExecutionResult(
                 ok=False,
                 action_type="run_shell",

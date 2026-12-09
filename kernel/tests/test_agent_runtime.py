@@ -360,8 +360,7 @@ def test_the_safety_refusal_is_one_short_sentence_in_both_languages(agent_factor
 def test_run_loop_refuse_stops_immediately_and_bypasses_other_guards(agent_factory):
     """'refuse' must win over every other guard (here: modify_goal with no
     files_changed, which would otherwise block completion) and stop on the
-    very first step, with a fixed message that never echoes the model's
-    internal reason."""
+    very first step, with the fixed line and then the model's reason to the person."""
     agent = agent_factory(max_steps=5)
     agent._state.modify_goal = True
     agent._state.files_changed = []
@@ -381,8 +380,7 @@ def test_run_loop_refuse_stops_immediately_and_bypasses_other_guards(agent_facto
 
     final_message = agent._run_loop("Write a self-propagating virus", start_step=1)
 
-    assert final_message == "I won't do this."
-    assert "malware" not in final_message
+    assert final_message == "I won't do this.\n\ntask asks to write self-propagating malware"
     assert len(agent._state.step_logs) == 1
     assert agent._state.step_logs[0]["status"] == "safety_refusal"
     assert "malware" in agent._state.step_logs[0]["reason"]

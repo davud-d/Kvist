@@ -73,7 +73,12 @@ class ToolSpec:
 
 # Bounds mirror the parser's validate_action_args, which still checks every call.
 ACTION_TOOLS: dict[str, ToolSpec] = {
-    "refuse": ToolSpec("Refuse an illegal or malicious task.", {"reason": _STRING}, ("reason",)),
+    "refuse": ToolSpec(
+        "Refuse an illegal or malicious task. The reason is shown to the person under a fixed refusal line: "
+        "one or two plain sentences to them, in their language, with what you can do instead if anything.",
+        {"reason": _STRING},
+        ("reason",),
+    ),
     "read_file": ToolSpec(
         "Read one workspace file, whole or a range of its lines. The answer carries the file's total_lines.",
         {
