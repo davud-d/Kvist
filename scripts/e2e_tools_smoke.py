@@ -53,12 +53,12 @@ SCENARIOS = (
     ("add a line to hello.txt", {"name": "append_file", "arguments": {
         "path": "hello.txt", "content": "and another line\n"}}, APPENDED),
     ("print the git version", {"name": "run_shell", "arguments": {
-        "command": ["git", "--version"], "purpose": "check git"}}, None),
+        "command": "git --version", "purpose": "check git"}}, None),
     # A background job: started, followed with job_output, and its events reach the wire
     # before the turn ends.
     ("print the git version in the background", [
         {"name": "run_shell", "arguments": {
-            "command": ["git", "--version"], "purpose": "check git", "background": True}},
+            "command": "git --version", "purpose": "check git", "background": True}},
         {"name": "job_output", "arguments": {"job_id": "job_1", "wait": 10}},
     ], None),
 )
@@ -70,7 +70,7 @@ if sys.platform.startswith("linux") and shutil.which("bwrap"):
     SCENARIOS += (
         ("try 2 + 2 in a scratch script", [
             {"name": "write_file", "arguments": {"path": "{scratch}/add.py", "content": "print(2 + 2)\n"}},
-            {"name": "run_shell", "arguments": {"command": [PYTHON, "{scratch}/add.py"], "purpose": "run the script"}},
+            {"name": "run_shell", "arguments": {"command": f"{PYTHON} {{scratch}}/add.py", "purpose": "run the script"}},
         ], None, "4"),
     )
 
@@ -128,8 +128,11 @@ class FakeProvider:
             message = self._call("ping", {"ok": True})
         elif not tools:
             message = {"role": "assistant", "content": "Smoke test"}
-        elif any(item.get("role") == "tool" for item in messages):
-            answered = sum(1 for item in messages if item.get("role") == "tool")
+        elif messages and messages[-1].get("role") == "tool":
+            # A run's second request onwards. Only the results since the latest user message count:
+            # a later turn opens with the previous exchange replayed, tool results included.
+            last_user = max(index for index, item in enumerate(messages) if item.get("role") == "user")
+            answered = sum(1 for item in messages[last_user:] if item.get("role") == "tool")
             if answered < len(self.pending_calls):
                 message = self._call(**self._filled(self.pending_calls[answered]))
             else:
