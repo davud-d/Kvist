@@ -15,7 +15,7 @@ animal; only the size and the glyph sets differ. Writes ``frontends/tui/space/as
   for the Linux TTY.
 
 Each set holds ``plain`` (the greeting), ``heist`` (19 November), ``winter`` (the loop of
-January and February, scenery included) and ``thinking`` (the idle squirrel). A cell is
+December to the end of February, scenery included) and ``thinking`` (the idle squirrel). A cell is
 ``[char, fg, bg]`` with ``null`` for the panel's own background. Needs Pillow and numpy
 (dev-time only; the generated file is what ships).
 """

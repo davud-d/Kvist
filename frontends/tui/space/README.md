@@ -90,8 +90,8 @@ editing the text or pressing Esc takes that Enter back.
   Sources and files each show up to three rows. Scroll the wheel over a list to
   see the rest; the range in its heading tells you where you are.
 - **The squirrel** in the panel's lower right corner, the Claude-style skin's,
-  with all its habits: the greeting, the winter blanket (January, February;
-  `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
+  with all its habits: the greeting, the winter blanket (December to the end of
+  February; `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
   after two idle minutes it sits and thinks, with a thought in a bubble.
 
 **The window title** is `Kvist | <session title>`, and `Kvist` until the session has one.

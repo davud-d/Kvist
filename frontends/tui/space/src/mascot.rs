@@ -3,8 +3,8 @@
 // the side panel, with every habit it has there:
 //
 // - it greets with six frames at two a second and stays on the last one;
-// - from January to February it then sits in a plaid blanket with a mug and
-//   keeps going (130 ms a frame); KVIST_WINTER=1/0 forces it on or off;
+// - from December to the end of February it then sits in a plaid blanket with a
+//   mug and keeps going (130 ms a frame); KVIST_WINTER=1/0 forces it on or off;
 // - on 19 November it wears a bandit mask and holds up a car key, with five
 //   wanted stars and a line beside it; KVIST_HEIST=1/0 forces it;
 // - after two minutes without a key it sits and thinks, and a bubble above it
@@ -154,8 +154,13 @@ fn winter() -> bool {
     match std::env::var("KVIST_WINTER").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => matches!(chrono::Local::now().month(), 1 | 2),
+        _ => winter_in(&chrono::Local::now()),
     }
+}
+
+/// December to the end of February, the whole of it: the blanket is up on the first of December.
+fn winter_in(today: &impl Datelike) -> bool {
+    matches!(today.month(), 12 | 1 | 2)
 }
 
 /// One cell: the character, its colour and its background (`None`: the panel's own).
@@ -466,6 +471,18 @@ mod tests {
         let palette = Palette::new(Depth::Basic);
         let (symbol, fg, bg) = console_cell("▄", Some("#202020"), Some("#fc8a38"), &palette);
         assert_eq!((symbol, fg, bg), ("▀", Some(Color::LightRed), Some(Color::Black)));
+    }
+
+    #[test]
+    fn winter_runs_from_the_first_of_december_to_the_end_of_february() {
+        for (month, day) in [(12, 1), (12, 31), (1, 1), (2, 28)] {
+            let date = chrono::NaiveDate::from_ymd_opt(2027, month, day).unwrap();
+            assert!(winter_in(&date), "{date} is winter");
+        }
+        for (month, day) in [(3, 1), (11, 30), (11, 19), (7, 15)] {
+            let date = chrono::NaiveDate::from_ymd_opt(2027, month, day).unwrap();
+            assert!(!winter_in(&date), "{date} is not winter");
+        }
     }
 
     #[test]
