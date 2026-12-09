@@ -3,6 +3,43 @@
 from __future__ import annotations
 
 import re
+import shlex
+
+
+# ---------------------------------------------------------------------------
+# Operators that join whole commands into one line. Every command between them
+# is validated, bound, risk-graded and approved exactly as if it ran alone, and
+# the line reaches sh with every other token quoted: these four are the only
+# part of sh's syntax it ever sees from a model.
+# ---------------------------------------------------------------------------
+CHAIN_OPERATORS: frozenset[str] = frozenset({"|", "&&", "||", ";"})
+
+
+def is_chain(command: list[str]) -> bool:
+    return any(token in CHAIN_OPERATORS for token in command)
+
+
+def split_chain(command: list[str]) -> tuple[list[list[str]], list[str]]:
+    """The commands of a line and the operators between them; one command and none when it is no chain.
+
+    A trailing ; only ends the line, as in sh. Read as an operator it would leave
+    an empty command, and `find ... -exec rm {} ;` would be refused for that
+    instead of for its -exec.
+    """
+    segments: list[list[str]] = [[]]
+    operators: list[str] = []
+    for token in command[:-1] if command[-1:] == [";"] else command:
+        if token in CHAIN_OPERATORS:
+            operators.append(token)
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    return segments, operators
+
+
+def chain_line(command: list[str]) -> str:
+    """The line as sh runs it, and as the person and the classifier are shown it: operators bare, the rest quoted."""
+    return " ".join(token if token in CHAIN_OPERATORS else shlex.quote(token) for token in command)
 
 
 # ---------------------------------------------------------------------------
@@ -40,8 +77,8 @@ _RESTRICTED_EXTRA_FORBIDDEN: frozenset[str] = frozenset({
 # ---------------------------------------------------------------------------
 # Shell operators forbidden as standalone arguments
 # ---------------------------------------------------------------------------
+# (; && || | are CHAIN_OPERATORS: allowed between commands, never inside one.)
 _FORBIDDEN_OPERATORS: frozenset[str] = frozenset({
-    ";", "&&", "||",
     ">", ">>", "<", "<<", "<<<", "2>", "2>>", "|&",
     # A one-string command splits "2>&1" into "2", ">&", "1".
     ">&", "&>", "&>>", ">|",

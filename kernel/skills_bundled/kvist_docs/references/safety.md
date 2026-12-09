@@ -21,6 +21,13 @@ in the workspace; read-only actions may use extra directories from `--allow-read
   `sandbox: "host"` and `home: true` (the real home folder as HOME, with `~/.ssh`, `~/.aws`,
   `~/.gnupg`, gh, docker, keyrings, browser profiles and Kvist's settings hidden); each needs
   a reason and its own confirmation and cannot be remembered.
+- A command line may join commands with `|`, `&&`, `||` and `;`. Each command of the line is
+  validated, risk-graded and matched against the rules as if it ran alone: the line runs
+  without asking only when every command would, and the riskiest one decides the approval.
+  No other shell syntax reaches the shell: redirects (`>`, `>>`, `<`), `&`, `$()` and
+  variables are refused, every other token is quoted, and each command starts in the
+  command's `cwd` (`cd` does not carry over). On Windows such a line needs a trusted `sh`,
+  and a cmd built-in (`dir`, `cd`, ...) cannot be part of it.
 - An absolute path inside the workspace works like a relative one. A path outside it in a
   sandboxed command is asked about for that one run (by the classifier in auto mode) and,
   once allowed, bound into the sandbox with its secret files masked. `/`, a folder holding the
@@ -29,7 +36,7 @@ in the workspace; read-only actions may use extra directories from `--allow-read
   `~/.ssh/config`, and ask every time. Host mode with network runs without Bubblewrap, so
   root's files keep their real owner. Nothing in Kvist types a password or passphrase.
 - `sudo` is forbidden everywhere except the system folder `~/.kvist/workspace` (not on
-  Windows). There only the form `sudo <program> <arguments>` runs: no sudo options, no pipe,
+  Windows). There only the form `sudo <program> <arguments>` runs: no sudo options, no pipe or chain,
   no environment overrides, and the program passes the same checks as without sudo (`rm`
   stays forbidden). Each such command asks once, as a command running as root, outside the
   sandbox, and is never remembered. The password is asked once per session, checked with
@@ -40,7 +47,8 @@ in the workspace; read-only actions may use extra directories from `--allow-read
 
 - A dangerous command, an overwrite of an existing file, or a command outside the rules
   opens an approval: run once, "don't ask again" (saves a rule), or refuse. "Don't ask
-  again" is never offered for an intrinsically dangerous command.
+  again" is never offered for an intrinsically dangerous command, nor for a line of several
+  commands (a rule matches one command).
 - With no terminal or interface to answer (headless, `--approval-mode deny`) approvals are refused.
 - `fetch_url` opens well-known documentation hosts without asking. Any other host asks once:
   yes, always for this host (saved as `web_domains`), or no. Local and private addresses

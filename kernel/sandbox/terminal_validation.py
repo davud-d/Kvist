@@ -27,6 +27,7 @@ from kernel.sandbox.self_info import self_termination_denial
 from kernel.sandbox.terminal_limits import _MAX_COMMAND_CHARS, _MAX_COMMAND_ITEMS
 from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_rules import (
+    split_chain,
     _CMD_DANGEROUS_INLINE_RE,
     _FORBIDDEN_OPERATORS,
     _HARMLESS_DEVICE_PATHS,
@@ -193,14 +194,14 @@ class ArgumentValidationMixin:
                 raise HardDenyError(f"Hard security denial: {reason}")
 
     def _split_pipe_segments(self, command: list[str]) -> list[list[str]]:
-        segments: list[list[str]] = [[]]
-        for token in command:
-            if token == "|":
-                segments.append([])
-            else:
-                segments[-1].append(token)
+        """The commands of a pipe or chain (| && || ;), each checked by every caller as if it ran alone."""
+        segments, operators = split_chain(command)
         if any(not segment for segment in segments):
-            raise HardDenyError("Hard security denial: Empty command segment around '|' is forbidden")
+            raise HardDenyError("Hard security denial: Empty command segment around a '|', '&&', '||' or ';' is forbidden")
+        # On Windows a cmd built-in stays a bare name (no binary to pin it to), and sh would run its own
+        # built-in of that name: cd would move every later command out of the checked cwd.
+        if operators and self._is_windows and any(segment[0].casefold() in _WINDOWS_CMD_BUILTINS for segment in segments):
+            raise HardDenyError("Hard security denial: a cmd built-in (dir, cd, type, echo, ver) cannot be part of a chain")
         return segments
 
     def _hard_validate_single(

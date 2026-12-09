@@ -93,6 +93,7 @@ from kernel.protocol.parser import (
 )
 from kernel.protocol.protocol import Action, AgentCommand, ModelResponse, ToolCallRequest
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
+from kernel.sandbox.terminal_rules import split_chain
 from kernel.agent import aside, image_generation, trajectory
 from kernel.agent.feminine import feminine
 from kernel.plan import end_session
@@ -2765,7 +2766,13 @@ def _mv_rm_operands(argv: list[str]) -> tuple[str, list[str], str]:
 
 
 def _note_moved_files(self, argv: list[str]) -> None:
-    """Record the destinations of successful moves in the change summary."""
+    """Record the destinations of successful moves in the change summary, per command of a chain."""
+    segments, _operators = split_chain([str(part) for part in argv])
+    for segment in segments:
+        _note_moved_segment(self, segment)
+
+
+def _note_moved_segment(self, argv: list[str]) -> None:
     verb, sources, dest = _mv_rm_operands(argv)
     if not verb:
         return
@@ -2870,10 +2877,15 @@ def _is_safe_read_only_sqlite3_command(parts: list[str]) -> bool:
 
 
 def _is_safe_read_only_shell_command(command_parts: Any) -> bool:
+    """Whether every command of the line only reads: `cat x | tee y` or `ls; make` is not read-only."""
     if not isinstance(command_parts, list) or not command_parts:
         return False
+    segments, _operators = split_chain([str(part) for part in command_parts])
+    return all(_is_safe_read_only_segment(segment) for segment in segments)
 
-    parts = [str(part).strip().casefold() for part in command_parts if str(part).strip()]
+
+def _is_safe_read_only_segment(command_parts: list[str]) -> bool:
+    parts = [part.strip().casefold() for part in command_parts if part.strip()]
     if not parts:
         return False
 

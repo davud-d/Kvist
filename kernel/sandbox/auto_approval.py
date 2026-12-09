@@ -45,6 +45,7 @@ from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
+from kernel.sandbox.terminal_rules import chain_line
 from kernel.sandbox.terminal_types import TerminalError
 
 USER_DECISION_SECONDS = 120.0
@@ -734,7 +735,7 @@ class AutoApprovalGate:
 
 
 def command_question(command: list[str], reason: str) -> Question:
-    line = shlex.join(command)
+    line = chain_line(command)
     return Question("command", f"{line}\n(stops for approval because: {reason})", key=line, argv=tuple(command))
 
 

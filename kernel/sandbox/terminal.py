@@ -91,6 +91,8 @@ from kernel.sandbox.terminal_rules import (
     _TERMINAL_PROFILES,
     _UNIX_ALLOWED,
     _WINDOWS_ALLOWED,
+    chain_line,
+    is_chain,
 )
 from kernel.sandbox.terminal_sudo import (
     PASSWORD_HELP,
@@ -922,7 +924,8 @@ class TerminalExecutor(
     def _offer_allow_rule(self, command: list[str]) -> None:
         """After an interactive approval, offer "always allow in this repo"."""
         # In auto mode the classifier would answer it, and a rule is the person's to add, never its.
-        if not sys.stdin.isatty() or "|" in command or getattr(self._approvals, "auto_active", False):
+        # A rule matches one command, never a line of them (_policy_decision judges each part apart).
+        if not sys.stdin.isatty() or is_chain(command) or getattr(self._approvals, "auto_active", False):
             return
         pattern = _suggest_allow_pattern(command)
         try:
@@ -1093,14 +1096,10 @@ class TerminalExecutor(
             actual_command = sudo_argv(actual_command)
         actual_command = self._wrap_for_platform(actual_command, bindings)
 
-        # Auto-detect pipe usage: if command contains "|", run via sh -c.
-        # Each non-pipe token is shell-quoted so arguments with spaces or
-        # metacharacters cannot be reinterpreted by sh.
-        if "|" in actual_command:
-            joined = " ".join(
-                token if token == "|" else shlex.quote(token)
-                for token in actual_command
-            )
+        # A pipe or chain runs via sh -c. Every token but its operators is
+        # shell-quoted, so no argument can be reinterpreted by sh.
+        if is_chain(actual_command):
+            joined = chain_line(actual_command)
             shell_binding = bindings[-1]
             if not shell_binding.resolved_path or not shell_binding.trusted_system:
                 raise HardDenyError("Hard security denial: trusted pipeline shell is unavailable")

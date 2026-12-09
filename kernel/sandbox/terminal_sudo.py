@@ -20,6 +20,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from kernel.sandbox.terminal_rules import is_chain
 from kernel.sandbox.terminal_types import HardDenyError
 
 SUDO_REASON = (
@@ -38,8 +39,8 @@ _VERIFY_SECONDS = 30
 
 def sudo_inner_command(command: list[str]) -> list[str]:
     """The program and arguments sudo is asked to run; HardDenyError for any other form."""
-    if "|" in command:
-        raise HardDenyError("Hard security denial: a sudo command cannot be part of a pipe")
+    if is_chain(command):
+        raise HardDenyError("Hard security denial: a sudo command cannot be part of a pipe or chain")
     inner = command[1:]
     if not inner or inner[0].startswith("-"):
         raise HardDenyError(

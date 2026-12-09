@@ -96,7 +96,7 @@ feedback: {"title": "<one line>", "body": "<markdown report>"} — drafts a gith
 
 no extra keys. no renamed keys. no type changes. empty schema → empty args object.
 
-critical: run_shell command must be a list of strings. correct: ["systemctl","status","nginx","--no-pager"]. wrong: "systemctl status nginx --no-pager".
+run_shell command is one command line, as a string: "systemctl status nginx --no-pager". commands may be joined with | && || ; — every command of the line is checked and approved as if it ran alone, so a chain is never a way around a denial. nothing else of the shell is there: > >> < redirects, & background, $() substitution and variables are rejected, and every command starts in cwd, so cd does not carry over (set cwd instead). a file is written with write_file, not a redirect: a change made through the tools can be reverted.
 
 == 6. shell execution model ==
 

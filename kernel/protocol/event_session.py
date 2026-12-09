@@ -10,13 +10,13 @@ fail-closed when the channel is closed.
 """
 from __future__ import annotations
 
-import shlex
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, start_approval_reminder
+from kernel.sandbox.terminal_rules import chain_line, is_chain
 from kernel.protocol.frontend_protocol import PURPOSE_BESTOF_DECISION, ErrorEvent, FrontendChannel, InputResponse
 
 
@@ -44,16 +44,18 @@ class EventApprovalGate:
         self._remembered_pattern = None
         if self._mode == "deny":
             return False
-        # Shell-join for display; the pattern for "don't ask again" is the exact
-        # argv joined with spaces (not shell-escaped), which is what the policy
-        # layer matches.
-        command_str = shlex.join(command)
+        # Shell-join for display, operators of a chain bare as sh runs them; the
+        # pattern for "don't ask again" is the exact argv joined with spaces (not
+        # shell-escaped), which is what the policy layer matches.
+        command_str = chain_line(command)
         pattern = " ".join(command)
         # Intrinsic DANGEROUS commands must never be saved; the remember option
-        # is shown only when the pattern is eligible.
+        # is shown only when the pattern is eligible. A rule matches one command,
+        # so a chain gets none: the policy judges each of its parts apart.
         from kernel.sandbox.command_policy import RiskLevel, assess_command
         assessment = assess_command(command, role="coder")
-        remember_pattern = None if assessment.risk == RiskLevel.DANGEROUS else pattern
+        eligible = assessment.risk != RiskLevel.DANGEROUS and not is_chain(command)
+        remember_pattern = pattern if eligible else None
 
         response = self._channel.request(
             "confirm",

@@ -31,7 +31,7 @@ from kernel.sandbox.terminal_paths import (
     _path_identity,
     _sha256_file,
 )
-from kernel.sandbox.terminal_rules import _SCRIPT_EXTENSIONS, _WINDOWS_CMD_BUILTINS
+from kernel.sandbox.terminal_rules import _SCRIPT_EXTENSIONS, _WINDOWS_CMD_BUILTINS, is_chain, split_chain
 from kernel.sandbox.terminal_trust import (
     _env_interpreter_name,
     _is_trusted_system_executable,
@@ -160,7 +160,7 @@ class ExecutableBindingMixin:
             else:
                 binding = self._resolve_executable_binding(token, work_dir, env)
             bindings.append(binding)
-        if "|" in command:
+        if is_chain(command):
             bindings.append(self._resolve_executable_binding("sh", work_dir, env))
         return tuple(bindings)
 
@@ -427,7 +427,7 @@ class ExecutableBindingMixin:
                     "Hard security denial: path-qualified executable is outside trusted system roots"
                 )
 
-        if "|" in command:
+        if is_chain(command):
             shell_binding = bindings[-1]
             if not shell_binding.resolved_path or not shell_binding.trusted_system:
                 raise HardDenyError(
@@ -460,9 +460,10 @@ class ExecutableBindingMixin:
         bindings: tuple[ExecutableBinding, ...],
     ) -> list[str]:
         materialized: list[str] = []
+        _segments, operators = split_chain(command)
         for segment_index, segment in enumerate(self._split_pipe_segments(command)):
             if segment_index:
-                materialized.append("|")
+                materialized.append(operators[segment_index - 1])
             binding = bindings[segment_index]
             is_builtin = (
                 self._is_windows
