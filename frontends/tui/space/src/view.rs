@@ -45,7 +45,9 @@ pub enum Hit {
     Stop,
     /// Back to the newest message.
     Bottom,
-    /// The input's menu: paste the clipboard, select the whole message, delete the selection.
+    /// The input's menu: copy the selection, paste the clipboard, select the whole message, delete
+    /// the selection.
+    Copy,
     Paste,
     SelectAll,
     DeleteText,
@@ -320,12 +322,13 @@ impl App {
         let p = self.palette;
         let s = strings();
         let items = [
+            (Hit::Copy, s.context_copy, self.input.has_selection()),
             (Hit::Paste, s.context_paste, true),
             (Hit::SelectAll, s.context_select_all, !self.input.is_empty()),
             (Hit::DeleteText, s.context_delete, self.input.has_selection()),
         ];
-        // The dialog edits its own answer, not the message behind it.
-        let items = if self.text_dialog() { &items[..1] } else { &items[..] };
+        // The dialog edits its own answer, not the message behind it: it offers only the paste.
+        let items = if self.text_dialog() { &items[1..2] } else { &items[..] };
         let widest = items.iter().map(|(_, label, _)| label.width()).max().unwrap_or(0) as u16;
         let width = widest + 4;
         let height = items.len() as u16 + 2;

@@ -41,7 +41,8 @@ editing the text or pressing Esc takes that Enter back.
   sparks. All of it is plain characters and colour escapes — no graphics, no terminal
   queries — so it works on Windows, Linux and macOS, over ssh too.
 - **Pictures**: Ctrl+V pastes a picture from the clipboard, or picture files copied in
-  the file manager (Linux: wl-paste or xclip; macOS: osascript and pbpaste; Windows:
+  the file manager (Linux and the BSDs: wl-paste, xclip or xsel; macOS: osascript
+  and pbpaste; Windows:
   PowerShell), and dropping PNG or JPEG files on the terminal attaches them (quoted,
   escaped, several at once, Windows paths too); each is an `[Image #N]` marker in the
   input (one Backspace removes it) and goes to the core with the request. Over the
@@ -101,7 +102,7 @@ If the emulator only reports clicks and drags, Space cannot see the pointer move
 between them. For Cool Retro Term, see the [hover patches](compat/README.md).
 
 **The input's menu**: a right click on the field opens a small box in white,
-black and grey — `Paste text`, `Select all`, `Delete selected text`. Grey is the
+black and grey — `Copy text`, `Paste text`, `Select all`, `Delete selected text`. Grey is the
 pointer over an item that can be clicked; an item the message offers nothing for
 (no selection to delete) stays faint and takes no click. A left click anywhere
 else, or any key, closes it. Selected text keeps its colour on the selection's
@@ -117,9 +118,12 @@ scrollable viewer instead and stays until it is closed.
 **Selecting text** works as in Claude Code's fullscreen mode: drag to select (the
 text keeps its colour on a `#264F78` ground, from where the drag began to the
 right edge, whole rows between), double-click a word, triple-click a row. The
-selection is copied when the button is released, through the terminal (OSC 52;
-the Linux console has no clipboard), and stays until a key other than Esc,
-paging or a modified arrow; the footer then says `ctrl+c to copy`.
+selection is copied when the button is released, into the system clipboard —
+`wl-copy` on Wayland, `xclip` or `xsel` on X11 (Linux and the BSDs), `pbcopy` on
+macOS, `clip.exe` or PowerShell on Windows — and through the terminal (OSC 52)
+when none of those is there; the Linux console has no clipboard. It stays until a
+key other than Esc, paging or a modified arrow; the footer then says `ctrl+c to
+copy`. Ctrl+Shift+C copies the selection, and Shift+Insert pastes.
 
 ## How sharp the squirrel is
 

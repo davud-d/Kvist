@@ -16,6 +16,7 @@ use image::imageops::FilterType;
 use image::{ImageFormat, RgbaImage};
 use serde_json::json;
 
+use crate::clipboard::no_console_window;
 use crate::mascot;
 
 pub const MAX_IMAGES: usize = 8;
@@ -78,8 +79,8 @@ pub enum Clipboard {
     Empty,
 }
 
-/// Reads the clipboard with what the system has: `wl-paste` / `xclip` on Linux, `osascript` and
-/// `pbpaste` on macOS, PowerShell on Windows.
+/// Reads the clipboard with what the system has: `wl-paste` / `xclip` / `xsel` on Linux and the
+/// BSDs, `osascript` and `pbpaste` on macOS, PowerShell on Windows.
 pub fn from_clipboard(first_id: u32) -> Clipboard {
     if let Ok(png) = clipboard_png()
         && !png.is_empty()
@@ -293,8 +294,7 @@ fn clipboard_png() -> Result<Vec<u8>, String> {
         let out = capture("powershell", &["-NoProfile", "-STA", "-Command", WINDOWS_PICTURE], MAX_BYTES * 4 / 3 + 64)?;
         return crate::term::base64_decode(String::from_utf8_lossy(&out).trim()).ok_or_else(|| "no picture".to_string());
     }
-    let (program, args) = linux_clipboard(&["--type", "image/png"], &["-t", "image/png", "-o"]);
-    capture(program, &args, MAX_BYTES)
+    read_clipboard(&["--type", "image/png"], &["-t", "image/png", "-o"], None, MAX_BYTES)
 }
 
 /// Files copied in the file manager (Finder, Explorer, a Linux file manager); empty when there are none.
@@ -304,8 +304,7 @@ fn clipboard_files() -> Vec<PathBuf> {
     } else if cfg!(windows) {
         capture("powershell", &["-NoProfile", "-STA", "-Command", WINDOWS_FILES], FILE_LIST_LIMIT)
     } else {
-        let (program, args) = linux_clipboard(&["--type", "text/uri-list"], &["-t", "text/uri-list", "-o"]);
-        capture(program, &args, FILE_LIST_LIMIT)
+        read_clipboard(&["--type", "text/uri-list"], &["-t", "text/uri-list", "-o"], None, FILE_LIST_LIMIT)
     };
     let Ok(listed) = listed else { return Vec::new() };
     String::from_utf8_lossy(&listed).lines().filter_map(|line| path_in(line.trim())).collect()
@@ -316,10 +315,9 @@ pub(crate) fn clipboard_text() -> Option<String> {
     let data = if cfg!(target_os = "macos") {
         capture("pbpaste", &[], MAX_BYTES)
     } else if cfg!(windows) {
-        capture("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"], MAX_BYTES)
+        capture("powershell", &["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"], MAX_BYTES)
     } else {
-        let (program, args) = linux_clipboard(&["--no-newline"], &["-o"]);
-        capture(program, &args, MAX_BYTES)
+        read_clipboard(&["--no-newline"], &["-o"], Some(&[]), MAX_BYTES)
     }
     .ok()?;
     let text = String::from_utf8(data).ok()?;
@@ -339,15 +337,47 @@ fn applescript_data(out: &str) -> Option<Vec<u8>> {
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect()
 }
 
-/// Wayland's `wl-paste`, else X11's `xclip`.
-fn linux_clipboard(wayland: &[&'static str], x11: &[&'static str]) -> (&'static str, Vec<&'static str>) {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        ("wl-paste", wayland.to_vec())
-    } else {
-        let mut args = vec!["-selection", "clipboard"];
-        args.extend_from_slice(x11);
-        ("xclip", args)
+/// The clipboards this session has, in the order it would use them: Wayland's `wl-paste` when a
+/// compositor is running, then X11's `xclip` and `xsel` — Linux and the BSDs package all three,
+/// and a Wayland session under XWayland answers both. `xsel` is left out where a type is asked
+/// for, which it cannot choose.
+fn clipboard_readers(
+    wayland: bool,
+    wl: &[&'static str],
+    xclip: &[&'static str],
+    xsel: Option<&[&'static str]>,
+) -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut readers = Vec::new();
+    if wayland {
+        readers.push(("wl-paste", wl.to_vec()));
     }
+    let mut args = vec!["-selection", "clipboard"];
+    args.extend_from_slice(xclip);
+    readers.push(("xclip", args));
+    if let Some(extra) = xsel {
+        let mut args = vec!["--clipboard", "--output"];
+        args.extend_from_slice(extra);
+        readers.push(("xsel", args));
+    }
+    readers
+}
+
+/// The first of them that answers, within `CLIPBOARD_WAIT` and `limit` bytes.
+fn read_clipboard(
+    wl: &[&'static str],
+    xclip: &[&'static str],
+    xsel: Option<&[&'static str]>,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let mut error = "no clipboard program".to_string();
+    for (program, args) in clipboard_readers(wayland, wl, xclip, xsel) {
+        match capture(program, &args, limit) {
+            Ok(data) => return Ok(data),
+            Err(reason) => error = reason,
+        }
+    }
+    Err(error)
 }
 
 /// What `program` prints, within `CLIPBOARD_WAIT` and `limit` bytes.
@@ -382,17 +412,6 @@ fn capture(program: &str, args: &[&str], limit: usize) -> Result<Vec<u8>, String
     let status = child.wait().map_err(|error| error.to_string())?;
     status.success().then_some(data).ok_or_else(|| format!("{program}: {status}"))
 }
-
-/// PowerShell started from a terminal program on Windows would flash a console window of its own.
-#[cfg(windows)]
-fn no_console_window(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn no_console_window(_command: &mut Command) {}
 
 fn stop(child: &mut std::process::Child) {
     if let Err(error) = child.kill() {
@@ -456,6 +475,15 @@ mod tests {
         let ids: Vec<u32> = made.iter().map(|m| m.as_ref().expect("readable").id).collect();
         assert_eq!(ids, [4, 5]);
         assert!(from_paste(4, &format!("'{a}' /etc/hostname")).is_none(), "not all pictures: it is text");
+    }
+
+    #[test]
+    fn the_clipboard_readers_go_from_wayland_to_x11() {
+        let names = |wayland| clipboard_readers(wayland, &[], &[], Some(&[])).into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+        assert_eq!(names(true), ["wl-paste", "xclip", "xsel"], "XWayland answers both");
+        assert_eq!(names(false), ["xclip", "xsel"]);
+        let typed = clipboard_readers(false, &[], &["-t", "image/png", "-o"], None);
+        assert_eq!(typed, [("xclip", vec!["-selection", "clipboard", "-t", "image/png", "-o"])], "xsel cannot choose a type");
     }
 
     #[test]

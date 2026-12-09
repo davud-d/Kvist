@@ -80,6 +80,7 @@ pub struct Strings {
     pub session_closed: &'static str,
     pub stopped: &'static str,
     /// The input's right-click menu.
+    pub context_copy: &'static str,
     pub context_paste: &'static str,
     pub context_select_all: &'static str,
     pub context_delete: &'static str,
@@ -162,6 +163,7 @@ const EN: Strings = Strings {
     needs_launcher: "Start it with `kvist` to switch interfaces",
     session_closed: "This session is closed · Enter for a new one",
     stopped: "Stopped",
+    context_copy: "Copy text",
     context_paste: "Paste text",
     context_select_all: "Select all",
     context_delete: "Delete selected text",
@@ -243,6 +245,7 @@ const RU: Strings = Strings {
     needs_launcher: "Запусти через `kvist`, чтобы сменить интерфейс",
     session_closed: "Эта сессия закрыта · Enter — новая",
     stopped: "Остановлено",
+    context_copy: "Копировать текст",
     context_paste: "Вставить текст",
     context_select_all: "Выделить весь текст",
     context_delete: "Удалить выделенный текст",

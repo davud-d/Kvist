@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::attach::{self, Attachment};
 use crate::chat::Row;
+use crate::clipboard;
 use crate::core::{self, Core, History, Message};
 use crate::helpers::{self, Helpers};
 use crate::input::{Input, SHELL_MARK};
@@ -546,7 +547,7 @@ impl App {
         // The open menu takes a click on one of its items; any other click closes it and stops there.
         if self.context.is_some() {
             return match self.hit_at(x, y) {
-                Some(hit @ (Hit::Paste | Hit::SelectAll | Hit::DeleteText)) => self.click(hit, now),
+                Some(hit @ (Hit::Copy | Hit::Paste | Hit::SelectAll | Hit::DeleteText)) => self.click(hit, now),
                 _ => self.context = None,
             };
         }
@@ -648,15 +649,31 @@ impl App {
         self.copy_selection(now);
     }
 
-    /// Claude Code copies a selection when the mouse is released (and on Ctrl+C), through the terminal (OSC 52).
+    /// The conversation's selection, else the message's: what Ctrl+Shift+C and the menu's copy take.
+    fn copy_any(&mut self, now: Instant) {
+        if self.selection.is_some() {
+            return self.copy_selection(now);
+        }
+        if let Some((start, end)) = self.input.selection() {
+            let text = self.input.text.get(start..end).unwrap_or_default().to_string();
+            self.copy_text(&text, now);
+        }
+    }
+
+    /// Claude Code copies a selection when the mouse is released (and on Ctrl+C).
     fn copy_selection(&mut self, now: Instant) {
         let text = self.selected_text();
+        self.copy_text(&text, now);
+    }
+
+    /// The text goes to the system clipboard, and to the terminal when nothing there takes it.
+    fn copy_text(&mut self, text: &str, now: Instant) {
         if text.trim().is_empty() {
             return;
         }
-        match term::copy(&text) {
+        match clipboard::copy(text) {
             Ok(()) => self.notify(strings().copied.to_string(), now),
-            Err(error) => self.toast(error.to_string(), true, now),
+            Err(error) => self.toast(error, true, now),
         }
     }
 
@@ -705,6 +722,10 @@ impl App {
                 self.cancel(now);
             }
             Hit::Bottom => self.scroll = 0,
+            Hit::Copy => {
+                self.context = None;
+                self.copy_any(now);
+            }
             Hit::Paste => {
                 self.context = None;
                 self.paste_from_clipboard(now);
@@ -759,6 +780,9 @@ impl App {
         // Any key takes the input's menu away; Esc only closes it.
         if self.context.take().is_some() && key.code == KeyCode::Esc {
             return;
+        }
+        if ctrl && shift && matches!(key.code, KeyCode::Char('c' | 'C')) {
+            return self.copy_any(now);
         }
         if ctrl && key.code == KeyCode::Char('c') {
             return self.interrupt(now);
@@ -830,7 +854,8 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
-            KeyCode::Char('v') if ctrl => self.paste_from_clipboard(now),
+            KeyCode::Char('v' | 'V') if ctrl => self.paste_from_clipboard(now),
+            KeyCode::Insert if key.modifiers.contains(KeyModifiers::SHIFT) => self.paste_from_clipboard(now),
             // Backspace over a selection takes all of it, before any marker of one picture is considered.
             KeyCode::Backspace if !ctrl && !alt && self.input.has_selection() => {
                 self.input.delete_selection();
@@ -1025,6 +1050,7 @@ impl App {
                 }
             }
             KeyCode::Char('v') if self.text_dialog() && key.modifiers.contains(KeyModifiers::CONTROL) => self.paste_from_clipboard(now),
+            KeyCode::Insert if self.text_dialog() && key.modifiers.contains(KeyModifiers::SHIFT) => self.paste_from_clipboard(now),
             _ if matches!(kind, AskKind::Text | AskKind::Secret) => edit(&mut self.answer, key),
             _ => {}
         }
@@ -1186,10 +1212,7 @@ impl App {
             })
             .collect();
         let Some(text) = answers.len().checked_sub(back).and_then(|i| answers.get(i)).map(|t| t.to_string()) else { return };
-        match term::copy(&text) {
-            Ok(()) => self.notify(strings().copied.to_string(), now),
-            Err(error) => self.toast(error.to_string(), true, now),
-        }
+        self.copy_text(&text, now);
     }
 
     fn run_slash(&mut self, name: &str, args: Vec<String>, now: Instant) {
@@ -1477,6 +1500,21 @@ mod tests {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(hit_of(&app, Hit::SelectAll).is_some());
         assert!(hit_of(&app, Hit::DeleteText).is_none(), "there is text, but nothing is selected");
+        assert!(hit_of(&app, Hit::Copy).is_none(), "nothing selected to copy");
+        app.input.select_all();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(hit_of(&app, Hit::Copy).is_some(), "a selected message can be copied");
+    }
+
+    #[test]
+    fn ctrl_shift_c_copies_the_message_and_leaves_it_alone() {
+        let now = Instant::now();
+        let mut app = app();
+        app.input.set("привет мир");
+        app.input.select_all();
+        app.on_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::CONTROL | KeyModifiers::SHIFT), now);
+        assert_eq!(app.input.text, "привет мир", "a copy is not a cut");
+        assert!(app.input.has_selection());
     }
 
     #[test]
