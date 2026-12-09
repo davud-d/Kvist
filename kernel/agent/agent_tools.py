@@ -15,6 +15,7 @@ from typing import Any
 
 from kernel.agent.feedback import FeedbackError, save_draft
 from kernel.agent.image_generation import ImageError, generate as generate_image
+from kernel.agent.native_tools import ToolLoadError, loadable_tools
 from kernel.plugins.builder import BuildError, check_draft, install_draft, scaffold_files
 from kernel.plugins.skills import SkillUseError
 from kernel.protocol.protocol import AgentCommand
@@ -28,7 +29,7 @@ from kernel.memory.errors import MemoryProviderError
 from kernel.memory.extractor import ModelAccess
 from kernel.memory.schema import KINDS
 
-AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "generate_image", "skill_call"})
+AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "generate_image", "load_tools", "skill_call"})
 SKILL_OPS = ("list", "attach", "detach", "read", "status")
 SESSION_OPS = ("list", "search", "read")
 HELPER_OPS = ("start", "message", "update", "status", "wait", "inspect", "result", "stop")
@@ -43,7 +44,8 @@ def run_agent_tool(agent: Any, command: AgentCommand) -> dict[str, Any]:
         if action_type == "skill_call":
             return agent.skills.call(args["skill"], args["tool"], args.get("arguments") or {}, command.call_id)
         data = _HANDLERS[action_type](agent, args)
-    except (FeedbackError, SkillUseError, MemoryStoreError, SessionSearchError, HelperError, BuildError, ScheduleError, ImageError) as error:
+    except (FeedbackError, SkillUseError, MemoryStoreError, SessionSearchError, HelperError, BuildError, ScheduleError, ImageError,
+            ToolLoadError) as error:
         return _error(action_type, str(error))
     return {"ok": True, "action_type": action_type, "data": data}
 
@@ -296,6 +298,27 @@ def _feedback(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def loaded_tools(agent: Any) -> list[str]:
+    """The deferred tools loaded in this conversation; a new or switched session starts without them."""
+    return list(getattr(agent, "_loaded_tools", ()))
+
+
+def _load_tools(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
+    loadable = loadable_tools(agent._state.native_tool_defs)
+    loaded = loaded_tools(agent)
+    unknown = [name for name in args["names"] if name not in loadable and name not in loaded]
+    if unknown:
+        offer = ", ".join(loadable) if loadable else "nothing: every tool of this run is already in the list"
+        raise ToolLoadError(f"Cannot load {', '.join(unknown)}. load_tools can load {offer}.")
+    new = [name for name in dict.fromkeys(args["names"]) if name not in loaded]
+    agent._loaded_tools = [*loaded, *new]
+    return {
+        "loaded": new,
+        "already_loaded": [name for name in args["names"] if name not in new],
+        "next": "Their schemas are in your tool list from your next response; call them from there.",
+    }
+
+
 def _record_answer(agent: Any, question: str, answer: str) -> None:
     """The person's words go on the user channel (task follow-ups), never only into tool output."""
     agent._state.task_updates.append(f"Answer to your question «{question}»: {answer}")
@@ -311,6 +334,7 @@ _HANDLERS = {
     "schedule": _schedule,
     "feedback": _feedback,
     "generate_image": generate_image,
+    "load_tools": _load_tools,
 }
 
 

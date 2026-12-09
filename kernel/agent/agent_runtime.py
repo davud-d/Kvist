@@ -76,10 +76,12 @@ from kernel.agent.native_tools import (
     close_open_calls,
     decode_arguments,
     drop_thinking_blocks,
+    loadable_tools,
     opening_note,
     tool_definition,
     tool_message,
     tools_for_role,
+    without_deferred,
 )
 from kernel.protocol.parser import (
     MAX_BATCH_ACTIONS,
@@ -98,7 +100,7 @@ from kernel.plan import plan_mode
 from kernel.agent.role_router import has_change_verb, has_deferred_write_marker, has_no_write_marker, mentions_any
 from kernel.agent.task_intent import asks_for_explanation, infer_task_kind, is_create_goal
 from kernel.agent.background_jobs import UiJobListener
-from kernel.agent.agent_tools import AGENT_TOOL_ACTIONS, memory_prompt_section, run_agent_tool
+from kernel.agent.agent_tools import AGENT_TOOL_ACTIONS, loaded_tools, memory_prompt_section, run_agent_tool
 from kernel.bestof import offer as bestof_offer
 from kernel.bestof.judge import JUDGE_ACTIONS, JUDGE_ROLE, run_judge_action
 from kernel.plugins.resources import CleanupReport, Owner, StopOutcome
@@ -117,7 +119,7 @@ _WRITE_ACTIONS = {"write_file", "append_file", "replace_in_file", "delete_file",
 _READ_ONLY_ROLES = frozenset({"reader", JUDGE_ROLE})
 # The agent's own tools never change the workspace, except a skill tool not
 # declared read-only (checked per call).
-_AGENT_STATE_ACTIONS = {"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback"}
+_AGENT_STATE_ACTIONS = {"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "load_tools"}
 # Beyond the file reads, what plan mode still allows: it asks the person and
 # looks things up, and never changes the workspace.
 _PLANNING_EXTRA_ACTIONS = {
@@ -731,17 +733,26 @@ def _leave_native_tools(self, error: Exception) -> None:
 
 
 def _native_tool_defs(self, role: str) -> list[dict[str, Any]]:
-    """The tools of this run's native turn: fixed at its first step, skill tools added after them.
+    """The tools of this run's native turn: fixed at its first step, loaded and skill tools added after them.
 
     A provider caches the prompt prefix the tool list belongs to, so the list
-    keeps its order for the whole run. A skill or MCP server attached later can
-    only append its tools; the plan phase never removes one (plan_mode.tools_for_run).
+    keeps its order for the whole run. A deferred tool the model loads, or a
+    skill or MCP server attached later, can only append its tools; the plan
+    phase never removes one (plan_mode.tools_for_run).
     """
     state = self._state
     if state.native_tool_defs:
         offered = {tool["function"]["name"] for tool in state.native_tool_defs}
+        # Only what this run's load_tools offers: those names already passed the run's filters.
+        loadable = loadable_tools(state.native_tool_defs)
+        loaded = [tool_definition(name) for name in loaded_tools(self) if name in loadable and name not in offered]
         attached = [tool for tool in self.skills.tool_definitions() if tool["function"]["name"] not in offered]
-        return state.native_tool_defs + attached
+        return state.native_tool_defs + loaded + attached
+    return without_deferred(_run_tool_defs(self, role), loaded_tools(self))
+
+
+def _run_tool_defs(self, role: str) -> list[dict[str, Any]]:
+    """Every tool this run may use, deferred ones included."""
     from kernel.agent.system_prompt import _load_role_prompt
 
     tools = tools_for_role(_load_role_prompt(role))

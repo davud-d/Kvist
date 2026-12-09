@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.memory.schema import KINDS as MEMORY_KINDS
@@ -122,7 +122,7 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
         (),
     ),
     "run_shell": ToolSpec(
-        "Run one command as an argv list. Host, home and network access each require separate approval for this command; give a justification when requesting any. A path outside the workspace in the command is asked about the same way and then shown to it.",
+        "Run one command line. Host, home and network access each require separate approval for this command; give a justification when requesting any. A path outside the workspace in the command is asked about the same way and then shown to it.",
         {
             "command": _COMMAND, "purpose": _SHELL_PURPOSE, "cwd": _CWD,
             "timeout": {
@@ -457,7 +457,65 @@ ACTION_TOOLS.update({
         },
         ("rows", "winner", "reason"),
     ),
+    "load_tools": ToolSpec(
+        "Load tools that are not in this list yet: their full schemas join the list from your next response "
+        "and stay for the rest of this conversation. Load one when the task needs it, not in advance: "
+        "every change to the list makes the provider read the whole conversation again. These can be loaded:",
+        {"names": {"type": "array", "items": _STRING, "minItems": 1}},
+        ("names",),
+    ),
 })
+
+LOAD_TOOLS = "load_tools"
+# Tools a run seldom needs. Until the model loads one, the request carries only
+# its name and this line, inside load_tools: their full schemas would cost every
+# request of every run their tokens (about half of the whole tool list).
+DEFERRED_TOOLS: dict[str, str] = {
+    "skills": "installed skills: list, attach, read their reference pages, build a new one",
+    "memory": "long-term notes about this workspace and the person: search, remember, update, forget",
+    "sessions": "earlier conversations of this workspace: list, search, read",
+    "helper": "a helper agent with its own context, working beside you",
+    "wait": "wait in the background; the runtime wakes you later",
+    "schedule": "wake yourself later for a task, once or repeatedly",
+    "feedback": "draft a GitHub issue about Kvist itself",
+    "delegate_task": "record a handoff note, or hand commands to another role",
+}
+# The plan and best-of tools stay out of DEFERRED_TOOLS although they are small and seldom called:
+# they are called at the very start of a task (an offer) or on the person's word about an active plan
+# ("cancel it"), where a round trip to load them first is the one the person waits through.
+
+
+class ToolLoadError(Exception):
+    """A load_tools call the runtime refuses, with the reason for the model."""
+
+
+def load_tools_definition(loadable: list[str]) -> dict[str, Any]:
+    """load_tools with the catalog of what it can load: the only place those tools are named."""
+    definition = tool_definition(LOAD_TOOLS)
+    function = definition["function"]
+    catalog = "\n".join(f"- {name}: {DEFERRED_TOOLS[name]}" for name in loadable)
+    function["description"] = f"{function['description']}\n{catalog}"
+    names = {"type": "array", "items": {"type": "string", "enum": list(loadable)}, "minItems": 1}
+    function["parameters"]["properties"] = {**function["parameters"]["properties"], "names": names}
+    return definition
+
+
+def loadable_tools(tools: list[dict[str, Any]]) -> list[str]:
+    """The names the offered load_tools can load; none when it is not offered."""
+    for tool in tools:
+        if tool["function"]["name"] == LOAD_TOOLS:
+            return list(tool["function"]["parameters"]["properties"]["names"]["items"]["enum"])
+    return []
+
+
+def without_deferred(tools: list[dict[str, Any]], loaded: Iterable[str]) -> list[dict[str, Any]]:
+    """The run's tools with each deferred one not yet loaded replaced by a line in load_tools."""
+    loaded = set(loaded)
+    kept = [tool for tool in tools if tool["function"]["name"] not in DEFERRED_TOOLS or tool["function"]["name"] in loaded]
+    waiting = [tool["function"]["name"] for tool in tools
+               if tool["function"]["name"] in DEFERRED_TOOLS and tool["function"]["name"] not in loaded]
+    return [*kept, load_tools_definition(waiting)] if waiting else kept
+
 
 READONLY_TOOLS = frozenset(name for name, spec in ACTION_TOOLS.items() if spec.readonly)
 # Action types the model never names: a call of an attached skill's tool

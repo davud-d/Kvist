@@ -43,6 +43,8 @@ ActionType = Literal[
     "wait",
     "schedule",
     "feedback",
+    # Native runs only: loads the schemas of tools kept out of the list (native_tools.DEFERRED_TOOLS).
+    "load_tools",
     # Offered only to the reviewer role of a best-of run (kernel/bestof/judge.py).
     "executor",
     "verdict",

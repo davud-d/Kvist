@@ -62,6 +62,8 @@ ALLOWED_ACTIONS = {
     "wait",
     "schedule",
     "feedback",
+    # Offered only in a native run while some tool is still deferred (native_tools.without_deferred).
+    "load_tools",
     # The reviewer of a best-of run; only its role prompt lists them, and the runtime refuses them elsewhere.
     "executor",
     "verdict",
@@ -527,6 +529,13 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
 
     elif action_type == "schedule":
         _validate_schedule(args)
+
+    elif action_type == "load_tools":
+        require_keys(args, {"names"})
+        require_only_allowed_keys(args, {"names"})
+        _optional_str_list(args, "names", limit=20)
+        if not args["names"]:
+            raise CommandValidationError("'names' must name at least one tool")
 
     elif action_type == "feedback":
         require_keys(args, {"title", "body"})

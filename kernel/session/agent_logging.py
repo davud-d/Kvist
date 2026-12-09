@@ -732,6 +732,8 @@ def read_session_document(
 
 def restore_session_document(self, data: dict[str, Any]) -> bool:
     self._session_history = []
+    # Loaded per conversation: another session's model never asked for them.
+    self._loaded_tools = []
     self._last_response_language = None
     if hasattr(self, "_chat_history"):
         del self._chat_history

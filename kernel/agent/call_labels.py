@@ -47,6 +47,7 @@ _TEMPLATES: dict[str, tuple[str, str]] = {
     "wait": ("ждёт {target}", "waits {target}"),
     "schedule": ("расписание: {target}", "schedule: {target}"),
     "feedback": ("пишет черновик отзыва", "drafts feedback"),
+    "load_tools": ("подключает инструменты {target}", "loads tools {target}"),
     "generate_image": ("рисует картинку {target}", "generates an image {target}"),
     "verdict": ("выносит вердикт", "gives the verdict"),
 }
@@ -115,6 +116,8 @@ def _target(action_type: str, args: dict[str, Any], language: str) -> str:
         return _text(args.get("job_id"))
     if action_type == "wait":
         return _wait_duration(args.get("seconds"), language)
+    if action_type == "load_tools":
+        return ", ".join(_text(name) for name in args.get("names") or [])
     if action_type in {"skills", "memory", "sessions", "helper", "schedule"}:
         detail = (args.get("skill") or args.get("query") or args.get("session") or args.get("agent_id")
                   or args.get("id") or args.get("source_id") or "")
