@@ -36,7 +36,7 @@ _PATHS: dict[str, Any] = {
 _COMMAND: dict[str, Any] = {
     "type": "string",
     "description": (
-        'One command line, e.g. "python -m pytest -q". Quote an argument with spaces as in sh. '
+        'One command line, e.g. "python -m pytest -q". Quote an argument with spaces as in sh; on Windows a backslash is a path separator, never an escape. '
         "It runs without a shell: | pipes work; ; && || > $() and variables do not. "
         "Paths relative to cwd; git takes no global options such as -C."
     ),

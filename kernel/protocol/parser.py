@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import uuid
@@ -626,6 +627,11 @@ def _optional_str_list(args: dict[str, Any], key: str, limit: int) -> None:
         raise CommandValidationError(f"'{key}' must be a list of at most {limit} non-empty strings")
 
 
+# On Windows a backslash separates path parts (C:\Users\me), so it cannot also be sh's escape:
+# as one, every backslash of a path would vanish. Quotes still group an argument with spaces.
+_SHELL_ESCAPE = "" if os.name == "nt" else "\\"
+
+
 def _command_argv(value: Any) -> list[str]:
     """Split a command line the model writes as one string into argv.
 
@@ -642,6 +648,7 @@ def _command_argv(value: Any) -> list[str]:
     lexer = shlex.shlex(value, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
+    lexer.escape = _SHELL_ESCAPE
     try:
         return list(lexer)
     except ValueError as error:

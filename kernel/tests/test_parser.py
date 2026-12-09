@@ -234,6 +234,24 @@ def test_run_shell_string_command_gives_operators_their_own_tokens():
     assert piped == ["grep", "-n", "a|b", "f.txt", "|", "head", "-5"]
 
 
+def test_run_shell_keeps_windows_backslashes(monkeypatch):
+    from kernel.protocol import parser
+
+    monkeypatch.setattr(parser, "_SHELL_ESCAPE", "")
+    plain = command_for("run_shell", {"command": r"type C:\Users\me\a.txt"}).action.args["command"]
+    quoted = command_for("run_shell", {"command": r'dir "C:\Program Files\Kvist"'}).action.args["command"]
+    assert plain == ["type", r"C:\Users\me\a.txt"]
+    assert quoted == ["dir", r"C:\Program Files\Kvist"]
+
+
+def test_run_shell_backslash_escapes_outside_windows(monkeypatch):
+    from kernel.protocol import parser
+
+    monkeypatch.setattr(parser, "_SHELL_ESCAPE", "\\")
+    command = command_for("run_shell", {"command": r"find . -name a\ b.txt"}).action.args["command"]
+    assert command == ["find", ".", "-name", "a b.txt"]
+
+
 def test_executor_check_command_accepts_one_string():
     command = command_for("executor", {"op": "set_check", "command": "python3 -m pytest -q"})
     assert command.action.args["command"] == ["python3", "-m", "pytest", "-q"]
