@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -42,7 +43,9 @@ from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
 from kernel.plugins.resources import CleanupReport, Owner
 
 WIRE_SEPARATOR = "__"
-CATALOG_PROMPT_LIMIT = 12
+# Kvist ships 18 skills; at 12 the catalog cut them in alphabetical order, so "video", "visualize" and
+# "website" were never seen by a model asked for a video, a chart or a site.
+CATALOG_PROMPT_LIMIT = 24
 PAGE_SIZE = 20
 MAX_ATTACHED = 4
 _INSTRUCTIONS_PREAMBLE = (
@@ -71,6 +74,17 @@ class ResolvedTool:
     @property
     def label(self) -> str:
         return f"{self.skill_id}.{self.tool.name}"
+
+
+def _stems(text: str) -> set[str]:
+    """Crude stems: the first five letters of each word of four or more ("видеогайд" meets "видео")."""
+    return {word[:5] for word in re.findall(r"[^\W\d_]{4,}", text.lower())}
+
+
+def _entry_stems(entry: CatalogEntry) -> tuple[set[str], set[str]]:
+    """(stems of the skill's id and name, stems of its summary), in both languages."""
+    names = _stems(" ".join([entry.id.replace("_", " "), entry.label("en"), entry.label("ru")]))
+    return names, _stems(entry.short("en") + " " + entry.short("ru"))
 
 
 def wire_name(skill_id: str, tool: str) -> str:
@@ -111,8 +125,12 @@ class SkillManager:
             self._catalog_cache = (now, self.registry.catalog())
         return self._catalog_cache[1]
 
-    def prompt_section(self, language: str) -> str:
-        """The short catalog for the model: ids, one line each, attached skills first. Empty when none."""
+    def prompt_section(self, language: str, request: str = "") -> str:
+        """The short catalog for the model: ids, one line each, attached skills first. Empty when none.
+
+        After the attached ones come the skills whose words the request shares, so the one a task needs
+        is in view even when more skills are installed than the catalog shows.
+        """
         # Preinstalled skills include Linux-only ones; on another OS they could never be used, so the
         # model is not shown them on every step (``skills list`` still reports them with the reason).
         entries = [entry for entry in self.catalog()
@@ -127,7 +145,17 @@ class SkillManager:
         for name, server in sorted(servers.items()):
             state = "attached" if name in self.mcp_attached else "MCP server"
             lines.append(f"- mcp:{name} ({state}) — {server.description or 'tools of a configured MCP server'}")
-        ordered = sorted(entries, key=lambda entry: (entry.id not in self.attached, entry.id))
+        stems = {entry.id: _entry_stems(entry) for entry in entries}
+        wanted = _stems(request)
+        # A word many skills share ("project", "files") says little; one only this skill has says a lot,
+        # and a word of the skill's own name ("video") more than one in its summary.
+        spread = {stem: sum(stem in names | summary for names, summary in stems.values()) for stem in wanted}
+
+        def relevance(entry: CatalogEntry) -> float:
+            names, summary = stems[entry.id]
+            return sum((2 if stem in names else 1) / spread[stem] for stem in wanted & (names | summary))
+
+        ordered = sorted(entries, key=lambda entry: (entry.id not in self.attached, -relevance(entry), entry.id))
         for entry in ordered[:CATALOG_PROMPT_LIMIT]:
             lines.append(self._catalog_line(entry, language))
         if len(entries) > CATALOG_PROMPT_LIMIT:

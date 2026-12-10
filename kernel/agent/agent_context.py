@@ -442,7 +442,7 @@ def _extensions_block(self, language: str) -> str:
     from kernel.agent.agent_tools import memory_prompt_section
 
     parts: list[str] = []
-    catalog = self.skills.prompt_section(language)
+    catalog = self.skills.prompt_section(language, " ".join([self._state.user_goal, *self._state.task_updates]))
     if catalog:
         parts.append(
             "installed skills: (attach one with skills {\"op\": \"attach\", \"skill\": \"<id>\"} only when the "

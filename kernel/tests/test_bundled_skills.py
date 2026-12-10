@@ -133,6 +133,26 @@ def test_the_model_is_not_shown_skills_this_os_can_never_run(registry, monkeypat
     assert any(row["id"] == "browser" for row in manager.list_page("", 1, "en")["skills"])
 
 
+def test_the_skill_a_request_needs_is_in_the_catalog_even_past_the_limit(registry, monkeypatch):
+    from types import SimpleNamespace
+
+    from kernel.plugins import skills
+    from kernel.plugins.skills import SkillManager
+
+    bundled.sync_bundled(registry)
+    manager = SkillManager(SimpleNamespace(executor=SimpleNamespace(workspace=str(registry.root))), registry=registry)
+    # Fewer rows than skills: alphabetically "video" and "website" would be cut off.
+    monkeypatch.setattr(skills, "CATALOG_PROMPT_LIMIT", 3)
+
+    russian = manager.prompt_section("ru", "Сделай видеогайд по проекту с красивым дизайном")
+    english = manager.prompt_section("en", "build me a website for my bakery")
+
+    # "дизайном" brings design up beside video: both belong in view, ahead of the alphabet.
+    assert {line.split(" ")[1] for line in russian.splitlines()[:2]} == {"video", "design"}
+    assert english.splitlines()[0].startswith("- website (")
+    assert "more: skills" in english
+
+
 def test_an_unreadable_list_of_removed_skills_installs_nothing(registry, shipped):
     shipped("0.1.0")
     registry.root.mkdir(parents=True)
