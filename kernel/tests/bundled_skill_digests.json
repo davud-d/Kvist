@@ -1,6 +1,6 @@
 {
   "app_screen": {"version": "0.1.5", "digest": "sha256:e2fa9539f611003c885c05cf9aee5f86479ea73864487ff756dfe7ab66ec9f51"},
-  "browser": {"version": "0.2.10", "digest": "sha256:e0a7b4a1357ba1054f9f96c8b663a6d6fe87d7c64600d4a25e01561916062303"},
+  "browser": {"version": "0.3.0", "digest": "sha256:e7aa0539e4b3d61cf1374b5f425348be6438740cf1a3b8fd94ef9a090275610e"},
   "code_nav": {"version": "0.1.0", "digest": "sha256:5d118c6ebcf101d0b4930ca41d73d967e77b436f8972777331f16f032b823ce6"},
   "debugging": {"version": "0.1.1", "digest": "sha256:c28200aee55f0a6549b63b8fbe43628b90bced39865fdbfaa694ac0f28a3f4cd"},
   "design": {"version": "0.2.0", "digest": "sha256:f3b94c916673aba9738d6c4a98753b39b0b2951272d4557b5f25c84afd28825a"},

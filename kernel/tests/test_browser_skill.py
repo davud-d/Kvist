@@ -200,3 +200,69 @@ def test_a_dev_server_reaches_the_browser_only_through_the_broker(agent_factory,
     page = _call(agent, "open_page", {"url": "http://localhost:8124/index.html"})
     assert page["http_status"] == 200 and page["title"] == "Greeter"
     agent.executor.jobs.stop_all()
+
+
+_SIGN_IN = """<!doctype html><html><head><title>Account</title></head><body>
+<p id="state"></p>
+<form id="form"><input id="who" style="position:fixed;inset:60px 0 0 0;width:100%;font-size:40px"></form>
+<script>
+const known = document.cookie.split('; ').find((c) => c.startsWith('who='));
+document.getElementById('state').textContent = known ? 'Welcome back ' + decodeURIComponent(known.slice(4)) : 'Please sign in';
+document.getElementById('form').onsubmit = (e) => {
+  e.preventDefault();
+  const who = document.getElementById('who').value;
+  document.cookie = 'who=' + encodeURIComponent(who) + '; max-age=86400; path=/';
+  document.getElementById('state').textContent = 'Signed in as ' + who;
+};
+</script></body></html>"""
+
+
+def test_the_person_signs_in_at_the_controls_and_the_sign_in_outlives_the_task(browser_agent):
+    import json as _json
+    import threading
+
+    agent, ui = browser_agent
+    site = agent.executor.workspace / "account"
+    site.mkdir()
+    (site / "index.html").write_text(_SIGN_IN, encoding="utf-8")
+    assert "Please sign in" in _call(agent, "open_workspace_page", {"path": "account"})["text"]
+
+    def post(url, body):
+        request = urllib.request.Request(url, data=_json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as reply:
+                return reply.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    handed: list[dict] = []
+
+    def person():
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not handed:
+            handed.extend(s for s in ui.screens if s.get("control") == "person")
+            time.sleep(0.1)
+        screen = handed[0]
+        time.sleep(0.5)
+        # Like a person: click into the field (it fills the page), then type and press Enter.
+        events = [{"t": "move", "x": 0.5, "y": 0.6}, {"t": "down", "button": 1, "x": 0.5, "y": 0.6},
+                  {"t": "up", "button": 1, "x": 0.5, "y": 0.6}, {"t": "text", "text": "Ксения"},
+                  {"t": "key", "key": "Enter", "down": True}, {"t": "key", "key": "Enter", "down": False}]
+        assert post(screen["input_url"], {"events": events}) == 200
+        time.sleep(1.0)
+        assert post(screen["done_url"], {}) == 200
+
+    helper = threading.Thread(target=person, daemon=True)
+    helper.start()
+    result = _call(agent, "hand_over", {"reason": "Sign in, then press Done.", "minutes": 1})
+    helper.join(5)
+    assert result["finished"] == "done" and result["sign_ins_kept"]
+    assert "Signed in as Ксения" in result["text"], "the person's typing reached the page, Cyrillic included"
+    assert ui.screens[-1]["control"] == "agent"
+    assert post(handed[0]["input_url"], {"events": [{"t": "key", "key": "a", "down": True}]}) == 409
+
+    agent.skills.finish_task("task_finished")
+    agent.skills.attach("browser")
+    page = _call(agent, "open_workspace_page", {"path": "account"})
+    assert "Welcome back Ксения" in page["text"], "the sign-in is kept for the next task"

@@ -211,6 +211,9 @@ METHODS: dict[str, tuple[str | None, bool]] = {
     "display.info": ("display", False),
     "display.screenshot": ("display", False),
     "display.authorize": ("display", True),
+    "display.hand_over": ("display", False),
+    "display.input": ("display", False),
+    "display.take_back": ("display", False),
     "host.open_url": ("host.open", True),
     "host.open_app": ("host.open", True),
     "host.windows": ("host.windows", False),
@@ -1422,6 +1425,28 @@ class CoreServices:
             return {"allowed": False, "reason": refusal_note(gate) or "the person did not allow it"}
         gate.commit_remembered_rule()
         return {"allowed": True, "by": "person"}
+
+    def _display_hand_over(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        """Give the person the pointer and keyboard of the skill's screen until they say "done" or the call ends."""
+        if not self._interactive():
+            return {"handed_over": False, "reason": "no_interactive_user"}
+        self._manager.hand_over_screen(call.skill)
+        return {"handed_over": True}
+
+    def _display_input(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        """The person's input since the last read, waiting a moment for some; ``done`` once they said so."""
+        host = call.skill.host
+        if host is None or host.screen is None:
+            raise ServiceError("unavailable", "this skill has no virtual screen")
+        if host.screen.control != "person":
+            return {"events": [], "done": False, "control": "agent"}
+        timeout = min(max(float(params.get("timeout") or 0.5), 0.0), 1.0)
+        events, done = host.screen.take_input(timeout)
+        return {"events": events, "done": done, "control": "person"}
+
+    def _display_take_back(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        self._manager.take_back_screen(call.skill)
+        return {"control": "agent"}
 
     def _display_screenshot(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
         from kernel.plugins.screen import FramebufferError, frame_png

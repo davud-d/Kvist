@@ -249,7 +249,9 @@ class ScreenEvent:
 
     One screen, several views: ``stream_url`` (MJPEG) for a small preview,
     ``url`` for a browser tab. ``state``: starting, running, paused,
-    unavailable, closed (URLs are empty once closed).
+    unavailable, closed (URLs are empty once closed). ``control`` is "person"
+    while the skill has handed the screen to the person: then ``input_url`` and
+    ``done_url`` take their input and their "done" (empty otherwise).
     """
 
     screen_id: str
@@ -259,11 +261,15 @@ class ScreenEvent:
     url: str = ""
     stream_url: str = ""
     frame_url: str = ""
+    control: str = "agent"
+    input_url: str = ""
+    done_url: str = ""
     type: ClassVar[str] = "screen"
 
     def to_dict(self) -> dict:
         return {"type": self.type, "screen_id": self.screen_id, "skill": self.skill, "title": self.title,
-                "state": self.state, "url": self.url, "stream_url": self.stream_url, "frame_url": self.frame_url}
+                "state": self.state, "url": self.url, "stream_url": self.stream_url, "frame_url": self.frame_url,
+                "control": self.control, "input_url": self.input_url, "done_url": self.done_url}
 
 
 @dataclass(slots=True)

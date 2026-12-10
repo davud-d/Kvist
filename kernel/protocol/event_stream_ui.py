@@ -423,6 +423,8 @@ class EventStreamUI:
             screen_id=str(payload["screen_id"]), skill=str(payload["skill"]), title=redact_text(str(payload["title"])),
             state=str(payload["state"]), url=str(payload.get("url") or ""),
             stream_url=str(payload.get("stream_url") or ""), frame_url=str(payload.get("frame_url") or ""),
+            control=str(payload.get("control") or "agent"), input_url=str(payload.get("input_url") or ""),
+            done_url=str(payload.get("done_url") or ""),
         ))
 
     def print_skill_status(self, payload: dict) -> None:

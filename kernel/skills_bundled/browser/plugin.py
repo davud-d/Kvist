@@ -9,10 +9,19 @@ routes it to an exposed server of the task or refuses it.
 Playwright's sync API belongs to the thread that started it, while the runner
 serves each call on a new thread; one worker thread therefore owns Playwright
 and runs every browser operation in order.
+
+The profile (``/kvist/profile``, the workspace's ``.kvist/skills/browser/profile``
+on the host) outlives the task, so what the person signed in to while they held
+the controls (``hand_over``) is still signed in next time. Chromium's own cookie
+file is written lazily and the runner may be stopped at any moment, so the
+cookies are also saved as ``state.json`` whenever the person hands control back,
+and put back at the next start for any the profile lost.
 """
 from __future__ import annotations
 
+import fcntl
 import http.server
+import json
 import os
 import queue
 import re
@@ -27,6 +36,9 @@ from urllib.parse import urlsplit
 
 PROXY = "http://127.0.0.1:8899"
 EXCHANGE_OUT = Path("/kvist/exchange/out")
+PROFILE = Path("/kvist/profile")
+SAVED_STATE = PROFILE / "state.json"
+MAX_HAND_OVER_MINUTES = 29
 SITE_ROOT = Path("/tmp/kvist-site")
 SITE_PORT = 8765
 MAX_SITE_FILES = 400
@@ -207,9 +219,12 @@ class Browser:
         self.context: Any = None
         self.tabs: dict[str, _Tab] = {}
         self.current = ""
+        self.tab_seq = 0
         self.resource_id = ""
         self.allowed_hosts: set[str] = set()
         self.site_server: threading.Thread | None = None
+        self.profile_lock: Any = None
+        self.profile_note = ""
 
     # --- lifecycle -------------------------------------------------------
 
@@ -221,41 +236,54 @@ class Browser:
             raise RuntimeError("Chromium is not installed")
         width, height = (int(part) for part in ctx.display.info()["size"].split("x"))
 
+        args = [
+            f"--proxy-server={PROXY}",
+            # Loopback goes through the core too (it is where the task's
+            # servers are routed), except the skill's own page server.
+            f"--proxy-bypass-list=<-loopback>;127.0.0.1:{SITE_PORT}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=Translate,MediaRouter",
+            "--disable-gpu",
+            # No keyring in the sandbox: the profile's own folder is what keeps sign-ins private.
+            "--password-store=basic",
+            f"--window-size={width},{height}",
+            "--window-position=0,0",
+        ]
+        profile = self._lock_profile()
+
         def launch() -> None:
             from playwright.sync_api import sync_playwright
 
             self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(
-                executable_path=executable,
-                headless=False,
-                args=[
-                    f"--proxy-server={PROXY}",
-                    # Loopback goes through the core too (it is where the task's
-                    # servers are routed), except the skill's own page server.
-                    f"--proxy-bypass-list=<-loopback>;127.0.0.1:{SITE_PORT}",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-features=Translate,MediaRouter",
-                    "--disable-gpu",
-                    f"--window-size={width},{height}",
-                    "--window-position=0,0",
-                ],
-            )
-            self.context = self.browser.new_context(no_viewport=True, accept_downloads=True)
+            if profile is None:
+                self.browser = self.playwright.chromium.launch(executable_path=executable, headless=False, args=args)
+                self.context = self.browser.new_context(no_viewport=True, accept_downloads=True)
+            else:
+                self.context = self.playwright.chromium.launch_persistent_context(
+                    str(profile), executable_path=executable, headless=False, args=args, no_viewport=True,
+                    accept_downloads=True)
+                self.browser = self.context
+                self.profile_note = _restore_cookies(self.context)
             self.context.add_init_script(script=_CURSOR_INIT_JS)
             self.context.on("page", self._adopt)
+            for page in self.context.pages:
+                self._adopt(page)
 
         self.worker.run(launch)
         self.resource_id = ctx.runtime.register_resource("Chromium browser", kind="browser")
-        ctx.ui.notify("browser started on its own screen")
+        ctx.ui.notify(self.profile_note or "browser started on its own screen")
 
     def close(self, ctx: Any) -> dict[str, Any]:
         if self.browser is None:
             return {"closed": False, "note": "the browser was not running"}
 
         def shutdown() -> None:
+            if self.profile_lock is not None:
+                self._save_sign_ins()
             self.context.close()
-            self.browser.close()
+            if self.browser is not self.context:
+                self.browser.close()
             self.playwright.stop()
 
         self.worker.run(shutdown)
@@ -267,13 +295,50 @@ class Browser:
             self.resource_id = ""
         return {"closed": True}
 
+    # --- profile ---------------------------------------------------------
+
+    def _lock_profile(self) -> Path | None:
+        """The kept profile, locked for this runner; None without one (an older core), so pages still open.
+        Chromium's own lock names a pid, and every runner has its own pid namespace, so a lock left by a stopped
+        runner could look alive: this flock on the folder is what tells, and Chromium's lock files are cleared."""
+        if not PROFILE.is_dir():
+            return None
+        if self.profile_lock is None:
+            handle = open(PROFILE / ".kvist-lock", "w")  # noqa: SIM115 - held for the runner's life
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                handle.close()
+                raise RuntimeError("this project's browser profile is open in another task; finish that task first, "
+                                   "or close its browser") from None
+            self.profile_lock = handle
+        chromium = PROFILE / "chromium"
+        chromium.mkdir(mode=0o700, exist_ok=True)
+        for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            (chromium / name).unlink(missing_ok=True)
+        return chromium
+
+    def _save_sign_ins(self) -> None:
+        """Runs on the worker thread. Written atomically and private: it holds the person's session cookies."""
+        temporary = SAVED_STATE.with_suffix(".tmp")
+        self.context.storage_state(path=str(temporary))
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, SAVED_STATE)
+
+    def save_sign_ins(self) -> bool:
+        if self.profile_lock is None or self.context is None:
+            return False
+        self.worker.run(self._save_sign_ins)
+        return True
+
     # --- tabs and events -------------------------------------------------
 
     def _adopt(self, page: Any) -> _Tab:
         for tab in self.tabs.values():
             if tab.page is page:
                 return tab
-        tab = _Tab(f"t{len(self.tabs) + 1}", page)
+        self.tab_seq += 1
+        tab = _Tab(f"t{self.tab_seq}", page)
         self.tabs[tab.id] = tab
         self.current = tab.id
         page.on("console", lambda message: tab.add("console", level=message.type, text=message.text[:1000]))
@@ -306,6 +371,22 @@ class Browser:
 
     def new_tab(self) -> _Tab:
         return self.worker.run(lambda: self._adopt(self.context.new_page()))
+
+
+def _restore_cookies(context: Any) -> str:
+    """Put back saved cookies the profile lost (it writes its cookie file lazily), never over ones it kept:
+    those are as new or newer. Returns what went wrong, "" when nothing did."""
+    try:
+        saved = json.loads(SAVED_STATE.read_text(encoding="utf-8")).get("cookies") or []
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, AttributeError) as error:
+        return f"saved sign-ins were not restored ({type(error).__name__}); the profile's own are used"
+    present = {(c["name"], c["domain"], c["path"]) for c in context.cookies()}
+    missing = [c for c in saved if isinstance(c, dict) and (c.get("name"), c.get("domain"), c.get("path")) not in present]
+    if missing:
+        context.add_cookies(missing)
+    return ""
 
 
 BROWSER = Browser()
@@ -846,6 +927,126 @@ def _upload(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
     return _act(tab, args, ctx, lambda: target.set_input_files(path, timeout=15000), "upload an attachment")
 
 
+def _hand_over(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    """The person takes the pointer and keyboard of this browser (to sign in, pass a captcha, choose an account),
+    the agent waits, and when they say done the browser is the agent's alone again, with what they signed in to."""
+    from controls import Player
+
+    if args.get("url"):
+        _open_page({"url": args["url"]}, ctx)
+    elif not BROWSER.tabs:
+        BROWSER.new_tab()
+    try:
+        player = Player()
+    except ImportError:
+        raise RuntimeError("python-xlib is not installed on this computer, so the person cannot take the controls "
+                           "(install python3-xlib / python-xlib)") from None
+    granted = ctx.display.hand_over()
+    if not granted.get("handed_over"):
+        player.close()
+        return {"handed_over": False, "reason": granted.get("reason"),
+                "note": "Nobody is at the controls to hand the browser to (an unattended run). Ask the person to sign "
+                        "in during a run they watch; sign-ins are kept for this project."}
+    ctx.ui.notify(args["reason"])
+    minutes = min(float(args.get("minutes") or 15), MAX_HAND_OVER_MINUTES)
+    started = time.monotonic()
+    finished = "timeout"
+    try:
+        while time.monotonic() - started < minutes * 60:
+            ctx.runtime.check()
+            got = ctx.display.input(timeout=0.5)
+            for event in got["events"]:
+                player.play(event)
+            if got["done"]:
+                finished = "done"
+                break
+            if got["control"] != "person":
+                finished = "taken_back"
+                break
+    finally:
+        player.release_all()
+        player.close()
+        ctx.display.take_back()
+    kept = BROWSER.save_sign_ins()
+    tab = _visible_tab()
+    result = _settled_snapshot(tab)
+    result.update({
+        "handed_over": True, "finished": finished, "tab": tab.id, "minutes": round((time.monotonic() - started) / 60, 1),
+        "sign_ins_kept": kept,
+        "note": ("The person used the browser and gave it back; only you control it now. Check on the page that the "
+                 "account is signed in before acting on it; their words in the chat say what they did."
+                 if finished == "done" else
+                 "The person did not press Done in time; the browser is yours again. Look at the page before "
+                 "assuming they signed in."),
+    })
+    if not kept:
+        result["note"] += " This core keeps no browser profile, so the sign-ins last only until the task ends."
+    return result
+
+
+def _settled_snapshot(tab: _Tab) -> dict[str, Any]:
+    """A snapshot of a page the person may have left mid-way through a redirect (a sign-in usually ends in
+    one): wait for it to load, and look again if it navigated while being read."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    for _ in range(2):
+        BROWSER.worker.run(lambda: _wait_loaded(tab.page))
+        try:
+            return _snapshot(tab, 60)
+        except PlaywrightError as error:
+            if "context was destroyed" not in str(error):
+                raise
+    BROWSER.worker.run(lambda: _wait_loaded(tab.page))
+    return _snapshot(tab, 60)
+
+
+def _wait_loaded(page: Any) -> None:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        page.wait_for_load_state("load", timeout=10000)
+    except PlaywrightTimeout:
+        # A page that keeps loading (a stream, a long poll) is read as it is.
+        return
+
+
+def _visible_tab() -> _Tab:
+    """The tab the person left in front becomes the current one; tabs they opened are adopted, closed ones dropped."""
+    def look() -> str:
+        for page in BROWSER.context.pages:
+            BROWSER._adopt(page)
+        for key in [key for key, tab in BROWSER.tabs.items() if tab.page.is_closed()]:
+            del BROWSER.tabs[key]
+        for tab in BROWSER.tabs.values():
+            _wait_loaded(tab.page)
+            if tab.page.evaluate("document.visibilityState") == "visible":
+                return tab.id
+        return next(iter(BROWSER.tabs), "")
+
+    BROWSER.current = BROWSER.worker.run(look)
+    return BROWSER.tab(None) if BROWSER.current else BROWSER.new_tab()
+
+
+def _forget_sign_ins(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    domain = (args.get("domain") or "").strip().lstrip(".").lower()
+
+    def forget() -> int:
+        before = len(BROWSER.context.cookies())
+        if domain:
+            for cookie in BROWSER.context.cookies():
+                host = cookie["domain"].lstrip(".")
+                if host == domain or host.endswith("." + domain):
+                    BROWSER.context.clear_cookies(name=cookie["name"], domain=cookie["domain"], path=cookie["path"])
+        else:
+            BROWSER.context.clear_cookies()
+        return before - len(BROWSER.context.cookies())
+
+    removed = BROWSER.worker.run(forget)
+    BROWSER.save_sign_ins()
+    return {"cookies_removed": removed, "domain": domain or "all",
+            "note": "Sites may still remember this browser by their own storage until the person signs out there."}
+
+
 def _close_browser(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
     return BROWSER.close(ctx)
 
@@ -875,5 +1076,7 @@ _TOOLS: dict[str, Callable[[dict[str, Any], Any], Any]] = {
     "network": _network,
     "tabs": _tabs,
     "upload": _upload,
+    "hand_over": _hand_over,
+    "forget_sign_ins": _forget_sign_ins,
     "close_browser": _close_browser,
 }

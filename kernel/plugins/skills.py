@@ -85,6 +85,8 @@ class SkillManager:
         self.attached: dict[str, AttachedSkill] = {}
         self.services = CoreServices(agent, self)
         self.screen_size = "1280x800"
+        # Domains a skill's network policy had before its screen was handed to the person, by skill id.
+        self._narrow_domains: dict[str, list[str]] = {}
         self._jobs: dict[str, set[str]] = {}
         self._events: list[dict[str, Any]] = []
         self._events_lock = threading.Condition()
@@ -409,7 +411,11 @@ class SkillManager:
         call = SkillCall(skill=skill, tool=tool, call_id=f"skc_{uuid.uuid4().hex[:12]}",
                          run_id=str(getattr(agent, "_run_id", "") or "run"), session=agent.current_session)
         skill.calls += 1
-        outcome = host.call(tool, arguments, self.services.handler_for(call), agent.control, call_id=call.call_id)
+        try:
+            outcome = host.call(tool, arguments, self.services.handler_for(call), agent.control, call_id=call.call_id)
+        finally:
+            # Control never outlives the call that handed it over, however that call ended.
+            self.take_back_screen(skill)
         self.services._storage(call).drop_owner("call", call.call_id)
         data = {
             "skill": skill_id,
@@ -488,6 +494,7 @@ class SkillManager:
         host = skill.host
         if host is None:
             return report
+        self._narrow_domains.pop(skill.id, None)
         if host.screen is not None:
             self._announce_screen(skill, host.screen, state="closed")
         report.outcomes.extend(host.stop())
@@ -723,19 +730,56 @@ class SkillManager:
 
     # --- interface -------------------------------------------------------
 
+    # --- the person at the controls -------------------------------------
+
+    def hand_over_screen(self, skill: AttachedSkill) -> None:
+        """Let the person drive the skill's screen. Their own navigation (a sign-in page, its captcha, the
+        provider it redirects to) must not stop at the per-address grants made for the agent, so the screen's
+        programs may reach any public address meanwhile; private and local ones stay refused."""
+        host = skill.host
+        if host is None or host.screen is None:
+            raise SkillUseError(f"{skill.id} has no screen to hand over")
+        if host.broker is not None and skill.id not in self._narrow_domains:
+            self._narrow_domains[skill.id] = list(host.broker.policy.domains)
+            host.broker.policy.domains = list(dict.fromkeys([*host.broker.policy.domains, "*"]))
+        host.screen.hand_over()
+        self._announce_screen(skill, host.screen)
+
+    def take_back_screen(self, skill: AttachedSkill) -> None:
+        """The screen is the agent's again: input is refused and the network is as narrow as before."""
+        host = skill.host
+        if host is None or host.screen is None:
+            return
+        domains = self._narrow_domains.pop(skill.id, None)
+        if domains is not None and host.broker is not None:
+            host.broker.policy.domains = domains
+        if host.screen.control == "agent":
+            return
+        host.screen.take_back()
+        self._announce_screen(skill, host.screen)
+
     def _announce_screen(self, skill: AttachedSkill, screen: ScreenViewer, state: str | None = None) -> None:
         printer = getattr(self._agent._ui, "print_screen", None)
+        shown = (state or screen.state) != "closed"
+        person = shown and screen.control == "person"
         payload = {
             "screen_id": f"{skill.id}",
             "skill": skill.id,
             "title": skill.manifest.label(self._language()),
             "state": state or screen.state,
-            "url": screen.url if (state or screen.state) != "closed" else "",
-            "stream_url": screen.stream_url if (state or screen.state) != "closed" else "",
-            "frame_url": screen.frame_url if (state or screen.state) != "closed" else "",
+            "url": screen.url if shown else "",
+            "stream_url": screen.stream_url if shown else "",
+            "frame_url": screen.frame_url if shown else "",
+            "control": "person" if person else "agent",
+            "input_url": screen.input_url if person else "",
+            "done_url": screen.done_url if person else "",
         }
         if printer is not None:
             printer(payload)
+        elif person:
+            note = ("управление у тебя — открой ссылку, войди куда нужно и нажми «Готово»" if self._language() == "ru"
+                    else "you control it now: open the link, sign in where needed and press Done")
+            self._agent._ui.print_result(f"{payload['title']}: {note}: {payload['url']}")
         elif payload["state"] == "running":
             self._agent._ui.print_result(f"{payload['title']}: {payload['url']}")
 

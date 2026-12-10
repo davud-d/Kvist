@@ -460,6 +460,18 @@ class Display(_Group):
         """{allowed, by|reason}: may this program start on the screen? The project's rules, else the person, decide."""
         return self._call("authorize", command=command, reason=reason)
 
+    def hand_over(self) -> dict[str, Any]:
+        """{handed_over, reason?}: the person drives the screen until they say done or this call ends."""
+        return self._call("hand_over")
+
+    def input(self, timeout: float = 0.5) -> dict[str, Any]:
+        """{events, done, control}: the person's pointer and keys since the last read (positions are 0..1)."""
+        return self._call("input", timeout=timeout)
+
+    def take_back(self) -> dict[str, Any]:
+        """The screen is the agent's again; the person only watches."""
+        return self._call("take_back")
+
 
 class Network(_Group):
     def proxy(self) -> dict[str, Any]:

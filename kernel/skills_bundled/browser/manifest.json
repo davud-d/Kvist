@@ -1,18 +1,19 @@
 {
   "manifest_version": 1,
   "id": "browser",
-  "version": "0.2.10",
+  "version": "0.3.0",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Browser", "ru": "Браузер"},
   "summary": {
-    "en": "Its own Chromium on a hidden screen: check a page you built, or work on a site on the internet yourself (open, read, click, fill forms; the person allows each address when asked). In Kvist Cloud the person watches this browser in the workspace.",
-    "ru": "Собственный Chromium на скрытом экране: проверить свою страницу или самим работать с сайтом в интернете (открыть, прочитать, кликнуть, заполнить форму; адрес пользователь разрешает по запросу). В Kvist Cloud пользователь видит этот браузер рядом с чатом."
+    "en": "Its own Chromium on a hidden screen: check your pages or work on internet sites (open, read, click, fill forms). For tasks in the person's own account it hands them the browser to sign in, then takes it back; sign-ins stay with the project.",
+    "ru": "Собственный Chromium на скрытом экране: проверить свои страницы или работать с сайтами (открыть, прочитать, кликнуть, заполнить форму). Для задач в аккаунте пользователя даёт ему браузер войти, потом забирает; входы остаются у проекта."
   },
   "instructions": "SKILL.md",
   "entrypoint": "plugin.py",
   "platforms": ["linux"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.2.10"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.3.0"},
+  "display": {"profile": true},
   "dependencies": {
     "python": ["playwright==1.63.0", "greenlet==3.5.6", "pyee==13.0.0", "typing_extensions==4.16.0"],
     "system": ["Xvfb", "i3", "chromium"]
@@ -20,7 +21,7 @@
   "capabilities": {
     "required": [
       {"name": "input.read", "reason": "to know the task the pages are checked for"},
-      {"name": "display", "reason": "the browser runs on its own virtual screen, never on yours"},
+      {"name": "display", "reason": "the browser runs on its own virtual screen, never on yours; its profile (sign-ins you make in it) is kept in this project"},
       {"name": "network.task_services", "reason": "to open the servers this task started (http://localhost:<port>)"},
       {"name": "files.read", "reason": "to show the workspace's own HTML pages without starting a server"},
       {"name": "artifacts", "reason": "to keep screenshots and downloads for you"},
@@ -35,7 +36,7 @@
     ]
   },
   "limits": {
-    "call_timeout_seconds": 120,
+    "call_timeout_seconds": 1800,
     "max_result_bytes": 262144,
     "memory_mb": 3072,
     "model_calls_per_task": 0,
@@ -203,6 +204,25 @@
       "parameters": {"type": "object", "additionalProperties": false, "required": ["attachment_id"], "properties": {
         "attachment_id": {"type": "string"}, "ref": {"type": "string"}, "selector": {"type": "string"},
         "tab": {"type": "string"}
+      }}
+    },
+    {
+      "name": "hand_over",
+      "summary": "Give the person the controls of this browser so they can sign in to their own account (or pass a captcha, confirm a login code, pick an account), and wait until they press Done; then only you control it again and the person just watches. Use it when the task needs the person's account on a site and the page shows you are not signed in. Never ask for their password in the chat, and never type one for them. The profile is kept for this project, so a sign-in made once is there in later tasks, unattended ones included. Returns how it ended (done, timeout) and the page they left.",
+      "readonly": false,
+      "timeout_seconds": 1800,
+      "parameters": {"type": "object", "additionalProperties": false, "required": ["reason"], "properties": {
+        "reason": {"type": "string", "maxLength": 300, "description": "One line for the person, in their language: what to do and why, e.g. 'Sign in to Fiverr so I can read your market data, then press Done.'"},
+        "url": {"type": "string", "maxLength": 2000, "description": "Open this page first (the site's sign-in page); otherwise the current page stays."},
+        "minutes": {"type": "number", "minimum": 1, "maximum": 29, "description": "How long to wait for Done; 15 by default."}
+      }}
+    },
+    {
+      "name": "forget_sign_ins",
+      "summary": "Delete the cookies this project's browser keeps, for one site (domain) or all, when the person asks to sign out or forget an account.",
+      "readonly": false,
+      "parameters": {"type": "object", "additionalProperties": false, "properties": {
+        "domain": {"type": "string", "maxLength": 253, "description": "e.g. fiverr.com (its subdomains too); empty for every site."}
       }}
     },
     {

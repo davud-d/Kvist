@@ -9,7 +9,13 @@ screen the agent works on — nothing starts a second browser to draw a preview.
 The viewer listens on 127.0.0.1 only. Loopback is not authorization: every
 request needs the per-screen token (in the first URL, then exchanged for an
 HttpOnly cookie) and a Host header naming this listener, which defeats DNS
-rebinding from a web page. Viewing never controls the screen.
+rebinding from a web page.
+
+Viewing never controls the screen. Only while the skill has handed control to the
+person (``control == "person"``, see ``hand_over``) does the viewer take pointer and
+keyboard events (``POST /input``) and the person's "done" (``POST /done``); the skill
+reads them through the core and plays them on its own screen. Any other time an
+input is refused, so nothing a page or a stale tab sends reaches the screen.
 """
 from __future__ import annotations
 
@@ -23,6 +29,7 @@ import secrets
 import struct
 import threading
 import time
+from collections import deque
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +53,15 @@ KEEP_ALIVE_SECONDS = 1.0
 _SAMPLE_ROW_STRIDE = 4
 _COOKIE = "kvist_screen"
 _STATES = frozenset({"starting", "running", "paused", "unavailable", "closed"})
+CONTROLS = ("agent", "person")
+# A burst of pointer moves is a few hundred events; more than this is a client gone wrong, and the oldest go.
+MAX_QUEUED_INPUT = 2000
+MAX_INPUT_BODY = 256 * 1024
+MAX_INPUT_EVENTS = 500
+MAX_KEY_NAME = 32
+MAX_TEXT_INPUT = 4000
+MAX_WHEEL_STEPS = 20
+_BUTTONS = (1, 2, 3)
 
 
 def _max_fps() -> float:
@@ -177,6 +193,10 @@ class ScreenViewer:
         self._session = secrets.token_urlsafe(32)
         self.state = "starting"
         self.detail = ""
+        self.control = "agent"
+        self._input: deque[dict] = deque(maxlen=MAX_QUEUED_INPUT)
+        self._done = False
+        self._input_changed = threading.Condition()
         self._server: ThreadingHTTPServer | None = None
         self._closed = threading.Event()
 
@@ -202,10 +222,63 @@ class ScreenViewer:
     def frame_url(self) -> str:
         return f"{self.base}/frame.jpg?t={self.token}"
 
+    @property
+    def input_url(self) -> str:
+        return f"{self.base}/input?t={self.token}"
+
+    @property
+    def done_url(self) -> str:
+        return f"{self.base}/done?t={self.token}"
+
     def set_state(self, state: str, detail: str = "") -> None:
         if state in _STATES:
             self.state = state
             self.detail = detail
+
+    # --- control ---------------------------------------------------------
+
+    def hand_over(self) -> None:
+        """The person drives the screen from now on; whatever was queued before is dropped."""
+        with self._input_changed:
+            self.control = "person"
+            self._input.clear()
+            self._done = False
+            self._input_changed.notify_all()
+
+    def take_back(self) -> None:
+        """The screen is the agent's again: input is refused and the queue is dropped."""
+        with self._input_changed:
+            self.control = "agent"
+            self._input.clear()
+            self._done = False
+            self._input_changed.notify_all()
+
+    def push_input(self, events: list[dict]) -> bool:
+        """Queue the person's input; False while the screen is not theirs to control."""
+        with self._input_changed:
+            if self.control != "person" or self._done:
+                return False
+            self._input.extend(events)
+            self._input_changed.notify_all()
+            return True
+
+    def finish(self) -> bool:
+        """The person says they are done; False when control was not theirs."""
+        with self._input_changed:
+            if self.control != "person":
+                return False
+            self._done = True
+            self._input_changed.notify_all()
+            return True
+
+    def take_input(self, timeout: float) -> tuple[list[dict], bool]:
+        """The input queued so far, waiting up to ``timeout`` for some, and whether the person said "done"."""
+        with self._input_changed:
+            if not self._input and not self._done and self.control == "person":
+                self._input_changed.wait(timeout)
+            events = list(self._input)
+            self._input.clear()
+            return events, self._done
 
     def start(self) -> None:
         viewer = self
@@ -219,6 +292,7 @@ class ScreenViewer:
 
     def close(self) -> str | None:
         self.state = "closed"
+        self.take_back()
         self._closed.set()
         if self._server is not None:
             self._server.shutdown()
@@ -242,6 +316,143 @@ class ScreenViewer:
         if host not in allowed:
             return False
         return not origin or origin in {f"http://{item}" for item in allowed} or origin == "null"
+
+
+# While the person controls the screen, the picture takes their pointer and keys and sends them in order; the
+# rest of the time it is a picture and nothing more. Positions go as fractions of the picture as drawn
+# (object-fit: contain leaves bars around it), so they need no idea of the screen's size.
+_VIEWER_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#111;color:#ddd;font:14px system-ui,sans-serif}
+main{display:flex;flex-direction:column;height:100%}header{display:flex;gap:12px;align-items:center;padding:8px 12px}
+header .grow{flex:1}button{font:inherit;padding:6px 14px;border-radius:6px;border:0;background:#2f6fd8;color:#fff;cursor:pointer}
+body.person header{background:#16324f}img{flex:1;min-height:0;object-fit:contain;width:100%;background:#000;outline:none}
+body.person img{cursor:default}</style></head>
+<body><main><header><span>{title} · <span id="s">…</span></span><span class="grow" id="m"></span>
+<button id="done" hidden></button></header>
+<img id="v" src="/stream.mjpeg" alt="{title}" tabindex="0" draggable="false"></main>
+<script>
+const ru = (navigator.language || '').toLowerCase().startsWith('ru');
+const T = ru ? {view: 'только просмотр', yours: 'Управление у тебя: войди в нужные аккаунты, потом нажми «Готово».',
+  done: 'Готово', sent: 'Kvist забирает управление…'}
+  : {view: 'view only', yours: 'You control this browser: sign in where needed, then press Done.',
+  done: 'Done', sent: 'Kvist is taking control back…'};
+const v = document.getElementById('v'), doneButton = document.getElementById('done');
+doneButton.textContent = T.done;
+document.getElementById('m').textContent = T.view;
+let control = 'agent', queue = [], sending = false;
+async function send() {
+  if (sending || !queue.length || control !== 'person') return;
+  sending = true;
+  const events = queue.splice(0, 400);
+  try {
+    await fetch('/input', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({events})});
+  } catch (e) {}
+  sending = false;
+  if (queue.length) send();
+}
+function push(event) { if (control === 'person') { queue.push(event); send(); } }
+function at(e) {
+  const r = v.getBoundingClientRect(), w = v.naturalWidth || r.width, h = v.naturalHeight || r.height;
+  const scale = Math.min(r.width / w, r.height / h), left = r.left + (r.width - w * scale) / 2, top = r.top + (r.height - h * scale) / 2;
+  const x = (e.clientX - left) / (w * scale), y = (e.clientY - top) / (h * scale);
+  return x < 0 || y < 0 || x > 1 || y > 1 ? null : {x, y};
+}
+let moved = null;
+v.addEventListener('pointermove', (e) => {
+  const p = at(e); if (!p) return;
+  if (!moved) requestAnimationFrame(() => { push({t: 'move', ...moved}); moved = null; });
+  moved = p;
+});
+v.addEventListener('pointerdown', (e) => {
+  const p = at(e); if (!p || control !== 'person') return;
+  e.preventDefault(); v.focus(); v.setPointerCapture(e.pointerId);
+  push({t: 'down', button: [1, 2, 3][e.button] || 1, ...p});
+});
+v.addEventListener('pointerup', (e) => { const p = at(e); if (p) push({t: 'up', button: [1, 2, 3][e.button] || 1, ...p}); });
+v.addEventListener('contextmenu', (e) => { if (control === 'person') e.preventDefault(); });
+v.addEventListener('wheel', (e) => {
+  const p = at(e); if (!p || control !== 'person') return;
+  e.preventDefault();
+  const steps = (d) => d === 0 ? 0 : Math.sign(d) * Math.max(1, Math.round(Math.abs(d) / 100));
+  push({t: 'wheel', dx: steps(e.deltaX), dy: steps(e.deltaY), ...p});
+}, {passive: false});
+for (const kind of ['keydown', 'keyup']) v.addEventListener(kind, (e) => {
+  if (control !== 'person' || e.isComposing) return;
+  // Ctrl+V and the like go to the remote page; the paste event below carries the text itself.
+  if (!(e.ctrlKey && e.key.toLowerCase() === 'v')) e.preventDefault();
+  push({t: 'key', key: e.key, down: kind === 'keydown'});
+});
+v.addEventListener('paste', (e) => {
+  const text = e.clipboardData && e.clipboardData.getData('text/plain');
+  if (text && control === 'person') { e.preventDefault(); push({t: 'text', text: text.slice(0, 4000)}); }
+});
+doneButton.addEventListener('click', async () => {
+  doneButton.disabled = true;
+  document.getElementById('m').textContent = T.sent;
+  try { await fetch('/done', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}); } catch (e) {}
+});
+async function poll() {
+  try {
+    const j = await (await fetch('/state.json', {cache: 'no-store'})).json();
+    document.getElementById('s').textContent = j.state + (j.detail ? ' — ' + j.detail : '');
+    if (j.control !== control) {
+      control = j.control;
+      const yours = control === 'person';
+      document.body.classList.toggle('person', yours);
+      doneButton.hidden = !yours; doneButton.disabled = false;
+      document.getElementById('m').textContent = yours ? T.yours : T.view;
+      if (yours) v.focus(); else queue = [];
+    }
+  } catch (e) { document.getElementById('s').textContent = 'closed'; }
+  setTimeout(poll, 700);
+}
+poll();
+</script></body></html>"""
+
+
+def clean_input(raw: object) -> dict | None:
+    """One input event in the only shapes the skill plays, or None. Positions are fractions of the screen (0..1),
+    so a viewer showing a smaller picture needs no idea of the screen's size."""
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("t")
+    if kind in ("move", "down", "up", "wheel"):
+        x, y = _fraction(raw.get("x")), _fraction(raw.get("y"))
+        if x is None or y is None:
+            return None
+        event: dict = {"t": kind, "x": x, "y": y}
+        if kind in ("down", "up"):
+            button = raw.get("button", 1)
+            if button not in _BUTTONS:
+                return None
+            event["button"] = button
+        if kind == "wheel":
+            event["dx"], event["dy"] = _steps(raw.get("dx")), _steps(raw.get("dy"))
+        return event
+    if kind == "key":
+        key = raw.get("key")
+        if not isinstance(key, str) or not 0 < len(key) <= MAX_KEY_NAME or not isinstance(raw.get("down"), bool):
+            return None
+        return {"t": "key", "key": key, "down": raw["down"]}
+    if kind == "text":
+        text = raw.get("text")
+        if not isinstance(text, str) or not 0 < len(text) <= MAX_TEXT_INPUT:
+            return None
+        return {"t": "text", "text": text}
+    return None
+
+
+def _fraction(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:
+        return None
+    return float(value)
+
+
+def _steps(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return int(min(max(value, -MAX_WHEEL_STEPS), MAX_WHEEL_STEPS))
 
 
 def _bounded(values: list[str] | None, default: int, low: int, high: int) -> int:
@@ -281,23 +492,66 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         elif parts.path == "/stream.mjpeg":
             self._stream()
         elif parts.path == "/state.json":
-            body = ('{"state": "%s", "detail": %s}' % (viewer.state, _json_str(viewer.detail))).encode()
+            body = json.dumps({"state": viewer.state, "detail": viewer.detail, "control": viewer.control}).encode()
             self._send(HTTPStatus.OK, "application/json", body)
         else:
             self._plain(HTTPStatus.NOT_FOUND, "not found")
 
+    def do_POST(self) -> None:  # noqa: N802 - http.server naming
+        viewer = self.owner
+        parts = urlsplit(self.path)
+        token = (parse_qs(parts.query).get("t") or [""])[0]
+        if not viewer.host_allowed(self.headers.get("Host", ""), self.headers.get("Origin", "")):
+            self._plain(HTTPStatus.FORBIDDEN, "wrong host")
+            return
+        if not viewer.authorized(token, self.headers.get("Cookie", "")):
+            self._plain(HTTPStatus.UNAUTHORIZED, "this screen link has expired or is not yours")
+            return
+        # A cross-site form cannot send this type without a preflight, which this server never answers.
+        if self.headers.get_content_type() != "application/json":
+            self._plain(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "send application/json")
+            return
+        if parts.path == "/input":
+            self._input()
+        elif parts.path == "/done":
+            self._finish()
+        else:
+            self._plain(HTTPStatus.NOT_FOUND, "not found")
+
+    def _body(self) -> object:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if not 0 < length <= MAX_INPUT_BODY:
+            return None
+        try:
+            return json.loads(self.rfile.read(length))
+        except ValueError:
+            return None
+
+    def _input(self) -> None:
+        body = self._body()
+        raw = body.get("events") if isinstance(body, dict) else None
+        if not isinstance(raw, list) or len(raw) > MAX_INPUT_EVENTS:
+            self._plain(HTTPStatus.BAD_REQUEST, f"send {{\"events\": [...]}} with at most {MAX_INPUT_EVENTS} events")
+            return
+        events = [event for event in map(clean_input, raw) if event is not None]
+        if not self.owner.push_input(events):
+            self._plain(HTTPStatus.CONFLICT, "the agent controls this screen now; it is view only")
+            return
+        self._send(HTTPStatus.OK, "application/json", json.dumps({"accepted": len(events)}).encode())
+
+    def _finish(self) -> None:
+        self._body()
+        if not self.owner.finish():
+            self._plain(HTTPStatus.CONFLICT, "the agent controls this screen now; it is view only")
+            return
+        self._send(HTTPStatus.OK, "application/json", b'{"done": true}')
+
     def _page(self) -> None:
         title = html.escape(self.owner.title)
-        body = f"""<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{{margin:0;height:100%;background:#111;color:#ddd;font:14px system-ui,sans-serif}}
-main{{display:flex;flex-direction:column;height:100%}}header{{padding:8px 12px}}
-img{{flex:1;min-height:0;object-fit:contain;width:100%;background:#000}}</style></head>
-<body><main><header>{title} · <span id="s">…</span> · view only</header>
-<img src="/stream.mjpeg" alt="{title}"></main>
-<script>async function poll(){{try{{const r=await fetch('/state.json',{{cache:'no-store'}});const j=await r.json();
-document.getElementById('s').textContent=j.state+(j.detail?' — '+j.detail:'')}}catch(e){{document.getElementById('s').textContent='closed'}}
-setTimeout(poll,1000)}}poll()</script></body></html>""".encode("utf-8")
+        body = (_VIEWER_PAGE.replace("{title}", title)).encode("utf-8")
         self._send(HTTPStatus.OK, "text/html; charset=utf-8", body)
 
     def _frame(self, query: dict[str, list[str]]) -> None:
@@ -357,8 +611,3 @@ setTimeout(poll,1000)}}poll()</script></body></html>""".encode("utf-8")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 
-
-def _json_str(value: str) -> str:
-    import json
-
-    return json.dumps(value)

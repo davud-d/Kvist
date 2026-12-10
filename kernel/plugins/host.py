@@ -33,6 +33,7 @@ from kernel.plugins.registry import CatalogEntry, SkillRegistry
 from kernel.plugins.runner.kvist_wire import STATUSES, Channel, ProtocolError, error_payload
 from kernel.plugins.sandbox import RunnerSpec, build_runner_argv, runner_unavailable_reason
 from kernel.plugins.schema import validate
+from kernel.plugins.paths import workspace_skill_dir
 from kernel.plugins.screen import ScreenViewer
 from kernel.plugins.resources import ManagedProcess, Owner, Resource, ResourceManager, StopOutcome
 from kernel.agent.task_control import TaskControl
@@ -146,6 +147,7 @@ class RunnerHost:
             screen_cursors=self.manifest.display.get("cursors", ""),
             screen_theme=self.manifest.display.get("theme", ""),
             screen_workspace=self._workspace if self.manifest.display.get("workspace") else None,
+            screen_profile=self._profile_dir() if self.manifest.display.get("profile") else None,
         )
         self.process = ManagedProcess(
             build_runner_argv(spec),
@@ -181,6 +183,16 @@ class RunnerHost:
         self._resources.register("endpoint", f"network proxy for {self.manifest.id}", self.owner,
                                  closer=lambda: self.broker.close() if self.broker else None)
         return net_dir
+
+    def _profile_dir(self) -> Path | None:
+        """Kept in the workspace's ``.kvist`` (hidden from the agent's own file tools and shell), so what the person
+        signed in to stays with this project only and survives the task."""
+        if self._workspace is None or not self.grant.allows("display"):
+            return None
+        profile = workspace_skill_dir(self._workspace, self.manifest.id) / "profile"
+        profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(profile, 0o700)
+        return profile
 
     def _prepare_screen(self, root: Path) -> Path | None:
         if not self.grant.allows("display"):

@@ -90,6 +90,8 @@ class RunnerSpec:
     screen_cursors: str = ""
     screen_theme: str = ""
     screen_workspace: Path | None = None
+    # The skill's own folder kept between tasks of this workspace (a browser's profile: sign-ins, cookies).
+    screen_profile: Path | None = None
 
 
 def _workspace_mounts(workspace: Path) -> list[str]:
@@ -161,6 +163,8 @@ def build_runner_argv(spec: RunnerSpec) -> list[str]:
             runner_args += ["--screen-cursors", f"{SANDBOX_ROOT}/skill/{spec.screen_cursors}"]
         if spec.screen_workspace is not None:
             argv += _workspace_mounts(spec.screen_workspace)
+        if spec.screen_profile is not None:
+            argv += ["--bind", str(spec.screen_profile), f"{SANDBOX_ROOT}/profile"]
         if spec.screen_theme:
             runner_args += ["--screen-theme", f"{SANDBOX_ROOT}/skill/{spec.screen_theme}"]
     argv += ["--chdir", f"{SANDBOX_ROOT}/skill", "--", python, "-I", "-B",
