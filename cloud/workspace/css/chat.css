@@ -149,6 +149,24 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 @media (hover: hover) and (pointer: fine) { .file-card:hover { background: var(--select); } }
 .file-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .file-mark { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--raise); color: var(--dim); }
+/* A known language: its short name in its colour on a tint of it; each colour is a light/dark pair that reads on the card. */
+.file-mark.lang { color: var(--kind); background: color-mix(in srgb, var(--kind) 15%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kind) 30%, transparent); font-family: var(--font-code); font-size: 12px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; }
+.file-mark.lang[data-length="4"] { font-size: 10px; }
+.file-mark[data-kind="rust"] { --kind: light-dark(#a8420f, #f2a06c); }
+.file-mark[data-kind="python"] { --kind: light-dark(#2f6aa3, #7db4ea); }
+.file-mark[data-kind="typescript"] { --kind: light-dark(#2a6cb8, #6faaf0); }
+.file-mark[data-kind="javascript"] { --kind: light-dark(#8a6d00, #ecd055); }
+.file-mark[data-kind="html"] { --kind: light-dark(#c2401a, #f38a63); }
+.file-mark[data-kind="css"] { --kind: light-dark(#6a3db0, #b693f2); }
+.file-mark[data-kind="c"] { --kind: light-dark(#4a5893, #a2afe4); }
+.file-mark[data-kind="csharp"] { --kind: light-dark(#257a17, #76d462); }
+.file-mark[data-kind="cpp"] { --kind: light-dark(#b0215a, #f077a6); }
+.file-mark[data-kind="asm"] { --kind: light-dark(#6e5020, #d4ad6e); }
+/* Where there is a pointer, the download button shows only on the card under it (or focused); a touch screen keeps it. */
+@media (hover: hover) and (pointer: fine) {
+  .file-card .btn.icon-only { opacity: 0; transition: opacity var(--d-hover) ease; }
+  .file-card:hover .btn.icon-only, .file-card:focus-within .btn.icon-only, .file-card .btn.icon-only:disabled { opacity: 1; }
+}
 .file-name { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .file-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .file-name small { color: var(--dim); font-size: var(--t-sm); }

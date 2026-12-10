@@ -16,6 +16,7 @@ The goal text picks the script:
   screen N     opens a virtual desktop (a loopback viewer behind a secret token, like Kvist's own) for N seconds
   steps        thinks, reads two files and writes one, then streams its answer word by word
   files        writes three new files (one in a folder), answers, done
+  code         writes a file in each language the file cards mark, and a plain one
 Never calls a model, never touches the network.
 """
 from __future__ import annotations
@@ -257,6 +258,15 @@ def run_turn(goal: str, workspace: Path) -> None:
             return
     if script == "steps":
         stream_steps(workspace)
+        return
+    if script == "code":
+        sources = {"main.rs": "fn main() {}\n", "app.py": "print('hi')\n", "index.ts": "export {};\n",
+                   "app.js": "console.log(1);\n", "index.html": "<p>hi</p>\n", "style.css": "p { margin: 0; }\n",
+                   "main.c": "int main(void) { return 0; }\n", "Program.cs": "class P {}\n",
+                   "main.cpp": "int main() {}\n", "boot.asm": "ret\n", "notes.txt": "plain\n"}
+        for step, (path, text) in enumerate(sources.items(), start=1):
+            write_result(workspace, step, path, text)
+        finish("Made one file in each language.")
         return
     if script == "files":
         write_result(workspace, 1, "notes2.txt", "hello again\n")

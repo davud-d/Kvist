@@ -77,7 +77,10 @@ start work, see what is happening, come back to earlier work. There are no stand
 * **Files the agent made** stand as cards under the turn's answer (`kind: "files"` in `js/reducer.js`: a file counts
   when the core's `file_delta` says it did not exist before the turn, and one deleted again drops out). A card opens
   the file's text in the side sheet and downloads it alone; with several, "Download all" fetches just these files as
-  one `.zip`, not the whole folder (`js/downloads.js`, `POST /api/tasks/{id}/export` with `paths`).
+  one `.zip`, not the whole folder (`js/downloads.js`, `POST /api/tasks/{id}/export` with `paths`). A file in Rust,
+  Python, TypeScript, JavaScript, HTML, CSS, C, C#, C++ or assembly gets a mark with its short name in the language's
+  colour and the language's name under it (`js/file-kinds.js`), any other file the plain icon. With a mouse, a
+  card's download button shows only while the pointer is on it (or it has focus); on a touch screen it stays.
 
 ## How it looks
 

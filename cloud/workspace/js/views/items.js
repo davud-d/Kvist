@@ -9,6 +9,7 @@ import { counted, t } from "../i18n.js";
 import { renderMarkdown } from "../markdown.js";
 import { animate, enter, finished, playing } from "../motion.js";
 import { DownloadError, downloadFiles } from "../downloads.js";
+import { fileKind } from "../file-kinds.js";
 import { active, setSheet } from "../store.js";
 import { toast } from "./toast.js";
 
@@ -443,9 +444,13 @@ function fileCard(item, entry, index) {
     fetchFiles(save, [entry.path], spinner());
   });
   const open = () => setSheet({ kind: `file:${item.id}:${index}` });
+  const kind = fileKind(entry.path);
+  const mark = kind
+    ? h("span", { class: "file-mark lang", "data-kind": kind.kind, "data-length": String(kind.label.length) }, kind.label)
+    : h("span", { class: "file-mark" }, icon("file", 18));
   const card = h("div", { class: "file-card", role: "button", tabindex: "0", title: entry.path, onclick: open },
-    h("span", { class: "file-mark" }, icon("file", 18)),
-    h("span", { class: "file-name" }, h("b", {}, title), h("small", {}, type)),
+    mark,
+    h("span", { class: "file-name" }, h("b", {}, title), h("small", {}, kind?.name ?? type)),
     save);
   card.addEventListener("keydown", (event) => {
     if (event.target === card && (event.key === "Enter" || event.key === " ")) {
