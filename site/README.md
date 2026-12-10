@@ -2,15 +2,21 @@
 
 *(Русская версия: [README.ru.md](README.ru.md))*
 
-Four static pages — `/` and `/install/` in English, `/ru/` and `/ru/install/` in
-Russian — built by one Node script. No framework, no CSS library, no
+Six static pages — `/`, `/install/` and `/how/` in English, the same under
+`/ru/` in Russian — built by one Node script. No framework, no CSS library, no
 third-party request at runtime.
+
+The start page (`/`) is for someone who heard of Kvist a minute ago: one
+sentence on what it is, the install command for their system (tabs: Linux/macOS,
+Windows, a request for Claude Code or Codex; the visitor's own system opens
+first), three steps, four reasons, a real run. No jargon. Everything for the
+curious lives on `/how/`, the manual described below.
 
 Every command below is written for **fish**.
 
 ## The idea
 
-The site is a manual, not a brochure. A closed product sells magic; a free one
+`/how/` is a manual, not a brochure. A closed product sells magic; a free one
 can show its mechanism, and a person can only control what they understand. So
 the page is set like a printed manual: a dictionary entry for a cover, numbered
 sections, figures, a ledger of every outbound address, a colophon.

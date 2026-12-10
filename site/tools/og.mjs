@@ -46,15 +46,14 @@ function card(c) {
   .word { font: 500 190px/.8 D; letter-spacing: -.04em; margin-left: -8px; }
   .pron { margin-top: 26px; font-size: 30px; color: ${c.ink2}; }
   .pron i { color: ${c.ink}; }
-  ol { margin-top: 30px; padding-left: 40px; max-width: 900px; font-size: 33px; line-height: 1.36; }
-  li::marker { font-weight: 600; }
+  .lede { margin-top: 34px; max-width: 980px; font-size: 36px; line-height: 1.34; }
   .r { color: ${c.rubric}; font-style: normal; }
   .foot { position: absolute; left: 80px; right: 80px; bottom: 50px; display: flex; justify-content: space-between;
           border-top: 1px solid ${c.ink}; padding-top: 14px; font: 400 19px/1 M; color: ${c.ink3}; }
   </style>
   <p class="word">Kvist</p>
-  <p class="pron">${t.cover.pron} <i>${t.cover.pos}</i>, ${t.cover.origin}</p>
-  <ol start="2"><li>${rubric(t.cover.sense2)}</li></ol>
+  <p class="lede">${rubric(t.home.lede)}</p>
+  <p class="pron">${t.home.facts}</p>
   <p class="foot"><span>kvist.site</span><span>free software · MIT licence</span></p>`;
 }
 

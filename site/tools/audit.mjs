@@ -26,7 +26,10 @@ const dist = resolve(here, "../dist");
 const WIDTHS = [380, 620, 768, 1024, 1366, 1440];
 const LOCALES = ["/", "/ru/"];
 const INSTALL_PAGES = ["/install/", "/ru/install/"];
-const ALL = [...LOCALES, ...INSTALL_PAGES];
+const HOW_PAGES = ["/how/", "/ru/how/"];
+const ALL = [...LOCALES, ...INSTALL_PAGES, ...HOW_PAGES];
+/* The pages a visitor installs from: they must carry the commands. */
+const WITH_COMMANDS = [...LOCALES, ...INSTALL_PAGES];
 const PORT = 4271;
 
 const TYPES = {
@@ -138,7 +141,7 @@ for (const scheme of ["dark", "light"]) {
       }
       if (r.small.length) note(`${at}: text under 14px — ${r.small.join(", ")}`);
       if (r.h1s !== 1) note(`${at}: ${r.h1s} h1 elements`);
-      if (r.commands < 2) note(`${at}: install commands missing`);
+      if (WITH_COMMANDS.includes(path) && r.commands < 2) note(`${at}: install commands missing`);
       if (width === 1366 && LOCALES.includes(path) && r.commandBottom > 768) {
         note(`${at}: the install command is below the fold (bottom at ${Math.round(r.commandBottom)}px)`);
       }
@@ -158,7 +161,7 @@ for (const path of ALL) {
   const page = await context.newPage();
   await page.goto(base + path, { waitUntil: "load" });
   const r = await inspect(page);
-  if (r.commands < 2) note(`no-js ${path}: commands missing`);
+  if (WITH_COMMANDS.includes(path) && r.commands < 2) note(`no-js ${path}: commands missing`);
   if (r.copyShown) note(`no-js ${path}: copy button shown without a script`);
   if (r.scrollWidth > r.clientWidth + 1) note(`no-js ${path}: horizontal scroll`);
   await context.close();
@@ -167,7 +170,7 @@ for (const path of ALL) {
 /* The gate (Fig. 1), with and without reduced motion: an answer lands a stamp
    that can be read, and the third request stamps itself without a question. */
 for (const reducedMotion of ["no-preference", "reduce"]) {
-  for (const path of LOCALES) {
+  for (const path of HOW_PAGES) {
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion });
     const page = await context.newPage();
     await page.goto(base + path, { waitUntil: "load" });

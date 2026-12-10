@@ -60,7 +60,7 @@
 }
 @media (max-width: 899px) {
   .mast-running { display: none; }
-  .mast-nav { margin-left: auto; }
+  .mast-nav { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 0; }
 }
 @media (max-width: 559px) {
   .mast-row { gap: var(--s-3); }
