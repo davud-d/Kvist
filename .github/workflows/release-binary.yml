@@ -84,6 +84,12 @@ jobs:
         working-directory: kernel/session-rs
         run: cargo build --release --locked
 
+      # The app_screen skill's `record` tool; the virtual screen exists on Linux only.
+      - name: Build the screen recorder
+        if: runner.os == 'Linux'
+        working-directory: kernel/recorder-rs
+        run: cargo build --release --locked
+
       # `--frontend codex` / `codex-full`: plain terminal sequences, so every system gets it.
       - name: Build the Codex-style interface
         working-directory: frontends/tui/codex

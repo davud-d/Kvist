@@ -23,7 +23,7 @@ import motion
 BUDGET_MIB = 65.0  # was 40 before the wallpaper (about +14 MiB); the rest keeps the preview smooth at 60 fps
 # Where the core's viewer looks for the pointer to draw on the live preview (the sandbox shares this directory).
 CURSOR_FILE = os.path.join(os.environ.get("KVIST_SCREEN_DIR", "/kvist/screen"), "cursor.json")
-_PUBLISH_EVERY = 0.02
+_PUBLISH_EVERY = 1 / 60  # a recording runs at 60 frames a second
 MAX_TEXT = 4000
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
 _MODIFIERS = {"ctrl": "Control_L", "control": "Control_L", "shift": "Shift_L", "alt": "Alt_L", "super": "Super_L",
@@ -437,12 +437,12 @@ SCREEN = Screen()
 
 
 def describe() -> dict[str, Any]:
-    return {"tools": ["launch", "screenshot", "mouse", "keyboard", "windows", "apps", "status"]}
+    return {"tools": ["launch", "screenshot", "record", "mouse", "keyboard", "windows", "apps", "status"]}
 
 
 def execute(tool_name: str, arguments: dict[str, Any], ctx: Any) -> Any:
-    handlers = {"launch": _launch, "screenshot": _screenshot, "mouse": _mouse, "keyboard": _keyboard,
-                "windows": _windows, "apps": _apps, "status": _status}
+    handlers = {"launch": _launch, "screenshot": _screenshot, "record": _record, "mouse": _mouse,
+                "keyboard": _keyboard, "windows": _windows, "apps": _apps, "status": _status}
     if tool_name not in handlers:
         raise ValueError(f"unknown tool {tool_name}")
     try:
@@ -504,6 +504,16 @@ def _screenshot(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
         except Exception as error:  # noqa: BLE001 - Vision being unavailable is reported, the screenshot stays
             result["description_error"] = str(error)
     return result
+
+
+def _record(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    if args["op"] == "stop":
+        return {"ok": True, **ctx.display.record_stop()}
+    if not args.get("path"):
+        raise ScreenError("start needs path: where in the project to save the video, such as videos/demo.mp4")
+    SCREEN.connect()
+    _show_pointer()  # the pointer is in the video from its first frame
+    return {"ok": True, **ctx.display.record_start(str(args["path"]), int(args.get("fps") or 60))}
 
 
 def _mouse(args: dict[str, Any], ctx: Any) -> dict[str, Any]:

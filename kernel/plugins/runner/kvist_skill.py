@@ -472,6 +472,14 @@ class Display(_Group):
         """The screen is the agent's again; the person only watches."""
         return self._call("take_back")
 
+    def record_start(self, path: str, fps: int = 60) -> dict[str, Any]:
+        """Record the screen into a new .mp4 at this workspace path, until record_stop or the end of the task."""
+        return self._call("record_start", path=path, fps=fps)
+
+    def record_stop(self) -> dict[str, Any]:
+        """{path, seconds, frames, average_fps, bytes, peak_memory_mib}: finish the video."""
+        return self._call("record_stop")
+
 
 class Network(_Group):
     def proxy(self) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "app_screen",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "plugin_api": 1,
   "kind": "tools",
   "name": {
@@ -9,8 +9,8 @@
     "ru": "Экран приложений"
   },
   "summary": {
-    "en": "Run graphical programs (a terminal, an editor, any GUI app) on its own hidden 1920x1080 screen, drive them with a real pointer and keyboard, and look at the result through the Vision model. Never touches your desktop.",
-    "ru": "Запускает графические программы (терминал, редактор, любое GUI-приложение) на собственном скрытом экране 1920x1080, управляет ими настоящими указателем и клавиатурой и смотрит на результат через Vision-модель. Ваш рабочий стол не затрагивается."
+    "en": "Run graphical programs (a terminal, an editor, any GUI app) on its own hidden 1920x1080 screen, drive them with a real pointer and keyboard, record the screen to video, and look at the result through the Vision model. Never touches your desktop.",
+    "ru": "Запускает графические программы (терминал, редактор, любое GUI-приложение) на собственном скрытом экране 1920x1080, управляет ими настоящими указателем и клавиатурой, записывает экран в видео и смотрит на результат через Vision-модель. Ваш рабочий стол не затрагивается."
   },
   "instructions": "SKILL.md",
   "entrypoint": "plugin.py",
@@ -20,7 +20,7 @@
   "source": {
     "origin": "bundled",
     "author": "Kvist",
-    "revision": "0.1.5"
+    "revision": "0.2.0"
   },
   "dependencies": {
     "system": [
@@ -42,7 +42,7 @@
     "required": [
       {
         "name": "display",
-        "reason": "the programs run on their own virtual screen, never on yours, and can read (not change) this project's files"
+        "reason": "the programs run on their own virtual screen, never on yours, and can read (not change) this project's files; a video of that screen can be saved into the project"
       },
       {
         "name": "permissions.request",
@@ -111,6 +111,38 @@
             "maxLength": 1000
           }
         }
+      }
+    },
+    {
+      "name": "record",
+      "summary": "Record the screen to an MP4 (H.264, 1920x1080, 60 fps, no sound). op start with path (a new .mp4 in the project) begins; op stop finishes the file. Do the actions you want in the video between the two.",
+      "readonly": false,
+      "timeout_seconds": 60,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Where in the project to save the video (start only), such as videos/demo.mp4."
+          },
+          "fps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          }
+        },
+        "required": [
+          "op"
+        ]
       }
     },
     {

@@ -552,3 +552,53 @@ def test_the_screen_theme_puts_the_skills_buttons_and_a_menu_bar_into_the_jwm_co
     assert "<ButtonClose>/skill/theme/buttons/close.svg</ButtonClose>" in config
     assert 'x="0" y="0" width="1920" height="28"' in config
     assert "<ButtonClose>" not in kvist_display._jwm_config("", 1920)
+
+
+def test_the_screen_is_recorded_into_the_project_between_start_and_stop(agent_factory, tmp_path, monkeypatch):
+    from kernel.plugins.recorder import find_recorder
+    from kernel.plugins.registry import SkillRegistry
+    from kernel.plugins.sandbox import runner_unavailable_reason
+    from kernel.tests.skill_fixtures import install
+    from kernel.tests.test_skill_runtime import _agent, _call, _feedback, _script
+
+    if shutil.which("Xvfb") is None or shutil.which("ffprobe") is None:
+        pytest.skip("needs Xvfb and ffprobe")
+    if find_recorder() is None:
+        pytest.skip("kvist-rec is not built (cargo build --release in kernel/recorder-rs)")
+    if runner_unavailable_reason():
+        pytest.skip(runner_unavailable_reason())
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(config))
+    registry = SkillRegistry(config / "plugins" / "skill")
+    install(registry, _shipped_with_available_wm(tmp_path / "pkg"))
+    agent, ui = _agent(agent_factory)
+    workspace = Path(agent.executor.workspace)
+    (workspace / "taken.mp4").write_bytes(b"mine")
+    _script(agent, [
+        _call("skills", {"op": "attach", "skill": "app_screen"}),
+        _call("app_screen__record", {"op": "start", "path": "videos/demo.mp4"}),
+        _call("app_screen__mouse", {"action": "move", "x": 1500, "y": 800, "slow": True}),
+        _call("app_screen__record", {"op": "stop"}),
+        _call("app_screen__record", {"op": "start", "path": "taken.mp4"}),
+        _call("app_screen__record", {"op": "start", "path": "../outside.mp4"}),
+        _call("app_screen__record", {"op": "start", "path": "left_running.mp4"}),
+        "Done.",
+    ])
+
+    agent._run_loop("record the screen", start_step=1)
+    agent.skills.finish_task("completed")  # whatever was left recording is finished with the task
+
+    feedback = [log["feedback"] for log in _feedback(agent, "skill_call")]
+    started, _, stopped = [item["data"]["result"] for item in feedback[:3]]
+    assert started["ok"] is True and (started["width"], started["height"]) == (1920, 1080), feedback
+    assert stopped["path"] == "videos/demo.mp4" and stopped["average_fps"] > 30, stopped
+    assert stopped["peak_memory_mib"] < 15, stopped
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
+                            "-of", "csv=p=0", str(workspace / "videos" / "demo.mp4")],
+                           capture_output=True, text=True, check=True)
+    assert probe.stdout.strip() == "h264,1920,1080"
+    assert (workspace / "taken.mp4").read_bytes() == b"mine"
+    assert not (workspace.parent / "outside.mp4").exists()
+    assert (workspace / "left_running.mp4").stat().st_size > 0
+    assert not list(workspace.rglob("*.part"))

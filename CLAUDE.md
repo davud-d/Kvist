@@ -18,6 +18,8 @@ back, and repeats until done. Several frontends drive the same Python core.
 - `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op`, `--config-op` and `--config-info` without starting Python
   (Linux/macOS/BSD/Windows, optional; `kernel/session/native.py` and `kernel/config/native.py` hand requests to it, Python
   serves them when it is missing).
+- `kernel/recorder-rs/` — Rust crate `kvist-rec` (Linux): records the `app_screen` skill's virtual screen to MP4 with
+  its own small H.264 encoder, about 10 MiB of memory; run by `kernel/plugins/recorder.py`.
 - `kernel/llm/catalog.json` — the provider, model, role, effort and API-setting tables, as data: Python loads it
   (`kernel/llm/catalog.py`), the Rust crate builds it in. Change the tables there, not in code.
 - `frontends/` — `tui/{classic,ink,opencode,glass,codex,space}` (`space`: "Space", a chat over drifting stars with a side panel of cost/context/sources/files and the Claude-skin squirrel, plain text cells for any terminal and the Linux console; reuses Classic's `core.rs` by `#[path]`; `codex`: "Codex CLI" in the interface choosers, Codex CLI's Rust TUI code, Apache-2.0, on the stdio-multi protocol; one binary, frontends `codex` inline and `codex-full`; its squirrel pet is read at build time from the Ink skin's generated mascot-*-images.ts), `gui/{electron,tauri}`, `ide/{vscode,jetbrains}`, `android` and `ios` (iPhone/iPad; phone windows onto a computer's `kvist-web --lan`, one `/m/` page that turns into a three-pane tablet layout), `zed`,
@@ -57,6 +59,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m compileall -x '\.agent-workspace/|/workspace/' -q .
 
 cd kernel/session-rs && cargo test && cargo build --release   # then test_session_native.py compares it with Python
+cd kernel/recorder-rs && cargo test && cargo clippy --all-targets && cargo build --release   # tests decode with ffmpeg
 cd frontends/tui/ink && npm install && npm run build && npm test && npm run typecheck
 cd frontends/ide/vscode && npm test && npm run typecheck
 cd frontends/gui/electron && npm test

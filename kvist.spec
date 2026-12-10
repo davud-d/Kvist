@@ -126,6 +126,14 @@ _session_binaries = (
     [(_SESSION_BIN, 'kernel/session-rs/target/release')] if os.path.isfile(_SESSION_BIN) else []
 )
 
+# The screen recorder of the app_screen skill (kernel/recorder-rs). Linux only, like the virtual
+# screen it records; without it the skill's `record` tool says how to build it.
+_REC_BIN = os.path.join(SPECPATH, 'kernel', 'recorder-rs', 'target', 'release', 'kvist-rec')
+_rec_binaries = (
+    [(_REC_BIN, 'kernel/recorder-rs/target/release')]
+    if sys.platform.startswith('linux') and os.path.isfile(_REC_BIN) else []
+)
+
 # The OpenCode-style interface compiled into one executable by `bun build --compile`
 # (frontends/tui/opencode/build.ts, run by install_cli.build_opencode); optional like the others.
 _OPENCODE_EXE = 'kvist-opencode.exe' if sys.platform == 'win32' else 'kvist-opencode'
@@ -147,7 +155,7 @@ _node_datas = [(_NODE_BUNDLE, 'node')] if _NODE_BUNDLE else []
 a = Analysis(
     ['kernel/__main__.py'],
     pathex=[SPECPATH, _CLASSIC_DIR, _ZED_DIR, os.path.join(SPECPATH, 'frontends', 'web-local')],
-    binaries=_glass_binaries + _codex_binaries + _space_binaries + _voice_binaries + _session_binaries + _opencode_binaries,
+    binaries=_glass_binaries + _codex_binaries + _space_binaries + _voice_binaries + _session_binaries + _rec_binaries + _opencode_binaries,
     datas=[
         ('kernel/prompts', 'kernel/prompts'),
         ('kernel/llm/model_prices.json', 'kernel/llm'),

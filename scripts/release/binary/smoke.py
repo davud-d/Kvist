@@ -25,6 +25,9 @@ REQUIRED_IN_ARCHIVE = (
     "frontends/tui/codex/target/release/kvist-codex",
     "frontends/tui/space/target/release/kvist-space",
 )
+# The recorder films the virtual screen, which only Linux has.
+if sys.platform == "linux":
+    REQUIRED_IN_ARCHIVE += ("kernel/recorder-rs/target/release/kvist-rec",)
 ALTERNATE_SCREEN = b"\x1b[?1049h"
 SETUP_SECONDS = 15
 

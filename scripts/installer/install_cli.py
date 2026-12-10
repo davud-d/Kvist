@@ -85,6 +85,9 @@ STEPS = {
     "build_session": "Building the native session program",
     "session_no_cargo": "[yellow]Rust not found — session operations will run in Python (install Rust from the installer)[/yellow]",
     "session_failed": "[yellow]Native session program build failed — session operations will run in Python (see the log)[/yellow]",
+    "build_recorder": "Building the screen recorder",
+    "recorder_no_cargo": "[yellow]Rust not found — the agent will not be able to record its screen (install Rust from the installer)[/yellow]",
+    "recorder_failed": "[yellow]Screen recorder build failed — the agent will not be able to record its screen (see the log)[/yellow]",
     "build_opencode": "Installing the OpenCode-style UI packages",
     "opencode_no_bun": "[yellow]Bun not found — the OpenCode-style UI will not be included (tick Bun in the release installer, or set KVIST_BUN)[/yellow]",
     "build_opencode_binary": "Compiling the OpenCode-style UI",
@@ -119,6 +122,9 @@ VOICE_SCREEN_BINARY = VOICE_SCREEN_DIR / "target" / "release" / "kvist-voice-scr
 # The native session program (--session-op without starting Python); kvist.spec packs it too.
 SESSION_PROGRAM_DIR = PROJECT_ROOT / "kernel" / "session-rs"
 SESSION_PROGRAM_BINARY = SESSION_PROGRAM_DIR / "target" / "release" / ("kvist-session.exe" if IS_WINDOWS else "kvist-session")
+# The screen recorder of the app_screen skill; Linux only, kvist.spec packs it.
+RECORDER_DIR = PROJECT_ROOT / "kernel" / "recorder-rs"
+RECORDER_BINARY = RECORDER_DIR / "target" / "release" / "kvist-rec"
 # The OpenCode-style UI runs from source on Bun; the checkout only needs its packages.
 OPENCODE_DIR = PROJECT_ROOT / "frontends" / "tui" / "opencode"
 OPENCODE_PACKAGES = OPENCODE_DIR / "node_modules" / "@opentui"
@@ -501,6 +507,19 @@ def build_session_program(status: Status | None = None) -> bool:
     )
 
 
+def build_recorder(status: Status | None = None) -> bool:
+    """Build ``kvist-rec``, which records the app_screen skill's screen and which kvist.spec packs.
+
+    Linux only, like that screen. Without it everything else works and the skill's ``record``
+    tool reports that the recorder is not built. Returns whether a build exists.
+    """
+    if not sys.platform.startswith("linux"):
+        return False
+    return _build_rust_screen(
+        status, RECORDER_DIR, RECORDER_BINARY, ("build_recorder", "recorder_no_cargo", "recorder_failed")
+    )
+
+
 def find_bun() -> str | None:
     """Same search order as ``kernel.main.find_bun``: this script cannot import the core."""
     for candidate in (
@@ -548,6 +567,7 @@ def build_binary(status: Status | None = None) -> Path:
     build_space(status)
     build_voice_screen(status)
     build_session_program(status)
+    build_recorder(status)
     build_opencode(status)
 
     show_step(status, STEPS["build_binary"])

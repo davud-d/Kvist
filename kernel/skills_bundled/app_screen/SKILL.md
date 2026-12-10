@@ -19,6 +19,15 @@ screen lives inside a sandbox with its own display, network and files.
 3. Act with `mouse`, `keyboard`, `windows`, then `screenshot` again to check. Never assume an
    action worked: windows open late and programs ignore input while they start.
 
+## Recording a video
+
+`record` with `op: "start"` and a `path` such as `videos/demo.mp4`, do what the video should show,
+then `record` with `op: "stop"`. The file is complete only after `stop` (the end of the task also
+finishes it); it never overwrites an existing one. The video is the whole screen with the pointer,
+60 frames a second, without sound. Everything on the screen is in it, so open what should be shown
+before starting, and move at a pace a viewer can follow (`slow: true` for pointer moves). The
+recorder takes about 10 MiB of memory and stops by itself after an hour.
+
 ## Things that surprise people
 
 - **OpenGL costs memory.** Without it the screen takes about 13 MiB; kitty, Alacritty, Ghostty and

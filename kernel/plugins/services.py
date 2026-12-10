@@ -40,6 +40,7 @@ from kernel.plugins import host_actions
 from kernel.plugins.grants import Grant
 from kernel.plugins.host import RunnerHost, ServiceError
 from kernel.plugins.manifest import ToolDef
+from kernel.plugins.recorder import RecorderError, Recording, find_recorder
 from kernel.plugins.registry import CatalogEntry
 from kernel.plugins.schema import SchemaError, check_schema, validate
 from kernel.plugins.storage import MAX_TTL_SECONDS, SkillStorage, StorageError
@@ -214,6 +215,8 @@ METHODS: dict[str, tuple[str | None, bool]] = {
     "display.hand_over": ("display", False),
     "display.input": ("display", False),
     "display.take_back": ("display", False),
+    "display.record_start": ("display", True),
+    "display.record_stop": ("display", False),
     "host.open_url": ("host.open", True),
     "host.open_app": ("host.open", True),
     "host.windows": ("host.windows", False),
@@ -280,6 +283,8 @@ class CoreServices:
         self._model_streams: dict[str, dict[str, Any]] = {}
         self._host_opens: dict[str, int] = {}
         self._memory_forgets: dict[str, int] = {}
+        # One video per skill screen: (the recording, its entry among the task's resources).
+        self._recordings: dict[str, tuple[Recording, str]] = {}
 
     # --- entry -----------------------------------------------------------
 
@@ -1447,6 +1452,63 @@ class CoreServices:
     def _display_take_back(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
         self._manager.take_back_screen(call.skill)
         return {"control": "agent"}
+
+    def _display_record_start(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        """Record the skill's screen into a new .mp4 of the workspace until record_stop or the end of the task."""
+        host = call.skill.host
+        if host is None or host.screen is None:
+            raise ServiceError("unavailable", "this skill has no virtual screen")
+        running = self._recordings.get(call.skill.id)
+        if running is not None and self._agent.resources.get(running[1]) is not None:
+            raise _bad(f"already recording into {running[0].target.name}; stop it first")
+        path = _str(params, "path", limit=1000)
+        fps = _int(params, "fps", 60, 1, 60)
+        if not path.lower().endswith(".mp4"):
+            raise _bad("path must end in .mp4")
+        executor = self._agent.executor
+        try:
+            target = executor._resolve_path(path)
+        except Exception as error:  # noqa: BLE001 - the executor's guards raise several error types
+            raise ServiceError("denied", redact_text(str(error))) from None
+        if target.exists():
+            raise _bad(f"{path} already exists; choose another name")
+        binary = find_recorder()
+        if binary is None:
+            raise ServiceError("unavailable", "the screen recorder is not built: run "
+                               "`cargo build --release` in kernel/recorder-rs")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            recording = Recording(binary, host.screen.fb_path.parent, target, fps=fps)
+        except (OSError, RecorderError) as error:
+            raise ServiceError("error", redact_text(str(error))) from None
+
+        def close() -> str | None:
+            try:
+                recording.stop()
+            except (OSError, RecorderError) as error:
+                return str(error)
+            return None
+
+        # The task's cleanup finishes the file if the model never says stop.
+        resource = self._agent.resources.register("recording", f"screen recording {target.name}", host.owner,
+                                                  closer=close)
+        self._recordings[call.skill.id] = (recording, resource.id)
+        self._note_nested(call, "record_screen", {"path": path}, ok=True)
+        return {"recording": True, "path": path, "width": recording.width, "height": recording.height, "fps": fps}
+
+    def _display_record_stop(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        running = self._recordings.pop(call.skill.id, None)
+        if running is None:
+            raise _bad("nothing is being recorded")
+        recording, resource_id = running
+        try:
+            summary = recording.stop()
+        except (OSError, RecorderError) as error:
+            raise ServiceError("error", redact_text(str(error))) from None
+        finally:
+            self._agent.resources.stop(resource_id)
+        workspace = Path(self._agent.executor.workspace).resolve()
+        return {"path": str(recording.target.relative_to(workspace)), **summary}
 
     def _display_screenshot(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
         from kernel.plugins.screen import FramebufferError, frame_png
