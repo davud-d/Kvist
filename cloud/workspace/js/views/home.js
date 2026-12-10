@@ -62,7 +62,7 @@ export function mountHome(root) {
   // One menu at a time under the field: the project's, the model's or the effort's.
   const menus = fieldMenus(input);
   const picks = runPicks(composer, menus);
-  foot.append(project, picks.model, picks.effort, h("span", { class: "spacer" }), send);
+  foot.append(project, picks.model, h("span", { class: "spacer" }), picks.effort, send);
   const photos = mountAttachments({ composer, field: input, foot, onChange: () => { send.disabled = !ready(); } });
   const ready = () => Boolean(input.value.trim() || photos.images.length);
   // Before the field's own keys, so the hint answers Enter and the arrows while it is open.

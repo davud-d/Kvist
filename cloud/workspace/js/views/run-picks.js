@@ -27,6 +27,7 @@ export function fieldMenus(input, origin = "0 0") {
   };
   function close() {
     menu?.remove();
+    owner?.setAttribute("aria-expanded", "false");
     menu = null;
     owner = null;
     document.removeEventListener("pointerdown", outside, true);
@@ -39,6 +40,7 @@ export function fieldMenus(input, origin = "0 0") {
     if (same) return;
     owner = button;
     menu = build();
+    button.setAttribute("aria-expanded", "true");
     popIn(menu, origin);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
@@ -49,21 +51,22 @@ export function fieldMenus(input, origin = "0 0") {
 /** The model and effort buttons for `composer`; `redraw()` shows what the account has now. */
 export function runPicks(composer, menus) {
   const model = h("button", { class: "project-pick model-pick", type: "button", "aria-haspopup": "dialog" });
-  const effort = h("button", { class: "project-pick effort-pick", type: "button", "aria-haspopup": "dialog", title: t("effort") });
+  const effort = h("button", { class: "project-pick effort-pick", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", title: t("effort") });
   const openModel = () => menus.toggle(model, () => openModelMenu(composer, menus.close));
   model.addEventListener("click", openModel);
   // The effort dial names the model it applies to; that line opens the model menu in its place.
   effort.addEventListener("click", () => menus.toggle(effort, () => {
     const built = h("div", { class: "menu effort-menu", role: "dialog", "aria-label": t("effort") }, effortDial({ onModel: openModel }));
-    built.style.left = `${effort.offsetLeft}px`;
     composer.append(built);
-    queueMicrotask(() => built.querySelector(".effort-track").focus());
+    queueMicrotask(() => built.querySelector(".effort-track").focus({ preventScroll: true }));
     return built;
   }));
   const redraw = () => {
     model.title = account.key?.model || t("model");
     fill(model, account.key?.set ? providerMark(account.key.provider, account.key.label) : icon("plus", 16), h("span", {}, pickedLabel()), icon("chev", 14));
-    fill(effort, icon("gauge", 16), h("span", {}, effortWord(effortNow())), icon("chev", 14));
+    const level = effortWord(effortNow());
+    effort.setAttribute("aria-label", `${t("effort")} · ${level}`);
+    fill(effort, icon("gauge", 16), h("span", { class: "effort-value" }, level), icon("chev", 14));
   };
   redraw();
   return { model, effort, redraw, openModel: () => !menus.isOpen(model) && openModel() };

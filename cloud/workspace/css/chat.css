@@ -20,7 +20,7 @@
 .composer-input::placeholder { color: var(--faint); }
 .composer .send { width: 38px; height: 38px; min-height: 38px; padding: 0; border-radius: 50%; }
 .composer .send:disabled { background: var(--raise); border-color: var(--raise); color: var(--faint); opacity: 1; }
-.home-composer { flex-direction: column; align-items: stretch; padding: 14px 12px 10px 20px; }
+.home-composer { flex-flow: column nowrap; align-items: stretch; padding: 14px 12px 10px 20px; }
 .home-composer .composer-input { min-height: 56px; font-size: 16px; padding: 4px 0; }
 .composer-foot { display: flex; align-items: center; gap: var(--s1); margin-left: -8px; }
 .composer-foot .spacer { flex: 1; }
@@ -38,8 +38,6 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 
 /* The model menu: a search, then providers as parents with their models hanging under them. */
 .provider-mark { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; background: color-mix(in srgb, currentColor 16%, var(--surface-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, var(--line)); color: var(--text); font-size: 11px; font-weight: 700; line-height: 1; }
-.effort-menu { top: calc(100% - 8px); width: 300px; max-height: none; padding: 6px; overflow: visible; }
-.effort-menu .effort-dial { background: transparent; }
 .model-menu { top: calc(100% - 8px); left: 12px; width: 380px; max-height: min(460px, 60vh); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .model-search-row { display: flex; align-items: center; gap: var(--s2); padding: 10px 14px; border-bottom: 1px solid var(--line); color: var(--faint); }
 .model-search { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font-size: var(--t-ui); }
@@ -70,15 +68,42 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
   .model-row.on:hover { background: var(--select); }
 }
 .project-pick { display: inline-flex; align-items: center; gap: 6px; max-width: 60%; padding: 6px 8px; border: 0; border-radius: var(--r-sm); cursor: pointer; background: transparent; color: var(--dim); font-size: var(--t-ui); font-weight: 500; }
+.composer-foot > .project-pick { min-width: 0; }
 .project-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-pick .icon:last-child { transform: rotate(90deg); }
 .home-composer .menu { top: calc(100% - 8px); left: 12px; }
 /* A task's field: the same two rows as the home one, smaller; it sits at the bottom, so its menus open upwards. */
-.task-composer { flex-direction: column; align-items: stretch; padding: 8px 10px 8px 20px; }
+.task-composer { flex-flow: column nowrap; align-items: stretch; padding: 8px 10px 8px 20px; }
 /* In the column the field's height is its own (set as it grows), not a flex share of nothing. */
 .task-composer .composer-input { flex: none; padding: 6px 0 2px; min-height: 32px; }
 .task-composer .menu:not(.command-hint) { top: auto; bottom: calc(100% + 6px); left: 12px; }
-@media (hover: hover) and (pointer: fine) { .project-pick:hover { background: var(--surface-2); color: var(--text); } }
+.composer .effort-pick { flex: none; max-width: 50%; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); }
+.effort-pick .icon, .composer .send { flex-shrink: 0; }
+.composer .effort-pick[aria-expanded="true"] { background: var(--select); }
+.composer .effort-menu {
+  --effort-menu-width: 288px;
+  /* Line up with the effort button until the composer is too narrow for the whole panel. */
+  left: auto;
+  right: clamp(8px, calc(100% - var(--effort-menu-width) - 8px), calc(48px + var(--s1)));
+  width: min(var(--effort-menu-width), calc(100% - 16px));
+  min-width: 0;
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+  background: var(--surface-2);
+}
+.home-composer .effort-menu { top: calc(100% + 6px); }
+.task-composer .effort-menu:not(.command-hint) { left: auto; }
+.effort-menu .effort-dial { background: transparent; }
+@media (max-width: 480px) {
+  .composer-foot .project-pick > .icon:last-child,
+  .composer-foot .effort-pick > .effort-value { display: none; }
+  .composer .effort-pick { justify-content: center; width: 34px; height: 34px; padding: 0; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .project-pick:hover { background: var(--surface-2); color: var(--text); }
+  .composer .effort-pick:hover { background: var(--select); }
+}
 
 /* -- the task in focus ----------------------------------------------------------------------------------------- */
 .session-head { display: flex; align-items: center; gap: var(--s4); padding: var(--s4) var(--s6) var(--s3); }
