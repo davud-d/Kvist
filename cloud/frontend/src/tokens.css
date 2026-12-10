@@ -1,50 +1,63 @@
 /* ==========================================================================
    tokens.css — the only file in Kvist Cloud's frontend that names a colour.
    --------------------------------------------------------------------------
-   Taken from the landing page (site/src/tokens.css) so the cloud reads as the
-   same product: the same ink, panel, line, text and accent values, the same
-   type scale, spacing and motion. Dark is the starting point, light is the
-   same roles inverted. tools/contrast.mjs checks every text pair at 4.5:1.
+   The same press as kvist.site (site/src/tokens.css): warm paper and black ink,
+   carbon at night, and one red. The site is the manual; the cloud is the
+   statement of an account, so the same inks do a stricter job here:
 
-   Two roles the landing does not need: --warn (the agent waits for you) and
-   --err (something failed). Both are the landing's own ANSI yellow and red,
-   so no new hue enters the palette.
+     --ink      what is: numbers, names, states that need nothing from you
+     --rubric   what needs you: the agent waits for an answer, a task failed,
+                the hours ran out, a step that cannot be undone
+     --ok       done, a key that works, a line a diff adds
+     plates     what the agent itself printed (output, diffs, its question),
+                dark in both themes, as on the site
 
-   Accent budget (as on the landing, accents mark state, never decoration):
-     --acc   focus ring, the agent is working (live dot), links in text
-     --ok    done, a key that works
-     --warn  waiting for you, the meter is stopped
-     --err   failed, an error next to a field
+   Nothing is red for decoration, so red on this page always means "you".
+   tools/contrast.mjs checks every pair that carries text at 4.5:1 and holds the
+   carbon rules to the #1a1a1a brightness floor.
    ========================================================================== */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  --ink:    #000000;
-  --panel:  #0d131b;
-  --panel-2:#121a24;
-  --line:   #232c38;
-  --line-2: #2f3a49;
+  --paper:   #f4f1e8;
+  --paper-2: #ebe6d9;
+  --paper-3: #e1dbcc;   /* a skeleton line, a pressed row */
+  --ink:     #17150f;
+  --ink-2:   #4a453b;
+  --ink-3:   #686254;
+  --rule:    #d2cbbb;
+  --rule-2:  #a8a08d;
+  --rubric:  #b02e17;
+  --on-rubric: #f4f1e8;
+  --ok:      #2b6a3a;
 
-  --tx:     #e8edf2;
-  --dim:    #a7b0bb;
-  --faint:  #8b95a1;
+  --plate:        #1a1813;
+  --plate-2:      #25221b;
+  --plate-ink:    #ece6d7;
+  --plate-dim:    #a89f8b;
+  --plate-rubric: #ff7052;
+  --plate-ok:     #8fcf98;
+  --plate-line:   #3a362d;
+  --diff-add: rgba(143, 207, 152, .16);
+  --diff-del: rgba(255, 112, 82, .16);
 
-  --paper:  #ffffff;
+  --scrim: rgba(23, 21, 15, .42);
 
-  --acc:    #4fc3f7;
-  --ok:     #3fc47a;
-  --warn:   #d9a441;
-  --err:    #ff8a8f;
-
-  --diff-add: rgba(63, 196, 122, .14);
-  --diff-del: rgba(224, 108, 117, .16);
-  --glass:    rgba(13, 19, 27, .82);
-  --scrim:    rgba(0, 0, 0, .66);
-  --skeleton: #161e29;
-
-  --r-1: 2px;
-  --r-2: 4px;
+  /* -- type: Literata for words, JetBrains Mono for numbers and machine text */
+  --f-text: "Kvist Serif", "Kvist Serif Fallback", Georgia, "Times New Roman", serif;
+  --f-mono: "Kvist Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace;
+  --t-12: 12.5px;
+  --t-13: 13px;
+  --t-14: 14px;
+  --t-15: 15px;
+  --t-16: 16px;
+  --t-18: 18px;
+  --t-21: 21px;
+  --t-28: clamp(24px, 4vw, 30px);
+  --t-40: clamp(30px, 6vw, 44px);
+  --t-56: clamp(40px, 7vw, 60px);
+  --track: .06em;
 
   --s-1: 4px;
   --s-2: 8px;
@@ -55,71 +68,33 @@
   --s-7: 48px;
   --s-8: 64px;
 
-  --measure: 37.2em;
-  --page: 960px;
-
-  --f-mono: "Kvist Mono", ui-monospace, "JetBrains Mono", "IBM Plex Mono",
-            "DejaVu Sans Mono", Consolas, monospace;
-  --t-13: 13px;
-  --t-14: 14px;
-  --t-15: 15px;
-  --t-16: 16px;
-  --t-18: 18px;
-  --t-21: 21px;
-  --t-28: clamp(22px, 5vw, 28px);
-  --t-40: clamp(28px, 7vw, 40px);
-  --track-1: .08em;
-  --track-2: .14em;
-  --track-3: .2em;
+  /* Widths in em, never ch: ch follows whichever font is active. */
+  --measure: 36em;
+  --page: 1120px;
 
   --dur-1: 120ms;
-  --dur-2: 260ms;
-  --dur-3: 520ms;
+  --dur-2: 240ms;
+  --dur-3: 480ms;
   --ease: cubic-bezier(.2, .7, .3, 1);
 }
 
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --ink:    #ffffff;
-    --panel:  #f1f3f6;
-    --panel-2:#e8ecf1;
-    --line:   #c3ccd7;
-    --line-2: #a8b3c1;
-    --tx:     #10161d;
-    --dim:    #454f5b;
-    --faint:  #5b6672;
-    --paper:  #000000;
-    --acc:    #0a6c9e;
-    --ok:     #12734a;
-    --warn:   #7a5510;
-    --err:    #9b2f34;
-    --diff-add: rgba(18, 115, 74, .12);
-    --diff-del: rgba(176, 58, 63, .12);
-    --glass:    rgba(241, 243, 246, .86);
-    --scrim:    rgba(16, 22, 29, .45);
-    --skeleton: #e3e8ee;
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper:   #14130f;
+    --paper-2: #1e1c17;
+    --paper-3: #2a2720;
+    --ink:     #ebe5d6;
+    --ink-2:   #bdb5a3;
+    --ink-3:   #979080;
+    --rule:    #36322a;
+    --rule-2:  #575146;
+    --rubric:  #ff7a5c;
+    --on-rubric: #14130f;
+    --ok:      #8fcf98;
+    --plate:        #0c0b09;
+    --plate-2:      #1a1814;
+    --plate-line:   #3a362d;
+    --scrim: rgba(0, 0, 0, .62);
   }
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --ink:    #ffffff;
-  --panel:  #f1f3f6;
-  --panel-2:#e8ecf1;
-  --line:   #c3ccd7;
-  --line-2: #a8b3c1;
-  --tx:     #10161d;
-  --dim:    #454f5b;
-  --faint:  #5b6672;
-  --paper:  #000000;
-  --acc:    #0a6c9e;
-  --ok:     #12734a;
-  --warn:   #7a5510;
-  --err:    #9b2f34;
-  --diff-add: rgba(18, 115, 74, .12);
-  --diff-del: rgba(176, 58, 63, .12);
-  --glass:    rgba(241, 243, 246, .86);
-  --scrim:    rgba(16, 22, 29, .45);
-  --skeleton: #e3e8ee;
 }

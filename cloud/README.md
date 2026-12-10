@@ -294,4 +294,5 @@ real Kvist core; deselect it with `-m "not real_core"` when the core's environme
 ## Licence
 
 GNU AGPL v3 or later, see [LICENSE](LICENSE) and [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
-The Kvist Mono font (a JetBrains Mono subset) is under the SIL OFL, `frontend/src/fonts/OFL.txt`.
+The fonts are under the SIL OFL: Kvist Mono (a JetBrains Mono subset), `frontend/src/fonts/OFL.txt`, and
+Kvist Serif / Kvist Display (Literata subsets, the faces of kvist.site), `frontend/src/fonts/OFL-literata.txt`.

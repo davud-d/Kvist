@@ -38,7 +38,7 @@ function header(active, funnel) {
   return h("header.top", {},
     h("div.wrap.top-row", {},
       h("a.mark", { href: state.me ? "/dashboard" : "/", "data-link": "" },
-        h("span.dot", { "aria-hidden": "true" }), t("common.brand"), h("span.sub", { text: t("common.cloud") })),
+        t("common.brand"), " ", h("span.sub", { text: t("common.cloud") })),
       h("nav.nav", { "aria-label": "main" },
         // The pixel window is its own page, not a screen of this app: a plain link, a full load.
         items.map(([href, key]) => h("a", { href, "data-link": href.startsWith("/workspace") ? null : "", "aria-current": active === href ? "page" : null,

@@ -302,4 +302,5 @@ local-провайдер с настоящим раннером, воронка 
 ## Лицензия
 
 GNU AGPL v3 или новее, см. [LICENSE](LICENSE) и [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
-Шрифт Kvist Mono (подмножество JetBrains Mono) — под SIL OFL, `frontend/src/fonts/OFL.txt`.
+Шрифты — под SIL OFL: Kvist Mono (подмножество JetBrains Mono), `frontend/src/fonts/OFL.txt`, и
+Kvist Serif / Kvist Display (подмножества Literata, шрифты kvist.site), `frontend/src/fonts/OFL-literata.txt`.

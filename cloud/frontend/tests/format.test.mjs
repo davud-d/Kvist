@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandLine, diffLines, hoursMinutes, percentLeft, runoutForecast, wholeMinutes } from "../src/js/format.js";
+import { balanceSeries, commandLine, diffLines, hoursMinutes, percentLeft, runoutForecast, wholeMinutes } from "../src/js/format.js";
 
 const units = { "units.min": "{m} min", "units.h": "{h} h", "units.hm": "{h} h {m} min" };
 const tr = (key, vars) => units[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
@@ -77,6 +77,28 @@ test("a runout well before the charge is early", () => {
     periodStart: iso(0), periodEnd: iso(30 * DAY), nowMs: 25 * DAY,
   });
   assert.equal(result.tone, "early");
+});
+
+test("the balance is walked back from now through the feed", () => {
+  // Newest first, as the feed lists it: a task used 1 h on day 3, 10 h were bought on day 2,
+  // a task used 2 h on day 1, the plan's 50 h were granted at the start.
+  const feed = [
+    { kind: "usage", seconds: -3600, at: iso(3 * DAY) },
+    { kind: "purchase", seconds: 36000, at: iso(2 * DAY) },
+    { kind: "usage", seconds: -7200, at: iso(1 * DAY) },
+    { kind: "grant", seconds: 50 * 3600, at: iso(0) },
+  ];
+  const { points, after } = balanceSeries({ feed, balanceSeconds: 57 * 3600, periodStart: iso(0), nowMs: 4 * DAY });
+  assert.deepEqual(feed.map((row) => after.get(row) / 3600), [57, 58, 48, 50]);
+  assert.deepEqual(points.map((point) => point.seconds / 3600), [0, 0, 50, 50, 48, 48, 58, 58, 57, 57]);
+  assert.equal(points.at(-1).at, 4 * DAY);
+  assert.equal(points[0].at, 0);
+});
+
+test("a balance never draws below zero", () => {
+  const feed = [{ kind: "usage", seconds: -7200, at: iso(DAY) }];
+  const { points } = balanceSeries({ feed, balanceSeconds: 0, periodStart: iso(0), nowMs: 2 * DAY });
+  assert.ok(points.every((point) => point.seconds >= 0));
 });
 
 test("a period that will use under a third suggests a lower plan", () => {

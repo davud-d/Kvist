@@ -1,11 +1,14 @@
-// Dashboard: hours and their feed, the machine, recent tasks, the key (last four characters).
+// Dashboard: the statement of the account on one screen. The hours left, drawn over the period with
+// the pace carried forward; the machine, the model key and the shared search beside them; then the
+// tasks and the ledger of the period, each row with the balance it left.
 import { chargeLabel, syncPayments } from "../billing.js";
+import { balanceChart } from "../chart.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { choosePayment } from "../paydialog.js";
 import { api } from "../api.js";
 import { h, modal, replace, skeleton } from "../dom.js";
 import { exportButton } from "../exporter.js";
-import { dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate } from "../format.js";
+import { balanceSeries, dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate } from "../format.js";
 import { locale, t } from "../i18n.js";
 import { emptyBox, errorBox, liveRegion, machinePill, manualAccessBox, taskPill } from "../ui.js";
 import { workspaceLink } from "../workspace.js";
@@ -40,8 +43,9 @@ function disputeDialog(row, onSent) {
 // What the pace means for the next charge, in one line under the balance.
 function forecastLine(forecast) {
   if (!forecast) return null;
-  if (forecast.tone === "empty") return h("p.small.dim", {}, t("dashboard.runout.empty"));
-  return h("p.small.dim", {}, t(`dashboard.runout.${forecast.tone}`, {
+  if (forecast.tone === "empty") return h("p.small", {}, t("dashboard.runout.empty"));
+  // Running out before the next charge is the one forecast that asks something of the person.
+  return h(`p.small${forecast.tone === "early" || forecast.tone === "tight" ? ".alert" : ""}`, {}, t(`dashboard.runout.${forecast.tone}`, {
     // "lower" points at the next charge, a day rather than a moment; the rest are moments.
     date: forecast.tone === "lower"
       ? shortDate(new Date(forecast.at).toISOString(), locale())
@@ -51,8 +55,7 @@ function forecastLine(forecast) {
   }));
 }
 
-function hoursCard(view, config, refresh, announce, forecast) {
-  const total = view.plan_seconds;
+function buyHoursButton(config, refresh, announce) {
   const buy = h("button.btn.ghost", { type: "button",
     text: t("dashboard.buyHoursCharge", { h: config.hour_pack.hours,
       p: chargeLabel(config, "hours", config.hour_pack.price_usd) }) });
@@ -73,18 +76,38 @@ function hoursCard(view, config, refresh, announce, forecast) {
       buy.after(errorBox(error));
     }
   });
-  return h("section.card", { "aria-labelledby": "hours-title" },
+  return buy;
+}
+
+function hoursCard({ view, config, refresh, announce, forecast, series }) {
+  const total = view.plan_seconds;
+  const chart = balanceChart({
+    points: series.points, forecast, total: Math.max(total, view.balance_seconds),
+    periodStart: view.period_start, periodEnd: view.period_end, lang: locale(),
+    label: t("dashboard.chartLabel", { left: hoursMinutes(view.balance_seconds, t), total: hoursMinutes(total, t),
+      date: shortDate(view.period_end, locale()) }),
+  });
+  return h("section.card.hours", { "aria-labelledby": "hours-title" },
     h("div.spread", {}, h("h2.h3", { id: "hours-title" }, t("dashboard.hoursTitle")),
       h("span.small", {}, t("dashboard.periodEnds", { date: shortDate(view.period_end, locale()) }))),
-    h("p", {}, t("dashboard.hoursLeft", { left: hoursMinutes(view.balance_seconds, t), total: hoursMinutes(total, t) })),
-    h("div.bar", { role: "img", "aria-label": `${percentLeft(view.balance_seconds, total)}%` },
+    h(`p.figure${view.balance_seconds <= 0 ? ".empty" : ""}`, {},
+      h("span.big", {}, hoursMinutes(view.balance_seconds, t)),
+      h("span.of", {}, t("dashboard.ofTotal", { total: hoursMinutes(total, t) }))),
+    chart || h("div.bar", { role: "img", "aria-label": `${percentLeft(view.balance_seconds, total)}%` },
       h("i", { style: `width:${percentLeft(view.balance_seconds, total)}%` })),
     forecastLine(forecast),
     view.purchased_seconds > 0
       ? h("p.small", {}, t("dashboard.purchased", { h: hoursMinutes(view.purchased_seconds, t) }))
       : null,
     // Payments off on a real server: more hours come from the admin, not from a button that cannot work.
-    config.enabled || config.dev ? h("p", {}, buy) : manualAccessBox());
+    config.enabled || config.dev ? h("p", {}, buyHoursButton(config, refresh, announce)) : manualAccessBox());
+}
+
+function quotaRow(label, left, of) {
+  return h("div.quota-row", {},
+    h("span", {}, label),
+    h("div.bar", { "aria-hidden": "true" }, h("i", { style: `width:${percentLeft(left, of)}%` })),
+    h("span", {}, h("span.num", {}, String(left)), ` / ${of}`));
 }
 
 // The shared web search: free searches left, bought ones, and the pack. Hidden when the server has no shared key.
@@ -93,7 +116,7 @@ function searchCard(usage, config, refresh, announce) {
   const out = (usage.day === 0 || usage.week === 0) && usage.bought === 0;
   // Billing on, but the pack has no price for these payments yet: no button that cannot work.
   const sold = config.dev || (config.enabled && config.charge.prices.searches);
-  const buy = h("button.btn", { type: "button", text: t("dashboard.buySearches", { n: usage.pack.searches,
+  const buy = h("button.btn.ghost", { type: "button", text: t("dashboard.buySearches", { n: usage.pack.searches,
     p: chargeLabel(config, "searches", usage.pack.price_usd) }) });
   buy.addEventListener("click", async () => {
     buy.disabled = true;
@@ -114,11 +137,13 @@ function searchCard(usage, config, refresh, announce) {
   return h("section.card", { id: "searches", "aria-labelledby": "searches-title" },
     h("h2.h3", { id: "searches-title" }, t("dashboard.searchTitle")),
     out ? h("p.banner.warn", { role: "status" }, t("dashboard.searchOut")) : null,
-    h("p", {}, t("dashboard.searchFree", { day: usage.day, perDay: usage.per_day, week: usage.week,
-      perWeek: usage.per_week })),
+    h("div.quota", { role: "group", "aria-label": t("dashboard.searchFree", { day: usage.day, perDay: usage.per_day,
+      week: usage.week, perWeek: usage.per_week }) },
+      quotaRow(t("dashboard.searchDay"), usage.day, usage.per_day),
+      quotaRow(t("dashboard.searchWeek"), usage.week, usage.per_week)),
     usage.bought > 0 ? h("p.small", {}, t("dashboard.searchBought", { n: usage.bought })) : null,
     sold ? h("p", {}, buy) : null,
-    h("p.small.dim", {}, t("dashboard.searchOwnKey")));
+    h("p.small", {}, t("dashboard.searchOwnKey")));
 }
 
 // The Remote plan: the machine is the person's own, so the page shows how to connect it, not hours.
@@ -158,7 +183,7 @@ function remoteCard(view, machines, reload) {
     }
     connect.disabled = false;
   });
-  return h("section.card", { "aria-labelledby": "remote-title" },
+  return h("section.card.hours", { "aria-labelledby": "remote-title" },
     h("div.spread", {}, h("h2.h3", { id: "remote-title" }, t("dashboard.remoteTitle")),
       h("span.small", {}, t("dashboard.periodEnds", { date: shortDate(view.period_end, locale()) }))),
     h("p", {}, t("dashboard.remoteText")),
@@ -171,8 +196,11 @@ function machineCard(machines, own, reload) {
     h("h2.h3", { id: "machine-title" }, t("dashboard.machinesTitle")),
     machine
       ? h("div.stack", {},
-          h("p.row", {}, machinePill(machine.display_status),
-            h("span.small", {}, `${machine.vcpu} vCPU · ${machine.memory_gb} GB · ${machine.disk_gb} GB`)),
+          h("p", {}, machinePill(machine.display_status)),
+          h("dl.facts-list", {},
+            h("dt", {}, t("dashboard.cpu")), h("dd", {}, `${machine.vcpu} vCPU`),
+            h("dt", {}, t("dashboard.memory")), h("dd", {}, `${machine.memory_gb} GB`),
+            h("dt", {}, t("dashboard.disk")), h("dd", {}, `${machine.disk_gb} GB`)),
           // A machine in trouble is not mended by waiting: say so, and offer a new one.
           machine.display_status === "error" && !own
             ? h("div.banner.err", { role: "alert" }, h("p", {}, t("machine.deadNote")),
@@ -183,44 +211,73 @@ function machineCard(machines, own, reload) {
       : h("p.dim", {}, own ? t("dashboard.noRemoteMachine") : t("dashboard.noMachine")));
 }
 
-function tasksCard(tasks, navigate) {
-  return h("section.card", { "aria-labelledby": "tasks-title" },
-    h("div.spread", {}, h("h2.h3", { id: "tasks-title" }, t("dashboard.tasksTitle")),
-      workspaceLink("chip", t("nav.newTask"), navigate)),
-    tasks.length
-      ? h("ul.list", {}, tasks.slice(0, 20).map((task) => h("li", {},
-          h("div.spread", {}, h("a.title", { href: `/tasks/${task.id}`, "data-link": "" }, task.goal.split("\n")[0]),
-            taskPill(task.status)),
-          h("p.meta", {}, `${dateTime(task.created_at, locale())} · ${hoursMinutes(task.used_seconds, t)}`))))
-      : emptyBox(t("dashboard.noTasks"), workspaceLink("btn", t("dashboard.firstTask"), navigate)));
-}
-
-// Under a minute the shown value is 0, and "−0" would read as a glitch.
-const sign = (seconds) => (Math.abs(seconds) < 60 ? "" : seconds < 0 ? "−" : "+");
-
 // What the customer chose to pay for the model: a key shows its last four, a ChatGPT sign-in its account.
 function modelLine(key) {
   const name = key.provider === "other" ? t("onboarding.otherName") : key.label;
   return key.provider === "chatgpt" ? `${name}${key.chatgpt_email ? ` · ${key.chatgpt_email}` : ""}` : `${name} ••••${key.last4}`;
 }
 
-function feedCard(feed, refresh) {
-  return h("section.card", { "aria-labelledby": "feed-title" },
+function keyCard(key) {
+  return h("section.card", { "aria-labelledby": "key-title" },
+    h("h2.h3", { id: "key-title" }, t("dashboard.keyTitle")),
+    key.set
+      ? h("p", {}, h("code", {}, modelLine(key)))
+      : h("p.banner.warn", { role: "status" }, t("dashboard.keyNone")),
+    h("p", {}, h("a.inline", { href: "/settings", "data-link": "" }, t("common.change"))));
+}
+
+function tasksCard(tasks, navigate) {
+  return h("section.card.wide", { "aria-labelledby": "tasks-title" },
+    h("div.spread", {}, h("h2.h3", { id: "tasks-title" }, t("dashboard.tasksTitle")),
+      workspaceLink("btn", t("nav.newTask"), navigate)),
+    tasks.length
+      ? h("div.table-scroll", {}, h("table.ledger.tasks-table", {},
+          h("thead", {}, h("tr", {},
+            h("th", { scope: "col" }, t("dashboard.colTask")),
+            h("th", { scope: "col" }, t("dashboard.colStatus")),
+            h("th", { scope: "col" }, t("dashboard.colStarted")),
+            h("th.n", { scope: "col" }, t("dashboard.colUsed")))),
+          h("tbody", {}, tasks.slice(0, 20).map((task) => h("tr", {},
+            h("td.what", {}, h("a.title", { href: `/tasks/${task.id}`, "data-link": "" }, task.goal.split("\n")[0])),
+            h("td.state", {}, taskPill(task.status)),
+            h("td.when", {}, dateTime(task.created_at, locale())),
+            h("td.n", {}, hoursMinutes(task.used_seconds, t)))))))
+      : emptyBox(t("dashboard.noTasks"), workspaceLink("btn", t("dashboard.firstTask"), navigate)));
+}
+
+// Under a minute the shown value is 0, and "−0" would read as a glitch.
+const sign = (seconds) => (Math.abs(seconds) < 60 ? "" : seconds < 0 ? "−" : "+");
+
+function feedCard(feed, after, refresh) {
+  return h("section.card.wide", { "aria-labelledby": "feed-title" },
     h("h2.h3", { id: "feed-title" }, t("dashboard.feedTitle")),
     feed.length
-      ? h("ul.list", {}, feed.map((row) => h("li", {},
-          h("div.spread", {},
-            h("span", {}, row.kind === "usage" && row.task_id
+      ? h("div.table-scroll", {}, h("table.ledger.feed-table", {},
+          h("thead", {}, h("tr", {},
+            h("th", { scope: "col" }, t("dashboard.colDate")),
+            h("th", { scope: "col" }, t("dashboard.colEntry")),
+            h("th.n", { scope: "col" }, t("dashboard.colHours")),
+            h("th.n", { scope: "col" }, t("dashboard.colBalance")),
+            h("th", { scope: "col" }, h("span.sr", {}, t("dashboard.dispute"))))),
+          h("tbody", {}, feed.map((row) => h("tr", {},
+            h("td.when", {}, dateTime(row.at, locale())),
+            h("td.what", {}, row.kind === "usage" && row.task_id
               ? h("a.title", { href: `/tasks/${row.task_id}`, "data-link": "" }, row.goal.split("\n")[0] || t("dashboard.kind.usage"))
-              : t(`dashboard.kind.${row.kind}`)),
-            h("b", {}, `${sign(row.seconds)}${hoursMinutes(Math.abs(row.seconds), t)}`)),
-          h("p.row.meta", {}, dateTime(row.at, locale()), (row.kind === "refund" || row.kind === "adjustment") && row.reason ? ` · ${row.reason}` : "",
-            row.kind === "usage" && row.task_id
+              : t(`dashboard.kind.${row.kind}`),
+              (row.kind === "refund" || row.kind === "adjustment") && row.reason ? h("span.small", {}, ` · ${row.reason}`) : null),
+            h(`td.n.hours${row.seconds > 0 ? ".plus" : ""}`, {}, `${sign(row.seconds)}${hoursMinutes(Math.abs(row.seconds), t)}`),
+            h("td.n.after", { "data-label": t("dashboard.colBalance") }, after.has(row) ? hoursMinutes(after.get(row), t) : ""),
+            h("td.act", {}, row.kind === "usage" && row.task_id
               ? row.disputed
-                ? h("span", {}, t("dashboard.disputeSent"))
+                ? h("span.small", {}, t("dashboard.disputeSent"))
                 : h("button.linkbtn", { type: "button", onclick: () => disputeDialog(row, refresh), text: t("dashboard.dispute") })
-              : null))))
+              : null))))))
       : h("p.dim", {}, t("dashboard.feedEmpty")));
+}
+
+function planLine(view) {
+  const name = t(`pricing.planNames.${view.status === "trialing" ? "trial" : view.plan}`);
+  return h("p.small", {}, `${name} · ${t("dashboard.periodEnds", { date: shortDate(view.period_end, locale()) })}`);
 }
 
 export async function dashboardScreen(root, { navigate }) {
@@ -236,9 +293,10 @@ export async function dashboardScreen(root, { navigate }) {
         emptyBox(t("dashboard.noPlan"), h("a.btn", { href: "/start", "data-link": "" }, t("dashboard.startTrial"))));
       return;
     }
+    const feed = ledgerView.feed || [];
     // What the tasks of this period used, for the pace under the balance. A cheaper paid plan exists
     // below only Pro and Max, so only they get the downgrade hint.
-    const used = (ledgerView.feed || [])
+    const used = feed
       .filter((row) => row.kind === "usage")
       .reduce((sum, row) => sum - Number(row.seconds || 0), 0);
     const forecast = runoutForecast({
@@ -249,23 +307,23 @@ export async function dashboardScreen(root, { navigate }) {
       periodEnd: view.period_end,
       lowerable: view.plan === "pro" || view.plan === "max",
     });
+    const series = balanceSeries({ feed, balanceSeconds: view.balance_seconds, periodStart: view.period_start });
     replace(root, h("div.stack-lg", {},
-      h("h1.h2", {}, t("dashboard.title")),
+      h("div.page-head", {}, h("h1.h2", {}, t("dashboard.title")), planLine(view)),
       view.trial_reminder
         ? h("div.banner.warn", { role: "status" },
             h("p", {}, t("dashboard.trialBanner", { price: view.price_after_trial_usd })),
             h("p", {}, h("a.inline", { href: "/settings", "data-link": "" }, t("dashboard.toSettings"))))
         : null,
-      view.own_machine ? remoteCard(view, machines, reload) : hoursCard(view, config, reload, announce, forecast),
-      searchCard(searches, config, reload, announce),
-      machineCard(machines, view.own_machine, reload),
-      tasksCard(tasks, navigate),
-      feedCard(ledgerView.feed, reload),
-      h("section.card", {}, h("h2.h3", {}, t("dashboard.keyTitle")),
-        h("p.row", {}, key.set
-          ? modelLine(key)
-          : t("dashboard.keyNone"),
-          h("a.inline", { href: "/settings", "data-link": "" }, t("common.change")))),
+      h("div.dash", {},
+        view.own_machine
+          ? remoteCard(view, machines, reload)
+          : hoursCard({ view, config, refresh: reload, announce, forecast, series }),
+        machineCard(machines, view.own_machine, reload),
+        keyCard(key),
+        searchCard(searches, config, reload, announce),
+        tasksCard(tasks, navigate),
+        feedCard(feed, series.after, reload)),
       announce));
   };
   const reload = () => load().catch((error) => replace(root, errorBox(error, reload)));

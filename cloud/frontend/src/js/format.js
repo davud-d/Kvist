@@ -75,6 +75,35 @@ export function runoutForecast({ balanceSeconds, usedSeconds, planSeconds, perio
   return { tone: end - runout <= TIGHT_MS ? "tight" : "early", at: runout, used, total, projected };
 }
 
+/**
+ * The balance through the period, rebuilt from the ledger feed: the balance now, walked back
+ * through each row. Usage is grouped by task in the feed, so a task's whole charge lands at its
+ * last charge; the totals are exact, the shape between two tasks is not.
+ * Returns the points of a step line, [{ at (epoch ms), seconds }], from the period's start to
+ * `nowMs`, and for each feed row (newest first, as the feed lists them) the balance after it.
+ */
+export function balanceSeries({ feed, balanceSeconds, periodStart, nowMs = Date.now() }) {
+  const start = Date.parse(periodStart);
+  const rows = (feed || [])
+    .map((row) => ({ row, at: Date.parse(row.at), seconds: Number(row.seconds) || 0 }))
+    .filter((item) => Number.isFinite(item.at))
+    .sort((a, b) => b.at - a.at);
+  const after = new Map();
+  let balance = Math.max(0, Number(balanceSeconds) || 0);
+  for (const item of rows) {
+    after.set(item.row, balance);
+    item.after = balance;
+    balance -= item.seconds;
+  }
+  const points = [{ at: Number.isFinite(start) ? start : (rows.at(-1)?.at ?? nowMs), seconds: Math.max(0, balance) }];
+  for (const item of [...rows].reverse()) {
+    points.push({ at: item.at, seconds: Math.max(0, item.after - item.seconds) });
+    points.push({ at: item.at, seconds: Math.max(0, item.after) });
+  }
+  points.push({ at: Math.max(nowMs, points.at(-1).at), seconds: Math.max(0, Number(balanceSeconds) || 0) });
+  return { points, after };
+}
+
 /** A one-line command from Kvist's argv. */
 export function commandLine(args) {
   const command = args && args.command;
