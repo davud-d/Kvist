@@ -72,101 +72,83 @@
 
 main { display: block; }
 
-.cover, .toc, .ch, .colophon-in {
+.toc, .ch, .colophon-in {
   max-width: var(--sheet);
   margin-inline: auto;
   padding-inline: var(--pad);
 }
 
-/* -- the cover: a dictionary entry ----------------------------------------- */
+/* -- the start page: what it is and how to install it, in one screen ------- */
 
-/* The entry takes the margin and the text column, as a title page does; the
-   edition notes drop beside the install commands. At 1366x768 the first
-   command has to be on screen without scrolling. */
-.cover {
+.start, .band { max-width: var(--sheet); margin-inline: auto; padding-inline: var(--pad); }
+.start {
   display: grid;
-  grid-template-columns: var(--col-m) minmax(0, 1fr) minmax(0, 29em);
-  grid-template-areas:
-    "entry  entry   gate"
-    "margin install install";
-  column-gap: var(--gap);
-  row-gap: var(--s-6);
-  padding-top: clamp(28px, 4vw, 64px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: var(--s-6) calc(var(--gap) * 1.6);
+  align-items: start;
+  padding-top: clamp(32px, 5vw, 80px);
   padding-bottom: var(--s-8);
 }
-.cover-margin {
-  grid-area: margin;
-  padding-top: calc(var(--s-5) + 1px);
-  font: 400 var(--t-small)/1.55 var(--f-mono);
-  color: var(--ink-3);
-}
-.cover-margin div + div { margin-top: var(--s-4); }
-.cover-margin dt { color: var(--ink); }
-.entry { grid-area: entry; min-width: 0; }
 .word {
   font: 500 var(--t-word)/.8 var(--f-display);
   letter-spacing: -.04em;
   margin-left: -.06em;
 }
-.pron {
-  margin-top: .7em;
-  font-size: clamp(19px, 1.7vw, 23px);
-  color: var(--ink-2);
-}
-.pron span { color: var(--ink); }
-.pron i { color: var(--ink); }
-.senses {
-  margin-top: var(--s-4);
-  counter-reset: sense;
-  max-width: 30em;
-}
-.senses li {
-  counter-increment: sense;
-  position: relative;
-  padding-left: 1.5em;
-}
-.senses li::before {
-  content: counter(sense) ".";
-  position: absolute;
-  left: 0;
-  font-weight: 600;
-}
-.senses li + li { margin-top: var(--s-3); }
-.sense-main {
-  font-size: var(--t-lead);
-  line-height: 1.42;
-  letter-spacing: -.005em;
-}
-.cover-install {
-  grid-area: install;
-  border-top: 1px solid var(--ink);
-  padding-top: var(--s-5);
-}
-.cover-margin, .cover-install { position: relative; }
-.cover-margin { border-top: 1px solid var(--ink); }
-/* One command per line: at full width each fits on a single line of the
-   page, and a command that wraps mid-address is harder to trust. */
-.ci-cmds {
-  display: grid;
-  gap: var(--s-4);
-  max-width: 58em;
-}
-.ci-links {
+.start-lede {
   margin-top: var(--s-5);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2) var(--s-6);
-  font-style: italic;
+  font-size: var(--t-lead);
+  line-height: 1.4;
+  max-width: 22em;
 }
-@media (max-width: 1099px) {
-  .cover {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "entry" "margin" "gate" "install";
-    row-gap: var(--s-6);
-  }
-  .cover-margin { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); padding-top: 0; }
-  .cover-margin div + div { margin-top: 0; }
+.start-facts { margin-top: var(--s-4); font-size: var(--t-note); color: var(--ink-2); }
+.start-install { border-top: 1px solid var(--ink); padding-top: var(--s-4); margin-top: var(--s-3); }
+.start-h { font: 400 var(--t-small)/1.4 var(--f-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
+.start-h-next { margin-top: var(--s-6); }
+.start-note { margin-top: var(--s-3); font-size: var(--t-note); color: var(--ink-2); }
+.next { margin-top: var(--s-3); }
+.next li { display: grid; grid-template-columns: 1.8em minmax(0, 1fr); padding-block: 6px; }
+.next .step-n { font-size: 24px; }
+.start-more { margin-top: var(--s-4); }
+@media (max-width: 959px) {
+  .start { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The install command, one system at a time. */
+.it-tabs { display: none; }
+.js .it-tabs { display: flex; flex-wrap: wrap; gap: 0 var(--s-5); margin-top: var(--s-3); }
+.it-tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 0;
+  font: 400 var(--t-small)/1.2 var(--f-mono);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.it-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--rubric); }
+.it-panel { margin-top: var(--s-3); }
+.it-label { font: italic 400 var(--t-note)/1.4 var(--f-text); color: var(--ink-2); margin-bottom: 6px; }
+.js .it-label { display: none; }
+.js .it-panel:not(.on) { display: none; }
+
+/* A band below the start: a heading and its content, ruled off. */
+.band { padding-block: var(--s-7); border-top: 1px solid var(--rule); }
+.band-h { font: 500 var(--t-h2)/1.05 var(--f-display); letter-spacing: -.02em; }
+.band-text { margin-top: var(--s-3); max-width: 36em; color: var(--ink-2); }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-5) var(--gap); margin-top: var(--s-5); }
+.why div { border-top: 1px solid var(--ink); padding-top: var(--s-3); }
+.why dt { font-weight: 600; }
+.why dd { margin-top: var(--s-1); color: var(--ink-2); }
+@media (max-width: 1099px) { .why { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 559px) { .why { grid-template-columns: minmax(0, 1fr); } }
+.band .run { margin-top: var(--s-5); max-width: 62em; }
+.band-links p + p { margin-top: var(--s-2); }
+.band-links { font-size: var(--t-lead); }
+.colophon-short .colophon-in { display: block; }
+.colophon-short .colophon-in > * { margin-top: var(--s-2); }
+
+/* The gate as a figure inside a chapter of /how/. */
+.ch .gate { grid-area: auto; grid-column: 1; margin-top: 0; max-width: 34em; }
 
 /* -- commands: what the reader types, in red ------------------------------- */
 

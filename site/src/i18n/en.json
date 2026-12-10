@@ -13,51 +13,63 @@
     "ogAlt": "Kvist: a coding agent you run yourself"
   },
   "nav": {
-    "skip": "Skip to the contents",
-    "label": "The manual",
+    "skip": "Skip to the install command",
+    "label": "Kvist",
     "contents": "Contents",
-    "install": "Install",
+    "install": "Install guide",
+    "how": "How it works",
     "cloud": "Cloud",
-    "source": "Source",
-    "theme": "Switch between paper and carbon",
-    "themePaper": "Paper",
-    "themeCarbon": "Carbon",
-    "running": "a manual",
-    "cover": "The entry"
+    "source": "GitHub",
+    "theme": "Switch between light and dark",
+    "themePaper": "Light",
+    "themeCarbon": "Dark",
+    "running": "how it works",
+    "cover": ""
   },
   "langbar": {
-    "text": "This manual is also in Russian.",
+    "text": "This page is also in Russian.",
     "go": "Read it in Russian",
     "dismiss": "Dismiss"
   },
-  "cover": {
-    "pron": "/kvɪst/",
-    "pos": "noun",
-    "origin": "from Swedish",
-    "sense1": "A twig; also the knot a twig leaves in wood.",
-    "sense2": "A coding agent for the terminal. It works in one folder of your computer, with [[a model you choose]], and [[asks you]] before it runs anything you would want to know about.",
-    "margin": [
-      {
-        "term": "Edition {version}",
-        "text": "printed {month}"
-      },
-      {
-        "term": "Free software",
-        "text": "MIT licence, the source is public"
-      },
-      {
-        "term": "Runs on",
-        "text": "Linux and Windows; macOS without guarantees"
-      }
+  "home": {
+    "lede": "A coding agent for your terminal. Describe the task in plain words — Kvist reads your code, makes the changes and checks that they work.",
+    "facts": "Free and open source · works with any AI model · Linux, Windows, macOS",
+    "installTitle": "Install with one command",
+    "tabUnix": "Linux / macOS",
+    "tabWin": "Windows",
+    "tabsLabel": "Your system",
+    "installNote": "No Python and no admin rights needed. Nothing is installed until you confirm.",
+    "nextTitle": "Then",
+    "next": [
+      "Open your project folder in a terminal and type `kvist`.",
+      "Pick an AI provider and paste your key — or sign in with ChatGPT Plus/Pro.",
+      "Write what you want done. Kvist asks before anything risky."
     ],
-    "installUnix": "To install on Linux or macOS, type:",
-    "installWin": "On Windows, in PowerShell:",
-    "guide": "Step by step, with screenshots",
-    "agent": "Or ask your coding agent to do it",
-    "source": "Read the source"
+    "guide": "Step-by-step guide with screenshots →",
+    "whyTitle": "Why Kvist",
+    "why": [
+      { "term": "Any model", "text": "OpenAI, Anthropic, DeepSeek, OpenRouter and {providers} providers in all. Cheap and free models work too." },
+      { "term": "Asks before it acts", "text": "Deleting files, git push, installing packages — you answer yes or no." },
+      { "term": "Undo everything", "text": "`/revert` puts back every file it changed." },
+      { "term": "Yours, not ours", "text": "No telemetry and no account with us. MIT licence, the code is public." }
+    ],
+    "demoTitle": "See it work",
+    "demoText": "A real run, unedited: Kvist builds a small Python project from one request. 43 seconds.",
+    "cloud": "Don’t want to install anything? Kvist Cloud runs it on a machine of its own (early access) →",
+    "how": "How Kvist works inside, with links to the code →",
+    "footer": "Kvist is free software under the MIT licence. This page has no trackers and loads nothing from other sites."
+  },
+  "howPage": {
+    "meta": {
+      "title": "How Kvist works",
+      "description": "How Kvist turns a request into changes, what it will not do, how undo works, which models it supports and every address it can contact — each claim linked to the code."
+    },
+    "h1": "How Kvist works",
+    "lede": "For the curious: what happens between your request and the changed files. Every claim links to the file in the repository that makes it true.",
+    "back": "← Back to the start"
   },
   "gate": {
-    "caption": "Fig. 1.",
+    "caption": "Fig. 2.",
     "folder": "folder",
     "role": "role",
     "sandbox": "sandbox",
@@ -149,24 +161,6 @@
         "n": "5",
         "title": "What leaves your machine",
         "text": "every address, and when"
-      },
-      {
-        "id": "run",
-        "n": "6",
-        "title": "A real run",
-        "text": "two recordings, unedited"
-      },
-      {
-        "id": "install",
-        "n": "7",
-        "title": "Install",
-        "text": "one command, no administrator rights"
-      },
-      {
-        "id": "cloud",
-        "n": "8",
-        "title": "Kvist Cloud",
-        "text": "if you would rather not run it yourself"
       }
     ]
   },
@@ -174,7 +168,7 @@
     "title": "How a request becomes a change",
     "lead": "You write what you want in plain words. Kvist gives the request a role, asks your model what to do next, and carries out every step through one executor. The results go back to the model, and the loop turns until the work is done or something needs you.",
     "figure": {
-      "caption": "Fig. 2.",
+      "caption": "Fig. 1.",
       "text": "The loop. The red part is yours: the executor stops and asks you there.",
       "request": "your request",
       "router": "a role",

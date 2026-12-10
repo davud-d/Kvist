@@ -160,6 +160,21 @@ function setupJournal() {
   });
 }
 
+/* -- the install command: the visitor's own system first ------------------ */
+
+function setupInstallTabs() {
+  const box = document.querySelector("[data-install-tabs]");
+  if (!box) return;
+  const tabs = [...box.querySelectorAll("[data-os]")];
+  const panels = [...box.querySelectorAll("[data-os-panel]")];
+  const show = (id) => {
+    for (const tab of tabs) tab.setAttribute("aria-selected", String(tab.dataset.os === id));
+    for (const panel of panels) panel.classList.toggle("on", panel.dataset.osPanel === id);
+  };
+  for (const tab of tabs) tab.addEventListener("click", () => show(tab.dataset.os));
+  show(/windows/i.test(navigator.userAgent) ? "win" : "unix");
+}
+
 /* -- boot ------------------------------------------------------------------- */
 
 setupTheme();
@@ -168,6 +183,7 @@ setupRunningHead();
 setupCopy();
 setupClips();
 setupJournal();
+setupInstallTabs();
 
 const gate = document.querySelector("[data-gate]");
 if (gate) mountGate(gate, { reducedMotion });

@@ -231,34 +231,85 @@ function gate(t) {
   </figure>`;
 }
 
-function cover(t, facts) {
-  const c = t.cover;
-  const vars = { version: esc(facts.version), month: esc(facts.month[t.lang]) };
-  return `<section class="cover" aria-labelledby="word">
-    <dl class="cover-margin">
-      ${c.margin.map((item) => `<div><dt>${fill(item.term, vars)}</dt><dd>${fill(item.text, vars)}</dd></div>`).join("\n      ")}
-    </dl>
-    <div class="entry">
-      <h1 class="word" id="word">Kvist</h1>
-      <p class="pron"><span>${esc(c.pron)}</span> <i>${esc(c.pos)}</i>, ${esc(c.origin)}</p>
-      <ol class="senses">
-        <li>${inline(c.sense1)}</li>
-        <li class="sense-main">${inline(c.sense2)}</li>
-      </ol>
-    </div>
-    ${gate(t)}
-    <div class="cover-install">
-      <div class="ci-cmds">
-        ${command(t, t.install.steps[0].cmd, c.installUnix)}
-        ${command(t, t.install.steps[1].cmd, c.installWin)}
+/* -- the start page: what it is, how to install it, why, a real run -------- */
+
+/** The install command, one system at a time. All panels are in the markup so the
+    page works without a script; main.js turns them into tabs and opens the one
+    for the visitor's system. */
+function installTabs(t) {
+  const h = t.home;
+  const agent = t.install.agent;
+  const panels = [
+    { id: "unix", label: h.tabUnix, body: command(t, t.install.steps[0].cmd) },
+    { id: "win", label: h.tabWin, body: command(t, t.install.steps[1].cmd) },
+    {
+      id: "agent",
+      label: "Claude Code / Codex",
+      body: `<div class="cmd cmd-prose"><div class="cmd-row">
+        <code class="cmd-text" tabindex="0">${esc(agent.prompt)}</code>
+        <button class="cmd-copy" type="button" data-copy="${esc(agent.prompt)}" data-done="${esc(t.installPage.copied)}"
+                aria-label="${esc(agent.copyLabel)}" hidden>${esc(t.installPage.copy)}</button>
+      </div></div>`,
+    },
+  ];
+  return `<div class="it" data-install-tabs>
+      <div class="it-tabs" role="tablist" aria-label="${esc(h.tabsLabel)}">
+        ${panels.map((panel, index) => `<button type="button" role="tab" id="it-${panel.id}" aria-controls="itp-${panel.id}" aria-selected="${index === 0}" data-os="${panel.id}">${esc(panel.label)}</button>`).join("\n        ")}
       </div>
-      <p class="ci-links">
-        <a href="${esc(t.dir)}install/">${esc(c.guide)}</a>
-        <a href="#agent">${esc(c.agent)}</a>
-        <a href="${REPO}">${esc(c.source)}</a>
-      </p>
+      ${panels.map((panel) => `<div class="it-panel" role="tabpanel" id="itp-${panel.id}" aria-labelledby="it-${panel.id}" data-os-panel="${panel.id}">
+        <p class="it-label">${esc(panel.label)}</p>
+        ${panel.body}
+      </div>`).join("\n      ")}
+    </div>`;
+}
+
+function home(t, facts) {
+  const h = t.home;
+  const vars = { providers: facts.providers.total };
+  return `<section class="start" aria-labelledby="word">
+    <div class="start-head">
+      <h1 class="word" id="word">Kvist</h1>
+      <p class="start-lede">${esc(h.lede)}</p>
+      <p class="start-facts">${esc(h.facts)}</p>
     </div>
+    <div class="start-install" id="install">
+      <h2 class="start-h">${esc(h.installTitle)}</h2>
+      ${installTabs(t)}
+      <p class="start-note">${esc(h.installNote)}</p>
+      <h2 class="start-h start-h-next">${esc(h.nextTitle)}</h2>
+      <ol class="next">
+        ${h.next.map((line, index) => `<li><span class="step-n">${index + 1}</span><span>${inline(line)}</span></li>`).join("\n        ")}
+      </ol>
+      <p class="start-more"><a href="${esc(t.dir)}install/">${esc(h.guide)}</a></p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="why-h">
+    <h2 class="band-h" id="why-h">${esc(h.whyTitle)}</h2>
+    <dl class="why">
+      ${h.why.map((item) => `<div><dt>${esc(item.term)}</dt><dd>${inline(item.text, vars)}</dd></div>`).join("\n      ")}
+    </dl>
+  </section>
+
+  <section class="band" aria-labelledby="demo-h">
+    <h2 class="band-h" id="demo-h">${esc(h.demoTitle)}</h2>
+    <p class="band-text">${esc(h.demoText)}</p>
+    ${runFigure(t)}
+  </section>
+
+  <section class="band band-links">
+    <p><a href="${esc(CLOUD_URL)}" rel="noopener">${esc(h.cloud)}</a></p>
+    <p><a href="${esc(t.dir)}how/">${esc(h.how)}</a></p>
   </section>`;
+}
+
+function footer(t) {
+  return `<footer class="colophon colophon-short">
+  <div class="colophon-in">
+    <p>${esc(t.home.footer)}</p>
+    <p><a href="${REPO}">github.com/davud-d/Kvist</a></p>
+  </div>
+</footer>`;
 }
 
 function contents(t, vars) {
@@ -404,41 +455,36 @@ function runFigure(t) {
     </figure>`;
 }
 
-function installBody(t, vars) {
-  const i = t.install;
-  return `<ol class="steps">
-      ${i.steps
-        .map(
-          (step, index) => `<li class="step"><span class="step-n">${index + 1}</span><div><p class="step-term">${esc(step.term)}</p>${
-            step.cmd ? command(t, step.cmd) : `<p>${inline(step.text, vars)}</p>`
-          }</div></li>`,
-        )
-        .join("\n      ")}
-    </ol>
-    <div class="row"><div class="agent-ask" id="agent">
-      <p class="step-term">${esc(i.agent.term)}</p>
-      <p>${esc(i.agent.text)}</p>
-      <div class="cmd cmd-prose"><div class="cmd-row">
-        <code class="cmd-text" tabindex="0">${esc(i.agent.prompt)}</code>
-        <button class="cmd-copy" type="button" data-copy="${esc(i.agent.prompt)}" data-done="${esc(t.installPage.copied)}"
-                aria-label="${esc(i.agent.copyLabel)}" hidden>${esc(t.installPage.copy)}</button>
-      </div></div>
-      <p><a href="/install.md">${esc(i.agent.link)}</a></p>
-    </div>
-    <div class="note" role="note"><span class="note-head">${esc(i.reqTitle)}</span><ul>${i.req.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div></div>
-    <div class="row"><p><a class="more" href="${esc(t.dir)}install/">${esc(i.more)} →</a></p><div class="note" role="note"><span>${esc(i.alt)}</span></div></div>`;
-}
-
-function cloudBody(t, vars) {
-  const c = t.cloud;
-  return `${c.rows.map((item) => row(item, vars)).join("\n    ")}
-    <div class="row"><p class="erratum"><b class="term">${esc(c.honest.split(":")[0])}:</b>${esc(c.honest.slice(c.honest.indexOf(":") + 1))}</p></div>
-    <div class="row"><p><a class="more" href="${esc(CLOUD_URL)}" rel="noopener">${esc(c.link)} →</a></p></div>`;
-}
-
-/* -- the front page ------------------------------------------------------ */
+/* -- the pages ----------------------------------------------------------- */
 
 export function render({ t, css, buildId, facts }) {
+  const links = `<a href="${esc(t.dir)}install/">${esc(t.nav.install)}</a>
+      <a href="${esc(t.dir)}how/">${esc(t.nav.how)}</a>
+      <a href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.nav.cloud)}</a>`;
+  return tidy(`<!DOCTYPE html>
+<html lang="${esc(t.lang)}" class="no-js home" data-offer="${esc(t.other.lang)}">
+<head>
+${head({ t, css, meta: t.meta, path: t.dir, otherPath: t.other.dir })}
+</head>
+<body>
+<a class="skip" href="#install">${esc(t.nav.skip)}</a>
+${masthead({ t: { ...t, nav: { ...t.nav, running: "" } }, home: t.dir, links })}
+${langbar(t, t.other.dir)}
+<main>
+  ${home(t, facts)}
+</main>
+${footer(t)}
+<script type="module" src="/assets/app.js?v=${buildId}"></script>
+</body>
+</html>
+`);
+}
+
+/** How it works: the manual for the curious, every claim cited to the code. */
+export function renderHow({ t, css, buildId, facts }) {
+  const page = t.howPage;
+  const path = `${t.dir}how/`;
+  const otherPath = `${t.other.dir}how/`;
   const vars = {
     providers: facts.providers.total,
     reads: facts.limits.reads,
@@ -456,7 +502,8 @@ export function render({ t, css, buildId, facts }) {
     chapter(
       t,
       "boundary",
-      `${t.boundary.rows.map((item) => row(item, vars)).join("\n    ")}
+      `<div class="row">${gate(t)}</div>
+    ${t.boundary.rows.map((item) => row(item, vars)).join("\n    ")}
     ${boundaryTable(t)}
     <div class="row"><p class="erratum"><b class="term">${esc(t.boundary.limits.term)}.</b> ${esc(t.boundary.limits.text)}</p></div>`,
       vars,
@@ -464,22 +511,23 @@ export function render({ t, css, buildId, facts }) {
     chapter(t, "journal", `${journalFigure(t)}\n    ${t.journal.rows.map((item) => row(item, vars)).join("\n    ")}`, vars),
     chapter(t, "models", `${providersFigure(t, facts, vars)}\n    ${t.models.rows.map((item) => row(item, vars)).join("\n    ")}`, vars),
     chapter(t, "outbound", `${outboundTable(t, facts)}\n    ${t.outbound.rows.map((item) => row(item, vars)).join("\n    ")}`, vars),
-    chapter(t, "run", `${runFigure(t)}\n    <div class="row"><p>${esc(t.run.where)}</p></div>`, vars),
-    chapter(t, "install", installBody(t, vars), vars),
-    chapter(t, "cloud", cloudBody(t, vars), vars),
   ];
 
   return tidy(`<!DOCTYPE html>
-<html lang="${esc(t.lang)}" class="no-js" data-offer="${esc(t.other.lang)}">
+<html lang="${esc(t.lang)}" class="no-js how" data-offer="${esc(t.other.lang)}">
 <head>
-${head({ t, css, meta: t.meta, path: t.dir, otherPath: t.other.dir })}
+${head({ t, css, meta: page.meta, path, otherPath })}
 </head>
 <body>
-<a class="skip" href="#contents">${esc(t.nav.skip)}</a>
+<a class="skip" href="#contents">${esc(t.nav.contents)}</a>
 ${masthead({ t, home: t.dir, links })}
-${langbar(t, t.other.dir)}
+${langbar(t, otherPath)}
 <main>
-  ${cover(t, facts)}
+  <section class="ch ch-first" aria-labelledby="how-h">
+    <h1 class="ch-h" id="how-h">${esc(page.h1)}</h1>
+    <p class="ch-lead">${esc(page.lede)}</p>
+    <p><a class="more" href="${esc(t.dir)}">${esc(page.back)}</a></p>
+  </section>
   ${contents(t, vars)}
   ${chapters.join("\n\n  ")}
 </main>
@@ -575,7 +623,6 @@ ${masthead({ t: { ...t, nav: { ...t.nav, running: page.running } }, home: t.dir,
 ${langbar(t, otherPath)}
 <main>
   <section class="ch ch-first" aria-labelledby="install-h">
-    <p class="ch-n" aria-hidden="true">§ 7</p>
     <h1 class="ch-h" id="install-h">${esc(page.h1)}</h1>
     <p class="ch-lead">${esc(page.lede)}</p>
     <div class="row">

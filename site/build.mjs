@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { citedPaths, render, renderInstall, SITE, BOOT } from "./src/template.mjs";
+import { citedPaths, render, renderHow, renderInstall, SITE, BOOT } from "./src/template.mjs";
 import { loadFacts } from "./src/data.mjs";
 import { resolveRequest } from "./tools/static-path.mjs";
 
@@ -47,7 +47,7 @@ const BUDGET = {
 };
 
 /* Every page the site publishes, for the sitemap. */
-const PATHS = ["/", "/ru/", "/install/", "/ru/install/"];
+const PATHS = ["/", "/ru/", "/install/", "/ru/install/", "/how/", "/ru/how/"];
 
 const KB = (n) => `${(n / 1024).toFixed(1)} KB`;
 const gz = (data) => gzipSync(Buffer.from(data), { level: 9 }).length;
@@ -159,6 +159,7 @@ async function main() {
       `${prefix}install/index.html`,
       renderInstall({ t, css, buildId }),
     );
+    write(`${locale} how`, `${prefix}how/index.html`, renderHow({ t, css, buildId, facts }));
   }
   checkCitations();
 
