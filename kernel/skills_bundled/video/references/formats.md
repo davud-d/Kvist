@@ -44,8 +44,10 @@ The delivery encode from `references/ffmpeg.md`, with these per target:
 | Archive / hand-off to an editor | ProRes 422 HQ `-c:v prores_ks -profile:v 3` in `.mov`, or the delivery at `-crf 12` | PCM 48 kHz 24-bit |
 
 Always `-movflags +faststart` for MP4 and MOV that will be streamed, and the bt709 tags.
-Hardware encoders (`h264_nvenc`, `h264_videotoolbox`) are fast but lower quality at the same
-size; use them for previews, not deliveries, unless time matters more.
+The graphics card's encoder (NVENC, VAAPI, Quick Sync, AMF, VideoToolbox) is many times
+faster and a little less efficient per megabyte; `encoders.py` picks the one this computer
+can use, and when to prefer it is in `references/ffmpeg.md` § The graphics card. HEVC in MP4
+needs `-tag:v hvc1` for Apple players.
 
 ## Loudness by destination
 

@@ -150,7 +150,8 @@ def main():
     if video.get("pix_fmt") not in ("yuv420p", "yuvj420p"):
         warn.append(f"pix_fmt {video.get('pix_fmt')}: many players and phones want yuv420p")
     if "?" in tags or "unknown" in tags:
-        warn.append("colour is untagged: players guess the matrix; tag bt709 on export")
+        warn.append("colour is untagged or half tagged: players guess; end the chain with "
+                    "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
     if video.get("sample_aspect_ratio") not in (None, "1:1", "0:1"):
         warn.append(f"non-square pixels (SAR {video['sample_aspect_ratio']}): set setsar=1")
     if w % 2 or h % 2:

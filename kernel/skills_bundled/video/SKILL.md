@@ -85,9 +85,11 @@ you can apply it to cases the rule does not name.
   and AAC joined at segment edges adds gaps and clicks.
 - **Colour is explicit.** RGB pictures (PNG, frames from Python or a browser)
   become YUV with the bt709 matrix (`scale=out_color_matrix=bt709:out_range=tv`)
-  and the output is tagged bt709. FFmpeg's default here is the old SD matrix:
-  measured, brand orange `#FF5A00` comes back as `#FF6200` in players that assume
-  HD. HDR sources are tone-mapped, not passed through an SDR encode.
+  and every delivery is tagged bt709 with the `setparams` filter. FFmpeg's default
+  here is the old SD matrix: measured, brand orange `#FF5A00` comes back as
+  `#FF6200` in players that assume HD; and the output options `-color_primaries`
+  alone no longer reach the file. HDR sources are tone-mapped, not passed through
+  an SDR encode.
 - **Fonts are files.** Give `drawtext` a `fontfile=` and `subtitles` a `fontsdir=`
   with the font copied into `video/fonts/`. Without one FFmpeg silently draws a
   fallback face, the most generated-looking thing on screen, and Cyrillic may
@@ -160,6 +162,12 @@ or the material. Spend boldness in one place and keep the rest quiet.
   a memory cap) and a long render dies of signal 24 or 25. A heavy command with no
   `timeout` may run up to 6 hours and becomes a background job after 90 s; its
   output reaches you as it runs.
+- **The graphics card.** The Linux sandbox hides it unless the command carries
+  `"gpu": true`; the result's `gpu_note` then says which card the command got, or
+  that there is none or its driver is not loaded. `encoders.py`
+  (`references/ffmpeg.md` § The graphics card) tests the card's encoders, says why
+  each one failed, and falls back to the CPU: no card means a slower render, never
+  a failed one. Tell the person in plain words when their card or driver is the reason.
 - **The sandbox** sees the workspace and the system runtime (FFmpeg, fonts in
   `/usr/share/fonts`), not the person's home or the network. Tools installed in
   the home folder (a `whisper` in `~/.local/bin`) need `"home": true`; downloads

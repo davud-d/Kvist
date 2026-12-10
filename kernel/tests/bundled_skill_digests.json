@@ -7,14 +7,14 @@
   "desktop": {"version": "0.2.2", "digest": "sha256:733606961b9bbe698c1a1ba5251b74cff57ab47ee79d11abfd33eae909a23f5c"},
   "documents": {"version": "0.1.1", "digest": "sha256:ea2179111f836b3dc23b6f8e749de5b54b6d56ffd46d8b0b9c45846514921eba"},
   "gmail": {"version": "0.3.0", "digest": "sha256:c464f6b407fd66dacc37736996ba21917965295ddd76e0061e34d6eac13caf34"},
-  "kvist_docs": {"version": "0.1.15", "digest": "sha256:ae79bbd1ef5264f9146813328cc40ca4fea01b3db5a8cf0bf23ac226a298f224"},
+  "kvist_docs": {"version": "0.1.16", "digest": "sha256:f6327fd5291f600b6c8884ffdcd9b86707eec49ff3b25dc77205521546d26cb4"},
   "project_overview": {"version": "0.1.0", "digest": "sha256:7c44b6c7f01f9c8572afca0fac233849b003ebcd05c1e101d44f1aec316f3190"},
   "self_review": {"version": "0.1.0", "digest": "sha256:4831eb3be42c90080555c8c6cb126636c630e4930565688bd79d9a81d4624176"},
   "skill_authoring": {"version": "0.2.0", "digest": "sha256:0ac3f8d2d991df5f0ee44ca198f5f39390d93213bad82dd962467e4803a0d212"},
   "static_checks": {"version": "0.1.0", "digest": "sha256:f87caff902a36e93bd1bbf7b4e47455bd4a0deda80e89224f2b4878397f91b73"},
   "telegram": {"version": "0.3.1", "digest": "sha256:c13d3ef0d2bd24b689fdad91dc51fdf079e18f53236c0cd2dc230294e0da0f3a"},
   "test_runner": {"version": "0.1.0", "digest": "sha256:2dfdc712ed0694fb35f11f1cf1d5bc9e7d1c289a62552fc76ec2a6818149a03f"},
-  "video": {"version": "0.1.0", "digest": "sha256:95ca35be8fbb222c9cf4e70ee1ff5f49e3dd695e614618cc49f5b2a6a24e0e46"},
+  "video": {"version": "0.1.1", "digest": "sha256:7e637c38af6ff1046b6c0704b830276195480347a316e7247bb3c0e5a5f6563a"},
   "visualize": {"version": "0.1.1", "digest": "sha256:667c906dac7c1c9bc811fedc1774fca52db7c01099dad99fb0fda4b4b37cbe9d"},
   "website": {"version": "0.1.0", "digest": "sha256:96362129daf190f5588ba705a624aa1c023ffaddca506e9c97657b576b3deb10"}
 }

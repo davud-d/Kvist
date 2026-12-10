@@ -145,8 +145,9 @@ from PIL import Image, ImageDraw
 W, H, FPS, N = 1920, 1080, 30, 90
 enc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
     "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "14",
-    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "video/build/bar.mp4"],
+    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+           "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+    "-c:v", "libx264", "-crf", "14", "video/build/bar.mp4"],
     stdin=subprocess.PIPE)
 for n in range(N):
     p = min(n / 45, 1)

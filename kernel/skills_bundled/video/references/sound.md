@@ -119,8 +119,11 @@ first = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", src, "-af",
 m = json.loads(re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", first).group(0))
 f = (f"loudnorm=I={target}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
      f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
+codec = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+    "-of", "csv=p=0", src], capture_output=True, text=True).stdout.strip()
+tag = ["-tag:v", "hvc1"] if codec == "hevc" else []  # Apple players refuse HEVC in MP4 under the default tag
 subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src, "-af", f,
-    "-ar", "48000", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dst], check=True)
+    "-ar", "48000", "-c:v", "copy", *tag, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dst], check=True)
 ```
 
 Save it as `video/tools/loudness.py` and run `python3 video/tools/loudness.py
