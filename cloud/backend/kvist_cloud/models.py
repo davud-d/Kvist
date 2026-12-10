@@ -301,6 +301,8 @@ class Export(Base):
     upload_token_hash: Mapped[str] = mapped_column(String(64), default="")
     size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     error: Mapped[str] = mapped_column(String(300), default="")
+    # A JSON list of files of the task's folder (the files the agent made); empty for the whole folder.
+    paths: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 

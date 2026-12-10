@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import tarfile
+import zipfile
 from pathlib import Path
 
 from kvist_runner.config import load_config
-from kvist_runner.workspace import write_archive
+from kvist_runner.workspace import chosen_files, write_archive, write_chosen
 
 
 def write_config(path: Path, **extra) -> Path:
@@ -50,3 +51,24 @@ def test_archive_of_one_project_keeps_its_dotfiles(tmp_path):
     write_archive(project, target)
     with tarfile.open(target) as archive:
         assert "project/.git/HEAD" in archive.getnames()
+
+
+def test_chosen_files_stay_inside_the_project(tmp_path):
+    home = tmp_path / "kvist"
+    project = home / "project"
+    (project / "docs").mkdir(parents=True)
+    (project / "docs" / "a.md").write_text("a")
+    (project / "b.txt").write_text("b")
+    (home / ".kvist").mkdir()
+    (home / ".kvist" / "config.json").write_text("secret")
+    (project / "link").symlink_to(home / ".kvist" / "config.json")
+    paths = ["docs/a.md", str(project / "b.txt"), "./b.txt", "../.kvist/config.json", "link", "docs", "gone.txt"]
+    chosen = chosen_files(project, paths)
+    assert [name for _real, name in chosen] == ["docs/a.md", "b.txt"]
+
+    target = tmp_path / "out.zip"
+    write_chosen(chosen, target, alone=False)
+    with zipfile.ZipFile(target) as archive:
+        assert archive.read("docs/a.md") == b"a" and archive.namelist() == ["docs/a.md", "b.txt"]
+    write_chosen(chosen[1:], target, alone=True)
+    assert target.read_bytes() == b"b"

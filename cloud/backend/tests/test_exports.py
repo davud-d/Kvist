@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import tarfile
+import zipfile
 
 from conftest import dev_login, eventually, make_task, settle
 from sqlalchemy import select
@@ -36,6 +37,44 @@ def test_task_and_machine_archives_with_a_real_runner(live_stack):
         stack.http.get(f"/api/exports/{whole['id']}").json()), timeout=30)
     with tarfile.open(fileobj=io.BytesIO(stack.http.get(done["download_url"]).content)) as archive:
         assert f"work/task-{task_id}/hello.txt" in archive.getnames()
+
+
+def _ready(stack, export_id):
+    return eventually(lambda: (lambda body: body if body["status"] == "ready" else None)(
+        stack.http.get(f"/api/exports/{export_id}").json()), timeout=30)
+
+
+def test_the_files_the_agent_made_come_back_alone_with_a_real_runner(live_stack):
+    stack = live_stack()
+    _machine_id, task_id = _start_hanging_task(stack, goal="quick")
+    eventually(lambda: _status(stack, task_id) == TaskStatus.DONE, timeout=30)
+
+    one = stack.http.post(f"/api/tasks/{task_id}/export", json={"paths": ["hello.txt"]}).json()
+    download = stack.http.get(_ready(stack, one["id"])["download_url"])
+    assert 'filename="hello.txt"' in download.headers["content-disposition"]
+    assert download.content == b"hello from the cloud\n"
+
+    # Only what lies in the task's folder and still exists is packed; a path out of it is not an error, just absent.
+    paths = ["hello.txt", "./hello.txt", "../../etc/passwd", "/etc/hostname", "gone.txt"]
+    several = stack.http.post(f"/api/tasks/{task_id}/export", json={"paths": paths}).json()
+    download = stack.http.get(_ready(stack, several["id"])["download_url"])
+    assert f"kvist-task-{task_id}-files.zip" in download.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        assert archive.namelist() == ["hello.txt"]
+
+    missing = stack.http.post(f"/api/tasks/{task_id}/export", json={"paths": ["../outside.txt"]}).json()
+    failed = eventually(lambda: (lambda body: body if body["status"] == "failed" else None)(
+        stack.http.get(f"/api/exports/{missing['id']}").json()), timeout=30)
+    assert failed["error"] == "nothing_to_export"
+
+
+def test_a_list_of_files_is_checked_before_it_reaches_the_machine(client_factory):
+    client = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    settle(client)
+    assert client.post("/api/tasks/1/export", json={"paths": []}).status_code == 422
+    assert client.post("/api/tasks/1/export", json={"paths": [""]}).status_code == 422
+    assert client.post("/api/tasks/1/export", json={"paths": ["a"], "extra": 1}).status_code == 422
 
 
 def test_export_of_a_task_with_no_folder_fails_plainly(live_stack):

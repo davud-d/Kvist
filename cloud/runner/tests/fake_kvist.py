@@ -15,6 +15,7 @@ The goal text picks the script:
   say          answers with how many earlier messages of this conversation it remembers (sessions are files)
   screen N     opens a virtual desktop (a loopback viewer behind a secret token, like Kvist's own) for N seconds
   steps        thinks, reads two files and writes one, then streams its answer word by word
+  files        writes three new files (one in a folder), answers, done
 Never calls a model, never touches the network.
 """
 from __future__ import annotations
@@ -141,14 +142,20 @@ def screen_event(server: ThreadingHTTPServer, state: str) -> dict:
             "frame_url": "" if closed else f"{base}/frame.jpg?t={SCREEN_TOKEN}"}
 
 
-def write_result(workspace: Path, step: int) -> None:
-    (workspace / "hello.txt").write_text("hello from the cloud\n", encoding="utf-8")
-    emit({"type": "step", "step": step, "action_type": "write_file", "action_args": {"path": "hello.txt"},
-          "action_description": "writes hello.txt", "call_id": f"c{step}", "batch_id": "b1", "user_message": "",
+def write_result(workspace: Path, step: int, path: str = "hello.txt", text: str = "hello from the cloud\n") -> None:
+    """A write_file of a new file, with the events the core sends for it."""
+    target = workspace / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    lines = text.splitlines()
+    emit({"type": "step", "step": step, "action_type": "write_file", "action_args": {"path": path},
+          "action_description": f"writes {path}", "call_id": f"c{step}", "batch_id": "b1", "user_message": "",
           "thought": "", "plan_step": "working", "reasoning_seconds": 0})
-    emit({"type": "action_result", "step": step, "action_type": "write_file", "ok": True, "summary": "Wrote 1 line",
-          "output": "", "exit_code": None, "path": "hello.txt", "first_line": 1, "lines_added": 1,
-          "lines_removed": 0, "patch": "--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello from the cloud\n",
+    patch = f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+    emit({"type": "action_result", "step": step, "action_type": "write_file", "ok": True,
+          "summary": f"Wrote {len(lines)} lines", "output": "", "exit_code": None, "path": path, "first_line": 1,
+          "lines_added": len(lines), "lines_removed": 0, "patch": patch,
+          "file_delta": {"added": len(lines), "removed": 0, "created": True, "changed": True},
           "call_id": f"c{step}", "batch_id": "b1"})
 
 
@@ -250,6 +257,12 @@ def run_turn(goal: str, workspace: Path) -> None:
             return
     if script == "steps":
         stream_steps(workspace)
+        return
+    if script == "files":
+        write_result(workspace, 1, "notes2.txt", "hello again\n")
+        write_result(workspace, 2, "notes3.txt", "hello once more\n")
+        write_result(workspace, 3, "notes/plan.md", "# Plan\n\n- one\n- two\n")
+        finish("Made notes2.txt, notes3.txt and notes/plan.md.")
         return
     if script == "bg":
         emit({"type": "job_started", "job_id": "job_1", "command": ["sleep", words[1] if len(words) > 1 else "2"],

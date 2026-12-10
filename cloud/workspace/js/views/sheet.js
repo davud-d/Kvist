@@ -1,9 +1,10 @@
-// The agent's live screen opens beside the chat. Other sheets open from the rail or task header.
+// The agent's live screen opens beside the chat. Other sheets open from the rail, the task header, or a file card.
 
 import { onAccount } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { animate, finished } from "../motion.js";
+import { madeFileView } from "./items.js";
 import { helpers } from "../panels/helpers.js";
 import { hours } from "../panels/hours.js";
 import { jobs } from "../panels/jobs.js";
@@ -19,7 +20,24 @@ function serverAndHours(el) {
   fill(el, top, bottom);
 }
 
+// "file:<item id>:<index>": one of the files a turn made, from the card under the answer.
+function madeFile(sheet) {
+  const [, itemId, index] = sheet.kind.split(":");
+  const item = active()?.items.find((x) => x.kind === "files" && x.id === Number(itemId));
+  return item?.files[Number(index)] ?? null;
+}
+
+function renderMadeFile(el, sheet) {
+  const entry = madeFile(sheet);
+  // Painted once per task and file: the text does not change, and a repaint would lose the person's scroll.
+  const key = `${active()?.id}|${sheet.kind}`;
+  if (el.dataset.shown === key) return;
+  el.dataset.shown = key;
+  fill(el, entry ? [h("div", { class: "dialog-path" }, entry.path), ...madeFileView(entry)] : null);
+}
+
 const KINDS = {
+  file: { title: (sheet) => madeFile(sheet)?.path.split("/").pop() ?? t("file"), render: renderMadeFile },
   server: { title: () => t("server and hours"), render: serverAndHours, account: true },
   screen: { title: () => t("screen"), render: (el) => screen.render(active(), el) },
   helpers: { title: () => t("helpers"), render: (el) => helpers.render(active(), el) },
@@ -46,6 +64,7 @@ export function mountSheet(root) {
     }
     if (!shown) show();
     document.getElementById("app").classList.toggle("has-screen", sheet.kind === "screen");
+    if (shown?.kind !== sheet.kind) delete body.dataset.shown;
     shown = sheet;
     title.textContent = kind.title(sheet);
     kind.render(body, sheet);
@@ -61,6 +80,7 @@ export function mountSheet(root) {
     shown = null;
     document.getElementById("app").classList.remove("has-sheet", "has-screen");
     fill(body);
+    delete body.dataset.shown;
     await finished(animate(root, [{ transform: "none", opacity: 1 }, { transform: "translateX(16px)", opacity: 0 }], { ms: 160, fill: "forwards" }));
     if (!store.sheet) root.hidden = true;
     root.getAnimations().forEach((animation) => animation.cancel());

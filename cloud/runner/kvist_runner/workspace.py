@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Work folders: a project's, or one per task for older tasks; optionally a clone of a repository; and archives."""
+"""Work folders: a project's, or one per task for older tasks; optionally a clone of a repository; and archives
+of a folder or of chosen files of it."""
 from __future__ import annotations
 
 import asyncio
 import base64
 import os
 import re
+import shutil
 import tarfile
+import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -94,6 +97,40 @@ async def prepare(
         reason = "repo_access" if any(sign in detail for sign in _ACCESS_REFUSED) else "clone_failed"
         raise WorkspaceError(reason, detail[-300:])
     return folder
+
+
+def chosen_files(folder: Path, paths: list[str]) -> list[tuple[Path, str]]:
+    """The regular files among ``paths`` that lie inside ``folder``, each with its name relative to it.
+
+    The paths are the ones the agent wrote, relative to the folder or absolute; a path that leaves the folder
+    (``..``, a symlink out of it, the home directory with Kvist's credentials) or no longer names a file is left out.
+    """
+    root = folder.resolve()
+    kept: dict[str, Path] = {}
+    for raw in paths:
+        try:
+            real = (root / raw).resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if not real.is_relative_to(root) or not real.is_file():
+            continue
+        kept.setdefault(real.relative_to(root).as_posix(), real)
+    return [(real, name) for name, real in kept.items()]
+
+
+def write_chosen(files: list[tuple[Path, str]], target: Path, *, alone: bool) -> int:
+    """The one file asked for as itself (``alone``), otherwise a .zip of them under their names in the folder.
+
+    ``alone`` follows the request, not what was found: the server names the download by what it asked for.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if alone:
+        shutil.copyfile(files[0][0], target)
+        return target.stat().st_size
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+        for real, name in files:
+            archive.write(real, arcname=name)
+    return target.stat().st_size
 
 
 def write_archive(source: Path, target: Path, *, skip_hidden: bool = False) -> int:

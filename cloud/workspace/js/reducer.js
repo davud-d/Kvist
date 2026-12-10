@@ -50,6 +50,8 @@ export function createAgent(id, workspace, session = "") {
     context: { tokens: 0, limit: 0 },
     spend: { input: 0, output: 0 },
     changed: new Map(),
+    // The files this turn made, by path, with the calls that wrote them; shown as cards when the turn ends.
+    made: new Map(),
     closed: null,
     // A core on a server that another frontend drives: its notice stands where the composer was and
     // Enter takes over. Null for a driver and for a core on this machine.
@@ -103,6 +105,7 @@ export function clearFeed(agent) {
   agent.streams.clear();
   agent.calls.clear();
   agent.changed.clear();
+  agent.made.clear();
   agent.rev++;
 }
 
@@ -188,6 +191,29 @@ function noteWrite(agent, call) {
     removed: was.removed + (call.removed ?? 0),
     writes: was.writes + 1,
   });
+}
+
+// A file counts as made by the turn when the core says it did not exist before the turn touched it
+// (`file_delta.created`); a later write that leaves no change (the file deleted again) takes it back.
+function noteMade(agent, call, delta) {
+  if (!call.path) return;
+  if (call.actionType === "delete_file") {
+    agent.made.delete(call.path);
+    return;
+  }
+  if (!delta) return;
+  const made = agent.made.get(call.path);
+  if (!delta.created || !delta.changed) {
+    agent.made.delete(call.path);
+    return;
+  }
+  if (made) made.calls.push(call);
+  else agent.made.set(call.path, { path: call.path, calls: [call] });
+}
+
+function showMade(agent) {
+  if (agent.made.size) push(agent, { kind: "files", files: [...agent.made.values()] });
+  agent.made = new Map();
 }
 
 function applyEffects(agent, name, effects = {}) {
@@ -326,6 +352,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       call.removed = ev.lines_removed ?? null;
       call.patch = ev.patch ?? null;
       if (ev.ok && WRITES.has(call.actionType)) noteWrite(agent, call);
+      if (ev.ok) noteMade(agent, call, ev.file_delta);
       touch(agent, call);
       return;
     }
@@ -421,6 +448,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       return;
     case "turn_end":
       settleStreams(agent);
+      showMade(agent);
       agent.dialogs = [];
       for (const call of agent.calls.values()) {
         if (call.phase !== "run") continue;

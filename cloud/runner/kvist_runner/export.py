@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Pack a folder of this machine and upload it to the server with the export's one-time token."""
+"""Pack a folder of this machine, or the chosen files of a task's folder, and upload it to the server with the
+export's one-time token."""
 from __future__ import annotations
 
 import asyncio
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from .workspace import WorkspaceError, folder_for, write_archive
+from .workspace import WorkspaceError, chosen_files, folder_for, write_archive, write_chosen
 
 log = logging.getLogger("kvist_runner.export")
 UPLOAD_TIMEOUT_SECONDS = 3600.0
@@ -34,18 +35,26 @@ async def run_export(runner, message: dict) -> None:
     except WorkspaceError:
         _failed(runner, export_id, "bad_folder")
         return
-    archive = runner.config.root / "exports" / f"{export_id}.tar.gz"
+    archive = runner.config.root / "exports" / f"{export_id}.part"
     if not source.is_dir():
         _failed(runner, export_id, "nothing_to_export")
         return
+    paths = [str(path) for path in message.get("paths") or []]
+    chosen = chosen_files(source, paths) if task_id and paths else []
+    if paths and not chosen:
+        _failed(runner, export_id, "nothing_to_export")
+        return
     try:
-        await asyncio.to_thread(write_archive, source, archive, skip_hidden=not task_id)
+        if chosen:
+            await asyncio.to_thread(write_chosen, chosen, archive, alone=len(paths) == 1)
+        else:
+            await asyncio.to_thread(write_archive, source, archive, skip_hidden=not task_id)
         async with httpx.AsyncClient(timeout=UPLOAD_TIMEOUT_SECONDS) as client:
             response = await client.put(
                 str(message["upload_url"]),
                 content=_chunks(archive),
                 headers={"Authorization": f"Bearer {message['upload_token']}",
-                         "Content-Type": "application/gzip"},
+                         "Content-Type": "application/octet-stream"},
             )
         if response.status_code != 200:
             raise RuntimeError(f"upload refused (HTTP {response.status_code})")

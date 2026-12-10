@@ -143,6 +143,18 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .item-artifact img, .artifact-image { max-width: 420px; display: block; border-radius: var(--r-md); }
 .artifact-caption { margin-top: 6px; font-size: var(--t-sm); color: var(--dim); }
 
+/* The files a turn made: a card each, under the answer; "Download all" under them when there are several. */
+.item-files { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
+.file-card { display: flex; align-items: center; gap: var(--s3); width: min(100%, 520px); padding: 12px 10px 12px 14px; border-radius: var(--r-md); background: var(--surface-2); cursor: pointer; transition: background var(--d-hover) ease; }
+@media (hover: hover) and (pointer: fine) { .file-card:hover { background: var(--select); } }
+.file-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.file-mark { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--raise); color: var(--dim); }
+.file-name { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.file-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.file-name small { color: var(--dim); font-size: var(--t-sm); }
+.files-all { margin-top: 2px; }
+.diff-line .line-no { display: inline-block; min-width: 3em; padding-right: 1.2em; color: var(--faint); text-align: right; user-select: none; }
+
 /* A block of work: one quiet line when it is over, the calls under it while it runs or when opened. */
 .item-work { display: flex; flex-direction: column; }
 .work-head { display: inline-flex; align-self: flex-start; align-items: center; gap: var(--s2); max-width: 100%; padding: 5px 10px 5px 6px; margin-left: -6px; border: 0; border-radius: var(--r-sm); cursor: pointer; background: transparent; color: var(--dim); font-size: var(--t-ui); text-align: left; }

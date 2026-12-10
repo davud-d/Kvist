@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Archive export of a machine's files (all task folders) or of one task's folder.
+"""Archive export of a machine's files (all task folders), of one task's folder, or of chosen files of it.
+
+Chosen files are the ones the agent made in a task: one comes back as itself, several as a .zip.
 
 The runner packs the folder and uploads it with an HTTP PUT carrying a one-time token; the
 browser then downloads it. Going through the runner, not the provider, keeps it the same on any
@@ -8,12 +10,16 @@ hosting.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import mimetypes
 import secrets
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import FileResponse
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,21 +28,45 @@ from .db import get_db, session_scope
 from .errors import ApiError, not_found
 from .machines import live_machine, owned_machine, spawn, wake
 from .models import Export, Machine, Project, Task, User
-from .validation import RowId
+from .validation import InputModel, RowId
 
 log = logging.getLogger("kvist_cloud.exports")
 router = APIRouter()
 CHUNK = 1024 * 1024
 # Above the largest plan's disk: an upload past it is not an archive of that machine.
 MAX_ARCHIVE_BYTES = 160 * 1024 ** 3
+# A turn of an agent rarely makes more than a few dozen files; the runner checks every path again.
+MAX_PATHS = 500
+
+
+class ChosenFiles(InputModel):
+    paths: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(min_length=1, max_length=MAX_PATHS)
 
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def archive_path(app: FastAPI, export_id: int) -> Path:
-    return app.state.settings.data_dir / "exports" / f"{export_id}.tar.gz"
+def archive_path(app: FastAPI, export: Export) -> Path:
+    suffix = ".files" if export.paths else ".tar.gz"
+    return app.state.settings.data_dir / "exports" / f"{export.id}{suffix}"
+
+
+def _chosen(export: Export) -> list[str]:
+    return json.loads(export.paths) if export.paths else []
+
+
+def _download_name(export: Export) -> tuple[str, str]:
+    """The file name and media type the browser saves it under."""
+    chosen = _chosen(export)
+    if len(chosen) == 1:
+        name = PurePosixPath(chosen[0]).name or "file"
+        return name, mimetypes.guess_type(name)[0] or "application/octet-stream"
+    if chosen:
+        return f"kvist-task-{export.task_id}-files.zip", "application/zip"
+    if export.task_id:
+        return f"kvist-task-{export.task_id}.tar.gz", "application/gzip"
+    return f"kvist-machine-{export.machine_id}.tar.gz", "application/gzip"
 
 
 def export_view(export: Export) -> dict[str, object]:
@@ -66,6 +96,7 @@ def _request_message(app: FastAPI, db: Session, export: Export) -> dict[str, obj
         "export_id": export.id,
         "task_id": export.task_id,
         "folder": _task_folder(db, export.task_id),
+        "paths": _chosen(export),
         "upload_url": f"{app.state.settings.public_url}/gateway/exports/{export.id}",
         "upload_token": token,
     }
@@ -92,8 +123,11 @@ def on_export_done(app: FastAPI, machine_id: int, message: dict) -> None:
         export.error = str(message.get("error", "failed"))[:300]
 
 
-async def _start(app: FastAPI, db: Session, user: User, machine: Machine, task_id: int | None) -> dict[str, object]:
-    export = Export(user_id=user.id, machine_id=machine.id, task_id=task_id, status="pending")
+async def _start(
+    app: FastAPI, db: Session, user: User, machine: Machine, task_id: int | None, paths: list[str] | None = None
+) -> dict[str, object]:
+    chosen = json.dumps(list(dict.fromkeys(paths))) if paths else ""
+    export = Export(user_id=user.id, machine_id=machine.id, task_id=task_id, status="pending", paths=chosen)
     db.add(export)
     db.flush()
     message = _request_message(app, db, export)
@@ -116,7 +150,11 @@ async def export_machine(
 
 @router.post("/api/tasks/{task_id}/export", status_code=202)
 async def export_task(
-    task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    task_id: RowId,
+    request: Request,
+    body: ChosenFiles | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
     task = db.get(Task, task_id)
     if task is None or task.user_id != user.id:
@@ -124,7 +162,7 @@ async def export_task(
     machine = live_machine(db, user.id)
     if machine is None or machine.id != task.machine_id:
         raise ApiError(410, "machine_gone", "The machine of this task was deleted. / Машина этой задачи удалена.")
-    return await _start(request.app, db, user, machine, task.id)
+    return await _start(request.app, db, user, machine, task.id, body.paths if body else None)
 
 
 def _owned_export(db: Session, user: User, export_id: int) -> Export:
@@ -144,11 +182,11 @@ def download_export(
     export_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     export = _owned_export(db, user, export_id)
-    path = archive_path(request.app, export.id)
+    path = archive_path(request.app, export)
     if export.status != "ready" or not path.exists():
         raise not_found("archive")
-    name = f"kvist-task-{export.task_id}.tar.gz" if export.task_id else f"kvist-machine-{export.machine_id}.tar.gz"
-    return FileResponse(path, media_type="application/gzip", filename=name)
+    name, media_type = _download_name(export)
+    return FileResponse(path, media_type=media_type, filename=name)
 
 
 @router.put("/gateway/exports/{export_id}")
@@ -165,9 +203,9 @@ async def upload_export(export_id: RowId, request: Request) -> dict[str, bool]:
             and bool(token)
             and secrets.compare_digest(export.upload_token_hash, _hash(token))
         )
-    if not valid:
+        target = archive_path(app, export) if valid else None
+    if target is None:
         raise ApiError(403, "forbidden", "Not allowed.")
-    target = archive_path(app, export_id)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".part")
     size = 0

@@ -74,6 +74,10 @@ start work, see what is happening, come back to earlier work. There are no stand
   it opens below the chat. You can watch the agent's pointer, close the preview with Esc and reopen it from
   the task header. The preview only receives pictures. The server, hours, helpers and background commands
   have their own on-demand sheets (`js/views/sheet.js`).
+* **Files the agent made** stand as cards under the turn's answer (`kind: "files"` in `js/reducer.js`: a file counts
+  when the core's `file_delta` says it did not exist before the turn, and one deleted again drops out). A card opens
+  the file's text in the side sheet and downloads it alone; with several, "Download all" fetches just these files as
+  one `.zip`, not the whole folder (`js/downloads.js`, `POST /api/tasks/{id}/export` with `paths`).
 
 ## How it looks
 

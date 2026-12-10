@@ -124,6 +124,12 @@ socket. The runner packs the folder into a `.tar.gz` and uploads it with an HTTP
 the machine token. The browser polls the export and downloads it. Export goes through the
 runner, not the provider, so it works the same on any hosting.
 
+A task's export may name files: `{"paths": [...]}` (at most 500), the files the agent made in a turn, as the
+workspace's file cards send them. They travel as `paths` in the `export` message; the runner keeps only regular
+files inside the task's folder (relative or absolute paths, no `..` or symlink out of it) and uploads one file as
+itself or several as a `.zip` under their names in the folder. The download is named after the file, or
+`kvist-task-<id>-files.zip`. When none of them is left the export fails with `nothing_to_export`.
+
 ### Sign in with ChatGPT (`chatgpt.py`)
 
 The customer's ChatGPT plan can pay for their model instead of an API key. The sign-in runs on the server, so

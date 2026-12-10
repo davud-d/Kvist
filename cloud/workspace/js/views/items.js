@@ -8,6 +8,9 @@ import { familyOf, highlightLine } from "../highlight.js";
 import { counted, t } from "../i18n.js";
 import { renderMarkdown } from "../markdown.js";
 import { animate, enter, finished, playing } from "../motion.js";
+import { DownloadError, downloadFiles } from "../downloads.js";
+import { active, setSheet } from "../store.js";
+import { toast } from "./toast.js";
 
 // How long a finished write stays open before it folds.
 const FOLD_AFTER_MS = 2000;
@@ -408,6 +411,77 @@ function paintNote(el, item) {
   fill(el, h("span", {}, item.text));
 }
 
+const baseName = (path) => String(path).split("/").pop();
+
+function fileLabel(path) {
+  const name = baseName(path);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? { title: name.slice(0, dot), type: name.slice(dot + 1).toUpperCase() } : { title: name, type: t("file") };
+}
+
+// The button stays where it is while the machine packs the files; its words say so, and a failure says why.
+async function fetchFiles(button, paths, busy) {
+  const was = [...button.childNodes];
+  button.disabled = true;
+  fill(button, busy);
+  try {
+    await downloadFiles(active()?.cloud?.id, paths);
+  } catch (error) {
+    if (error instanceof DownloadError) toast(t(error.reason === "nothing_to_export" ? "files gone" : "download failed"), "error");
+    else toast(error.localized ?? String(error), "error");
+  } finally {
+    button.disabled = false;
+    fill(button, ...was);
+  }
+}
+
+function fileCard(item, entry, index) {
+  const { title, type } = fileLabel(entry.path);
+  const save = h("button", { class: "btn icon-only", type: "button", title: t("download"), "aria-label": `${t("download")} ${baseName(entry.path)}` }, icon("download", 18));
+  save.addEventListener("click", (event) => {
+    event.stopPropagation();
+    fetchFiles(save, [entry.path], spinner());
+  });
+  const open = () => setSheet({ kind: `file:${item.id}:${index}` });
+  const card = h("div", { class: "file-card", role: "button", tabindex: "0", title: entry.path, onclick: open },
+    h("span", { class: "file-mark" }, icon("file", 18)),
+    h("span", { class: "file-name" }, h("b", {}, title), h("small", {}, type)),
+    save);
+  card.addEventListener("keydown", (event) => {
+    if (event.target === card && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      open();
+    }
+  });
+  return card;
+}
+
+// The files the agent made in a turn, under its answer: each opens beside the chat and downloads alone; with
+// several, one button fetches them all as a .zip, and only them, not the whole folder.
+function paintFiles(el, item) {
+  const paths = item.files.map((entry) => entry.path);
+  const all = paths.length > 1
+    ? h("button", { class: "btn files-all", type: "button" }, icon("download", 16), h("span", {}, t("download all")))
+    : null;
+  all?.addEventListener("click", () => fetchFiles(all, paths, h("span", {}, t("preparing files"))));
+  fill(el, item.files.map((entry, index) => fileCard(item, entry, index)), all);
+}
+
+/** A made file for the side sheet: its text as the turn first wrote it, then each later change as a diff. */
+export function madeFileView(entry) {
+  const [first, ...later] = entry.calls;
+  const family = familyOf(entry.path);
+  const rows = [];
+  for (const line of String(first.patch ?? "").split("\n")) {
+    if (!line.startsWith("+") || line.startsWith("+++")) continue;
+    const row = h("div", { class: "diff-line ctx" }, h("span", { class: "line-no" }, String(rows.length + 1)));
+    row.insertAdjacentHTML("beforeend", highlightLine(line.slice(1), family));
+    rows.push(row);
+  }
+  const text = first.actionType === "write_file" ? h("div", { class: "diff file-text" }, rows) : fileBody(first);
+  return [text, ...later.map((call) => fileBody(call))];
+}
+
 function paintArtifact(el, item) {
   const picture = item.preview ? h("img", { class: "artifact-image", src: item.preview, alt: item.caption || item.name }) : null;
   fill(el, picture, h("div", { class: "artifact-caption" }, item.caption || item.name));
@@ -423,4 +497,5 @@ const PAINT = {
   error: paintError,
   note: paintNote,
   artifact: paintArtifact,
+  files: paintFiles,
 };
