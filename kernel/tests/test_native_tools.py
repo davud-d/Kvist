@@ -932,19 +932,20 @@ def test_a_stream_of_bare_call_headers_is_asked_again_without_streaming(agent_fa
     assert sent == [True, False, False]
 
 
-def test_a_call_names_its_stage_and_the_stage_never_reaches_the_action_arguments():
+@pytest.mark.parametrize(("stage", "expected"), [(1, 1), ("0", 0), ("1", 1)])
+def test_a_call_names_its_stage_and_the_stage_never_reaches_the_action_arguments(stage, expected):
     turn = NativeTurn("", tool_calls=[
-        ToolCall("c1", "read_file", json.dumps({"path": "a.py", "stage": 1})),
+        ToolCall("c1", "read_file", json.dumps({"path": "a.py", "stage": stage})),
         ToolCall("c2", "read_file", json.dumps({"path": "b.py"})),
     ])
 
     first, second = calls_from_turn(turn)
 
-    assert (first.stage, first.arguments) == (1, {"path": "a.py"})
+    assert (first.stage, first.arguments) == (expected, {"path": "a.py"})
     assert (second.stage, second.arguments) == (None, {"path": "b.py"})
 
 
-@pytest.mark.parametrize("stage", [-1, 1.5, "1", True])
+@pytest.mark.parametrize("stage", [-1, 1.5, "-1", "1.5", "later", True])
 def test_a_stage_that_is_not_a_whole_number_from_zero_is_an_error_of_that_call(stage):
     turn = NativeTurn("", tool_calls=[ToolCall("c1", "read_file", json.dumps({"path": "a.py", "stage": stage}))])
 

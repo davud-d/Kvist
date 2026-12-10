@@ -739,12 +739,20 @@ def _call_request(call: ToolCall, number: int) -> ToolCallRequest:
         return ToolCallRequest(
             call.call_id, call.name, None, f"Tool call {number} was not run: arguments of {call.name} must be a JSON object."
         )
-    stage = value.pop(STAGE_KEY, None)
+    raw_stage = value.pop(STAGE_KEY, None)
+    stage = raw_stage
+    # Some providers quote numeric arguments even with an integer schema.
+    if isinstance(raw_stage, str) and re.fullmatch(r"[0-9]+", raw_stage):
+        try:
+            stage = int(raw_stage)
+        except ValueError:
+            # A string beyond Python's integer conversion limit is invalid.
+            stage = -1
     # bool is an int in Python, and "stage": true would otherwise read as stage 1.
     if stage is not None and (isinstance(stage, bool) or not isinstance(stage, int) or stage < 0):
         return ToolCallRequest(
             call.call_id, call.name, None,
-            f"Tool call {number} was not run: stage of {call.name} must be a whole number from 0, got {stage!r}.",
+            f"Tool call {number} was not run: stage of {call.name} must be a whole number from 0, got {raw_stage!r}.",
         )
     return ToolCallRequest(call.call_id, call.name, value, stage=stage)
 
