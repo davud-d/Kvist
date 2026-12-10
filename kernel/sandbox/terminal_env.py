@@ -13,6 +13,7 @@ from pathlib import Path
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.sandbox import validated_external_tool_path
 from kernel.sandbox.terminal_paths import _is_relative_to
+from kernel.sandbox.terminal_rules import split_chain
 from kernel.sandbox.terminal_trust import _is_trusted_system_directory
 from kernel.sandbox.terminal_types import HardDenyError
 
@@ -24,6 +25,7 @@ _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _IDENTITY_TIMEOUT_SECONDS = 5.0
 # The git subcommands that put a person's name on what they make.
 _GIT_AUTHORING_COMMANDS = frozenset({"commit", "merge", "rebase", "cherry-pick", "revert", "tag", "pull", "am", "notes"})
+_GIT_GLOBAL_OPTIONS_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"})
 _SECRET_ENV_RE = re.compile(
     r"(?:^|_)(?:"
     r"API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_?KEY|"
@@ -175,9 +177,13 @@ def git_identity_env(command: list[str], work_dir: Path, workspace: Path) -> dic
     The blank HOME hides ``~/.gitconfig``: git then has no identity, refuses to commit, and the obvious
     way out is to write somebody's name into the repository. The person's own git, asked in the same
     folder, answers as it would in their shell (repository, ``includeIf``, global config).
+    A chain counts when any of its commands authors: ``git checkout -b x && git commit`` commits too.
     """
-    if canonical_executable_name(command[0]) != "git" or len(command) < 2 or command[1] not in _GIT_AUTHORING_COMMANDS:
+    segments, _operators = split_chain(command)
+    authoring_dirs = [d for d in (_git_authoring_dir(s, work_dir) for s in segments) if d is not None]
+    if not authoring_dirs:
         return {}
+    work_dir = authoring_dirs[0]
     git = shutil.which("git")
     if git is None or _is_relative_to(Path(git).resolve(), workspace):
         return {}
@@ -197,6 +203,29 @@ def git_identity_env(command: list[str], work_dir: Path, workspace: Path) -> dic
         if done.returncode == 0 and value:
             identity[f"GIT_AUTHOR_{field_name}"] = identity[f"GIT_COMMITTER_{field_name}"] = value
     return identity
+
+
+def _git_authoring_dir(command: list[str], work_dir: Path) -> Path | None:
+    """The folder a ``git`` command authors in, or None when it authors nothing.
+
+    Global options come before the subcommand (``git -C sub -c k=v commit``), and ``-C`` moves
+    the folder whose config names the author.
+    """
+    if not command or canonical_executable_name(command[0]) != "git":
+        return None
+    folder = work_dir
+    index = 1
+    while index < len(command) and command[index].startswith("-"):
+        option = command[index]
+        if option in _GIT_GLOBAL_OPTIONS_WITH_VALUE and index + 1 < len(command):
+            if option == "-C":
+                folder = folder / command[index + 1]
+            index += 2
+            continue
+        index += 1
+    if index < len(command) and command[index] in _GIT_AUTHORING_COMMANDS:
+        return folder
+    return None
 
 
 def _explicit_child_env_names() -> set[str]:

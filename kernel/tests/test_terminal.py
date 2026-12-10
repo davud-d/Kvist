@@ -1042,3 +1042,8 @@ def test_a_sandboxed_commit_carries_the_persons_name_that_the_blank_home_hides(t
     assert git_identity_env(["git", "status"], workspace, workspace) == {}
     git("config", "user.name", "Repo Ann")
     assert git_identity_env(["git", "commit"], workspace, workspace)["GIT_AUTHOR_NAME"] == "Repo Ann"
+    # A commit later in a chain, or behind git's global options, authors just the same.
+    chained = ["git", "checkout", "-b", "x", "&&", "git", "-c", "core.quotepath=off", "commit", "-m", "m"]
+    assert git_identity_env(chained, workspace, workspace)["GIT_COMMITTER_NAME"] == "Repo Ann"
+    assert git_identity_env(["git", "-C", ".", "commit"], workspace, workspace)["GIT_AUTHOR_NAME"] == "Repo Ann"
+    assert git_identity_env(["git", "status", "&&", "git", "log"], workspace, workspace) == {}
