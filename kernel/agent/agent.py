@@ -52,6 +52,7 @@ from kernel.session.agent_logging import (
 from kernel.agent import scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import memory_model, memory_prompt_section
+from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
 from kernel.context.git_facts import GitFacts
@@ -342,6 +343,7 @@ class LocalAgent:
             self.current_session = load_active_session(self)
         self.executor.set_active_session(self.current_session)
         self._session_history: list[dict[str, Any]] = []
+        self._permission_journal = PermissionJournal()
         # Set by restore_session_document / rename_session; None until a title
         # exists (generated in the background, or set by hand via /rename).
         self._session_title: str | None = None
@@ -723,6 +725,7 @@ class LocalAgent:
     def _note_auto_decision(self, decision: dict[str, str]) -> None:
         # Looked up per call: each run replaces the RunState.
         self._state.auto_decisions.append(decision)
+        self._permission_journal.add(self.current_session, {"record": "permission", **decision})
 
     @property
     def auto_approval(self) -> bool:

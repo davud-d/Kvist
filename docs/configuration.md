@@ -300,9 +300,13 @@ The classifier sees your request and follow-ups, your standing preferences from
 memory (the ones only you can set, so "commit at the end" also covers a task that
 does not say it), the earlier turns of the session
 (what you asked and what the agent answered, so a bare "continue" has content),
-the repository's `KVIST.md`, and
-the agent's own short summaries of its recent steps (not the commands it ran or
-what the tools returned), besides the action itself. The question to you shows a
+the repository's `KVIST.md`,
+the agent's own short summaries of its recent steps, and the session's journal:
+every tool call with its arguments and what came back, and every approval question
+with the answer, its own and yours (including what it left to you and what you
+decided), besides the action itself. The journal holds the newest records that fit
+about 15 000 tokens; an older or very large one is listed without its arguments
+and output. It starts empty when Kvist starts or you switch sessions. The question to you shows a
 countdown, red for the last 3 seconds (Ink and the classic terminal). When nobody
 can be asked (no terminal, no frontend) an unsure answer is a refusal at once, which
 is what you want for a run on a server that you read the report of in the evening.
@@ -340,9 +344,9 @@ plain address, never one with a query string or fragment, and a fetch is always
 allowed once, never remembered.
 
 Within one task the classifier keeps a single conversation that is only ever added
-to. The first call carries the request, the earlier turns, `KVIST.md` and the
-agent's step summaries; a later call sends only what is new since the last answer
-(a longer request, changed instructions, newer steps) and the actions waiting, and
+to. The first call carries the request, the earlier turns, `KVIST.md`, the
+agent's step summaries and the journal; a later call sends only what is new since the last answer
+(a longer request, changed instructions, newer steps, newer journal records) and the actions waiting, and
 the answers so far stay in the history. Every call therefore starts with the same
 text as the one before, so a provider's prompt cache can read it instead of
 charging for it again. A new task, a request that is not an extension of the old

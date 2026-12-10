@@ -6,7 +6,8 @@ import time
 
 import pytest
 
-from kernel.agent.agent_tools import memory_service
+from kernel.agent.agent_tools import auto_classifier, memory_service
+from kernel.agent.permission_journal import PermissionJournal
 from kernel.protocol.event_session import EventApprovalGate
 from kernel.protocol.frontend_protocol import FrontendChannel, InputClosedEvent
 from kernel.sandbox.approvals import ApprovalTimedOut
@@ -1187,3 +1188,77 @@ def test_auto_mode_is_never_offered_an_always_allow_rule(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     terminal._offer_allow_rule(["npm", "test"])
+
+
+# ── the session journal ──────────────────────────────────────────────
+
+def test_the_journal_reaches_the_classifier_once_and_only_what_is_new_after():
+    classifier, scene, calls = conversation()
+    journal = PermissionJournal()
+    scene.background = lambda: Background(journal=journal.newest("s", len, 10_000))
+    classifier._background = scene.background
+    journal.add("s", {"record": "call", "command": "playerctl -l", "result": "spotify"})
+    classifier.classify([Question("command", "playerctl next")])
+
+    journal.add("s", {"record": "permission", "decision": "person_refused", "subject": "playerctl stop"})
+    classifier.classify([Question("command", "playerctl play")])
+
+    first, second = calls[0][-1]["content"], calls[1][-1]["content"]
+    assert "playerctl -l" in first and "spotify" in first
+    assert "person_refused" in second and "playerctl -l" not in second
+
+
+def test_a_record_too_large_keeps_its_command_and_drops_the_output():
+    journal = PermissionJournal()
+    journal.add("s", {"record": "call", "command": "cat big.log", "result": "x" * 5000})
+    journal.add("s", {"record": "call", "command": "ls", "result": "a b"})
+
+    (first, last) = journal.newest("s", len, 600)
+
+    assert "cat big.log" in first[1] and "xxx" not in first[1] and "left_out" in first[1]
+    assert "a b" in last[1]
+
+
+def test_another_session_starts_an_empty_journal():
+    journal = PermissionJournal()
+    journal.add("one", {"record": "call"})
+
+    assert journal.newest("two", len, 600) == ()
+
+
+def test_what_the_person_decided_is_noted():
+    gate, person, _ = gate_with(verdicts(("unsure", "cannot tell")), person=Person(answer=False))
+    logged: list = []
+    gate.notify = logged.append
+
+    gate.confirm_command(["npm", "publish"], "why")
+
+    assert [item["decision"] for item in logged] == ["unsure", "person_refused"]
+
+
+def test_the_agent_gives_the_classifier_the_calls_and_decisions_of_the_session(agent_factory):
+    from kernel.agent.agent_runtime import register_feedback
+    from kernel.protocol.protocol import Action, AgentCommand
+
+    agent = agent_factory()
+    sent: list = []
+
+    def ask(messages):
+        sent.append(messages)
+        return verdicts(("allow", "ok"))
+
+    classifier = auto_classifier(agent)
+    classifier._ask = ask
+    command = AgentCommand(
+        plan_step="", action=Action(type="run_shell", args={"command": ["playerctl", "-l"]}, description="list")
+    )
+    register_feedback(agent, 1, command, {
+        "ok": True, "action_type": "run_shell",
+        "data": {"command": ["playerctl", "-l"], "returncode": 0, "stdout": "spotify", "stderr": ""},
+    })
+    agent._note_auto_decision({"kind": "command", "decision": "deny", "subject": "playerctl stop", "reason": "no"})
+
+    classifier.classify([Question("command", "playerctl next")])
+
+    user = sent[0][-1]["content"]
+    assert "playerctl -l" in user and "spotify" in user and "playerctl stop" in user

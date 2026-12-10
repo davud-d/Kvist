@@ -131,6 +131,9 @@ class Background:
     # The person's standing preferences from memory, newest first. Without them a rule the person set for
     # all their work ("commit at the end") read as something nobody asked for, and its action was denied.
     preferences: tuple[str, ...] = ()
+    # The session's journal as (number, JSON record), oldest first: every tool call with what came
+    # back, and every approval question with what the classifier or the person answered.
+    journal: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +149,7 @@ class _Conversation:
     instructions: str
     preferences: tuple[str, ...]
     steps: frozenset[str]
+    journal_seen: int  # number of the newest journal record sent
     turns: tuple[dict[str, str], ...]
     size: int  # characters in ``turns``
 
@@ -236,6 +240,7 @@ class Classifier:
             return _Conversation(
                 request, background.earlier, background.instructions, background.preferences,
                 seen | frozenset(background.steps),
+                max([before.journal_seen if before is not None else 0, *(n for n, _ in background.journal)]),
                 (*history, turn, {"role": "assistant", "content": reply}),
                 (before.size if before is not None else 0) + len(user) + len(reply),
             )
@@ -255,7 +260,13 @@ def _opening(request: str, background: Background) -> str:
         user += background.instructions + "\n\n"
     if background.steps:
         user += _untrusted("agent_step_summaries", json.dumps(list(background.steps), ensure_ascii=False)) + "\n\n"
+    if background.journal:
+        user += "The session journal, oldest first:\n" + _journal(background.journal) + "\n\n"
     return user
+
+
+def _journal(records: tuple[tuple[int, str], ...]) -> str:
+    return _untrusted("session_journal", "\n".join(text for _, text in records))
 
 
 def _continues(conversation: _Conversation, request: str, background: Background) -> bool:
@@ -286,6 +297,9 @@ def _update(conversation: _Conversation, request: str, background: Background) -
     steps = [step for step in background.steps if step not in conversation.steps]
     if steps:
         parts.append("New steps of the agent:\n" + _untrusted("agent_step_summaries", json.dumps(steps, ensure_ascii=False)))
+    records = tuple(item for item in background.journal if item[0] > conversation.journal_seen)
+    if records:
+        parts.append("New records of the session journal:\n" + _journal(records))
     if not parts:
         return ""
     return "New since your last answer:\n\n" + "\n\n".join(parts) + "\n\n"
@@ -577,7 +591,7 @@ class AutoApprovalGate:
         if outcome != "ask":
             return outcome == "allow"
         return self._ask_person(
-            lambda: self._inner.confirm_command(command, reason, timeout=USER_DECISION_SECONDS), False
+            question, lambda: self._inner.confirm_command(command, reason, timeout=USER_DECISION_SECONDS), False
         )
 
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
@@ -594,7 +608,8 @@ class AutoApprovalGate:
             return self._inner.confirm(title, body, question)
         self._note("confirm", "ask", title, "only the person may approve this")
         return self._ask_person(
-            lambda: self._inner.confirm(title, body, question, timeout=USER_DECISION_SECONDS), False
+            Question("confirm", title),
+            lambda: self._inner.confirm(title, body, question, timeout=USER_DECISION_SECONDS), False,
         )
 
     def confirm_capability(self, identity: str, title: str, body: str) -> bool:
@@ -610,7 +625,7 @@ class AutoApprovalGate:
         outcome = self._screen(question, may_allow=True)
         if outcome != "ask":
             return outcome == "allow"
-        return self._ask_person(ask_inner, False)
+        return self._ask_person(question, ask_inner, False)
 
     def confirm_fetch_domain(self, host: str, url: str, timeout: float | None = None) -> FetchDecision:
         if self.classifier is None:
@@ -623,7 +638,7 @@ class AutoApprovalGate:
         if outcome != "ask":
             return "once" if outcome == "allow" else "deny"
         return self._ask_person(
-            lambda: self._inner.confirm_fetch_domain(host, url, timeout=USER_DECISION_SECONDS), "deny"
+            question, lambda: self._inner.confirm_fetch_domain(host, url, timeout=USER_DECISION_SECONDS), "deny"
         )
 
     # -- classification -------------------------------------------------------
@@ -716,14 +731,20 @@ class AutoApprovalGate:
                     return Verdict("allow", f"matches the pattern '{pattern}' chosen at the start of the task")
         return None
 
-    def _ask_person(self, ask, on_timeout):
+    def _ask_person(self, question: Question, ask, on_timeout):
+        subject = question.subject.splitlines()[0]
         try:
-            return ask()
+            answer = ask()
         except ApprovalTimedOut:
             self._local.refusal = unanswered_text(int(USER_DECISION_SECONDS))
         except TerminalError:
             # A run nobody watches (no terminal, no frontend): waiting would be pointless.
             self._local.refusal = unanswered_text(None)
+        else:
+            refused = answer in (False, "deny")
+            self._note(question.kind, "person_refused" if refused else "person_allowed", subject, "")
+            return answer
+        self._note(question.kind, "person_did_not_answer", subject, "")
         return on_timeout
 
     def _report(self, question: Question, verdict: Verdict) -> None:

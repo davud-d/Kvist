@@ -399,7 +399,12 @@ def auto_classifier(agent: Any) -> Classifier:
         from kernel.context.system_context import workspace_instructions_context
 
         instructions = workspace_instructions_context(agent.executor.workspace, agent.executor.active_role)
-        return Background(instructions, tuple(recent_steps(agent)), earlier_turns(agent), standing_preferences(agent))
+        journal = agent._permission_journal.newest(
+            agent.current_session, agent._count_tokens, agent.config.aside_context_tokens
+        )
+        return Background(
+            instructions, tuple(recent_steps(agent)), earlier_turns(agent), standing_preferences(agent), journal
+        )
 
     return Classifier(ask, request, background)
 

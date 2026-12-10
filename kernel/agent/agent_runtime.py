@@ -93,7 +93,7 @@ from kernel.protocol.parser import (
 )
 from kernel.protocol.protocol import Action, AgentCommand, ModelResponse, ToolCallRequest
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
-from kernel.sandbox.terminal_rules import split_chain
+from kernel.sandbox.terminal_rules import chain_line, split_chain
 from kernel.agent import aside, image_generation, trajectory
 from kernel.agent.feminine import feminine
 from kernel.plan import end_session
@@ -1911,6 +1911,16 @@ def _keep_result_in_view(self, signature: str, detail: str) -> None:
     del details[:-limit]
 
 
+def _journal_call(command: AgentCommand, summary_line: str, detail_line: str) -> dict[str, Any]:
+    """One executed (or refused) call for the auto-mode classifier's journal."""
+    record: dict[str, Any] = {"record": "call", "tool": command.action.type, "outcome": summary_line}
+    argv = command.action.args.get("command")
+    if command.action.type == "run_shell" and isinstance(argv, list):
+        # Outside "arguments", so it stays when a large result is left out.
+        record["command"] = chain_line([str(part) for part in argv])
+    return {**record, "arguments": redact_value(command.action.args), "result": detail_line}
+
+
 def register_feedback(
     self,
     step: int,
@@ -1924,6 +1934,7 @@ def register_feedback(
     summary_line = self._feedback_to_line(command, feedback)
     detail_line = self._feedback_to_detail(command, feedback)
     note_pending(self, detail_line)
+    self._permission_journal.add(self.current_session, _journal_call(command, summary_line, detail_line))
     signature = self._action_signature(command)
 
     if ok:
