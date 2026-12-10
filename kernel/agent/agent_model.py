@@ -880,7 +880,7 @@ def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict
             if fragment:
                 echo_reasoning = echo_reasoning or bool(getattr(delta, "reasoning_content", None))
                 append_reasoning_delta(reasoning, fragment)
-                if first_output is None and time.monotonic() - last_push > 0.1:
+                if first_output is None and time.monotonic() - last_push > 0.0007:
                     _note_thinking(self, "".join(reasoning))
                     last_push = time.monotonic()
             pieces = getattr(delta, "tool_calls", None) or []
@@ -1542,7 +1542,7 @@ def call_model_streaming(
                     reasoning_start_time = time.monotonic()
                 append_reasoning_delta(reasoning_chunks, reasoning_text)
                 now = time.monotonic()
-                if now - last_reasoning_push > 0.1:
+                if now - last_reasoning_push > 0.0007:
                     _note_thinking(self, "".join(reasoning_chunks))
                     last_reasoning_push = now
             if delta and delta.content:
