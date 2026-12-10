@@ -36,7 +36,7 @@ from typing import Any
 
 from kernel.agent.agent_tools import HelperError
 from kernel.context.context_meter import context_usage
-from kernel.sandbox.redaction import redact_text
+from kernel.sandbox.redaction import GrowingTextRedaction, redact_text
 from kernel.agent.task_control import TaskControl
 
 MAX_ACTIVE_HELPERS = 10
@@ -71,6 +71,7 @@ class _HelperUI:
         self._report = report
         self._think = think
         self._thought = ""
+        self._thought_redaction = GrowingTextRedaction()
         self._spend = spend
 
     def print_usage(self, usage: dict) -> None:
@@ -82,7 +83,7 @@ class _HelperUI:
         if not text:
             self.end_thinking()
             return
-        redacted = redact_text(text)
+        redacted = self._thought_redaction.redact(text)
         append = redacted.startswith(self._thought)
         piece = redacted[len(self._thought):] if append else redacted
         self._thought = redacted

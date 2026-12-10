@@ -348,6 +348,67 @@ def redact_text(text: str) -> str:
     return redacted
 
 
+# How far past a cut the text must already reach before the cut settles.
+_SETTLE_MARGIN = 256
+
+
+class GrowingTextRedaction:
+    """``redact_text`` of a text that grows by appends, re-reading only its unsettled tail.
+
+    Redacting each new piece alone would miss a credential cut in two by the stream. So the
+    text before a cut settles only when no credential form can reach across the cut any more.
+    Every form that crosses a line does so through an unbroken run of whitespace, token or
+    value characters, and _SETTLE_MARGIN characters past the cut that run is either over or
+    long enough to be matched: so a cut settles once redacting its two sides apart gives what
+    redacting them together does. A private key spans lines by design: an open one holds the cut.
+    """
+
+    __slots__ = ("_raw", "_redacted", "_tried")
+
+    def __init__(self) -> None:
+        self._raw = ""  # the settled start of the text, as it came
+        self._redacted = ""  # the same, redacted
+        self._tried = 0  # cuts up to here were tried and failed; they are not tried again
+
+    def redact(self, text: str) -> str:
+        if not text.startswith(self._raw):
+            # The text was rewritten, not appended to: start over.
+            self._raw, self._redacted, self._tried = "", "", 0
+        tail = text[len(self._raw):]
+        redacted_tail = redact_text(tail)
+        whole = self._redacted + redacted_tail
+        self._settle(tail, redacted_tail)
+        return whole
+
+    def _settle(self, tail: str, redacted_tail: str) -> None:
+        cut = _cut_before(tail, len(tail) - _SETTLE_MARGIN)
+        if cut <= self._tried - len(self._raw):
+            return
+        self._tried = len(self._raw) + cut
+        head = tail[:cut]
+        if _opens_private_key(head):
+            return
+        redacted_head = redact_text(head)
+        if redacted_head + redact_text(tail[cut:]) != redacted_tail:
+            return
+        self._raw += head
+        self._redacted += redacted_head
+
+
+def _cut_before(text: str, limit: int) -> int:
+    """The last place before ``limit`` where whitespace ends and a word begins; 0 if none."""
+    if limit <= 0:
+        return 0
+    cut = max(text.rfind("\n", 0, limit), text.rfind(" ", 0, limit)) + 1
+    return cut if 0 < cut < len(text) and not text[cut].isspace() else 0
+
+
+def _opens_private_key(text: str) -> bool:
+    folded = text.casefold()
+    begin = folded.rfind("-----begin")
+    return begin != -1 and folded.find("-----end", begin) == -1
+
+
 # ── Prompt-boundary containment ─────────────────────────────────────────
 # Untrusted content is quoted into prompts inside tagged blocks. Content that
 # carries one of those tags could close its own block and continue as if it

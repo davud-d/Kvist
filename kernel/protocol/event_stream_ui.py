@@ -63,7 +63,7 @@ from kernel.protocol.frontend_protocol import (
     ContextEvent,
     UsageEvent,
 )
-from kernel.sandbox.redaction import redact_text, redact_value
+from kernel.sandbox.redaction import GrowingTextRedaction, redact_text, redact_value
 
 
 _OUTPUT_TAIL_CHARS = 4000
@@ -109,6 +109,7 @@ class EventStreamUI:
         # the model starts writing the action.
         self._loop_reasoning: tuple[str, float] | None = None
         self._loop_reasoning_sent = ""
+        self._loop_reasoning_redaction = GrowingTextRedaction()
         self._loop_reasoning_reported = False
         self._call_started: float | None = None
         # Live command output arrives from the reader threads of a child
@@ -149,7 +150,7 @@ class EventStreamUI:
             started = self._call_started or time.monotonic()
             self._loop_reasoning = (self._open_stream_id(), started)
             self._channel.emit(ReasoningStartEvent(self._loop_reasoning[0]))
-        redacted = redact_text(text)
+        redacted = self._loop_reasoning_redaction.redact(text)
         previous = self._loop_reasoning_sent
         append = redacted.startswith(previous)
         self._loop_reasoning_sent = redacted
@@ -168,6 +169,7 @@ class EventStreamUI:
         stream_id, started = self._loop_reasoning
         self._loop_reasoning = None
         self._loop_reasoning_sent = ""
+        self._loop_reasoning_redaction = GrowingTextRedaction()
         self._loop_reasoning_reported = True
         self._channel.emit(ReasoningCommitEvent(stream_id, time.monotonic() - started))
 
@@ -573,6 +575,7 @@ class EventStreamUI:
         stream_id = self._open_stream_id()
         self._channel.emit(StreamStartEvent(stream_id))
         last = ""
+        words = GrowingTextRedaction()
         last_reasoning = ""
         reasoning_start: float | None = None
         reasoning_committed = False
@@ -607,7 +610,7 @@ class EventStreamUI:
             # The first answer token means thinking is over: seal the reasoning
             # block so its text never leaks into the answer stream.
             commit_reasoning()
-            redacted = redact_text(message)
+            redacted = words.redact(message)
             delta = tail(last, redacted)
             append = redacted.startswith(last)
             last = redacted

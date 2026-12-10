@@ -4,6 +4,7 @@ import time
 
 from kernel.sandbox.redaction import (
     REDACTED,
+    GrowingTextRedaction,
     escape_terminal_controls,
     redact_text,
     redact_value,
@@ -134,3 +135,41 @@ def test_megabyte_text_redaction_remains_bounded_and_finds_tail_secret():
     # The regression took multiple seconds per MiB. Keep a generous bound so
     # noisy CI hosts still distinguish the linear implementation.
     assert elapsed < 1.0
+
+
+# Each form a credential takes across a line, wrapped in prose long enough for cuts to settle.
+_SPANNING_SECRETS = (
+    "Authorization:\n\n   Bearer abcdefgh1234567890",
+    "bearer\n\nqwertyuiop0987654321",
+    "Cookie: session=abcd1234\n\n ; other=efgh5678",
+    'api_key\n\n=\n\n"synthetic-secret-value"',
+    "password =\n\nhunter2hunter2",
+    "-----BEGIN RSA PRIVATE KEY-----\n" + "MIIEowIBAAKCAQEA0123456789abcdef\n" * 20 + "-----END RSA PRIVATE KEY-----",
+    "token: sk-proj-" + "A1b2C3d4" * 40,
+)
+
+
+def test_a_growing_text_is_redacted_as_the_whole_text_wherever_the_pieces_break():
+    prose = "the model thinks about the next step in plain words. " * 6
+    for secret in _SPANNING_SECRETS:
+        text = prose + secret + " " + prose + secret + " " + prose
+        for size in (1, 7, 64):
+            redaction = GrowingTextRedaction()
+            for end in range(size, len(text) + size, size):
+                assert redaction.redact(text[:end]) == redact_text(text[:end]), (secret, size, end)
+
+
+def test_a_rewritten_text_is_redacted_afresh():
+    redaction = GrowingTextRedaction()
+    redaction.redact("plain words " * 100)
+    assert redaction.redact("bearer abcdefgh12345678") == f"Bearer {REDACTED}"
+
+
+def test_a_growing_text_re_reads_only_its_unsettled_tail():
+    redaction = GrowingTextRedaction()
+    text = ""
+    for _ in range(4000):
+        text += "a few plain words of thought "
+        redaction.redact(text)
+    # Settled text is not read again: only the last stretch past the settle margin is.
+    assert len(text) - len(redaction._raw) < 1000
