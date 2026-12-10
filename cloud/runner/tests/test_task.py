@@ -225,6 +225,27 @@ async def test_clone_rules(tmp_path):
     assert failure.value.reason == "clone_failed"
 
 
+async def test_a_repository_that_refuses_the_credentials_is_told_apart(tmp_path, monkeypatch):
+    """A private repository whose token stopped working: the person can fix that by signing in again."""
+    import asyncio as _asyncio
+
+    class Git:
+        returncode = 128
+
+        async def communicate(self):
+            return b"", (b"Cloning into 'x'...\n"
+                         b"fatal: could not read Username for 'https://github.com': terminal prompts disabled\n")
+
+    async def fake_exec(*_args, **_kwargs):
+        return Git()
+
+    monkeypatch.setattr(_asyncio, "create_subprocess_exec", fake_exec)
+    with pytest.raises(WorkspaceError) as failure:
+        await prepare(tmp_path / "work", 4, "https://github.com/someone/private.git", allow_local=False,
+                      github_token="gho_expired")
+    assert failure.value.reason == "repo_access"
+
+
 async def test_the_next_message_goes_into_the_same_conversation(tmp_path):
     """A second run of Kvist switches back into the first run's session before it takes the message."""
     first = Recorder()

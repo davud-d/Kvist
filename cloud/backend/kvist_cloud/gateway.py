@@ -372,13 +372,19 @@ def _reason(app: FastAPI, machine_id: int, message: dict) -> None:
             task.status_reason = str(message.get("reason", ""))[:60]
 
 
+# The runner's reasons for a task whose project folder could not be made (kvist_runner/workspace.py).
+WORKSPACE_REASONS = frozenset({"clone_failed", "repo_access", "repo_not_allowed", "bad_folder"})
+
 def _exit(app: FastAPI, machine_id: int, message: dict) -> None:
     with session_scope(app.state.session_factory) as db:
         task = _owned_task(db, machine_id, int(message.get("task_id") or 0))
         if task is None:
             return
-        if task.pending_text and task.status in (TaskStatus.QUEUED, TaskStatus.STARTING):
-            # The previous run of this session ending: the next one is already waiting for the machine.
+        if (task.pending_text and task.status in (TaskStatus.QUEUED, TaskStatus.STARTING)
+                and message.get("reason") not in WORKSPACE_REASONS):
+            # The previous run of this session ending: the next one is already waiting for the machine. A folder
+            # that could not be prepared is never that: Kvist did not start, so it is this very run failing, and
+            # waiting for it would leave the task starting for ever.
             return
         before = task.status
         if (message.get("reason") == "core_updated" and task.status in TaskStatus.ACTIVE

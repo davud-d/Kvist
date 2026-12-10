@@ -13,6 +13,12 @@ from urllib.parse import urlparse
 CLONE_TIMEOUT_SECONDS = 600
 
 
+# What git prints when the host refused the credentials it was given, or had none to give: a private repository
+# without a working token (revoked, expired) looks exactly like this, and so does one that no longer exists.
+_ACCESS_REFUSED = ("could not read Username", "Authentication failed", "Repository not found",
+                   "Invalid username or token", "terminal prompts disabled")
+
+
 class WorkspaceError(RuntimeError):
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(reason)
@@ -85,7 +91,8 @@ async def prepare(
         for secret in (github_token, auth):
             if secret:
                 detail = detail.replace(secret, "[redacted]")
-        raise WorkspaceError("clone_failed", detail[-300:])
+        reason = "repo_access" if any(sign in detail for sign in _ACCESS_REFUSED) else "clone_failed"
+        raise WorkspaceError(reason, detail[-300:])
     return folder
 
 

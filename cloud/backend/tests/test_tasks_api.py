@@ -354,3 +354,23 @@ def test_the_page_learns_the_commands_from_kvist_less_what_the_cloud_takes_away(
     # Only the commands are kept of the manifest, not its providers and themes.
     assert client.get("/api/commands").json()["manifest"] == {
         "type": "manifest", "slash_commands": commands, "plugin_commands": []}
+
+
+def test_a_next_message_whose_project_cannot_be_cloned_fails_instead_of_starting_for_ever(
+    client_factory, engine, fake_provider
+):
+    """Dec 10 on prod: the GitHub token stopped working, the first run failed to clone, the person wrote again,
+    and that run's clone failure was taken for the previous run ending: the task stayed "starting"."""
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = client.post("/api/tasks", json={"goal": "look at stocks", "repo_url": ""}).json()["id"]
+        ws.receive_json()
+        ws.send_json({"type": "task_exit", "task_id": task_id, "exit_code": None, "reason": "repo_access"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.FAILED)
+
+        client.post(f"/api/tasks/{task_id}/messages", json={"text": "look at stocks"})
+        assert ws.receive_json()["type"] == "start_task"
+        ws.send_json({"type": "task_exit", "task_id": task_id, "exit_code": None, "reason": "repo_access"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.FAILED)
+        assert client.get(f"/api/tasks/{task_id}").json()["reason"] == "repo_access"

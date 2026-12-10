@@ -64,3 +64,8 @@ test("payment problems have words of their own; a closed sheet is not a problem"
   assert.equal(paymentProblem({ code: "wallet_cancelled" }), "");
   assert.equal(paymentProblem({ code: "who knows" }), "pay failed");
 });
+
+test("a failure the person can fix says how", () => {
+  assert.equal(banner({ account: ready(), task: { status: "failed", reason: "repo_access" } }).text, "banner failed repo_access");
+  assert.equal(banner({ account: ready(), task: { status: "failed", reason: "crashed" } }).text, "banner failed");
+});

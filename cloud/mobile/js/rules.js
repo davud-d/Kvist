@@ -80,6 +80,9 @@ export function paymentProblem(error) {
 const PAUSE_REASONS = new Set(["hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted",
   "machine_sleeping", "machine_suspended", "core_updated", "agent_error", "user"]);
 
+// Failures the person can fix themselves, so the banner says how (the runner's reasons, kvist_runner/workspace.py).
+const FAILED_REASONS = new Set(["repo_access", "clone_failed"]);
+
 /**
  * The one line to show above the composer, or null. Most urgent first: a lost connection, then whatever stops the
  * next message from running (plan, hours, key), then why a task stopped, then the hours running low, then the machine.
@@ -96,7 +99,10 @@ export function banner({ account, task = null, link = "up" }) {
     const reason = PAUSE_REASONS.has(task.reason) ? task.reason : "user";
     return { id: "paused", level: "info", text: `pause ${reason}`, params: {}, action: null };
   }
-  if (task?.status === "failed") return { id: "failed", level: "warn", text: "banner failed", params: {}, action: null };
+  if (task?.status === "failed") {
+    const known = FAILED_REASONS.has(task.reason);
+    return { id: "failed", level: "warn", text: known ? `banner failed ${task.reason}` : "banner failed", params: {}, action: null };
+  }
   if (hoursLow(account.sub)) return { id: "low", level: "warn", text: "banner low hours", params: { seconds: account.sub.balance_seconds }, action: "plans" };
   const machine = machineState(account.machines);
   if (machine === "waking" || machine === "creating") return { id: "machine", level: "info", text: `machine ${machine} long`, params: {}, action: null };
