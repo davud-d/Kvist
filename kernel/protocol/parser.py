@@ -333,8 +333,10 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
         require_only_allowed_keys(
             args,
             {"command", "cwd", "timeout", "sandbox", "network", "home", "justification", "background", "expose_port",
-             "heavy"},
+             "heavy", "gpu"},
         )
+        if not isinstance(args.get("gpu", False), bool):
+            raise CommandValidationError("'gpu' must be a boolean")
         if not isinstance(args.get("background", False), bool):
             raise CommandValidationError("'background' must be a boolean")
         if not isinstance(args.get("heavy", False), bool):

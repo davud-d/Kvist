@@ -72,6 +72,7 @@ from kernel.sandbox.terminal_git import GitValidationMixin
 from kernel.sandbox.terminal_hitl import _alt_screen, _enter_hitl, _exit_hitl, is_hitl_active  # noqa: F401  is_hitl_active is re-exported
 from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
+from kernel.sandbox.gpu import describe_gpu_access
 from kernel.sandbox.terminal_limits import (
     HEAVY_TIMEOUT_SECONDS,
     _MAX_COMMAND_CHARS,
@@ -221,6 +222,9 @@ class TerminalExecutor(
         self._run_home = False
         # Long work (an encode, a big build): this run gets no CPU-time, memory or file-size cap.
         self._run_heavy = False
+        # The graphics card for this run, and what the model is told about it.
+        self._run_gpu = False
+        self._run_gpu_note = ""
         # Paths outside the workspace: gathered by the run's first validation, then the
         # ones the person or the classifier allowed, which every later check requires.
         self._run_outside: set[Path] | None = None
@@ -297,6 +301,7 @@ class TerminalExecutor(
         handoff: BackgroundLaunch | None = None,
         home: bool = False,
         heavy: bool = False,
+        gpu: bool = False,
     ) -> TerminalResult:
         """Execute one serialized run with a fresh, private child HOME.
 
@@ -311,7 +316,9 @@ class TerminalExecutor(
         ``FOREGROUND_HANDOFF_SECONDS`` continue as a job under ``handoff.jobs``.
         ``home`` gives a sandboxed command the person's real home, its credential
         stores hidden; a host run has it anyway. ``heavy`` lifts the CPU-time,
-        memory and file-size caps for long work; it grants no access.
+        memory and file-size caps for long work; it grants no access. ``gpu``
+        gives a sandboxed command the graphics card's render and compute nodes;
+        the result's ``gpu_note`` says which card, or why there was none.
         """
         with self._run_lock:
             if not isinstance(sandbox, str) or sandbox not in {"default", "host"}:
@@ -324,6 +331,8 @@ class TerminalExecutor(
                 raise HardDenyError("home must be a boolean")
             if not isinstance(heavy, bool):
                 raise HardDenyError("heavy must be a boolean")
+            if not isinstance(gpu, bool):
+                raise HardDenyError("gpu must be a boolean")
             if (
                 sandbox == "default"
                 and self.workspace_is_home
@@ -351,10 +360,13 @@ class TerminalExecutor(
             )
             # The restricted profile is the person's choice of tight limits; the model's flag does not undo it.
             self._run_heavy = heavy and self.profile == "dev"
+            self._run_gpu = gpu
             self._run_background = background
             self._run_handoff = handoff
             try:
-                return self._run_once(command, cwd, env_overrides, timeout, role)
+                result = self._run_once(command, cwd, env_overrides, timeout, role)
+                result.gpu_note = self._run_gpu_note
+                return result
             finally:
                 if self._sudo_feed is not None:
                     self._sudo_feed.close()
@@ -366,6 +378,8 @@ class TerminalExecutor(
                 self._host_by_rule = False
                 self._run_home = False
                 self._run_heavy = False
+                self._run_gpu = False
+                self._run_gpu_note = ""
                 self._run_outside = None
                 self._run_granted = frozenset()
                 self._run_background = None
@@ -1125,6 +1139,9 @@ class TerminalExecutor(
         isolated_service = (
             expose is not None and sandbox_mode is SandboxMode.BUBBLEWRAP and not network_allowed
         )
+        gpu_mounts: tuple[str, ...] = ()
+        if self._run_gpu:
+            gpu_mounts, self._run_gpu_note = describe_gpu_access(sandbox_mode is SandboxMode.BUBBLEWRAP)
         try:
             actual_command = wrap_command_for_sandbox(
                 actual_command,
@@ -1140,6 +1157,7 @@ class TerminalExecutor(
                 scratch=self.scratch.ensure() if self.scratch is not None else None,
                 grants=tuple(sorted(self._run_granted)),
                 home=user_home() if self._run_home else None,
+                gpu_mounts=gpu_mounts,
             )
         except ValueError as error:
             raise HardDenyError(f"Hard security denial: {error}") from error

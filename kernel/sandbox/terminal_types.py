@@ -21,6 +21,8 @@ class TerminalResult:
     job_id: str = ""
     # With job_id: the command began in the foreground and outlived the handoff limit.
     handed_off: bool = False
+    # For a run with gpu: which card the command was given, or why it got none.
+    gpu_note: str = ""
 
 
 class TerminalError(Exception):

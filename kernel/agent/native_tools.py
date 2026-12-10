@@ -150,6 +150,10 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
                 "type": "boolean",
                 "description": "Defaults to false. Commands are capped on CPU time, memory and the size of each written file (normally 120 s of CPU, 2 GB, 64 MB), so a runaway one stops early. True lifts those three caps for long work that needs them: encoding video or audio, a large build, model files; without a timeout of its own such a command may then run up to 6 hours, as a background job once it passes 90 s. It grants no access and asks nobody.",
             },
+            "gpu": {
+                "type": "boolean",
+                "description": "Defaults to false. True gives the sandboxed command the graphics card's render and compute devices, for hardware video encoding and decoding (NVENC, VAAPI, QSV) or GPU compute. The result's gpu_note says which card it got, or why there was none (no card, or its driver not loaded); then the command ran on the CPU only.",
+            },
         },
         ("command", "purpose"),
     ),

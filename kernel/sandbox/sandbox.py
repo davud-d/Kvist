@@ -481,6 +481,7 @@ def wrap_command_for_sandbox(
     scratch: Path | None = None,
     grants: tuple[Path, ...] = (),
     home: Path | None = None,
+    gpu_mounts: tuple[str, ...] = (),
 ) -> list[str]:
     """Wrap a validated command in a minimal Bubblewrap filesystem.
 
@@ -495,6 +496,9 @@ def wrap_command_for_sandbox(
     ``grants`` are paths outside the workspace allowed for this run, and
     ``home`` the person's home given to it; both are bound before the
     workspace, so its own bind, ``.kvist`` mask and secret masks lie on top.
+    ``gpu_mounts`` give the graphics card (``kernel/sandbox/gpu.py``): its
+    render and compute nodes in the otherwise minimal /dev and the few sysfs
+    entries its drivers read.
     """
     if mode is SandboxMode.HOST:
         return _wrap_host_command(command, cwd, bool(network_allowed), bwrap_path)
@@ -532,6 +536,7 @@ def wrap_command_for_sandbox(
     if network_allowed:
         _append_network_mounts(wrapped)
     wrapped.extend(("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"))
+    wrapped.extend(gpu_mounts)
     if home is None:
         wrapped.extend(("--dir", "/tmp/kvist-home", "--setenv", "HOME", "/tmp/kvist-home"))
     else:

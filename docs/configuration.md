@@ -218,6 +218,15 @@ once it passes 90 s. The flag grants no access and needs no confirmation; the pr
 and open-file caps stay. The `restricted` profile (`AGENT_TERMINAL_PROFILE=restricted`)
 ignores it.
 
+The Linux sandbox builds its own `/dev`, so a command does not see the graphics card.
+`gpu: true` gives it the card's render node (`/dev/dri/renderD*`) and NVIDIA's compute
+nodes (`/dev/nvidia0`, `nvidiactl`, `nvidia-uvm`), with only the `/sys` entries their
+drivers read (`/sys/module/nvidia`, `/sys/module/nvidia_uvm`, the card's own sysfs
+directory), never the display nodes. It needs no confirmation. The result's `gpu_note`
+says which card the command got, or that the computer has none or its driver is not
+loaded; the command then runs on the CPU. On macOS, Windows, the BSDs and in host mode
+commands already reach the card and the flag changes nothing.
+
 `ffmpeg`, `ffprobe`, `fc-list` and `mkdir` run without a question in the `dev` profile:
 they touch only the files they name, inside the same sandbox, and a video takes dozens of them.
 

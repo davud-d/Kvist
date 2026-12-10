@@ -28,6 +28,12 @@ in the workspace; read-only actions may use extra directories from `--allow-read
   job after 90 s. It grants no access and asks nothing; `restricted` ignores it. A command
   killed by signal 24 or 25 hit those caps. `ffmpeg`, `ffprobe`, `fc-list` and `mkdir` run
   without a question in `dev`.
+- The Linux sandbox hides the graphics card. `gpu: true` gives the command its render node
+  (`/dev/dri/renderD*`) and NVIDIA's compute nodes, plus the few `/sys` entries their drivers
+  read (`/sys/module/nvidia*`, the card's own sysfs directory), never the display nodes;
+  no question is asked. The result's `gpu_note` names the card, or says there is none or its
+  driver is not loaded, and the command then runs on the CPU. macOS, Windows, the BSDs and
+  host mode do not isolate the card, so the flag changes nothing there.
 - A command line may join commands with `|`, `&&`, `||` and `;`. Each command of the line is
   validated, risk-graded and matched against the rules as if it ran alone: the line runs
   without asking only when every command would, and the riskiest one decides the approval.

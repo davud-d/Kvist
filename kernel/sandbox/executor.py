@@ -700,6 +700,7 @@ class SafeExecutor:
                 background=args.get("background", False),
                 expose_port=args.get("expose_port"),
                 heavy=args.get("heavy", False),
+                gpu=args.get("gpu", False),
             )
 
         if action_type == "job_output":
@@ -2653,6 +2654,7 @@ class SafeExecutor:
         expose_port: int | None = None,
         home: bool = False,
         heavy: bool = False,
+        gpu: bool = False,
     ) -> ExecutionResult:
         if not isinstance(network, bool):
             raise ExecutorError("run_shell.network must be a boolean")
@@ -2660,6 +2662,8 @@ class SafeExecutor:
             raise ExecutorError("run_shell.home must be a boolean")
         if not isinstance(heavy, bool):
             raise ExecutorError("run_shell.heavy must be a boolean")
+        if not isinstance(gpu, bool):
+            raise ExecutorError("run_shell.gpu must be a boolean")
         if not isinstance(background, bool):
             raise ExecutorError("run_shell.background must be a boolean")
         # A port names a server that outlives the call; a foreground command
@@ -2711,7 +2715,7 @@ class SafeExecutor:
             result = self._shell_terminal().run(
                 command, cwd=cwd, timeout=timeout, role=self.active_role,
                 sandbox=sandbox, network=network, justification=justification,
-                background=launch, handoff=handoff, home=home, heavy=heavy,
+                background=launch, handoff=handoff, home=home, heavy=heavy, gpu=gpu,
             )
         except JobLimitError as exc:
             raise ExecutorError(str(exc))
@@ -2753,6 +2757,7 @@ class SafeExecutor:
                     ),
                     **service,
                     **({"path_note": path_note} if path_note else {}),
+                    **({"gpu_note": result.gpu_note} if result.gpu_note else {}),
                 },
             )
 
@@ -2767,6 +2772,7 @@ class SafeExecutor:
                 "timed_out": result.timed_out,
                 **({"path_note": path_note} if path_note else {}),
                 **({"port_note": port_note} if port_note else {}),
+                **({"gpu_note": result.gpu_note} if result.gpu_note else {}),
                 "untrusted": True,
                 "notice": UNTRUSTED_CONTENT_NOTICE,
             },
