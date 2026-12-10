@@ -8,254 +8,524 @@
     "name": "Русский"
   },
   "meta": {
-    "title": "Kvist — a supervised coding agent for one workspace",
-    "description": "Kvist is a terminal coding agent that works in one project directory. It works through tool calling (JSON fallback for models without it) in a sandbox that masks secrets, blocks .env, and asks before anything dangerous. Python, MIT, open source.",
-    "ogAlt": "The Kvist wordmark drawn in terminal half-blocks"
+    "title": "Kvist — a coding agent you run yourself",
+    "description": "Kvist is a free coding agent for the terminal. It works in one folder of your computer with a model you choose, asks before risky commands, keeps a journal you can undo, and has no telemetry. MIT licence.",
+    "ogAlt": "Kvist: a coding agent you run yourself"
   },
   "nav": {
-    "skip": "Skip to the recorded run",
-    "demo": "Run",
-    "loop": "Loop",
-    "boundary": "Boundary",
-    "recovery": "Recovery",
-    "control": "Control",
-    "cloud": "Cloud",
+    "skip": "Skip to the contents",
+    "label": "The manual",
+    "contents": "Contents",
     "install": "Install",
-    "repo": "Repository",
-    "theme": "Switch theme",
-    "themeDark": "Dark",
-    "themeLight": "Light",
-    "howto": "How to install"
+    "cloud": "Cloud",
+    "source": "Source",
+    "theme": "Switch between paper and carbon",
+    "themePaper": "Paper",
+    "themeCarbon": "Carbon",
+    "running": "a manual",
+    "cover": "The entry"
   },
   "langbar": {
-    "text": "This page is also in Russian.",
-    "go": "Go to /ru/",
+    "text": "This manual is also in Russian.",
+    "go": "Read it in Russian",
     "dismiss": "Dismiss"
   },
-  "hero": {
-    "status": "Available now",
-    "h1": "One workspace. One gate for every action.",
-    "lede": "Kvist is a terminal coding agent that works in a single project directory. It works through tool calling — read, edit, run, verify — and feeds the results back before deciding the next step. Models without tool calling fall back to JSON. Every action goes through one executor that can refuse it.",
-    "cta": "Watch it run",
-    "installLink": "How to install",
-    "repo": "Open the repository",
-    "note": "Kvist is released, with source available under the MIT license. The recorded run below shows the real interface. Linux and Windows · macOS without guarantees"
+  "cover": {
+    "pron": "/kvɪst/",
+    "pos": "noun",
+    "origin": "from Swedish",
+    "sense1": "A twig; also the knot a twig leaves in wood.",
+    "sense2": "A coding agent for the terminal. It works in one folder of your computer, with [[a model you choose]], and [[asks you]] before it runs anything you would want to know about.",
+    "margin": [
+      {
+        "term": "Edition {version}",
+        "text": "printed {month}"
+      },
+      {
+        "term": "Free software",
+        "text": "MIT licence, the source is public"
+      },
+      {
+        "term": "Runs on",
+        "text": "Linux and Windows; macOS without guarantees"
+      }
+    ],
+    "installUnix": "To install on Linux or macOS, type:",
+    "installWin": "On Windows, in PowerShell:",
+    "guide": "Step by step, with screenshots",
+    "agent": "Or ask your coding agent to do it",
+    "source": "Read the source"
   },
-  "demo": {
-    "kicker": "Recorded run",
-    "h2": "A real run, not a rehearsal",
-    "lede": "Screen recordings of Kvist building a small Python project from a single request, in two of its interfaces. Same agent, same core; pick the look you prefer. The video loads only when you press play.",
-    "tabsLabel": "Interface",
-    "tabClassic": "Classic",
-    "tabClaude": "Claude style"
+  "gate": {
+    "caption": "Fig. 1.",
+    "folder": "folder",
+    "role": "role",
+    "sandbox": "sandbox",
+    "sandboxValue": "bubblewrap, no network",
+    "next": "Another request",
+    "again": "Start over",
+    "demo": "In Kvist you answer with the arrow keys and Enter. Here, the buttons answer; nothing runs.",
+    "cases": [
+      {
+        "title": "Dangerous command",
+        "command": "git push --force origin main",
+        "reason": "'git push' contains dangerous flags → dangerous",
+        "role": "coder",
+        "answers": [
+          "yes",
+          "no"
+        ],
+        "caption": "A dangerous command asks every time. There is no “always” for it. Answer it."
+      },
+      {
+        "title": "Dangerous command",
+        "command": "pip install requests",
+        "reason": "'pip install' → moderate",
+        "role": "coder",
+        "answers": [
+          "yes",
+          "always",
+          "no"
+        ],
+        "caption": "A milder command may be allowed for good. Answer it."
+      },
+      {
+        "title": "",
+        "command": "cat .env",
+        "reason": "⛔ SECURITY PROTOCOL VIOLATION: Shell command is attempting to access a .env file. Reading *.env files is strictly forbidden.",
+        "role": "coder",
+        "answers": [],
+        "caption": "Some things are not a question. A .env file is refused before anyone is asked."
+      }
+    ],
+    "labels": {
+      "yes": "Yes",
+      "always": "Always",
+      "no": "No"
+    },
+    "stamps": {
+      "yes": "Allowed once",
+      "always": "Rule saved",
+      "no": "Refused",
+      "rule": "Refused by rule"
+    },
+    "outcomes": {
+      "yes": "It runs once. The approval is bound to this exact command line, folder, role and sandbox; if any of them changes before it starts, the approval is void.",
+      "always": "Saved as a rule in this project’s .kvist/permissions.json. Only you edit the rules, with /permissions.",
+      "no": "It does not run. Kvist is told you said no and carries on from there.",
+      "rule": "Nobody was asked. The command is refused before it starts, and the refusal says which rule it broke."
+    },
+    "at": "at {time}"
   },
-  "loop": {
-    "kicker": "The loop",
-    "h2": "Tool calling, a few changes at a time",
-    "lede": "A request is routed to a role and executed step by step through tool calling; a model or provider without it falls back to JSON. In one response the model may ask for any number of reads and searches, which run side by side, up to four at a time. Edits and commands are capped at eight per response and run in order, and a failed one stops the rest. The action set is closed — the model cannot invent a new capability mid-run.",
+  "contents": {
+    "title": "Contents",
     "items": [
       {
-        "term": "21 action types",
-        "text": "read_file, write_file, replace_in_file, search_code, run_shell, git_diff, fetch_url, delegate_task, refuse, final_answer and eleven more. The list is a Literal in protocol.py, and a test fails the build if the prompts, the parser and the executor drift apart."
+        "id": "loop",
+        "n": "1",
+        "title": "How a request becomes a change",
+        "text": "the loop, the roles, the gate"
       },
       {
-        "term": "5 roles plus auto",
-        "text": "coder edits, reader investigates without writing, devops handles services and deployment, chat answers without touching files, universal chats and acts as the request needs and is the default when nothing else fits. Routing tries explicit rules first, then a small model, then keywords — in that order, in English and Russian."
+        "id": "boundary",
+        "n": "2",
+        "title": "What it will not do",
+        "text": "secrets, network, approvals, your rules"
       },
       {
-        "term": "Untrusted output stays untrusted",
-        "text": "Every result the model can be influenced by — file contents, search hits, shell output, fetched pages — is wrapped in a delimited block, and a forged closing tag inside the payload is defanged before it reaches the prompt."
+        "id": "journal",
+        "n": "3",
+        "title": "Undo and resume",
+        "text": "the journal, /revert, /resume"
       },
       {
-        "term": "Progress is derived, not declared",
-        "text": "The model does not report a percentage. Progress is derived from the phase each response is in — inspect, plan, edit, verify — and only moves forward. When the step budget runs out, Kvist asks whether to continue instead of stopping silently."
+        "id": "models",
+        "n": "4",
+        "title": "Bring your own model",
+        "text": "{providers} providers and any address you give it"
+      },
+      {
+        "id": "outbound",
+        "n": "5",
+        "title": "What leaves your machine",
+        "text": "every address, and when"
+      },
+      {
+        "id": "run",
+        "n": "6",
+        "title": "A real run",
+        "text": "two recordings, unedited"
+      },
+      {
+        "id": "install",
+        "n": "7",
+        "title": "Install",
+        "text": "one command, no administrator rights"
+      },
+      {
+        "id": "cloud",
+        "n": "8",
+        "title": "Kvist Cloud",
+        "text": "if you would rather not run it yourself"
+      }
+    ]
+  },
+  "loop": {
+    "title": "How a request becomes a change",
+    "lead": "You write what you want in plain words. Kvist gives the request a role, asks your model what to do next, and carries out every step through one executor. The results go back to the model, and the loop turns until the work is done or something needs you.",
+    "figure": {
+      "caption": "Fig. 2.",
+      "text": "The loop. The red part is yours: the executor stops and asks you there.",
+      "request": "your request",
+      "router": "a role",
+      "roles": "coder · reader · devops · chat · universal",
+      "model": "your model",
+      "modelNote": "proposes actions",
+      "executor": "the executor",
+      "executorNote": "checks every action",
+      "asks": "asks you",
+      "folder": "the folder",
+      "folderNote": "read · write · run",
+      "results": "results",
+      "resultsNote": "quoted as untrusted data",
+      "answer": "answer + journal"
+    },
+    "rows": [
+      {
+        "text": "One response from the model may ask for up to {reads} reads and searches and up to {others} other actions. The reads run side by side, up to {parallel} at a time; edits and commands run in order.",
+        "note": "Past the cap, a call is not run, and the model is told to ask again in its next response.",
+        "src": [
+          "kernel/protocol/parser.py",
+          "kernel/agent/agent_runtime.py"
+        ]
+      },
+      {
+        "text": "A request goes to a role first: *coder* edits, *reader* investigates without writing, *devops* handles services, *chat* answers without touching files, *universal* decides per request. Plain rules try first, a small model second, keywords if the model is unavailable.",
+        "note": "Writing “don’t change anything” sends a request to the reader, whatever its topic.",
+        "src": [
+          "kernel/agent/role_router.py"
+        ]
+      },
+      {
+        "text": "Everything the model reads back — file contents, command output, web pages — is wrapped as untrusted data, and a forged closing tag inside it is defanged before it reaches the prompt.",
+        "note": "Otherwise a fetched page could close its own block and continue as if it were the instructions.",
+        "src": [
+          "kernel/agent/agent_runtime.py"
+        ]
+      },
+      {
+        "text": "The set of actions is closed. The model cannot invent a capability mid-run, and a test fails the build if the prompts, the parser and the executor disagree about the list.",
+        "src": [
+          "kernel/protocol/protocol.py",
+          "kernel/tests/test_prompt_protocol_sync.py"
+        ]
+      },
+      {
+        "text": "Models without tool calling still work: Kvist falls back to a plain JSON protocol, so inexpensive and free models are usable. When the step budget runs out, it asks whether to go on instead of stopping silently.",
+        "src": [
+          "kernel/agent/agent_runtime.py"
+        ]
       }
     ]
   },
   "boundary": {
-    "kicker": "The boundary",
-    "h2": "What it will not do",
-    "lede": "The parts that hold are the ones that never read the prompt. A hostile file, a poisoned web page or a confused model all meet the same gates.",
-    "items": [
+    "title": "What it will not do",
+    "lead": "The rules that hold are the ones that never read the prompt. A hostile file, a poisoned web page and a confused model all meet the same gate, and the gate is code.",
+    "rows": [
       {
-        "term": ".env is refused outright",
-        "text": "Reading or writing a .env file is blocked on the path check, before the file is opened, and blocked again for shell commands. The refusal names the violation instead of failing quietly."
+        "term": ".env files",
+        "text": "Reading or writing a `.env` file is refused on the path check, before the file is opened, and again for shell commands. Nobody is asked: it is not the model’s decision.",
+        "src": [
+          "kernel/sandbox/executor.py"
+        ]
       },
       {
-        "term": "Secrets are masked, not trusted",
-        "text": "Under Bubblewrap the sandbox shadows .ssh, .aws, .gnupg, .kube and .azure, id_rsa / id_ed25519 / id_ecdsa, .netrc, .npmrc, .git-credentials and every .pem, .key, .p12, .pfx and .crt. Files become /dev/null, directories become empty tmpfs — so a path built at runtime finds nothing either."
+        "term": "Secrets",
+        "text": "On Linux, commands run in Bubblewrap with a private, empty home. `.ssh`, `.aws`, `.gnupg`, `.kube`, keys and certificates are masked: a file reads as empty, a folder as empty, so a path built at run time finds nothing either.",
+        "src": [
+          "kernel/sandbox/secret_paths.py"
+        ]
       },
       {
-        "term": "No network from the shell by default",
-        "text": "The sandbox unshares the network namespace unless AGENT_SANDBOX_NET is set to allow. PID, IPC and UTS namespaces are unshared too, host /home and /root are hidden, and the host root is never bound."
+        "term": "Network",
+        "text": "Commands have no network by default, each in a network namespace of its own. On Windows, and on Linux without Bubblewrap, there is no such boundary: Kvist says so when it starts and in every approval.",
+        "note": "A missing safeguard is stated, not hidden.",
+        "src": [
+          "kernel/sandbox/terminal.py"
+        ]
       },
       {
-        "term": "Dangerous commands are approved once each",
-        "text": "git push, git reset, git clean, docker rm, docker prune, systemctl start/stop/enable and package-manager install/remove are per-execution approvals. Project policy can deny more, never less: deny and the built-in hard blocks always win over allow."
+        "term": "Approvals",
+        "text": "A dangerous command, an overwrite of an existing file or a command outside your rules stops and asks: once, don’t ask again, or no. “Don’t ask again” is never offered for an intrinsically dangerous command.",
+        "src": [
+          "kernel/sandbox/command_policy.py",
+          "kernel/protocol/event_session.py"
+        ]
       },
       {
-        "term": "Approval binds the exact command",
-        "text": "What you approve is argv plus the resolved cwd, the role, the policy digest, the sandbox profile, the child environment, the target executable's identity and content, and the attested shebang interpreter. If any of it changes before the spawn, the approval is void."
+        "term": "Your rules",
+        "text": "Only you edit the rules, with `/permissions allow`, `ask`, `deny`. A deny rule and the built-in hard blocks always win over an allow. `/permissions check` explains a decision without running anything.",
+        "src": [
+          "kernel/sandbox/permission_policy.py"
+        ]
       },
       {
-        "term": "Nothing detaches and survives",
-        "text": "A child that calls setsid() escapes a process group, so the whole subtree runs in a cgroup v2 scope and is torn down with cgroup.kill on both timeout and completion. Output is drained into fixed-size buffers, so a noisy child cannot grow the parent."
+        "term": "Strays",
+        "text": "A child process that detaches itself still runs inside a cgroup scope, and the whole tree is torn down when the command ends or times out. Output is read into fixed buffers, so a noisy command cannot flood the agent.",
+        "src": [
+          "kernel/sandbox/process_tree.py"
+        ]
       }
     ],
-    "honest": "Kvist is a supervised tool, not a security product. Transitive imports are not individually attested, history-aware tools can surface content that never appears in argv, and a narrow window remains between the final check and the spawn. Read the diff."
+    "table": {
+      "caption": "Fig. 3.",
+      "text": "What happens to a few requests, as the command policy grades them.",
+      "head": [
+        "The agent asks for",
+        "What happens",
+        "Decided in"
+      ],
+      "rows": [
+        [
+          "cat .env",
+          "[[Refused.]] Nobody is asked.",
+          "sandbox/executor.py"
+        ],
+        [
+          "git push --force origin main",
+          "[[Asks you]] every time.",
+          "sandbox/command_policy.py"
+        ],
+        [
+          "rm -rf build",
+          "[[Asks you]] every time.",
+          "sandbox/command_policy.py"
+        ],
+        [
+          "curl https://example.com",
+          "[[Asks you]] every time, and the sandbox has no network unless you grant it.",
+          "sandbox/command_policy.py"
+        ],
+        [
+          "pip install requests",
+          "[[Asks you;]] “always” is allowed.",
+          "sandbox/command_policy.py"
+        ]
+      ]
+    },
+    "limits": {
+      "term": "Known limits",
+      "text": "Kvist is a supervised tool, not a security product. Transitive imports are not individually attested, tools that know a repository’s history can surface content that never appears on a command line, and a narrow window remains between the last check and the start of a command. Read the diff."
+    }
   },
-  "recovery": {
-    "kicker": "Recovery",
-    "h2": "Interrupt it without losing the work",
-    "lede": "A run writes down what it is about to do before it does it. That is what makes an interrupted run resumable and a change reversible.",
-    "items": [
+  "journal": {
+    "title": "Undo and resume",
+    "lead": "A run writes down what it is about to do before it does it. That is what makes an interrupted run resumable and a change reversible.",
+    "figure": {
+      "caption": "Fig. 4.",
+      "text": "A journal of one request, and what /revert does to it. An illustration: your journal lists your files.",
+      "button": "/revert",
+      "undo": "Put it back",
+      "header": [
+        "time",
+        "action",
+        "path",
+        "lines"
+      ],
+      "rows": [
+        ["14:02:11", "edit", "src/app.py", "+12 −3", "restored"],
+        ["14:02:11", "new", "tests/test_app.py", "+40", "removed"],
+        ["14:02:16", "edit", "README.md", "+2", "restored"],
+        ["14:03:02", "delete", "old/config.yml", "−18", "restored"]
+      ]
+    },
+    "rows": [
       {
-        "term": "/resume continues the right conversation",
-        "text": "A checkpoint is written before every externally visible action. Resuming follows the checkpoint into the session it belongs to instead of replaying it into whatever session happens to be open."
+        "text": "`/changes` lists what the agent changed, across sessions. `/revert` puts the files back: the last request’s changes, or all of them.",
+        "src": [
+          "kernel/session/change_journal.py"
+        ]
       },
       {
-        "term": "/revert only touches what it can prove",
-        "text": "The journal separates a write it can prove it made from content that merely looks right. Reverting overwrites the first and leaves the second alone. A corrupt journal stops the mutation instead of being read as an empty one."
+        "text": "The content of a file is recorded before the agent’s first write to it, and the write waits until the record is safely on disk. A corrupt journal stops the write instead of being read as an empty one.",
+        "note": "The journal is a safety mechanism, not best-effort history.",
+        "src": [
+          "kernel/session/change_journal.py"
+        ]
       },
       {
-        "term": "Sessions are documents, not a scratch buffer",
-        "text": "/new starts a session; it does not erase the previous one. Each session keeps its own history, checkpoint and style, and the style is stamped at the start so a plan and the steps that follow it come from the same beliefs."
+        "text": "`/resume` continues after a crash or a stop, from the last checkpoint and in the session it belongs to. `/new` starts a session; it does not erase the one before.",
+        "src": [
+          "kernel/session/session_store.py"
+        ]
       }
     ]
   },
-  "control": {
-    "kicker": "Control",
-    "h2": "Your models, your rules",
-    "lede": "Providers, effort and tone are settings, not assumptions baked into the agent.",
-    "items": [
+  "models": {
+    "title": "Bring your own model",
+    "lead": "Kvist has no model of its own and no account with us. You choose a provider and paste your key, and your requests go to that provider and nowhere else.",
+    "figure": {
+      "caption": "Fig. 5.",
+      "text": "The {providers} providers Kvist knows by name, read from kernel/llm/catalog.json when this page was built.",
+      "core": "Built in",
+      "manual": "Also on the list",
+      "own": "…and any OpenAI- or Anthropic-compatible address you give it, including a server on your own computer."
+    },
+    "rows": [
       {
-        "term": "Six providers, plus your own endpoint",
-        "text": "OpenAI, Anthropic, DeepSeek, OpenRouter, OmniRoute and FreeFlow, or any OpenAI-compatible or Anthropic-compatible endpoint you add from /provider. Streaming and JSON mode are per-provider facts, not one assumption applied to all of them."
+        "text": "Or sign in with a ChatGPT Plus or Pro plan instead of a key. `/provider` adds, switches and removes providers.",
+        "src": [
+          "kernel/providers/chatgpt_endpoints.py"
+        ]
       },
       {
-        "term": "Two model tiers per run",
-        "text": "fast and smart. A run starts on fast and escalates to smart on a complex task, a parse error, repeated errors or stagnation — unless you pinned a model yourself."
+        "text": "Each provider has a fast and a smart model. A run starts on the fast one and moves to the smart one for a harder task, or after errors and stalls, unless you pinned a model yourself.",
+        "src": [
+          "kernel/agent/agent_model.py"
+        ]
       },
       {
-        "term": "Six levels of reasoning effort",
-        "text": "false, low, medium, high, xhigh, max — one /effort command, translated per provider. If a provider rejects the setting, Kvist retries without it and warns you every single time."
+        "text": "Reasoning effort is one setting with {effortCount} levels — {effort} — translated for each provider. If a provider rejects it, Kvist retries without it and says so.",
+        "src": [
+          "kernel/llm/catalog.json"
+        ]
       },
       {
-        "term": "Fourteen working styles",
-        "text": "Nine for the action loop — minimalist, paranoid, architect, perfectionist, senior-dev and more — and five for chat. One session keeps one style, so the executor cannot quietly disagree with the plan it was handed."
-      },
+        "text": "A project states its own rules in `KVIST.md`: build commands, layout, conventions. They are quoted as project data, inside bounds that keep them from changing the safety rules.",
+        "src": [
+          "kernel/context/system_context.py"
+        ]
+      }
+    ],
+    "effortOff": "off"
+  },
+  "outbound": {
+    "title": "What leaves your machine",
+    "lead": "Kvist has no telemetry. Below is every address it can contact, from the README of the version this page was built from, and the only case in which it does.",
+    "caption": "Fig. 6.",
+    "text": "Every outbound address. Paths are under kernel/.",
+    "head": [
+      "What",
+      "Address",
+      "When"
+    ],
+    "where": "in",
+    "rows": [
       {
-        "term": "The project states its own rules",
-        "text": "KVIST.md and KVIST-CHAT.md in the workspace root carry your build commands, layout and conventions into every call. They are workspace content, so they are quoted as data inside bounds that rule out changing the role, the safety rules or the action protocol."
-      },
-      {
-        "term": "Headless when you need it",
-        "text": "A newline-delimited JSON frontend runs Kvist from another process, with session and journal operations available as one-shot commands. The Electron GUI uses that same protocol and nothing else."
+        "text": "A new version is announced, never installed unasked: `/update` installs it when you say so. A report written with `/bug` stays on your computer.",
+        "src": [
+          "kernel/config/self_update.py"
+        ]
       }
     ]
   },
-  "cloud": {
-    "kicker": "Kvist Cloud",
-    "h2": "Nothing to install: Kvist on a cloud machine",
-    "lede": "Kvist Cloud is a subscription where every customer gets a cloud machine running Kvist. You paste your own model key, write a task, and the agent does it on that machine.",
-    "items": [
-      {
-        "term": "Your machine, your key",
-        "text": "Each customer gets a cloud machine that runs Kvist. Paste your own model key, write what you want done in plain words, and the agent does it there. Nothing has to be installed on your own computer."
-      },
-      {
-        "term": "It sleeps between tasks",
-        "text": "When there is nothing to do the machine sleeps. You pay for the hours the agent actually works, not for the hours it waits."
-      },
-      {
-        "term": "Or keep it on your computer",
-        "text": "On the Remote plan the agent runs on your own computer and the cloud is only the go-between. Tasks, the queue, the web workspace and history work as on any plan, and no hours are counted."
-      }
-    ],
-    "honest": "Early access: Kvist Cloud is not generally available yet and there is no date to give. To run Kvist today, install it.",
-    "link": "Kvist Cloud — early access"
+  "run": {
+    "title": "A real run",
+    "lead": "Screen recordings of Kvist building a small Python project from one request, in two of its interfaces. Same agent, same core, unedited. Nothing loads until you press play.",
+    "caption": "Fig. 7.",
+    "text": "43 seconds each.",
+    "tabsLabel": "Interface",
+    "tabClassic": "Classic",
+    "tabClaude": "Claude style",
+    "where": "The same agent runs in the terminal, in a desktop app, in a browser tab, in VS Code, in JetBrains IDEs and in Zed."
   },
   "install": {
-    "kicker": "Install",
-    "h2": "Get started with Kvist",
-    "lede": "Run the release installer to install the kvist command and the Node.js needed by its terminal interface. No Python or administrator rights are needed. Choose your components and confirm installation.",
+    "title": "Install",
+    "lead": "One command installs the kvist command and the Node.js its terminal interface needs. It needs no Python and no administrator rights, and it writes nothing until you press Install on its own screen.",
     "steps": [
       {
-        "n": "01",
-        "term": "Install the release (Linux / macOS)",
+        "term": "Linux and macOS",
         "cmd": "curl -fsSL https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.sh | bash"
       },
       {
-        "n": "02",
-        "term": "Install the release (Windows, PowerShell)",
+        "term": "Windows, in PowerShell",
         "cmd": "irm https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.ps1 | iex"
       },
       {
-        "n": "03",
         "term": "Start it in a project",
-        "text": "cd into the project and run kvist. The launcher uses the current directory as the workspace. The first launch asks for a provider, the models and the key, and saves them in ~/.kvist/config.json."
+        "text": "Go into the project folder and run `kvist`. That folder becomes the workspace. The first launch asks for a provider and a key and keeps them in `~/.kvist/config.json`, on your computer."
       },
       {
-        "n": "04",
         "term": "Give it a task",
-        "text": "Type the task, or / for the command list. Approvals appear inline; answer them and the run continues. /changes shows what was written, /revert puts it back."
+        "text": "Type the task, or `/` for the commands. Approvals appear inline: answer them and the run goes on. `/changes` shows what was written, `/revert` puts it back."
       }
     ],
-    "reqTitle": "What you need",
+    "reqTitle": "You need",
     "req": [
-      "A provider API key or sign-in with a ChatGPT Plus/Pro subscription",
-      "A terminal for setup and approvals",
-      "Linux and Windows; macOS without guarantees"
+      "a provider’s API key, or a ChatGPT Plus or Pro plan to sign in with",
+      "a terminal, for the setup and the approvals",
+      "Linux or Windows; macOS works without guarantees"
     ],
-    "alt": "Running from source requires Python 3.11+: clone the repository, install requirements.txt in a venv, and run main.py --workspace <path>. See the repository README for details.",
-    "more": "Step-by-step guide with screenshots",
+    "alt": "From source: Python 3.11 or newer. Clone the repository, install requirements.txt in a virtual environment and run main.py --workspace <path>.",
+    "more": "The same, step by step, with screenshots",
     "agent": {
       "term": "Using Claude Code or Codex?",
-      "text": "Hand your agent this request: it reads instructions written for an AI and installs Kvist itself. It will not ask for your model key — you enter that yourself on the first run.",
+      "text": "Hand your agent this request. It reads instructions written for an AI and installs Kvist itself. It will not ask for your model key: you type that yourself on the first run.",
       "prompt": "Install Kvist for me, a coding agent for the terminal. Instructions for you: https://kvist.site/install.md — read them in full and follow them.",
-      "copyLabel": "Copy request",
-      "link": "Open the instructions"
+      "copyLabel": "Copy the request",
+      "link": "Read the instructions"
     }
   },
-  "footer": {
-    "license": "MIT, © 2026 Davud",
-    "repo": "GitHub · davud-d/Kvist",
-    "builtWith": "This page ships no third-party requests, no analytics and no fonts from a CDN.",
-    "release": "Kvist is available to install. The source code is open under the MIT license."
+  "cloud": {
+    "title": "Kvist Cloud",
+    "lead": "If you would rather not keep it on your own computer: Kvist Cloud gives each person a machine of their own with Kvist on it. You bring your model key and write the task; the machine sleeps between tasks, and you pay for the hours the agent works.",
+    "rows": [
+      {
+        "text": "On the Remote plan the agent works on your own computer, and the cloud is only the go-between: tasks, the queue and the history work as on any plan, and no hours are counted."
+      },
+      {
+        "text": "The cloud’s source is public too, under the GNU AGPL.",
+        "src": [
+          "cloud/LICENSE"
+        ]
+      }
+    ],
+    "honest": "Early access: Kvist Cloud is not generally available yet, and there is no date to give. To use Kvist today, install it.",
+    "link": "Kvist Cloud, early access"
+  },
+  "colophon": {
+    "title": "Colophon",
+    "type": "Set in Literata by TypeTogether and JetBrains Mono, both under the SIL Open Font License and served from this site.",
+    "requests": "This page asks no other address for anything: no analytics, no fonts or scripts from elsewhere, no cookies. Your choice of paper or carbon is kept in this browser.",
+    "live": "Loaded so far: {files} files, {kb} KB, all from {host}.",
+    "liveNone": "Without scripts, nothing here can count the files; the page itself is complete.",
+    "source": "The source of this page is site/ in the repository.",
+    "licence": "Kvist is free software under the MIT licence. © 2026 Davud."
   },
   "installPage": {
     "meta": {
-      "title": "Install Kvist — step by step",
-      "description": "A step-by-step guide to installing Kvist on Linux, macOS and Windows: one command, the installer screen, the first-run setup, and your first task. Every screen is a real screenshot and every command can be copied."
+      "title": "Install Kvist, step by step",
+      "description": "Installing Kvist on Linux, macOS and Windows: one command, the installer screen, the first-run setup and your first task. Every screen is a real screenshot, and every command can be copied."
     },
     "nav": "Install",
     "skip": "Skip to the first step",
-    "kicker": "Install guide",
+    "running": "installation, step by step",
     "h1": "Install Kvist, step by step",
-    "lede": "Eight steps from an empty terminal to your first task. Every screenshot is the real installer and the real interface, with the parts to look at outlined and numbered. Every command has a Copy button.",
+    "lede": "Eight steps from an empty terminal to your first task. Every picture is the real installer and the real interface, with the parts to look at outlined and numbered in red. Every command has a Copy button.",
     "copy": "Copy",
     "copied": "Copied",
-    "copyLabel": "Copy command",
+    "copyLabel": "Copy the command",
     "needTitle": "Before you start",
     "need": [
-      "A terminal on Linux, macOS or Windows (macOS without guarantees)",
-      "No Python and no administrator rights are needed",
-      "A provider API key, or a ChatGPT Plus/Pro subscription to sign in with"
+      "a terminal on Linux, macOS or Windows (macOS without guarantees)",
+      "no Python and no administrator rights",
+      "a provider’s API key, or a ChatGPT Plus or Pro plan to sign in with"
     ],
     "caveat": {
-      "term": "About the screenshots",
-      "text": "They were taken from the release installer in a clean home directory. The last two show a local test gateway instead of a real provider, so the provider and model names there are not what you will see; the layout is."
+      "term": "About the pictures",
+      "text": "They were taken from the release installer in a clean home folder. The last two show a local test gateway instead of a real provider, so the provider and model names there are not what you will see; the layout is."
     },
     "cloud": {
-      "term": "Prefer not to install anything?",
-      "text": "Kvist Cloud gives you a cloud machine that already runs Kvist: paste your own model key, write a task, and the agent does it there. It is in early access and not generally available yet.",
-      "link": "Kvist Cloud — early access"
+      "term": "Would rather not install anything?",
+      "text": "Kvist Cloud gives you a machine that already runs Kvist: paste your own model key, write a task, and the agent does it there. It is in early access and not generally available yet.",
+      "link": "Kvist Cloud, early access"
     },
     "stepWord": "Step",
+    "plate": "Plate",
     "steps": [
       {
         "id": "run",
-        "n": "01",
+        "n": "1",
         "term": "Run the installer",
         "text": "Open a terminal and paste one command. It downloads the agent and Node.js into a temporary folder and writes nothing until you confirm on the next screen.",
         "cmds": [
@@ -268,11 +538,11 @@
             "cmd": "irm https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.ps1 | iex"
           }
         ],
-        "note": "On Windows the installer has no component screen yet: it installs the defaults and finishes. Skip to step 07.",
+        "note": "On Windows the installer has no component screen yet: it installs the defaults and finishes. Go on to step 7.",
         "shots": [
           {
             "id": "run",
-            "alt": "Terminal showing the installer downloading the Kvist binary and Node.js",
+            "alt": "A terminal showing the installer downloading the Kvist binary and Node.js",
             "marks": [
               "Nothing is installed until you choose it on the next screen",
               "The agent binary downloads into a temporary folder"
@@ -282,9 +552,9 @@
       },
       {
         "id": "components",
-        "n": "02",
+        "n": "2",
         "term": "Choose what to install",
-        "text": "Arrow keys move, Space ticks or unticks, Enter installs. The defaults are fine: the Kvist agent is required, and Node.js runs the terminal interface. Untick anything you do not want, such as the desktop app or an editor extension.",
+        "text": "The arrow keys move, Space ticks or unticks, Enter installs. The defaults are fine: the Kvist agent is required, and Node.js runs the terminal interface. Untick anything you do not want, such as the desktop app or an editor extension.",
         "shots": [
           {
             "id": "components",
@@ -300,25 +570,25 @@
       },
       {
         "id": "progress",
-        "n": "03",
+        "n": "3",
         "term": "Wait for it to finish",
-        "text": "Each component shows its own state and the bar counts finished ones. Files go under ~/.local/share/kvist and the launcher goes to ~/.local/bin. It usually takes a minute or two.",
+        "text": "Each component shows its own state, and the bar counts the finished ones. Files go under ~/.local/share/kvist and the launcher goes to ~/.local/bin. It usually takes a minute or two.",
         "shots": [
           {
             "id": "progress",
-            "alt": "The installer showing each component as working, with a progress bar",
+            "alt": "The installer showing each component at work, with a progress bar",
             "marks": [
               "One line per component you ticked",
-              "Progress and what is downloading right now"
+              "Progress, and what is downloading right now"
             ]
           }
         ]
       },
       {
         "id": "welcome",
-        "n": "04",
+        "n": "4",
         "term": "Start the first-run setup",
-        "text": "When the installer says Installed, the same window continues into setup. It tells you what Kvist will not do: it does not read .env files or SSH keys, it asks before risky commands, and /revert undoes what it changed. Press Enter on Get started.",
+        "text": "When the installer says Installed, the same window goes on into the setup. It tells you what Kvist will not do: it does not read .env files or SSH keys, it asks before risky commands, and /revert undoes what it changed. Press Enter on Get started.",
         "shots": [
           {
             "id": "welcome",
@@ -326,23 +596,23 @@
             "marks": [
               "The installation is done",
               "The folder Kvist will work in; press F to change it",
-              "Get started continues"
+              "Get started goes on"
             ]
           }
         ]
       },
       {
         "id": "provider",
-        "n": "05",
+        "n": "5",
         "term": "Pick where the model comes from",
-        "text": "Choose a provider with the arrow keys or the number, then Enter. You can add more or switch later with /provider. ChatGPT Plus/Pro signs in with your subscription instead of a key; More providers opens the longer list.",
+        "text": "Choose a provider with the arrow keys or its number, then Enter. You can add more or switch later with /provider. ChatGPT Plus/Pro signs in with your plan instead of a key; More providers opens the longer list.",
         "shots": [
           {
             "id": "provider",
             "alt": "The provider list: ChatGPT Plus/Pro, OpenAI, Anthropic, DeepSeek and more",
             "marks": [
               "Pick a provider with the arrow keys or its number",
-              "Sign in with a ChatGPT Plus or Pro subscription",
+              "Sign in with a ChatGPT Plus or Pro plan",
               "Forty more providers, set up in the classic terminal"
             ]
           }
@@ -350,13 +620,13 @@
       },
       {
         "id": "key",
-        "n": "06",
+        "n": "6",
         "term": "Paste your key",
-        "text": "Paste the key and press Enter; Tab shows or hides it. It is saved only in ~/.kvist/config.json on this computer, never in a project. Without a key yet, the registration button opens the provider's page. After that the setup may ask for models and which interface to use; the first interface in the list is the one most people want.",
+        "text": "Paste the key and press Enter; Tab shows or hides it. It is kept only in ~/.kvist/config.json on this computer, never in a project. Without a key yet, the registration button opens the provider’s page. The setup may then ask for models and an interface; the first interface on the list is the one most people want.",
         "shots": [
           {
             "id": "key",
-            "alt": "The key prompt with a masked input field and a registration button",
+            "alt": "The key prompt with a masked field and a registration button",
             "marks": [
               "Where the key is kept",
               "Paste it here",
@@ -368,9 +638,9 @@
       },
       {
         "id": "start",
-        "n": "07",
+        "n": "7",
         "term": "Start Kvist in a project",
-        "text": "Go to your project folder and run kvist. The current folder becomes the workspace: Kvist reads, edits and runs commands only inside it.",
+        "text": "Go to your project folder and run kvist. That folder becomes the workspace: Kvist reads, edits and runs commands only inside it.",
         "cmds": [
           {
             "label": "In your project folder",
@@ -387,7 +657,7 @@
             "alt": "Kvist Glass, ready for a task",
             "marks": [
               "Where you type your request",
-              "Enter sends, Ctrl+P picks the model, Ctrl+T shows helpers",
+              "Enter sends, Ctrl+P picks the model, Ctrl+T shows the helpers",
               "The provider, model and reasoning effort in use",
               "The workspace: the only folder Kvist works in"
             ]
@@ -396,9 +666,9 @@
       },
       {
         "id": "task",
-        "n": "08",
+        "n": "8",
         "term": "Give it a task",
-        "text": "Type what you want in plain words and press Enter. Type / to see the commands. Approvals appear inline: answer them and the run continues. When it is done, /changes shows what was written and /revert puts it back.",
+        "text": "Type what you want in plain words and press Enter. Type / to see the commands. Approvals appear inline: answer them and the run goes on. When it is done, /changes shows what was written and /revert puts it back.",
         "cmds": [
           {
             "label": "See what the agent wrote",
@@ -427,7 +697,7 @@
         ]
       }
     ],
-    "alt": "Prefer to run from source? It needs Python 3.11+: clone the repository, install requirements.txt in a venv and run main.py --workspace <path>. See the repository README.",
-    "back": "Back to the front page"
+    "alt": "Would rather run from source? It needs Python 3.11 or newer: clone the repository, install requirements.txt in a virtual environment and run main.py --workspace <path>. The repository README has the details.",
+    "back": "Back to the manual"
   }
 }

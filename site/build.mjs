@@ -25,18 +25,24 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { render, renderInstall, SITE, BOOT } from "./src/template.mjs";
+import { existsSync } from "node:fs";
+import { citedPaths, render, renderInstall, SITE, BOOT } from "./src/template.mjs";
+import { loadFacts } from "./src/data.mjs";
 import { resolveRequest } from "./tools/static-path.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "..");
 const dist = resolve(here, "dist");
 const deploy = resolve(here, "deploy");
 
-/* Budgets from the brief, in bytes after gzip. A build that breaks one fails. */
+/* Budgets in bytes after gzip. A build that breaks one fails.
+   Fonts count every file shipped, but a page fetches only the faces it sets and,
+   through unicode-range, only the scripts it uses: the first screen counts what
+   the heavier (Russian) page preloads. */
 const BUDGET = {
   js: 40 * 1024,
   css: 30 * 1024,
-  fonts: 90 * 1024,
+  fonts: 320 * 1024,
   firstScreen: 400 * 1024,
 };
 
@@ -62,11 +68,29 @@ function gate(name, script) {
 
 /* -- build ----------------------------------------------------------------- */
 
+/** The build date, as the colophon of a printed book gives it. */
+function printedOn() {
+  const now = new Date();
+  const format = (locale) =>
+    new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric" }).format(now);
+  return { en: format("en-GB"), ru: format("ru-RU") };
+}
+
+/** Every source path the pages cite must exist, or the claim beside it points nowhere. */
+function checkCitations() {
+  const missing = citedPaths().filter((path) => !existsSync(resolve(repo, path)));
+  if (missing.length) {
+    console.error(`\nbuild stopped: the pages cite files that do not exist:\n  ${missing.join("\n  ")}`);
+    process.exit(1);
+  }
+  console.log(`  citations: pass (${citedPaths().length} files)`);
+}
+
 async function main() {
   console.log("gates");
   gate("locale keys", "i18n-check.mjs");
   gate("token contrast", "contrast.mjs");
-  gate("hero contrast", "hero-contrast.mjs");
+  const facts = { ...loadFacts(), month: printedOn() };
 
   rmSync(dist, { recursive: true, force: true });
   mkdirSync(join(dist, "assets"), { recursive: true });
@@ -98,30 +122,22 @@ async function main() {
   cpSync(resolve(here, "assets/fonts"), join(dist, "assets/fonts"), {
     recursive: true,
     dereference: true,
-    filter: (src) => !src.endsWith("font-face.css"),
   });
   mkdirSync(join(dist, "assets/demo"), { recursive: true });
   cpSync(resolve(here, "assets/demo/video"), join(dist, "assets/demo/video"), {
     recursive: true,
     dereference: true,
   });
-  for (const locale of ["en", "ru"]) {
-    cpSync(
-      resolve(here, `assets/demo/run-${locale}.json`),
-      join(dist, `assets/demo/run-${locale}.json`),
-      { dereference: true },
-    );
-  }
   cpSync(resolve(here, "assets/install"), join(dist, "assets/install"), {
     recursive: true,
     dereference: true,
   });
   // The install instructions an AI agent is pointed at from both install sections.
   cpSync(resolve(here, "src/agent-install.md"), join(dist, "install.md"));
-  execFileSync(process.execPath, [
-    resolve(here, "tools/og.mjs"),
-    join(dist, "assets/og.png"),
-  ]);
+  // The social card and the tab icon are drawn by tools/og.mjs in a browser,
+  // with the page's own fonts, and kept in assets/: the build only copies them.
+  cpSync(resolve(here, "assets/og.png"), join(dist, "assets/og.png"));
+  cpSync(resolve(here, "assets/favicon.png"), join(dist, "assets/favicon.png"));
 
   // Pages: the front page and the install page, once per locale.
   const pages = [];
@@ -137,13 +153,14 @@ async function main() {
       readFileSync(resolve(here, `src/i18n/${locale}.json`), "utf8"),
     );
     const prefix = locale === "en" ? "" : "ru/";
-    write(locale, `${prefix}index.html`, render({ t, css, buildId }));
+    write(locale, `${prefix}index.html`, render({ t, css, buildId, facts }));
     write(
       `${locale} install`,
       `${prefix}install/index.html`,
       renderInstall({ t, css, buildId }),
     );
   }
+  checkCitations();
 
   writeFileSync(
     join(dist, "sitemap.xml"),
@@ -259,15 +276,19 @@ function report({ css, js, pages }) {
   }
 
   /* First screen: the HTML response (CSS is inside it), the module, and the
-     fonts the page preloads — latin on /, latin plus cyrillic on /ru/. The
-     cast JSON loads when the demo is scrolled to, and og.png is never fetched
-     by a visitor at all. */
+     faces the cover sets — the text and display serif and the mono of the
+     commands — in Latin and Cyrillic, as the Russian page needs them. The
+     recordings load on play, and og.png is never fetched by a visitor. */
   const html = Math.max(...pages.map((p) => gz(p.html)));
   const font = (name) => statSync(join(dist, `assets/fonts/${name}.woff2`)).size;
   const firstScreen =
     html + jsGz +
-    font("kvist-mono-latin-400") + font("kvist-mono-latin-700") +
-    font("kvist-mono-cyrillic-400") + font("kvist-mono-cyrillic-700");
+    ["latin", "cyrillic"].reduce(
+      (sum, script) =>
+        sum + font(`kvist-serif-${script}-text-400`) + font(`kvist-serif-${script}-display-500`) +
+        font(`kvist-mono-${script}-400`),
+      0,
+    );
 
   const rows = [
     ["css (inlined)", cssGz, BUDGET.css],
@@ -286,14 +307,6 @@ function report({ css, js, pages }) {
     );
   }
   console.log(`  ${"og.png".padEnd(18)}${KB(ogSize).padStart(9)}`);
-
-  for (const locale of ["en", "ru"]) {
-    const file = join(dist, `assets/demo/run-${locale}.json`);
-    console.log(
-      `  ${`cast ${locale} (deferred)`.padEnd(18)}${KB(statSync(file).size).padStart(9)}` +
-      ` raw / ${KB(gz(readFileSync(file)))} gzip`,
-    );
-  }
   const shots = readdirSync(join(dist, "assets/install")).reduce(
     (sum, name) => sum + statSync(join(dist, "assets/install", name)).size,
     0,
