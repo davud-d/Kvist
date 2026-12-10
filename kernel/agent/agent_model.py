@@ -1446,7 +1446,7 @@ class _SpokenStream:
         words = feminine_so_far(words)
         if not self._enabled or not words or words == self._shown:
             return
-        if self._update is not None and time.monotonic() - self._last_push < 0.1:
+        if self._update is not None and time.monotonic() - self._last_push < 0.0007:
             return
         self._push(words)
 
