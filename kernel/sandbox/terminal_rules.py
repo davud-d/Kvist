@@ -154,6 +154,8 @@ _DEV_COMMON_ALLOWED: dict[str, set[str] | None] = {
     "dotnet": None,
     "docker": None,
     "rg": None,
+    "ffmpeg": None,
+    "ffprobe": None,
     "systemctl": {
         "status",
         "is-active",
@@ -216,6 +218,8 @@ _DEV_UNIX_ALLOWED: dict[str, set[str] | None] = {
     "lspci": None,
     "sysctl": None,
     "lshw": None,
+    "mkdir": None,
+    "fc-list": None,
 }
 
 _DEV_WINDOWS_ALLOWED: dict[str, set[str] | None] = {

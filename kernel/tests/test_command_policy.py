@@ -298,6 +298,23 @@ def test_hidden_subcommands_and_host_admin_forms_are_dangerous(command):
     assert assess_command(command).risk is RiskLevel.DANGEROUS
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        # "-f" names a container format in ffmpeg, not --force.
+        ["ffmpeg", "-hide_banner", "-y", "-f", "lavfi", "-i", "testsrc2=d=1", "-f", "null", "-"],
+        ["ffmpeg", "-i", "in.mp4", "-c:v", "libx264", "-crf", "18", "out.mp4"],
+        ["ffprobe", "-v", "error", "-f", "lavfi", "-show_streams", "testsrc2=d=1"],
+        ["mkdir", "-p", "video/build"],
+        ["fc-list", ":lang=ru", "family"],
+    ],
+)
+def test_media_tools_and_mkdir_run_without_a_question(command):
+    result = assess_command(command)
+
+    assert result.risk is RiskLevel.SAFE and result.requires_approval is False
+
+
 def test_gnu_find_alias_preserves_action_guard():
     assert assess_command(["gfind", ".", "-delete"]).risk is RiskLevel.DANGEROUS
 
@@ -309,6 +326,7 @@ def test_gnu_find_alias_preserves_action_guard():
         ["tools/cat", "file"],
         [r"C:node.exe", "--version"],
         ["/usr/bin/git", "status"],
+        ["./ffmpeg", "-i", "in.mp4", "out.mp4"],
     ],
 )
 def test_path_qualified_executables_never_inherit_safe_classification(command):

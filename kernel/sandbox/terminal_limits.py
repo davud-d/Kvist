@@ -14,20 +14,23 @@ _TIMEOUT_CEILINGS: dict[str, float] = {
     "restricted": 30.0,
     "dev": MAX_SHELL_TIMEOUT_SECONDS,
 }
+# A heavy run (an encode, a large build) with no timeout of its own may go on this long, as a job after
+# FOREGROUND_HANDOFF_SECONDS; it still ends sooner when stopped. The same ceiling as a skill's own runtime.
+HEAVY_TIMEOUT_SECONDS = 6 * 3600.0
 _MAX_COMMAND_ITEMS = 512
 _MAX_COMMAND_CHARS = 2000
 
 
 @dataclass(slots=True)
 class ResourceLimits:
-    """Unix rlimits applied to child processes via preexec_fn."""
+    """Unix rlimits applied to child processes via preexec_fn; ``None`` leaves Kvist's own limit in place."""
 
-    cpu_seconds: int
+    cpu_seconds: int | None
     # RLIMIT_DATA, not RLIMIT_AS: V8 reserves ~10 GB of address space per
     # WebAssembly memory, so an address-space cap breaks Node (tsx, fetch).
-    data_bytes: int
+    data_bytes: int | None
     nproc: int
-    fsize_bytes: int
+    fsize_bytes: int | None
     nofile: int
 
 
@@ -73,6 +76,23 @@ def resolve_resource_limits(profile: str) -> ResourceLimits:
     )
 
 
+def heavy_limits(limits: ResourceLimits) -> ResourceLimits:
+    """The limits of a command run with ``heavy``: no cap on CPU time, memory or file size.
+
+    Those caps stop a runaway quick command, but they also kill real long work: a one-minute
+    1080p encode passes 120 s of CPU and 64 MB of output. The process and open-file caps stay,
+    since no such work needs thousands of processes, and the run still has a time limit
+    (HEAVY_TIMEOUT_SECONDS when it sets none).
+    """
+    return ResourceLimits(
+        cpu_seconds=None,
+        data_bytes=None,
+        nproc=limits.nproc,
+        fsize_bytes=None,
+        nofile=limits.nofile,
+    )
+
+
 def _unix_resource_limits(limits: ResourceLimits) -> None:
     """Resource limits for child processes on Unix.
 
@@ -95,6 +115,8 @@ def _unix_resource_limits(limits: ResourceLimits) -> None:
         ("RLIMIT_NOFILE", limits.nofile),
     )
     for name, value in requested:
+        if value is None:
+            continue
         try:
             kind = getattr(resource, name)
             # A hard limit can only be lowered. When the system already holds a stricter one (NetBSD's NPROC

@@ -207,6 +207,12 @@ def test_run_shell_timeout_is_clamped_not_rejected(given, expected):
     assert args["timeout"] == expected
 
 
+def test_run_shell_takes_heavy_as_a_boolean_only():
+    validate_action_args("run_shell", {"command": ["ffmpeg", "-i", "a.mp4", "b.mp4"], "heavy": True})
+    with pytest.raises(CommandValidationError, match="heavy"):
+        validate_action_args("run_shell", {"command": ["ffmpeg"], "heavy": "yes"})
+
+
 def test_run_shell_expose_port_without_background_is_not_rejected():
     # A foreground command has no server to expose; the executor drops the port
     # and says so, instead of the whole call failing.

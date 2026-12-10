@@ -208,6 +208,19 @@ only your uid, so root's files would read as `nobody`'s and ssh would refuse
 `/etc/ssh` ("Bad owner or permissions"). `ssh`, `scp` and `sftp` run there and ask
 you every time; nothing in Kvist can type a password or a key passphrase for them.
 
+Every command on Linux, macOS and the BSDs is capped so that a runaway one stops early:
+in the usual `dev` profile 120 s of CPU time (`AGENT_RLIMIT_CPU`), 2 GB of memory
+(`AGENT_RLIMIT_DATA_MB`), 64 MB per written file and 300 s of wall time. Real long work
+outgrows them: a one-minute 1080p video encode passes 120 s of CPU and 64 MB of output.
+Such a command carries `heavy: true`, which lifts the CPU, memory and file-size caps and,
+when the command sets no timeout of its own, lets it run up to 6 hours, as a background job
+once it passes 90 s. The flag grants no access and needs no confirmation; the process-count
+and open-file caps stay. The `restricted` profile (`AGENT_TERMINAL_PROFILE=restricted`)
+ignores it.
+
+`ffmpeg`, `ffprobe`, `fc-list` and `mkdir` run without a question in the `dev` profile:
+they touch only the files they name, inside the same sandbox, and a video takes dozens of them.
+
 `home: true` binds your home folder writable into the sandbox, with the credential
 stores in it hidden: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.azure`, gh,
 docker, keyrings, browser profiles, Kvist's own settings and files such as

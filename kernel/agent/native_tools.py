@@ -146,6 +146,10 @@ ACTION_TOOLS: dict[str, ToolSpec] = {
                 "type": "integer", "minimum": 1024, "maximum": 65535,
                 "description": "With background: the port the server listens on, made reachable to attached skills (a browser) as http://localhost:<port>. Not reachable from anything else.",
             },
+            "heavy": {
+                "type": "boolean",
+                "description": "Defaults to false. Commands are capped on CPU time, memory and the size of each written file (normally 120 s of CPU, 2 GB, 64 MB), so a runaway one stops early. True lifts those three caps for long work that needs them: encoding video or audio, a large build, model files; without a timeout of its own such a command may then run up to 6 hours, as a background job once it passes 90 s. It grants no access and asks nobody.",
+            },
         },
         ("command", "purpose"),
     ),

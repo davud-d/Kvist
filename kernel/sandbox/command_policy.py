@@ -169,6 +169,12 @@ _ALWAYS_SAFE: frozenset[str] = frozenset({
     "tree", "ver", "findstr", "type",
 })
 
+# Tools that touch only the files they name, inside the same sandbox as every command: ffmpeg
+# converts media, ffprobe and fc-list read, mkdir makes folders. A video takes dozens of these
+# calls, and a question before each would bury the person. In ffmpeg's own syntax "-f" names a
+# container format, not --force, so the generic flag check does not apply to them.
+_FILE_TOOLS: frozenset[str] = frozenset({"ffmpeg", "ffprobe", "fc-list", "mkdir"})
+
 # find is safe only as a pure search; these predicates turn it into a
 # deletion/execution primitive and must never pass silently.
 # Public: terminal_validation.py rejects the same tokens at validation time.
@@ -470,6 +476,14 @@ def assess_command(command: list[str], role: str = "coder") -> CommandAssessment
             command=command,
             risk=RiskLevel.SAFE,
             reason=f"Command '{executable}' is safe (read-only)",
+            requires_approval=False,
+        )
+
+    if executable in _FILE_TOOLS and is_bare_executable_token(command[0]):
+        return CommandAssessment(
+            command=command,
+            risk=RiskLevel.SAFE,
+            reason=f"Command '{executable}' works only on the files it names",
             requires_approval=False,
         )
 

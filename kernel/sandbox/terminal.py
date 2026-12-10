@@ -73,11 +73,13 @@ from kernel.sandbox.terminal_hitl import _alt_screen, _enter_hitl, _exit_hitl, i
 from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
 from kernel.sandbox.terminal_limits import (
+    HEAVY_TIMEOUT_SECONDS,
     _MAX_COMMAND_CHARS,
     _MAX_COMMAND_ITEMS,
     _TIMEOUT_CEILINGS,
     ResourceLimits,  # noqa: F401  re-exported
     _unix_resource_limits,
+    heavy_limits,
     resolve_resource_limits,
 )
 from kernel.sandbox.terminal_rules import (
@@ -217,6 +219,8 @@ class TerminalExecutor(
         self._host_by_rule = False
         # The person's real home for this run instead of the empty private one.
         self._run_home = False
+        # Long work (an encode, a big build): this run gets no CPU-time, memory or file-size cap.
+        self._run_heavy = False
         # Paths outside the workspace: gathered by the run's first validation, then the
         # ones the person or the classifier allowed, which every later check requires.
         self._run_outside: set[Path] | None = None
@@ -292,6 +296,7 @@ class TerminalExecutor(
         background: BackgroundLaunch | None = None,
         handoff: BackgroundLaunch | None = None,
         home: bool = False,
+        heavy: bool = False,
     ) -> TerminalResult:
         """Execute one serialized run with a fresh, private child HOME.
 
@@ -305,7 +310,8 @@ class TerminalExecutor(
         ``handoff`` lets a foreground command that outlives
         ``FOREGROUND_HANDOFF_SECONDS`` continue as a job under ``handoff.jobs``.
         ``home`` gives a sandboxed command the person's real home, its credential
-        stores hidden; a host run has it anyway.
+        stores hidden; a host run has it anyway. ``heavy`` lifts the CPU-time,
+        memory and file-size caps for long work; it grants no access.
         """
         with self._run_lock:
             if not isinstance(sandbox, str) or sandbox not in {"default", "host"}:
@@ -316,6 +322,8 @@ class TerminalExecutor(
                 raise HardDenyError("justification must be a string")
             if not isinstance(home, bool):
                 raise HardDenyError("home must be a boolean")
+            if not isinstance(heavy, bool):
+                raise HardDenyError("heavy must be a boolean")
             if (
                 sandbox == "default"
                 and self.workspace_is_home
@@ -341,6 +349,8 @@ class TerminalExecutor(
             self._run_home = (
                 home and sandbox != "host" and self.sandbox_mode is not SandboxMode.CONTAINER
             )
+            # The restricted profile is the person's choice of tight limits; the model's flag does not undo it.
+            self._run_heavy = heavy and self.profile == "dev"
             self._run_background = background
             self._run_handoff = handoff
             try:
@@ -355,6 +365,7 @@ class TerminalExecutor(
                 self._run_justification = ""
                 self._host_by_rule = False
                 self._run_home = False
+                self._run_heavy = False
                 self._run_outside = None
                 self._run_granted = frozenset()
                 self._run_background = None
@@ -1051,11 +1062,13 @@ class TerminalExecutor(
         work_dir = self._resolve_cwd(cwd)
         # A background job has no caller waiting for it, so its default
         # lifetime is the profile ceiling rather than the short per-call default.
-        effective_timeout = (
-            self._timeout_ceiling
-            if timeout is None and self._run_background is not None
-            else self._clamp_timeout(timeout)
-        )
+        # Heavy work with no limit of its own gets the long one, as a job once it passes the handoff.
+        if timeout is None and self._run_heavy:
+            effective_timeout = HEAVY_TIMEOUT_SECONDS
+        elif timeout is None and self._run_background is not None:
+            effective_timeout = self._timeout_ceiling
+        else:
+            effective_timeout = self._clamp_timeout(timeout)
         env = self._build_env(env_overrides)
         bindings = self._resolve_executable_bindings(command_snapshot, work_dir, env)
         self._validate_executable_boundaries(command_snapshot, work_dir, bindings)
@@ -1133,10 +1146,11 @@ class TerminalExecutor(
 
         # In a benchmark container the container bounds memory, disk and time; these per-command caps
         # would only break the task's own work (a torch wheel is over 64 MB, training needs minutes of CPU).
+        limits = heavy_limits(self._resource_limits) if self._run_heavy else self._resource_limits
         rlimit_setter = (
             None
             if self._is_windows or self.sandbox_mode is SandboxMode.CONTAINER
-            else functools.partial(_unix_resource_limits, self._resource_limits)
+            else functools.partial(_unix_resource_limits, limits)
         )
         # The person's name for a command that authors something: asked only now, because asking runs git,
         # and nothing may run before every check has passed. It steers nothing, so it is not approved context.

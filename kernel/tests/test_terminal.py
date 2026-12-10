@@ -980,6 +980,71 @@ def test_unix_resource_limits_rejected_limit_does_not_skip_the_rest(monkeypatch,
     assert "Failed to set RLIMIT_DATA" in capsys.readouterr().err
 
 
+def test_heavy_limits_drop_the_caps_that_kill_long_work_and_keep_the_fork_brake():
+    base = terminal_module.resolve_resource_limits("dev")
+
+    heavy = terminal_module.heavy_limits(base)
+
+    assert (heavy.cpu_seconds, heavy.data_bytes, heavy.fsize_bytes) == (None, None, None)
+    assert (heavy.nproc, heavy.nofile) == (base.nproc, base.nofile)
+
+
+@requires_posix
+def test_a_limit_left_out_is_not_set_at_all(monkeypatch):
+    import resource
+
+    applied: list[int] = []
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, value: applied.append(kind))
+    limits = terminal_module.ResourceLimits(cpu_seconds=None, data_bytes=None, nproc=99, fsize_bytes=None, nofile=32)
+
+    terminal_module._unix_resource_limits(limits)
+
+    assert applied == [resource.RLIMIT_NPROC, resource.RLIMIT_NOFILE]
+
+
+def _shell_limits(executor, heavy: bool) -> str:
+    result = executor.run(["bash", "limits.sh"], heavy=heavy)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@requires_posix
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
+def test_a_heavy_command_runs_without_the_cpu_file_and_memory_caps(tmp_path):
+    (tmp_path / "limits.sh").write_text("ulimit -t; ulimit -f; ulimit -d; ulimit -u\n", encoding="utf-8")
+    executor = TerminalExecutor(tmp_path, approvals=_ApproveAll())
+
+    capped = _shell_limits(executor, heavy=False).split()
+    lifted = _shell_limits(executor, heavy=True).split()
+
+    assert capped[:3] != ["unlimited"] * 3 and lifted[:3] == ["unlimited"] * 3
+    # The fork brake stays, and the flag does not outlive its own run.
+    assert lifted[3] == capped[3] != "unlimited"
+    assert _shell_limits(executor, heavy=False).split() == capped
+
+
+@requires_posix
+def test_the_restricted_profile_keeps_its_caps_whatever_the_model_asks(tmp_path, monkeypatch):
+    def refuse(limits):
+        raise AssertionError("heavy limits in the restricted profile")
+
+    monkeypatch.setattr(terminal_module, "heavy_limits", refuse)
+    executor = TerminalExecutor(tmp_path, profile="restricted", approvals=_ApproveAll())
+
+    result = executor.run(["echo", "x"], heavy=True)
+
+    assert result.returncode == 0 and "x" in result.stdout
+
+
+def test_media_tools_and_mkdir_are_allowed_in_the_dev_profile(tmp_path):
+    executor = TerminalExecutor(tmp_path, timeout=5)
+
+    executor._validate(["ffmpeg", "-f", "lavfi", "-i", "testsrc2=d=1", "out.mp4"])
+    executor._validate(["ffprobe", "-v", "error", "-show_streams", "in.mp4"])
+    executor._validate(["mkdir", "-p", "video/build"])
+    executor._validate(["fc-list", ":lang=ru", "family"])
+
+
 def test_allowlisted_command_runs_without_approval_gate(tmp_path):
     """An allowlisted read-only command (git --version) executes without
     the approval gate."""

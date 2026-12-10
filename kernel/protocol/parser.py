@@ -331,10 +331,14 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
     elif action_type == "run_shell":
         require_keys(args, {"command"})
         require_only_allowed_keys(
-            args, {"command", "cwd", "timeout", "sandbox", "network", "home", "justification", "background", "expose_port"}
+            args,
+            {"command", "cwd", "timeout", "sandbox", "network", "home", "justification", "background", "expose_port",
+             "heavy"},
         )
         if not isinstance(args.get("background", False), bool):
             raise CommandValidationError("'background' must be a boolean")
+        if not isinstance(args.get("heavy", False), bool):
+            raise CommandValidationError("'heavy' must be a boolean")
         if "expose_port" in args:
             port = args["expose_port"]
             if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
