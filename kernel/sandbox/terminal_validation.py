@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 from kernel.sandbox.command_policy import (
+    COMMAND_WRAPPERS,
     _diff_has_output_option,
     _file_has_compile_option,
     _hostname_is_read_only,
@@ -18,6 +19,7 @@ from kernel.sandbox.command_policy import (
     canonical_executable_name,
     is_exact_version_probe,
     is_find_action_token,
+    unwrap_command,
 )
 from kernel.sandbox.outside_paths import covered, grant_problem, grant_target, kvist_config_dir, visible_in_sandbox
 from kernel.sandbox.redaction import redact_text
@@ -171,6 +173,8 @@ class ArgumentValidationMixin:
             trusted_probe = bindings is None or bindings[index].trusted_system
             if is_exact_version_probe(segment) and trusted_probe:
                 continue
+            while inner := unwrap_command(segment):
+                segment = inner
             executable = canonical_executable_name(segment[0])
             self._require_allowlisted(segment, executable)
 
@@ -215,11 +219,18 @@ class ArgumentValidationMixin:
             [command[0]], executable, allow_executable_path=True, work_dir=work_dir
         )
 
+        # A host rule runs without asking, so only a run the person approves may use a wrapper.
+        if executable in COMMAND_WRAPPERS and self._run_sandbox == "host" and not self._host_by_rule:
+            self._validate_wrapper(command, executable, work_dir)
+            return
+
         if executable in self._forbidden and not (
             is_exact_version_probe(command) and trusted_probe
         ):
             # The denial names the way that is open, or the next try deletes from a script instead.
             instead = "; delete a workspace file with delete_file" if executable in {"rm", "rmdir", "del"} else ""
+            if executable in COMMAND_WRAPPERS:
+                instead = ' in the sandbox; run the command without it, or use sandbox="host"'
             raise HardDenyError(
                 f"Hard security denial: command '{command[0]}' is unconditionally forbidden{instead}"
             )
@@ -259,6 +270,18 @@ class ArgumentValidationMixin:
         if executable == "make":
             self._validate_make_argument_clusters(command[1:])
         self._validate_interpreter_modes(command, executable, work_dir)
+
+    def _validate_wrapper(self, command: list[str], executable: str, work_dir: Path) -> None:
+        inner = unwrap_command(command)
+        if inner is None:
+            raise HardDenyError(
+                f"Hard security denial: this option of '{command[0]}' hides what it runs; "
+                "write the command out plainly"
+            )
+        own_arguments = command[1:len(command) - len(inner)]
+        self._validate_common_tokens(own_arguments, executable, work_dir=work_dir)
+        if inner:
+            self._hard_validate_single(inner, work_dir, trusted_probe=False)
 
     def _require_allowlisted(self, command: list[str], executable: str) -> None:
         if executable not in self._allowed:

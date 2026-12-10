@@ -21,6 +21,11 @@ from kernel.sandbox.terminal_types import HardDenyError
 _SAFE_CHILD_ENV_NAMES: frozenset[str] = frozenset({
     "LANG", "LC_ALL", "TERM", "COLORTERM", "CI", "NO_COLOR", "FORCE_COLOR",
 })
+# What a program needs to reach the person's desktop; passed to approved host runs only.
+_DESKTOP_SESSION_ENV: tuple[str, ...] = (
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK",
+)
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _IDENTITY_TIMEOUT_SECONDS = 5.0
 # The git subcommands that put a person's name on what they make.

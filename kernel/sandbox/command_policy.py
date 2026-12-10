@@ -14,7 +14,7 @@ Examples:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 
@@ -280,6 +280,53 @@ def is_exact_version_probe(command: list[str] | tuple[str, ...]) -> bool:
     return tuple(command[1:]) in VERSION_PROBES.get(executable, frozenset())
 
 
+# Programs that only change how another command is started. A host run, which the person
+# approves, may use them; whatever they start is judged as if it stood alone.
+COMMAND_WRAPPERS: frozenset[str] = frozenset({"env", "timeout", "nice", "nohup"})
+
+# Per wrapper: options that stand alone, and options that take a value.
+_WRAPPER_OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "env": (frozenset({"-i", "--ignore-environment"}), frozenset({"-u", "--unset"})),
+    "timeout": (
+        frozenset({"-v", "--verbose", "--preserve-status", "--foreground"}),
+        frozenset({"-k", "--kill-after", "-s", "--signal"}),
+    ),
+    "nice": (frozenset(), frozenset({"-n", "--adjustment"})),
+    "nohup": (frozenset(), frozenset()),
+}
+_ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def unwrap_command(command: list[str]) -> list[str] | None:
+    """The command a wrapper starts.
+
+    Empty when it starts none (a bare ``env``). None when ``command`` is no wrapper, or has an
+    option not listed here (``env -S`` hides a whole command line in one argument).
+    """
+    name = canonical_executable_name(command[0]) if command else ""
+    if name not in COMMAND_WRAPPERS:
+        return None
+    flags, valued = _WRAPPER_OPTIONS[name]
+    index = 1
+    while index < len(command) and command[index].startswith("-"):
+        option = command[index]
+        index += 1
+        if option == "--":
+            break
+        if option in flags or option.partition("=")[0] in valued and "=" in option:
+            continue
+        if option in valued:
+            index += 1
+            continue
+        return None
+    if name == "env":
+        while index < len(command) and _ENV_ASSIGNMENT_RE.match(command[index]):
+            index += 1
+    if name == "timeout":
+        index += 1  # the duration
+    return command[index:]
+
+
 def assess_command(command: list[str], role: str = "coder") -> CommandAssessment:
     """Analyzes a command and determines its risk level.
 
@@ -299,6 +346,10 @@ def assess_command(command: list[str], role: str = "coder") -> CommandAssessment
         )
 
     executable = canonical_executable_name(command[0])
+
+    inner = unwrap_command(command)
+    if inner:
+        return replace(assess_command(inner, role), command=command)
 
     # Exact probes are checked before dangerous executable classification so
     # read-only `ssh -V` and `dd --version` remain usable.

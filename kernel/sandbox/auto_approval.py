@@ -67,7 +67,7 @@ _VERDICTS = ("allow", "deny", "unsure")
 # Heads a pre-approved pattern may never start with: they run whatever they are given, reach the
 # network, delete, or install.
 _NEVER_HEADS = frozenset({
-    "bash", "sh", "zsh", "fish", "dash", "sudo", "su", "doas", "env", "xargs", "eval", "exec", "find",
+    "bash", "sh", "zsh", "fish", "dash", "sudo", "su", "doas", "env", "timeout", "nice", "nohup", "xargs", "eval", "exec", "find",
     "curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "rm", "dd", "chmod", "chown",
     "npx", "pnpx", "bunx", "pip", "pip3", "pipx", "uv", "docker", "kubectl",
     "node", "deno", "bun", "ruby", "perl", "php",

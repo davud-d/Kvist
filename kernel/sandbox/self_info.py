@@ -113,6 +113,8 @@ _KILLALL_FLAG_LONG = {"--ignore-case": "I", "--regexp": "r", "--exact": "e"}
 # letters, so single-letter options such as pkill's -P stay options.
 _SIGNAL_OPTION_RE = re.compile(r"^-(?:\d+|[A-Z][A-Z0-9+-]+)$")
 
+from kernel.sandbox.command_policy import unwrap_command
+
 
 @dataclass(frozen=True, slots=True)
 class HostProcess:
@@ -241,6 +243,9 @@ def _what_segment_stops(
 ) -> str | None:
     if not segment:
         return None
+    inner = unwrap_command(segment)
+    if inner:
+        return _what_segment_stops(inner, chain, depth, script_resolver)
     program = _program_name(segment[0])
     args = segment[1:]
     if program in _SHELLS:

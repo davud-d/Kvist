@@ -31,6 +31,7 @@ from kernel.sandbox.command_policy import (
     assess_command,
     canonical_executable_name,
     is_exact_version_probe,
+    unwrap_command,
 )
 from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate, nobody_answers
 from kernel.sandbox.auto_approval import refusal_note
@@ -59,6 +60,7 @@ from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_
 from kernel.sandbox.self_info import ancestor_chain, detect_host
 from kernel.sandbox.terminal_bindings import ExecutableBindingMixin
 from kernel.sandbox.terminal_env import (
+    _DESKTOP_SESSION_ENV,
     _ENV_NAME_RE,
     _SAFE_CHILD_ENV_NAMES,
     _controlled_child_path,
@@ -913,6 +915,10 @@ class TerminalExecutor(
         for segment in segments:
             normalized = [canonical_executable_name(segment[0]), *segment[1:]]
             candidates = {self._policy.decide(segment), self._policy.decide(normalized)}
+            inner = unwrap_command(segment)
+            if inner:
+                # A rule about the wrapped command holds; an allow for the wrapper alone does not cover it.
+                candidates = (candidates - {"allow"}) | {self._policy_decision(inner)}
             if "deny" in candidates:
                 decisions.append("deny")
             elif "ask" in candidates:
@@ -1375,6 +1381,9 @@ class TerminalExecutor(
             env["HOME"] = str(Path.home())
         if self._run_home:
             env["HOME"] = str(user_home())
+        if self._run_sandbox == "host":
+            # Without these playerctl, notify-send, hyprctl or xdg-open cannot find the person's desktop.
+            env.update({name: os.environ[name] for name in _DESKTOP_SESSION_ENV if name in os.environ})
         explicitly_allowed = _explicit_child_env_names()
         for name, value in os.environ.items():
             upper = name.upper()
