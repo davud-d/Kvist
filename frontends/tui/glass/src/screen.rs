@@ -171,7 +171,7 @@ impl Playing {
 }
 
 /// Splits a loopback `http://` URL into "host:port" and the request path.
-fn loopback(url: &str) -> Result<(String, String), String> {
+pub(crate) fn loopback(url: &str) -> Result<(String, String), String> {
     let rest = url.strip_prefix("http://").ok_or_else(|| format!("not an http address: {url}"))?;
     let (host, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);

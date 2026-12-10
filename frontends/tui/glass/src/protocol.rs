@@ -75,6 +75,8 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
                 frame_url: text("frame_url"),
                 stream_url: text("stream_url"),
                 url: text("url"),
+                input_url: if text("control") == "person" { text("input_url") } else { String::new() },
+                done_url: if text("control") == "person" { text("done_url") } else { String::new() },
             }],
         },
         "image_job" => match text("state").as_str() {
@@ -503,7 +505,7 @@ mod tests {
         );
         assert_eq!(
             translate(&json!({"type": "screen", "state": "running", "screen_id": "browser", "title": "Browser", "frame_url": "http://127.0.0.1:1/f", "stream_url": "http://127.0.0.1:1/s", "url": "http://127.0.0.1:1/?t=k"})),
-            vec![CoreEvent::Screen { screen_id: "browser".into(), title: "Browser".into(), frame_url: "http://127.0.0.1:1/f".into(), stream_url: "http://127.0.0.1:1/s".into(), url: "http://127.0.0.1:1/?t=k".into() }]
+            vec![CoreEvent::Screen { screen_id: "browser".into(), title: "Browser".into(), frame_url: "http://127.0.0.1:1/f".into(), stream_url: "http://127.0.0.1:1/s".into(), url: "http://127.0.0.1:1/?t=k".into(), input_url: String::new(), done_url: String::new() }]
         );
         assert_eq!(
             translate(&json!({"type": "session", "session": "s", "closed": true, "closed_notice": "Закрыт"})),

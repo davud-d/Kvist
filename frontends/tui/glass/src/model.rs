@@ -74,7 +74,8 @@ pub enum CoreEvent {
     /// A successful write; `patch` is its unified diff when the core sent one.
     FileChanged { path: String, added: u32, removed: u32, patch: Option<String> },
     /// One of the agent's virtual screens (the browser's, the app screen's); `screen_id` names its skill.
-    Screen { screen_id: String, title: String, frame_url: String, stream_url: String, url: String },
+    /// `input_url` and `done_url` are set only while the person controls the screen (Kvist handed it over).
+    Screen { screen_id: String, title: String, frame_url: String, stream_url: String, url: String, input_url: String, done_url: String },
     ScreenClosed { screen_id: String },
     /// A picture is being drawn in the background; the card waits for it.
     ImageDrawing { title: String },

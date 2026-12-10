@@ -36,6 +36,7 @@ use crate::pictures::{
 };
 use crate::probe::Caps;
 use crate::protocol;
+use crate::remote::{self, Remote};
 use crate::screen::{Feed, Playing, Shown, VERSIONS_PER_PICTURE, load_image};
 use crate::screens;
 use crate::slash::{self, Command, Enter};
@@ -139,6 +140,8 @@ pub struct App {
     screens: Vec<(String, CoreEvent)>,
     /// The core's page for the agent's screen: a real browser shows it at 30-60 fps, the card at about one.
     screen_url: String,
+    /// Set while Kvist has handed its browser to the person: the enlarged browser then takes their input.
+    controls: Option<Remote>,
     /// A picture is being drawn or decoded: the card shows a spinner until it arrives.
     pub image_pending: bool,
     /// When the latest picture arrived; it develops from blurred and dark.
@@ -275,6 +278,7 @@ impl App {
             feed_version: 0,
             screens: Vec::new(),
             screen_url: String::new(),
+            controls: None,
             image_in: None,
             playing: None,
             image_pending: false,
@@ -613,10 +617,12 @@ impl App {
     /// Applies one session event, starting the motion it causes.
     fn on_session(&mut self, event: CoreEvent, now: Instant) {
         let Some(event) = self.route_screen(event) else { return };
+        let mut handed_over = false;
         match &event {
             CoreEvent::FileChanged { .. } | CoreEvent::Helper { .. } => self.left_in.go(1.0, now, 480, Ease::Burst),
-            CoreEvent::Screen { stream_url, url, .. } => {
+            CoreEvent::Screen { stream_url, url, input_url, done_url, .. } => {
                 self.screen_url = url.clone();
+                let (input_url, done_url) = (input_url.clone(), done_url.clone());
                 if self.feed.as_ref().is_none_or(|feed| feed.url != *stream_url) {
                     match Feed::start(stream_url) {
                         Ok(feed) => {
@@ -630,6 +636,7 @@ impl App {
                 self.image_pending = false;
                 self.developed_at = None;
                 self.browser_in.go(1.0, now, 520, Ease::OutBack);
+                handed_over = self.set_remote(&input_url, &done_url, now);
             }
             CoreEvent::ImageDrawing { .. } => {
                 self.feed = None;
@@ -658,6 +665,7 @@ impl App {
                 self.browser_in.go(1.0, now, 520, Ease::OutBack);
             }
             CoreEvent::ScreenClosed { .. } => {
+                self.controls = None;
                 self.feed = None;
                 self.image_in = None;
                 self.playing = None;
@@ -680,6 +688,10 @@ impl App {
             _ => {}
         }
         self.session.apply(event, now);
+        // The enlarged browser is where the person works; it needs the card the event just made.
+        if handed_over {
+            self.open_browser(now);
+        }
     }
 
     /// The card shows one screen at a time. A screen announced last takes it; when the one on show closes and
@@ -706,7 +718,68 @@ impl App {
         }
     }
 
+    /// Kvist handed its browser over (both addresses set) or took it back (both empty); true when it was just
+    /// handed over.
+    fn set_remote(&mut self, input_url: &str, done_url: &str, now: Instant) -> bool {
+        if input_url.is_empty() || done_url.is_empty() {
+            if self.controls.take().is_some() {
+                self.notify(strings().browser_back.to_string(), false, now);
+            }
+            return false;
+        }
+        if self.controls.as_ref().is_some_and(|remote| remote.input_url == input_url) {
+            return false;
+        }
+        match Remote::start(input_url, done_url) {
+            Ok(remote) => {
+                self.controls = Some(remote);
+                self.notify(strings().browser_yours.to_string(), false, now);
+                true
+            }
+            Err(error) => {
+                self.notify(error, true, now);
+                false
+            }
+        }
+    }
+
+    /// True when the enlarged browser is open, fully grown and the person holds its controls.
+    fn driving(&self, now: Instant) -> bool {
+        self.controls.is_some() && matches!(self.modal, Some(Modal::Browser)) && self.modal_p.value(now) >= 0.99
+    }
+
+    /// The person's pointer on the enlarged browser, played there; false when it fell outside the picture.
+    fn drive_pointer(&mut self, m: MouseEvent, now: Instant) -> bool {
+        let Some(spec) = self.popup(now, self.web_aspect.unwrap_or(BROWSER_ASPECT), self.layout.thumb, None) else {
+            return false;
+        };
+        let cell = self.grid.px(Rect::new(m.column, m.row, 1, 1));
+        let Some((x, y)) = remote::fraction(cell, (spec.x, spec.y, spec.w, spec.h)) else { return false };
+        let button = |b: MouseButton| match b {
+            MouseButton::Left => 1,
+            MouseButton::Middle => 2,
+            MouseButton::Right => 3,
+        };
+        let event = match m.kind {
+            MouseEventKind::Moved | MouseEventKind::Drag(_) => json!({"t": "move", "x": x, "y": y}),
+            MouseEventKind::Down(b) => json!({"t": "down", "button": button(b), "x": x, "y": y}),
+            MouseEventKind::Up(b) => json!({"t": "up", "button": button(b), "x": x, "y": y}),
+            MouseEventKind::ScrollUp => json!({"t": "wheel", "dx": 0, "dy": -1, "x": x, "y": y}),
+            MouseEventKind::ScrollDown => json!({"t": "wheel", "dx": 0, "dy": 1, "x": x, "y": y}),
+            MouseEventKind::ScrollLeft => json!({"t": "wheel", "dx": -1, "dy": 0, "x": x, "y": y}),
+            MouseEventKind::ScrollRight => json!({"t": "wheel", "dx": 1, "dy": 0, "x": x, "y": y}),
+        };
+        if let Some(remote) = self.controls.as_ref() {
+            remote.send(vec![event]);
+        }
+        true
+    }
+
     fn poll_feed(&mut self, now: Instant, pictures: &mut Pictures) {
+        let refused = self.controls.as_ref().and_then(|remote| remote.errors.try_iter().last());
+        if let Some(error) = refused {
+            self.notify(error, true, now);
+        }
         if std::mem::take(&mut self.web_closed) {
             pictures.set_web(None);
         }
@@ -1297,6 +1370,16 @@ impl App {
             return self.interrupt(now);
         }
         if matches!(self.phase, Phase::Splash) {
+            return;
+        }
+        if self.driving(now) {
+            let Some(remote) = self.controls.as_ref() else { return };
+            if ctrl && key.code == KeyCode::Char('d') {
+                remote.done();
+                self.notify(strings().browser_done_sent.to_string(), false, now);
+            } else {
+                remote.send(remote::key_events(&key));
+            }
             return;
         }
         match self.modal {
@@ -1929,6 +2012,13 @@ impl App {
         if !matches!(self.phase, Phase::Main { .. }) {
             return;
         }
+        if self.driving(now) {
+            let text: String = text.chars().take(4000).collect();
+            if let Some(remote) = self.controls.as_ref().filter(|_| !text.is_empty()) {
+                remote.send(vec![json!({"t": "text", "text": text})]);
+            }
+            return;
+        }
         let locked = self.input_locked();
         match self.modal.as_mut() {
             Some(Modal::Ask(Some(ask))) => ask.paste(text),
@@ -2088,6 +2178,9 @@ impl App {
         self.hand = hit.is_some_and(Hit::clickable);
         self.over_text = hit.is_none() && self.modal.is_none() && self.text_view.is_some_and(|view| view.holds(m.column, m.row));
         if matches!(self.phase, Phase::Splash) {
+            return;
+        }
+        if self.driving(now) && self.drive_pointer(m, now) {
             return;
         }
         match m.kind {
@@ -2831,6 +2924,8 @@ mod tests {
             frame_url: format!("http://127.0.0.1:9/{id}/frame"),
             stream_url: format!("http://127.0.0.1:9/{id}/stream"),
             url: format!("http://127.0.0.1:9/{id}/"),
+            input_url: String::new(),
+            done_url: String::new(),
         }
     }
 
@@ -2859,6 +2954,63 @@ mod tests {
         app.on_session(CoreEvent::ScreenClosed { screen_id: "app_screen".into() }, now);
         assert_eq!(card_title(&app), None);
         assert!(app.feed.is_none() && app.screens.is_empty());
+    }
+
+    /// A stand-in for the core's screen viewer: answers 200 and hands over each post's first line and body.
+    fn viewer() -> (u16, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (sender, requests) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buffer = vec![0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap();
+                let text = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let line = text.lines().next().unwrap_or("").to_string();
+                let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n").ok();
+                // The card's picture feed asks here too; only what the person sends counts.
+                if line.starts_with("POST") {
+                    sender.send(format!("{line} {body}")).ok();
+                }
+            }
+        });
+        (port, requests)
+    }
+
+    #[test]
+    fn a_handed_over_browser_takes_keys_until_done_and_not_after() {
+        let (mut app, now) = changed_app();
+        let (port, requests) = viewer();
+        let handed = |input: &str, done: &str| CoreEvent::Screen {
+            screen_id: "browser".into(),
+            title: "Browser".into(),
+            frame_url: format!("http://127.0.0.1:{port}/frame.jpg"),
+            stream_url: format!("http://127.0.0.1:{port}/stream.mjpeg"),
+            url: format!("http://127.0.0.1:{port}/"),
+            input_url: input.into(),
+            done_url: done.into(),
+        };
+        let (input, done) = (format!("http://127.0.0.1:{port}/input?t=k"), format!("http://127.0.0.1:{port}/done?t=k"));
+        app.on_session(handed(&input, &done), now);
+        assert!(app.controls.is_some());
+        assert!(matches!(app.modal, Some(Modal::Browser)), "handing over opens the enlarged browser");
+
+        let later = now + Duration::from_secs(2);
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), later);
+        let typed = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(typed.starts_with("POST /input?t=k") && typed.contains(r#""key":"x""#), "{typed}");
+
+        app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), later);
+        let finished = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(finished.starts_with("POST /done?t=k"), "{finished}");
+
+        app.on_session(handed("", ""), later);
+        assert!(app.controls.is_none());
+        app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), later);
+        assert!(requests.recv_timeout(Duration::from_millis(300)).is_err(), "taken back: nothing is sent");
     }
 
     fn piece(call: &str, line: u32, text: &str) -> CoreEvent {

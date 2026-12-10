@@ -30,6 +30,7 @@ mod models;
 mod pictures;
 mod probe;
 mod protocol;
+mod remote;
 mod screen;
 mod screens;
 mod slash;
