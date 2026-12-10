@@ -83,10 +83,10 @@ main { display: block; }
 .start, .band { max-width: var(--sheet); margin-inline: auto; padding-inline: var(--pad); }
 .start {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: var(--s-6) calc(var(--gap) * 1.6);
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.25fr);
+  gap: var(--s-6) calc(var(--gap) * 1.4);
   align-items: start;
-  padding-top: clamp(32px, 5vw, 80px);
+  padding-top: clamp(28px, 4vw, 64px);
   padding-bottom: var(--s-8);
 }
 .word {
@@ -101,7 +101,146 @@ main { display: block; }
   max-width: 22em;
 }
 .start-facts { margin-top: var(--s-4); font-size: var(--t-note); color: var(--ink-2); }
-.start-install { border-top: 1px solid var(--ink); padding-top: var(--s-4); margin-top: var(--s-3); }
+.start-install { border-top: 1px solid var(--ink); padding-top: var(--s-4); margin-top: var(--s-6); }
+
+/* The hero's screen: a real recording, playing, tilting a little toward the pointer. */
+.screen { margin: 0; align-self: center; perspective: 1600px; }
+.screen-tilt {
+  transform: rotateY(var(--ry, -4deg)) rotateX(var(--rx, 2deg));
+  transform-style: preserve-3d;
+  transition: transform 600ms var(--ease);
+  animation: screen-in 1100ms var(--ease) both;
+}
+@keyframes screen-in {
+  from { opacity: 0; transform: rotateY(-18deg) rotateX(8deg) translateY(24px) scale(.94); }
+}
+.screen-glass {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--plate);
+  border: 1px solid var(--plate-line);
+  padding: clamp(6px, .8vw, 10px);
+  box-shadow: 0 40px 80px -40px rgba(0, 0, 0, .55);
+}
+.screen-clip {
+  position: absolute;
+  inset: clamp(6px, .8vw, 10px);
+  width: calc(100% - 2 * clamp(6px, .8vw, 10px));
+  height: calc(100% - 2 * clamp(6px, .8vw, 10px));
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.04);
+  transition: opacity 700ms var(--ease), transform 1400ms var(--ease);
+}
+.screen-clip.on { opacity: 1; transform: scale(1); }
+.screen-switch { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-5); margin-top: var(--s-4); }
+.screen-switch button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 0;
+  font: 400 var(--t-small)/1.2 var(--f-mono);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.screen-switch button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--rubric); }
+.screen-note { margin-left: auto; font-style: italic; font-size: var(--t-note); color: var(--ink-3); }
+.no-js .screen-switch button { display: none; }
+
+/* The film: the stage stays while the scenes scroll past; the camera moves. */
+.film { border-top: 1px solid var(--rule); }
+.film-in {
+  max-width: var(--sheet);
+  margin-inline: auto;
+  padding: var(--s-7) var(--pad);
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr);
+  gap: var(--gap) calc(var(--gap) * 1.4);
+}
+.film-stage { position: sticky; top: 90px; align-self: start; }
+.film-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--plate);
+  border: 1px solid var(--plate-line);
+}
+.film-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: translate(var(--tx, 0), var(--ty, 0)) scale(var(--z, 1));
+  transition: transform 1300ms cubic-bezier(.65, 0, .25, 1);
+  will-change: transform;
+}
+.film-caption {
+  margin-top: var(--s-3);
+  font: 400 var(--t-small)/1.4 var(--f-mono);
+  color: var(--ink-3);
+  transition: opacity 300ms;
+}
+.film-steps { margin-top: var(--s-6); }
+.film-step {
+  display: grid;
+  grid-template-columns: 2em minmax(0, 1fr);
+  min-height: 62vh;
+  align-content: center;
+  opacity: .32;
+  transition: opacity 500ms var(--ease);
+}
+.film-step:last-child { min-height: 45vh; }
+.film-step.on, .no-js .film-step { opacity: 1; }
+.film-step h3 { font: 500 clamp(24px, 2.4vw, 32px)/1.15 var(--f-display); letter-spacing: -.01em; }
+.film-step p { margin-top: var(--s-2); color: var(--ink-2); max-width: 24em; }
+.film-step .step-n { font-size: 28px; }
+@media (max-width: 899px) {
+  .film-in { grid-template-columns: minmax(0, 1fr); }
+  .film-stage { top: 52px; order: -1; z-index: 2; background: var(--paper); padding-block: var(--s-2); }
+}
+@media (max-width: 559px) {
+  /* The masthead takes two rows here. */
+  .film-stage { top: 84px; }
+  .film-text { order: 0; }
+  .film-step { min-height: 52vh; }
+}
+
+/* The installer tour: real screens crossfading, a slow push in on each. */
+.tour-stage { position: relative; margin-top: var(--s-5); aspect-ratio: 1500 / 900; max-width: 64em; background: var(--plate); overflow: hidden; border: 1px solid var(--plate-line); }
+.tour-slide { position: absolute; inset: 0; margin: 0; opacity: 0; transition: opacity 900ms var(--ease); }
+.tour-slide img { width: 100%; height: 100%; object-fit: cover; transform: scale(1); transition: transform 6000ms linear; }
+.tour-slide.on { opacity: 1; }
+.tour-slide.on img { transform: scale(1.07); }
+.tour-slide figcaption {
+  position: absolute;
+  left: var(--s-4);
+  bottom: var(--s-4);
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: 8px 14px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  font-size: var(--t-note);
+}
+.tour-slide figcaption .step-n { font-size: 22px; }
+.no-js .tour-slide { position: static; opacity: 1; }
+.no-js .tour-stage { aspect-ratio: auto; display: grid; gap: var(--s-3); background: none; border: 0; }
+.tour-nav { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
+.tour-nav button { background: none; border: 1px solid var(--ink); color: var(--ink); min-width: 36px; height: 32px; font: 400 var(--t-small)/1 var(--f-mono); cursor: pointer; }
+.tour-nav .tour-dot { min-width: 0; width: 10px; height: 10px; padding: 0; border-color: var(--ink-3); }
+.tour-nav .tour-dot[aria-current="true"] { background: var(--rubric); border-color: var(--rubric); }
+
+/* Things that rise into place once they are on screen. */
+.js .rise > * { opacity: 0; transform: translateY(18px); transition: opacity 700ms var(--ease), transform 700ms var(--ease); transition-delay: calc(var(--i, 0) * 110ms); }
+.js .rise.seen > * { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-tilt { transform: none; animation: none; }
+  .film-video { transition: none; }
+  .tour-slide.on img { transform: none; }
+}
 .start-h { font: 400 var(--t-small)/1.4 var(--f-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
 .start-h-next { margin-top: var(--s-6); }
 .start-note { margin-top: var(--s-3); font-size: var(--t-note); color: var(--ink-2); }

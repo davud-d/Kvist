@@ -337,7 +337,9 @@ const TYPES = {
   ".md": "text/markdown; charset=utf-8",
 };
 
-function serve(port = 4173) {
+/* Every interface by default, so a phone on the same network can open it;
+   HOST=127.0.0.1 keeps it to this computer. */
+function serve(port = 4173, host = process.env.HOST || "0.0.0.0") {
   /* The headers production relies on, minus Strict-Transport-Security — this
      server is plain HTTP, where HSTS is ignored. The pinned script hash still
      holds, because the inline theme script is served here too. */
@@ -382,8 +384,8 @@ function serve(port = 4173) {
     } catch {
       response.writeHead(404, { "content-type": "text/plain" }).end("404");
     }
-  }).listen(port, "0.0.0.0", () => {
-    console.log(`\nserving dist/ on http://0.0.0.0:${port}/ and /ru/`);
+  }).listen(port, host, () => {
+    console.log(`\nserving dist/ on http://${host}:${port}/ and /ru/`);
   });
 }
 

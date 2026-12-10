@@ -53,8 +53,22 @@
       { "term": "Undo everything", "text": "`/revert` puts back every file it changed." },
       { "term": "Yours, not ours", "text": "No telemetry and no account with us. MIT licence, the code is public." }
     ],
-    "demoTitle": "See it work",
-    "demoText": "A real run, unedited: Kvist builds a small Python project from one request. 43 seconds.",
+    "screenNote": "A real run, unedited",
+    "film": {
+      "title": "See it work",
+      "lede": "One real run, from the request to the result. Scroll, and the camera follows.",
+      "scenes": [
+        { "title": "You write the task", "text": "In plain words, as you would tell a colleague." },
+        { "title": "It asks before anything risky", "text": "A command that runs or deletes something waits for your yes." },
+        { "title": "It writes the code and runs the tests", "text": "Files on the left, what it is doing in the middle." },
+        { "title": "You see every change", "text": "Before a file is overwritten: what was there and what will be." },
+        { "title": "It tells you what it did", "text": "What was made, what was checked, what went wrong. `/revert` undoes it all." }
+      ]
+    },
+    "tourTitle": "Installed in a minute",
+    "tourText": "The real installer, screen by screen.",
+    "prev": "Previous screen",
+    "next2": "Next screen",
     "cloud": "Don’t want to install anything? Kvist Cloud runs it on a machine of its own (early access) →",
     "how": "How Kvist works inside, with links to the code →",
     "footer": "Kvist is free software under the MIT licence. This page has no trackers and loads nothing from other sites."

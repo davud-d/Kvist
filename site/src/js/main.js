@@ -6,6 +6,7 @@
  */
 import { mountColophon } from "./colophon.js";
 import { mountGate } from "./gate.js";
+import { mountMotion } from "./motion.js";
 
 const THEME_KEY = "kvist.theme";
 const LANG_KEY = "kvist.lang-bar";
@@ -189,3 +190,4 @@ const gate = document.querySelector("[data-gate]");
 if (gate) mountGate(gate, { reducedMotion });
 
 mountColophon(document.querySelector("[data-colophon]"));
+mountMotion({ reducedMotion });

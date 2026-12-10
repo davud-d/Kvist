@@ -263,6 +263,101 @@ function installTabs(t) {
     </div>`;
 }
 
+/** The hero's screen: both recordings stacked, one shown; main.js starts the shown
+    one muted after the page has loaded and crossfades on the switch. */
+function heroScreen(t) {
+  const r = t.run;
+  const clips = [
+    { id: "claude", label: r.tabClaude },
+    { id: "classic", label: r.tabClassic },
+  ];
+  return `<figure class="screen" data-screen>
+      <div class="screen-tilt" data-tilt>
+        <div class="screen-glass">
+          ${clips
+            .map(
+              (clip, index) => `<video class="screen-clip${index === 0 ? " on" : ""}" data-screen-clip="${clip.id}" muted loop playsinline preload="none"
+                 width="1280" height="720" data-poster="/assets/demo/video/${clip.id}.jpg" data-src="/assets/demo/video/${clip.id}.mp4" aria-hidden="true"></video>`,
+            )
+            .join("\n          ")}
+        </div>
+      </div>
+      <figcaption class="screen-switch" role="group" aria-label="${esc(r.tabsLabel)}">
+        ${clips.map((clip, index) => `<button type="button" data-screen-tab="${clip.id}" aria-pressed="${index === 0}">${esc(clip.label)}</button>`).join("\n        ")}
+        <span class="screen-note">${esc(t.home.screenNote)}</span>
+      </figcaption>
+    </figure>`;
+}
+
+/* Where each scene of the film looks: the moment of the recording (s) and the
+   point to zoom to, as fractions of the frame, with the zoom. Geometry is not
+   copy, so it lives here; the words are in i18n home.film.scenes. */
+const FILM = [
+  { t: 1.5, x: 0.4, y: 0.5, z: 1.45 },
+  { t: 6.6, x: 0.5, y: 0.49, z: 2.3 },
+  { t: 10, x: 0.5, y: 0.55, z: 1.9 },
+  { t: 15.6, x: 0.5, y: 0.5, z: 1.35 },
+  { t: 40, x: 0.5, y: 0.45, z: 1.6 },
+];
+
+/** The film: the recording held still on a stage while the scenes scroll past it,
+    the camera moving to what each scene talks about. */
+function film(t) {
+  const f = t.home.film;
+  if (f.scenes.length !== FILM.length) throw new Error(`film: ${FILM.length} shots, ${f.scenes.length} scenes`);
+  return `<section class="film" data-film aria-labelledby="film-h">
+    <div class="film-in">
+      <div class="film-text">
+        <h2 class="band-h" id="film-h">${esc(f.title)}</h2>
+        <p class="band-text">${esc(f.lede)}</p>
+        <ol class="film-steps">
+          ${f.scenes
+            .map(
+              (scene, index) => `<li class="film-step" data-scene="${index}" data-t="${FILM[index].t}" data-x="${FILM[index].x}" data-y="${FILM[index].y}" data-z="${FILM[index].z}">
+            <span class="step-n">${index + 1}</span>
+            <div><h3>${esc(scene.title)}</h3><p>${inline(scene.text)}</p></div>
+          </li>`,
+            )
+            .join("\n          ")}
+        </ol>
+      </div>
+      <div class="film-stage">
+        <div class="film-frame">
+          <video class="film-video" data-film-video muted playsinline preload="none" width="1280" height="720"
+                 data-poster="/assets/demo/video/classic.jpg" data-src="/assets/demo/video/classic.mp4" aria-hidden="true"></video>
+        </div>
+        <p class="film-caption" data-film-caption aria-hidden="true">${esc(f.scenes[0].title)}</p>
+      </div>
+    </div>
+  </section>`;
+}
+
+/** The installer, as a slide show of its real screens. */
+function tour(t) {
+  const page = t.installPage;
+  const slides = page.steps.filter((step) => step.id !== "run").map((step) => ({ step, shot: step.shots[0] }));
+  return `<section class="band tour" data-tour aria-labelledby="tour-h">
+    <h2 class="band-h" id="tour-h">${esc(t.home.tourTitle)}</h2>
+    <p class="band-text">${esc(t.home.tourText)}</p>
+    <div class="tour-stage">
+      ${slides
+        .map(
+          ({ step, shot }, index) => `<figure class="tour-slide${index === 0 ? " on" : ""}" data-slide="${index}">
+        <img src="/assets/install/${esc(shot.id)}.webp" width="1500" height="900" loading="lazy" decoding="async" alt="${esc(shot.alt)}">
+        <figcaption><span class="step-n">${esc(step.n)}</span> ${esc(step.term)}</figcaption>
+      </figure>`,
+        )
+        .join("\n      ")}
+    </div>
+    <div class="tour-nav" data-tour-nav hidden>
+      <button type="button" data-tour-prev aria-label="${esc(t.home.prev)}">←</button>
+      ${slides.map((_, index) => `<button type="button" class="tour-dot" data-tour-go="${index}" aria-label="${index + 1}"></button>`).join("")}
+      <button type="button" data-tour-next aria-label="${esc(t.home.next2)}">→</button>
+    </div>
+    <p class="start-more"><a href="${esc(t.dir)}install/">${esc(t.home.guide)}</a></p>
+  </section>`;
+}
+
 function home(t, facts) {
   const h = t.home;
   const vars = { providers: facts.providers.total };
@@ -271,31 +366,32 @@ function home(t, facts) {
       <h1 class="word" id="word">Kvist</h1>
       <p class="start-lede">${esc(h.lede)}</p>
       <p class="start-facts">${esc(h.facts)}</p>
+      <div class="start-install" id="install">
+        <h2 class="start-h">${esc(h.installTitle)}</h2>
+        ${installTabs(t)}
+        <p class="start-note">${esc(h.installNote)}</p>
+      </div>
     </div>
-    <div class="start-install" id="install">
-      <h2 class="start-h">${esc(h.installTitle)}</h2>
-      ${installTabs(t)}
-      <p class="start-note">${esc(h.installNote)}</p>
-      <h2 class="start-h start-h-next">${esc(h.nextTitle)}</h2>
-      <ol class="next">
-        ${h.next.map((line, index) => `<li><span class="step-n">${index + 1}</span><span>${inline(line)}</span></li>`).join("\n        ")}
-      </ol>
-      <p class="start-more"><a href="${esc(t.dir)}install/">${esc(h.guide)}</a></p>
-    </div>
+    ${heroScreen(t)}
   </section>
+
+  <section class="band" aria-labelledby="next-h">
+    <h2 class="band-h" id="next-h">${esc(h.nextTitle)}</h2>
+    <ol class="next rise">
+      ${h.next.map((line, index) => `<li><span class="step-n">${index + 1}</span><span>${inline(line)}</span></li>`).join("\n      ")}
+    </ol>
+  </section>
+
+  ${film(t)}
 
   <section class="band" aria-labelledby="why-h">
     <h2 class="band-h" id="why-h">${esc(h.whyTitle)}</h2>
-    <dl class="why">
+    <dl class="why rise">
       ${h.why.map((item) => `<div><dt>${esc(item.term)}</dt><dd>${inline(item.text, vars)}</dd></div>`).join("\n      ")}
     </dl>
   </section>
 
-  <section class="band" aria-labelledby="demo-h">
-    <h2 class="band-h" id="demo-h">${esc(h.demoTitle)}</h2>
-    <p class="band-text">${esc(h.demoText)}</p>
-    ${runFigure(t)}
-  </section>
+  ${tour(t)}
 
   <section class="band band-links">
     <p><a href="${esc(CLOUD_URL)}" rel="noopener">${esc(h.cloud)}</a></p>
