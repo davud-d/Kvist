@@ -94,7 +94,7 @@ pub fn width(size: Size) -> u16 {
 
 /// Draws the mark with its top left corner at (`x`, `y`), a band of light running across it at
 /// `t` seconds. Every cell is one block (or a space), so the shine is just its colour.
-pub fn draw(buf: &mut Buffer, x: u16, y: u16, size: Size, t: f32, palette: &Palette) {
+pub fn draw(buf: &mut Buffer, x: u16, y: u16, size: Size, t: f32, palette: &Palette, transparent: bool) {
     let shade = crate::palette::rgb(SHADE).unwrap_or((31, 111, 224));
     let main = crate::palette::rgb(MAIN).unwrap_or((18, 200, 255));
     let width = f32::from(width(size));
@@ -109,7 +109,8 @@ pub fn draw(buf: &mut Buffer, x: u16, y: u16, size: Size, t: f32, palette: &Pale
             let base = if col < split { shade } else { main };
             let color = palette.hex(&lighten(base, 0.85 * glow)).unwrap_or(palette.white);
             let mut raw = [0u8; 4];
-            put(buf, x + col as u16, y + row as u16, ch.encode_utf8(&mut raw), 1, Style::default().fg(color).bg(palette.black));
+            let ground = if transparent { buf.cell((x + col as u16, y + row as u16)).map_or(palette.black, |cell| cell.bg) } else { palette.black };
+            put(buf, x + col as u16, y + row as u16, ch.encode_utf8(&mut raw), 1, Style::default().fg(color).bg(ground));
         }
     }
 }
@@ -147,7 +148,7 @@ mod tests {
         assert_eq!(lighten((0, 0, 0), 0.0), "#000000");
         let palette = Palette::new(crate::palette::Depth::True);
         let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, LARGE_WIDTH + 2, 8));
-        draw(&mut buf, 1, 1, Size::Large, 0.4, &palette);
+        draw(&mut buf, 1, 1, Size::Large, 0.4, &palette, false);
         let lit = buf.content.iter().filter(|cell| cell.symbol() == "█").count();
         assert_eq!(lit as u16, rows(Size::Large).iter().map(|(a, b)| a.chars().chain(b.chars()).filter(|c| *c == '█').count() as u16).sum::<u16>());
     }

@@ -362,8 +362,11 @@ impl App {
         let top = area.y;
         let width = logo::width(size);
         let x = area.x + area.width.saturating_sub(width) / 2;
-        fill(buf, Rect::new(x, top, width.min(area.width), size.rows()), Style::default().bg(p.black));
-        logo::draw(buf, x, top, size, t, p);
+        let landscape = self.winter.has_landscape();
+        if !landscape {
+            fill(buf, Rect::new(x, top, width.min(area.width), size.rows()), Style::default().bg(p.black));
+        }
+        logo::draw(buf, x, top, size, t, p, landscape);
         let lines: [(String, Style); 2] = [
             (s.welcome.to_string(), Style::default().fg(p.gray).bg(p.black)),
             (
@@ -374,7 +377,10 @@ impl App {
         for (i, (text, style)) in lines.iter().enumerate() {
             let text = fit(text, usize::from(area.width), false);
             let w = text.width() as u16;
-            put(buf, area.x + area.width.saturating_sub(w) / 2, top + size.rows() + 1 + i as u16, &text, usize::from(area.width), *style);
+            let x = area.x + area.width.saturating_sub(w) / 2;
+            let y = top + size.rows() + 1 + i as u16;
+            fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(p.black));
+            put(buf, x, y, &text, usize::from(area.width), *style);
         }
     }
 
@@ -410,12 +416,7 @@ impl App {
             }
             let width = line_width(&line) as u16;
             let clear = row.fill.map_or(width, |(w, _)| w);
-            let ground = if self.winter.has_landscape() && row.target.is_some() {
-                Rect::new(area.x, y, area.width, 1)
-            } else {
-                Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1)
-            };
-            fill(buf, ground, Style::default().bg(self.palette.black));
+            fill(buf, Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1), Style::default().bg(self.palette.black));
             if let Some((w, color)) = row.fill {
                 fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
             }
@@ -534,7 +535,8 @@ impl App {
                 None if self.session.busy => s.placeholder_busy.to_string(),
                 None => s.placeholder.to_string(),
             };
-            put(buf, inner.x, inner.y, &fit(&hint, usize::from(inner.width), false), usize::from(inner.width), Style::default().fg(p.faint));
+            let hint_color = if self.winter.has_landscape() { p.gray } else { p.faint };
+            put(buf, inner.x, inner.y, &fit(&hint, usize::from(inner.width), false), usize::from(inner.width), Style::default().fg(hint_color));
             return Some(Position::new(inner.x, inner.y));
         }
         let (rows, (cursor_row, cursor_col)) = self.input.rows(inner.width, false);

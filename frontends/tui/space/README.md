@@ -165,9 +165,13 @@ or a nonempty `NO_COLOR` uses uncoloured ASCII art for the scene. `TERM=dumb`
 gets no scene. No graphics protocol, extra process or Python package is needed
 by the backdrop.
 
-The four `assets/100x30-*.json` files are the cell exports supplied in
-`kvist-space-winter.zip`. They are embedded in the binary. Ratatui sends the
-changed cells of the composed screen; the asset never writes ANSI itself.
+`assets/winter.kvw` holds the pixels and frame deltas of the animation supplied
+in `kvist-space-winter.zip`. Space samples them at the window's cell size,
+keeping the image's proportions and cropping where the window has a different
+aspect ratio. If the terminal does not report pixel dimensions, cells are
+assumed to be twice as tall as they are wide. The asset is embedded; ratatui
+sends the changed cells of the composed screen. `winter/export.py` regenerates
+the asset from the supplied GIF using Pillow and NumPy.
 
 ## The Linux console
 
