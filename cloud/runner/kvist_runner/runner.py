@@ -4,6 +4,7 @@
 Messages to the server: hello, heartbeat, event (a Kvist event, unchanged, with its task id),
 task_reason, task_exit, export_done, message_undelivered, screen_frame (a picture of the agent's screen, only
 while the owner watches). From the server: start_task, message, input_response, control, export, screen_watch,
+screen_input and screen_done (the owner's pointer, keys and "done" while Kvist handed them its browser),
 chatgpt_access. Updates in place (release.py): from the server update (stage a release) and apply_release; to
 it update_ready and update_failed.
 """
@@ -185,6 +186,10 @@ class Runner:
             await self._message(task_id, str(message.get("text") or ""), bool(message.get("command")))
         elif kind == "screen_watch" and task is not None:
             task.screens.watch(str(message.get("screen_id", "")), float(message.get("lease_seconds") or 0))
+        elif kind == "screen_input" and task is not None:
+            await task.screens.send_input(str(message.get("screen_id", "")), message.get("events") or [])
+        elif kind == "screen_done" and task is not None:
+            await task.screens.send_done(str(message.get("screen_id", "")))
         elif kind == "export" and self.exporter is not None:
             self._spawn(self.exporter(self, message))
         elif kind == "control" and message.get("action") == "cancel":
@@ -192,7 +197,7 @@ class Runner:
             log.info("cancel for a task this runner does not have: %s", message.get("task_id"))
             self.emit({"type": "task_exit", "task_id": int(message.get("task_id") or 0), "exit_code": None,
                        "reason": "cancelled"})
-        elif kind in ("input_response", "control", "screen_watch"):
+        elif kind in ("input_response", "control", "screen_watch", "screen_input", "screen_done"):
             log.info("message for a task this runner does not have: %s", kind)
         else:
             log.warning("unknown message from the server: %r", kind)

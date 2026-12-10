@@ -188,3 +188,31 @@ def test_the_store_is_bounded():
         store.put_frame(task_id, "desktop", JPEG)
     assert len(store._frames) == screens.MAX_FRAMES
     assert store.frame(0, "desktop") is None and store.frame(screens.MAX_FRAMES + 19, "desktop") == JPEG
+
+
+def test_the_owners_input_reaches_the_machine_only_while_the_browser_is_theirs(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    task_id = client.post("/api/tasks", json={"goal": "go"}).json()["id"]
+    base = f"/api/tasks/{task_id}/screens/desktop"
+    click = {"events": [{"t": "down", "x": 0.5, "y": 0.5, "button": 1}]}
+    handed = {**RAW_SCREEN, "control": "person", "input_url": f"http://127.0.0.1:41999/input?t={TOKEN}",
+              "done_url": f"http://127.0.0.1:41999/done?t={TOKEN}"}
+    with runner(client, fake_provider) as machine:
+        relay(machine, task_id, RAW_SCREEN)
+        eventually(lambda: client.get(f"/api/tasks/{task_id}/screens").json())
+        assert client.post(f"{base}/input", json=click).status_code == 409, "view only while Kvist drives"
+
+        relay(machine, task_id, handed)
+        listed = eventually(lambda: (lambda views: views if views and views[0]["control"] == "person" else None)(
+            client.get(f"/api/tasks/{task_id}/screens").json()))
+        assert TOKEN not in json.dumps(listed) and "input_url" not in listed[0]
+        assert client.post(f"{base}/input", json={"events": [{"t": "exec"}]}).status_code == 400
+        assert client.post(f"{base}/input", json=click).status_code == 200
+        assert client.post(f"{base}/done", json={}).status_code == 200
+        wanted = (m for m in iter(machine.receive_json, None) if m["type"] in ("screen_input", "screen_done"))
+        relayed = [next(wanted), next(wanted)]
+        assert relayed[0] == {"type": "screen_input", "task_id": task_id, "screen_id": "desktop", **click}
+        assert relayed[1] == {"type": "screen_done", "task_id": task_id, "screen_id": "desktop"}
+
+        sign_in_as(client, engine, "stranger", 70)
+        assert client.post(f"{base}/input", json=click).status_code == 404

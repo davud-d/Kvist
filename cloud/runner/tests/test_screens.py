@@ -21,6 +21,7 @@ class Viewer:
 
     def __init__(self, body: bytes = JPEG, content_type: str = "image/jpeg", status: int = 200) -> None:
         self.requests: list[str] = []
+        self.posts: list[tuple[str, bytes]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,6 +35,12 @@ class Viewer:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_POST(self) -> None:  # noqa: N802
+                outer.posts.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -171,3 +178,31 @@ async def test_a_cancel_for_a_task_this_runner_does_not_have_is_answered(tmp_pat
     await runner.handle({"type": "control", "task_id": 9, "action": "cancel"})
     await runner.handle({"type": "control", "task_id": 9, "action": "pause"})
     assert list(runner._outbox) == [{"type": "task_exit", "task_id": 9, "exit_code": None, "reason": "cancelled"}]
+
+
+async def test_the_owners_input_goes_to_the_viewer_only_while_the_browser_is_theirs(viewer):
+    server = viewer()
+    relay = ScreenRelay(3, lambda _m: True)
+    base = server.frame_url.split("/frame.jpg")[0]
+    relay.sanitize(announce(server.frame_url))
+    assert not await relay.send_input("browser", [{"t": "key", "key": "a", "down": True}])
+
+    handed = {**announce(server.frame_url), "control": "person", "input_url": f"{base}/input?t={TOKEN}",
+              "done_url": f"{base}/done?t={TOKEN}"}
+    clean = relay.sanitize(handed)
+    assert clean["input_url"] == clean["done_url"] == "" and TOKEN not in str(clean)
+    assert await relay.send_input("browser", [{"t": "key", "key": "a", "down": True}])
+    assert await relay.send_done("browser")
+    assert [path for path, _ in server.posts] == [f"/input?t={TOKEN}", f"/done?t={TOKEN}"]
+    assert b'"key": "a"' in server.posts[0][1]
+
+    relay.sanitize(announce(server.frame_url))
+    assert not await relay.send_done("browser"), "taken back: nothing more is posted"
+    assert len(server.posts) == 2
+
+
+def test_control_addresses_off_this_machine_are_never_used():
+    relay = ScreenRelay(3, lambda _m: True)
+    relay.sanitize({**announce(f"http://127.0.0.1:4100/frame.jpg?t={TOKEN}"), "control": "person",
+                    "input_url": "http://example.com/input", "done_url": "http://example.com/done"})
+    assert relay._control_urls == {}

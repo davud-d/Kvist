@@ -12,11 +12,15 @@ What the person's agent does on its screen is as private as their files. The rul
   the same answer as for a task that does not exist.
 * A picture is served ``private, no-store`` and goes stale in seconds; nothing is kept once the
   screen closes or the task ends.
+* While Kvist has handed its browser to the person (``control: "person"``, to sign in to their own
+  account), the owner's pointer and keys go the same way back: ``POST .../input`` and ``.../done``
+  answer the owner alone, only while control is theirs, and are relayed, never stored or logged.
 """
 from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 import time
 from collections import OrderedDict
@@ -42,6 +46,10 @@ FRESH_SECONDS = 10.0
 LEASE_SECONDS = 10.0
 RENEW_EVERY_SECONDS = 4.0
 JPEG_MAGIC = b"\xff\xd8\xff"
+# One batch of pointer moves and keys from the page; Kvist checks every event again on the machine.
+MAX_INPUT_EVENTS = 200
+MAX_INPUT_BYTES = 64 * 1024
+INPUT_KINDS = frozenset({"move", "down", "up", "wheel", "key", "text"})
 
 
 def frame_path(task_id: int, screen_id: str) -> str:
@@ -63,6 +71,7 @@ def public_view(task_id: int, event: dict) -> dict | None:
         "url": "",
         "stream_url": "",
         "frame_url": frame_path(task_id, screen_id) if state != "closed" else "",
+        "control": "person" if state != "closed" and event.get("control") == "person" else "agent",
     }
 
 
@@ -92,6 +101,10 @@ class ScreenStore:
 
     def knows(self, task_id: int, screen_id: str) -> bool:
         return screen_id in self._views.get(task_id, {})
+
+    def person_controls(self, task_id: int, screen_id: str) -> bool:
+        view = self._views.get(task_id, {}).get(screen_id)
+        return view is not None and view["control"] == "person"
 
     def put_frame(self, task_id: int, screen_id: str, jpeg: bytes) -> bool:
         if not self.knows(task_id, screen_id) or len(jpeg) > MAX_FRAME_BYTES or not jpeg.startswith(JPEG_MAGIC):
@@ -180,6 +193,62 @@ async def get_frame(
     if frame is None:
         return Response(status_code=204, headers=_private())
     return Response(content=frame, media_type="image/jpeg", headers=_private())
+
+
+async def _relay_control(
+    request: Request, task_id: int, screen_id: str, user: User, db: Session, message: dict
+) -> dict:
+    from .tasks import owned_task
+
+    task = owned_task(db, user, task_id)
+    store: ScreenStore = request.app.state.screens
+    if not SCREEN_ID.match(screen_id) or not store.person_controls(task_id, screen_id):
+        raise ApiError(409, "not_yours", "Kvist controls this browser now. / Сейчас браузером управляет Kvist.")
+    sent = await request.app.state.gateway.send(
+        task.machine_id, {"type": message["type"], "task_id": task_id, "screen_id": screen_id, **message["body"]}
+    )
+    if not sent:
+        raise ApiError(503, "machine_offline", "The machine is not connected. / Машина не на связи.")
+    return {"ok": True}
+
+
+def clean_events(body: object) -> list[dict]:
+    """The page's batch, shape-checked; anything else is refused whole."""
+    events = body.get("events") if isinstance(body, dict) else None
+    if not isinstance(events, list) or not events or len(events) > MAX_INPUT_EVENTS:
+        raise ApiError(
+            400, "bad_input", f"Send 1..{MAX_INPUT_EVENTS} events. / Нужно от 1 до {MAX_INPUT_EVENTS} событий."
+        )
+    if not all(isinstance(event, dict) and event.get("t") in INPUT_KINDS for event in events):
+        raise ApiError(400, "bad_input", "Unknown input event. / Непонятное событие ввода.")
+    return events
+
+
+@router.post("/api/tasks/{task_id}/screens/{screen_id}/input")
+async def post_input(
+    task_id: RowId, screen_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    from .tasks import owned_task
+
+    # Ownership first, as everywhere here: whoever else asks learns nothing from how the body is judged.
+    owned_task(db, user, task_id)
+    raw = await request.body()
+    if len(raw) > MAX_INPUT_BYTES:
+        raise ApiError(413, "too_large", "Too much input at once. / Слишком много ввода за раз.")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise ApiError(400, "bad_input", "Send JSON. / Нужен JSON.") from None
+    events = clean_events(body)
+    message = {"type": "screen_input", "body": {"events": events}}
+    return await _relay_control(request, task_id, screen_id, user, db, message)
+
+
+@router.post("/api/tasks/{task_id}/screens/{screen_id}/done")
+async def post_done(
+    task_id: RowId, screen_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    return await _relay_control(request, task_id, screen_id, user, db, {"type": "screen_done", "body": {}})
 
 
 def _private() -> dict[str, str]:

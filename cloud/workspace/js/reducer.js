@@ -486,7 +486,11 @@ export function reduce(agent, ev, { replay = false } = {}) {
     case "screen":
       if (replay) return;
       if (ev.state === "closed") agent.screens.delete(ev.screen_id);
-      else agent.screens.set(ev.screen_id, ev);
+      else {
+        // Kvist handed the browser over: the person has to see it to act, even if they closed the sheet.
+        if (ev.control === "person" && agent.screens.get(ev.screen_id)?.control !== "person") agent.screenDismissed = false;
+        agent.screens.set(ev.screen_id, ev);
+      }
       agent.screen = [...agent.screens.values()].at(-1) ?? null;
       if (!agent.screen) agent.screenDismissed = false;
       return;

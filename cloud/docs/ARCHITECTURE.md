@@ -212,9 +212,18 @@ the machine, behind a secret token. What the agent does there is as private as i
    `<img>` on another site cannot send, and answers `private, no-store`.
 5. **A machine can only speak for its own tasks.** A `screen_frame` for a task the machine does
    not own is dropped and logged.
+6. **Input only while the browser is the owner's.** When Kvist hands its browser to the person
+   (`control: "person"`, to sign in to their own account), the runner keeps the viewer's
+   `input_url`/`done_url` too, and the server shows the owner `control` alone. The owner's page
+   sends pointer and keys to `POST /api/tasks/{id}/screens/{screen}/input` (at most 200 events,
+   64 KB) and Done to `.../done`; both go through `owned_task` first and answer `409` unless the
+   last `screen` event said `person`. The server relays them as `screen_input`/`screen_done` and
+   keeps nothing; the runner posts them to the loopback viewer, which refuses them as soon as Kvist
+   has the browser back. Pictures come every 0.15 s instead of 0.5 s meanwhile.
 
 Tests: `backend/tests/test_screens.py` (isolation between accounts, admin, signed-out, stream,
-storage, limits) and `runner/tests/test_screens.py` (address stripped, loopback-only fetch, lease).
+storage, limits, owner's input) and `runner/tests/test_screens.py` (address stripped, loopback-only fetch, lease,
+input only while the browser is the owner's).
 
 ## Hours ledger rules
 
