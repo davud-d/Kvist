@@ -121,4 +121,5 @@ def test_reader_prompt_stays_within_token_budget():
     # → 3500 for shell mode: a "!" message is the person's own command and its
     # output, not a request, and a read-only question is often asked right after
     # one ("! npm test" → "why does it fail?"), so the reader must know what it is.
-    assert tokens <= 3500, f"reader prompt is {tokens} tokens (budget 3500)"
+    # → 5000, set by the owner: room to state a rule with its reason without raising it each time.
+    assert tokens <= 5000, f"reader prompt is {tokens} tokens (budget 5000)"
