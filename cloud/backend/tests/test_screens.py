@@ -216,3 +216,69 @@ def test_the_owners_input_reaches_the_machine_only_while_the_browser_is_theirs(c
 
         sign_in_as(client, engine, "stranger", 70)
         assert client.post(f"{base}/input", json=click).status_code == 404
+
+
+def test_the_pace_probes_up_steps_down_on_loss_and_waits_longer_after_a_failed_probe():
+    now = 0.0
+    pace = screens.Pace(now)
+    assert pace.fps == 30
+
+    def window(sent: int, lost: int = 0) -> bool:
+        nonlocal now
+        for index in range(sent):
+            pace.offered(skipped=index < lost)
+        now += pace.WINDOW
+        return pace.tick(now)
+
+    for _ in range(3):
+        window(60)
+    assert pace.fps == 60, "a clean link is tried at 60"
+    window(120, lost=60)
+    assert pace.fps == 30, "it could not carry 60"
+    for _ in range(5):
+        window(60)
+    assert pace.fps == 30, "after a failed probe it waits longer than the first time"
+    for _ in range(2):
+        window(60, lost=30)
+    assert pace.fps == 15
+    window(60, lost=59)
+    assert pace.fps == 15, "15 is the floor"
+    window(3, lost=3)
+    assert pace.lag_limit() == 4 and screens.Pace(0, fps=60).lag_limit() == 15
+
+
+def test_only_pictures_overtaken_behind_undrawn_ones_count_as_lost():
+    pace = screens.Pace(0)
+    screens.count_offered(pace, new=3, replaced=3, blocked=False)
+    screens.count_offered(pace, new=3, replaced=2, blocked=True)
+    assert (pace._offered, pace._skipped) == (6, 2)
+
+
+def test_a_live_page_gets_each_picture_pushed_and_the_machine_is_asked_for_its_rate(
+    client_factory, engine, fake_provider
+):
+    client = signed_in(client_factory, engine)
+    task_id = client.post("/api/tasks", json={"goal": "go"}).json()["id"]
+    second = b"\xff\xd8\xff\xe0" + b"the next picture" * 20
+    with runner(client, fake_provider) as machine:
+        relay(machine, task_id, RAW_SCREEN)
+        eventually(lambda: client.get(f"/api/tasks/{task_id}/screens").json())
+        live_url = f"/api/tasks/{task_id}/screens/desktop/live"
+        with client.websocket_connect(live_url, headers=browser_headers(client)) as page:
+            assert page.receive_json() == {"type": "pace", "fps": 30}
+            watch = next(m for m in iter(machine.receive_json, None) if m["type"] == "screen_watch")
+            assert watch["fps"] == 30 and watch["screen_id"] == "desktop"
+            machine.send_json(frame_message(task_id))
+            assert page.receive_bytes() == JPEG
+            page.send_text("ack")
+            machine.send_json(frame_message(task_id, second))
+            assert page.receive_bytes() == second
+
+        sign_in_as(client, engine, "stranger", 80)
+        from starlette.websockets import WebSocketDisconnect
+
+        with pytest.raises(WebSocketDisconnect) as refused, client.websocket_connect(
+            f"/api/tasks/{task_id}/screens/desktop/live", headers=browser_headers(client)
+        ) as page:
+            page.receive_bytes()
+        assert refused.value.code == 4401

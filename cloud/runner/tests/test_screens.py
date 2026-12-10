@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -17,11 +18,13 @@ JPEG = b"\xff\xd8\xff\xe0" + b"a frame" * 10
 
 
 class Viewer:
-    """A stand-in for Kvist's loopback viewer: records what it was asked for."""
+    """A stand-in for Kvist's loopback viewer: records what it was asked for, and streams ``body`` as MJPEG
+    parts every 20 ms on /stream.mjpeg until the reader goes away."""
 
     def __init__(self, body: bytes = JPEG, content_type: str = "image/jpeg", status: int = 200) -> None:
         self.requests: list[str] = []
         self.posts: list[tuple[str, bytes]] = []
+        self.streaming = 0
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -30,11 +33,29 @@ class Viewer:
 
             def do_GET(self) -> None:  # noqa: N802
                 outer.requests.append(self.path)
+                if self.path.startswith("/stream.mjpeg"):
+                    return self.stream()
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def stream(self) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=kvistframe")
+                self.end_headers()
+                outer.streaming += 1
+                try:
+                    for _ in range(500):
+                        head = f"--kvistframe\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n"
+                        self.wfile.write(head.encode() + body + b"\r\n")
+                        self.wfile.flush()
+                        time.sleep(0.02)
+                except OSError:
+                    return
+                finally:
+                    outer.streaming -= 1
 
             def do_POST(self) -> None:  # noqa: N802
                 outer.posts.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
@@ -94,7 +115,6 @@ def test_only_a_loopback_viewer_is_ever_fetched(url):
 
 
 async def test_pictures_flow_only_while_someone_watches(viewer, monkeypatch):
-    monkeypatch.setattr(screens, "FRAME_INTERVAL_SECONDS", 0.02)
     server = viewer()
     sent: list[dict] = []
     relay = ScreenRelay(7, lambda message: sent.append(message) or True)
@@ -109,8 +129,9 @@ async def test_pictures_flow_only_while_someone_watches(viewer, monkeypatch):
         await asyncio.sleep(0.02)
     assert sent[0]["type"] == "screen_frame" and (sent[0]["task_id"], sent[0]["screen_id"]) == (7, "browser")
     assert base64.b64decode(sent[0]["jpeg"]) == JPEG
-    # The smaller picture was asked for, and the same frame is not sent twice.
-    assert "w=960" in server.requests[0] and "q=65" in server.requests[0]
+    # The viewer's own stream, smaller and at a polling page's rate; the same frame is not sent twice.
+    assert server.requests[0].startswith("/stream.mjpeg?t=")
+    assert all(part in server.requests[0] for part in ("w=960", "q=65", "fps=2"))
     await asyncio.sleep(0.15)
     assert len(sent) == 1
     # A new watcher also gets an idle page after the server's old frame expires.
@@ -124,7 +145,6 @@ async def test_pictures_flow_only_while_someone_watches(viewer, monkeypatch):
 
 
 async def test_the_pump_stops_when_the_lease_runs_out(viewer, monkeypatch):
-    monkeypatch.setattr(screens, "FRAME_INTERVAL_SECONDS", 0.02)
     monkeypatch.setattr(screens, "MAX_LEASE_SECONDS", 0.2)
     server = viewer()
     relay = ScreenRelay(1, lambda _m: True)
@@ -135,11 +155,30 @@ async def test_the_pump_stops_when_the_lease_runs_out(viewer, monkeypatch):
     seen = len(server.requests)
     await asyncio.sleep(0.2)
     assert len(server.requests) == seen
+    assert server.streaming == 0, "the stream is closed with the lease"
     await relay.stop()
 
 
-async def test_a_closed_screen_stops_everything(viewer, monkeypatch):
-    monkeypatch.setattr(screens, "FRAME_INTERVAL_SECONDS", 0.02)
+async def test_a_faster_connection_gets_the_stream_opened_again_at_its_rate(viewer):
+    server = viewer()
+    sent: list[dict] = []
+    relay = ScreenRelay(2, lambda message: sent.append(message) or True)
+    relay.sanitize(announce(server.frame_url))
+    relay.watch("browser", 5, fps=30)
+    for _ in range(100):
+        if sent:
+            break
+        await asyncio.sleep(0.02)
+    relay.watch("browser", 5, fps=60)
+    for _ in range(100):
+        if any("fps=60" in request for request in server.requests):
+            break
+        await asyncio.sleep(0.02)
+    assert ["fps=30" in server.requests[0], "fps=60" in server.requests[-1]] == [True, True]
+    await relay.stop()
+
+
+async def test_a_closed_screen_stops_everything(viewer):
     server = viewer()
     relay = ScreenRelay(1, lambda _m: True)
     relay.sanitize(announce(server.frame_url))
@@ -151,8 +190,21 @@ async def test_a_closed_screen_stops_everything(viewer, monkeypatch):
 
 @pytest.mark.parametrize("kwargs", [{"content_type": "text/html"}, {"body": b"x" * (screens.MAX_FRAME_BYTES + 5)}])
 async def test_anything_but_a_small_picture_is_not_relayed(viewer, kwargs):
-    server = viewer(**kwargs)
-    assert await asyncio.to_thread(screens._fetch, server.frame_url) == b""
+    server = viewer(**({"body": b"<html>not a picture</html>"} if "content_type" in kwargs else kwargs))
+    stop = threading.Event()
+
+    def first_three() -> list[bytes]:
+        frames = []
+        for frame in screens.mjpeg_frames(screens.stream_address(server.frame_url, 15), stop):
+            frames.append(frame)
+            if len(frames) == 3:
+                break
+        return frames
+
+    reader = asyncio.create_task(asyncio.to_thread(first_three))
+    await asyncio.sleep(0.3)
+    stop.set()
+    assert await reader == []
 
 
 async def test_a_line_from_kvist_reaches_the_server_without_the_address(tmp_path):
@@ -206,3 +258,17 @@ def test_control_addresses_off_this_machine_are_never_used():
     relay.sanitize({**announce(f"http://127.0.0.1:4100/frame.jpg?t={TOKEN}"), "control": "person",
                     "input_url": "http://example.com/input", "done_url": "http://example.com/done"})
     assert relay._control_urls == {}
+
+
+def test_one_picture_per_screen_waits_to_be_sent_the_newest(tmp_path):
+    from kvist_runner.config import RunnerConfig
+    from kvist_runner.runner import Runner
+
+    runner = Runner(RunnerConfig(machine_id=1, gateway_url="ws://unused", token="t" * 20, root=tmp_path))
+    runner._connected = True
+    frame = lambda n, screen="browser": {"type": "screen_frame", "task_id": 1, "screen_id": screen, "jpeg": str(n)}  # noqa: E731
+    runner.emit({"type": "event", "task_id": 1})
+    for n in range(5):
+        assert runner.emit_frame(frame(n))
+    assert runner.emit_frame(frame(9, "desktop"))
+    assert [m.get("jpeg") for m in runner._outbox] == [None, "4", "9"], "a slow link shows the newest, never a queue"

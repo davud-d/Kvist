@@ -44,7 +44,9 @@ MAX_CURSOR_BYTES = 16 * 1024
 # Measured at 1920x1080: reading the frame 6 ms, a JPEG at quality 90 without chroma subsampling 7 ms (so text keeps
 # its colour edges), which fits a 60 fps frame of 16.7 ms. Resizing is what costs (23 ms), so a frame goes out at
 # its own size up to PREVIEW_WIDTH. A still screen is not encoded again: a cheap sample of rows says whether it
-# changed. KVIST_SCREEN_FPS overrides the rate (1..60).
+# changed. KVIST_SCREEN_FPS overrides the rate (1..60). A relay over the internet asks the stream for a smaller,
+# slower picture (?w=&q=&fps=); bilinear scaling with a reducing gap takes 8-11 ms to 960 px where bicubic took 12-18,
+# which is what lets such a stream keep 60 frames a second.
 DEFAULT_FPS = 60.0
 PREVIEW_WIDTH = 1920
 PREVIEW_QUALITY = 90
@@ -129,10 +131,13 @@ def frame_jpeg(fb_path: Path, max_width: int = PREVIEW_WIDTH, quality: int = PRE
     if cursor:
         _draw_cursor(image, cursor)
     if image.width > max_width:
-        image = image.resize((max_width, round(image.height * max_width / image.width)))
+        image = image.resize((max_width, round(image.height * max_width / image.width)), _BILINEAR, reducing_gap=2.0)
     output = io.BytesIO()
     image.save(output, format="JPEG", quality=quality, subsampling=0)
     return output.getvalue()
+
+
+_BILINEAR = 2  # PIL.Image.Resampling.BILINEAR, without importing Pillow at module load
 
 
 def frame_png(fb_path: Path, cursor: object = None) -> bytes:
@@ -490,7 +495,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         elif parts.path == "/frame.jpg":
             self._frame(parse_qs(parts.query))
         elif parts.path == "/stream.mjpeg":
-            self._stream()
+            self._stream(parse_qs(parts.query))
         elif parts.path == "/state.json":
             body = json.dumps({"state": viewer.state, "detail": viewer.detail, "control": viewer.control}).encode()
             self._send(HTTPStatus.OK, "application/json", body)
@@ -565,7 +570,11 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.OK, "image/jpeg", body)
 
-    def _stream(self) -> None:
+    def _stream(self, query: dict[str, list[str]]) -> None:
+        # The same knobs as one frame, and the rate: a relay sets all three to what its link carries.
+        width = _bounded(query.get("w"), PREVIEW_WIDTH, 160, PREVIEW_WIDTH)
+        quality = _bounded(query.get("q"), PREVIEW_QUALITY, 20, 95)
+        fps = min(_bounded(query.get("fps"), 60, 1, 60), _max_fps())
         boundary = "kvistframe"
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
@@ -581,7 +590,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 cursor = read_cursor(viewer.cursor_path)
                 now = (frame_signature(viewer.fb_path), cursor)
                 if now != seen or started - sent_at >= KEEP_ALIVE_SECONDS:
-                    frame = frame_jpeg(viewer.fb_path, cursor=cursor)
+                    frame = frame_jpeg(viewer.fb_path, max_width=width, quality=quality, cursor=cursor)
                     seen, sent_at = now, started
             except FramebufferError:
                 frame = b""
@@ -592,7 +601,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                 except OSError:
                     return
-            viewer._closed.wait(max(0.0, 1.0 / _max_fps() - (time.monotonic() - started)))
+            viewer._closed.wait(max(0.0, 1.0 / fps - (time.monotonic() - started)))
 
     def _plain(self, status: HTTPStatus, text: str) -> None:
         self._send(status, "text/plain; charset=utf-8", (text + "\n").encode("utf-8"))

@@ -12,27 +12,34 @@ What the person's agent does on its screen is as private as their files. The rul
   the same answer as for a task that does not exist.
 * A picture is served ``private, no-store`` and goes stale in seconds; nothing is kept once the
   screen closes or the task ends.
+* A live page gets pictures over ``/api/tasks/{id}/screens/{screen}/live`` (a WebSocket, owner only,
+  same Origin): each one as soon as it arrives, at 60, 30 or 15 frames a second, whichever the
+  owner's connection carries (``Pace``). The page acknowledges each picture it drew; pictures it
+  could not take in time are what slows the rate down. Polling ``frame.jpg`` stays for older pages.
 * While Kvist has handed its browser to the person (``control: "person"``, to sign in to their own
   account), the owner's pointer and keys go the same way back: ``POST .../input`` and ``.../done``
   answer the owner alone, only while control is theirs, and are relayed, never stored or logged.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import contextlib
 import json
+import math
 import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request, Response, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
-from .auth import current_user
-from .db import get_db
+from .auth import ban_active, current_user, session_value, user_from_cookie
+from .db import get_db, session_scope
 from .errors import ApiError
-from .models import User
+from .models import Task, User
 from .validation import RowId
 
 router = APIRouter()
@@ -50,6 +57,74 @@ JPEG_MAGIC = b"\xff\xd8\xff"
 MAX_INPUT_EVENTS = 200
 MAX_INPUT_BYTES = 64 * 1024
 INPUT_KINDS = frozenset({"move", "down", "up", "wheel", "key", "text"})
+# Frames a second a page that polls gets: a couple, more while the person drives the browser.
+POLL_FPS = 2
+POLL_CONTROL_FPS = 7
+TIERS = (15, 30, 60)
+START_FPS = 30
+# Pictures sent and not yet drawn may stand for at most this much time: beyond it the link is behind.
+MAX_LAG_SECONDS = 0.25
+
+
+class Pace:
+    """Which of 60, 30 or 15 frames a second one page's connection carries.
+
+    Evidence comes in windows of ``WINDOW`` seconds: a picture the page could not take before a newer
+    one replaced it (every allowed picture still undrawn) is one the link could not carry. A window
+    that lost more than ``DOWN_SHARE`` of its pictures steps down. A rate held without loss for
+    ``hold`` seconds steps up as a probe; a probe that fails doubles the wait before the next one, so
+    a link that cannot carry 60 is not asked again every few seconds.
+    """
+
+    WINDOW = 2.0
+    DOWN_SHARE = 0.2
+    MIN_EVIDENCE = 8
+    PROBE_AFTER = 6.0
+    MAX_HOLD = 120.0
+
+    def __init__(self, now: float, fps: int = START_FPS) -> None:
+        self.fps = fps
+        self._window_start = now
+        self._offered = 0
+        self._skipped = 0
+        self._steady_since = now
+        self._hold = self.PROBE_AFTER
+        self._probing = False
+
+    def offered(self, skipped: bool = False) -> None:
+        self._offered += 1
+        self._skipped += int(skipped)
+
+    def tick(self, now: float) -> bool:
+        """Closes a window that has ended; True when the rate changed."""
+        if now - self._window_start < self.WINDOW:
+            return False
+        offered, skipped = self._offered, self._skipped
+        self._window_start, self._offered, self._skipped = now, 0, 0
+        if offered >= self.MIN_EVIDENCE and skipped / offered > self.DOWN_SHARE:
+            if self._probing:
+                self._hold = min(self._hold * 2, self.MAX_HOLD)
+            self._probing = False
+            self._steady_since = now
+            return self._step(-1)
+        if self._probing and offered >= self.MIN_EVIDENCE:
+            # A busy window at the new rate without loss: the probe held.
+            self._probing = False
+            self._hold = self.PROBE_AFTER
+        if now - self._steady_since >= self._hold and self.fps < TIERS[-1]:
+            self._probing = True
+            self._steady_since = now
+            return self._step(1)
+        return False
+
+    def lag_limit(self) -> int:
+        return max(2, math.ceil(self.fps * MAX_LAG_SECONDS))
+
+    def _step(self, direction: int) -> bool:
+        index = min(max(TIERS.index(self.fps) + direction, 0), len(TIERS) - 1)
+        changed = TIERS[index] != self.fps
+        self.fps = TIERS[index]
+        return changed
 
 
 def frame_path(task_id: int, screen_id: str) -> str:
@@ -83,6 +158,10 @@ class ScreenStore:
         self._views: dict[int, dict[str, dict]] = {}
         self._frames: OrderedDict[tuple[int, str], tuple[float, bytes]] = OrderedDict()
         self._renewed: dict[tuple[int, str], float] = {}
+        self._seq: dict[tuple[int, str], int] = {}
+        self._arrived: dict[tuple[int, str], asyncio.Event] = {}
+        # Rate each live page asked for, by connection; the machine is asked for the highest.
+        self._live: dict[tuple[int, str], dict[int, int]] = {}
 
     def apply(self, task_id: int, event: dict) -> dict | None:
         """Take a ``screen`` event; returns what may be shown (None: not a usable event)."""
@@ -114,7 +193,40 @@ class ScreenStore:
         self._frames.move_to_end(key)
         while len(self._frames) > MAX_FRAMES:
             self._frames.popitem(last=False)
+        self._seq[key] = self._seq.get(key, 0) + 1
+        arrived = self._arrived.pop(key, None)
+        if arrived is not None:
+            arrived.set()
         return True
+
+    def latest(self, task_id: int, screen_id: str) -> tuple[int, bytes] | None:
+        """The newest picture with its number, fresh or not: a live page shows whatever came last."""
+        key = (task_id, screen_id)
+        entry = self._frames.get(key)
+        return (self._seq[key], entry[1]) if entry is not None else None
+
+    async def wait_frame(self, task_id: int, screen_id: str, after: int, timeout: float) -> None:
+        """Returns once a picture newer than ``after`` is here, or after ``timeout``."""
+        key = (task_id, screen_id)
+        if self._seq.get(key, 0) > after:
+            return
+        arrived = self._arrived.setdefault(key, asyncio.Event())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(arrived.wait(), timeout)
+
+    def set_live(self, task_id: int, screen_id: str, connection: int, fps: int | None) -> None:
+        pages = self._live.setdefault((task_id, screen_id), {})
+        if fps is None:
+            pages.pop(connection, None)
+        else:
+            pages[connection] = fps
+
+    def wanted_fps(self, task_id: int, screen_id: str) -> int:
+        live = self._live.get((task_id, screen_id))
+        if live:
+            return max(live.values())
+        view = self._views.get(task_id, {}).get(screen_id)
+        return POLL_CONTROL_FPS if view is not None and view["control"] == "person" else POLL_FPS
 
     def frame(self, task_id: int, screen_id: str) -> bytes | None:
         entry = self._frames.get((task_id, screen_id))
@@ -122,17 +234,20 @@ class ScreenStore:
             return None
         return entry[1]
 
-    def renew_due(self, task_id: int, screen_id: str) -> bool:
-        """True when the machine should be told again that someone is watching."""
+    def renew_due(self, task_id: int, screen_id: str, *, force: bool = False) -> bool:
+        """True when the machine should be told again that someone is watching (``force``: the rate changed)."""
         now = self._clock()
         key = (task_id, screen_id)
-        if now - self._renewed.get(key, -RENEW_EVERY_SECONDS) < RENEW_EVERY_SECONDS:
+        if not force and now - self._renewed.get(key, -RENEW_EVERY_SECONDS) < RENEW_EVERY_SECONDS:
             return False
         self._renewed[key] = now
         return True
 
     def forget_task(self, task_id: int) -> None:
         self._views.pop(task_id, None)
+        for mapping in (self._seq, self._live):
+            for key in [key for key in mapping if key[0] == task_id]:
+                del mapping[key]
         for key in [key for key in self._frames if key[0] == task_id]:
             del self._frames[key]
         for key in [key for key in self._renewed if key[0] == task_id]:
@@ -140,6 +255,10 @@ class ScreenStore:
 
     def _drop_frame(self, task_id: int, screen_id: str) -> None:
         self._frames.pop((task_id, screen_id), None)
+        self._seq.pop((task_id, screen_id), None)
+        arrived = self._arrived.pop((task_id, screen_id), None)
+        if arrived is not None:
+            arrived.set()
         self._renewed.pop((task_id, screen_id), None)
 
 
@@ -185,10 +304,7 @@ async def get_frame(
     if not SCREEN_ID.match(screen_id) or not store.knows(task_id, screen_id):
         return Response(status_code=204, headers=_private())
     if store.renew_due(task_id, screen_id):
-        await request.app.state.gateway.send(
-            task.machine_id,
-            {"type": "screen_watch", "task_id": task_id, "screen_id": screen_id, "lease_seconds": LEASE_SECONDS},
-        )
+        await _watch(request.app, task.machine_id, task_id, screen_id)
     frame = store.frame(task_id, screen_id)
     if frame is None:
         return Response(status_code=204, headers=_private())
@@ -249,6 +365,118 @@ async def post_done(
     task_id: RowId, screen_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict:
     return await _relay_control(request, task_id, screen_id, user, db, {"type": "screen_done", "body": {}})
+
+
+async def _watch(app, machine_id: int, task_id: int, screen_id: str) -> None:
+    """Tells the machine someone looks, and at which rate."""
+    fps = app.state.screens.wanted_fps(task_id, screen_id)
+    await app.state.gateway.send(
+        machine_id,
+        {"type": "screen_watch", "task_id": task_id, "screen_id": screen_id, "lease_seconds": LEASE_SECONDS,
+         "fps": fps},
+    )
+
+
+def _same_origin(socket: WebSocket, public_url: str) -> bool:
+    origin = socket.headers.get("origin")
+    return origin is None or origin.rstrip("/") == public_url
+
+
+@router.websocket("/api/tasks/{task_id}/screens/{screen_id}/live")
+async def live(socket: WebSocket, task_id: RowId, screen_id: str) -> None:
+    """Pictures of one screen as they come, at the rate the owner's connection carries."""
+    app = socket.app
+    settings = app.state.settings
+    if not _same_origin(socket, settings.public_url):
+        await socket.close(code=4403)
+        return
+    with session_scope(app.state.session_factory) as db:
+        user = user_from_cookie(db, settings, session_value(socket.cookies))
+        task = db.get(Task, task_id)
+        allowed = user is not None and not ban_active(user) and task is not None and task.user_id == user.id
+        machine_id = task.machine_id if allowed else 0
+    store: ScreenStore = app.state.screens
+    # The same answer for someone else's task and for a screen that does not exist.
+    if not allowed or not SCREEN_ID.match(screen_id) or not store.knows(task_id, screen_id):
+        await socket.close(code=4401)
+        return
+    await socket.accept()
+    connection = id(socket)
+    try:
+        await _feed(socket, app, store, machine_id, task_id, screen_id, connection)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        store.set_live(task_id, screen_id, connection, None)
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await socket.close()
+
+
+async def _feed(socket: WebSocket, app, store: ScreenStore, machine_id: int, task_id: int, screen_id: str,
+                connection: int) -> None:
+    pace = Pace(time.monotonic())
+    undrawn = 0
+    drawn = asyncio.Event()
+
+    async def acknowledgements() -> None:
+        nonlocal undrawn
+        # The page leaving ends this task, and with it the feed.
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            while True:
+                if await socket.receive_text() == "ack":
+                    undrawn = max(0, undrawn - 1)
+                    drawn.set()
+
+    receiver = asyncio.create_task(acknowledgements())
+    try:
+        store.set_live(task_id, screen_id, connection, pace.fps)
+        store.renew_due(task_id, screen_id, force=True)
+        await _watch(app, machine_id, task_id, screen_id)
+        await socket.send_json({"type": "pace", "fps": pace.fps})
+        seen = sent = 0
+        next_send = 0.0
+        while not receiver.done():
+            if not store.knows(task_id, screen_id):
+                await socket.send_json({"type": "closed"})
+                return
+            now = time.monotonic()
+            latest = store.latest(task_id, screen_id)
+            if latest is not None and latest[0] > seen:
+                count_offered(pace, new=latest[0] - seen, replaced=latest[0] - seen - 1 + int(sent < seen),
+                              blocked=undrawn >= pace.lag_limit())
+                seen = latest[0]
+            if latest is not None and sent < seen and undrawn < pace.lag_limit() and now >= next_send:
+                await socket.send_bytes(latest[1])
+                sent, undrawn = seen, undrawn + 1
+                next_send = now + 0.9 / pace.fps
+            if pace.tick(now):
+                store.set_live(task_id, screen_id, connection, pace.fps)
+                store.renew_due(task_id, screen_id, force=True)
+                await _watch(app, machine_id, task_id, screen_id)
+                await socket.send_json({"type": "pace", "fps": pace.fps})
+            elif store.renew_due(task_id, screen_id):
+                await _watch(app, machine_id, task_id, screen_id)
+            # Ready to send but early: wake at the next slot. Otherwise a new picture or a drawn one wakes it.
+            ready = sent < seen and undrawn < pace.lag_limit()
+            wait = max(0.002, next_send - time.monotonic()) if ready else 0.5
+            arrival = asyncio.create_task(store.wait_frame(task_id, screen_id, seen, wait))
+            acked = asyncio.create_task(drawn.wait())
+            await asyncio.wait({arrival, acked, receiver}, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+            for waiter in (arrival, acked):
+                waiter.cancel()
+            drawn.clear()
+    finally:
+        receiver.cancel()
+
+
+def count_offered(pace: Pace, *, new: int, replaced: int, blocked: bool) -> None:
+    """``new`` pictures arrived; ``replaced`` of them (or of the one waiting before) were overtaken unsent. Overtaken
+    while every allowed picture was still undrawn, they are what the link could not carry; overtaken only because
+    the next slot had not come, they cost nothing."""
+    new = min(new, 120)
+    lost = min(replaced, new) if blocked else 0
+    for index in range(new):
+        pace.offered(skipped=index < lost)
 
 
 def _private() -> dict[str, str]:

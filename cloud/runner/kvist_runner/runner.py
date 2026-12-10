@@ -19,7 +19,7 @@ from collections import deque
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
-from . import release
+from . import release, screens
 from .chatgpt import AccessError, lend
 from .config import RunnerConfig
 from .export import run_export
@@ -65,6 +65,12 @@ class Runner:
         """A screen picture is worth nothing late: never queued behind a dead connection or a backlog."""
         if not self._connected or len(self._outbox) > FRAME_BACKLOG_LIMIT:
             return False
+        # At 60 frames a second a queue of pictures is seconds of lag: one waits per screen, the newest.
+        key = (message.get("task_id"), message.get("screen_id"))
+        for index, queued in enumerate(self._outbox):
+            if queued.get("type") == "screen_frame" and (queued.get("task_id"), queued.get("screen_id")) == key:
+                self._outbox[index] = message
+                return True
         self.emit(message)
         return True
 
@@ -185,7 +191,8 @@ class Runner:
             task_id = int(message.get("task_id") or 0)
             await self._message(task_id, str(message.get("text") or ""), bool(message.get("command")))
         elif kind == "screen_watch" and task is not None:
-            task.screens.watch(str(message.get("screen_id", "")), float(message.get("lease_seconds") or 0))
+            task.screens.watch(str(message.get("screen_id", "")), float(message.get("lease_seconds") or 0),
+                               float(message.get("fps") or screens.DEFAULT_FPS))
         elif kind == "screen_input" and task is not None:
             await task.screens.send_input(str(message.get("screen_id", "")), message.get("events") or [])
         elif kind == "screen_done" and task is not None:

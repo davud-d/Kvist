@@ -138,3 +138,27 @@ def test_browser_keys_map_to_x_keysyms():
     assert controls.char_keysym("a") == ord("a")
     assert controls.char_keysym("ж") == 0x01000000 + ord("ж")
     assert controls.is_character("ж") and not controls.is_character("Enter")
+
+
+def test_a_relay_asks_the_stream_for_a_smaller_picture(tmp_path):
+    import io
+    import struct
+
+    from PIL import Image
+
+    width, height = 400, 200
+    header = struct.pack(">25I", 100, 7, 2, 24, width, height, 0, 0, 32, 0, 32, 32, width * 4, 4,
+                         0xFF0000, 0xFF00, 0xFF, 8, 256, 0, width, height, 0, 0, 0)
+    (tmp_path / "Xvfb_screen0").write_bytes(header + b"\x10\x20\x30\x00" * width * height)
+    screen = ScreenViewer(tmp_path, title="Test")
+    screen.start()
+    try:
+        with urllib.request.urlopen(f"{screen.stream_url}&w=200&q=40&fps=5", timeout=5) as stream:
+            assert stream.headers.get_content_type() == "multipart/x-mixed-replace"
+            head = b""
+            while not head.endswith(b"\r\n\r\n"):
+                head += stream.read(1)
+            length = int(head.split(b"Content-Length: ")[1].split(b"\r\n")[0])
+            assert Image.open(io.BytesIO(stream.read(length))).size == (200, 100)
+    finally:
+        screen.close()

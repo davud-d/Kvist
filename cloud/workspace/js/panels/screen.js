@@ -3,8 +3,10 @@
 //
 // Privacy is the point of how it works. The picture never has an address a page could share: the cloud
 // hands it only to the signed-in owner of the task (anyone else gets "not found"), keeps it in memory
-// only, and the machine sends pictures only while this panel keeps asking for them. So the panel asks
-// by polling, with the cookie and the client header, and shows each answer as a blob that dies with it.
+// only, and the machine sends pictures only while this panel keeps asking for them. The panel opens a
+// WebSocket of its own task's screen (cookie, same origin), shows each picture as a blob that dies with
+// it, and says "ack" once it is drawn: the cloud picks 60, 30 or 15 frames a second from how fast those
+// come back. Where the socket cannot open, the panel polls for pictures instead, as it used to.
 //
 // When Kvist hands its browser to the person (to sign in to their own account), the view's `control` is
 // "person": the picture then takes their pointer and keys, sends them in order next to the picture's
@@ -21,6 +23,85 @@ const POLL_CONTROL_MS = 150;
 const POLL_HIDDEN_MS = 3000;
 /** `${agent id}:${screen id}` -> the card that keeps asking for pictures while it is on the page */
 const watchers = new Map();
+
+const RETRY_MS = 2000;
+// A socket that failed this often in a row is given up for polling.
+const MAX_FAILURES = 3;
+
+/** Shows `blob` on `picture`; resolves once it is drawn (or could not be), so the next one may come. */
+async function show(picture, waiting, blob, previous) {
+  const next = URL.createObjectURL(blob);
+  picture.src = next;
+  try {
+    await picture.decode();
+  } catch (error) {
+    // A picture the browser cannot decode still counts as taken: the next one replaces it.
+    console.warn("screen picture", error);
+  }
+  picture.hidden = false;
+  waiting.hidden = true;
+  if (previous) URL.revokeObjectURL(previous);
+  return next;
+}
+
+/** Pictures pushed over the screen's socket for as long as `picture` is on the page; falls back to polling. */
+function live(key, frameUrl, picture, waiting, driving, onPace) {
+  const address = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${frameUrl.replace(/frame\.jpg$/, "live")}`;
+  let previous = "";
+  let failures = 0;
+  let socket = null;
+  let drawing = Promise.resolve();
+  const open = () => {
+    if (socket || !picture.isConnected || document.visibilityState !== "visible") return;
+    let opened = false;
+    socket = new WebSocket(address);
+    socket.binaryType = "blob";
+    socket.onopen = () => { opened = true; failures = 0; };
+    socket.onmessage = (message) => {
+      if (typeof message.data === "string") {
+        const note = JSON.parse(message.data);
+        if (note.type === "pace") onPace(note.fps);
+        return;
+      }
+      const current = socket;
+      // In order, one at a time: "ack" means drawn, which is what the rate is judged by.
+      drawing = drawing.then(async () => {
+        previous = await show(picture, waiting, message.data, previous);
+        if (current.readyState === WebSocket.OPEN) current.send("ack");
+      });
+    };
+    socket.onclose = (event) => {
+      socket = null;
+      onPace(0);
+      if (!picture.isConnected) return finish();
+      // Closed because the tab was hidden: it opens again when the tab is seen.
+      if (document.visibilityState !== "visible") return;
+      if (event.code === 4401 || event.code === 4403) return watch(key, frameUrl, picture, waiting, driving);
+      failures += opened ? 0 : 1;
+      if (failures >= MAX_FAILURES) return watch(key, frameUrl, picture, waiting, driving);
+      setTimeout(open, RETRY_MS);
+    };
+  };
+  const finish = () => {
+    document.removeEventListener("visibilitychange", visibility);
+    watchers.delete(key);
+    if (previous) URL.revokeObjectURL(previous);
+  };
+  // A hidden tab draws nothing, which would read as a slow link; it closes and starts afresh when seen again.
+  const visibility = () => {
+    if (document.visibilityState === "visible" && !socket) open();
+    else if (document.visibilityState !== "visible" && socket) socket.close();
+  };
+  document.addEventListener("visibilitychange", visibility);
+  // Leaving the page: the panel was redrawn for another agent or tab, so nobody looks any more.
+  const check = setInterval(() => {
+    if (picture.isConnected) return;
+    clearInterval(check);
+    if (socket) socket.close();
+    else finish();
+  }, 1000);
+  setTimeout(open, 0);
+}
 
 /** Asks for a picture now and then, for as long as `picture` is on the page. */
 function watch(key, frameUrl, picture, waiting, driving) {
@@ -143,7 +224,7 @@ function card(agent, view) {
   const bar = h("div", { class: "screen-bar" });
   const hint = h("p", { class: "screen-hint pad", hidden: true }, t("screen yours"));
   const el = h("div", { class: "screen-card" }, bar, hint, picture, waiting);
-  const current = { control: view.control };
+  const current = { control: view.control, view, fps: 0 };
   const driving = () => current.control === "person";
   const base = view.frame_url.replace(/\/frame\.jpg$/, "");
   const done = h("button", { class: "btn primary", type: "button" }, t("screen done"));
@@ -157,6 +238,7 @@ function card(agent, view) {
     }
   });
   const paint = (next) => {
+    current.view = next;
     const was = current.control;
     current.control = next.control;
     const yours = driving();
@@ -164,7 +246,8 @@ function card(agent, view) {
     el.classList.toggle("driving", yours);
     hint.hidden = !yours;
     const chip = yours ? t("screen yours chip") : next.state;
-    bar.replaceChildren(h("span", { class: `state-dot ${next.state}` }), h("span", { class: "screen-title" }, next.title || next.skill), h("span", { class: "chip" }, chip), ...(yours ? [done] : []));
+    const rate = current.fps ? h("span", { class: "chip dim", title: t("screen fps hint") }, t("screen fps").replace("{n}", current.fps)) : null;
+    bar.replaceChildren(h("span", { class: `state-dot ${next.state}` }), h("span", { class: "screen-title" }, next.title || next.skill), h("span", { class: "chip" }, chip), ...(rate ? [rate] : []), ...(yours ? [done] : []));
     if (yours && was !== "person") picture.focus();
     return el;
   };
@@ -172,7 +255,12 @@ function card(agent, view) {
   // Only the cloud's own picture address is ever requested, whatever an event says.
   if (FRAME_PATH.test(view.frame_url)) {
     watchers.set(key, { frameUrl: view.frame_url, paint });
-    watch(key, view.frame_url, picture, waiting, driving);
+    const onPace = (fps) => {
+      current.fps = fps;
+      paint({ ...current.view });
+    };
+    if (typeof WebSocket === "function") live(key, view.frame_url, picture, waiting, driving, onPace);
+    else watch(key, view.frame_url, picture, waiting, driving);
     controls(picture, base, driving);
   }
   return el;

@@ -8,18 +8,23 @@ itself and sends them to the server over the one authenticated socket it already
 hands them only to the person who owns the task (kvist_cloud/screens.py).
 
 Frames are pulled only while someone is watching: the server renews a short lease for as long as
-the owner's page asks for pictures, and the pump stops by itself when the lease runs out.
+the owner's page asks for pictures, and the pump stops by itself when the lease runs out. The lease
+also says how many frames a second the owner's connection carries (60, 30 or 15 for a live page, a
+couple for one that polls): the pump reads the viewer's own MJPEG stream at that rate and a smaller
+size, so only frames that changed are made at all, and sends the newest one it has.
 
 While Kvist has handed the browser to the person (``control: "person"``), their pointer and keys
 come back from the server (``screen_input``, ``screen_done``) and are posted to the same viewer,
-whose own addresses for them stay here as well. Pictures then come faster, so the person can work.
+whose own addresses for them stay here as well.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import http.client
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -28,9 +33,11 @@ from urllib.parse import urlsplit
 
 log = logging.getLogger("kvist_runner.screens")
 
-FRAME_INTERVAL_SECONDS = 0.5
-# While the person drives the screen they must see what their click did, so the pump runs faster.
-CONTROL_FRAME_INTERVAL_SECONDS = 0.15
+# A page that only polls for pictures; a live page asks for its own rate.
+DEFAULT_FPS = 2.0
+MAX_FPS = 60.0
+# A stream that broke (Kvist restarting the screen) is opened again after this.
+REOPEN_SECONDS = 1.0
 # An idle page still needs a fresh frame for someone who joins (server TTL: 10 s).
 REFRESH_STATIC_SECONDS = 4.0
 # A smaller picture than the 1920 px one Kvist makes for a local window: this one crosses the internet.
@@ -59,6 +66,7 @@ class ScreenRelay:
         # screen_id -> (input_url, done_url), only while the person controls that screen.
         self._control_urls: dict[str, tuple[str, str]] = {}
         self._leases: dict[str, float] = {}
+        self._fps: dict[str, float] = {}
         self._pumps: dict[str, asyncio.Task] = {}
 
     def sanitize(self, event: dict) -> dict:
@@ -94,11 +102,12 @@ class ScreenRelay:
             return False
         return await asyncio.to_thread(_post, urls[1], {})
 
-    def watch(self, screen_id: str, lease_seconds: float) -> None:
+    def watch(self, screen_id: str, lease_seconds: float, fps: float = DEFAULT_FPS) -> None:
         if screen_id not in self._frame_urls:
             return
         lease = min(max(lease_seconds, 1.0), MAX_LEASE_SECONDS)
         self._leases[screen_id] = time.monotonic() + lease
+        self._fps[screen_id] = min(max(fps, 1.0), MAX_FPS)
         pump = self._pumps.get(screen_id)
         if pump is None or pump.done():
             self._pumps[screen_id] = asyncio.create_task(self._pump(screen_id))
@@ -108,6 +117,7 @@ class ScreenRelay:
         self._frame_urls.clear()
         self._control_urls.clear()
         self._leases.clear()
+        self._fps.clear()
         self._pumps.clear()
         for pump in pumps:
             pump.cancel()
@@ -117,49 +127,139 @@ class ScreenRelay:
         self._frame_urls.pop(screen_id, None)
         self._control_urls.pop(screen_id, None)
         self._leases.pop(screen_id, None)
+        self._fps.pop(screen_id, None)
         pump = self._pumps.pop(screen_id, None)
         if pump is not None:
             pump.cancel()
 
+    def _watched(self, screen_id: str) -> bool:
+        return screen_id in self._frame_urls and time.monotonic() < self._leases.get(screen_id, 0.0)
+
     async def _pump(self, screen_id: str) -> None:
         last = b""
         sent_at = 0.0
-        while time.monotonic() < self._leases.get(screen_id, 0.0):
-            url = self._frame_urls.get(screen_id)
-            if url is None:
-                return
-            frame = await asyncio.to_thread(_fetch, url)
-            if frame and (frame != last or time.monotonic() - sent_at >= REFRESH_STATIC_SECONDS):
-                sent = self._send(
-                    {
-                        "type": "screen_frame",
-                        "task_id": self.task_id,
-                        "screen_id": screen_id,
-                        "jpeg": base64.b64encode(frame).decode("ascii"),
-                    }
-                )
-                if sent:
-                    last = frame
-                    sent_at = time.monotonic()
-            driving = screen_id in self._control_urls
-            await asyncio.sleep(CONTROL_FRAME_INTERVAL_SECONDS if driving else FRAME_INTERVAL_SECONDS)
+        while self._watched(screen_id):
+            fps = self._fps.get(screen_id, DEFAULT_FPS)
+            reader = _StreamReader(stream_address(self._frame_urls[screen_id], fps), asyncio.get_running_loop())
+            try:
+                # One stream per rate: the owner's connection got faster or slower, so it is opened again.
+                while self._watched(screen_id) and self._fps.get(screen_id) == fps and reader.alive:
+                    frame = await reader.next(timeout=0.5)
+                    if frame is None or (frame == last and time.monotonic() - sent_at < REFRESH_STATIC_SECONDS):
+                        continue
+                    sent = self._send({"type": "screen_frame", "task_id": self.task_id, "screen_id": screen_id,
+                                       "jpeg": base64.b64encode(frame).decode("ascii")})
+                    if sent:
+                        last, sent_at = frame, time.monotonic()
+            finally:
+                reader.stop()
+            if not reader.alive and reader.error:
+                log.debug("task %s: screen stream ended (%s)", self.task_id, reader.error)
+                await asyncio.sleep(REOPEN_SECONDS)
         self._pumps.pop(screen_id, None)
 
 
-def _fetch(url: str) -> bytes:
-    """One frame from the loopback viewer; empty when there is none to show right now."""
-    address = f"{url}&w={FRAME_WIDTH}&q={FRAME_QUALITY}" if "?" in url else f"{url}?w={FRAME_WIDTH}&q={FRAME_QUALITY}"
-    # No redirects and no proxy: this is a request to this very machine and nothing else.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+def stream_address(frame_url: str, fps: float) -> str:
+    """The same viewer's MJPEG stream (same token), smaller and at the owner's rate."""
+    base, _, query = frame_url.partition("?")
+    stream = base.rsplit("/", 1)[0] + "/stream.mjpeg"
+    params = "&".join(part for part in (query, f"w={FRAME_WIDTH}", f"q={FRAME_QUALITY}", f"fps={round(fps)}") if part)
+    return f"{stream}?{params}"
+
+
+class _StreamReader:
+    """Reads the viewer's MJPEG stream on a thread and keeps only the newest frame for the event loop."""
+
+    def __init__(self, url: str, loop: asyncio.AbstractEventLoop) -> None:
+        self.error = ""
+        self._url = url
+        self._loop = loop
+        self._latest: bytes | None = None
+        self._ready = asyncio.Event()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="kvist-screen-stream", daemon=True)
+        self._thread.start()
+
+    @property
+    def alive(self) -> bool:
+        return self._thread.is_alive()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def next(self, timeout: float) -> bytes | None:
+        try:
+            await asyncio.wait_for(self._ready.wait(), timeout)
+        except TimeoutError:
+            return None
+        self._ready.clear()
+        frame, self._latest = self._latest, None
+        return frame
+
+    def _run(self) -> None:
+        try:
+            for frame in mjpeg_frames(self._url, self._stop):
+                self._hand(frame)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            self.error = type(error).__name__
+        self._hand(None)
+
+    def _hand(self, frame: bytes | None) -> None:
+        def put() -> None:
+            if frame is not None:
+                self._latest = frame
+            self._ready.set()
+
+        try:
+            self._loop.call_soon_threadsafe(put)
+        except RuntimeError:
+            # The loop is closed: the runner is stopping, and nobody waits for this frame.
+            self._stop.set()
+
+
+def mjpeg_frames(url: str, stop: threading.Event):
+    """JPEG frames of a loopback multipart stream until ``stop`` is set or the stream ends."""
+    parts = urlsplit(url)
+    if not is_loopback(url):
+        raise ValueError("not a loopback address")
+    # No proxy and no redirects: http.client follows neither.
+    connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=FETCH_TIMEOUT_SECONDS)
     try:
-        with opener.open(address, timeout=FETCH_TIMEOUT_SECONDS) as response:
-            if response.headers.get_content_type() != "image/jpeg":
-                return b""
-            body = response.read(MAX_FRAME_BYTES + 1)
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        log.debug("screen frame unavailable: %s", type(error).__name__)
-        return b""
-    return body if len(body) <= MAX_FRAME_BYTES else b""
+        connection.request("GET", f"{parts.path}?{parts.query}")
+        response = connection.getresponse()
+        if response.status != 200 or not response.headers.get_content_type().startswith("multipart/"):
+            raise ValueError(f"the viewer answered {response.status}")
+        while not stop.is_set():
+            length = _part_length(response)
+            if length is None:
+                return
+            body = response.read(length)
+            if len(body) < length:
+                return
+            response.read(2)
+            if length <= MAX_FRAME_BYTES and body.startswith(b"\xff\xd8"):
+                yield body
+    finally:
+        connection.close()
+
+
+def _part_length(response: http.client.HTTPResponse) -> int | None:
+    """Reads one part's head ("--boundary", headers, blank line); its Content-Length, None at the end."""
+    length = None
+    started = False
+    while True:
+        line = response.readline(1024)
+        if not line:
+            return None
+        text = line.strip()
+        if not started:
+            started = text.startswith(b"--")
+            continue
+        if not text:
+            return length
+        name, _, value = text.partition(b":")
+        if name.strip().lower() == b"content-length":
+            length = int(value.strip())
 
 
 def _post(url: str, body: dict) -> bool:

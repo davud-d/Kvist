@@ -196,11 +196,21 @@ the machine, behind a secret token. What the agent does there is as private as i
 1. **The address and token never leave the machine.** The runner rewrites every `screen` event
    (`url`, `stream_url`, `frame_url` emptied) and keeps the address to itself. The server whitelists
    the event again (`screens.public_view`) and puts its own address in `frame_url`.
-2. **Pictures are pulled only while the owner looks.** The owner's page polls
-   `GET /api/tasks/{id}/screens/{screen}/frame.jpg`; each poll renews a 10 s lease on the machine
-   (`screen_watch`), and the runner fetches a 960 px JPEG from its loopback viewer about twice a
-   second until the lease runs out. Pictures are sent over the machine's one authenticated socket
-   as `screen_frame`; a frame is dropped, never queued, when the link is down or backed up.
+2. **Pictures are pulled only while the owner looks, as fast as their connection carries.** The
+   owner's page opens `wss://…/api/tasks/{id}/screens/{screen}/live` (owner only, same Origin, the
+   session cookie). Each picture is pushed as a binary message as soon as it arrives, and the page
+   answers `ack` once it has drawn it. `screens.Pace` picks 60, 30 or 15 frames a second for that
+   page: it starts at 30. When pictures are overtaken while a quarter second of sent ones is still
+   undrawn (more than a fifth of a 2 s window), it steps down. After 6 s without loss it tries the
+   next rate up, and a failed try doubles that wait (up to 2 min). A hidden tab closes the socket and
+   starts afresh at 30 when seen again. While the page is connected the server renews a 10 s lease
+   on the machine (`screen_watch`) carrying the highest rate any live page of that screen asked for.
+   The runner reads its loopback viewer's own MJPEG stream at that rate, 960 px wide at JPEG quality
+   65, so only changed frames are made at all, and sends the newest as `screen_frame` over the
+   machine's one authenticated socket. At most one picture per screen waits in its queue, so a slow
+   link shows the newest picture rather than a backlog. Measured on a 1280x800 screen that changes
+   every frame: 58.9, 30.0 and 15.1 frames a second, about 75 KB each (36 Mbit/s at 60). An older
+   page polls `GET …/frame.jpg` instead and gets 2 frames a second (7 while the person drives).
 3. **Memory only.** Frames live in one process dictionary (`ScreenStore`, at most 64, each at most
    1 MB and checked for a JPEG header), go stale after 10 s and are forgotten when the screen
    closes or the task ends. They are not in the database, `task_events`, logs or exports, and a
@@ -219,10 +229,10 @@ the machine, behind a secret token. What the agent does there is as private as i
    64 KB) and Done to `.../done`; both go through `owned_task` first and answer `409` unless the
    last `screen` event said `person`. The server relays them as `screen_input`/`screen_done` and
    keeps nothing; the runner posts them to the loopback viewer, which refuses them as soon as Kvist
-   has the browser back. Pictures come every 0.15 s instead of 0.5 s meanwhile.
+   has the browser back.
 
 Tests: `backend/tests/test_screens.py` (isolation between accounts, admin, signed-out, stream,
-storage, limits, owner's input) and `runner/tests/test_screens.py` (address stripped, loopback-only fetch, lease,
+storage, limits, owner's input, live pace) and `runner/tests/test_screens.py` (address stripped, loopback-only fetch, lease,
 input only while the browser is the owner's).
 
 ## Hours ledger rules
