@@ -1,3 +1,6 @@
+@font-face { font-family: "Golos Text"; src: url("../fonts/GolosText.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono.ttf") format("truetype"); font-weight: 100 800; font-display: swap; }
+
 /* The conversation, as the web workspace draws it: copied from cloud/workspace/css/chat.css (from ".item" to the
    markdown), with only the colours and type sizes set to this page's. Keep in step by hand. */
 
@@ -7,7 +10,7 @@
   --add: #1b3326; --del: #3a2220;
   --t-md: 16px; --t-ui: 15px; --t-sm: 13.5px; --t-xs: 12.5px; --t-lg: 17px;
   --r-xs: 6px; --r-sm: 8px; --r-md: 12px;
-  --font-code: var(--mono); --font-text: var(--font);
+  --font-code: "JetBrains Mono", var(--mono); --font-text: var(--font);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1); --d-pop: 200ms;
   gap: 24px; min-width: 0; max-width: min(720px, 100%); overflow-wrap: anywhere;
 }
@@ -113,27 +116,91 @@
 /* -- the result ----------------------------------------------------------------------------------------------- */
 
 /* -- markdown --------------------------------------------------------------------------------------------------- */
-.md { font-size: var(--t-md); line-height: 1.65; }
+/* The agent's words are set in Golos Text: drawn for Cyrillic and Latin on screens, with tall lowercase letters and open
+   shapes, so long answers stay easy on a phone. Code is JetBrains Mono, the same on every phone. */
+.md { font-family: "Golos Text", var(--font); font-size: var(--t-md); line-height: 1.62; letter-spacing: .002em;
+  font-kerning: normal; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 0.75em; overflow-wrap: anywhere; }
-.md strong { font-weight: 600; }
-.md-h { margin: 1.3em 0 0.45em; font-size: var(--t-lg); font-weight: 600; line-height: 1.3; }
-.md-list { margin: 0 0 0.8em; padding-left: 1.4em; }
-.md-list li { margin: 0.2em 0; }
-.md-list li::marker { color: var(--faint); }
-.md blockquote { margin: 0 0 0.8em; padding: 2px 14px; border-left: 3px solid var(--line-strong); color: var(--dim); }
+.md strong { font-weight: 600; color: var(--text); }
+.md em { font-style: italic; }
+.md del { color: var(--faint); text-decoration-thickness: 1px; }
+.md-h { margin: 1.35em 0 0.5em; font-weight: 600; line-height: 1.3; letter-spacing: -.005em; }
+.md-h1 { font-size: 22px; letter-spacing: -.015em; }
+.md-h2 { font-size: 19.5px; letter-spacing: -.01em; }
+.md-h3 { font-size: var(--t-lg); }
+.md-h4 { font-size: var(--t-md); }
+.md-h5, .md-h6 { font-size: var(--t-sm); color: var(--dim); }
+.md-h6 { text-transform: uppercase; letter-spacing: .04em; }
+.md-hr { height: 1px; margin: 1.4em 0; border: 0; background: var(--line); }
+.md-list { margin: 0 0 0.8em; padding-left: 1.45em; }
+.md-list li { margin: 0.25em 0; padding-left: 0.15em; }
+.md-list li > .md-list { margin: 0.25em 0 0.35em; }
+.md-list li > p { margin-bottom: 0.45em; }
+.md-list li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
+.md-task { list-style: none; position: relative; }
+.md-check { position: absolute; left: -1.4em; top: 0.3em; width: 1.05em; height: 1.05em; border: 1.5px solid var(--line-strong); border-radius: 5px; }
+.md-check.on { background: var(--accent); border-color: var(--accent); }
+.md-check.on::after { content: ""; position: absolute; left: 31%; top: 10%; width: 30%; height: 55%; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.md blockquote { margin: 0 0 0.85em; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--dim); }
+.md blockquote > :last-child { margin-bottom: 0; }
+.md blockquote.md-alert { --alert: var(--info); border-left-color: var(--alert); color: var(--text); }
+.md blockquote.md-alert-tip { --alert: var(--ok); }
+.md blockquote.md-alert-important { --alert: #c9a7ff; }
+.md blockquote.md-alert-warning { --alert: var(--warn); }
+.md blockquote.md-alert-caution { --alert: var(--bad); }
+.md .md-alert-title { margin-bottom: 0.25em; color: var(--alert); font-size: var(--t-sm); font-weight: 600; }
 .md a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
-.md table { border-collapse: collapse; margin: 0 0 1em; font-size: var(--t-ui); font-variant-numeric: tabular-nums; }
-.md th, .md td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.md th { font-weight: 600; color: var(--dim); }
-.md-code { font-family: var(--font-code); font-size: 0.86em; padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface-2); }
-.md-pre { position: relative; margin: 0 0 1em; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.6; background: var(--shade); border-radius: var(--r-md); }
+.md a.md-image::before { content: "\25A3\00A0"; text-decoration: none; display: inline-block; }
+
+/* A table keeps its columns and scrolls sideways inside its frame when it is wider than the phone (js/tables.js):
+   shades at the edges show that more columns hide there, the first column stays pinned while it is narrow, and the
+   scroll settles at a column's start. Words in a cell break only between words (the feed breaks anywhere, which would
+   squeeze a column to one letter). */
+.md-table { position: relative; margin: 0.2em 0 1em; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.md-table::before, .md-table::after { content: ""; position: absolute; top: 0; bottom: 0; z-index: 2; width: 22px; pointer-events: none;
+  opacity: 0; transition: opacity 160ms ease; }
+.md-table::before { left: 0; background: linear-gradient(to right, rgba(0, 0, 0, 0.55), transparent); }
+.md-table::after { right: 0; background: linear-gradient(to left, rgba(0, 0, 0, 0.55), transparent); }
+.md-table.more-right::after { opacity: 1; }
+.md-table.more-left:not(.pinned)::before { opacity: 1; }
+.md-table-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity; scrollbar-width: none; }
+.md-table-scroll::-webkit-scrollbar { display: none; }
+.md-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.md-table th, .md-table td { padding: 9px 12px; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal;
+  border-bottom: 1px solid var(--line); background: var(--bg); scroll-snap-align: start; }
+.md-table th + th, .md-table td + td { border-left: 1px solid var(--line); }
+.md-table th { background: var(--s1); color: var(--text); font-size: var(--t-sm); font-weight: 600; white-space: nowrap; }
+.md-table td { min-width: 4.5em; }
+.md-table.wide td { min-width: 7em; max-width: 16em; }
+.md-table tbody tr:last-child td { border-bottom: 0; }
+.md-table tbody tr:nth-child(even) td { background: #101012; }
+.md-table .md-al-r { text-align: right; }
+.md-table .md-al-c { text-align: center; }
+.md-table .md-code { white-space: nowrap; }
+/* The pinned column: it stays while the rest slides under it, with a shade on its edge once something has. */
+.md-table.pinned th:first-child, .md-table.pinned td:first-child { position: sticky; left: 0; z-index: 1; }
+.md-table.pinned th:first-child, .md-table.pinned td:first-child { border-right: 1px solid var(--line); }
+.md-table.pinned :is(th, td):nth-child(2) { border-left: 0; }
+.md-table.pinned.more-left th:first-child, .md-table.pinned.more-left td:first-child { box-shadow: 6px 0 10px -4px rgba(0, 0, 0, 0.7); }
+
+.md-code { font-family: var(--font-code); font-size: 0.84em; padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-2); overflow-wrap: anywhere; }
+.md-pre { position: relative; margin: 0 0 1em; padding: 14px 16px; overflow-x: auto; font-family: var(--font-code); font-size: 13px; line-height: 1.6; background: var(--shade); border-radius: var(--r-md); }
 .md-pre[data-lang]::before { content: attr(data-lang); position: absolute; top: 8px; right: 12px; font-family: var(--font-text); font-size: var(--t-xs); color: var(--faint); }
 .md-pre code { font: inherit; white-space: pre; }
+.md-code-block { margin: 0.2em 0 1em; background: var(--shade); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 0 4px 0 14px;
+  border-bottom: 1px solid var(--line); color: var(--faint); font-family: var(--font-text); font-size: var(--t-xs); }
+.md-copy { min-height: 32px; padding: 0 10px; border-radius: var(--r-sm); color: var(--dim); font-size: var(--t-xs); }
+.md-copy:active { background: var(--surface-2); }
+.md-code-block .md-pre { margin: 0; border-radius: 0; background: none; }
 .math-block { margin: 0.6em 0 1em; padding: 12px 16px; overflow-x: auto; text-align: center; background: var(--shade); border-radius: var(--r-md); }
 .math.raw, .math-block.raw { color: var(--dim); font-family: var(--font-code); }
 .katex { font-size: 1.1em; color: var(--text); }
 .katex-display { margin: 0; }
+/* A wide formula scrolls in its own line rather than widening the answer. */
+.md .katex-display { margin: 0.6em 0 1em; padding: 4px 0; overflow-x: auto; overflow-y: hidden; }
 /* The web's "+3 −1" uses .plus and .minus; on this page .plus is also the composer's button. */
 .col .counts b { display: inline; width: auto; height: auto; border-radius: 0; }
 .col .counts .plus { color: var(--ok); }

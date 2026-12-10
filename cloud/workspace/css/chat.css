@@ -203,6 +203,23 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .md table { border-collapse: collapse; margin: 0 0 1em; font-size: var(--t-ui); font-variant-numeric: tabular-nums; }
 .md th, .md td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 .md th { font-weight: 600; color: var(--dim); }
+.md .md-al-r { text-align: right; } .md .md-al-c { text-align: center; }
+.md-table { margin: 0 0 1em; overflow-x: auto; }
+.md-table table { margin: 0; }
+.md-h1 { font-size: 22px; } .md-h2 { font-size: 19px; } .md-h5, .md-h6 { font-size: var(--t-sm); color: var(--dim); }
+.md-hr { height: 1px; margin: 1.4em 0; border: 0; background: var(--line); }
+.md del { color: var(--faint); }
+.md blockquote > :last-child { margin-bottom: 0; }
+.md blockquote.md-alert { --alert: var(--info); border-left-color: var(--alert); color: var(--text); }
+.md blockquote.md-alert-tip { --alert: var(--ok); }
+.md blockquote.md-alert-warning { --alert: var(--warn); }
+.md blockquote.md-alert-caution { --alert: var(--err); }
+.md .md-alert-title { margin-bottom: 0.25em; color: var(--alert); font-size: var(--t-sm); font-weight: 600; }
+.md-list li > .md-list { margin: 0.25em 0 0.35em; }
+.md-task { list-style: none; position: relative; }
+.md-check { position: absolute; left: -1.4em; top: 0.3em; width: 1.05em; height: 1.05em; border: 1.5px solid var(--line-strong); border-radius: 5px; }
+.md-check.on { background: var(--accent); border-color: var(--accent); }
+.md-check.on::after { content: ""; position: absolute; left: 31%; top: 10%; width: 30%; height: 55%; border: solid var(--surface); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .md-code { font-family: var(--font-code); font-size: 0.86em; padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface-2); }
 .md-pre { position: relative; margin: 0 0 1em; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.6; background: var(--shade); border-radius: var(--r-md); }
 .md-pre[data-lang]::before { content: attr(data-lang); position: absolute; top: 8px; right: 12px; font-family: var(--font-text); font-size: var(--t-xs); color: var(--faint); }

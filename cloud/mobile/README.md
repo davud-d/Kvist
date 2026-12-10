@@ -3,7 +3,7 @@
 *(Русская версия: [README.ru.md](README.ru.md))*
 
 The phone page of Kvist Cloud: a chat with the agent, built for what the cloud sells (hours, a machine that sleeps and wakes,
-projects, a model key) rather than for a generic assistant. Black and grey, one typeface, no gradients; colour appears only
+projects, a model key) rather than for a generic assistant. Black and grey, the system typeface (the agent's words in Golos Text), no gradients; colour appears only
 for states (working, done, failed). Plain files, no bundler: `cloud/frontend/build.mjs` copies this folder to `dist/mobile` and
 the server serves it at `/m`, `/m/s/<session id>` and `/m/p/<project id>` (one page for all of them).
 
@@ -34,6 +34,12 @@ operating system's own payment sheets.
 * **Session** (`/m/s/<id>`): your messages, the agent's answers as flat Markdown, and its work folded into one line per turn
   ("Worked for 2 min · 6 steps") that opens into the steps. A question from the agent (approve a command, confirm, pick) stands
   where the composer was. The round button is *send*, and *pause* while the agent works and the box is empty.
+  The answers are Markdown as GitHub draws it ([`js/web/markdown.js`](js/web/markdown.js), the workspace's renderer): headings,
+  nested lists with task boxes, quotes and alerts, tables, code with a copy button, formulas (KaTeX, the workspace's copy,
+  loaded only once an answer holds one, [`js/math.js`](js/math.js)). A wide table scrolls sideways in its frame with its first
+  column pinned and shades at the edges that hide more ([`js/tables.js`](js/tables.js)); it stays where it was scrolled while
+  the answer is still being written. They are set in Golos Text (tall lowercase letters, drawn for Cyrillic), code in
+  JetBrains Mono; both under the SIL OFL 1.1 ([`fonts/`](fonts)).
 * **Drawer**: sessions by day or by project, and the account strip with the hours left.
 * **Sheets**: account (hours, machine, model key, language), plans, paying, model key (a searchable provider list), new project.
 

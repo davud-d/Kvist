@@ -58,7 +58,7 @@ export function paintItem(el, item) {
 }
 
 function markdown(text, live) {
-  const body = h("div", { class: "md", html: renderMarkdown(text) });
+  const body = h("div", { class: "md", html: renderMarkdown(text, { copyLabel: t("copy") }) });
   // No caret: the orb (views/orb.js) stands at the end of words being written.
   return body;
 }
