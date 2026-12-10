@@ -1,4 +1,4 @@
-// Drawing a frame: the stars first, then the conversation column, the input
+// Drawing a frame: the backdrop first, then the conversation column, the input
 // with its status and footer, the side panel, and on top whatever is open (a
 // dialog, the command list, a file's changes). Everything clickable is
 // recorded as a hit rectangle; the one under the pointer gets a grey
@@ -230,7 +230,11 @@ impl App {
         }
         self.was_busy = self.session.busy;
         self.sparks.retain(|sparks| sparks.alive(now));
-        self.field.draw(frame.buffer_mut(), screen, t, &palette);
+        if self.winter.mode == crate::winter::Mode::Stars {
+            self.field.draw(frame.buffer_mut(), screen, t, &palette);
+        } else {
+            self.winter.draw(frame.buffer_mut(), now, palette.black, self.focused);
+        }
         if home {
             self.chat_area = None;
             self.welcome(frame.buffer_mut(), areas.chat, t);
@@ -406,7 +410,12 @@ impl App {
             }
             let width = line_width(&line) as u16;
             let clear = row.fill.map_or(width, |(w, _)| w);
-            fill(buf, Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1), Style::default().bg(self.palette.black));
+            let ground = if self.winter.has_landscape() && row.target.is_some() {
+                Rect::new(area.x, y, area.width, 1)
+            } else {
+                Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1)
+            };
+            fill(buf, ground, Style::default().bg(self.palette.black));
             if let Some((w, color)) = row.fill {
                 fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
             }

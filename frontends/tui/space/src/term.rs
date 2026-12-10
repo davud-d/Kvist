@@ -5,8 +5,8 @@ use std::io;
 
 use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
+    EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen, SetTitle};
@@ -20,7 +20,7 @@ static ENHANCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub fn enter() -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let mut out = io::stdout();
-    execute!(out, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::BlinkingBar, SetTitle(PRODUCT))?;
+    execute!(out, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, EnableFocusChange, SetCursorStyle::BlinkingBar, SetTitle(PRODUCT))?;
     // Shift+Enter is a key of its own only with the keyboard protocol; elsewhere Alt+Enter makes a new line.
     if terminal::supports_keyboard_enhancement().unwrap_or(false) {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
@@ -35,7 +35,7 @@ pub fn leave() -> io::Result<()> {
     if ENHANCED.swap(false, std::sync::atomic::Ordering::Relaxed) {
         execute!(out, PopKeyboardEnhancementFlags)?;
     }
-    execute!(out, SetCursorStyle::DefaultUserShape, DisableBracketedPaste, DisableMouseCapture, LeaveAlternateScreen, Show)?;
+    execute!(out, SetCursorStyle::DefaultUserShape, DisableFocusChange, DisableBracketedPaste, DisableMouseCapture, LeaveAlternateScreen, Show)?;
     terminal::disable_raw_mode()
 }
 

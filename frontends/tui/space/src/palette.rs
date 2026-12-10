@@ -13,13 +13,16 @@ pub enum Depth {
     Basic,
 }
 
-/// What the terminal says about itself: `COLORTERM`, then `TERM`.
+/// The Linux console stays at VGA depth even if it inherited a stale `COLORTERM`.
 pub fn depth(colorterm: Option<&str>, term: Option<&str>, windows: bool) -> Depth {
+    if term == Some("linux") {
+        return Depth::Basic;
+    }
     if matches!(colorterm, Some("truecolor" | "24bit")) || windows {
         return Depth::True;
     }
     match term {
-        Some("linux" | "vt100" | "vt220" | "ansi" | "cons25") => Depth::Basic,
+        Some("vt100" | "vt220" | "ansi" | "cons25") => Depth::Basic,
         _ => Depth::Indexed,
     }
 }
@@ -193,6 +196,7 @@ mod tests {
         assert_eq!(depth(Some("truecolor"), Some("xterm-256color"), false), Depth::True);
         assert_eq!(depth(None, Some("xterm-256color"), true), Depth::True);
         assert_eq!(depth(None, Some("linux"), false), Depth::Basic);
+        assert_eq!(depth(Some("truecolor"), Some("linux"), false), Depth::Basic);
         assert_eq!(depth(None, Some("screen"), false), Depth::Indexed);
     }
 

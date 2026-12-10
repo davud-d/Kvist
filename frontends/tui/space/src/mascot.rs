@@ -150,7 +150,7 @@ pub fn heist_day() -> bool {
     }
 }
 
-fn winter() -> bool {
+pub fn winter() -> bool {
     match std::env::var("KVIST_WINTER").as_deref() {
         Ok("1") => true,
         Ok("0") => false,

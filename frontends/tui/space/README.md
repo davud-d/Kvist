@@ -1,7 +1,7 @@
 # Kvist Space
 
-A full-screen terminal interface for Kvist: the conversation as a chat over a
-field of drifting stars, in black, white and grey, with a side panel of what the
+A full-screen terminal interface for Kvist: the conversation as a chat over
+drifting stars or a winter landscape, with a side panel of what the
 session cost, used and changed. It is ordinary text cells, so it runs in any
 terminal emulator, over ssh, in tmux, and on the Linux console (TTY). Written
 in Rust (ratatui + crossterm); it runs the Kvist core as a child process
@@ -32,8 +32,10 @@ editing the text or pressing Esc takes that Enter back.
   Kvist wordmark (the one Kvist prints when it exits, as the OpenCode interface
   shows it: full blocks only, so the console draws it too) sits in the middle with
   the input under it. A new session comes back to it.
-- **Stars**: small ones falling like snow in three layers at different speeds,
-  each swaying and twinkling on its own, and a shooting star every fourteen seconds.
+- **Backdrop**: the winter pixel landscape replaces the stars from December to
+  February (`KVIST_WINTER=1/0` overrides the season). Only the snow and chimney
+  smoke move. Space fits the scene to the window and pauses it when the terminal
+  reports focus loss or the window is smaller than 20×8 cells. See [settings](#backdrop-settings).
 - **Effects**: the spinner changes its step every five seconds (braille dots, a block
   pulse, an orbit, arrows, moon phases; `|/-\` on the console), a band of light runs
   across the "Working…" line, the input's frame breathes while a turn runs, the
@@ -143,6 +145,29 @@ The text cells come from `assets/squirrel.json`, made from the skin's PNGs by
 `mascot/make_squirrel.py` (it reuses Ink's `make_mascot_frames.py`; needs a
 Python with Unicode 16, 3.14+). The pictures and the idle thoughts are read
 from the Ink skin at build time (`build.rs`).
+
+## Backdrop settings
+
+Set `KVIST_SPACE_BACKGROUND` when launching Space:
+
+- `winter`: animate the winter scene regardless of season.
+- `static`: show the first winter frame with no animation.
+- `off`: use a plain background. Other Space effects are unchanged.
+- `stars`: keep the original stars. Unset: pick by season.
+
+For example: `KVIST_SPACE_BACKGROUND=static kvist --frontend space`.
+
+The scene uses half blocks with RGB or 256 colours in modern emulators and
+VGA colours on the Linux console. Set `KVIST_SPACE_WINTER_GLYPHS=cell` if the
+font lacks half blocks (also the default with `LC_ALL=C`): this uses only
+spaces and the eight basic background colours. `KVIST_SPACE_WINTER_GLYPHS=ascii`
+or a nonempty `NO_COLOR` uses uncoloured ASCII art for the scene. `TERM=dumb`
+gets no scene. No graphics protocol, extra process or Python package is needed
+by the backdrop.
+
+The four `assets/100x30-*.json` files are the cell exports supplied in
+`kvist-space-winter.zip`. They are embedded in the binary. Ratatui sends the
+changed cells of the composed screen; the asset never writes ANSI itself.
 
 ## The Linux console
 

@@ -1,5 +1,5 @@
-// Kvist Space: a full-screen terminal interface over a moving star field, in
-// black, white and grey, with the conversation as a chat in the middle and a
+// Kvist Space: a full-screen terminal interface with a seasonal backdrop,
+// the conversation as a chat in the middle and a
 // side panel of what the session cost, used and changed. It is ordinary text
 // cells, so it runs in any terminal and on the Linux console. It runs the Kvist
 // core as a child process (`--frontend stdio-multi`).
@@ -36,6 +36,7 @@ mod strings;
 mod term;
 mod typing;
 mod view;
+mod winter;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

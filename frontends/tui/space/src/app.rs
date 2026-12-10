@@ -1,6 +1,5 @@
-// The program's loop: start the core, turn its events into the session, draw
-// about fifteen frames a second (the stars never stop), and turn keys and the
-// mouse into messages for the core.
+// The program's loop: start the core, apply its events, compose the terminal
+// at the current frame rate, and turn keys and mouse actions into messages.
 
 use std::io;
 use std::path::Path;
@@ -93,6 +92,8 @@ pub struct App {
     history: Option<Receiver<Result<History, String>>>,
     input_history: Option<Receiver<Result<Vec<String>, String>>>,
     pub field: Field,
+    pub winter: crate::winter::Winter,
+    pub(crate) focused: bool,
     pub start: Instant,
     pub last_key: Instant,
     pub mouse: Option<(u16, u16)>,
@@ -158,6 +159,8 @@ impl App {
             history: None,
             input_history: None,
             field: Field::new(now.elapsed().as_nanos() as u64 ^ u64::from(std::process::id())),
+            winter: crate::winter::Winter::from_env(&palette),
+            focused: true,
             start: now,
             last_key: now,
             mouse: None,
@@ -389,6 +392,11 @@ impl App {
                 self.paste(&text, now);
             }
             Event::Mouse(mouse) => self.on_mouse(mouse, now),
+            Event::FocusGained => self.focused = true,
+            Event::FocusLost => {
+                self.focused = false;
+                self.winter.pause(now);
+            }
             _ => {}
         }
     }
@@ -1366,10 +1374,8 @@ pub fn run(workspace: &Path) -> io::Result<u8> {
     Ok(app.exit_code)
 }
 
-/// One frame. The stars change cells all over the screen every frame, and the terminal moves its
-/// cursor to each changed cell while drawing, so a visible cursor flickered across the screen: it is
-/// hidden while the frame is written (ratatui shows it again in the input at the end), and the frame
-/// is one synchronized update, which terminals that know mode 2026 show whole.
+/// Ratatui writes the changed cells of the composed frame. Hide the cursor while it
+/// moves between them and let supporting terminals present the update all at once.
 fn draw_frame(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> io::Result<()> {
     crossterm::execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate, crossterm::cursor::Hide)?;
     let drawn = terminal.draw(|frame| app.draw(frame))?;
@@ -1390,7 +1396,10 @@ fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>
         if answered || now >= next_frame {
             draw_frame(terminal, app)?;
             app.flush_title()?;
-            next_frame = now + FRAME;
+            let drawn_at = Instant::now();
+            next_frame = app.winter.next_frame(drawn_at).unwrap_or_else(|| {
+                now + if app.focused { FRAME } else { Duration::from_millis(250) }
+            });
         }
         let wait = next_frame.saturating_duration_since(Instant::now()).min(CORE_POLL);
         if event::poll(wait)? {
