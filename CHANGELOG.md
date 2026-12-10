@@ -24,7 +24,7 @@ docs, tests, CI and style. Kvist is in beta and has no newer tag yet.
 - **Sandbox and approvals.** Container mode for benchmark tasks, auto mode that
   remembers allows and pre-approves skills, and a net broker for skill network access.
 - **Skills.** A skills platform in every frontend, bundled browser, design,
-  visualize, desktop, documents, Gmail, Telegram and `kvist_docs` skills,
+  video, visualize, desktop, documents, Gmail, Telegram and `kvist_docs` skills,
   `app_screen` for graphical programs on the agent's own hidden screen, and the
   `/website` command.
 - **Interfaces.** OpenCode's terminal interface (`--frontend opencode`), Glass

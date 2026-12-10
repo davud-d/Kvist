@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "id": "video",
+  "version": "0.1.0",
+  "plugin_api": 1,
+  "kind": "instructions",
+  "name": {"en": "Video", "ru": "Видео"},
+  "summary": {
+    "en": "Making and editing videos with FFmpeg in the terminal: promos, explainers, social clips, edits of footage and screen recordings, captions, music and voice, exports for platforms. Story and numbers first, then render, measure and look; no generated look.",
+    "ru": "Создание и монтаж видео через FFmpeg в терминале: промо, объясняющие ролики, клипы для соцсетей, монтаж съёмок и записей экрана, субтитры, музыка и голос, экспорт под площадки. Сначала история и цифры, потом рендер, замеры и просмотр; без «нейросетевого» вида."
+  },
+  "instructions": "SKILL.md",
+  "platforms": ["linux", "darwin", "win32"],
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "capabilities": {"required": []}
+}

@@ -10,7 +10,7 @@ a skill when a task needs it (up to 4 per task); a skill with tools asks the per
 Preinstalled: `browser` (Chromium on its own virtual screen), `desktop` (open addresses and apps,
 list/focus/close windows), `visualize` (diagrams, charts, 3D pages), `test_runner`, `documents`
 (PDF, xlsx, docx), `code_nav` (Python), `project_overview`, `static_checks`, `debugging`,
-`design`, `skill_authoring`, `kvist_docs`.
+`design`, `video` (making and editing videos with FFmpeg), `skill_authoring`, `kvist_docs`.
 
 Managing: `kvist --skill-op list|show|install|approve|install-deps|revoke|rollback|uninstall|check`.
 `install` never runs the package; `approve` is always the person's dialog; a changed package

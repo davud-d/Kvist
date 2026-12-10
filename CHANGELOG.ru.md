@@ -25,7 +25,7 @@
   авторежим, который запоминает разрешения и заранее одобряет скиллы, и net broker
   для доступа скиллов к сети.
 - **Скиллы.** Платформа скиллов во всех фронтендах, встроенные скиллы browser,
-  design, visualize, desktop, documents, Gmail, Telegram и `kvist_docs`,
+  design, video, visualize, desktop, documents, Gmail, Telegram и `kvist_docs`,
   `app_screen` для графических программ на собственном скрытом экране агента и
   команда `/website`.
 - **Интерфейсы.** Терминал OpenCode (`--frontend opencode`), Glass (терминальный

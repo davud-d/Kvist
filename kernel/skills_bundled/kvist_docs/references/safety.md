@@ -21,6 +21,13 @@ in the workspace; read-only actions may use extra directories from `--allow-read
   `sandbox: "host"` and `home: true` (the real home folder as HOME, with `~/.ssh`, `~/.aws`,
   `~/.gnupg`, gh, docker, keyrings, browser profiles and Kvist's settings hidden); each needs
   a reason and its own confirmation and cannot be remembered.
+- Every command (not on Windows) is capped so a runaway one stops early: in the `dev` profile
+  120 s of CPU (`AGENT_RLIMIT_CPU`), 2 GB of memory (`AGENT_RLIMIT_DATA_MB`), 64 MB per written
+  file and 300 s of wall time. Long work (a video encode, a large build) carries `heavy: true`:
+  no CPU, memory or file-size cap, and up to 6 hours when it sets no timeout, as a background
+  job after 90 s. It grants no access and asks nothing; `restricted` ignores it. A command
+  killed by signal 24 or 25 hit those caps. `ffmpeg`, `ffprobe`, `fc-list` and `mkdir` run
+  without a question in `dev`.
 - A command line may join commands with `|`, `&&`, `||` and `;`. Each command of the line is
   validated, risk-graded and matched against the rules as if it ran alone: the line runs
   without asking only when every command would, and the riskiest one decides the approval.
