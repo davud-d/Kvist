@@ -107,11 +107,41 @@ def _chunk(content: str = "", calls: list | None = None, usage: Any = None, reas
                           finish_reason=None)], usage=usage)
 
 
-def _tool_call(item: Any, index: int) -> NS:
+def _tool_call(item: Any, index: int, arguments: str | None = None) -> NS:
     if getattr(item, "namespace", None) not in (None, "kvist"):
         raise RuntimeError("ChatGPT returned an unexpected tool namespace")
     return NS(index=index, id=item.call_id, type="function",
-              function=NS(name=item.name, arguments=item.arguments))
+              function=NS(name=item.name, arguments=item.arguments if arguments is None else arguments))
+
+
+def _argument_piece(index: int, arguments: str) -> NS:
+    return NS(index=index, id=None, type="function", function=NS(name=None, arguments=arguments))
+
+
+def _finished_call(event: Any, open_calls: dict[int, list]):
+    """What a finished call adds to what its stream already sent: the call itself if it never
+    opened, its arguments if none streamed (a call without parameters may send no deltas)."""
+    call = open_calls.get(event.output_index)
+    if call is None:
+        open_calls[event.output_index] = [len(open_calls), True]
+        yield _chunk(calls=[_tool_call(event.item, open_calls[event.output_index][0])])
+        return
+    if not call[1]:
+        call[1] = True
+        yield _chunk(calls=[_argument_piece(call[0], event.item.arguments)])
+
+
+def _merged_calls(pieces: list) -> list:
+    """The whole calls of a stream that sent each call's arguments in pieces."""
+    calls: dict[int, NS] = {}
+    for piece in pieces:
+        call = calls.get(piece.index)
+        if call is None:
+            calls[piece.index] = NS(index=piece.index, id=piece.id, type="function",
+                                    function=NS(name=piece.function.name, arguments=piece.function.arguments or ""))
+            continue
+        call.function.arguments += piece.function.arguments or ""
+    return [calls[index] for index in sorted(calls)]
 
 
 # Error codes that mean the subscription's usage allowance is spent or cannot be read;
@@ -197,6 +227,7 @@ class ChatGPTClient:
             reasoning.append(delta.reasoning_content)
             calls.extend(delta.tool_calls)
             usage = chunk.usage or usage
+        calls = _merged_calls(calls)
         return NS(choices=[NS(message=NS(content="".join(text), reasoning_content="".join(reasoning),
                                          tool_calls=calls), finish_reason="tool_calls" if calls else "stop")], usage=usage)
 
@@ -215,7 +246,11 @@ class ChatGPTClient:
                 raise
 
     def _stream_request(self, request: dict, token: str):
-        completed, call_index = False, 0
+        completed = False
+        # A call is passed on from its first event, its arguments as they are written: the words
+        # before it are then shown at once, not after the minutes a long write's arguments take.
+        # Keyed by output_index; the value is the call's index and whether arguments arrived.
+        open_calls: dict[int, list] = {}
         with OpenAI(api_key=token, base_url=auth.RESOURCE, max_retries=0,
                     timeout=httpx.Timeout(60, connect=10)) as client:
             with client.responses.create(**request) as stream:
@@ -224,9 +259,15 @@ class ChatGPTClient:
                         yield _chunk(content=event.delta)
                     elif event.type == "response.reasoning_summary_text.delta":
                         yield _chunk(reasoning=event.delta)
+                    elif event.type == "response.output_item.added" and event.item.type == "function_call":
+                        open_calls[event.output_index] = [len(open_calls), False]
+                        yield _chunk(calls=[_tool_call(event.item, open_calls[event.output_index][0], "")])
+                    elif event.type == "response.function_call_arguments.delta" and event.delta:
+                        call = open_calls[event.output_index]
+                        call[1] = True
+                        yield _chunk(calls=[_argument_piece(call[0], event.delta)])
                     elif event.type == "response.output_item.done" and event.item.type == "function_call":
-                        yield _chunk(calls=[_tool_call(event.item, call_index)])
-                        call_index += 1
+                        yield from _finished_call(event, open_calls)
                     elif event.type in {"response.failed", "response.incomplete", "error"}:
                         raise _response_error(event)
                     elif event.type == "response.completed":

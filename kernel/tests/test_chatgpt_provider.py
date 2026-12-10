@@ -235,7 +235,7 @@ def fake_responses(monkeypatch, events):
 def test_complete_stream_returns_text_tools_and_usage(monkeypatch):
     item = NS(type="function_call", namespace="kvist", call_id="call1", name="read_file", arguments='{"path":"a"}')
     calls, closed = fake_responses(monkeypatch, [NS(type="response.output_text.delta", delta="hello"),
-        NS(type="response.output_item.done", item=item),
+        NS(type="response.output_item.done", output_index=1, item=item),
         NS(type="response.completed", response=NS(usage=NS(input_tokens=10, output_tokens=20, total_tokens=30)))])
     response = transport.ChatGPTClient().chat.completions.create(model="test", messages=[{"role": "user", "content": "hi"}])
     assert response.choices[0].message.content == "hello"
@@ -243,6 +243,37 @@ def test_complete_stream_returns_text_tools_and_usage(monkeypatch):
     assert response.usage.prompt_tokens == 10
     assert closed == ["stream", "client"]
     assert calls[0]["stream"] is True
+
+
+def streamed_call_events():
+    item = NS(type="function_call", namespace="kvist", call_id="call1", name="write_file", arguments="")
+    done = NS(type="function_call", namespace="kvist", call_id="call1", name="write_file", arguments='{"path":"a"}')
+    bare = NS(type="function_call", namespace="kvist", call_id="call2", name="list_files", arguments="")
+    bare_done = NS(type="function_call", namespace="kvist", call_id="call2", name="list_files", arguments="{}")
+    return [NS(type="response.output_text.delta", delta="writing it"),
+            NS(type="response.output_item.added", output_index=1, item=item),
+            NS(type="response.function_call_arguments.delta", output_index=1, delta='{"path"'),
+            NS(type="response.function_call_arguments.delta", output_index=1, delta=':"a"}'),
+            NS(type="response.output_item.done", output_index=1, item=done),
+            NS(type="response.output_item.added", output_index=2, item=bare),
+            NS(type="response.output_item.done", output_index=2, item=bare_done),
+            NS(type="response.completed", response=NS(usage=NS(input_tokens=1, output_tokens=2, total_tokens=3)))]
+
+
+def test_a_call_streams_from_its_first_event_so_the_words_before_it_are_not_held(monkeypatch):
+    fake_responses(monkeypatch, streamed_call_events())
+    chunks = list(transport.ChatGPTClient().chat.completions.create(model="test", messages=[], stream=True))
+    pieces = [(c.index, c.id, c.function.name, c.function.arguments) for chunk in chunks for c in chunk.choices[0].delta.tool_calls]
+    assert pieces == [(0, "call1", "write_file", ""), (0, None, None, '{"path"'), (0, None, None, ':"a"}'),
+                      (1, "call2", "list_files", ""), (1, None, None, "{}")]
+
+
+def test_a_whole_response_joins_the_streamed_pieces_of_each_call(monkeypatch):
+    fake_responses(monkeypatch, streamed_call_events())
+    response = transport.ChatGPTClient().chat.completions.create(model="test", messages=[])
+    calls = [(c.id, c.function.name, c.function.arguments) for c in response.choices[0].message.tool_calls]
+    assert calls == [("call1", "write_file", '{"path":"a"}'), ("call2", "list_files", "{}")]
+    assert response.choices[0].message.content == "writing it"
 
 
 def test_prompt_cache_key_survives_growing_history_and_client_recreation(monkeypatch):
