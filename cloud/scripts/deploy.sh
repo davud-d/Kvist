@@ -89,4 +89,5 @@ rsync -a --delete --chown=root:root --exclude '.source-sha256' --rsync-path="sud
     "$CLOUD/.wheels/" "$SERVER:$ROOT/wheels/"
 
 echo "Activating"
-ssh -t "$SERVER" "sudo $ROOT/releases/$RELEASE/scripts/activate_release.sh $ROOT/releases/$RELEASE"
+# KVIST_SKIP_BACKUP is read by activate_release.sh on the server: ssh and sudo carry no environment, so it goes by name.
+ssh -t "$SERVER" "sudo env KVIST_SKIP_BACKUP=${KVIST_SKIP_BACKUP:-} $ROOT/releases/$RELEASE/scripts/activate_release.sh $ROOT/releases/$RELEASE"
