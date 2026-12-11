@@ -561,3 +561,104 @@ def test_an_installed_bridge_without_a_restarted_browser_says_restart_and_skips_
     (folder / "bridge.js").unlink()
     with pytest.raises(endpoint.EndpointError, match="found no browser it can use"):
         endpoint.connect()
+
+
+# --- the bridge and relay sockets: never a path another user can create first ------------------------------
+
+
+def _short_socket(tmp_dir: Path, name: str = "s.sock") -> socket.socket:
+    """A listening unix socket under a short path (the OS limit is about 104 bytes)."""
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(tmp_dir / name))
+    server.listen(1)
+    return server
+
+
+@pytest.fixture
+def short_dir():
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="kv"))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_socket_is_trusted_only_when_it_is_a_socket_of_this_user(short_dir, monkeypatch):
+    import os
+
+    from kernel.browser_mcp.relay import owned_socket
+
+    server = _short_socket(short_dir)
+    (short_dir / "plain").write_text("x")
+    (short_dir / "link").symlink_to(short_dir / "s.sock")
+
+    assert owned_socket(short_dir / "s.sock") is True
+    assert owned_socket(short_dir / "plain") is False
+    assert owned_socket(short_dir / "link") is False
+    assert owned_socket(short_dir / "missing") is False
+    monkeypatch.setattr(os, "getuid", lambda: os.geteuid() + 1)
+    assert owned_socket(short_dir / "s.sock") is False
+    server.close()
+
+
+def test_the_bridge_is_looked_for_in_the_runtime_dir_and_the_private_folder_never_in_tmp(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+
+    assert endpoint.bridge_sockets() == [
+        tmp_path / "run" / "kvist-browser-bridge.sock",
+        tmp_path / "home" / ".kvist" / "browser-bridge" / "bridge.sock",
+    ]
+
+
+def test_a_bridge_socket_of_another_user_is_skipped_without_connecting(short_dir, monkeypatch):
+    import os
+
+    server = _short_socket(short_dir)
+    server.settimeout(0.3)
+    monkeypatch.setattr(endpoint, "bridge_sockets", lambda: [short_dir / "s.sock"])
+    monkeypatch.setattr(os, "getuid", lambda: os.geteuid() + 1)
+    errors: list[str] = []
+
+    assert endpoint._bridge(errors) is None
+
+    with pytest.raises(socket.timeout):
+        server.accept()
+    assert errors and "not a socket of yours" in errors[0]
+    server.close()
+
+
+def test_the_relay_socket_falls_back_to_the_private_folder_not_tmp(tmp_path, monkeypatch):
+    import os
+
+    from kernel.browser_mcp import relay
+
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setattr(os, "getuid", lambda: 4_000_000_000)  # no /run/user/<uid> there
+
+    path = relay.socket_path(9223)
+
+    assert path == tmp_path / "home" / ".kvist" / "browser-bridge" / "kvist-browser-relay-9223.sock"
+
+
+def test_listening_in_the_private_folder_makes_it_0700_and_a_too_long_path_is_refused(tmp_path, monkeypatch):
+    import stat
+
+    from kernel.browser_mcp import relay
+
+    home = Path(__import__("tempfile").mkdtemp(prefix="kv"))
+    try:
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        folder = home / ".kvist" / "browser-bridge"
+        folder.mkdir(parents=True, mode=0o755)
+        server = relay.listen(folder / "r.sock")
+        server.close()
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+        long_home = tmp_path / ("h" * 120)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: long_home))
+        with pytest.raises(SystemExit, match="too long"):
+            relay.listen(long_home / ".kvist" / "browser-bridge" / "r.sock")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)

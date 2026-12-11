@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import threading
@@ -10,6 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+_LOG = logging.getLogger(__name__)
 
 _SECRET_RE = re.compile(
     r"(?i)(authorization\s*:\s*bearer\s+|api[_-]?key\s*[=:]\s*|password\s*[=:]\s*)\S+"
@@ -64,6 +66,10 @@ class BrowserAuth:
                 self._sessions.pop(token, None)
 
 
+class SecretDeleteError(RuntimeError):
+    """The OS keyring refused to delete a secret; the message is bilingual and fit to show the person."""
+
+
 class SecretStore:
     """Keep SSH passwords out of config; use OS keyring with memory fallback."""
 
@@ -81,9 +87,12 @@ class SecretStore:
         self._memory[key] = value
         if not persist or self._keyring is None:
             return False
+        from keyring.errors import KeyringError
+
         try:
             self._keyring.set_password(self.SERVICE, key, value)
-        except Exception:
+        except KeyringError as error:
+            _LOG.warning("Could not save %s to the OS keyring; it stays in memory only: %s", key, error)
             return False
         return True
 
@@ -93,18 +102,35 @@ class SecretStore:
             return value
         if self._keyring is None:
             return None
+        from keyring.errors import KeyringError
+
+        # A backend that cannot answer is a missing password, not a crash of the connection that asked: the
+        # person is asked again. It is logged, so a locked or broken keyring is not mistaken for an empty one.
         try:
             return self._keyring.get_password(self.SERVICE, key)
-        except Exception:
+        except KeyringError as error:
+            _LOG.warning("Could not read %s from the OS keyring: %s", key, error)
             return None
 
     def delete(self, key: str) -> None:
+        """Forget ``key`` everywhere. A keyring that fails to delete raises ``SecretDeleteError``.
+
+        The caller must tell the person: a secret still in the keyring is not forgotten.
+        """
         self._memory.pop(key, None)
-        if self._keyring is not None:
-            try:
-                self._keyring.delete_password(self.SERVICE, key)
-            except Exception:
-                pass
+        if self._keyring is None:
+            return
+        from keyring.errors import KeyringError, PasswordDeleteError
+
+        try:
+            self._keyring.delete_password(self.SERVICE, key)
+        except PasswordDeleteError:
+            return  # nothing was stored under this key: already gone
+        except KeyringError as error:
+            raise SecretDeleteError(
+                f"The OS keyring did not delete the saved secret ({error}). / "
+                f"Связка ключей ОС не удалила сохранённый секрет ({error})."
+            ) from error
 
 
 def fingerprint_token(token: str) -> str:

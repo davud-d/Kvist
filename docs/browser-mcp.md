@@ -37,7 +37,9 @@ sudo cp ~/.kvist/browser-bridge/autoconfig.js /opt/waterfox/defaults/pref/
 `install` and a browser restart. To remove it, delete those two files from the browser's folder.
 
 How it works: the loader is Firefox's own autoconfig, which runs with the browser's privileges.
-The bridge listens on a Unix socket only your user can open (`$XDG_RUNTIME_DIR/kvist-browser-bridge.sock`),
+The bridge listens on a Unix socket only your user can open (`$XDG_RUNTIME_DIR/kvist-browser-bridge.sock`,
+or `~/.kvist/browser-bridge/bridge.sock` where there is no runtime folder, as on macOS; never the shared
+`/tmp`, and Kvist connects only to a socket your user owns),
 lists the tabs from the tab strip (unloaded ones too, without loading them) and runs Kvist's page
 helpers in a sandbox of each page. Mouse and wheel input is dispatched in the page's process and
 keys at the browser window, the way real devices do; pages receive trusted events. The browser's

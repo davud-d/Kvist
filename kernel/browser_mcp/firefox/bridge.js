@@ -349,9 +349,28 @@
 
   // --- the socket --------------------------------------------------------------------------
 
+  // The socket lives where only this user can create it: the runtime dir, else ~/.kvist/browser-bridge (mode
+  // 0700). Never /tmp: another user could put a socket there first and Kvist would hand it the person's pages.
+  // The names match kernel/browser_mcp/endpoint.py bridge_sockets().
+  const MAX_SOCKET_PATH = 103;  // sun_path is 104 bytes on macOS (108 on Linux), the NUL included
   const runtime = Services.env.get("XDG_RUNTIME_DIR");
-  const socketFile = new FileUtils.File(runtime && new FileUtils.File(runtime).exists() ? runtime : "/tmp");
-  socketFile.append("kvist-browser-bridge.sock");
+  let socketFile;
+  if (runtime && new FileUtils.File(runtime).exists()) {
+    socketFile = new FileUtils.File(runtime);
+    socketFile.append("kvist-browser-bridge.sock");
+  } else {
+    const folder = Services.dirsvc.get("Home", Ci.nsIFile);
+    folder.append(".kvist");
+    folder.append("browser-bridge");
+    if (!folder.exists()) folder.create(Ci.nsIFile.DIRECTORY_TYPE, 0o700);
+    folder.permissions = 0o700;
+    socketFile = folder;
+    socketFile.append("bridge.sock");
+  }
+  if (new TextEncoder().encode(socketFile.path).length > MAX_SOCKET_PATH) {
+    throw new Error("Kvist browser bridge: the socket path " + socketFile.path + " is too long for a Unix socket (" +
+      MAX_SOCKET_PATH + " bytes at most); set XDG_RUNTIME_DIR to a shorter folder.");
+  }
   if (socketFile.exists()) socketFile.remove(false);  // left by a browser that did not exit cleanly
   const server = Cc["@mozilla.org/network/server-socket;1"].createInstance(Ci.nsIServerSocket);
   server.initWithFilename(socketFile, 0o600, -1);

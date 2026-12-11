@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from kernel.browser_mcp.drivers import BidiDriver, BridgeDriver, CdpDriver, DriverError
-from kernel.browser_mcp.relay import LineSocket, socket_path
+from kernel.browser_mcp.relay import LineSocket, owned_socket, private_folder, socket_path
 from kernel.browser_mcp.websocket import WebSocket, WebSocketError
 
 DEFAULT_PORT = 9222
@@ -46,9 +46,13 @@ HOW_TO_START = (
 
 
 def bridge_sockets() -> list[Path]:
-    """Where the bridge inside a Firefox-family browser listens (firefox/bridge.js picks the same)."""
+    """Where the bridge inside a Firefox-family browser listens (firefox/bridge.js picks the same).
+
+    Both places belong to this user alone; there is no shared-folder fallback, where another user could
+    create the socket first.
+    """
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return [Path(runtime) / "kvist-browser-bridge.sock", Path("/tmp") / "kvist-browser-bridge.sock"]
+    return [Path(runtime) / "kvist-browser-bridge.sock", bridge_folder() / "bridge.sock"]
 
 
 class EndpointError(Exception):
@@ -68,8 +72,7 @@ BRIDGE_NOT_LOADED = (
 
 
 def bridge_folder() -> Path:
-    # Fixed, not KVIST_CONFIG_DIR: the browser's loader has no way to know another place.
-    return Path.home() / ".kvist" / "browser-bridge"
+    return private_folder()
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,7 +183,7 @@ def _bidi_listening(candidate: Candidate) -> bool:
     # Verify the endpoint without starting the browser's single BiDi session.
     if not _listening(candidate):
         return False
-    if socket_path(candidate.port).exists():
+    if owned_socket(socket_path(candidate.port)):
         try:
             relay = LineSocket(socket_path(candidate.port))
         except WebSocketError:
@@ -254,7 +257,7 @@ def _debug_browsers() -> list[Browser]:
 
 def _bidi(candidate: Candidate) -> BidiDriver:
     relay = socket_path(candidate.port)
-    if candidate.host in ("127.0.0.1", "localhost") and relay.exists():
+    if candidate.host in ("127.0.0.1", "localhost") and owned_socket(relay):
         return BidiDriver(LineSocket(relay))
     try:
         return BidiDriver(WebSocket(f"ws://{candidate.host}:{candidate.port}/session"))
@@ -285,6 +288,9 @@ def connect_candidate(candidate: Candidate) -> CdpDriver | BidiDriver:
 def _bridge(errors: list[str]) -> BridgeDriver | None:
     for path in bridge_sockets():
         if not path.exists():
+            continue
+        if not owned_socket(path):
+            errors.append(f"bridge {path}: not a socket of yours, skipped / сокет не твой, пропущен")
             continue
         try:
             return BridgeDriver(LineSocket(path))

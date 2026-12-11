@@ -22,7 +22,7 @@ import os
 import queue
 import socket
 import sys
-import tempfile
+import stat
 import threading
 from pathlib import Path
 from typing import Any
@@ -33,11 +33,34 @@ START_TIMEOUT = 15.0
 MAX_LINE = 64 * 1024 * 1024
 
 
+# sun_path holds 104 bytes on macOS (108 on Linux), the terminating NUL included.
+MAX_SOCKET_PATH = 103
+
+
+def private_folder() -> Path:
+    # Fixed, not KVIST_CONFIG_DIR: the browser's loader has no way to know another place.
+    return Path.home() / ".kvist" / "browser-bridge"
+
+
 def socket_path(port: int) -> Path:
-    # MCP servers run with a minimal environment, so XDG_RUNTIME_DIR may be unset there.
+    # MCP servers run with a minimal environment, so XDG_RUNTIME_DIR may be unset there. The fallback is the
+    # person's private folder, never a shared one like /tmp where another user could create the socket first.
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    folder = Path(runtime) if Path(runtime).is_dir() else Path(tempfile.gettempdir())
+    folder = Path(runtime) if Path(runtime).is_dir() else private_folder()
     return folder / f"kvist-browser-relay-{port}.sock"
+
+
+def owned_socket(path: Path) -> bool:
+    """Whether ``path`` is a socket created by this user: anything else is not ours to send commands to.
+
+    A symlink is refused too: ``lstat`` does not follow it, so it cannot point at a foreign socket.
+    """
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    getuid = getattr(os, "getuid", None)
+    return stat.S_ISSOCK(info.st_mode) and (getuid is None or info.st_uid == getuid())
 
 
 class LineSocket:
@@ -261,6 +284,14 @@ class Relay:
 
 
 def listen(path: Path) -> socket.socket:
+    if len(os.fsencode(path)) > MAX_SOCKET_PATH:
+        raise SystemExit(
+            f"kvist-browser-relay: the socket path {path} is too long for a Unix socket "
+            f"({MAX_SOCKET_PATH} bytes at most). Set XDG_RUNTIME_DIR to a shorter folder."
+        )
+    if path.parent == private_folder():
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.chmod(0o700)
     if path.exists():
         probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:

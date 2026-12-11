@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from kernel.browser_mcp.endpoint import bridge_folder, bridge_sockets
+from kernel.browser_mcp.relay import owned_socket
 
 SOURCE = Path(__file__).parent / "firefox"
 BRIDGE_FILES = ("bridge.js", "bridge-frame.js")
@@ -55,7 +56,7 @@ def status() -> int:
     print(f"bridge files: {'installed' if all((folder / name).is_file() for name in BRIDGE_FILES) else 'missing'} ({folder})")
     for browser in browser_folders():
         print(f"loader in {browser}: {'yes' if loader_installed(browser) else 'no'}")
-    live = [path for path in bridge_sockets() if path.exists()]
+    live = [path for path in bridge_sockets() if owned_socket(path)]
     print(f"running browser with the bridge: {live[0] if live else 'none (restart the browser after installing)'}")
     return 0
 
