@@ -269,22 +269,25 @@ def test_filler_in_undeclared_fields_of_a_skill_tool_is_dropped(agent_factory, r
 @requires_runner
 def test_native_tool_list_carries_attached_skill_tools(agent_factory, registry, tmp_path, monkeypatch):
     from kernel.agent.agent_runtime import _call_native_turn
+    from kernel.agent.native_tools import loadable_tools
 
     install(registry, write_skill(tmp_path / "src"))
     agent, _ui = _agent(agent_factory)
     grant_all(agent.skills.grants, registry, "echo", agent.executor.workspace)
     agent._state.current_agent_role = "coder"
     agent._state.native_tools = True
-    seen: list[list[str]] = []
+    seen: list[list[dict]] = []
     monkeypatch.setattr("kernel.agent.agent_model.call_native_action_model",
-                        lambda agent_, messages, tools: seen.append([t["function"]["name"] for t in tools]))
+                        lambda agent_, messages, tools: seen.append(tools))
 
     _call_native_turn(agent, "task", 1)
     agent.skills.attach("echo")
     _call_native_turn(agent, "task", 2)
 
-    assert "echo__say" not in seen[0] and "skills" in seen[0]
-    assert "echo__say" in seen[1]
+    first, second = ([tool["function"]["name"] for tool in tools] for tools in seen)
+    # `skills` is a deferred tool: offered by load_tools, its schema sent once loaded.
+    assert "echo__say" not in first and "skills" in loadable_tools(seen[0])
+    assert "echo__say" in second
 
 
 @requires_runner
