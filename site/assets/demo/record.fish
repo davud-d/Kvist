@@ -35,7 +35,8 @@ end
 for loc in $locales
     set -l work $root/demo-$loc
     rm -rf $work
-    python3 $here/fixture.py $work $loc; or exit 1
+    # Kvist's own Python: the fixture writes the project's rule through Kvist's API.
+    $repo/.venv/bin/python $here/fixture.py $work $loc; or exit 1
 
     echo "recording $loc -> $here/run-$loc.cast"
     env COLUMNS=100 LINES=32 TERM=xterm-256color \

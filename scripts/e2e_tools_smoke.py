@@ -254,10 +254,14 @@ def configure(home: Path, base_url: str) -> None:
 
 
 def allow_python(workspace: Path) -> None:
-    """Running a script is asked about; nobody answers in the smoke, so the project allows it up front."""
+    """Running a script is asked about; nobody answers in the smoke, so the project allows it up front.
+
+    Through Kvist's own API: a permissions.json written by hand is someone else's and is ignored.
+    """
+    from kernel.sandbox.permission_policy import append_allow_rule
+
     (workspace / ".kvist").mkdir(exist_ok=True)
-    (workspace / ".kvist" / "permissions.json").write_text(
-        json.dumps({"allow": [f"{PYTHON} *"]}), encoding="utf-8")
+    append_allow_rule(workspace, f"{PYTHON} *")
 
 
 def check_turn(expected: bytes | None, events: list[dict], workspace: Path, needle: str = "git version") -> None:

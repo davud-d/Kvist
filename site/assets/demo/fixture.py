@@ -56,12 +56,8 @@ Run the checks with `python3 check.py` from the workspace root.
 Keep `slugify.py` dependency-free: standard library only.
 """
 
-PERMISSIONS = """{
-  "allow": ["python3 check.py"],
-  "deny": [],
-  "ask": []
-}
-"""
+ALLOW = "python3 check.py"
+REPO = pathlib.Path(__file__).resolve().parents[3]
 
 
 def main() -> int:
@@ -73,7 +69,11 @@ def main() -> int:
     (root / "slugify.py").write_text(SLUGIFY, encoding="utf-8")
     (root / "check.py").write_text(CHECK, encoding="utf-8")
     (root / "KVIST.md").write_text(KVIST_MD, encoding="utf-8")
-    (root / ".kvist" / "permissions.json").write_text(PERMISSIONS, encoding="utf-8")
+    # Through Kvist's own API: a permissions.json written by hand is someone else's and is ignored.
+    sys.path.insert(0, str(REPO))
+    from kernel.sandbox.permission_policy import append_allow_rule
+
+    append_allow_rule(root, ALLOW)
     print(f"fixture ready at {root}")
     return 0
 
