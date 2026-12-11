@@ -31,7 +31,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import ledger, plans, search
-from .auth import app_http_client, current_user
+from .auth import app_http_client, current_user, require_loopback_peer
 from .config import Settings
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError
@@ -659,6 +659,7 @@ def _checkout_created(db: Session, row: BillingCheckout, transaction_id: str, ur
 def _dev_only(request: Request) -> None:
     if not request.app.state.settings.dev_billing:
         raise ApiError(404, "not_found", "Not found. / Не найдено.")
+    require_loopback_peer(request)
 
 
 @router.post("/api/billing/checkout-opened")
@@ -668,10 +669,9 @@ def checkout_opened(request: Request, user: User = Depends(current_user), db: Se
     return {"ok": True}
 
 
-@router.post("/api/billing/dev/skip-checkout")
+@router.post("/api/billing/dev/skip-checkout", dependencies=[Depends(_dev_only)])
 def dev_skip_checkout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The stub's "skip (dev)": the trial starts as if the payment had gone through."""
-    _dev_only(request)
     lock_account(db, user.id)
     db.refresh(user)
     if ledger.current_subscription(db, user.id) is None:
@@ -686,9 +686,8 @@ def dev_skip_checkout(request: Request, user: User = Depends(current_user), db: 
     return subscription_view(db, user)
 
 
-@router.post("/api/billing/dev/buy-hours")
+@router.post("/api/billing/dev/buy-hours", dependencies=[Depends(_dev_only)])
 def dev_buy_hours(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _dev_only(request)
     lock_account(db, user.id)
     try:
         ledger.purchase(db, user.id, plans.HOUR_PACK_HOURS * 3600, f"{plans.HOUR_PACK_HOURS} h pack (dev)")
@@ -698,9 +697,8 @@ def dev_buy_hours(request: Request, user: User = Depends(current_user), db: Sess
     return subscription_view(db, user)
 
 
-@router.post("/api/billing/dev/buy-searches")
+@router.post("/api/billing/dev/buy-searches", dependencies=[Depends(_dev_only)])
 def dev_buy_searches(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _dev_only(request)
     _check_purchase_allowed(db, user, "searches")
     search.grant(db, user.id, plans.SEARCH_PACK_SEARCHES)
     db.commit()

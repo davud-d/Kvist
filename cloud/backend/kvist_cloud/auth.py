@@ -8,6 +8,7 @@ enforced in config.py).
 """
 from __future__ import annotations
 
+import ipaddress
 import secrets
 import zoneinfo
 from collections.abc import Awaitable, Callable, Mapping
@@ -40,6 +41,23 @@ GITHUB_AUTHORIZE = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN = "https://github.com/login/oauth/access_token"
 GITHUB_USER = "https://api.github.com/user"
 DEV_CODE = "dev-login"
+
+
+def require_loopback_peer(request: Request) -> None:
+    """Dev-only endpoints answer this computer alone.
+
+    PUBLIC_URL says where the server is meant to be reached, not where it listens: ``uvicorn --host 0.0.0.0`` with a
+    loopback PUBLIC_URL would otherwise open password-less sign-in to the network. Only the socket peer counts;
+    forwarding headers are the sender's own claim.
+    """
+    host = request.client.host if request.client else ""
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise ApiError(403, "dev_local_only", "This is only available from the same computer. / "
+                       "Это доступно только с этого же компьютера.")
 
 router = APIRouter()
 
@@ -211,6 +229,7 @@ async def github_login(request: Request, next: str | None = None, link: bool = F
         )
         response = RedirectResponse(f"{GITHUB_AUTHORIZE}?{query}", status_code=302)
     elif settings.auth_dev_login:
+        require_loopback_peer(request)
         response = RedirectResponse(
             f"/auth/github/callback?{urlencode({'code': DEV_CODE, 'state': state})}", status_code=302
         )
@@ -234,6 +253,7 @@ async def _github_profile(request: Request, code: str) -> tuple[dict, str]:
     settings: Settings = request.app.state.settings
     if not settings.github_client_id:
         if settings.auth_dev_login and code == DEV_CODE:
+            require_loopback_peer(request)
             return {"id": 1, "login": "dev", "name": "Dev User", "avatar_url": "", "email": ""}, ""
         raise ApiError(400, "oauth_failed", "Sign-in failed, try again. / Вход не удался, попробуй ещё раз.")
     async with http_client(request) as client:

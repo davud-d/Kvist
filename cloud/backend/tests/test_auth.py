@@ -103,8 +103,14 @@ def test_github_down_is_a_readable_error(client_factory):
 def test_tampered_session_cookie_is_ignored(client_factory):
     client = client_factory(AUTH_DEV_LOGIN="true")
     dev_login(client)
-    client.cookies.set("kc_session", client.cookies.get("kc_session") + "x")
-    assert client.get("/api/me").status_code == 401
+    valid = client.cookies.get("kc_session")
+    assert client.get("/api/me").status_code == 200
+    # cookies.set() would add a second cookie next to the valid one; the request must carry the forged one alone.
+    client.cookies.clear()
+    client.cookies.set("kc_session", valid + "x")
+    response = client.get("/api/me")
+    assert response.request.headers["cookie"] == f"kc_session={valid}x"
+    assert response.status_code == 401
 
 
 def test_logout_clears_the_session(client_factory):

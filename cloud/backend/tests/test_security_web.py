@@ -17,7 +17,7 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from conftest import dev_login, make_user
+from conftest import LOOPBACK_PEER, dev_login, make_user
 from itsdangerous import TimestampSigner, URLSafeTimedSerializer
 from sqlalchemy import select
 
@@ -36,6 +36,13 @@ def signed(client, salt: str, payload) -> str:
 def sign_in(client) -> str:
     dev_login(client)
     return client.cookies.get(SESSION)
+
+
+def only_cookie(client, value: str) -> None:
+    """The client's session cookie becomes ``value`` and nothing else: cookies.set() alone adds a second cookie
+    beside the valid one, and the valid one would still be sent."""
+    client.cookies.clear()
+    client.cookies.set(SESSION, value)
 
 
 # -- sessions (CWE-287, CWE-384, CWE-613) ----------------------------------------------------------------
@@ -101,8 +108,10 @@ def test_a_cookie_signed_with_another_secret_is_nobody(client_factory):
     other = URLSafeTimedSerializer("another-secret-another-secret-another-secret", salt="session").dumps(
         {"u": 1, "v": 1}
     )
-    client.cookies.set(SESSION, other)
-    assert client.get("/api/me").status_code == 401
+    only_cookie(client, other)
+    response = client.get("/api/me")
+    assert response.request.headers["cookie"] == f"{SESSION}={other}"
+    assert response.status_code == 401
 
 
 def test_an_expired_cookie_is_nobody(client_factory, monkeypatch):
@@ -111,8 +120,10 @@ def test_an_expired_cookie_is_nobody(client_factory, monkeypatch):
     monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: int(time.time()) - auth.SESSION_MAX_AGE - 60)
     old = signed(client, "session", {"u": 1, "v": 1})
     monkeypatch.undo()
-    client.cookies.set(SESSION, old)
-    assert client.get("/api/me").status_code == 401
+    only_cookie(client, old)
+    response = client.get("/api/me")
+    assert response.request.headers["cookie"] == f"{SESSION}={old}"
+    assert response.status_code == 401
 
 
 def test_bumping_the_session_version_kills_every_old_cookie(client_factory):
@@ -381,7 +392,8 @@ def test_errors_carry_a_code_to_quote_and_never_a_trace(app_factory, monkeypatch
 
     monkeypatch.setattr(billing, "subscription_view", boom)
     with TestClient(
-        app_factory(AUTH_DEV_LOGIN="true"), base_url="http://127.0.0.1:8740", raise_server_exceptions=False
+        app_factory(AUTH_DEV_LOGIN="true"), base_url="http://127.0.0.1:8740", raise_server_exceptions=False,
+        client=LOOPBACK_PEER,
     ) as client:
         client.headers["X-Kvist-Client"] = "1"
         dev_login(client)
@@ -488,3 +500,52 @@ def test_a_deeply_nested_body_is_a_client_error_on_the_ordinary_endpoints(client
         413,
         422,
     }
+
+
+# -- dev-only endpoints answer a loopback peer only --------------------------------------------------------
+
+DEV_ENDPOINTS = [
+    ("GET", "/auth/github/login"),
+    ("POST", "/api/billing/dev/skip-checkout"),
+    ("POST", "/api/billing/dev/buy-hours"),
+    ("POST", "/api/billing/dev/buy-searches"),
+]
+
+
+@pytest.mark.parametrize("method,path", DEV_ENDPOINTS)
+@pytest.mark.parametrize("peer", ["203.0.113.9", "192.168.1.20", "testclient"])
+def test_dev_endpoints_refuse_a_non_loopback_peer(app_factory, method, path, peer):
+    from fastapi.testclient import TestClient
+
+    # PUBLIC_URL says loopback (the settings accept it); the peer is the thing that is checked.
+    with TestClient(app_factory(AUTH_DEV_LOGIN="true"), base_url="http://127.0.0.1:8740", client=(peer, 50000),
+                    follow_redirects=False) as client:
+        client.headers["X-Kvist-Client"] = "1"
+        # A forged forwarding header must not turn a remote peer into a local one.
+        response = client.request(method, path, headers={"X-Forwarded-For": "127.0.0.1"})
+    assert response.status_code == 403
+    assert "kc_session" not in response.cookies
+
+
+def test_a_remote_peer_cannot_finish_the_dev_login_either(app_factory):
+    from fastapi.testclient import TestClient
+
+    app = app_factory(AUTH_DEV_LOGIN="true")
+    with TestClient(app, base_url="http://127.0.0.1:8740", client=("127.0.0.1", 1), follow_redirects=False) as local:
+        local.headers["X-Kvist-Client"] = "1"
+        location = local.get("/auth/github/login").headers["location"]
+        cookies = dict(local.cookies)
+    with TestClient(app, base_url="http://127.0.0.1:8740", client=("203.0.113.9", 1), follow_redirects=False,
+                    cookies=cookies) as remote:
+        remote.headers["X-Kvist-Client"] = "1"
+        response = remote.get(location)
+    assert response.status_code == 403
+    assert SESSION not in response.cookies
+
+
+def test_dev_login_and_dev_billing_still_work_from_loopback(client_factory):
+    client = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    assert client.post("/api/billing/dev/skip-checkout").status_code == 200
+    assert client.post("/api/billing/dev/buy-hours").status_code == 200
+    assert client.post("/api/billing/dev/buy-searches").status_code == 200

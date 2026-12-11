@@ -19,8 +19,11 @@ MIN_SECRET_LENGTH = 8
 # Well-known key shapes, scrubbed even when nobody registered them.
 _KEY_PATTERNS = re.compile(
     r"(sk-ant-[A-Za-z0-9_\-]{8,}|sk-[A-Za-z0-9_\-]{16,}|gh[opsu]_[A-Za-z0-9]{20,}|"
+    r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|"
     r"(?i:bearer)\s+[A-Za-z0-9._\-]{16,})"
 )
+# A whole PEM private key, real newlines or the escaped "\\n" a JSON log line carries; DOTALL for the former.
+_PEM_PATTERN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)
 _LIVE_LIMIT = 4096
 
 
@@ -58,6 +61,8 @@ def last4(secret: str) -> str:
 
 # Plaintext secrets this process has seen recently; the log scrubber replaces them.
 _live: OrderedDict[str, None] = OrderedDict()
+# The configured secrets: a separate set, because the LRU above would evict them after enough per-user keys.
+_static: set[str] = set()
 
 
 def remember(secret: str) -> None:
@@ -70,10 +75,19 @@ def remember(secret: str) -> None:
 
 
 def redact(text: str, extra: Iterable[str] = ()) -> str:
-    for secret in [*extra, *_live]:
+    for secret in [*extra, *_static, *_live]:
         if len(secret) >= MIN_SECRET_LENGTH and secret in text:
             text = text.replace(secret, REDACTED)
-    return _KEY_PATTERNS.sub(REDACTED, text)
+    return _KEY_PATTERNS.sub(REDACTED, _PEM_PATTERN.sub(REDACTED, text))
+
+
+def _static_forms(secret: str) -> set[str]:
+    """A multi-line secret (a PEM key) as a log line shows it: whole, JSON-escaped, joined, or one line of it."""
+    secret = secret.strip()
+    lines = [line.strip() for line in secret.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return {secret}
+    return {secret, "\\n".join(lines), "".join(lines), *lines}
 
 
 def redact_obj(value: object, extra: Iterable[str] = ()) -> object:
@@ -100,7 +114,7 @@ def install_log_scrubber(static: Iterable[str] = ()) -> None:
     """
     global _previous_factory
     for secret in static:
-        remember(secret)
+        _static.update(form for form in _static_forms(secret) if len(form) >= MIN_SECRET_LENGTH)
     if _previous_factory is not None:
         return
     _previous_factory = logging.getLogRecordFactory()

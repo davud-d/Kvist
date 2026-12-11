@@ -16,6 +16,7 @@ from kvist_cloud import ledger, plans
 from kvist_cloud.config import load_settings
 from kvist_cloud.models import Machine, Subscription, SubscriptionStatus, Task, TaskStatus, User
 
+LOOPBACK_PEER = ("127.0.0.1", 50000)
 MASTER_KEY = Fernet.generate_key().decode()
 
 
@@ -129,7 +130,9 @@ def client_factory(app_factory):
 
     def build(handler=no_network, provider=None, **overrides: str) -> TestClient:
         # Entered as a context manager: one event loop for the whole test, so background tasks live on.
-        client = TestClient(app_factory(handler, provider, **overrides), base_url="http://127.0.0.1:8740")
+        # The dev endpoints answer only a loopback peer; TestClient's default peer is "testclient".
+        client = TestClient(app_factory(handler, provider, **overrides), base_url="http://127.0.0.1:8740",
+                            client=LOOPBACK_PEER)
         client.__enter__()
         client.headers["X-Kvist-Client"] = "1"
         clients.append(client)

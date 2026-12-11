@@ -94,16 +94,7 @@ def create_app(
     provider: MachineProvider | None = None,
 ) -> FastAPI:
     settings = settings or load_settings()
-    install_log_scrubber(
-        [
-            settings.session_secret,
-            settings.master_key,
-            settings.github_client_secret,
-            settings.platega_merchant_id,
-            settings.platega_secret,
-            settings.exa_api_key,
-        ]
-    )
+    install_log_scrubber(settings.secret_values())
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     upgrade(settings.database_url)
     engine = make_engine(settings.database_url)

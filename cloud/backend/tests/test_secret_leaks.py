@@ -70,7 +70,8 @@ def test_key_in_an_unhandled_exception_does_not_leak(app_factory, everything_log
 
     monkeypatch.setattr(keys, "check_key", exploding_check)
     app = app_factory(AUTH_DEV_LOGIN="true")
-    with TestClient(app, base_url="http://127.0.0.1:8740", raise_server_exceptions=False) as client:
+    with TestClient(app, base_url="http://127.0.0.1:8740", raise_server_exceptions=False,
+                    client=("127.0.0.1", 50000)) as client:
         client.headers["X-Kvist-Client"] = "1"
         dev_login(client)
         response = client.post("/api/model-key", json={"provider": "openai", "key": CANARY})

@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
@@ -135,6 +135,23 @@ class Settings:
     # Dev only: lets a model endpoint or a repository live on this computer.
     allow_local_endpoints: bool = False
     frontend_dist: Path = CLOUD_ROOT / "frontend" / "dist"
+
+    def secret_values(self) -> list[str]:
+        """Every ``repr=False`` string of the settings and of the nested ones, for the log scrubber.
+
+        The marker is the one source of truth: a new secret field is scrubbed by being declared like the others.
+        """
+        values: list[str] = []
+        for owner in (self, self.wallet, self.freedompay, self.apple):
+            if owner is None:
+                continue
+            for item in fields(owner):
+                value = getattr(owner, item.name)
+                if not item.repr and isinstance(value, str) and value:
+                    values.append(value)
+        # The master key may be several comma-separated keys, and each one is a secret on its own.
+        values.extend(part.strip() for part in self.master_key.split(",") if part.strip())
+        return values
 
     @property
     def secure_cookies(self) -> bool:
