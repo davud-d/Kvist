@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 from kernel.protocol.parser import CommandValidationError, validate_action_args
+from kernel.sandbox import workspace_trust
 from kernel.agent.scheduler import ScheduleError, Scheduler, build_repeat, next_after, parse_at
 
 
@@ -131,6 +132,7 @@ def test_a_schedule_stored_before_origins_existed_still_loads(tmp_path, clock):
     path.parent.mkdir()
     path.write_text('{"version": 1, "entries": [{"id": "s1", "kind": "recurring", "task": "old", '
                     '"next_run": 1, "repeat": {"time": "10:00"}}]}', encoding="utf-8")
+    workspace_trust.trust(tmp_path, ".kvist/schedules.json")
     assert Scheduler(tmp_path, clock=clock).list()["schedules"][0]["id"] == "s1"
 
 

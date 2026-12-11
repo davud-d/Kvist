@@ -15,10 +15,16 @@ workspace share them. A core claims a due schedule by advancing its stored
 ``next_run`` under the file lock, which is what keeps two cores from running
 the same occurrence. Only a core with a wake listener runs the timer thread:
 without one (classic terminal, headless) schedules wait for a core that has it.
+
+A folder can arrive with a ``schedules.json`` of its own (``git clone``), which would make Kvist run turns on its
+own with the author's text as the goal. So the file counts only when Kvist wrote it: each write here records the
+file's hash (``workspace_trust``), and a file with an unknown hash fires nothing, lists nothing and takes no
+additions until the person reviews it with ``/permissions trust``.
 """
 from __future__ import annotations
 
 import itertools
+import json
 import threading
 import time
 from dataclasses import dataclass, field
@@ -26,7 +32,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from kernel.session.durable_json import read_json_object, update_json_object
+from kernel.sandbox import workspace_trust
+from kernel.sandbox.workspace_trust import SCHEDULES_RELATIVE_PATH, UntrustedFileError
 
 WAIT = "wait"
 ONCE = "once"
@@ -45,6 +52,10 @@ _RECURRENCE_KEYS = ("time", "weekdays", "every_days", "every_minutes")
 
 class ScheduleError(Exception):
     """A schedule operation the runtime refuses, with the reason for the model."""
+
+
+class UntrustedSchedules(ScheduleError):
+    """The stored file is not one Kvist wrote; nothing may be added to it or fired from it."""
 
 
 @dataclass(slots=True)
@@ -186,7 +197,7 @@ class Scheduler:
 
     def __init__(self, workspace: Path, *, clock: Callable[[], float] = time.time) -> None:
         self.workspace = Path(workspace)
-        self._path = self.workspace / ".kvist" / "schedules.json"
+        self._path = self.workspace / SCHEDULES_RELATIVE_PATH
         self._clock = clock
         self._waits: dict[str, Entry] = {}
         self._due: list[Fired] = []
@@ -280,7 +291,10 @@ class Scheduler:
                     kept.append(entry.to_dict())
             return {"version": 1, "entries": kept}
 
-        update_json_object(self._path, claim, boundary=self.workspace, empty_as_missing=True)
+        try:
+            self._update(claim)
+        except UntrustedSchedules:
+            return []
         return fired
 
     # ── what the model is told ───────────────────────────────────────────
@@ -347,7 +361,7 @@ class Scheduler:
                 raise ScheduleError(f"at most {MAX_SCHEDULES} schedules; cancel one first")
             return {"version": 1, "entries": [*entries, entry.to_dict()]}
 
-        update_json_object(self._path, append, boundary=self.workspace, empty_as_missing=True)
+        self._update(append)
         self._poke()
         return {"scheduled": self._public(entry), **self._delivery_note()}
 
@@ -364,7 +378,7 @@ class Scheduler:
                 entries.append(entry.to_dict())
             return {"version": 1, "entries": entries}
 
-        update_json_object(self._path, apply, boundary=self.workspace, empty_as_missing=True)
+        self._update(apply)
         if not changed:
             raise ScheduleError(f"no schedule {schedule_id}")
         self._poke()
@@ -394,15 +408,23 @@ class Scheduler:
         with self._cond:
             if self._waits.pop(schedule_id, None) is not None:
                 return {"cancelled": schedule_id}
-        update_json_object(self._path, drop, boundary=self.workspace, empty_as_missing=True)
+        self._update(drop)
         if not found[0]:
             raise ScheduleError(f"no schedule or wait {schedule_id}")
         self._poke()
         return {"cancelled": schedule_id}
 
     def list(self) -> dict[str, Any]:
-        return {"now": self._local(self._clock()), "schedules": [self._public(entry) for entry in self._all()],
-                **self._delivery_note()}
+        view: dict[str, Any] = {"now": self._local(self._clock()),
+                                "schedules": [self._public(entry) for entry in self._all()], **self._delivery_note()}
+        if self.untrusted_note():
+            view["note"] = ("The stored schedules file holds content Kvist did not write, so none of it is listed or "
+                            "runs. Tell the person to type /permissions trust to review it.")
+        return view
+
+    def untrusted_note(self) -> str:
+        """The warning for the person when the stored file is not one Kvist wrote; empty otherwise."""
+        return workspace_trust.untrusted_note(self.workspace, SCHEDULES_RELATIVE_PATH)
 
     # ── helpers ──────────────────────────────────────────────────────────
 
@@ -414,8 +436,18 @@ class Scheduler:
         repeat = build_repeat(args, now)
         return RECURRING, next_after(repeat, now), repeat
 
+    def _update(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """A change to the stored file, recorded as ours; an untrusted file is refused with the reason for the model."""
+        try:
+            workspace_trust.update_trusted_json(self.workspace, SCHEDULES_RELATIVE_PATH, change)
+        except UntrustedFileError as error:
+            raise UntrustedSchedules(str(error)) from error
+
     def _stored(self) -> list[Entry]:
-        document = read_json_object(self._path, boundary=self.workspace, empty_as_missing=True)
+        inspection = workspace_trust.inspect(self.workspace, SCHEDULES_RELATIVE_PATH)
+        if inspection.status != workspace_trust.TRUSTED:
+            return []
+        document = json.loads(inspection.raw.decode("utf-8"))
         return [Entry.from_dict(raw) for raw in document.get("entries", [])]
 
     def _all(self) -> list[Entry]:

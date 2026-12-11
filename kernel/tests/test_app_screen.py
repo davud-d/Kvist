@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from kernel.sandbox import workspace_trust
+
 SKILL_DIR = Path(__file__).resolve().parents[1] / "skills_bundled" / "app_screen"
 RUNNER_DIR = Path(__file__).resolve().parents[1] / "plugins" / "runner"
 
@@ -319,6 +321,7 @@ def test_the_skill_runs_in_the_sandbox_and_the_project_rules_decide_what_may_sta
     rules = Path(agent.executor.workspace) / ".kvist" / "permissions.json"
     rules.parent.mkdir(parents=True, exist_ok=True)
     rules.write_text('{"allow": ["xterm"], "deny": ["badapp *"]}', encoding="utf-8")
+    workspace_trust.trust(Path(agent.executor.workspace), ".kvist/permissions.json")
     _script(agent, [
         _call("skills", {"op": "attach", "skill": "app_screen"}),
         _call("app_screen__status", {}),
@@ -369,6 +372,7 @@ def test_a_program_of_the_project_starts_from_the_read_only_workspace(agent_fact
     rules = workspace / ".kvist" / "permissions.json"
     rules.parent.mkdir(parents=True, exist_ok=True)
     rules.write_text('{"allow": ["./app.sh"]}', encoding="utf-8")
+    workspace_trust.trust(Path(agent.executor.workspace), ".kvist/permissions.json")
     _script(agent, [
         _call("skills", {"op": "attach", "skill": "app_screen"}),
         _call("app_screen__launch", {"command": ["./app.sh"], "reason": "the project's own program"}),
@@ -400,6 +404,7 @@ def test_a_gl_terminal_needs_the_screen_restarted_with_glx_and_then_runs(agent_f
     rules = Path(agent.executor.workspace) / ".kvist" / "permissions.json"
     rules.parent.mkdir(parents=True, exist_ok=True)
     rules.write_text('{"allow": ["kitty *"]}', encoding="utf-8")
+    workspace_trust.trust(Path(agent.executor.workspace), ".kvist/permissions.json")
     _script(agent, [
         _call("skills", {"op": "attach", "skill": "app_screen"}),
         _call("app_screen__status", {}),

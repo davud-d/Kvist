@@ -41,7 +41,8 @@ The model uses small built-in tools to work with the platform: `skills`
 (`list`, `attach`, `detach`, `read`, `status`, and the builder ops `scaffold`, `check`, `install`),
 `memory`, `sessions`, `helper`, `ask_user`, and the timers `wait` (a background pause that wakes the agent, up to
 24 hours) and `schedule` (`add`, `list`, `update`, `cancel`, `pause`, `resume`: a one-time or recurring wake-up with
-a task, stored in `<workspace>/.kvist/schedules.json`). Timers fire only while Kvist runs in an interface that can
+a task, stored in `<workspace>/.kvist/schedules.json`; a file Kvist did not write, such as one that came with a
+cloned project, fires nothing until you review it with `/permissions trust`). Timers fire only while Kvist runs in an interface that can
 wake the agent (the Ink terminal app and the IDE panels, `--wake`). A schedule on a time of day (`time`, with
 `weekdays` or `every_days` or neither) runs each time in a new session that holds only its recorded task, so a daily
 job never drags the earlier days along. Nobody can answer there: approvals are refused and `ask_user`, `wait` and

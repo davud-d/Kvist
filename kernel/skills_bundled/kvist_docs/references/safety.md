@@ -77,6 +77,11 @@ Only the person edits the rules, with `/permissions allow|host|ask|deny|remove <
 `host` commands always run outside the sandbox with the real HOME and no secret masking
 (the person confirms the rule once), network stays a separate permission.
 `/permissions check <command>` explains the decision for a command without running it.
+Kvist obeys `permissions.json` (and `schedules.json`) only when Kvist wrote it: a folder can arrive with its own
+`.kvist` (`git clone`, a zip). Each Kvist write records the file's SHA-256 in `trusted_files.json` beside
+`config.json`; a file with an unknown hash is ignored (empty rules, no schedules) and the person is told. The
+person reads it and trusts it with `/permissions trust`. A file edited by hand, or written before this check
+existed, is untrusted until then. The agent never trusts a file for the person.
 
 ## Auto mode
 

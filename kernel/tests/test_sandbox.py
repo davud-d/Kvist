@@ -13,6 +13,7 @@ from kernel.tests.conftest import requires_posix
 from kernel.sandbox import sandbox
 from kernel.sandbox import terminal as terminal_module
 from kernel.sandbox import terminal_trust
+from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import policy_file_path
 from kernel.sandbox.sandbox import SandboxMode, detect_sandbox_mode, resolve_bubblewrap_path, wrap_command_for_sandbox
 from kernel.sandbox.terminal import HardDenyError, TerminalExecutor
@@ -221,6 +222,7 @@ def test_auto_fallback_without_tree_control_hard_denies_arbitrary_code(
     path = policy_file_path(tmp_path)
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"allow": ["python *"], "deny": [], "ask": []}), encoding="utf-8")
+    workspace_trust.trust(tmp_path, ".kvist/permissions.json")
     (tmp_path / "safe.py").write_text("print('safe')\n", encoding="utf-8")
     executor = TerminalExecutor(tmp_path)
     executor._cgroup_available = False

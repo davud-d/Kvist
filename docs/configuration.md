@@ -257,7 +257,12 @@ storage, for example) is skipped, and one of your own that it could chmod open
 is hidden whole.
 
 `<workspace>/.kvist/permissions.json` holds `allow`, `deny`, `ask` and `host`
-patterns. Deny rules and built-in blocks always win. With no terminal or frontend to answer,
+patterns. Kvist obeys the file only when Kvist wrote it: a folder can arrive with a `.kvist` of its own (`git clone`,
+a zip), and its `host` rules would run commands outside the sandbox. Every write Kvist makes records the file's
+SHA-256 in `trusted_files.json` beside `config.json`; a file whose hash is not there is ignored (the rules are empty)
+and you are told once. The same holds for `.kvist/schedules.json`. `/permissions trust` shows such a file and, if
+you agree, trusts it; that is also how to keep a file you wrote by hand or before this check existed. Editing a
+trusted file by hand makes it untrusted again. Deny rules and built-in blocks always win. With no terminal or frontend to answer,
 approvals are refused. `fetch_url` opens well-known documentation hosts without
 asking; for any other host it asks once: yes, always yes for this host (saved as
 `web_domains`), or no.

@@ -12,6 +12,7 @@ import pytest
 from kernel.tests.conftest import requires_posix
 
 from kernel.sandbox import terminal as terminal_module
+from kernel.sandbox import workspace_trust
 from kernel.sandbox.sandbox import SandboxMode
 from kernel.sandbox.terminal import HardDenyError, TerminalExecutor
 
@@ -262,6 +263,7 @@ def test_workspace_safe_name_executable_cannot_inherit_project_allow(tmp_path, m
     (tmp_path / ".kvist" / "permissions.json").write_text(
         json.dumps({"allow": ["ls *"], "deny": [], "ask": []}), encoding="utf-8"
     )
+    workspace_trust.trust(tmp_path, ".kvist/permissions.json")
     requested = []
     executor = TerminalExecutor(tmp_path)
     monkeypatch.setattr(
@@ -387,6 +389,7 @@ def test_docker_escape_variants_never_spawn_under_project_allow(tmp_path, monkey
         json.dumps({"allow": ["docker run *", "docker *"], "deny": [], "ask": []}),
         encoding="utf-8",
     )
+    workspace_trust.trust(tmp_path, ".kvist/permissions.json")
     requested = []
     executor = TerminalExecutor(tmp_path)
     monkeypatch.setattr(
@@ -424,6 +427,7 @@ def test_host_administration_cannot_be_silenced_by_project_allow(
         json.dumps({"allow": [f"{command[0]} *"], "deny": [], "ask": []}),
         encoding="utf-8",
     )
+    workspace_trust.trust(tmp_path, ".kvist/permissions.json")
     requested = []
     executor = TerminalExecutor(tmp_path)
     monkeypatch.setattr(

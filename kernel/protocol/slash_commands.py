@@ -189,6 +189,7 @@ def slash_commands_context() -> str:
         "/memory processing on|off, "
         "/name (asks), /name <name or nickname>, /name clear (removes it), "
         + "/permissions allow|host|ask|deny|remove <command start> (rules for commands; host runs outside the sandbox), "
+        "/permissions trust (the person reviews and trusts .kvist rules and schedules that came with the folder), "
         "/permissions check <shell command> (explain its permission decision, not execute it), "
         "/permissions auto on|off (a second model answers approval questions; not safe), "
         + ("" if ink else "/bug <report text>, ")

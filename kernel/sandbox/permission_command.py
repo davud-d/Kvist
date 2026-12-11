@@ -14,17 +14,23 @@ from collections.abc import Callable
 from typing import Any
 
 from kernel.config.user_config import save_auto_approval
+from kernel.sandbox import workspace_trust
+from kernel.sandbox.workspace_trust import SCHEDULES_RELATIVE_PATH
 from kernel.sandbox.permission_policy import (
+    POLICY_RELATIVE_PATH,
     RULE_LISTS,
     append_rule,
     load_policy,
     pattern_is_specific,
     remove_rule,
 )
+from kernel.session.durable_json import JsonStorageError
 
 Confirm = Callable[[str, str], bool]
 
 RULE_COMMANDS = ("allow", "host", "ask", "deny")
+# Files a folder can arrive with, which count only once Kvist wrote them or the person trusted them.
+TRUSTABLE_FILES = (POLICY_RELATIVE_PATH, SCHEDULES_RELATIVE_PATH)
 
 AUTO_MODE_STARTUP_WARNING = (
     "Auto mode is ON and is NOT safe: a second model, not you, answers the approval questions. "
@@ -83,6 +89,8 @@ def usage(ru: bool) -> str:
             "  /permissions deny <команда>     никогда не запускать\n"
             "  /permissions remove <команда>   удалить правило\n"
             "  /permissions check <команда>    объяснить, что Kvist сделает с командой\n"
+            "  /permissions trust              показать .kvist/permissions.json и .kvist/schedules.json, которые Kvist не\n"
+            "                                  записывала (например, из клонированного проекта), и довериться им\n"
             "  /permissions auto [on|off]      вторая модель отвечает на вопросы о подтверждении (НЕБЕЗОПАСНО)\n"
             "Правило это начало команды: 'npm run' покрывает и 'npm run build', а 'npm run *' любую команду, "
             "которая начинается с 'npm run'. Одна звёздочка для allow и host не принимается."
@@ -96,6 +104,8 @@ def usage(ru: bool) -> str:
         "  /permissions deny <command>     never run it\n"
         "  /permissions remove <command>   delete the rule\n"
         "  /permissions check <command>    explain what Kvist would do with the command\n"
+        "  /permissions trust              show the .kvist/permissions.json and .kvist/schedules.json that Kvist did not\n"
+        "                                  write (say, from a cloned project) and trust them\n"
         "  /permissions auto [on|off]      a second model answers the approval questions (NOT SAFE)\n"
         "A rule is the start of a command: 'npm run' also covers 'npm run build', and 'npm run *' covers every "
         "command that begins with 'npm run'. A lone star is not accepted for allow and host."
@@ -120,6 +130,8 @@ def run(agent, args: list[str], confirm: Confirm, ru: bool, ui: Any = None) -> t
         return _remove_rule(agent, " ".join(rest).strip(), ru)
     if name == "auto":
         return _auto(agent, rest, confirm, ru)
+    if name == "trust":
+        return _trust(agent, confirm, ru)
     # A command typed after /permissions was explained before the subcommands existed.
     return _check(agent, rest if name == "check" else args, ru)
 
@@ -139,6 +151,9 @@ def state_text(agent, ru: bool) -> str:
         rules = getattr(policy, key)
         lines.append(f"{labels[key]}: " + (", ".join(rules) if rules else _pick(ru, "(пусто)", "(none)")))
     lines.append(_auto_state(agent, ru))
+    schedules_note = workspace_trust.untrusted_note(agent.executor.workspace, SCHEDULES_RELATIVE_PATH)
+    if schedules_note:
+        lines.append(schedules_note)
     return "\n".join(lines)
 
 
@@ -265,6 +280,43 @@ def _remove_rule(agent, pattern: str, ru: bool, key: str | None = None) -> tuple
         return False, _pick(ru, f"Такого правила нет: {pattern}", f"No such rule: {pattern}")
     where = ", ".join(removed)
     return True, _pick(ru, f"Удалено из {where}: {pattern}", f"Removed from {where}: {pattern}")
+
+
+_TRUST_BODY = (
+    "{path} was not written by Kvist. If you trust the folder, these are the rules and schedules it will obey: "
+    "'host' rules run commands outside the sandbox without asking, 'allow' rules skip the approval question, "
+    "'web_domains' open network access, and schedules make Kvist start turns on its own with the text below as "
+    "the goal. Read it before you agree.\n\n{content}"
+)
+_TRUST_BODY_RU = (
+    "{path} записан не Kvist. Если вы доверяете папке, Kvist будет выполнять эти правила и расписания: правила "
+    "'host' запускают команды вне песочницы без вопросов, 'allow' снимают вопрос о подтверждении, 'web_domains' "
+    "открывают доступ к сети, а расписания заставляют Kvist сама начинать ходы с текстом ниже в роли цели. "
+    "Прочитайте, прежде чем соглашаться.\n\n{content}"
+)
+
+
+def _trust(agent, confirm: Confirm, ru: bool) -> tuple[bool, str]:
+    workspace = agent.executor.workspace
+    try:
+        pending = [(path, workspace_trust.inspect(workspace, path)) for path in TRUSTABLE_FILES]
+    except JsonStorageError as error:
+        return False, str(error)
+    pending = [(path, found) for path, found in pending if found.status == workspace_trust.UNTRUSTED]
+    if not pending:
+        return True, _pick(ru, "Всё, что лежит в .kvist этой папки, записано самой Kvist: доверять нечему.",
+                           "Everything in this folder's .kvist was written by Kvist: nothing to trust.")
+    trusted: list[str] = []
+    for path, found in pending:
+        body = (_TRUST_BODY_RU if ru else _TRUST_BODY).format(path=path, content=found.raw.decode("utf-8", "replace"))
+        if not confirm(_pick(ru, f"Довериться {path}", f"Trust {path}"), body):
+            return False, _pick(ru, f"{path} не принят и по-прежнему игнорируется.", f"{path} not trusted; it stays ignored.")
+        try:
+            workspace_trust.trust(workspace, path)
+        except (ValueError, JsonStorageError) as error:
+            return False, str(error)
+        trusted.append(path)
+    return True, _pick(ru, "Принято: " + ", ".join(trusted), "Trusted: " + ", ".join(trusted))
 
 
 def _auto(agent, rest: list[str], confirm: Confirm, ru: bool) -> tuple[bool, str]:

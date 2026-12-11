@@ -24,6 +24,7 @@ import pytest
 from kernel.tests.conftest import CommandOnlyApprovals, requires_posix
 
 from kernel.sandbox import terminal as terminal_module
+from kernel.sandbox import workspace_trust
 from kernel.sandbox.process_tree import (
 
     ProcessSupervisionError,
@@ -84,6 +85,7 @@ def _write_policy(workspace: Path, allow) -> None:
     kv = workspace / ".kvist"
     kv.mkdir(exist_ok=True)
     (kv / "permissions.json").write_text(json.dumps({"allow": list(allow)}), encoding="utf-8")
+    workspace_trust.trust(workspace, ".kvist/permissions.json")
 
 
 def _bwrap_executor(workspace: Path, monkeypatch, allow=("*",), timeout=10) -> TerminalExecutor:

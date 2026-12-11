@@ -51,6 +51,7 @@ Each record says who stated it: `person`, `observed` or `inferred`.
   its output at step boundaries and stops it when done. At most 4 run at once.
 - In the Ink terminal app and the VS Code panel the agent can be woken: after a job or
   helper ends, or for a `wait` (1 s to 24 h) and a `schedule` (one-time or recurring,
-  stored in `.kvist/schedules.json`). Elsewhere (classic terminal, headless, JetBrains,
+  stored in `.kvist/schedules.json`; a file Kvist did not write, such as one from a cloned project, fires
+  nothing until the person reviews it with `/permissions trust`). Elsewhere (classic terminal, headless, JetBrains,
   Zed) those end at the answer, `wait` is refused and a schedule only fires later in a
   place that can wake the agent. A closed Kvist runs nothing.

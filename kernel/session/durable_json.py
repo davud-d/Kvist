@@ -236,10 +236,19 @@ def update_json_object(
     backup_existing: bool = True,
     max_bytes: int = DEFAULT_MAX_BYTES,
     durable: bool = True,
+    before_update: Callable[[bytes | None], None] | None = None,
+    before_replace: Callable[[bytes], None] | None = None,
 ) -> dict[str, Any]:
-    """Atomically read, transform, and replace one JSON object; ``durable`` as in ``write_json_object``."""
+    """Atomically read, transform, and replace one JSON object; ``durable`` as in ``write_json_object``.
+
+    Both hooks run under the file lock, so what they see is what the update replaces: ``before_update`` gets the
+    file's raw bytes (None when absent) and may refuse by raising; ``before_replace`` gets the exact bytes about
+    to be written, for a record that must exist before the new file is visible.
+    """
     target = validate_storage_path(path, boundary)
     with _exclusive_path_lock(target, boundary):
+        if before_update is not None:
+            before_update(_read_regular_bytes(target, max_bytes))
         current = _read_for_update(
             target,
             boundary=boundary,
@@ -256,6 +265,7 @@ def update_json_object(
             backup_existing=backup_existing,
             max_bytes=max_bytes,
             durable=durable,
+            before_replace=before_replace,
         )
         return updated
 
@@ -389,6 +399,17 @@ def read_private_bytes(
 ) -> bytes | None:
     """Read a private file, or None when it does not exist."""
     return _read_regular_bytes(validate_storage_path(path, boundary), max_bytes)
+
+
+def read_backup_bytes(
+    path: Path,
+    *,
+    boundary: Path,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> bytes | None:
+    """The recovery copy of a JSON object file, or None when there is none."""
+    target = validate_storage_path(path, boundary)
+    return _read_regular_bytes(validate_storage_path(_backup_path(target), boundary), max_bytes)
 
 
 def update_private_bytes(
@@ -733,6 +754,7 @@ def _write_unlocked(
     backup_existing: bool,
     max_bytes: int,
     durable: bool = True,
+    before_replace: Callable[[bytes], None] | None = None,
 ) -> None:
     try:
         encoded = (
@@ -746,6 +768,8 @@ def _write_unlocked(
         raise JsonStorageError(
             f"JSON storage {path.name!r} exceeds {max_bytes} bytes"
         )
+    if before_replace is not None:
+        before_replace(encoded)
 
     if backup_existing and durable:
         # Mirror the new complete generation before replacing the primary.

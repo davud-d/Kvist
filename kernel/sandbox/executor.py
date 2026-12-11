@@ -63,6 +63,7 @@ from kernel.sandbox.delete_intent import asks_to_delete
 from kernel.sandbox.git_guard import GitGuard
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
+from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
 from kernel.config.user_config import get_saved_edit_mode, get_web_search_settings
 from kernel.context.system_context import AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE
@@ -393,8 +394,9 @@ class SafeExecutor:
 
         # Sandbox honesty + policy-file notices — surfaced once by the
         # agent UI, not stderr.
+        schedules_note = workspace_trust.untrusted_note(self.workspace, workspace_trust.SCHEDULES_RELATIVE_PATH)
         self.sandbox_note = "\n".join(
-            note for note in (self._terminal._sandbox_note, self._terminal._policy_note) if note
+            note for note in (self._terminal._sandbox_note, self._terminal._policy_note, schedules_note) if note
         )
         self.sandbox_mode = self._terminal.sandbox_mode.value
         self.workspace_is_home = self._terminal.workspace_is_home

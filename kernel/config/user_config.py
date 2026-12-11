@@ -177,6 +177,12 @@ def get_user_config_path() -> Path:
     return _override_config_path() or Path.home() / USER_CONFIG_DIRNAME / USER_CONFIG_FILENAME
 
 
+def config_sibling(filename: str) -> tuple[Path, Path]:
+    """A file beside ``config.json`` and the storage boundary it must stay inside (the folder is not created)."""
+    path, boundary = _config_path_and_boundary(None)
+    return path.with_name(filename), boundary
+
+
 def _config_path_and_boundary(config_path: Path | None) -> tuple[Path, Path]:
     if config_path is None:
         config_path = _override_config_path()

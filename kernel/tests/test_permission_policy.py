@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from kernel.tests.conftest import SYSTEM_CAT, requires_posix
+from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import (
     PermissionPolicy,
     append_allow_rule,
@@ -26,6 +27,7 @@ def write_policy(workspace, allow=(), deny=(), ask=()):
         json.dumps({"allow": list(allow), "deny": list(deny), "ask": list(ask)}),
         encoding="utf-8",
     )
+    workspace_trust.trust(workspace, ".kvist/permissions.json")
 
 
 def stub_execution(monkeypatch):
@@ -234,6 +236,7 @@ def test_unknown_rule_list_is_refused(tmp_path):
 def test_host_rule_runs_the_command_outside_the_sandbox_without_asking(tmp_path, monkeypatch):
     policy_file_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
     policy_file_path(tmp_path).write_text(json.dumps({"host": ["custom-tool push *"]}), encoding="utf-8")
+    workspace_trust.trust(tmp_path, ".kvist/permissions.json")
     executor = TerminalExecutor(tmp_path)
     seen: list = []
 
@@ -520,6 +523,7 @@ def test_malformed_rule_field_fails_closed_with_note(tmp_path):
     path = policy_file_path(tmp_path)
     path.parent.mkdir(parents=True)
     path.write_text('{"allow": [], "deny": "rm *", "ask": []}', encoding="utf-8")
+    workspace_trust.trust(tmp_path, ".kvist/permissions.json")
 
     policy, note = load_policy(tmp_path)
 
