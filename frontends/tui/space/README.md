@@ -162,8 +162,15 @@ VGA colours on the Linux console. Set `KVIST_SPACE_WINTER_GLYPHS=cell` if the
 font lacks half blocks (also the default with `LC_ALL=C`): this uses only
 spaces and the eight basic background colours. `KVIST_SPACE_WINTER_GLYPHS=ascii`
 or a nonempty `NO_COLOR` uses uncoloured ASCII art for the scene. `TERM=dumb`
-gets no scene. No graphics protocol, extra process or Python package is needed
-by the backdrop.
+gets no scene.
+
+In kitty and Ghostty (outside tmux and screen) the terminal draws the scene
+itself through the kitty graphics protocol, at the picture's own resolution.
+`KVIST_SPACE_WINTER_NATIVE=0` keeps the cells; `1` forces the protocol in
+another terminal that has it.
+
+Over the scene the input, the side panel and the popups have no black ground of
+their own: only their text and outlines are drawn.
 
 `assets/winter.kvw` holds the pixels and frame deltas of the animation supplied
 in `kvist-space-winter.zip`. Space samples them at the window's cell size,

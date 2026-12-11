@@ -148,11 +148,10 @@ pub struct App {
 impl App {
     pub(crate) fn new(mut palette: Palette, now: Instant) -> App {
         let winter = crate::winter::Winter::from_env(&palette);
-        if winter.native() {
-            // Kitty shows the picture through cells with the terminal's own
-            // background, so a panel that must stay black needs a colour of
-            // its own — one shade off black, which nobody can tell apart.
-            palette.black = palette.opaque_black();
+        if winter.has_landscape() {
+            // The usual greys disappear against the snow and the sunset.
+            palette.gray = palette.grey(180);
+            palette.faint = palette.grey(130);
         }
         App {
             palette,
@@ -1570,7 +1569,7 @@ mod tests {
         app.on_mouse(MouseEvent { kind: MouseEventKind::Moved, column: row.x + 1, row: row.y, modifiers: KeyModifiers::NONE }, now);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y)].bg, app.palette.hover);
-        assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y + 1)].bg, app.palette.black, "only the item under the pointer");
+        assert_ne!(terminal.backend().buffer()[(row.x + 1, row.y + 1)].bg, app.palette.hover, "only the item under the pointer");
     }
 
     #[test]

@@ -217,7 +217,7 @@ impl Colors {
     }
 }
 
-/// The picture kitty itself draws: its frames are PNGs made when first needed,
+/// The picture the terminal itself draws: its frames are PNGs made when first needed,
 /// one image id each, so a cycle sends every frame once per window size.
 #[derive(Default)]
 struct Native {
@@ -327,6 +327,26 @@ impl Winter {
         buf.content.clone_from_slice(&projection.cells);
     }
 
+    /// Run after the interface is drawn: wherever it painted its black, the
+    /// picture shows instead, so no panel or popup is a dark hole in the scene.
+    pub fn show_through(&self, buf: &mut Buffer, black: Color) {
+        if !self.has_landscape() {
+            return;
+        }
+        // No projection means the terminal draws the picture under default-coloured cells.
+        let cells = self.projection.as_ref().map(|p| &p.cells);
+        for (index, cell) in buf.content.iter_mut().enumerate() {
+            if cell.bg != black {
+                continue;
+            }
+            match cells.and_then(|cells| cells.get(index)) {
+                Some(under) if cell.symbol() == " " && self.look != Look::Mono => *cell = under.clone(),
+                Some(under) => { cell.set_bg(under.bg); }
+                None => { cell.set_bg(Color::Reset); }
+            }
+        }
+    }
+
     /// After a frame is drawn: hands kitty the picture for this moment, under
     /// everything the interface painted. Nothing at all happens in other terminals.
     pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
@@ -397,23 +417,23 @@ impl Winter {
     }
 }
 
-/// Kitty's graphics protocol, but not through a multiplexer, which needs passthrough.
+/// Kitty's graphics protocol (kitty, Ghostty), but not through a multiplexer, which needs passthrough.
 /// `KVIST_SPACE_WINTER_NATIVE=1` or `0` decides by hand.
 fn native_supported() -> bool {
     let forced = std::env::var("KVIST_SPACE_WINTER_NATIVE").ok();
     let term = std::env::var("TERM").unwrap_or_default();
-    let kitty_window = std::env::var_os("KITTY_WINDOW_ID").is_some();
+    let own_window = ["KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR"].iter().any(|name| std::env::var_os(name).is_some());
     let multiplexed = std::env::var_os("TMUX").is_some() || term.starts_with("screen") || term.starts_with("tmux");
-    native_enabled(forced.as_deref(), &term, kitty_window, multiplexed)
+    native_enabled(forced.as_deref(), &term, own_window, multiplexed)
 }
 
-fn native_enabled(forced: Option<&str>, term: &str, kitty_window: bool, multiplexed: bool) -> bool {
+fn native_enabled(forced: Option<&str>, term: &str, own_window: bool, multiplexed: bool) -> bool {
     match forced {
         Some("0") => return false,
         Some("1") => return !multiplexed,
         _ => {}
     }
-    !multiplexed && (term == "xterm-kitty" || kitty_window)
+    !multiplexed && (matches!(term, "xterm-kitty" | "xterm-ghostty") || own_window)
 }
 
 /// Physical cell width / height, if the terminal reports its pixel size.
@@ -491,7 +511,6 @@ struct Projection {
     size: (usize, usize),
     cells: Vec<Cell>,
     samples: Vec<Sample>,
-    black: Color,
 }
 
 impl Projection {
@@ -525,17 +544,17 @@ impl Projection {
         }
         let mut blank = Cell::EMPTY;
         blank.set_bg(black);
-        Self { size, cells: vec![blank; width * height], samples, black }
+        Self { size, cells: vec![blank; width * height], samples }
     }
 
     fn refresh(&mut self, source: &[u8], colors: &Colors, look: Look) {
         for (cell, sample) in self.cells.iter_mut().zip(&self.samples) {
             *cell = colors.cell(look, source[sample.top], source[sample.bottom], sample.tone);
         }
-        // Avoid scrolling terminals which wrap immediately at the physical corner.
+        // No glyph in the physical corner, so terminals which wrap there at once
+        // do not scroll; the cell keeps the picture's colour.
         if let Some(last) = self.cells.last_mut() {
-            last.reset();
-            last.set_bg(self.black);
+            last.set_symbol(" ");
         }
     }
 }
@@ -627,13 +646,35 @@ mod tests {
     }
 
     #[test]
-    fn kitty_alone_draws_the_picture() {
+    fn black_panels_let_the_picture_through() {
+        let area = Rect::new(0, 0, 80, 24);
+        let black = Color::Rgb(0, 0, 0);
+        let mut winter = Winter::new(Mode::Animated, Look::True);
+        let mut screen = Buffer::empty(area);
+        winter.draw(&mut screen, Instant::now(), black, true);
+        let scene = screen.clone();
+        for cell in &mut screen.content { cell.reset(); cell.set_bg(black); }
+        screen[(1, 1)].set_symbol("a");
+        winter.show_through(&mut screen, black);
+        assert_eq!(screen[(0, 0)], scene[(0, 0)]);
+        assert_eq!((screen[(1, 1)].symbol(), screen[(1, 1)].bg), ("a", scene[(1, 1)].bg));
+
+        let native = Winter::with_native(Mode::Animated, Look::True, true);
+        let mut screen = Buffer::empty(area);
+        screen[(0, 0)].set_bg(black);
+        native.show_through(&mut screen, black);
+        assert_eq!(screen[(0, 0)].bg, Color::Reset);
+    }
+
+    #[test]
+    fn kitty_and_ghostty_draw_the_picture_themselves() {
         assert!(native_enabled(None, "xterm-kitty", false, false));
         assert!(native_enabled(None, "xterm-256color", true, false));
         assert!(!native_enabled(None, "xterm-256color", false, false));
         assert!(!native_enabled(None, "xterm-kitty", false, true), "tmux needs passthrough");
         assert!(!native_enabled(Some("0"), "xterm-kitty", true, false));
-        assert!(native_enabled(Some("1"), "xterm-ghostty", false, false));
+        assert!(native_enabled(None, "xterm-ghostty", false, false));
+        assert!(native_enabled(Some("1"), "xterm-256color", false, false));
     }
 
     #[test]

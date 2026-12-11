@@ -289,6 +289,7 @@ impl App {
         for sparks in &self.sparks {
             sparks.draw(frame.buffer_mut(), now, &palette);
         }
+        self.winter.show_through(frame.buffer_mut(), palette.black);
         if let Some(position) = cursor {
             frame.set_cursor_position(position);
         }
