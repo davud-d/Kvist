@@ -27,6 +27,18 @@ interface KvistCoreListener {
     fun onExit(code: Int?, expected: Boolean)
 }
 
+/** The stdin line for a goal, or null when it is blank. */
+internal fun goalLine(goal: String): String? {
+    val text = goal.replace(Regex("\r\n?"), "\n").trim()
+    if (text.isEmpty()) {
+        return null
+    }
+    val message = JsonObject()
+    message.addProperty("type", "goal")
+    message.addProperty("text", text)
+    return message.toString()
+}
+
 /**
  * The core as a child process in mode B (`--frontend stdio-multi`): NDJSON events on
  * stdout, goals and replies on stdin. A Kotlin port of the shared `src/core.ts`.
@@ -69,12 +81,10 @@ class KvistCoreProcess(
         thread(name = "Kvist core stdout", isDaemon = true) { readEvents(started) }
     }
 
-    // A goal is one stdin line, so line breaks are flattened.
+    // Always a `goal` message: a raw line that is a JSON object (a pasted package.json) would be refused by the
+    // core as an unknown message, and line breaks survive in `text`.
     fun send(goal: String) {
-        val line = goal.replace(Regex("\r?\n"), " ").trim()
-        if (line.isNotEmpty()) {
-            writeLine(line)
-        }
+        goalLine(goal)?.let { writeLine(it) }
     }
 
     // A slash command that runs inside the core (UI_API.md §8c).

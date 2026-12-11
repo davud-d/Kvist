@@ -302,8 +302,10 @@ def _read_multi(
     Unlike ``_read_responses`` (single turn, control messages only) this reader
     lives across every turn and classifies each stdin line into one of four:
     a cancel control message, an ``InputResponse`` for the active run, a
-    ``command`` message, or — for anything else — the next turn's goal, handed
-    to the loop via ``goal_queue``. On EOF it closes the session (unblocking
+    ``command`` message, or — for any text line — the next turn's goal, handed
+    to the loop via ``goal_queue``. A line that is a JSON object but none of
+    the messages (a typo of ``cancel``, a ``goal`` without text) is refused
+    with a ``command_result``; JSON that is not an object stays a text goal. On EOF it closes the session (unblocking
     any pending input request) and releases the loop.
     """
     gate = gate if gate is not None else _Gate()
@@ -340,11 +342,13 @@ def _read_multi(
             if data is not None and data.get("type") == "command":
                 _queue_command(session, data, goal_queue, gate)
                 continue
-            if (
-                data is not None
-                and data.get("type") == "goal"
-                and isinstance(data.get("text"), str)
-            ):
+            if data is not None and data.get("type") == "takeover":
+                # Meant for the ssh daemon's lease; a local core has no other frontend to take over from.
+                continue
+            if data is not None:
+                if not (data.get("type") == "goal" and isinstance(data.get("text"), str)):
+                    _refuse(session, goal_queue, gate, _unknown_message(data))
+                    continue
                 stripped = data["text"].strip()
                 if not stripped:
                     continue
@@ -358,6 +362,17 @@ def _read_multi(
     finally:
         session.close()
         goal_queue.put(_STDIN_EOF)
+
+
+def _unknown_message(data: dict) -> CommandResultEvent:
+    """The answer to a JSON object that is no message of the protocol, so a typo never becomes a paid goal."""
+    kind = data.get("type")
+    label = f"type {kind!r}" if isinstance(kind, str) else "no type"
+    return _rejected(
+        "",
+        f"Unknown message ({label}); nothing was run. Send {{\"type\": \"goal\", \"text\": ...}} for a task. / "
+        f"Неизвестное сообщение ({label}); ничего не запущено. Задачу шлют как {{\"type\": \"goal\", \"text\": ...}}.",
+    )
 
 
 def _refuse(

@@ -48,6 +48,18 @@ test("one process serves several goals: hello once, turn_end per turn", async ()
   await core.stop()
 })
 
+test("a goal that looks like JSON still reaches the core as a goal message", async () => {
+  const core = new KvistCore(command)
+  const { events, until } = collect(core)
+  core.start(options)
+  await until("hello")
+  core.send('{"name": "x", "version": "1"}')
+  await until("turn_end")
+  assert.equal(events.some((e) => e.type === "command_result"), false)
+  assert.equal((events.find((e) => e.type === "final") as { message: string }).message, 'done: {"name": "x", "version": "1"}')
+  await core.stop()
+})
+
 test("an approval request is answered through respond()", async () => {
   const core = new KvistCore(command)
   const { events, until } = collect(core)

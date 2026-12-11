@@ -161,14 +161,12 @@ export class KvistCore extends EventEmitter {
     stdin.write(JSON.stringify(payload) + "\n")
   }
 
-  // A goal is one stdin line; one with line breaks travels as a JSON `goal` message so they survive.
+  // Always a `goal` message: a raw line that happens to be a JSON object (a pasted package.json) would be
+  // refused by the core as an unknown message, and line breaks survive in `text`.
   send(goal: string): void {
     const text = goal.replace(/\r\n?/g, "\n").trim()
     if (!text) return
-    if (text.includes("\n")) return this.write({ type: "goal", text })
-    const stdin = this.child?.stdin
-    if (!stdin?.writable) throw new Error("Kvist core is not accepting input.")
-    stdin.write(text + "\n")
+    this.write({ type: "goal", text })
   }
 
   // A slash command that runs inside the core (UI_API.md §8c); its dialogs come

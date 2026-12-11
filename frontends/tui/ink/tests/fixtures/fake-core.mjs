@@ -72,6 +72,14 @@ rl.on("line", (line) => {
     void command(message)
     return
   }
+  // Like the real core: a JSON object that is no message is refused, never run as a goal.
+  if (message && typeof message === "object" && !Array.isArray(message) && message.type !== "goal") {
+    // A pause ends a held turn here, as a stop does; the other control messages have nothing to do in the fake.
+    if (message.type === "pause" && stopTurnCommand) stopTurnCommand()
+    if (["pause", "helper_stop", "takeover"].includes(message.type)) return
+    out({ type: "command_result", name: "", ok: false, message: "Unknown message; nothing was run.", effects: {} })
+    return
+  }
   void turn(message && message.type === "goal" ? message.text : line)
 })
 

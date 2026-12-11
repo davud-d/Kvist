@@ -710,6 +710,11 @@ the outcome from `command_result`.
 
 **Multi-line goal.** A goal is a plain stdin line; text with line breaks goes as
 `{"type": "goal", "text": str}` (`stdio-multi`), and `text` is queued as the goal.
+A stdin line that is a JSON **object** but none of the messages above (`goal` with a `text` string, `command`,
+`cancel`, `pause`, `helper_stop`, an input response with `request_id`) is never a goal: a typo such as
+`{"type":"cancle"}` or a `goal` without `text` is answered with a `command_result` (`name: ""`, `ok: false`) and
+runs nothing. Any other line, including JSON that is not an object (`42`, `"hello"`), is a plain-text goal; so a
+goal that is itself a JSON object must be sent as `{"type": "goal", "text": ...}`.
 
 **Shell mode (`!`).** A goal that starts with `!` is a command the person runs
 themselves, as in Claude Code: the core runs the rest of the line in a clean
