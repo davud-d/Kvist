@@ -815,6 +815,7 @@ from kernel.llm.catalog import CATALOG
 from kernel.llm.provider_headers import headers_command
 from kernel.llm.llm_clients import (
     create_llm_client,
+    request_session_headers,
     configured_freeflow_backends,
     ANTHROPIC_PROVIDER,
     CUSTOM_PROVIDER_PREFIX,
@@ -6838,6 +6839,7 @@ Support:
                         user_goal=user_goal,
                         client=agent.client,
                         model=config.fast_model,
+                        extra_headers=request_session_headers(config.provider, agent.llm_session_id),
                     )
                 except KeyboardInterrupt:
                     # Routing is a provider request made on the user's behalf

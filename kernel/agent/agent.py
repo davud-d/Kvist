@@ -118,6 +118,7 @@ from kernel.plugins.resources import Owner, ResourceManager
 from kernel.agent.task_control import TaskControl
 from kernel.config.performance_logger import PerfLogger
 from kernel.protocol.protocol import Action, AgentCommand
+from kernel.llm.llm_clients import request_session_headers
 from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.agent.role_router import RoleRouteResult, is_bare_continuation, resume_role, route_role_decision_with_llm, route_role
@@ -1460,6 +1461,7 @@ class LocalAgent:
                 user_goal=user_goal,
                 client=self.client,
                 model=self.config.fast_model,
+                extra_headers=request_session_headers(self.config.provider, self.llm_session_id),
             )
         except Exception:
             # Fallback to keyword-based routing

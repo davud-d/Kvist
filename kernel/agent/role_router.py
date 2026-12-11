@@ -619,8 +619,13 @@ def route_role_decision_with_llm(
     client: Any,
     model: str,
     temperature: float = 0.0,
+    extra_headers: dict[str, str] | None = None,
 ) -> RoleRouteResult:
     """Determines role with full observability (RoleRouteResult).
+
+    ``extra_headers`` are the session's per-request headers: a gateway that requires
+    one (OpenCode Go's ``x-opencode-session``) refuses the router's request without it,
+    and every turn would then be routed by keywords.
 
     Priority:
       1. explicit read-only (no-write marker → reader)
@@ -670,6 +675,7 @@ def route_role_decision_with_llm(
             messages=safe_messages,
             temperature=temperature,
             max_tokens=_ROUTER_MAX_TOKENS,
+            **({"extra_headers": extra_headers} if extra_headers else {}),
         )
         raw = response.choices[0].message.content or ""
         decision.raw_response = raw

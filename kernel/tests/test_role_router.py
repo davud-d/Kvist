@@ -1302,3 +1302,25 @@ def test_a_request_to_remember_or_forget_reaches_a_role_with_memory(goal, role):
 
 def test_forget_it_as_a_figure_of_speech_is_not_a_memory_request():
     assert role_router._match_direct_rule("forget it, let's talk about the weather") is None
+
+
+def test_router_request_carries_the_session_headers(monkeypatch):
+    # OpenCode Go refuses a request without x-opencode-session (400 MissingSessionID);
+    # without the header every turn fell back to keyword routing.
+    monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
+    client = _make_client(role="reader")
+    decision = route_role_decision_with_llm(
+        "why was the caching layer removed?",
+        client=client,
+        model="test-model",
+        extra_headers={"x-opencode-session": "s-1"},
+    )
+    assert decision.source == "llm"
+    assert client.last_kwargs["extra_headers"] == {"x-opencode-session": "s-1"}
+
+
+def test_router_request_without_headers_sends_none(monkeypatch):
+    monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
+    client = _make_client(role="reader")
+    route_role_decision_with_llm("why was the caching layer removed?", client=client, model="test-model")
+    assert "extra_headers" not in client.last_kwargs
