@@ -1,144 +1,89 @@
-/* base.css — the faces, the reset and the type. No colour is named here. */
+/* base.css — reset, type, page frame, texture. No literal colour lives here. */
 
-/* Kvist Serif: Literata 3.103 by TypeTogether, SIL OFL 1.1, cut into static
-   instances (text at optical size 16, display at 60) and into Latin and
-   Cyrillic files, so a page that never sets Cyrillic never downloads it.
-   assets/fonts/README.txt says how. */
-@font-face { font-family: "Kvist Serif"; font-weight: 400; font-style: normal; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-latin-text-400.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+20BD, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260, U+2264-2265, U+FEFF, U+FFFD; }
-@font-face { font-family: "Kvist Serif"; font-weight: 400; font-style: normal; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-cyrillic-text-400.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Kvist Serif"; font-weight: 400; font-style: italic; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-latin-text-400i.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+20BD, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260, U+2264-2265, U+FEFF, U+FFFD; }
-@font-face { font-family: "Kvist Serif"; font-weight: 400; font-style: italic; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-cyrillic-text-400i.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Kvist Serif"; font-weight: 600; font-style: normal; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-latin-text-600.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+20BD, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260, U+2264-2265, U+FEFF, U+FFFD; }
-@font-face { font-family: "Kvist Serif"; font-weight: 600; font-style: normal; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-cyrillic-text-600.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Kvist Display"; font-weight: 500; font-style: normal; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-latin-display-500.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+20BD, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260, U+2264-2265, U+FEFF, U+FFFD; }
-@font-face { font-family: "Kvist Display"; font-weight: 500; font-style: normal; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-cyrillic-display-500.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Kvist Display"; font-weight: 500; font-style: italic; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-latin-display-500i.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+20BD, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260, U+2264-2265, U+FEFF, U+FFFD; }
-@font-face { font-family: "Kvist Display"; font-weight: 500; font-style: italic; font-display: swap;
-  src: url("/assets/fonts/kvist-serif-cyrillic-display-500i.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-
-/* Until Literata arrives, Georgia stands in at Literata's widths, so a line
-   breaks where it will break in Literata and nothing moves under the reader
-   when the swap happens. The numbers are measured over the page's own text,
-   Latin and Cyrillic apart (assets/fonts/README.txt says how). */
-@font-face { font-family: "Kvist Serif Fallback"; font-style: normal; font-weight: 400;
-  src: local("Georgia"); size-adjust: 108%; ascent-override: 109%; descent-override: 28.5%; line-gap-override: 0%;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212; }
-@font-face { font-family: "Kvist Serif Fallback"; font-style: normal; font-weight: 400;
-  src: local("Georgia"); size-adjust: 97.8%; ascent-override: 120.4%; descent-override: 31.5%; line-gap-override: 0%;
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Kvist Serif Fallback"; font-style: italic; font-weight: 400;
-  src: local("Georgia Italic"); size-adjust: 99.7%; ascent-override: 118%; descent-override: 30.9%; line-gap-override: 0%; }
-@font-face { font-family: "Kvist Serif Fallback"; font-style: normal; font-weight: 600;
-  src: local("Georgia Bold"); size-adjust: 96.5%; ascent-override: 122%; descent-override: 31.9%; line-gap-override: 0%; }
-@font-face { font-family: "Kvist Display Fallback"; font-style: normal; font-weight: 500;
-  src: local("Georgia"); size-adjust: 108.4%; ascent-override: 108.6%; descent-override: 28.4%; line-gap-override: 0%;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212; }
-@font-face { font-family: "Kvist Display Fallback"; font-style: normal; font-weight: 500;
-  src: local("Georgia"); size-adjust: 98.7%; ascent-override: 119.2%; descent-override: 31.2%; line-gap-override: 0%;
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-
-/* Kvist Mono: JetBrains Mono 2.304, SIL OFL 1.1, the face of the terminal. */
-@font-face { font-family: "Kvist Mono"; font-weight: 400; font-display: swap;
+@font-face {
+  font-family: "Kvist Mono";
   src: url("/assets/fonts/kvist-mono-latin-400.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD, U+2500-257F, U+2580-259F, U+25A0-25FF, U+2022, U+00B7, U+2026, U+2190-2199, U+2713, U+2717, U+25CF, U+25CB; }
-@font-face { font-family: "Kvist Mono"; font-weight: 700; font-display: swap;
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD, U+2500-257F, U+2580-259F, U+25A0-25FF, U+2022, U+00B7,
+    U+2026, U+2190-2199, U+2713, U+2717, U+25CF, U+25CB;
+}
+@font-face {
+  font-family: "Kvist Mono";
   src: url("/assets/fonts/kvist-mono-latin-700.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD, U+2500-257F, U+2580-259F, U+25A0-25FF, U+2022, U+00B7, U+2026, U+2190-2199, U+2713, U+2717, U+25CF, U+25CB; }
-@font-face { font-family: "Kvist Mono"; font-weight: 400; font-display: swap;
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD, U+2500-257F, U+2580-259F, U+25A0-25FF, U+2022, U+00B7,
+    U+2026, U+2190-2199, U+2713, U+2717, U+25CF, U+25CB;
+}
+@font-face {
+  font-family: "Kvist Mono";
   src: url("/assets/fonts/kvist-mono-cyrillic-400.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Kvist Mono"; font-weight: 700; font-display: swap;
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Kvist Mono";
   src: url("/assets/fonts/kvist-mono-cyrillic-700.woff2") format("woff2");
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
 
-*, *::before, *::after { box-sizing: border-box; }
-
-/* A component's own display must never bring back what is hidden. */
-[hidden] { display: none !important; }
+*,
+*::before,
+*::after { box-sizing: border-box; }
 
 html {
   -webkit-text-size-adjust: 100%;
-  background: var(--paper);
-  color: var(--ink);
-  scroll-padding-top: 64px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  html { scroll-behavior: smooth; }
+  scroll-behavior: smooth;
 }
 
 body {
   margin: 0;
-  font: 400 var(--t-body)/1.56 var(--f-text);
-  font-kerning: normal;
-  font-variant-numeric: oldstyle-nums proportional-nums;
-  text-rendering: optimizeLegibility;
+  background: var(--ink);
+  color: var(--tx);
+  font: 400 var(--t-16)/1.6 var(--f-mono);
+  font-variant-ligatures: none;
   overflow-x: hidden;
 }
-@media (max-width: 759px) { body { font-size: 18px; } }
 
-h1, h2, h3, p, ol, ul, dl, dd, figure, pre, table { margin: 0; }
-ol, ul { padding: 0; list-style: none; }
-button, input { font: inherit; color: inherit; }
-img, video { display: block; max-width: 100%; height: auto; }
+img, canvas, svg { display: block; max-width: 100%; }
 
 a {
   color: inherit;
-  text-decoration-line: underline;
   text-decoration-thickness: 1px;
-  text-underline-offset: .18em;
-  text-decoration-color: var(--rule-2);
+  text-underline-offset: .25em;
 }
-@media (hover: hover) and (pointer: fine) {
-  a:hover { text-decoration-color: currentColor; }
-}
-
-code, kbd {
-  font-family: var(--f-mono);
-  font-size: .8em;
-  font-variant-numeric: normal;
-  letter-spacing: -.01em;
-  overflow-wrap: anywhere;
-}
-
-i, em { font-style: italic; }
-b, strong { font-weight: 600; }
-
-/* The reader's part, in red ink. */
-.r { color: var(--rubric); font-style: inherit; }
 
 :focus-visible {
-  outline: 2px solid var(--rubric);
+  /* ACCENT SLOT 3 — focus ring. */
+  outline: 2px solid var(--acc);
   outline-offset: 3px;
+  border-radius: var(--r-1);
 }
 
-::selection { background: var(--ink); color: var(--paper); }
+::selection { background: var(--tx); color: var(--ink); }
 
-.visually-hidden {
-  position: absolute !important;
-  width: 1px; height: 1px;
-  margin: -1px; padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+
+/* -- page frame ------------------------------------------------------------ */
+
+.wrap {
+  width: 100%;
+  max-width: var(--page);
+  margin-inline: auto;
+  padding-inline: var(--s-5);
 }
 
 .skip {
@@ -146,13 +91,175 @@ b, strong { font-weight: 600; }
   left: -9999px;
   top: 0;
   z-index: 60;
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--paper);
+  color: var(--ink);
   padding: var(--s-2) var(--s-4);
+  font-size: var(--t-14);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
 }
 .skip:focus { left: var(--s-4); top: var(--s-4); }
 
+.sr {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* -- texture: grain + CRT scan, both inline data URIs, never a request ----- */
+
+.texture {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.texture::before,
+.texture::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.texture::before {
+  opacity: var(--grain-alpha);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='3'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 120px 120px;
+}
+.texture::after {
+  opacity: var(--scan-alpha);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgb(var(--texture-rgb) / 0) 0 2px,
+    rgb(var(--texture-rgb) / .55) 2px 3px
+  );
+}
+
+/* -- cursor glow: a soft accent halo that trails the pointer -------------- */
+/* Decorative only. It sits above the sections but below the header and every
+   fixed bar, never takes pointer events, and blends with screen so it lifts
+   colour without hiding text. JavaScript sets --gx/--gy and toggles is-on. */
+
+.cursor-glow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 440px;
+  height: 440px;
+  margin: -220px 0 0 -220px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 2;
+  background: radial-gradient(
+    circle,
+    rgb(79 195 247 / .22),
+    rgb(79 195 247 / .09) 42%,
+    transparent 68%
+  );
+  filter: blur(16px);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 450ms var(--ease, ease);
+  transform: translate3d(var(--gx, 50vw), var(--gy, 50vh), 0);
+  will-change: transform;
+}
+
+.cursor-glow.is-on {
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .cursor-glow { display: none; }
+}
+
+/* -- typographic roles ----------------------------------------------------- */
+
+.kicker {
+  font-size: var(--t-14);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.h2 {
+  font-size: var(--t-28);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  margin-block: var(--s-3) var(--s-4);
+}
+
+.lede {
+  color: var(--dim);
+  max-width: var(--measure);
+  font-size: var(--t-16);
+}
+
+.term {
+  font-size: var(--t-15);
+  font-weight: 700;
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+/* Inverted block: the only "fill" the page uses instead of a colour. */
+.invert {
+  display: inline-block;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 2px var(--s-2);
+  font-size: var(--t-14);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  border-radius: var(--r-1);
+}
+
+/* -- section rhythm and its dashed rule ------------------------------------ */
+
+.section {
+  position: relative;
+  z-index: 1;
+  padding-block: var(--s-9);
+}
+
+.section + .section::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    var(--line) 0 8px,
+    transparent 8px 16px
+  );
+}
+
+/* -- appearance: one observer, per-child delay from --i --------------------- */
+
+.js .reveal > * {
+  opacity: 0;
+  transform: translateY(10px);
+}
+.js .reveal.seen > * {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--dur-3) var(--ease),
+    transform var(--dur-3) var(--ease);
+  transition-delay: calc(var(--i, 0) * 60ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .js .reveal > *,
+  .js .reveal.seen > * {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
   *, *::before, *::after {
     animation-duration: .001ms !important;
     animation-iteration-count: 1 !important;

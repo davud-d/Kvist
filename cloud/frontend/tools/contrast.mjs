@@ -1,16 +1,9 @@
-// WCAG AA over every token pair that carries text, in both themes (paper and carbon), and the
-// carbon rules held to the #1a1a1a brightness floor. Exits non-zero on a failure.
+// WCAG AA over every token pair that carries text, in both themes. Exits non-zero below 4.5:1.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-/* [foreground, background]: every place a colour is set on another. */
-const PAIRS = [
-  ...["ink", "ink-2", "ink-3", "rubric", "ok"].flatMap((fg) => [[fg, "paper"], [fg, "paper-2"]]),
-  ["on-rubric", "rubric"],
-  ["paper", "ink"],
-  ...["plate-ink", "plate-dim", "plate-rubric", "plate-ok"].flatMap((fg) => [[fg, "plate"], [fg, "plate-2"]]),
-];
-const RULES = ["rule", "rule-2", "plate-line"];
+const TEXT = ["tx", "dim", "faint", "acc", "ok", "warn", "err"];
+const SURFACES = ["ink", "panel", "panel-2"];
 
 function block(css, selector) {
   const start = css.indexOf(selector);
@@ -44,24 +37,18 @@ export function ratio(a, b) {
 
 export function checkContrast(path) {
   const css = readFileSync(path, "utf8");
-  const paper = tokens(block(css, ":root {"));
-  const carbon = { ...paper, ...tokens(block(css, "@media (prefers-color-scheme: dark)")) };
+  const dark = tokens(block(css, ":root {"));
+  const light = { ...dark, ...tokens(block(css, ':root[data-theme="light"]')) };
   const failures = [];
   const rows = [];
-  for (const [name, theme] of [["paper", paper], ["carbon", carbon]]) {
-    for (const [fg, bg] of PAIRS) {
-      if (!theme[fg] || !theme[bg]) {
-        failures.push(`${name}: --${fg} or --${bg} is missing`);
-        continue;
-      }
+  for (const [name, theme] of [["dark", dark], ["light", light]]) {
+    const pairs = TEXT.flatMap((fg) => SURFACES.map((bg) => [fg, bg]));
+    pairs.push(["ink", "paper"]);
+    for (const [fg, bg] of pairs) {
       const value = ratio(theme[fg], theme[bg]);
-      rows.push(`${name.padEnd(6)} --${fg} on --${bg}: ${value.toFixed(2)}`);
+      rows.push(`${name.padEnd(5)} --${fg} on --${bg}: ${value.toFixed(2)}`);
       if (value < 4.5) failures.push(`${name}: --${fg} on --${bg} is ${value.toFixed(2)}:1`);
     }
-  }
-  const floor = luminance("#1a1a1a");
-  for (const rule of RULES) {
-    if (luminance(carbon[rule]) < floor) failures.push(`carbon: --${rule} is under the #1a1a1a floor`);
   }
   return { failures, rows };
 }

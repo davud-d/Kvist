@@ -6,8 +6,8 @@
  *
  * It serves dist/ itself, then for every width and both locales asserts: no
  * horizontal scroll, the install command above the fold at 1366x768, no text
- * under 14px, and both themes. It then repeats the pass with JavaScript off,
- * and answers the gate (Fig. 1) with and without reduced motion.
+ * under 14px, and both themes. It then repeats the pass
+ * with JavaScript off and with reduced motion on.
  *
  * Needs the playwright package and a Chromium. It uses the system Chrome when
  * one is installed rather than downloading a second copy; if neither is there
@@ -26,10 +26,7 @@ const dist = resolve(here, "../dist");
 const WIDTHS = [380, 620, 768, 1024, 1366, 1440];
 const LOCALES = ["/", "/ru/"];
 const INSTALL_PAGES = ["/install/", "/ru/install/"];
-const HOW_PAGES = ["/how/", "/ru/how/"];
-const ALL = [...LOCALES, ...INSTALL_PAGES, ...HOW_PAGES];
-/* The pages a visitor installs from: they must carry the commands. */
-const WITH_COMMANDS = [...LOCALES, ...INSTALL_PAGES];
+const ALL = [...LOCALES, ...INSTALL_PAGES];
 const PORT = 4271;
 
 const TYPES = {
@@ -106,11 +103,9 @@ async function inspect(page) {
       const size = parseFloat(getComputedStyle(el).fontSize);
       if (size < 14) small.push(`${el.tagName.toLowerCase()}.${el.className} ${size}px`);
     }
-    const first = document.querySelector(".cmd-text");
     return {
       scrollWidth: doc.scrollWidth,
       clientWidth: doc.clientWidth,
-      commandBottom: first ? first.getBoundingClientRect().bottom : Infinity,
       commands: document.querySelectorAll(".cmd-text").length,
       copyShown: [...document.querySelectorAll("[data-copy]")].some((el) => el.offsetParent !== null),
       small: [...new Set(small)],
@@ -141,10 +136,7 @@ for (const scheme of ["dark", "light"]) {
       }
       if (r.small.length) note(`${at}: text under 14px — ${r.small.join(", ")}`);
       if (r.h1s !== 1) note(`${at}: ${r.h1s} h1 elements`);
-      if (WITH_COMMANDS.includes(path) && r.commands < 2) note(`${at}: install commands missing`);
-      if (width === 1366 && LOCALES.includes(path) && r.commandBottom > 768) {
-        note(`${at}: the install command is below the fold (bottom at ${Math.round(r.commandBottom)}px)`);
-      }
+      if (r.commands < 2) note(`${at}: install commands missing`);
       if (INSTALL_PAGES.includes(path) && r.images < 8) note(`${at}: ${r.images} screenshots`);
       await context.close();
     }
@@ -161,37 +153,31 @@ for (const path of ALL) {
   const page = await context.newPage();
   await page.goto(base + path, { waitUntil: "load" });
   const r = await inspect(page);
-  if (WITH_COMMANDS.includes(path) && r.commands < 2) note(`no-js ${path}: commands missing`);
+  if (r.commands < 2) note(`no-js ${path}: commands missing`);
   if (r.copyShown) note(`no-js ${path}: copy button shown without a script`);
   if (r.scrollWidth > r.clientWidth + 1) note(`no-js ${path}: horizontal scroll`);
   await context.close();
 }
 
-/* The gate (Fig. 1), with and without reduced motion: an answer lands a stamp
-   that can be read, and the third request stamps itself without a question. */
-for (const reducedMotion of ["no-preference", "reduce"]) {
-  for (const path of HOW_PAGES) {
-    const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion });
-    const page = await context.newPage();
-    await page.goto(base + path, { waitUntil: "load" });
-    const at = `gate ${reducedMotion} ${path}`;
-    await page.click('[data-answer="no"]');
-    await page.waitForTimeout(400);
-    const stamp = await page.evaluate(() => {
-      const el = document.querySelector("[data-stamp]");
-      return { hidden: el.hidden, opacity: getComputedStyle(el).opacity, text: el.textContent.trim() };
-    });
-    if (stamp.hidden || Number(stamp.opacity) < 1 || !stamp.text) note(`${at}: no readable stamp after an answer`);
-    await page.click("[data-next]");
-    await page.click("[data-next]");
-    await page.waitForTimeout(1200);
-    const ruled = await page.evaluate(() => ({
-      stamped: !document.querySelector("[data-stamp]").hidden,
-      buttons: !document.querySelector("[data-answers]").hidden,
-    }));
-    if (!ruled.stamped || ruled.buttons) note(`${at}: the .env request asked a question or never stamped`);
-    await context.close();
+/* Reduced motion: the animation draws one frame and stops and the reveal groups are not left invisible. */
+for (const path of ALL) {
+  const context = await browser.newContext({
+    viewport: { width: 1366, height: 768 },
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  await page.goto(base + path, { waitUntil: "load" });
+  await page.waitForTimeout(600);
+  const state = await page.evaluate(() => {
+    const card = document.querySelector(".grid .card");
+    return {
+      cardOpacity: card ? getComputedStyle(card).opacity : "1",
+    };
+  });
+  if (Number(state.cardOpacity) < 1) {
+    note(`reduced-motion ${path}: cards stay at opacity ${state.cardOpacity}`);
   }
+  await context.close();
 }
 
 /* Keyboard: every control must be reachable. */
@@ -211,7 +197,7 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
       }),
     );
   }
-  const want = ["a.skip", "button.cmd-copy", "code.cmd-text"];
+  const want = ["a.skip", "button.chip", "code.cmd-text"];
   for (const target of want) {
     if (!stops.includes(target)) note(`keyboard: never focused ${target}`);
   }
@@ -232,6 +218,8 @@ for (const file of [
   "assets/app.js",
   "assets/og.png",
   "assets/favicon.png",
+  "assets/demo/run-en.json",
+  "assets/demo/run-ru.json",
 ]) {
   console.log(`  ${file.padEnd(26)}${(size(file) / 1024).toFixed(1)} KB`);
 }

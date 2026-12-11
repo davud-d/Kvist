@@ -14,17 +14,10 @@ const DIST = new URL("./dist/", import.meta.url);
 const WORKSPACE = new URL("../workspace/", import.meta.url);
 const MOBILE = new URL("../mobile/", import.meta.url);
 const BUDGET_BYTES = 100 * 1024;
-const SCRIPTS = ["latin", "cyrillic"];
-/* Every face shipped. The app sets words in Literata and numbers in JetBrains Mono,
-   both upright and regular only: one weight each keeps the first screen in budget,
-   and the hierarchy is carried by size, case and rules instead. The pricing page
-   adds Literata's display cut for its title, and italic for its fine print. */
-const FACES = ["kvist-serif-%-text-400", "kvist-serif-%-text-400i", "kvist-serif-%-display-500", "kvist-mono-%-400"];
-const FIRST_SCREEN = {
-  app: ["kvist-serif-%-text-400", "kvist-mono-%-400"],
-  pricing: ["kvist-serif-%-text-400", "kvist-serif-%-display-500"],
+const FONTS = {
+  latin: ["kvist-mono-latin-400.woff2", "kvist-mono-latin-700.woff2"],
+  cyrillic: ["kvist-mono-cyrillic-400.woff2", "kvist-mono-cyrillic-700.woff2"],
 };
-const fontFile = (face, script) => `${face.replace("%", script)}.woff2`;
 
 const read = (name) => readFileSync(new URL(name, SRC), "utf8");
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -33,17 +26,6 @@ async function css() {
   const source = ["tokens.css", "base.css", "app.css"].map(read).join("\n");
   const { code } = await transform(source, { loader: "css", minify: true });
   return code.trim();
-}
-
-/** The faces a page sets above the fold, for its language: preloaded, and counted against the budget. */
-function firstFonts(page, lang) {
-  return FIRST_SCREEN[page].flatMap((face) => (lang === "ru" ? SCRIPTS : ["latin"]).map((script) => fontFile(face, script)));
-}
-
-function preloads(page, lang) {
-  return firstFonts(page, lang)
-    .map((name) => `<link rel="preload" href="/assets/fonts/${name}" as="font" type="font/woff2" crossorigin>`)
-    .join("\n");
 }
 
 function shell(styles, lang) {
@@ -56,16 +38,14 @@ function shell(styles, lang) {
 <title>Kvist Cloud</title>
 <meta name="description" content="${esc(t.meta.description)}">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
-${preloads("app", lang)}
 <style>${styles}</style>
 <script type="module" src="/assets/app.js"></script>
 <script id="boot" type="application/json">null</script>
 </head>
 <body>
 <a class="skip" href="#main">${esc(t.common.skip)}</a>
-<div id="app"><header class="top"><div class="wrap top-row"><a class="mark" href="/">${esc(t.common.brand)} <span class="sub">${esc(t.common.cloud)}</span></a></div></header><main class="wrap" id="main"><span class="skeleton line" style="width:60%"></span><span class="skeleton line" style="width:40%"></span></main></div>
+<div id="app"><header class="top"><div class="wrap top-row"><a class="mark" href="/"><span class="dot" aria-hidden="true"></span>${esc(t.common.brand)}<span class="sub">${esc(t.common.cloud)}</span></a></div></header><main class="wrap" id="main"><span class="skeleton line" style="width:60%"></span><span class="skeleton line" style="width:40%"></span></main></div>
 <noscript><p class="wrap">Kvist Cloud needs JavaScript for this page. / Для этой страницы нужен JavaScript.</p></noscript>
 </body>
 </html>
@@ -76,8 +56,9 @@ function gz(text) {
   return gzipSync(Buffer.from(text)).length;
 }
 
-function fontBytes(page, lang) {
-  return firstFonts(page, lang).reduce((total, name) => total + readFileSync(new URL(`fonts/${name}`, SRC)).length, 0);
+function fontBytes(scripts) {
+  return scripts.flatMap((script) => FONTS[script]).reduce(
+    (total, name) => total + readFileSync(new URL(`fonts/${name}`, SRC)).length, 0);
 }
 
 async function buildOnce() {
@@ -86,7 +67,7 @@ async function buildOnce() {
 
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(new URL("assets/fonts/", DIST), { recursive: true });
-  for (const name of [...FACES.flatMap((face) => SCRIPTS.map((script) => fontFile(face, script))), "OFL.txt", "OFL-literata.txt"]) {
+  for (const name of [...FONTS.latin, ...FONTS.cyrillic, "OFL.txt"]) {
     cpSync(new URL(`fonts/${name}`, SRC), new URL(`assets/fonts/${name}`, DIST));
   }
   // The workspace page is plain files (no bundler), served as they are under /workspace.
@@ -111,16 +92,16 @@ async function buildOnce() {
   for (const lang of ["en", "ru"]) {
     const html = shell(styles, lang);
     writeFileSync(new URL(`app.${lang}.html`, DIST), html);
-    report.push([`app (${lang})`, gz(html) + gz(js) + fontBytes("app", lang)]);
+    report.push([`app (${lang})`, gz(html) + gz(js) + fontBytes(lang === "ru" ? ["latin", "cyrillic"] : ["latin"])]);
   }
   const pricing = new URL("pricing.mjs", SRC);
   if (existsSync(pricing)) {
     const { renderPricing } = await import(`${pricing.href}?t=${Date.now()}`);
     const plans = JSON.parse(read("plans.json"));
     for (const lang of ["en", "ru"]) {
-      const html = renderPricing(JSON.parse(read(`i18n/${lang}.json`)), plans, styles, preloads("pricing", lang));
+      const html = renderPricing(JSON.parse(read(`i18n/${lang}.json`)), plans, styles);
       writeFileSync(new URL(`pricing.${lang}.html`, DIST), html);
-      report.push([`pricing (${lang})`, gz(html) + fontBytes("pricing", lang)]);
+      report.push([`pricing (${lang})`, gz(html) + fontBytes(lang === "ru" ? ["latin", "cyrillic"] : ["latin"])]);
     }
   }
   const over = report.filter(([, bytes]) => bytes > BUDGET_BYTES);
