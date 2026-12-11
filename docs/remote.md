@@ -167,6 +167,13 @@ provider here, the server's own provider is used if it has one. Custom providers
 in the `/provider` list while you work on a server. The settings screens and `--config-op` that act on the server
 (`--machine`) read that machine's file and do not see the lent provider.
 
+**A folder whose `.kvist` came from elsewhere.** The daemon cannot ask the question Kvist asks locally about a `.kvist`
+that was not made by Kvist on that computer (a cloned project's sessions, memory and undo journal): its dialogs are not
+kept before an agent exists, so a driver that attaches later would never see it. `kvist --remote-serve` therefore refuses
+to start (exit code 2, with the reason in the ssh error output). Open that folder once in Kvist on the server, answer the
+question, and connect again; or move `.kvist` aside; or set `KVIST_FOREIGN_STATE=quarantine` in the daemon's environment to
+set it aside without asking.
+
 ## Files on the server
 
 `~/.kvist/remote/<id>/` (or under `KVIST_CONFIG_DIR`), private to you: `events.ndjson` (everything the agent

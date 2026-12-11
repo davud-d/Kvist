@@ -105,6 +105,7 @@ from kernel.agent.agent_web import (
     summarize_search_results,
 )
 from kernel.sandbox.auto_approval import workspace_facts
+from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
 from kernel.agent.image_generation import ImageJobs
@@ -261,6 +262,7 @@ class LocalAgent:
         self.client = client
         self.executor = executor
         self.session_workspace = resolve_session_root(session_workspace, executor.workspace)
+        require_decided(self.session_workspace)
         # Counts every model call of the session; restore_session_document replaces it per session.
         self._usage_totals = UsageTotals()
         self.config = config or AgentConfig()

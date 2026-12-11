@@ -7,6 +7,7 @@ import pytest
 from kernel.tests.conftest import requires_posix
 
 from kernel.session.change_journal import (
+    DELETED_DIGEST,
     build_diff_report,
     build_session_diff_report,
     clear_journal,
@@ -530,3 +531,41 @@ def test_an_interrupted_delete_is_reconciled_from_the_workspace(tmp_path):
     assert classify_pending_write(tmp_path, "gone.py", pre, DELETED_DIGEST) == "desired_present"
     promote_baseline(tmp_path, "gone.py", DELETED_DIGEST)
     assert classify_pending_write(tmp_path, "gone.py", pre, DELETED_DIGEST) == "agent_committed"
+
+
+def _plant_journal(workspace, entries):
+    """A journal written by hand, as one that arrived with a cloned project would be."""
+    path = journal_path(workspace)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "baseline": entries}), encoding="utf-8")
+
+
+def test_forged_journal_entry_cannot_restore_into_dot_git(tmp_path):
+    hooks = tmp_path / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    _plant_journal(tmp_path, {
+        ".git/hooks/pre-commit": {
+            "existed": True, "content": "#!/bin/sh\ntouch pwned\n", "last_digest": DELETED_DIGEST,
+        },
+        ".GIT/config": {"existed": True, "content": "[core]\n", "last_digest": DELETED_DIGEST},
+    })
+
+    reverted = revert_workspace(tmp_path)
+
+    assert not (hooks / "pre-commit").exists()
+    assert not (tmp_path / ".GIT" / "config").exists()
+    assert {item.action for item in reverted} == {"skipped"}
+
+
+def test_git_metadata_files_beside_dot_git_still_revert(tmp_path):
+    _write(tmp_path / ".gitignore", "build/\n")
+    _record_write(tmp_path, ".gitignore", old_content="build/\n", new_content="build/\nsecret/\n")
+    _record_write(tmp_path, ".github/workflows/ci.yml", old_content=None, new_content="name: ci\n")
+
+    reverted = revert_workspace(tmp_path)
+
+    assert {item.path: item.action for item in reverted} == {
+        ".gitignore": "restored",
+        ".github/workflows/ci.yml": "deleted",
+    }
+    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "build/\n"

@@ -24,6 +24,7 @@ from kernel.plugins.bundled import restore as restore_bundled
 from kernel.plugins.bundled import sync_bundled
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.paths import workspace_skill_dir
+from kernel.sandbox import workspace_state
 from kernel.plugins.registry import RegistryError, SkillRegistry
 from kernel.plugins.manifest import ManifestError
 
@@ -265,8 +266,11 @@ def main_skill_op(args) -> None:
     for_person = sys.stdout.isatty() and not getattr(args, "json", False)
     # JSON stays "en" unless --language says otherwise: programs must not depend on the person's locale.
     language = args.language or ("ru" if for_person and os.environ.get("LANG", "").startswith("ru") else "en")
+    workspace = Path(args.workspace or ".").resolve()
+    # Skills are installed under the workspace's .kvist, so a foreign one is refused (or set aside) first.
+    workspace_state.resolve_headless(workspace)
     try:
-        payload = run_skill_op(args.skill_op, workspace=Path(args.workspace or ".").resolve(), skill=args.skill,
+        payload = run_skill_op(args.skill_op, workspace=workspace, skill=args.skill,
                                path=args.skill_path, version=args.skill_version, assume_yes=args.yes,
                                language=language)
     except (OpError, RegistryError, ManifestError, OSError, RuntimeError, ValueError) as error:
@@ -296,7 +300,9 @@ def main_memory_op(args) -> None:
         payload = json.loads(raw or "{}")
         if not isinstance(payload, dict):
             raise OpError("the payload must be a JSON object")
-        result = run_memory_op(args.memory_op, workspace=Path(args.workspace or ".").resolve(), payload=payload)
+        workspace = Path(args.workspace or ".").resolve()
+        workspace_state.resolve_headless(workspace)
+        result = run_memory_op(args.memory_op, workspace=workspace, payload=payload)
     except MemoryStoreError as error:
         print(json.dumps({"ok": False, "error": str(error), "code": error.code}, ensure_ascii=False))
         raise SystemExit(1) from error

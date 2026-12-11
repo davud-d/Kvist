@@ -60,6 +60,7 @@ from kernel.sandbox.secret_paths import (
 )
 from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
 from kernel.sandbox.delete_intent import asks_to_delete
+from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.git_guard import GitGuard
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
@@ -303,6 +304,8 @@ class SafeExecutor:
         # Helpers are handed the main agent's scratchpad, so they all share one.
         self.scratchpad = scratchpad or Scratchpad()
         self.workspace = Path(workspace).expanduser().resolve()
+        # The first read of .kvist is below (permissions): fail closed if nobody has decided about a foreign one.
+        require_decided(self.workspace)
         self._git_guard = GitGuard()
         # The system folder is ~/.kvist/workspace: its own path contains ".kvist" too.
         workspace_inside_kvist = workspace_inside_kvist or is_system_workspace_project(self.workspace)

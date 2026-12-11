@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from kernel.tests.conftest import AllowAllApprovals, requires_posix
+from kernel.tests.conftest import AllowAllApprovals, adopt_kvist, requires_posix
 
 from kernel.sandbox import executor as executor_module
 from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError, SafeExecutor
@@ -940,6 +940,7 @@ def test_source_write_lock_cannot_follow_internal_symlink(tmp_path):
     workspace.mkdir()
     outside.mkdir()
     (workspace / ".kvist").symlink_to(outside, target_is_directory=True)
+    adopt_kvist(workspace)  # a link cannot be adopted: it stands for a folder swapped for one after the person decided
 
     with pytest.raises(ExecutorError, match="write lock safely"):
         SafeExecutor(workspace)._write_file("app.py", "fixture\n")

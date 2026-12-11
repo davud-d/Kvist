@@ -29,6 +29,7 @@ mod http;
 mod input_history;
 mod journal;
 mod json;
+mod owner;
 mod providers;
 mod pytext;
 mod redaction;

@@ -11,6 +11,7 @@ from kernel.config import user_config
 from kernel.protocol import event_stdio
 from kernel.providers import chatgpt_auth
 from kernel.sandbox.executor import SafeExecutor
+from kernel.tests.conftest import adopt_kvist
 
 SAVED_PROVIDER = "anthropic"
 
@@ -165,6 +166,7 @@ def test_build_agent_with_an_explicit_override_saves_only_when_asked(
     )
     assert user_config.get_saved_provider() == SAVED_PROVIDER
 
+    adopt_kvist(tmp_path)  # the first build created .kvist directly; an entry point would have made it owned
     main.build_agent(
         SafeExecutor(tmp_path), max_steps=5, persist_logs=False, verbose=False, provider_override="deepseek"
     )

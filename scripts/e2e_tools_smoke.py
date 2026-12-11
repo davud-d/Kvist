@@ -258,9 +258,11 @@ def allow_python(workspace: Path) -> None:
 
     Through Kvist's own API: a permissions.json written by hand is someone else's and is ignored.
     """
+    from kernel.sandbox import workspace_state
     from kernel.sandbox.permission_policy import append_allow_rule
 
-    (workspace / ".kvist").mkdir(exist_ok=True)
+    # An owned folder: a .kvist made by hand would be a foreign one, and the core would ask about it.
+    workspace_state.ensure(workspace)
     append_allow_rule(workspace, f"{PYTHON} *")
 
 

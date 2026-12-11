@@ -421,6 +421,7 @@ def _run_session_op(args: argparse.Namespace) -> None:
 
     from kernel.session.durable_json import JsonStorageError
     from kernel.sandbox.redaction import sanitize_display_text
+    from kernel.sandbox import workspace_state
     from kernel.session.session_store import run_session_op
 
     text = (
@@ -429,6 +430,10 @@ def _run_session_op(args: argparse.Namespace) -> None:
         else None
     )
     try:
+        # A folder created here is owned. A foreign one is only displayed by these ops (the core asks about it
+        # before it trusts anything), so it is not refused.
+        if args.workspace and workspace_state.classify(args.workspace) == workspace_state.ABSENT:
+            workspace_state.ensure(args.workspace)
         payload = run_session_op(
             args.workspace,
             args.session_op,
@@ -438,7 +443,7 @@ def _run_session_op(args: argparse.Namespace) -> None:
             after=args.history_after,
             text=text,
         )
-    except (ValueError, JsonStorageError, OSError) as error:
+    except (ValueError, JsonStorageError, OSError, workspace_state.StateKeyError) as error:
         failure = {
             "ok": False,
             "error": sanitize_display_text(str(error).strip() or type(error).__name__),
@@ -810,6 +815,7 @@ from kernel.llm.llm_clients import (
     validate_omniroute_model_id,
 )
 from kernel.sandbox.redaction import sanitize_display_text
+from kernel.sandbox import workspace_state
 from kernel.sandbox.sandbox import NETWORK_UNENFORCED_NOTE, SandboxMode, network_isolation_available
 from kernel.llm.custom_provider import (
     CustomProviderError,
@@ -1009,6 +1015,21 @@ def resolve_workspace_path(raw_path: str | None = None) -> Path:
     if not candidate.is_dir():
         raise RuntimeError("Workspace path must be a directory.")
     return candidate
+
+
+def _ask_foreign_state_in_terminal(workspace: Path) -> bool:
+    """The yes/no question about a foreign .kvist, on the console; the end of input is no answer, never a "no"."""
+    print(workspace_state.QUESTION_TITLE)
+    print(workspace_state.QUESTION_BODY)
+    while True:
+        try:
+            reply = input("[y/n, д/н] > ").strip().casefold()
+        except EOFError as error:
+            raise workspace_state.ForeignStateError(workspace_state.refusal_message(workspace)) from error
+        if reply in ("y", "yes", "д", "да"):
+            return True
+        if reply in ("n", "no", "н", "нет"):
+            return False
 
 
 def multiline_input() -> str:
@@ -5340,6 +5361,8 @@ def main() -> None:
 
         try:
             workspace = resolve_workspace_path(args.workspace)
+            # revert writes on the host from the journal: a journal this computer's Kvist did not write never runs.
+            workspace_state.resolve_headless(workspace, quarantine_allowed=args.journal_op != "revert")
             if args.journal_op == "changes":
                 payload = {"ok": True, "report": build_diff_report(workspace)}
             else:
@@ -5407,10 +5430,11 @@ def main() -> None:
             if all(model_values)
             else None
         )
-        phone_link.start(args.workspace)
-
         def announce_phone_access(session) -> None:
             from kernel.protocol.frontend_protocol import NoticeEvent
+
+            # Only once the core has settled a foreign .kvist: the phone controller lists the workspace's sessions.
+            phone_link.start(args.workspace)
 
             note = phone_link.first_start_notice(os.environ.get("LANG", "").lower().startswith("ru"))
             if note:
@@ -5540,6 +5564,8 @@ def main() -> None:
 
     try:
         workspace_path = resolve_workspace_path(args.workspace)
+        # Before anything reads .kvist, SafeExecutor included (it loads the project's permissions).
+        workspace_state.resolve(workspace_path, _ask_foreign_state_in_terminal)
         executor = SafeExecutor(
             workspace=workspace_path,
             read_roots=tuple(args.allow_read),

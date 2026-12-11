@@ -8,6 +8,10 @@ description = "Kvist's headless session and config operations (--session-op, --c
 publish = false
 
 [dependencies]
+# The owner mark of a `.kvist` folder (owner.rs): HMAC-SHA256 over a random nonce.
+getrandom = "0.2.17"
+hmac = "0.13.0"
+sha2 = "0.11.2"
 regex = "1.13.1"
 # A provider's /models list and the OpenAI key check; rustls with its own roots, as the SDKs use certifi.
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }

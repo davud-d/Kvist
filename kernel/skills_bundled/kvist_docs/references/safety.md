@@ -83,6 +83,13 @@ Kvist obeys `permissions.json` (and `schedules.json`) only when Kvist wrote it: 
 person reads it and trusts it with `/permissions trust`. A file edited by hand, or written before this check
 existed, is untrusted until then. The agent never trusts a file for the person.
 
+The folder `.kvist` itself (sessions, memory, the undo journal) is checked the same way: Kvist marks the one it made
+with an `owner` file that only this computer's key (`state_key` beside `config.json`) can produce. A `.kvist` without a
+valid mark (cloned, unzipped, a symlink, or from before this check) is foreign, and Kvist asks once before reading it:
+yes keeps and trusts it, no moves it whole into `.kvist/foreign-<time>/` and starts clean (nothing is deleted). With nobody
+to ask (`--frontend stdio`, ACP, `run_task.py`, `--journal-op`, `--memory-op`, `--skill-op`, the ssh daemon) it refuses with
+exit code 2; `KVIST_FOREIGN_STATE=quarantine` sets it aside without asking. `/undo` never writes inside `.git`.
+
 ## Auto mode
 
 `/permissions auto on` (the person confirms a warning) lets a second model, the session's fast

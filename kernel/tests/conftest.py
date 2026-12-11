@@ -379,9 +379,27 @@ def trusted_python_path(tmp_path):
     return resolved
 
 
+def adopt_kvist(workspace) -> None:
+    """Treat a ``.kvist`` a test made or planted by hand as the person's own, the way answering YES does.
+
+    A link or a file named ``.kvist`` cannot be adopted; the test is then about what happens after the person decided,
+    so the folder is only marked decided for this process.
+    """
+    from kernel.sandbox import workspace_state
+
+    try:
+        if workspace_state.classify(workspace) == workspace_state.FOREIGN:
+            workspace_state.adopt(workspace)
+        else:
+            workspace_state.ensure(workspace)
+    except workspace_state.ForeignStateError:
+        workspace_state.mark_decided(workspace)
+
+
 @pytest.fixture
 def agent_factory(tmp_path):
     def build(**config_overrides):
+        adopt_kvist(tmp_path)
         config_values = {
             "persist_logs": False,
             "cache_enabled": True,

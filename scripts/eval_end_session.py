@@ -39,6 +39,7 @@ from kernel import end_session  # noqa: E402
 from kernel.agent.agent import LocalAgent  # noqa: E402
 from kernel.agent.agent_state import AgentConfig  # noqa: E402
 from kernel.sandbox.executor import SafeExecutor  # noqa: E402
+from kernel.sandbox import workspace_state  # noqa: E402
 from kernel.main import build_agent  # noqa: E402
 from kernel.context.system_context import ensure_workspace_instructions  # noqa: E402
 from kernel.tests.conftest import NullUI  # noqa: E402
@@ -253,6 +254,8 @@ def build_model_setup(spec: str) -> tuple[Any, AgentConfig, list[str]]:
 
 
 def open_agent(workspace: Path, client: Any, config: AgentConfig, ui: EstimateUI) -> LocalAgent:
+    # An eval has nobody to ask: a foreign .kvist refuses (or is set aside by KVIST_FOREIGN_STATE).
+    workspace_state.resolve(workspace, None)
     executor = SafeExecutor(workspace)
     ensure_workspace_instructions(workspace)
     return LocalAgent(client=client, executor=executor, config=replace(config), ui=ui)

@@ -48,6 +48,10 @@ class HelloEvent:
     # What /name saved, ``{"name": str, "form"?: "masculine"|"feminine"}``, for a frontend that greets the person
     # by name. Absent when no name is set.
     person: dict[str, str] | None = None
+    # True only on the early hello of a start in a folder whose .kvist is foreign: the core has no agent yet and asks
+    # one question (an input_request with purpose "foreign_state") before it reads anything; the real session follows
+    # as a ``session`` event. ``session`` is "" and ``has_checkpoint`` False in that hello.
+    state_pending: bool | None = None
     type: ClassVar[str] = "hello"
 
     def to_dict(self) -> dict:
@@ -81,6 +85,8 @@ class HelloEvent:
             payload["edit_mode"] = self.edit_mode
         if self.person is not None:
             payload["person"] = self.person
+        if self.state_pending:
+            payload["state_pending"] = True
         return payload
 
 

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.sandbox.executor import SafeExecutor
+from kernel.sandbox import workspace_state
 from kernel.protocol.frontend_protocol import FrontendChannel
 
 Launcher = Callable[[EventSession], None]
@@ -33,6 +34,8 @@ def make_session(
     """Wire the shared event pipeline and return a ready (un-submitted) session."""
     from kernel.main import build_agent  # lazy: avoids an import cycle with main
 
+    # Single-goal stdio: nobody to ask, so a foreign .kvist refuses (or is set aside by KVIST_FOREIGN_STATE).
+    workspace_state.resolve(workspace, None)
     channel = FrontendChannel()
     executor = SafeExecutor(workspace, approvals=EventApprovalGate(channel))
     agent, _config, _warnings = build_agent(

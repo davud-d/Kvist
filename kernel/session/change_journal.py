@@ -307,7 +307,9 @@ def clear_journal(workspace: Path) -> None:
 def journal_path_violation(workspace: Path, relative_path: str) -> str | None:
     """Cheap lexical/secret pre-check for a journal path (no fs binding).
 
-    Rejects boundary escapes, ``.kvist`` (case-insensitively) and secret paths.
+    Rejects boundary escapes, ``.kvist`` and ``.git`` (case-insensitively) and secret paths.
+    ``.git`` holds hooks and config that run on the host, so a journal entry (which may have arrived with a
+    cloned project) must never write there; ``.gitignore`` and the like are different names and stay allowed.
     Symlink/hardlink/identity enforcement is bound to the actual operation by
     the fd-relative primitives below, so this is only the first gate.
     """
@@ -317,7 +319,7 @@ def journal_path_violation(workspace: Path, relative_path: str) -> str | None:
     if any(part in ("..", ".") for part in candidate.parts):
         return "path traverses outside the workspace"
     if any(
-        part.casefold() == ".kvist" or is_secret_dir_name(part)
+        part.casefold() in (".kvist", ".git") or is_secret_dir_name(part)
         for part in candidate.parts
     ):
         return "path names protected internal or secret storage"

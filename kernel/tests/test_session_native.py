@@ -28,7 +28,7 @@ from typing import Any, Callable
 import pytest
 
 from kernel.config import user_config
-from kernel.sandbox import redaction
+from kernel.sandbox import redaction, workspace_state
 from kernel.sandbox.redaction import redact_value, sanitize_display_text
 from kernel.session import native
 from kernel.session.durable_json import JsonStorageError
@@ -50,6 +50,8 @@ def binary(monkeypatch) -> str:
 def python_op(workspace: Path, op: str, name: str | None = None, *, text: str | None = None, **cursors: int) -> dict:
     """One operation in Python, answered the way ``main._run_session_op`` prints it."""
     try:
+        if workspace_state.classify(workspace) == workspace_state.ABSENT:
+            workspace_state.ensure(workspace)
         return run_session_op(workspace, op, name, text=text, **cursors)
     except (ValueError, JsonStorageError, OSError) as error:
         return {"ok": False, "error": sanitize_display_text(str(error).strip() or type(error).__name__)}
@@ -99,7 +101,11 @@ def tree(workspace: Path) -> dict[str, Any]:
     for path in sorted(base.rglob("*")) if base.exists() else []:
         info = path.lstat()
         entry: dict[str, Any] = {"mode": oct(stat.S_IMODE(info.st_mode))}
-        if stat.S_ISREG(info.st_mode):
+        if path.parent == base and path.name == "owner":
+            # Its nonce is random on both sides: what must agree is that this computer's key vouches for it.
+            assert workspace_state.classify(workspace) == workspace_state.OWNED
+            entry["bytes"] = "<owner mark, verified>"
+        elif stat.S_ISREG(info.st_mode):
             raw = path.read_bytes()
             try:
                 entry["json"] = json.loads(raw)

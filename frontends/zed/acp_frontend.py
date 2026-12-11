@@ -1249,8 +1249,11 @@ class KvistAcpAgent:
         from kernel.protocol.event_session import EventApprovalGate, EventSession
         from kernel.protocol.event_stream_ui import EventStreamUI
         from kernel.sandbox.executor import SafeExecutor
+        from kernel.sandbox import workspace_state
         from kernel.protocol.frontend_protocol import FrontendChannel
 
+        # No one to ask over ACP: a foreign .kvist refuses (or is set aside by KVIST_FOREIGN_STATE).
+        workspace_state.resolve(workspace, None)
         build_agent_fn = self._build_agent_fn or _default_build_agent()
         channel = FrontendChannel()
         ui = EventStreamUI(channel)

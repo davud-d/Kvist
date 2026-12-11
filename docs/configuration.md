@@ -267,6 +267,16 @@ approvals are refused. `fetch_url` opens well-known documentation hosts without
 asking; for any other host it asks once: yes, always yes for this host (saved as
 `web_domains`), or no.
 
+`<workspace>/.kvist/` itself can arrive with a project too (sessions, memory, the undo journal), so Kvist marks the
+folder it made with an `owner` file whose HMAC only this computer's key (`state_key`, beside `config.json`, private) can
+produce. A `.kvist` without a valid mark (cloned, unzipped, or from before this check; also a symlink or a file of that
+name) is foreign: before anything reads it, Kvist asks once whether to keep and trust it (yes: it is marked, no: it is
+moved whole into the new `.kvist/foreign-<time>/`, nothing is deleted). Where nobody can be asked (`--frontend stdio`,
+ACP, `run_task.py`, `--journal-op`, `--memory-op`, `--skill-op`, the ssh daemon) the start is refused with exit code 2, or,
+with `KVIST_FOREIGN_STATE=quarantine`, the folder is set aside without asking (the cloud runner and `run_task.py
+--container` do). `--journal-op revert` never acts on a foreign folder. `~/.kvist` itself is Kvist's own and is never moved.
+Whatever the journal says, `/undo` and `/revert` never write inside a `.git` folder.
+
 `/permissions` manages the rules (the model cannot reach the file):
 
 | Command | Effect |

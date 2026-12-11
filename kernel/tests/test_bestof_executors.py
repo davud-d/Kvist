@@ -27,7 +27,7 @@ from kernel.bestof.styles import styles_for
 from kernel.protocol.protocol import Action, AgentCommand
 from kernel.sandbox.approvals import DenyApprovalGate
 from kernel.sandbox.executor import ExecutionResult, SafeExecutor
-from kernel.tests.conftest import NullUI
+from kernel.tests.conftest import NullUI, adopt_kvist
 
 RUN_ID = "run1"
 
@@ -828,6 +828,7 @@ def kvist_folder(tmp_path):
     (folder / "a.txt").write_text("hello\n", encoding="utf-8")
     (folder / ".kvist" / "secret.txt").write_text("internal\n", encoding="utf-8")
     (tmp_path / "outer" / ".kvist" / "sessions.txt").write_text("the user's own\n", encoding="utf-8")
+    adopt_kvist(folder)
     return folder
 
 

@@ -30,6 +30,7 @@ from kernel.protocol.parser import (
 from kernel.sandbox.executor import SafeExecutor
 from kernel.session.session_usage import UsageTotals
 from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command
+from kernel.tests.conftest import adopt_kvist
 from kernel.tests.test_event_stdio_multi import _Collector, _ScriptedReader
 from kernel.tests.test_plan_mode import PlanUI
 
@@ -64,6 +65,7 @@ def repo(tmp_path, tmp_path_factory, monkeypatch) -> Path:
 
 def make_agent(workspace: Path, ui=None, *, language: str = "en", follow_up: bool = True) -> LocalAgent:
     """A coder agent in the middle of the person's message ``TASK``, as ``_run_turn`` leaves it."""
+    adopt_kvist(workspace)  # an earlier agent in the same folder created .kvist directly, not through an entry point
     agent = LocalAgent(
         client=FakeLLMClient(),
         executor=SafeExecutor(workspace),

@@ -48,12 +48,18 @@ def _executor(workspace: Path, container: bool):
 def main() -> int:
     args = _parse_args()
     from kernel.main import build_agent
+    from kernel.sandbox import workspace_state
     from kernel.sandbox.sandbox import running_in_container
 
     if args.container and not running_in_container():
         print("--container refused: this process is not inside a Docker or Podman container.", file=sys.stderr)
         return 2
-    executor = _executor(Path(args.workspace).resolve(), args.container)
+    workspace = Path(args.workspace).resolve()
+    if args.container:
+        # A benchmark task's container is thrown away and nobody is there to ask: a foreign .kvist is set aside.
+        os.environ.setdefault(workspace_state.FOREIGN_STATE_ENV, "quarantine")
+    workspace_state.resolve_headless(workspace)
+    executor = _executor(workspace, args.container)
     models = {"fast": args.model, "smart": args.model} if args.model else None
     agent, _config, warnings = build_agent(
         executor=executor,

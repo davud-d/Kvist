@@ -14,6 +14,7 @@ use crate::error::{OpError, Result};
 use crate::input_history;
 use crate::journal::{self, DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT};
 use crate::json::{Object, Value};
+use crate::owner;
 use crate::pytext;
 use crate::sessions;
 use crate::usage::{self, Usage};
@@ -124,6 +125,8 @@ pub struct Store {
 impl Store {
     pub fn open(workspace: &str) -> Result<Store> {
         let workspace = resolve_workspace(workspace)?;
+        // Before anything touches `.kvist`: a folder this program creates carries the owner mark.
+        owner::ensure_state_folder(&workspace)?;
         let mut warnings = Vec::new();
         let current = sessions::load_active(&workspace, &mut warnings)?;
         Ok(Store { workspace, current, warnings })
@@ -329,7 +332,9 @@ pub fn run(request: &Request, text: impl FnOnce() -> String) -> Result<Object> {
         return Ok(succeeded(Object::from_pairs(vec![("entries".to_string(), Value::Array(entries))])));
     }
     if op == "input-history-add" {
-        input_history::add(&resolve_workspace(workspace)?, &text());
+        let workspace = resolve_workspace(workspace)?;
+        owner::ensure_state_folder(&workspace)?;
+        input_history::add(&workspace, &text());
         return Ok(succeeded(Object::new()));
     }
     let mut store = Store::open(workspace)?;

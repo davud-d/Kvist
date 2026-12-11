@@ -24,10 +24,14 @@ def _serve_daemon(args: argparse.Namespace) -> None:
     from kernel.main import STDIO_COMMANDS, build_agent
     from kernel.protocol.event_stdio import launch_multi
     from kernel.ssh.daemon import run_daemon
+    from kernel.sandbox import workspace_state
 
     workspace = _server_workspace(args)
     if not os.path.isdir(workspace):
         raise RemoteError(f"{workspace} is not a folder on this machine.")
+    # The daemon outlives any one frontend and its dialogs are not kept before an agent exists, so it cannot ask
+    # about a foreign .kvist: it refuses here (the person sees it on the ssh stderr) or sets it aside by KVIST_FOREIGN_STATE.
+    workspace_state.resolve(workspace, None)
     models = {"fast": args.fast_model, "smart": args.smart_model} if args.fast_model and args.smart_model else None
     serve = functools.partial(
         launch_multi,

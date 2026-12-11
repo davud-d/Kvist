@@ -239,6 +239,8 @@ class TaskProcess:
                 # A second model answers the approvals it can; the customer is asked only when it cannot decide.
                 "AGENT_AUTO_APPROVAL": "1",
                 "AGENT_SANDBOX_NET": "allow",
+                # Nobody is at a terminal to answer about a .kvist that came with a cloned repo: it is set aside.
+                "KVIST_FOREIGN_STATE": "quarantine",
             }
         )
         env.update(self.config.kvist_env)

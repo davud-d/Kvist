@@ -10,11 +10,13 @@ real workspace agent to ``sys.stdin``/``sys.stdout``.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import queue
 import sys
 import threading
+import uuid
 from contextlib import redirect_stdout
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,9 +29,11 @@ from kernel.session.session_titler import known_session_title
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.sandbox.executor import SafeExecutor
+from kernel.sandbox import workspace_state
 from kernel.protocol.frontend_protocol import (
     FrontendChannel,
     HelloEvent,
+    InputRequestEvent,
     InputResponse,
     SessionEvent,
     WakeEvent,
@@ -632,8 +636,12 @@ def serve_session_multi(
     rebuild: Callable[..., tuple] | None = None,
     resume: bool | str = False,
     wake: bool = False,
+    state_announced: bool = False,
 ) -> None:
     """Multi-turn stdio lifecycle: one hello, one reader, one run per goal line.
+
+    ``state_announced``: a hello already went out (the early one of ``_ask_foreign_state``), so the real session
+    is told with a ``session`` event instead of a second hello.
 
     With ``wake`` the frontend handles turns it did not start: helpers and
     background jobs outlive a final answer, and when one ends on its own the
@@ -672,7 +680,11 @@ def serve_session_multi(
     # and a job finishing first must still find somewhere to report itself.
     if wake:
         session.agent.wake_listener = lambda: _queue_wake(goal_queue, gate)
-    out_stream.write(json.dumps(hello.to_dict()) + "\n")
+    if state_announced:
+        announcement = SessionEvent(hello.session or "", bool(hello.has_checkpoint)).to_dict()
+    else:
+        announcement = hello.to_dict()
+    out_stream.write(json.dumps(announcement) + "\n")
     out_stream.flush()
     _write_manifest(out_stream, served, workspace=_workspace_of(session.agent))
     # After hello: the interface is up, and a later provider switch need not wait for an SDK.
@@ -755,6 +767,8 @@ def launch(
             "Run Kvist once in an interactive terminal first."
         )
 
+    # One goal and nobody to answer a question: a foreign .kvist refuses (or is set aside by the environment).
+    workspace_state.resolve(workspace, None)
     with redirect_stdout(sys.stderr):
         channel = FrontendChannel()
         ui = EventStreamUI(channel)
@@ -829,6 +843,17 @@ def launch_multi(
             "Run Kvist once in an interactive terminal first."
         )
 
+    # Before anything reads or writes .kvist (the executor reads its permissions as it is built).
+    source, state_announced = _settle_workspace_state(
+        workspace,
+        source,
+        destination,
+        provider_override=provider_override,
+        models_override=models_override,
+        routed_role=routed_role,
+        approval_mode=approval_mode,
+        commands=sorted({*(commands or {}), "resume", *TURN_COMMANDS}),
+    )
     with redirect_stdout(sys.stderr):
         channel = FrontendChannel()
         ui = EventStreamUI(channel)
@@ -896,7 +921,108 @@ def launch_multi(
             rebuild=rebuild,
             resume=resume,
             wake=wake,
+            state_announced=state_announced,
         )
+
+
+def _settle_workspace_state(
+    workspace: str,
+    source,
+    out_stream,
+    *,
+    provider_override: str | None,
+    models_override: dict[str, str] | None,
+    routed_role: str | None,
+    approval_mode: str,
+    commands: list[str],
+):
+    """Make ``.kvist`` safe to use; returns the input to read goals from and whether a hello already went out.
+
+    Owned and absent folders are quiet (an absent one gets an owned ``.kvist``) and the stream is untouched. A foreign
+    one is asked about, unless the environment says to set it aside.
+    """
+    state = workspace_state.classify(workspace)
+    if state != workspace_state.FOREIGN or os.environ.get(workspace_state.FOREIGN_STATE_ENV, "").strip().casefold() == "quarantine":
+        workspace_state.resolve(workspace, None)
+        return source, False
+    if workspace_state.is_decided(workspace):
+        return source, False
+    return _ask_foreign_state(
+        workspace, source, out_stream,
+        provider_override=provider_override, models_override=models_override,
+        routed_role=routed_role, approval_mode=approval_mode, commands=commands,
+    ), True
+
+
+def _ask_foreign_state(
+    workspace: str,
+    source,
+    out_stream,
+    *,
+    provider_override: str | None,
+    models_override: dict[str, str] | None,
+    routed_role: str | None,
+    approval_mode: str,
+    commands: list[str],
+):
+    """Ask the person about a foreign ``.kvist`` before an agent exists; returns the input with what was read replayed.
+
+    Three frontends wait for ``hello`` before they draw anything, so it goes first, built from the config alone and
+    marked ``state_pending``. Lines that are not the answer (a goal typed early, a cancel) are kept and replayed to
+    the normal reader. No timeout: only an answer decides, and the end of input leaves everything as it was.
+    """
+    from kernel.config.user_config import get_saved_models, get_saved_provider, get_saved_reasoning_effort
+
+    provider = provider_override or os.getenv("AGENT_LLM_PROVIDER") or get_saved_provider()
+    hello = HelloEvent(
+        provider=provider,
+        models=models_override or get_saved_models(provider),
+        role=routed_role or "auto",
+        approval_mode=approval_mode,
+        session="",
+        has_checkpoint=False,
+        effort=get_saved_reasoning_effort(),
+        commands=commands,
+        kvist_version=kvist_version(),
+        workspace=str(workspace),
+        state_pending=True,
+    )
+    request_id = uuid.uuid4().hex
+    question = InputRequestEvent(
+        request_id=request_id,
+        kind="confirm",
+        title=workspace_state.QUESTION_TITLE,
+        body=workspace_state.QUESTION_BODY,
+        purpose="foreign_state",
+    )
+    for event in (hello, question):
+        out_stream.write(json.dumps(event.to_dict()) + "\n")
+        out_stream.flush()
+    held: list[str] = []
+    answer: bool | None = None
+    for line in source:
+        data = _json_object(line)
+        if data is None or data.get("request_id") != request_id:
+            held.append(line)
+            continue
+        if isinstance(data.get("approved"), bool):
+            answer = data["approved"]
+            break
+    if answer is None:
+        raise workspace_state.ForeignStateError(workspace_state.refusal_message(workspace))
+    if answer:
+        workspace_state.adopt(workspace)
+    else:
+        workspace_state.quarantine(workspace)
+    return itertools.chain(held, source)
+
+
+def _json_object(line: str) -> dict | None:
+    try:
+        data = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _parse_args(argv: list[str]) -> tuple[str, str]:
