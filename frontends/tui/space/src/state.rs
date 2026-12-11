@@ -189,6 +189,9 @@ pub struct Session {
     pub commands: Vec<String>,
     pub closed: Option<String>,
     pub ready: bool,
+    /// The early `hello` of a foreign `.kvist` had no session: the first `session` event only names it, and what the
+    /// person typed while the question was open stays on the screen.
+    state_pending: bool,
     /// Roles asked for by `helper start` calls whose helper has not appeared yet.
     pending_roles: VecDeque<String>,
     /// Bumped on every change, so the drawing knows when to lay out again.
@@ -367,6 +370,7 @@ impl Session {
         self.role = text_of(event, "role");
         self.effort = text_of(event, "effort");
         self.name = text_of(event, "session");
+        self.state_pending = event.get("state_pending").and_then(Value::as_bool) == Some(true);
         self.location = text_of(event, "location");
         self.commands = event
             .get("commands")
@@ -763,10 +767,15 @@ impl Session {
 
     fn session(&mut self, event: &Value) -> Vec<Effect> {
         let name = text_of(event, "session");
-        let switched = !name.is_empty() && name != self.name;
+        // Naming the session after a foreign-state question is not a switch: nothing is cleared, nothing reloaded.
+        let named = self.state_pending && !name.is_empty();
+        let switched = !name.is_empty() && name != self.name && !named;
+        if named || switched {
+            self.state_pending = false;
+            self.name = name.clone();
+        }
         if switched {
             self.clear();
-            self.name = name.clone();
         }
         if event.get("closed").and_then(Value::as_bool) == Some(true) {
             self.closed = Some(text_of(event, "closed_notice"));
@@ -1075,6 +1084,22 @@ mod tests {
         let effects = s.apply(&json!({"type": "session", "session": "b"}), Instant::now(), false);
         assert_eq!(effects, [Effect::Switched("b".into())]);
         assert!(s.items.is_empty());
+    }
+
+    #[test]
+    fn the_session_after_a_foreign_state_question_names_the_session_and_keeps_what_was_typed() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "hello", "session": "", "has_checkpoint": false, "state_pending": true, "commands": ["new"]}),
+            json!({"type": "input_request", "request_id": "q", "kind": "confirm", "purpose": "foreign_state", "title": "Foreign history"}),
+        ]);
+        assert!(s.ready && s.name.is_empty() && s.asks.len() == 1);
+        s.items.push(Item::User("goal typed early".into()));
+        let effects = s.apply(&json!({"type": "session", "session": "real-1", "has_checkpoint": false}), Instant::now(), false);
+        assert!(effects.is_empty(), "no history is loaded for the first name");
+        assert_eq!((s.name.as_str(), s.items.len()), ("real-1", 1));
+        let effects = s.apply(&json!({"type": "session", "session": "real-2"}), Instant::now(), false);
+        assert_eq!(effects, [Effect::Switched("real-2".into())], "a later change is a switch again");
     }
 
     #[test]

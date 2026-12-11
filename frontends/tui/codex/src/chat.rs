@@ -912,4 +912,31 @@ mod tests {
         assert!(lines[0].contains(strings().added) && lines[0].contains("+2"), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("one")) && !lines.iter().any(|l| l.contains("b/b.py")), "{lines:?}");
     }
+
+    /// Every goal waits for this question on a folder whose `.kvist` is not Kvist's own: the early hello has no
+    /// session, the confirm can be answered, and the `session` event after it names the real one.
+    #[test]
+    fn a_foreign_state_question_is_answered_and_the_session_arrives_after_it() {
+        use crate::app_event::AppEvent;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, false, PathBuf::from("/w"), false);
+        chat.on_core_event(&json!({"type": "hello", "protocol_version": 1, "session": "", "has_checkpoint": false,
+            "state_pending": true, "models": {"smart": "m"}, "commands": ["new", "resume"]}));
+        chat.on_core_event(&json!({"type": "input_request", "request_id": "q", "kind": "confirm", "purpose": "foreign_state",
+            "title": "Foreign history", "body": "Keep it?"}));
+        assert!(!chat.bottom_pane.no_modal_or_popup_active(), "the question is on screen");
+        chat.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        let mut answers = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let AppEvent::SendToCore(value) = event {
+                answers.push(value);
+            }
+        }
+        assert_eq!(answers, [json!({"request_id": "q", "approved": true, "remember": false})]);
+        assert!(chat.bottom_pane.no_modal_or_popup_active());
+        chat.on_core_event(&json!({"type": "manifest", "commands": []}));
+        chat.on_core_event(&json!({"type": "session", "session": "real-1", "has_checkpoint": false}));
+        assert!(chat.session_shown && !chat.turn_running);
+    }
 }

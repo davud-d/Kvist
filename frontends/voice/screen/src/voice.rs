@@ -3180,6 +3180,29 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_state_question_is_answered_and_the_held_new_follows_the_real_session() {
+        let now = Instant::now();
+        let mut voice = voice();
+        voice.on_core(&json!({"type": "hello", "provider": "deepseek", "models": {"fast": "flash"}, "session": "",
+            "has_checkpoint": false, "state_pending": true}), now);
+        // The core holds this line until the question is answered, then replays it.
+        assert_eq!(voice.take_outbox(), vec![Out::Core(json!({"type": "command", "name": "new", "args": []}))]);
+        assert!(voice.session.is_empty());
+        voice.on_core(&json!({"type": "input_request", "request_id": "q", "kind": "confirm", "purpose": "foreign_state",
+            "title": "Foreign history", "body": "Keep it?"}), now);
+        assert!(voice.ask.is_some(), "the question is on screen");
+        voice.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), now);
+        voice.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), now);
+        assert_eq!(voice.take_outbox(), vec![Out::Core(json!({"request_id": "q", "approved": true, "remember": false}))]);
+        voice.on_core(&json!({"type": "session", "session": "chat-1", "has_checkpoint": false}), now);
+        assert_eq!((voice.session.as_str(), voice.session_id.as_str()), ("chat-1", "chat-1"));
+        voice.on_core(&json!({"type": "command_result", "name": "new", "ok": true, "message": "Session chat-2 created.",
+            "effects": {"changed": true, "session": "chat-2"}}), now);
+        assert_eq!(voice.session_id, "chat-2");
+        assert!(voice.toast.is_none());
+    }
+
+    #[test]
     fn session_names_come_from_the_core() {
         let now = Instant::now();
         let mut voice = voice();

@@ -2665,6 +2665,22 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_state_question_opens_after_the_early_hello_and_the_session_event_names_the_session() {
+        let mut app = app();
+        let now = Instant::now();
+        app.on_core(&json!({"type": "hello", "protocol_version": 1, "session": "", "has_checkpoint": false, "state_pending": true}), now);
+        assert!(app.session.ready && app.session_id.is_empty());
+        app.on_core(
+            &json!({"type": "input_request", "request_id": "q", "kind": "confirm", "purpose": "foreign_state", "title": "Foreign history", "body": "Keep it?"}),
+            now,
+        );
+        assert!(matches!(app.modal, Some(Modal::Ask(Some(_)))), "the question is on screen");
+        app.on_core(&json!({"type": "session", "session": "real-1", "has_checkpoint": false}), now);
+        assert_eq!(app.session_id, "real-1");
+        assert!(app.session.items.is_empty() && !app.session.busy);
+    }
+
+    #[test]
     fn the_core_asking_to_start_again_elsewhere_leaves_the_launcher_a_note_and_ends_this_interface() {
         let mut app = app();
         let now = Instant::now();

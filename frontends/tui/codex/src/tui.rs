@@ -245,6 +245,11 @@ pub struct FrameRequester {
     frame_schedule_tx: tokio::sync::mpsc::UnboundedSender<Instant>,
 }
 impl FrameRequester {
+    /// A requester whose frames go nowhere, for tests that build widgets without a terminal.
+    #[cfg(test)]
+    pub fn detached() -> FrameRequester {
+        FrameRequester { frame_schedule_tx: tokio::sync::mpsc::unbounded_channel().0 }
+    }
     pub fn schedule_frame(&self) {
         let _ = self.frame_schedule_tx.send(Instant::now());
     }

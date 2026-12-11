@@ -40,6 +40,12 @@ internal fun goalLine(goal: String): String? {
 }
 
 /**
+ * Whether stopping the core answers an open request "no". The question about a foreign `.kvist` is the exception:
+ * a "no" there sets the folder's history aside, while a closed stdin leaves everything as it was (UI_API.md §8).
+ */
+internal fun deniedOnStop(purpose: String?): Boolean = purpose != "foreign_state"
+
+/**
  * The core as a child process in mode B (`--frontend stdio-multi`): NDJSON events on
  * stdout, goals and replies on stdin. A Kotlin port of the shared `src/core.ts`.
  */
@@ -51,6 +57,7 @@ class KvistCoreProcess(
 ) {
     private val lock = Any()
     private val pending = ConcurrentHashMap<String, String>()
+    private val keptOnStop = ConcurrentHashMap.newKeySet<String>()
     private var process: Process? = null
     private var stdin: Writer? = null
     @Volatile private var stopping = false
@@ -99,6 +106,7 @@ class KvistCoreProcess(
     // Approvals are fail-closed: only a literal `true` approves, and `remember` travels only with it.
     fun respond(requestId: String, answer: Any?, remember: Boolean) {
         val kind = pending.remove(requestId) ?: return
+        keptOnStop.remove(requestId)
         val reply = JsonObject()
         reply.addProperty("request_id", requestId)
         if (kind == "confirm") {
@@ -150,12 +158,14 @@ class KvistCoreProcess(
 
     private fun denyPending() {
         for ((id, kind) in pending) {
+            if (id in keptOnStop) continue
             val reply = JsonObject()
             reply.addProperty("request_id", id)
             if (kind == "confirm") reply.addProperty("approved", false) else reply.add("value", null)
             tryWriteLine(reply.toString())
         }
         pending.clear()
+        keptOnStop.clear()
     }
 
     private fun readEvents(child: Process) {
@@ -180,6 +190,7 @@ class KvistCoreProcess(
             stdin = null
         }
         pending.clear()
+        keptOnStop.clear()
         listener.onExit(code, stopping)
     }
 
@@ -206,7 +217,10 @@ class KvistCoreProcess(
         if (type == "input_request") {
             val id = event.stringField("request_id")
             val kind = event.stringField("kind")
-            if (id != null && kind != null) pending[id] = kind
+            if (id != null && kind != null) {
+                pending[id] = kind
+                if (!deniedOnStop(event.stringField("purpose"))) keptOnStop += id
+            }
         }
         listener.onEvent(event)
         return true
