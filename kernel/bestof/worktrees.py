@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
+from kernel.sandbox.terminal_git import git_config_keys
+
 _logger = logging.getLogger(__name__)
 
 RUN_FILE = "run.json"
@@ -197,6 +199,83 @@ def _no_hooks_dir() -> Path:
         return _NO_HOOKS[0]
 
 
+# Subcommands that can reach a clean/smudge/process filter (they stage or check files out) or the signer.
+_FILTER_REACHING = frozenset({"add", "read-tree", "restore", "apply", "update-index", "checkout", "diff", "diff-tree"})
+_FILTER_KEY_PREFIXES = ("filter.", "include.", "includeif.")
+_GPG_KEY = re.compile(r"gpg\.(?:[^.]+\.)?(?:program|defaultkeycommand)")
+
+
+def _subcommand(args: Sequence[str]) -> str:
+    """The git subcommand of `args`, past any leading `-c name=value` pairs."""
+    position = 0
+    while position + 1 < len(args) and args[position] == "-c":
+        position += 2
+    return args[position] if position < len(args) else ""
+
+
+def _repository_config_paths(cwd: Path) -> list[Path]:
+    """The repository-local config files git reads from `cwd`: common, per-gitdir and per-worktree ones."""
+    done = subprocess.run(
+        ["git", "rev-parse", "--git-dir", "--git-common-dir"], cwd=cwd, env=_git_environment(None),
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT, check=False,
+    )
+    directories = _message(done.stdout).splitlines()
+    if done.returncode != 0 or len(directories) != 2:
+        # preflight already found the repository, so not finding its config means we cannot vouch for it.
+        raise BestOfRefused(_both(
+            f"Cannot locate the repository config in {cwd}, so its helpers cannot be checked",
+            f"Не удаётся найти конфиг репозитория в {cwd}, поэтому проверить его помощников нельзя",
+        ))
+    git_dir, common_dir = (Path(cwd) / line for line in directories)
+    candidates = (common_dir / "config", git_dir / "config", git_dir / "config.worktree")
+    return [path for path in dict.fromkeys(candidates) if path.exists() or path.is_symlink()]
+
+
+def _config_keys(config: Path, content: str) -> list[str]:
+    try:
+        return git_config_keys(content)
+    except ValueError as error:
+        raise BestOfRefused(_both(
+            f"Cannot parse the repository config {config}: {error}",
+            f"Не удаётся разобрать конфиг репозитория {config}: {error}",
+        )) from error
+
+
+def _refuse_repository_helpers(cwd: Path, args: Sequence[str]) -> None:
+    """Refuse a repository whose own config names a program git would run on the host, outside the sandbox.
+
+    The sandboxed model can write .git/config, so only the person's global and system config are trusted.
+    """
+    subcommand = _subcommand(args)
+    adds_worktree = subcommand == "worktree" and "add" in args
+    signs = subcommand == "commit-tree" and "-S" in args
+    if subcommand not in _FILTER_REACHING and not adds_worktree and not signs:
+        return
+    for config in _repository_config_paths(cwd):
+        try:
+            content = config.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise BestOfRefused(_both(
+                f"Cannot read the repository config {config}: {error}",
+                f"Не удаётся прочитать конфиг репозитория {config}: {error}",
+            )) from error
+        keys = _config_keys(config, content)
+        if any(key.startswith(_FILTER_KEY_PREFIXES) for key in keys):
+            raise BestOfRefused(_both(
+                f"The repository config {config} declares a filter or an include; git would run its program outside "
+                f"the sandbox, so best-of is refused. Remove the [filter]/[include] section or move it to your global config",
+                f"Конфиг репозитория {config} задаёт filter или include; git запустил бы их программу вне песочницы, "
+                f"поэтому best-of отклонён. Убери секцию [filter]/[include] или перенеси её в глобальный конфиг",
+            ))
+        if signs and any(_GPG_KEY.fullmatch(key) for key in keys):
+            raise BestOfRefused(_both(
+                f"The repository config {config} sets a [gpg] program; git would run it outside the sandbox, "
+                f"so best-of is refused. Move gpg.program to your global config",
+                f"Конфиг репозитория {config} задаёт программу в [gpg]; git запустил бы её вне песочницы, "
+                f"поэтому best-of отклонён. Перенеси gpg.program в глобальный конфиг",
+            ))
+
+
 def _git(
     cwd: Path,
     *args: str,
@@ -204,7 +283,12 @@ def _git(
     stdin: bytes | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[bytes]:
-    command = ["git", "-c", "core.quotepath=off", "-c", f"core.hooksPath={_no_hooks_dir()}", *args]
+    _refuse_repository_helpers(cwd, args)
+    # fsmonitor and alternateRefsCommand are program names in the repository's own config: switch them off.
+    command = [
+        "git", "-c", "core.quotepath=off", "-c", f"core.hooksPath={_no_hooks_dir()}",
+        "-c", "core.fsmonitor=false", "-c", "core.alternateRefsCommand=", *args,
+    ]
     # Without input git must not inherit this process's stdin: on Windows the core's own thread is blocked
     # reading that pipe (the frontend's channel), and a child touching the same pipe waits until a line
     # arrives. A Windows runner sat in the first `git rev-parse` of a turn for the whole 600 s.
@@ -324,6 +408,8 @@ def preflight(workspace: Path) -> Preflight:
     operation = _operation_in_progress(repo_root)
     if operation is not None:
         raise BestOfRefused(_in_progress_message(operation))
+    _refuse_repository_helpers(repo_root, ("add",))
+    _refuse_repository_helpers(repo_root, ("commit-tree", "-S"))
     return Preflight(repo_root, workspace_rel, _message(branch.stdout), _message(head.stdout))
 
 
@@ -597,7 +683,7 @@ def _recorded(run: RunInfo, executor_id: str) -> str:
 
 def summary(run: RunInfo, executor_id: str) -> DiffSummary:
     result = _recorded(run, executor_id)
-    base = ["diff", "--no-renames", "--no-ext-diff"]
+    base = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv"]
     numstat = _git(run.repo_root, *base, "--numstat", "-z", run.snapshot, result).stdout
     stat = _out(run.repo_root, *base, "--stat=200", run.snapshot, result)
     files: list[FileChange] = []
@@ -614,7 +700,7 @@ def full_diff(run: RunInfo, executor_id: str, path: str | None = None, limit: in
     if limit <= 0:
         raise ValueError("limit must be positive")
     result = _recorded(run, executor_id)
-    args = ["diff", "--no-renames", "--no-ext-diff", "--no-color", run.snapshot, result]
+    args = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", run.snapshot, result]
     if path is not None:
         args += ["--", path]
     raw = _git(run.repo_root, *args, env={"GIT_LITERAL_PATHSPECS": "1"}).stdout
@@ -650,7 +736,7 @@ def _require_user_identity(repo_root: Path) -> None:
 
 
 def _changes(repo_root: Path, snapshot: str, result: str) -> list[tuple[str, str]]:
-    raw = _git(repo_root, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", snapshot, result).stdout
+    raw = _git(repo_root, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", snapshot, result).stdout
     tokens = _paths(raw)
     return list(zip(tokens[0::2], tokens[1::2], strict=True))
 
@@ -670,7 +756,7 @@ def _paths_changed_since_snapshot(repo_root: Path, snapshot: str, changes: Seque
         )
         _git(repo_root, "update-index", "--add", "-z", "--index-info", env=env, stdin=listing)
         done = _git(repo_root, "-c", "diff.autoRefreshIndex=true", "diff", "--name-only", "-z", "--no-renames",
-                    "--no-ext-diff", env=env)
+                    "--no-ext-diff", "--no-textconv", env=env)
     return changed + _paths(done.stdout)
 
 
@@ -685,7 +771,7 @@ def _apply_to_head(repo_root: Path, head: str, snapshot: str, result: str, paths
     """Tree of the user's HEAD with the winner's change S..W laid over it; the working tree is not used."""
     # diff-tree, not diff: no textconv or external driver may rewrite a patch that git apply has to read back.
     patch = _git(
-        repo_root, "diff-tree", "-p", "-r", "--binary", "--no-renames", "--no-ext-diff", "-U3",
+        repo_root, "diff-tree", "-p", "-r", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "-U3",
         "--src-prefix=a/", "--dst-prefix=b/", snapshot, result,
     ).stdout
     with tempfile.TemporaryDirectory(prefix="kvist-bestof-") as folder:

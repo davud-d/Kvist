@@ -211,6 +211,22 @@ def test_linked_worktree_common_filter_config_is_hard_denied(tmp_path, monkeypat
     assert approvals == []
 
 
+def test_filter_config_behind_a_utf8_bom_is_hard_denied(tmp_path, monkeypatch):
+    git_dir = tmp_path / ".git"
+    git_dir.mkdir()
+    (git_dir / "config").write_bytes(b'\xef\xbb\xbf[filter "fixture"]\n\tclean = ./helper\n')
+    executor = TerminalExecutor(tmp_path)
+    executor._request_user_approval = lambda command, reason: True
+    monkeypatch.setattr(
+        terminal_module.subprocess,
+        "Popen",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("subprocess reached")),
+    )
+
+    with pytest.raises(HardDenyError, match="worktree filters"):
+        executor.run(["git", "status"])
+
+
 def test_linked_worktree_common_config_mutation_invalidates_approval(tmp_path, monkeypatch):
     worktree = tmp_path / "linked"
     git_dir = tmp_path / ".git" / "worktrees" / "linked"

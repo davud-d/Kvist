@@ -2,7 +2,9 @@
 """Git argument hardening and repository configuration checks for read-only git commands."""
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 from kernel.sandbox.command_policy import (
@@ -44,6 +46,36 @@ def _git_config_section_values(content: str, section: str, key: str) -> list[str
     for match in section_pattern.finditer(content):
         values.extend(value.group(1) for value in key_pattern.finditer(match.group(1)))
     return values
+
+
+# Bound at import: callers that guard subprocess.Popen to prove a command was never launched must not trip
+# over this parser, which runs before the decision to launch anything.
+_PARSER_SPAWN = subprocess.Popen
+
+
+def git_config_keys(content: str) -> list[str]:
+    """Canonical lower-cased key names of a config file's text, as git itself parses it.
+
+    A regex over the text misses what git accepts (a UTF-8 BOM, `[gpg.ssh]` old-style subsections), so git does
+    the parsing; it executes nothing and reads no other file. ValueError when git cannot parse it: callers fail closed.
+    """
+    try:
+        with _PARSER_SPAWN(
+            ["git", "config", "--file", "-", "--no-includes", "--name-only", "--list"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**os.environ, "LC_ALL": "C"},
+        ) as process:
+            stdout, stderr = process.communicate(content.encode("utf-8"), timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"cannot run git to parse the configuration: {error}") from error
+    if process.returncode != 0:
+        raise ValueError(stderr.decode("utf-8", errors="replace").strip() or "git cannot parse the configuration")
+    return stdout.decode("utf-8", errors="replace").splitlines()
+
+
+def git_config_declares_filter_or_include(content: str) -> bool:
+    """True when a repository config declares a filter or pulls in more config: both can run a program."""
+    return any(key.startswith(("filter.", "include.", "includeif.")) for key in git_config_keys(content))
 
 
 def _harden_git_arguments(args: list[str]) -> list[str]:
@@ -212,7 +244,13 @@ class GitValidationMixin:
             return
         for config in self._git_configuration_paths(git_dir):
             content = self._read_git_configuration(config)
-            if re.search(r"(?im)^\s*\[\s*(?:filter|include|includeIf)\b", content):
+            try:
+                declares = git_config_declares_filter_or_include(content)
+            except ValueError as error:
+                raise HardDenyError(
+                    f"Hard security denial: cannot parse Git configuration: {error}"
+                ) from error
+            if declares:
                 raise HardDenyError(
                     "Hard security denial: Git worktree filters/includes may execute helpers"
                 )
@@ -257,7 +295,8 @@ class GitValidationMixin:
                 )
             if resolved.stat().st_size > 1024 * 1024:
                 raise HardDenyError("Hard security denial: Git configuration is too large")
-            return resolved.read_text(encoding="utf-8", errors="strict")
+            # git skips a leading BOM; the regex checks below would not.
+            return resolved.read_text(encoding="utf-8", errors="strict").removeprefix("\ufeff")
         except HardDenyError:
             raise
         except (OSError, UnicodeError) as error:

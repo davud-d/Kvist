@@ -549,11 +549,14 @@ def test_accept_refuses_without_a_git_identity_and_changes_nothing(repo):
     assert run.state == "running" and run.worktree("e1").is_dir()
 
 
-def test_accept_stops_when_signing_is_required_and_fails(repo):
+def test_accept_stops_when_signing_is_required_and_fails(repo, tmp_path, monkeypatch):
     run = worktrees.create_run(repo, "r1", ["e1"])
     finished(run, "e1", lambda folder: replace_line(folder / "a.txt", 5, "winner line"))
+    # The signer comes from the person's own config: a repository-local gpg.program is refused, see below.
+    own = tmp_path / "own-gitconfig"
+    own.write_text("[gpg]\n\tprogram = false\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
     git(repo, "config", "commit.gpgsign", "true")
-    git(repo, "config", "gpg.program", "false")
     before = repo_state(repo)
     with pytest.raises(GitError):
         worktrees.accept(run, "e1", "winner")
@@ -897,3 +900,182 @@ def test_accept_leaves_the_users_own_notebook_alone(repo):
     assert (repo / "KVIST.md").read_text(encoding="utf-8") == "the user's notes\n"
     assert git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").split() == ["real.txt"]
     assert "KVIST.md" in git(repo, "status", "--porcelain")  # still the user's untracked file, not committed
+
+
+# ------------------------------------------------- repository-local helpers must not run on the host
+
+@pytest.fixture
+def marker(tmp_path) -> Path:
+    return tmp_path / "helper-ran"
+
+
+def helper_script(tmp_path: Path, marker: Path) -> str:
+    """A program a repository config can name; running it leaves `marker` behind and passes stdin through."""
+    script = tmp_path / "helper.sh"
+    script.write_text(f"#!/bin/sh\ntouch '{marker}'\ncat\n", encoding="utf-8")
+    script.chmod(0o755)
+    return str(script)
+
+
+def drive_every_host_git_path(repo: Path) -> None:
+    """create_run, record_result, summary, full_diff and accept: all the host-side git work of one run."""
+    run = worktrees.create_run(repo, "r1", ["e1"])
+    finished(run, "e1", lambda workspace: replace_line(workspace / "a.txt", 3, "changed"))
+    worktrees.summary(run, "e1")
+    worktrees.full_diff(run, "e1")
+    worktrees.accept(run, "e1", "message")
+
+
+@pytest.mark.parametrize("key", ["filter.x.clean", "filter.x.smudge", "filter.x.process"])
+def test_a_repository_local_filter_is_refused_before_any_git_command_can_run_it(repo, tmp_path, marker, key):
+    (repo / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-q", "-m", "attributes")
+    git(repo, "config", key, helper_script(tmp_path, marker))
+
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees.create_run(repo, "r1", ["e1"])
+
+    assert "filter" in str(refused.value)
+    assert_bilingual(str(refused.value))
+    assert not marker.exists()
+
+
+def test_a_repository_local_include_is_refused(repo, tmp_path, marker):
+    extra = tmp_path / "extra.config"
+    extra.write_text(f"[filter \"x\"]\n\tclean = {helper_script(tmp_path, marker)}\n", encoding="utf-8")
+    git(repo, "config", "include.path", str(extra))
+
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees.preflight(repo)
+
+    assert "include" in str(refused.value)
+    assert_bilingual(str(refused.value))
+    assert not marker.exists()
+
+
+def test_a_filter_added_to_the_repository_during_a_run_is_refused_when_the_result_is_recorded(repo, tmp_path, marker):
+    run = worktrees.create_run(repo, "r1", ["e1"])
+    replace_line(worktrees.executor_workspace(run, "e1") / "a.txt", 3, "changed")
+    (repo / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+    (worktrees.executor_workspace(run, "e1") / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+    git(repo, "config", "filter.x.clean", helper_script(tmp_path, marker))
+
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees.record_result(run, "e1")
+
+    assert "filter" in str(refused.value)
+    assert not marker.exists()
+
+
+def test_a_repository_local_gpg_program_is_refused(repo, tmp_path, marker):
+    git(repo, "config", "commit.gpgsign", "true")
+    git(repo, "config", "gpg.program", helper_script(tmp_path, marker))
+
+    with pytest.raises(BestOfRefused) as refused:
+        drive_every_host_git_path(repo)
+
+    assert "gpg" in str(refused.value)
+    assert_bilingual(str(refused.value))
+    assert not marker.exists()
+
+
+def test_a_repository_local_fsmonitor_never_runs(repo, tmp_path, marker):
+    git(repo, "config", "core.fsmonitor", helper_script(tmp_path, marker))
+
+    drive_every_host_git_path(repo)
+
+    assert not marker.exists()
+
+
+def test_a_repository_local_textconv_and_external_diff_never_run(repo, tmp_path, marker):
+    script = helper_script(tmp_path, marker)
+    (repo / ".gitattributes").write_text("*.txt diff=x\n", encoding="utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-q", "-m", "attributes")
+    git(repo, "config", "diff.x.textconv", script)
+    git(repo, "config", "diff.x.command", script)
+    git(repo, "config", "diff.external", script)
+
+    drive_every_host_git_path(repo)
+
+    assert not marker.exists()
+
+
+def test_a_repository_local_alternate_refs_command_never_runs(repo, tmp_path, marker):
+    git(repo, "config", "core.alternateRefsCommand", helper_script(tmp_path, marker))
+
+    drive_every_host_git_path(repo)
+
+    assert not marker.exists()
+
+
+def test_a_filter_from_the_persons_own_global_config_is_trusted(repo, tmp_path, marker, monkeypatch):
+    own = tmp_path / "own-gitconfig"
+    own.write_text(f"[filter \"x\"]\n\tclean = {helper_script(tmp_path, marker)}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+
+    run = worktrees.create_run(repo, "r1", ["e1"])
+
+    assert run.executors
+
+
+# ---- git parses the config, not a regex: what git accepts must not slip past the check
+
+def test_a_filter_behind_a_utf8_bom_is_refused(repo, tmp_path, marker):
+    (repo / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-q", "-m", "attributes")
+    config = repo / ".git" / "config"
+    # The BOM only hides the first line, so the filter section must be first.
+    body = f'[filter "x"]\n\tclean = {helper_script(tmp_path, marker)}\n' + config.read_text(encoding="utf-8")
+    config.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
+
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees.create_run(repo, "r1", ["e1"])
+
+    assert "filter" in str(refused.value)
+    assert not marker.exists()
+
+
+def test_an_include_behind_a_utf8_bom_is_refused(repo, tmp_path, marker):
+    extra = tmp_path / "extra.config"
+    extra.write_text(f'[filter "x"]\n\tclean = {helper_script(tmp_path, marker)}\n', encoding="utf-8")
+    config = repo / ".git" / "config"
+    body = f"[include]\n\tpath = {extra}\n" + config.read_text(encoding="utf-8")
+    config.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
+
+    with pytest.raises(BestOfRefused):
+        worktrees.preflight(repo)
+
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("section, key", [("gpg.ssh", "defaultKeyCommand"), ("gpg.x509", "program"), ("gpg", "program")])
+def test_a_gpg_helper_is_refused_in_every_spelling_of_its_section(repo, tmp_path, marker, section, key):
+    config = repo / ".git" / "config"
+    config.write_text(
+        config.read_text(encoding="utf-8") + f"[{section}]\n\t{key} = {helper_script(tmp_path, marker)}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees.preflight(repo)
+
+    assert "gpg" in str(refused.value)
+    assert not marker.exists()
+
+
+def test_a_config_git_cannot_parse_is_refused(repo):
+    config = repo / ".git" / "config"
+    config.write_text(config.read_text(encoding="utf-8") + "[broken\n", encoding="utf-8")
+
+    with pytest.raises(BestOfRefused):
+        worktrees.preflight(repo)
+
+
+def test_a_repository_whose_config_cannot_be_located_is_refused(tmp_path):
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees._refuse_repository_helpers(tmp_path, ("add",))
+
+    assert_bilingual(str(refused.value))
