@@ -170,7 +170,8 @@ itself through the kitty graphics protocol, at the picture's own resolution.
 another terminal that has it.
 
 Over the scene the input, the side panel and the popups have no black ground of
-their own: only their text and outlines are drawn.
+their own: only their text and outlines are drawn. Around the conversation's
+text the scene is darkened strongly, fading back to the picture at the edges.
 
 `assets/winter.kvw` holds the pixels and frame deltas of the animation supplied
 in `kvist-space-winter.zip`. Space samples them at the window's cell size,

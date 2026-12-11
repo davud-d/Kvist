@@ -89,6 +89,25 @@ pub fn fill(buf: &mut Buffer, area: Rect, style: Style) {
     }
 }
 
+/// The rectangles the conversation's visible `rows` cover. A single blank row
+/// does not split a block, so the shade behind it has no notches.
+fn text_blocks(rows: &[chat::Row], area: Rect) -> Vec<Rect> {
+    let mut blocks: Vec<Rect> = Vec::new();
+    for (n, row) in rows.iter().enumerate() {
+        let width = row.fill.map_or(0, |(w, _)| w).max(line_width(&row.line) as u16);
+        let width = width.min(area.width.saturating_sub(row.x));
+        if width == 0 {
+            continue;
+        }
+        let line = Rect::new(area.x + row.x, area.y + n as u16, width, 1);
+        match blocks.last_mut() {
+            Some(block) if line.y <= block.bottom() + 1 => *block = block.union(line),
+            _ => blocks.push(line),
+        }
+    }
+    blocks
+}
+
 /// A box outline in `style` with rounded corners (square ones on the console).
 /// Shell mode's marks on the input: its name on the top edge and the "!" before the command.
 fn shell_frame(buf: &mut Buffer, area: Rect, inner: Rect, p: Palette) {
@@ -237,6 +256,7 @@ impl App {
             // interface writes over it: only its own panels have a ground.
             self.winter.draw(frame.buffer_mut(), now, palette.black, self.focused);
         }
+        self.winter.clear_shade();
         if home {
             self.chat_area = None;
             self.welcome(frame.buffer_mut(), areas.chat, t);
@@ -406,6 +426,7 @@ impl App {
         self.chat_area = Some(area);
         self.view_start = start;
         let spin = fx::spinner(now, self.start);
+        self.winter.shade(buf, text_blocks(&self.rows[start..end], area));
         for (n, row) in self.rows[start..end].iter().enumerate() {
             let y = area.y + n as u16;
             let x = area.x + row.x;

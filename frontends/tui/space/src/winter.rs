@@ -21,6 +21,14 @@ const VGA: [(u8, u8, u8); 16] = [
     (85, 85, 255), (255, 85, 255), (85, 255, 255), (255, 255, 255),
 ];
 
+/// How dark the picture gets right around the conversation's text.
+const SHADE: f64 = 0.88;
+/// The shade is full this far from the text, then fades out; in rows of height.
+const SHADE_FULL: f64 = 0.7;
+const SHADE_FADE: f64 = 2.5;
+/// Pixels of the shade's own image per cell; the terminal smooths between them.
+const SHADE_PIXELS: (u16, u16) = (2, 4);
+
 /// A z-index below -2^30: kitty draws the picture under the text and under
 /// cells whose background is not the terminal's default, so panels stay solid
 /// and text drawn with no background lies over the picture.
@@ -28,6 +36,7 @@ const UNDER_CELLS: i32 = -1_073_741_825;
 /// This program's images: one per frame, so a frame is sent once per size.
 const IMAGE_ID_BASE: u32 = 0x4B_57_00;
 const PLACEMENT: u32 = 1;
+const SHADE_ID: u32 = 0x4B_58_00;
 
 type Delta = Vec<(usize, u8)>;
 
@@ -226,6 +235,8 @@ struct Native {
     /// The window this set of frames was made for: cells, and the cell's shape.
     key: Option<(u16, u16, u64)>,
     placed: Option<usize>,
+    /// The text blocks and window the shade on screen was made for.
+    shade: Option<(Vec<Rect>, (u16, u16, u64))>,
 }
 
 pub struct Winter {
@@ -237,6 +248,8 @@ pub struct Winter {
     frame: usize,
     projection: Option<Projection>,
     native: Option<Native>,
+    /// Where this frame has conversation text for the picture to darken around.
+    shaded: Vec<Rect>,
     // Time is counted only while the scene is running, including any late draws.
     elapsed: Duration,
     running_since: Option<Instant>,
@@ -265,7 +278,7 @@ impl Winter {
         let native = native && animation.is_some();
         Self { mode, look, animation, colors: animation.map(|a| Colors::new(a, look)),
             source: animation.map_or_else(Vec::new, |a| a.first.clone()), frame: 0,
-            projection: None, native: native.then(Native::default),
+            projection: None, native: native.then(Native::default), shaded: Vec::new(),
             elapsed: Duration::ZERO, running_since: None }
     }
 
@@ -327,6 +340,51 @@ impl Winter {
         buf.content.clone_from_slice(&projection.cells);
     }
 
+    pub fn clear_shade(&mut self) {
+        self.shaded.clear();
+    }
+
+    /// Darkens the picture around `blocks` of text. Call before the text is
+    /// written: cells are darkened here, a native picture in `paint_native`.
+    pub fn shade(&mut self, buf: &mut Buffer, blocks: Vec<Rect>) {
+        if !self.has_landscape() {
+            return;
+        }
+        self.shaded = blocks;
+        if self.native.is_some() {
+            return;
+        }
+        let aspect = self.projection.as_ref().map_or(0.5, |p| p.aspect);
+        let area = buf.area;
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let at = |half: f64| shade_at(&self.shaded, f64::from(x) + 0.5, f64::from(y) + half, aspect);
+                let (top, middle, bottom) = (at(0.25), at(0.5), at(0.75));
+                if top == 0.0 && bottom == 0.0 {
+                    continue;
+                }
+                let cell = &mut buf[(x, y)];
+                match self.look {
+                    Look::True | Look::Indexed => {
+                        if cell.symbol() == "▀" {
+                            cell.fg = darken(cell.fg, top);
+                            cell.bg = darken(cell.bg, bottom);
+                        } else {
+                            cell.bg = darken(cell.bg, middle);
+                        }
+                    }
+                    // Too few colours to fade: black where the shade is mostly there.
+                    // Indexed(0), not Black, which `show_through` would undo.
+                    Look::Basic | Look::Legacy if middle > SHADE / 2.0 => {
+                        cell.set_symbol(" ").set_bg(Color::Indexed(0));
+                    }
+                    Look::Mono if middle > SHADE / 2.0 => { cell.set_symbol(" "); }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// Run after the interface is drawn: wherever it painted its black, the
     /// picture shows instead, so no panel or popup is a dark hole in the scene.
     pub fn show_through(&self, buf: &mut Buffer, black: Color) {
@@ -351,7 +409,8 @@ impl Winter {
     /// everything the interface painted. Nothing at all happens in other terminals.
     pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
         let Some(mut native) = self.native.take() else { return Ok(()) };
-        let result = self.paint_image(&mut native, out, area, now, focused);
+        let result = self.paint_image(&mut native, out, area, now, focused)
+            .and_then(|()| paint_shade(&mut native, &self.shaded, out, area));
         self.native = Some(native);
         result
     }
@@ -395,7 +454,7 @@ impl Winter {
         }
         let previous = native.placed;
         write!(out, "\x1b7\x1b[H")?;
-        write!(out, "\x1b_Ga=p,i={id},p={PLACEMENT},x=0,y=0,c={},r={},z={UNDER_CELLS},q=2,C=1\x1b\\", area.width, area.height)?;
+        write!(out, "\x1b_Ga=p,i={id},p={PLACEMENT},x=0,y=0,c={},r={},z={},q=2,C=1\x1b\\", area.width, area.height, UNDER_CELLS - 1)?;
         if let Some(old) = previous {
             write!(out, "\x1b_Ga=d,d=i,i={},p={PLACEMENT},q=2\x1b\\", IMAGE_ID_BASE + old as u32)?;
         }
@@ -413,8 +472,74 @@ impl Winter {
                 write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", IMAGE_ID_BASE + index as u32)?;
             }
         }
+        if native.shade.is_some() {
+            write!(out, "\x1b_Ga=d,d=I,i={SHADE_ID},q=2\x1b\\")?;
+        }
         out.flush()
     }
+}
+
+/// How much of the picture the shade takes at a point, in cells: 0 away from any text.
+fn shade_at(blocks: &[Rect], x: f64, y: f64, aspect: f64) -> f64 {
+    let outside = |v: f64, from: u16, to: u16| (f64::from(from) - v).max(v - f64::from(to)).max(0.0);
+    let nearest = blocks.iter().map(|b| {
+        (outside(x, b.left(), b.right()) * aspect).hypot(outside(y, b.top(), b.bottom()))
+    }).fold(f64::INFINITY, f64::min);
+    let left = (1.0 - (nearest - SHADE_FULL) / SHADE_FADE).clamp(0.0, 1.0);
+    SHADE * left * left * (3.0 - 2.0 * left)
+}
+
+fn darken(color: Color, shade: f64) -> Color {
+    let dim = |v: u8| (f64::from(v) * (1.0 - shade)) as u8;
+    match color {
+        // Never pure black, which `show_through` takes for a panel.
+        Color::Rgb(r, g, b) => Color::Rgb(dim(r), dim(g), dim(b).max(1)),
+        Color::Indexed(i) if i >= 16 => {
+            let (r, g, b) = xterm_color(i);
+            let rgb = (dim(r), dim(g), dim(b));
+            let xterm: Vec<_> = (17..=255).map(xterm_color).collect();
+            Color::Indexed(17 + nearest(rgb, &xterm) as u8)
+        }
+        other => other,
+    }
+}
+
+/// The shade as a see-through picture between the scene and the text, sent
+/// again only when the text has moved.
+fn paint_shade(native: &mut Native, blocks: &[Rect], out: &mut impl Write, area: Rect) -> io::Result<()> {
+    let aspect = cell_aspect();
+    let key = (area.width, area.height, aspect.to_bits());
+    let wanted = (!blocks.is_empty() && !area.is_empty()).then(|| (blocks.to_vec(), key));
+    if native.shade == wanted {
+        return Ok(());
+    }
+    if native.shade.is_some() {
+        write!(out, "\x1b_Ga=d,d=I,i={SHADE_ID},q=2\x1b\\")?;
+    }
+    if wanted.is_some() {
+        transmit(out, SHADE_ID, &encode_shade(blocks, area, aspect)?)?;
+        write!(out, "\x1b7\x1b[H\x1b_Ga=p,i={SHADE_ID},p={PLACEMENT},c={},r={},z={UNDER_CELLS},q=2,C=1\x1b\\\x1b8", area.width, area.height)?;
+    }
+    out.flush()?;
+    native.shade = wanted;
+    Ok(())
+}
+
+fn encode_shade(blocks: &[Rect], area: Rect, aspect: f64) -> io::Result<String> {
+    let (per_x, per_y) = SHADE_PIXELS;
+    let width = u32::from(area.width) * u32::from(per_x);
+    let height = u32::from(area.height) * u32::from(per_y);
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for (n, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let x = ((n as u32 % width) as f64 + 0.5) / f64::from(per_x);
+        let y = ((n as u32 / width) as f64 + 0.5) / f64::from(per_y);
+        pixel[3] = (shade_at(blocks, x, y, aspect) * 255.0) as u8;
+    }
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::Sub)
+        .write_image(&rgba, width, height, ExtendedColorType::Rgba8)
+        .map_err(io::Error::other)?;
+    Ok(crate::term::base64(&png))
 }
 
 /// Kitty's graphics protocol (kitty, Ghostty), but not through a multiplexer, which needs passthrough.
@@ -511,6 +636,7 @@ struct Projection {
     size: (usize, usize),
     cells: Vec<Cell>,
     samples: Vec<Sample>,
+    aspect: f64,
 }
 
 impl Projection {
@@ -544,7 +670,7 @@ impl Projection {
         }
         let mut blank = Cell::EMPTY;
         blank.set_bg(black);
-        Self { size, cells: vec![blank; width * height], samples }
+        Self { size, cells: vec![blank; width * height], samples, aspect }
     }
 
     fn refresh(&mut self, source: &[u8], colors: &Colors, look: Look) {
@@ -664,6 +790,24 @@ mod tests {
         screen[(0, 0)].set_bg(black);
         native.show_through(&mut screen, black);
         assert_eq!(screen[(0, 0)].bg, Color::Reset);
+    }
+
+    #[test]
+    fn the_picture_darkens_around_text_and_fades_out() {
+        let block = [Rect::new(10, 5, 20, 4)];
+        assert_eq!(shade_at(&block, 15.0, 6.0, 0.5), SHADE);
+        let near = shade_at(&block, 15.0, 11.0, 0.5);
+        assert!(near > 0.0 && near < SHADE, "{near}");
+        assert_eq!(shade_at(&block, 60.0, 20.0, 0.5), 0.0);
+
+        let mut winter = Winter::new(Mode::Animated, Look::True);
+        let mut screen = Buffer::empty(Rect::new(0, 0, 80, 24));
+        winter.draw(&mut screen, Instant::now(), Color::Rgb(0, 0, 0), true);
+        let scene = screen.clone();
+        winter.shade(&mut screen, block.to_vec());
+        let light = |c: Color| match c { Color::Rgb(r, g, b) => u32::from(r) + u32::from(g) + u32::from(b), _ => 0 };
+        assert!(light(screen[(15, 6)].bg) * 4 < light(scene[(15, 6)].bg));
+        assert_eq!(screen[(70, 20)], scene[(70, 20)]);
     }
 
     #[test]
