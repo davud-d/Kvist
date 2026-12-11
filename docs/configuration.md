@@ -187,6 +187,9 @@ directories given with repeatable `--allow-read DIR`.
 
 - **Linux.** Commands run in Bubblewrap with a private HOME and `/tmp`, hidden
   `/home` and `/root`, protected secret paths masked, and no network.
+  A repository's `.git/config` and `.git/hooks` (also in submodules and nested repositories) are
+  read-only there, so a command cannot plant a filter or hook that your own git would run outside
+  the sandbox: `git config` and `git remote add` fail inside it, and you run them yourself.
   `AGENT_SANDBOX_MODE` is `auto`, `workspace`, `bubblewrap` or `container`. `workspace` is
   weaker: no secret masking and no isolation of `.kvist`. `container` is for a
   benchmark task's container (`scripts/run_task.py --container`, see

@@ -46,7 +46,7 @@ from kernel.session.durable_json import JsonStorageError, read_json_object, upda
 from kernel.plugins.paths import plugins_root
 from kernel.sandbox.redaction import redact_text
 from kernel.plugins.resources import ManagedProcess, Owner, Resource, ResourceManager
-from kernel.sandbox.sandbox import RUNTIME_MOUNT_ROOTS, resolve_bubblewrap_path
+from kernel.sandbox.sandbox import RUNTIME_MOUNT_ROOTS, git_protection_mounts, resolve_bubblewrap_path
 from kernel.agent.task_control import TaskControl
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -317,7 +317,10 @@ class McpClient:
         if self.server.workspace != "none":
             mode = "--bind" if self.server.workspace == "write" else "--ro-bind"
             argv += [mode, str(self._workspace), str(self._workspace),
-                     "--tmpfs", str(self._workspace / ".kvist"), "--chdir", str(self._workspace)]
+                     "--tmpfs", str(self._workspace / ".kvist")]
+            if self.server.workspace == "write":
+                argv += git_protection_mounts(self._workspace.resolve())
+            argv += ["--chdir", str(self._workspace)]
         return [*argv, "--", *self.server.command]
 
 

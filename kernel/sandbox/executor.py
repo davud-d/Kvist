@@ -60,6 +60,7 @@ from kernel.sandbox.secret_paths import (
 )
 from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
 from kernel.sandbox.delete_intent import asks_to_delete
+from kernel.sandbox.git_guard import GitGuard
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
@@ -301,6 +302,7 @@ class SafeExecutor:
         # Helpers are handed the main agent's scratchpad, so they all share one.
         self.scratchpad = scratchpad or Scratchpad()
         self.workspace = Path(workspace).expanduser().resolve()
+        self._git_guard = GitGuard()
         # The system folder is ~/.kvist/workspace: its own path contains ".kvist" too.
         workspace_inside_kvist = workspace_inside_kvist or is_system_workspace_project(self.workspace)
         self.workspace_inside_kvist = workspace_inside_kvist
@@ -2711,6 +2713,7 @@ class SafeExecutor:
             timeout = None
         self._job_purpose = ""
         self._job_call_id = ""
+        guard_notes = self._git_guard.inspect(self.workspace)
         try:
             result = self._shell_terminal().run(
                 command, cwd=cwd, timeout=timeout, role=self.active_role,
@@ -2722,6 +2725,8 @@ class SafeExecutor:
         except TerminalError as exc:
             raise ExecutorError(f"{exc} {path_note}".strip())
 
+        guard_notes += self._git_guard.inspect(self.workspace)
+        guard_note = "\n".join(guard_notes)
         if result.denied:
             self._note_declined_reads(list(command), cwd)
             return ExecutionResult(
@@ -2758,9 +2763,13 @@ class SafeExecutor:
                     **service,
                     **({"path_note": path_note} if path_note else {}),
                     **({"gpu_note": result.gpu_note} if result.gpu_note else {}),
+                    **({"git_note": guard_note} if guard_note else {}),
                 },
             )
 
+        git_note = "\n".join(
+            part for part in (_git_protection_note(result.returncode, result.stderr), guard_note) if part
+        )
         return ExecutionResult(
             ok=result.returncode == 0,
             action_type="run_shell",
@@ -2773,6 +2782,7 @@ class SafeExecutor:
                 **({"path_note": path_note} if path_note else {}),
                 **({"port_note": port_note} if port_note else {}),
                 **({"gpu_note": result.gpu_note} if result.gpu_note else {}),
+                **({"git_note": git_note} if git_note else {}),
                 "untrusted": True,
                 "notice": UNTRUSTED_CONTENT_NOTICE,
             },
@@ -3792,6 +3802,31 @@ def _background_note(max_seconds: float, network: bool, outlives_answer: bool) -
         " It runs without network access, in a network namespace of its own: no other "
         "command can reach a port it opens. To talk to it from another command, start both "
         "with network: true, or run the server and its client inside one command."
+    )
+
+
+_GIT_PROTECTED_FAILURE = re.compile(
+    r"could not write config file|\.git/(?:config|hooks)\b|config\.worktree", re.IGNORECASE,
+)
+
+
+def _git_protection_note(returncode: int, stderr: str) -> str:
+    """Why a sandboxed command could not change the repository's config or hooks.
+
+    The refusal reads as "Device or resource busy" or "Read-only file system"; without the reason the model
+    tries other routes around it and the person sees only an odd error.
+    """
+    if returncode == 0 or not _GIT_PROTECTED_FAILURE.search(stderr):
+        return ""
+    if not re.search(r"read-only file system|resource busy|could not write config file", stderr, re.IGNORECASE):
+        return ""
+    return (
+        "[Kvist: .git/config and .git/hooks are read-only inside the sandbox, so a command planted there "
+        "could not run outside it later. Do not work around this; tell the person the git setting to change "
+        "(for example `git remote add` or `git config`) and let them run it in their own terminal. / "
+        ".git/config и .git/hooks в песочнице только для чтения: так подложенная команда не сможет "
+        "позже выполниться за её пределами. Не обходи это; скажи человеку, какую настройку git нужно "
+        "изменить (например, `git remote add` или `git config`), и пусть выполнит её в своём терминале.]"
     )
 
 

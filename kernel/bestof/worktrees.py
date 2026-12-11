@@ -756,7 +756,7 @@ def _paths_changed_since_snapshot(repo_root: Path, snapshot: str, changes: Seque
         )
         _git(repo_root, "update-index", "--add", "-z", "--index-info", env=env, stdin=listing)
         done = _git(repo_root, "-c", "diff.autoRefreshIndex=true", "diff", "--name-only", "-z", "--no-renames",
-                    "--no-ext-diff", "--no-textconv", env=env)
+                    "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", env=env)
     return changed + _paths(done.stdout)
 
 

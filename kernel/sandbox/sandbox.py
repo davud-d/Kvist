@@ -454,6 +454,185 @@ def _append_home_mounts(wrapped: list[str], home: Path) -> None:
     _append_secret_masks(wrapped, home, home_credential_masks(home, kvist_config_dir()))
 
 
+# Dependency trees can hold thousands of vendored repositories no host git ever runs in.
+_GIT_SCAN_SKIP = frozenset({
+    ".git", ".kvist", ".venv", "venv", "node_modules", "__pycache__", "target", "dist", "build", ".tox",
+})
+_GIT_SCAN_DEPTH = 2
+_GIT_MODULES_DEPTH = 6
+_GIT_MAX_DIRS = 64
+
+
+def _plain_inside(path: Path, workspace: Path) -> Path | None:
+    """``path`` when it lies in the workspace with no symlink in it: a mount over a symlinked path would land on
+    the link's target, and the link itself could be renamed away."""
+    normal = Path(os.path.normpath(path))
+    if normal == workspace or workspace not in normal.parents:
+        return None
+    try:
+        return normal if normal.resolve(strict=True) == normal else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def _is_plain_dir(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _is_plain_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _pointer_target(pointer: Path, key: str) -> str | None:
+    """The path a one-line git pointer file (``gitdir: ...``, or the bare ``commondir``) names."""
+    if not _is_plain_file(pointer):
+        return None
+    try:
+        with pointer.open("r", encoding="utf-8", errors="replace") as handle:
+            line = handle.readline(4096).strip()
+    except OSError:
+        return None
+    prefix = f"{key}:"
+    if key and line.startswith(prefix):
+        line = line[len(prefix):].strip()
+    return line or None
+
+
+def _git_dir_of(entry: Path, workspace: Path) -> Path | None:
+    """The git directory a ``.git`` entry stands for, when it is in the workspace."""
+    if _is_plain_dir(entry):
+        return _plain_inside(entry, workspace)
+    target = _pointer_target(entry, "gitdir")
+    if target is None:
+        return None
+    resolved = _plain_inside(entry.parent / target, workspace)
+    return resolved if resolved is not None and _is_plain_dir(resolved) else None
+
+
+def _common_dir(git_dir: Path, workspace: Path) -> Path | None:
+    """For a linked worktree's git directory, the repository directory it shares; None if it is not one."""
+    target = _pointer_target(git_dir / "commondir", "")
+    if target is None:
+        return None
+    return _plain_inside(git_dir / target, workspace)
+
+
+def _git_entries(workspace: Path) -> list[Path]:
+    """Every ``.git`` in the workspace root and a couple of levels below it, never through a symlink."""
+    found: list[Path] = []
+    pending = [(workspace, 0)]
+    while pending and len(found) < _GIT_MAX_DIRS:
+        folder, depth = pending.pop(0)
+        try:
+            with os.scandir(folder) as scan:
+                children = sorted(scan, key=lambda item: item.name)
+        except OSError:
+            continue
+        for child in children:
+            if child.name == ".git":
+                found.append(Path(child.path))
+            if depth >= _GIT_SCAN_DEPTH or child.name in _GIT_SCAN_SKIP:
+                continue
+            if child.is_dir(follow_symlinks=False):
+                pending.append((Path(child.path), depth + 1))
+    return found
+
+
+def _module_git_dirs(base: Path, depth: int = _GIT_MODULES_DEPTH) -> list[Path]:
+    """Submodule repositories under ``<git dir>/modules`` (their names may contain slashes)."""
+    found: list[Path] = []
+    if depth <= 0 or not _is_plain_dir(base):
+        return found
+    try:
+        with os.scandir(base) as scan:
+            children = sorted(scan, key=lambda item: item.name)
+    except OSError:
+        return found
+    for child in children:
+        path = Path(child.path)
+        if not child.is_dir(follow_symlinks=False):
+            continue
+        if _is_plain_file(path / "HEAD"):
+            found.append(path)
+            found.extend(_module_git_dirs(path / "modules", depth - 1))
+        else:
+            found.extend(_module_git_dirs(path, depth - 1))
+    return found
+
+
+def _worktree_git_dirs(git_dir: Path) -> list[Path]:
+    """The per-worktree directories ``<git dir>/worktrees/*`` that git created."""
+    base = git_dir / "worktrees"
+    if not _is_plain_dir(base):
+        return []
+    try:
+        with os.scandir(base) as scan:
+            return [Path(item.path) for item in sorted(scan, key=lambda item: item.name)
+                    if item.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
+
+
+def git_dirs_to_protect(workspace: Path) -> tuple[list[Path], list[Path]]:
+    """(repository directories, linked-worktree directories) inside the workspace."""
+    repositories: dict[Path, None] = {}
+    worktrees: dict[Path, None] = {}
+    for entry in _git_entries(workspace):
+        git_dir = _git_dir_of(entry, workspace)
+        if git_dir is None:
+            continue
+        common = _common_dir(git_dir, workspace)
+        if (git_dir / "commondir").exists() and common is None:
+            continue  # a worktree of a repository the sandbox cannot write to anyway
+        if common is not None:
+            worktrees[git_dir] = None
+            git_dir = common
+        repositories[git_dir] = None
+        for module in _module_git_dirs(git_dir / "modules"):
+            repositories[module] = None
+    for git_dir in list(repositories):
+        for entry in _worktree_git_dirs(git_dir):
+            worktrees[entry] = None
+    return list(repositories)[:_GIT_MAX_DIRS], list(worktrees)[:_GIT_MAX_DIRS]
+
+
+def git_protection_mounts(workspace: Path) -> list[str]:
+    """bwrap arguments making each repository's config and hooks read-only on top of a writable workspace.
+
+    Git runs them outside the sandbox later (a person-approved host command, their own terminal, an IDE): a
+    filter, ``core.hooksPath``, ``core.fsmonitor`` or a hook planted from inside would escape it. Everything
+    else in ``.git`` (index, objects, refs) stays writable so ``git add``/``commit`` keep working. A missing
+    ``hooks`` gets an empty read-only directory, so it cannot be created either. A repository whose git
+    directory lies outside the workspace is not writable here, so it is left alone; so are symlinked paths.
+    A repository created by a command in this very run is not covered: nothing exists to mount over yet.
+    """
+    repositories, worktrees = git_dirs_to_protect(workspace)
+    argv: list[str] = []
+    for git_dir in repositories:
+        # A mount point cannot be renamed or removed: without this the whole directory, with the
+        # protected files in it, could be moved aside and replaced by one holding a hostile config.
+        argv.extend(("--bind", str(git_dir), str(git_dir)))
+        for name in ("config", "config.worktree"):
+            if _is_plain_file(git_dir / name):
+                argv.extend(("--ro-bind", str(git_dir / name), str(git_dir / name)))
+        hooks = git_dir / "hooks"
+        if _is_plain_dir(hooks):
+            argv.extend(("--ro-bind", str(hooks), str(hooks)))
+        elif not os.path.lexists(hooks):
+            argv.extend(("--tmpfs", str(hooks), "--remount-ro", str(hooks)))
+    for git_dir in worktrees:
+        for name in ("config.worktree", "commondir", "gitdir"):
+            if _is_plain_file(git_dir / name):
+                argv.extend(("--ro-bind", str(git_dir / name), str(git_dir / name)))
+    return argv
+
+
 def _kvist_config_inside(workspace: Path) -> Path | None:
     from kernel.config.user_config import get_user_config_path
 
@@ -552,6 +731,7 @@ def wrap_command_for_sandbox(
         wrapped.extend(("--symlink", target, path))
     internal_dir = workspace / ".kvist"
     wrapped.extend(("--tmpfs", str(internal_dir)))
+    wrapped.extend(git_protection_mounts(workspace))
     config_dir = _kvist_config_inside(workspace)
     if config_dir is not None:
         # Keys, skill grants and installed skills when KVIST_CONFIG_DIR points into the project.
