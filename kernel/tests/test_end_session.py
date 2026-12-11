@@ -564,6 +564,23 @@ def test_the_closing_final_is_marked_closed_on_the_wire_and_in_the_journal(tmp_p
     assert journaled["closed"] is True and journaled["message"] == closed
 
 
+def test_the_warning_is_one_message_on_the_wire_and_in_the_journal_with_no_final(tmp_path):
+    """The warning is Kvist's `message`, not a `final` (UI_API.md §8a): a client that reads only `final` sees an empty turn."""
+    channel = FrontendChannel()
+    agent = _agent(tmp_path, EventStreamUI(channel))
+
+    _warned(agent)
+
+    events = [event.to_dict() for event in channel.drain()]
+    warning = end_session.warning_text("en")
+    assert [event for event in events if event["type"] == "message"] == [
+        {"type": "message", "markdown": warning, "source": "reply"}
+    ]
+    assert not [event for event in events if event["type"] in ("final", "session_ended")]
+    replayed = run_session_op(tmp_path, "history", agent.current_session)["events"]
+    assert [item["event"]["markdown"] for item in replayed if item["event"]["type"] == "message"] == [warning]
+
+
 def test_the_marks_survive_a_restart(tmp_path):
     agent = _agent(tmp_path)
     _warned(agent)
