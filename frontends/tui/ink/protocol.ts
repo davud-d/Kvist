@@ -43,7 +43,7 @@ export interface InputRequest {
 
 export type CoreEvent =
   | { type: "manifest"; slash_commands: { name: string }[]; plugin_commands?: { name: string; description: string }[]; plugin_problems?: string[] }
-  | { type: "hello"; protocol_version: number; provider?: string; models?: Record<string, string>; role?: string; approval_mode?: string; session?: string; has_checkpoint?: boolean; effort?: string; kvist_version?: string; workspace?: string; location?: string; auto_approval?: boolean; edit_mode?: string }
+  | { type: "hello"; protocol_version: number; provider?: string; models?: Record<string, string>; role?: string; approval_mode?: string; session?: string; has_checkpoint?: boolean; effort?: string; kvist_version?: string; workspace?: string; location?: string; auto_approval?: boolean; edit_mode?: string; state_pending?: boolean }
   | { type: "live_start" }
   | { type: "live_stop" }
   | { type: "status"; user_message: string; status: string; step: number; progress: number; plan_step: string; is_error: boolean }

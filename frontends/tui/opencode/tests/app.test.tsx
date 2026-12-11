@@ -152,6 +152,31 @@ describe("a turn", () => {
   })
 })
 
+describe("a foreign .kvist", () => {
+  // The early hello names no session; the question is the ordinary confirm dialog; the `session` event names the real one.
+  async function answered(answer: "enter" | "escape") {
+    app = await mount({ width: 170, height: 40, env: { FAKE_FOREIGN: "1" } })
+    await app.waitFor("Trust the Kvist history")
+    await app.settle(300)
+    if (answer === "enter") app.enter()
+    else app.press("escape")
+    await app.settle(300)
+    await app.type("chat")
+    app.enter()
+    await app.waitFor("Hello")
+    expect(app.frame()).not.toContain("Trust the Kvist history")
+    return app.frame()
+  }
+
+  test("yes goes back as approved and the sidebar names the real session", async () => {
+    expect(await answered("enter")).toContain("chat-kept")
+  })
+
+  test("no goes back as denied and the sidebar names the fresh session", async () => {
+    expect(await answered("escape")).toContain("chat-fresh")
+  })
+})
+
 describe("approvals", () => {
   test("a command that needs a yes is asked in the prompt's place and the answer goes back", async () => {
     app = await mount({ height: 40 })

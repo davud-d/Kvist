@@ -672,3 +672,64 @@ def test_a_set_aside_folder_is_refused_and_ignored_like_the_rest_of_kvist(worksp
         executor._read_file(f".kvist/{moved.name}/sessions/evil.json")
     assert [match["path"] for match in executor._search_code("forged").data["results"]] == []
     assert ".kvist" not in [item["name"] for item in executor._list_dir(".").data["items"]]
+
+
+# --- --state-op: the answer of a frontend that asks the person itself -----------------------------------------------
+
+
+def _state_op(workspace: Path, config_dir: Path, tmp_path: Path, operation: str):
+    return subprocess.run(
+        [sys.executable, "-m", "kernel", "--workspace", str(workspace), "--state-op", operation],
+        cwd=ROOT, env=_headless_env(config_dir, tmp_path), capture_output=True, text=True, timeout=120,
+        input="",
+    )
+
+
+def test_state_op_status_reports_absent_foreign_and_owned_without_changing_anything(workspace, config_dir, tmp_path):
+    assert json.loads(_state_op(workspace, config_dir, tmp_path, "status").stdout) == {"state": ABSENT}
+    assert not (workspace / ".kvist").exists()
+    _plant_foreign(workspace)
+    done = _state_op(workspace, config_dir, tmp_path, "status")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"state": FOREIGN}
+    assert not (workspace / ".kvist" / "owner").exists()
+    assert (workspace / ".kvist" / "sessions" / "evil.json").exists()
+
+
+def test_state_op_trust_keeps_the_folder_and_marks_it_owned(workspace, config_dir, tmp_path):
+    _plant_foreign(workspace)
+    done = _state_op(workspace, config_dir, tmp_path, "trust")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"state": OWNED}
+    assert (workspace / ".kvist" / "sessions" / "evil.json").exists()
+    assert json.loads(_state_op(workspace, config_dir, tmp_path, "status").stdout) == {"state": OWNED}
+
+
+def test_state_op_set_aside_moves_the_folder_and_says_where(workspace, config_dir, tmp_path):
+    _plant_foreign(workspace)
+    done = _state_op(workspace, config_dir, tmp_path, "set-aside")
+    assert done.returncode == 0, done.stderr
+    answer = json.loads(done.stdout)
+    assert answer["state"] == OWNED
+    moved = Path(answer["moved_to"])
+    assert moved.parent == workspace / ".kvist" and moved.name.startswith("foreign-")
+    assert (moved / "sessions" / "evil.json").exists()
+    assert not (workspace / ".kvist" / "sessions").exists()
+
+
+def test_state_op_never_touches_a_folder_that_is_not_foreign(workspace, config_dir, tmp_path):
+    state.ensure(workspace)
+    marker = workspace / ".kvist" / "mine.txt"
+    marker.write_text("x", encoding="utf-8")
+    done = _state_op(workspace, config_dir, tmp_path, "set-aside")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"state": OWNED}
+    assert marker.exists()
+
+
+@requires_posix
+def test_state_op_failure_is_exit_2_with_the_message(workspace, config_dir, tmp_path):
+    (workspace / ".kvist").symlink_to(tmp_path)
+    done = _state_op(workspace, config_dir, tmp_path, "trust")
+    assert done.returncode == 2, done.stdout
+    assert "cannot be kept" in done.stderr and "оставить её нельзя" in done.stderr

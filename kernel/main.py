@@ -307,6 +307,12 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Run one headless change-journal operation, print JSON, exit.",
     )
     parser.add_argument(
+        "--state-op",
+        choices=("status", "trust", "set-aside"),
+        help="Ask about or settle the workspace's .kvist folder (made by Kvist on this computer or not), print "
+        "JSON, exit. For a frontend that asks the person itself; never asks anything (see docs/UI_API.md).",
+    )
+    parser.add_argument(
         "--commit-message",
         action="store_true",
         help="Generate a commit message from a JSON change payload on stdin, "
@@ -410,6 +416,31 @@ def _run_native_session_op(args: argparse.Namespace) -> int | None:
         # The file is there but cannot run on this machine (another
         # architecture, a broken build); nothing has been done yet.
         return None
+
+
+def _run_state_op(workspace: str, operation: str) -> None:
+    """``--state-op``: the frontend asked the person; this only reports or carries out the answer.
+
+    ``trust`` and ``set-aside`` touch a folder only while it is foreign: an owned or absent one is left alone, so a
+    late or repeated answer can never move Kvist's own history.
+    """
+    import json
+
+    from kernel.sandbox import workspace_state
+
+    try:
+        state = workspace_state.classify(workspace)
+        payload: dict[str, str | None] = {"state": state}
+        if operation != "status" and state == workspace_state.FOREIGN:
+            if operation == "trust":
+                workspace_state.adopt(workspace)
+            else:
+                payload["moved_to"] = str(workspace_state.quarantine(workspace))
+            payload["state"] = workspace_state.classify(workspace)
+    except (workspace_state.ForeignStateError, workspace_state.StateKeyError, OSError) as error:
+        print(str(error).strip() or type(error).__name__, file=sys.stderr)
+        raise SystemExit(2) from error
+    print(json.dumps(payload, ensure_ascii=False))
 
 
 def _run_session_op(args: argparse.Namespace) -> None:
@@ -5349,6 +5380,10 @@ def main() -> None:
     except (RuntimeError, OSError, ValueError) as error:
         print(sanitize_display_text(str(error)), file=sys.stderr)
         raise SystemExit(2) from error
+
+    if args.state_op:
+        _run_state_op(args.workspace, args.state_op)
+        return
 
     if args.journal_op:
         import json as _json

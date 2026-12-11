@@ -94,6 +94,9 @@ export class KvistCore extends EventEmitter {
   private child: ChildProcess | null = null
   private pending = new Map<string, InputKind>()
   private stopping = false
+  // The question about a foreign `.kvist`: closing is never an answer. The core exits with code 2 and changes nothing
+  // when stdin ends unanswered, whereas a "no" would set the person's folder aside.
+  private undecided = new Set<string>()
 
   constructor(private readonly command: CoreCommand) {
     super()
@@ -150,7 +153,10 @@ export class KvistCore extends EventEmitter {
         return greeted
       }
     }
-    if (event.type === "input_request") this.pending.set(event.request_id, event.kind)
+    if (event.type === "input_request") {
+      this.pending.set(event.request_id, event.kind)
+      if (event.purpose === "foreign_state") this.undecided.add(event.request_id)
+    }
     this.emit("event", event)
     return true
   }
@@ -180,6 +186,7 @@ export class KvistCore extends EventEmitter {
     const kind = this.pending.get(requestId)
     if (!kind) return
     this.pending.delete(requestId)
+    this.undecided.delete(requestId)
     const reply: Reply =
       kind === "confirm"
         ? { request_id: requestId, approved: answer === true, ...(answer === true && remember ? { remember: true as const } : {}) }
@@ -212,9 +219,11 @@ export class KvistCore extends EventEmitter {
     if (!child) return Promise.resolve()
     this.stopping = true
     for (const [id, kind] of this.pending) {
+      if (this.undecided.has(id)) continue
       this.write(kind === "confirm" ? { request_id: id, approved: false } : { request_id: id, value: null })
     }
     this.pending.clear()
+    this.undecided.clear()
     child.stdin?.end()
     return new Promise((resolve) => {
       child.once("exit", () => resolve())

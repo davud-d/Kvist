@@ -309,3 +309,70 @@ def test_creating_sessions_at_the_same_moment_gives_each_its_own_name(tmp_path):
     assert len(set(names)) == 6
     # the sessions exist, and the previous ones were not dropped for being empty
     assert set(names) <= {item["name"] for item in runtime.sessions(str(tmp_path))["session_items"]}
+
+
+_FOREIGN_CORE = """
+import json, sys
+log = open(sys.argv[sys.argv.index("--workspace") + 1] + "/stdin.log", "w")
+out = lambda event: print(json.dumps(event), flush=True)
+out({"type": "hello", "protocol_version": 1, "session": "", "has_checkpoint": False, "state_pending": True})
+out({"type": "input_request", "request_id": "fs", "kind": "confirm", "purpose": "foreign_state", "title": "Trust?", "body": "b"})
+for line in sys.stdin:
+    log.write(line)
+    log.flush()
+    if json.loads(line).get("request_id") == "fs":
+        out({"type": "session", "session": SESSION, "has_checkpoint": False})
+log.write("EOF\\n")
+log.close()
+"""
+
+
+def _foreign_process(tmp_path, session_in_core):
+    core = _one_shot_core(tmp_path, _FOREIGN_CORE.replace("SESSION", repr(session_in_core)))
+    log = tmp_path / "stdin.log"
+    return SessionProcess(
+        server_id="local",
+        workspace=tmp_path,
+        session="one",
+        broker=EventBroker(),
+        command=[sys.executable, str(core)],
+    ), log
+
+
+def test_foreign_state_question_is_answered_by_the_person_and_the_session_event_follows(tmp_path):
+    process, log = _foreign_process(tmp_path, "one")
+    process.start()
+    wait_for(lambda: process.snapshot().pending_input is not None)
+    snapshot = process.snapshot()
+    assert snapshot.pending_input["purpose"] == "foreign_state"
+    assert snapshot.state == ExecutionState.WAITING
+
+    process.respond({"request_id": "fs", "approved": False})
+
+    wait_for(lambda: process.snapshot().last_event_type == "session")
+    assert process.snapshot().state == ExecutionState.IDLE
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[0]) == {"request_id": "fs", "approved": False, "remember": False}
+    process.terminate()
+
+
+def test_closing_the_process_does_not_answer_the_foreign_state_question(tmp_path):
+    process, log = _foreign_process(tmp_path, "one")
+    process.start()
+    wait_for(lambda: process.snapshot().pending_input is not None)
+
+    process.terminate()
+
+    wait_for(lambda: "EOF" in log.read_text(encoding="utf-8"))
+    assert log.read_text(encoding="utf-8").splitlines() == ["EOF"]
+
+
+def test_a_session_other_than_the_requested_one_after_the_question_fails_the_start(tmp_path):
+    process, log = _foreign_process(tmp_path, "fresh")
+    process.start()
+    wait_for(lambda: process.snapshot().pending_input is not None)
+
+    process.respond({"request_id": "fs", "approved": False})
+
+    wait_for(lambda: process.snapshot().state == ExecutionState.FAILED)
+    assert "different session" in process.snapshot().error
+    process.terminate()

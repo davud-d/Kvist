@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
+import { existsSync, mkdtempSync, readFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -264,3 +266,47 @@ for (const resume of ["chat-requested", ""]) {
     }
   })
 }
+
+test("a foreign .kvist: early hello with no session, the confirm, the answer, then a session event", async () => {
+  const core = new KvistCore(command)
+  const { events, until } = collect(core)
+  core.start({ ...options, env: { FAKE_FOREIGN: "1" } })
+  await until("input_request")
+  const hello = events[0] as { type: string; session: string; state_pending?: boolean }
+  assert.equal(hello.type, "hello")
+  assert.equal(hello.session, "")
+  assert.equal(hello.state_pending, true)
+  const request = events.find((e) => e.type === "input_request") as Request
+  assert.equal(request.purpose, "foreign_state")
+  assert.equal(request.kind, "confirm")
+  core.respond(request.request_id, false)
+  await until("session")
+  assert.equal((events.find((e) => e.type === "session") as { session: string }).session, "chat-fresh")
+  assert.equal(events.filter((e) => e.type === "hello").length, 1)
+  await core.stop()
+})
+
+test("stopping while the foreign-.kvist question is open answers nothing: only stdin closes", async () => {
+  const log = path.join(mkdtempSync(path.join(os.tmpdir(), "kvist-stdin-")), "stdin.log")
+  const core = new KvistCore(command)
+  const { until } = collect(core)
+  core.start({ ...options, env: { FAKE_FOREIGN: "1", FAKE_STDIN_LOG: log } })
+  await until("input_request")
+  await core.stop()
+  // A "no" here would set the person's folder aside without their choosing.
+  for (let waited = 0; waited < 3000 && !existsSync(log); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(readFileSync(log, "utf8"), "EOF\n")
+})
+
+test("stopping with an ordinary approval open still denies it", async () => {
+  const log = path.join(mkdtempSync(path.join(os.tmpdir(), "kvist-stdin-")), "stdin.log")
+  const core = new KvistCore(command)
+  const { until } = collect(core)
+  core.start({ ...options, env: { FAKE_STDIN_LOG: log } })
+  await until("hello")
+  core.send("ask")
+  await until("input_request")
+  await core.stop()
+  for (let waited = 0; waited < 3000 && !readFileSync(log, "utf8").includes("EOF"); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.match(readFileSync(log, "utf8"), /"approved":false/)
+})

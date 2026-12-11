@@ -38,6 +38,8 @@ _TRANSIENT_CORE_EVENTS = frozenset(
         "job_output",
         "context",
         "command_result",
+        # Written by stdio-multi straight to stdout, like command_result (the real session after a foreign-state question).
+        "session",
         # Best-of snapshots, an executor's calls and its patch are live only (UI_API.md section 7).
         "bestof_status",
         "executor_activity",
@@ -85,6 +87,9 @@ class SessionProcess:
         # whether that turn has already ended. A `command_result` that comes before `turn_end` is a refusal.
         self._turn_command = ""
         self._turn_ended = False
+        # A foreign `.kvist` is being asked about (UI_API.md `state_pending`), and whether a goal is held behind the question.
+        self._foreign_question = False
+        self._goal_held = False
         self._snapshot = ProcessSnapshot(server_id, str(workspace), session)
 
     def start(self) -> None:
@@ -142,6 +147,10 @@ class SessionProcess:
             self._turn_command = turn[0] if turn else ""
             self._turn_ended = False
             self._write({"type": "goal", "text": text.strip()})
+            if self._foreign_question:
+                # The core holds the goal until the person has answered.
+                self._goal_held = True
+                return
             self._set_state(ExecutionState.RUNNING)
 
     def command(self, name: str, args: list[str]) -> None:
@@ -188,7 +197,12 @@ class SessionProcess:
         self._write(payload)
         with self._state_lock:
             self._snapshot.pending_input = None
-        self._set_state(ExecutionState.RUNNING)
+            asked_foreign = pending.get("purpose") == "foreign_state"
+            if asked_foreign:
+                self._foreign_question = False
+        running = not asked_foreign or self._goal_held
+        self._goal_held = False
+        self._set_state(ExecutionState.RUNNING if running else ExecutionState.IDLE)
 
     def cancel(self) -> None:
         process = self._process
@@ -288,7 +302,14 @@ class SessionProcess:
                     return
                 if self._snapshot.state == ExecutionState.STARTING:
                     self._snapshot.state = ExecutionState.IDLE
+                # The early hello: no session yet, the question follows. It is ready now; the question waits for a person
+                # for as long as it takes, so no handshake timeout may run over it.
+                self._foreign_question = event.get("state_pending") is True
                 self._ready.set()
+            elif kind == "session" and event.get("session") not in (None, "", self.session):
+                # After a set-aside the folder holds none of the sessions it had, so the core names another one.
+                self._fail("Kvist opened a different session than requested.")
+                return
             elif kind in {"live_start", "status", "step", "stream_start", "stream_chunk"}:
                 self._snapshot.state = ExecutionState.RUNNING
             elif kind == "input_request":

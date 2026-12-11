@@ -170,6 +170,7 @@ export function App(props: AppProps) {
       silent.current = { steps: rest, active: true }
       instance.sendCommand(next[0]!, next.slice(1))
     }
+    let resumeAfterQuestion = false
     instance.on("event", (event: CoreEvent) => {
       if (event.type === "command_result" && silent.current.active && (event.name === "mode" || event.name === "permissions" || event.name === "effort")) return nextSilentStep(event)
       // The claude skin shows a notice on the line above its input instead of in the feed.
@@ -187,7 +188,14 @@ export function App(props: AppProps) {
         setConnectedServices(event.effects.connected_services as string[])
       }
       dispatch({ type: "event", event })
-      if (event.type === "hello" && props.resume !== undefined) dispatch({ type: "resume_start" })
+      // A foreign `.kvist` is asked about first: the resume turn starts when the real session is named, not at the early hello.
+      if (event.type === "hello" && props.resume !== undefined) {
+        if (event.state_pending) resumeAfterQuestion = true
+        else dispatch({ type: "resume_start" })
+      } else if (event.type === "session" && resumeAfterQuestion) {
+        resumeAfterQuestion = false
+        dispatch({ type: "resume_start" })
+      }
       if (event.type === "command_result") {
         void redrawSession(event)
         const relaunch = relaunchOf(event.effects)

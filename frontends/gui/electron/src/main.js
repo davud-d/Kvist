@@ -11,6 +11,7 @@ const { gitInfo, gitDiff, gitCommit, splitPatchByFile } = require("./git")
 const { KvistProcess } = require("./kvist-process")
 const { ProjectStore } = require("./project-store")
 const { PROTOCOL_VERSION } = require("./protocol-state")
+const { createStateGate } = require("./state-gate")
 const { buildWindowOptions, applyMaximizeOnShow } = require("./window-config")
 const { listWorkspaceFiles } = require("./workspace-files")
 const { ensureDefaultWorkspace } = require("./workspace-path")
@@ -94,7 +95,33 @@ function sessionOp(projectPath, op, extraArgs = []) {
   )
 }
 
-function coreOp(flag, op, { extraArgs = [], payload = null, timeout, failure }) {
+// --- a `.kvist` Kvist did not make here ------------------------------------------
+
+// The page's answers, by folder: the question is asked once per folder at a time (state-gate.js).
+const stateAnswers = new Map()
+
+const stateGate = createStateGate({
+  status: async (folder) => (await runCoreJson(
+    resolveCommand(),
+    ["--workspace", folder, "--state-op", "status"],
+    { cwd: folder, failure: "Kvist could not check this folder's history." },
+  )).state,
+  ask: (folder) => new Promise((resolve) => {
+    if (!windowRef || windowRef.isDestroyed()) return resolve(null)
+    stateAnswers.set(folder, resolve)
+    // A window that closes with the question open has not answered it.
+    windowRef.once("closed", () => resolve(null))
+    send("kvist:foreign-state", { workspace: folder })
+  }).finally(() => stateAnswers.delete(folder)),
+  settle: (folder, answer) => runCoreJson(
+    resolveCommand(),
+    ["--workspace", folder, "--state-op", answer],
+    { cwd: folder, failure: "Kvist could not settle this folder's history." },
+  ),
+})
+
+async function coreOp(flag, op, { extraArgs = [], payload = null, timeout, failure }) {
+  await stateGate.ensure(workspace)
   return runCoreOk(
     resolveCommand(),
     ["--workspace", workspace, flag, op, ...extraArgs],
@@ -306,17 +333,28 @@ function registerRunIpc() {
   ipcMain.handle("kvist:start", async (_event, payload) => {
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+    requireIdle()
     return launchRunner((active) => active.start(payload?.goal || "", payload?.options || {}))
   })
   ipcMain.handle("kvist:resume", async (_event, payload) => {
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+    requireIdle()
     return launchRunner((active) => active.resume(payload?.options || {}))
   })
   ipcMain.handle("kvist:command", async (_event, payload) => {
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+    requireIdle()
     return launchRunner((active) => active.runTurnCommand(payload?.name, payload?.args, payload?.options || {}))
+  })
+  ipcMain.handle("kvist:foreign-state-answer", (_event, payload) => {
+    const answer = payload?.answer === "trust" || payload?.answer === "set-aside" ? payload.answer : null
+    stateAnswers.get(String(payload?.workspace || ""))?.(answer)
+    return { ok: true }
   })
   ipcMain.handle("kvist:respond", (_event, payload) => {
     if (!runner) throw new Error("Kvist is no longer running.")

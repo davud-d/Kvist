@@ -876,6 +876,27 @@
 
   // --- start-up -----------------------------------------------------------------------------------------------------------------------------
   root.kvist.onEvent(handleEvent)
+  // A folder whose `.kvist` Kvist did not make here: the main process asks, and only a button below answers it.
+  // Closing the dialog (Esc, the X, a click outside) is no answer: nothing is read, and the next try asks again.
+  root.kvist.onForeignState(({ workspace }) => {
+    let answered = false
+    const answer = (value) => {
+      answered = true
+      return root.kvist.answerForeignState(workspace, value).then(() => refreshNavigation())
+    }
+    K.modal({
+      title: "Trust the Kvist history that came with this folder? / Доверять истории Kvist, которая пришла вместе с этой папкой?",
+      body: K.h("div", { class: "foreign-state" },
+        K.h("p", {}, "This folder's Kvist history (sessions, memory, undo journal) was not created by Kvist on this computer: it came with the project from elsewhere, or it is from before this one-time check. Trust keeps it. Set aside moves it into .kvist/foreign-... (nothing is deleted) and starts clean."),
+        K.h("p", {}, "История Kvist в этой папке (сессии, память, журнал отката) создана не Kvist на этом компьютере: она пришла с проектом откуда-то ещё или осталась от времён до этой разовой проверки. «Доверять» оставляет её. «Отложить» переносит её в .kvist/foreign-... (ничего не удаляется) и начинает с чистого листа."),
+        K.h("p", { class: "muted" }, workspace)),
+      actions: [
+        { label: "Set aside / Отложить", onClick: () => answer("set-aside") },
+        { label: "Trust / Доверять", kind: "primary", onClick: () => answer("trust") },
+      ],
+      onClose: () => { if (!answered) void root.kvist.answerForeignState(workspace, null) },
+    })
+  })
   root.kvist.onProtocolError(({ message }) => { thread.apply({ type: "error", message }); setRunning(false) })
   root.kvist.onProcessError(({ message }) => { thread.apply({ type: "error", message }); state.requests = []; renderRequest(); setRunning(false) })
   root.kvist.onExit(() => {

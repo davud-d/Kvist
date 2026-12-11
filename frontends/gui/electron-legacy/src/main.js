@@ -13,6 +13,7 @@ const { ProjectStore } = require("./project-store")
 const { buildWindowOptions, applyMaximizeOnShow } = require("./window-config")
 const { PROTOCOL_VERSION } = require("./protocol-state")
 const { ensureDefaultWorkspace } = require("./workspace-path")
+const { createStateGate } = require("./state-gate")
 
 const execFileAsync = promisify(execFile)
 
@@ -161,8 +162,44 @@ function runConfigOp(op, payload) {
   })
 }
 
+// A `.kvist` Kvist did not make here is asked about before anything reads it (docs/UI_API.md, `--state-op`): this
+// app's runs use `--frontend stdio`, which cannot ask. Closing the question is no answer: nothing runs.
+function runStateOp(folder, op) {
+  const command = resolveCommand()
+  return execFileAsync(command.command, [...command.prefixArgs, "--workspace", folder, "--state-op", op], {
+    cwd: folder,
+    encoding: "utf8",
+    timeout: 30000,
+    windowsHide: true,
+  }).then(
+    (done) => JSON.parse(done.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || ""),
+    (error) => {
+      throw new Error(String(error.stderr || "").trim().split(/\r?\n/).at(-1) || "Kvist could not check this folder's history.")
+    },
+  )
+}
+
+const stateGate = createStateGate({
+  status: async (folder) => (await runStateOp(folder, "status")).state,
+  ask: async (folder) => {
+    const choice = await dialog.showMessageBox(windowRef && !windowRef.isDestroyed() ? windowRef : undefined, {
+      type: "question",
+      title: "Kvist",
+      message: "Trust the Kvist history that came with this folder? / Доверять истории Kvist, которая пришла вместе с этой папкой?",
+      detail: `${folder}\n\nThis folder's Kvist history (sessions, memory, undo journal) was not created by Kvist on this computer: it came with the project from elsewhere, or it is from before this one-time check. Trust keeps it. Set aside moves it into .kvist/foreign-... (nothing is deleted) and starts clean.\n\nИстория Kvist в этой папке (сессии, память, журнал отката) создана не Kvist на этом компьютере: она пришла с проектом откуда-то ещё или осталась от времён до этой разовой проверки. «Доверять» оставляет её. «Отложить» переносит её в .kvist/foreign-... (ничего не удаляется) и начинает с чистого листа.`,
+      buttons: ["Set aside / Отложить", "Trust / Доверять", "Not now / Не сейчас"],
+      defaultId: 2,
+      cancelId: 2,
+      noLink: true,
+    })
+    return choice.response === 0 ? "set-aside" : choice.response === 1 ? "trust" : null
+  },
+  settle: (folder, answer) => runStateOp(folder, answer),
+})
+
 async function runJournalOp(op) {
   const resolved = validateWorkspace(workspace)
+  await stateGate.ensure(resolved)
   const command = resolveCommand()
   const args = [...command.prefixArgs, "--workspace", resolved, "--journal-op", op]
   let stdout = ""
@@ -367,6 +404,8 @@ function registerIpc() {
   ipcMain.handle("kvist:start", async (_event, payload) => {
     if (runner) throw new Error("A Kvist task is already running.")
     workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+    if (runner) throw new Error("A Kvist task is already running.")
     lastDiagnostic = ""
     const command = resolveCommand()
     const active = new KvistProcess({
@@ -383,6 +422,8 @@ function registerIpc() {
   ipcMain.handle("kvist:resume", async (_event, payload) => {
     if (runner) throw new Error("A Kvist task is already running.")
     workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+    if (runner) throw new Error("A Kvist task is already running.")
     lastDiagnostic = ""
     const command = resolveCommand()
     const active = new KvistProcess({

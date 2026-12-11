@@ -377,3 +377,15 @@ test("a final the core marks shown is not drawn again, whatever came between", (
   );
   assert.equal(agent.items.filter((item) => item.kind === "reply" || item.kind === "final").length, 1);
 });
+
+test("a foreign .kvist: the early hello names no session, the question is an ordinary dialog, the session event names the real one", () => {
+  const agent = createAgent("a", "/w", "old");
+  feed(agent,
+    { type: "hello", protocol_version: 1, provider: "p", models: {}, session: "", has_checkpoint: false, state_pending: true },
+    { type: "input_request", request_id: "fs", kind: "confirm", purpose: "foreign_state", title: "Trust? / Доверять?", body: "b", options: null, current_value: "", help_text: "" },
+  );
+  assert.equal(agent.session, "");
+  assert.deepEqual(agent.dialogs.map((d) => d.request_id), ["fs"]);
+  feed(agent, { type: "session", session: "chat-real", has_checkpoint: false });
+  assert.equal(agent.session, "chat-real");
+});

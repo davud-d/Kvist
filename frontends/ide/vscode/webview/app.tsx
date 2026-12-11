@@ -131,6 +131,8 @@ export function App() {
             if (relaunch) post({ type: "relaunch", machine: relaunch.machine, host: relaunch.host, folder: relaunch.folder, session: relaunch.session })
           }
           if (core.type === "turn_end") post({ type: "getSessions" })
+          // After the question about a foreign .kvist the list on screen is stale (a set-aside folder has none of it).
+          if (core.type === "session") post({ type: "getSessions" })
           // Background generation lands after that turn's own refresh above, so the
           // sidebar needs its own trigger or a late title never reaches it.
           if (core.type === "session_title") post({ type: "getSessions" })

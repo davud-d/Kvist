@@ -927,3 +927,15 @@ test("a command typed after ! gets no card: its output grows live and settles un
   assert.equal(last?.kind, "shell")
   assert.equal(last?.kind === "shell" ? last.result.output : "", "a\nb\nc")
 })
+
+test("the early hello of a foreign .kvist names no session; the session event names the real one", () => {
+  const hello = { type: "hello", protocol_version: 1, provider: "p", models: { fast: "m" }, session: "", has_checkpoint: false, state_pending: true } as CoreEvent
+  const request: CoreEvent = { type: "input_request", request_id: "fs", kind: "confirm", title: "Trust?", body: "b", options: null, current_value: "", help_text: "", purpose: "foreign_state" }
+  let state = feed(hello, request)
+  assert.equal(state.info.session, "")
+  assert.equal(state.pending?.purpose, "foreign_state")
+  state = reduce(state, { type: "answered" })
+  state = reduce(state, { type: "event", event: { type: "session", session: "chat-real", has_checkpoint: false } })
+  assert.equal(state.info.session, "chat-real")
+  assert.equal(state.pending, null)
+})

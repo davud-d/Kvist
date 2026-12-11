@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld("kvist", {
   // `council` and `best-of`: commands that are turns of the agent (UI_API.md §8c)
   command: (name, args, workspace, options) => invoke("kvist:command", { name, args, workspace, options }),
   respond: (payload) => invoke("kvist:respond", payload),
+  // The `.kvist` of a folder came from elsewhere: the page asks the person; "trust", "set-aside" or null (dismissed).
+  answerForeignState: (workspace, answer) => invoke("kvist:foreign-state-answer", { workspace, answer }),
   stop: () => invoke("kvist:stop"),
   pause: () => invoke("kvist:pause"),
   stopAll: () => invoke("kvist:stop-all"),
@@ -120,6 +122,7 @@ contextBridge.exposeInMainWorld("kvist", {
 
   renderMarkdown,
   onEvent: (listener) => subscribe("kvist:event", listener),
+  onForeignState: (listener) => subscribe("kvist:foreign-state", listener),
   onExit: (listener) => subscribe("kvist:exit", listener),
   onProtocolError: (listener) => subscribe("kvist:protocol-error", listener),
   onProcessError: (listener) => subscribe("kvist:process-error", listener),

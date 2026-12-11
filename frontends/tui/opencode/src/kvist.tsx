@@ -94,6 +94,7 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
   const [history, setHistory] = createSignal<string[]>([])
   const [historyRead, setHistoryRead] = createSignal(false)
   let waiting: { name: string; resolve: (result: CommandResult) => void } | null = null
+  let resumeAfterQuestion = false
 
   const dispatch = (action: Action) => setState((previous) => {
     if (action.type === "event" && action.event.type === "final") {
@@ -127,7 +128,14 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
       return setManifest(manifest)
     }
     dispatch({ type: "event", event })
-    if (event.type === "hello" && options.core.resume !== undefined) dispatch({ type: "resume_start" })
+    // A foreign `.kvist` is asked about first: the resume turn starts when the real session is named, not at the early hello.
+    if (event.type === "hello" && options.core.resume !== undefined) {
+      if (event.state_pending) resumeAfterQuestion = true
+      else dispatch({ type: "resume_start" })
+    } else if (event.type === "session" && resumeAfterQuestion) {
+      resumeAfterQuestion = false
+      dispatch({ type: "resume_start" })
+    }
     if (event.type === "command_result") settle(event)
   }
 

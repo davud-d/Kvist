@@ -14,7 +14,7 @@ if (args.includes("--session-op")) {
   process.exit(0)
 }
 
-out({ type: "hello", protocol_version: process.env.FAKE_PROTOCOL ? Number(process.env.FAKE_PROTOCOL) : 1, provider: "fake", models: { fast: "fake-fast" }, role: "auto", session: "chat-fake", ...(process.env.FAKE_AUTO ? { auto_approval: process.env.FAKE_AUTO === "on", edit_mode: process.env.FAKE_EDIT_MODE || "manual" } : {}), ...(process.env.FAKE_LOCATION ? { workspace: "/srv/app", location: process.env.FAKE_LOCATION } : {}) })
+out({ type: "hello", protocol_version: process.env.FAKE_PROTOCOL ? Number(process.env.FAKE_PROTOCOL) : 1, provider: "fake", models: { fast: "fake-fast" }, role: "auto", session: process.env.FAKE_FOREIGN ? "" : "chat-fake", ...(process.env.FAKE_FOREIGN ? { has_checkpoint: false, state_pending: true } : {}), ...(process.env.FAKE_AUTO ? { auto_approval: process.env.FAKE_AUTO === "on", edit_mode: process.env.FAKE_EDIT_MODE || "manual" } : {}), ...(process.env.FAKE_LOCATION ? { workspace: "/srv/app", location: process.env.FAKE_LOCATION } : {}) })
 
 // What a proxy to a server says before the machine is ready: a notification, not a message of the agent.
 if (process.env.FAKE_NOTICE) out({ type: "notice", text: process.env.FAKE_NOTICE, level: "info" })
@@ -50,7 +50,15 @@ if (process.env.FAKE_MANIFEST) {
 const waiting = new Map()
 const rl = readline.createInterface({ input: process.stdin })
 
+// A folder whose .kvist Kvist did not make here: the early hello above, one question, then the real session as a
+// `session` event (never a second hello). The session name tells which way the person answered.
+if (process.env.FAKE_FOREIGN) {
+  out({ type: "input_request", request_id: "fs1", kind: "confirm", purpose: "foreign_state", title: "Trust the Kvist history that came with this folder?", body: "YES keeps it. NO sets it aside.", options: null, current_value: "", help_text: "" })
+  waiting.set("fs1", (reply) => out({ type: "session", session: reply.approved ? "chat-kept" : "chat-fresh", has_checkpoint: false }))
+}
+
 rl.on("line", (line) => {
+  if (process.env.FAKE_STDIN_LOG) fs.appendFileSync(process.env.FAKE_STDIN_LOG, line + "\n")
   let message = null
   try {
     message = JSON.parse(line)
@@ -81,6 +89,10 @@ rl.on("line", (line) => {
     return
   }
   void turn(message && message.type === "goal" ? message.text : line)
+})
+
+rl.on("close", () => {
+  if (process.env.FAKE_STDIN_LOG) fs.appendFileSync(process.env.FAKE_STDIN_LOG, "EOF\n")
 })
 
 // One turn or one command at a time, like the real core (UI_API.md §8c).

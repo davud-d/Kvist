@@ -66,3 +66,29 @@ test("an IPC failure reaches the page without Electron's wrapper text", async ()
   })
   await assert.rejects(api.addCustomProvider({}), (error) => error.message === "Provider ID cannot be empty.")
 })
+
+test("the foreign-.kvist question reaches the page and its answer goes back by folder", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../src/preload.js"), "utf8")
+  let api
+  const invocations = []
+  const listeners = {}
+  const ipcRenderer = {
+    invoke: (...args) => { invocations.push(args); return Promise.resolve({ ok: true }) },
+    on: (channel, listener) => { listeners[channel] = listener },
+    removeListener: () => {},
+  }
+  vm.runInNewContext(source, {
+    require: (name) => {
+      if (name === "electron") return { contextBridge: { exposeInMainWorld: (_name, value) => { api = value } }, ipcRenderer }
+      throw new Error(`missing ${name}`)
+    },
+    console: { warn: () => {} },
+  })
+  const asked = []
+  api.onForeignState((payload) => asked.push(payload.workspace))
+  listeners["kvist:foreign-state"]({}, { workspace: "/p" })
+  assert.deepEqual(asked, ["/p"])
+  await api.answerForeignState("/p", "set-aside")
+  assert.equal(invocations[0][0], "kvist:foreign-state-answer")
+  assert.equal(JSON.stringify(invocations[0][1]), JSON.stringify({ workspace: "/p", answer: "set-aside" }))
+})
