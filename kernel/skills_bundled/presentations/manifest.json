@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "id": "presentations",
+  "version": "0.1.0",
+  "plugin_api": 1,
+  "kind": "instructions",
+  "name": {"en": "Presentations", "ru": "Презентации"},
+  "summary": {
+    "en": "Create or redesign presentation slides and pitch decks, including editable PowerPoint (PPTX). Shape the story, lay out evidence and inspect the rendered deck.",
+    "ru": "Создавать и перерабатывать презентации и слайды для докладов и питчей, в том числе редактируемые PowerPoint (PPTX). Выстроить рассказ, показать материал и проверить готовую вёрстку."
+  },
+  "instructions": "SKILL.md",
+  "platforms": ["linux", "darwin", "win32"],
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "capabilities": {"required": []}
+}
