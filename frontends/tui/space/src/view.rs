@@ -180,7 +180,7 @@ fn put_band(buf: &mut Buffer, x: u16, y: u16, text: &str, width: u16, palette: &
             palette.gray
         };
         let mut raw = [0u8; 4];
-        put(buf, x + at, y, ch.encode_utf8(&mut raw), 1, Style::default().fg(color).bg(palette.black));
+        put(buf, x + at, y, ch.encode_utf8(&mut raw), 1, Style::default().fg(color));
     }
 }
 
@@ -232,7 +232,9 @@ impl App {
         self.sparks.retain(|sparks| sparks.alive(now));
         if self.winter.mode == crate::winter::Mode::Stars {
             self.field.draw(frame.buffer_mut(), screen, t, &palette);
-        } else {
+        } else if !self.winter.native() {
+            // With kitty drawing the picture, the cells stay empty and the
+            // interface writes over it: only its own panels have a ground.
             self.winter.draw(frame.buffer_mut(), now, palette.black, self.focused);
         }
         if home {
@@ -368,10 +370,10 @@ impl App {
         }
         logo::draw(buf, x, top, size, t, p, landscape);
         let lines: [(String, Style); 2] = [
-            (s.welcome.to_string(), Style::default().fg(p.gray).bg(p.black)),
+            (s.welcome.to_string(), Style::default().fg(p.gray)),
             (
                 self.session.location.clone(),
-                Style::default().fg(p.faint).bg(p.black),
+                Style::default().fg(p.faint),
             ),
         ];
         for (i, (text, style)) in lines.iter().enumerate() {
@@ -379,7 +381,6 @@ impl App {
             let w = text.width() as u16;
             let x = area.x + area.width.saturating_sub(w) / 2;
             let y = top + size.rows() + 1 + i as u16;
-            fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(p.black));
             put(buf, x, y, &text, usize::from(area.width), *style);
         }
     }
@@ -394,7 +395,7 @@ impl App {
         let total = self.rows.len();
         if total == 0 && self.helpers.is_some() {
             let waiting = format!("{}{}", strings().reading_helper, glyphs().ellipsis);
-            put(buf, area.x, area.y, &waiting, usize::from(area.width), Style::default().fg(self.palette.gray).bg(self.palette.black));
+            put(buf, area.x, area.y, &waiting, usize::from(area.width), Style::default().fg(self.palette.gray));
         }
         let height = usize::from(area.height);
         self.scroll = self.scroll.min(total.saturating_sub(height));
@@ -414,9 +415,7 @@ impl App {
                 first.content = format!("{spin} ").into();
                 retype(&mut self.typewriter, helpers::shown(&self.session, &self.helpers), &self.palette, row.target, &mut line, now);
             }
-            let width = line_width(&line) as u16;
-            let clear = row.fill.map_or(width, |(w, _)| w);
-            fill(buf, Rect::new(x, y, clear.min(area.width.saturating_sub(row.x)), 1), Style::default().bg(self.palette.black));
+            // The backdrop is the ground of plain words: no plate of their own.
             if let Some((w, color)) = row.fill {
                 fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
             }
@@ -467,7 +466,7 @@ impl App {
         if let Some(child) = self.helpers.as_ref().and_then(|h| h.child.as_ref()) {
             if let Some((working, text)) = helpers::status_text(child, &self.session, now) {
                 let mark = if working { fx::spinner(now, self.start) } else { glyphs().bullet };
-                put(buf, area.x, area.y, &format!("{mark} {text}"), usize::from(area.width), Style::default().fg(p.white).bg(p.black));
+                put(buf, area.x, area.y, &format!("{mark} {text}"), usize::from(area.width), Style::default().fg(p.white));
             }
             return;
         }
@@ -499,7 +498,7 @@ impl App {
         }
         if show_hint {
             let x = area.right() - hint_width;
-            put(buf, x, area.y, &format!(" {hint} "), usize::from(hint_width), Style::default().fg(p.gray).bg(p.black));
+            put(buf, x, area.y, &format!(" {hint} "), usize::from(hint_width), Style::default().fg(p.gray));
             self.hits.push((Rect::new(x, area.y, hint_width, 1), Hit::Stop));
         }
     }
@@ -590,10 +589,10 @@ impl App {
         if width + 4 > area.width {
             return 0;
         }
-        put(buf, area.x + 1, area.y, "↓", 1, Style::default().fg(p.white).bg(p.black));
-        put(buf, area.x + 2, area.y, &count, usize::from(width - 1), Style::default().fg(p.gray).bg(p.black));
+        put(buf, area.x + 1, area.y, "↓", 1, Style::default().fg(p.white));
+        put(buf, area.x + 2, area.y, &count, usize::from(width - 1), Style::default().fg(p.gray));
         self.hits.push((Rect::new(area.x + 1, area.y, width, 1), Hit::Helpers));
-        put(buf, area.x + 1 + width, area.y, " · ", 3, Style::default().fg(p.faint).bg(p.black));
+        put(buf, area.x + 1 + width, area.y, " · ", 3, Style::default().fg(p.faint));
         width + 3
     }
 
@@ -619,9 +618,9 @@ impl App {
         let right_width = right.width() as u16;
         let taken = if scanning { SCANNER_INSET + 1 } else { right_width };
         let left = fit(&left, usize::from(area.width.saturating_sub(taken + taken_by_helpers + 2)), false);
-        put(buf, area.x + 1 + taken_by_helpers, area.y, &left, usize::from(area.width.saturating_sub(taken_by_helpers)), Style::default().fg(p.gray).bg(p.black));
+        put(buf, area.x + 1 + taken_by_helpers, area.y, &left, usize::from(area.width.saturating_sub(taken_by_helpers)), Style::default().fg(p.gray));
         if right_width + 2 + taken_by_helpers + left.width() as u16 <= area.width {
-            put(buf, area.right() - right_width - 1, area.y, &right, usize::from(right_width), Style::default().fg(p.faint).bg(p.black));
+            put(buf, area.right() - right_width - 1, area.y, &right, usize::from(right_width), Style::default().fg(p.faint));
         }
         if !scanning {
             return;
@@ -630,7 +629,7 @@ impl App {
         let from = area.right() - SCANNER_INSET;
         for (x, (lit, level)) in (from..).zip(scanner::cells(now.saturating_duration_since(self.start))) {
             let symbol = if lit { g.scan_on } else { g.scan_off };
-            put(buf, x, area.y, symbol, 1, Style::default().fg(p.grey(level)).bg(p.black));
+            put(buf, x, area.y, symbol, 1, Style::default().fg(p.grey(level)));
         }
     }
 

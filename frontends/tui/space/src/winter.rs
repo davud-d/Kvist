@@ -1,9 +1,13 @@
-// The original winter picture, sampled to the actual terminal grid. Ratatui
-// still composes the interface and sends only the final changed cells.
+// The original winter picture: as terminal cells for any terminal, or as one
+// real picture under the text in kitty, which draws images itself.
+use std::io::{self, Write};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use image::{ExtendedColorType, ImageEncoder};
 use ratatui::buffer::{Buffer, Cell};
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use crate::palette::{self, Depth, Palette};
@@ -16,6 +20,14 @@ const VGA: [(u8, u8, u8); 16] = [
     (85, 85, 85), (255, 85, 85), (85, 255, 85), (255, 255, 85),
     (85, 85, 255), (255, 85, 255), (85, 255, 255), (255, 255, 255),
 ];
+
+/// A z-index below -2^30: kitty draws the picture under the text and under
+/// cells whose background is not the terminal's default, so panels stay solid
+/// and text drawn with no background lies over the picture.
+const UNDER_CELLS: i32 = -1_073_741_825;
+/// This program's images: one per frame, so a frame is sent once per size.
+const IMAGE_ID_BASE: u32 = 0x4B_57_00;
+const PLACEMENT: u32 = 1;
 
 type Delta = Vec<(usize, u8)>;
 
@@ -205,6 +217,17 @@ impl Colors {
     }
 }
 
+/// The picture kitty itself draws: its frames are PNGs made when first needed,
+/// one image id each, so a cycle sends every frame once per window size.
+#[derive(Default)]
+struct Native {
+    pngs: Vec<Option<String>>,
+    sent: Vec<bool>,
+    /// The window this set of frames was made for: cells, and the cell's shape.
+    key: Option<(u16, u16, u64)>,
+    placed: Option<usize>,
+}
+
 pub struct Winter {
     pub mode: Mode,
     look: Look,
@@ -213,6 +236,8 @@ pub struct Winter {
     source: Vec<u8>,
     frame: usize,
     projection: Option<Projection>,
+    native: Option<Native>,
+    // Time is counted only while the scene is running, including any late draws.
     elapsed: Duration,
     running_since: Option<Instant>,
 }
@@ -225,18 +250,29 @@ impl Winter {
         let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
         let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter()
             .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()));
-        Self::new(Mode::pick(choice.as_deref(), crate::mascot::winter(), &term),
-            Look::pick(palette.depth, &term, glyph.as_deref(), no_color, locale.as_deref()))
+        let mode = Mode::pick(choice.as_deref(), crate::mascot::winter(), &term);
+        let look = Look::pick(palette.depth, &term, glyph.as_deref(), no_color, locale.as_deref());
+        Self::with_native(mode, look, native_supported())
     }
 
+    #[cfg(test)]
     fn new(mode: Mode, look: Look) -> Self {
+        Self::with_native(mode, look, false)
+    }
+
+    fn with_native(mode: Mode, look: Look, native: bool) -> Self {
         let animation = matches!(mode, Mode::Animated | Mode::Static).then(Animation::embedded);
+        let native = native && animation.is_some();
         Self { mode, look, animation, colors: animation.map(|a| Colors::new(a, look)),
             source: animation.map_or_else(Vec::new, |a| a.first.clone()), frame: 0,
-            projection: None, elapsed: Duration::ZERO, running_since: None }
+            projection: None, native: native.then(Native::default),
+            elapsed: Duration::ZERO, running_since: None }
     }
 
     pub fn has_landscape(&self) -> bool { self.animation.is_some() }
+
+    /// True when kitty draws the picture and the screen keeps its own background empty.
+    pub fn native(&self) -> bool { self.native.is_some() }
 
     fn play_time(&self, now: Instant) -> Duration {
         self.elapsed + self.running_since.map_or(Duration::ZERO, |start| now.saturating_duration_since(start))
@@ -264,6 +300,9 @@ impl Winter {
     }
 
     pub fn draw(&mut self, buf: &mut Buffer, now: Instant, black: Color, focused: bool) {
+        if self.native.is_some() {
+            return;
+        }
         let Some(animation) = self.animation else {
             for cell in &mut buf.content { cell.set_bg(black); }
             return;
@@ -287,6 +326,94 @@ impl Winter {
         }
         buf.content.clone_from_slice(&projection.cells);
     }
+
+    /// After a frame is drawn: hands kitty the picture for this moment, under
+    /// everything the interface painted. Nothing at all happens in other terminals.
+    pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
+        let Some(mut native) = self.native.take() else { return Ok(()) };
+        let result = self.paint_image(&mut native, out, area, now, focused);
+        self.native = Some(native);
+        result
+    }
+
+    fn paint_image(&mut self, native: &mut Native, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
+        let Some(animation) = self.animation else { return Ok(()) };
+        let running = focused && self.mode == Mode::Animated && area.width >= 20 && area.height >= 8;
+        if running {
+            self.running_since.get_or_insert(now);
+        } else {
+            self.pause(now);
+        }
+        let target = if running {
+            ((self.play_time(now).as_millis() / TICK_MS) % animation.deltas.len() as u128) as usize
+        } else {
+            self.frame
+        };
+        let key = (area.width, area.height, cell_aspect().to_bits());
+        if native.key != Some(key) {
+            native.key = Some(key);
+            native.pngs = vec![None; animation.deltas.len()];
+            native.sent = vec![false; animation.deltas.len()];
+            native.placed = None;
+        }
+        if area.width == 0 || area.height == 0 || native.placed == Some(target) {
+            return Ok(());
+        }
+        self.seek(animation, target);
+        let png = match &native.pngs[target] {
+            Some(png) => png.clone(),
+            None => {
+                let png = encode_frame(animation, &self.source, area, cell_aspect())?;
+                native.pngs[target] = Some(png.clone());
+                png
+            }
+        };
+        let id = IMAGE_ID_BASE + target as u32;
+        if !native.sent[target] {
+            transmit(out, id, &png)?;
+            native.sent[target] = true;
+        }
+        let previous = native.placed;
+        write!(out, "\x1b7\x1b[H")?;
+        write!(out, "\x1b_Ga=p,i={id},p={PLACEMENT},x=0,y=0,c={},r={},z={UNDER_CELLS},q=2,C=1\x1b\\", area.width, area.height)?;
+        if let Some(old) = previous {
+            write!(out, "\x1b_Ga=d,d=i,i={},p={PLACEMENT},q=2\x1b\\", IMAGE_ID_BASE + old as u32)?;
+        }
+        write!(out, "\x1b8")?;
+        out.flush()?;
+        native.placed = Some(target);
+        Ok(())
+    }
+
+    /// Removes this program's pictures from the terminal.
+    pub fn forget(&self, out: &mut impl Write) -> io::Result<()> {
+        let Some(native) = &self.native else { return Ok(()) };
+        for (index, sent) in native.sent.iter().enumerate() {
+            if *sent {
+                write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", IMAGE_ID_BASE + index as u32)?;
+            }
+        }
+        out.flush()
+    }
+}
+
+/// Kitty's graphics protocol, but not through a multiplexer, which needs passthrough.
+/// `KVIST_SPACE_WINTER_NATIVE=1` or `0` decides by hand.
+fn native_supported() -> bool {
+    let forced = std::env::var("KVIST_SPACE_WINTER_NATIVE").ok();
+    let term = std::env::var("TERM").unwrap_or_default();
+    let kitty_window = std::env::var_os("KITTY_WINDOW_ID").is_some();
+    let multiplexed = std::env::var_os("TMUX").is_some() || term.starts_with("screen") || term.starts_with("tmux");
+    native_enabled(forced.as_deref(), &term, kitty_window, multiplexed)
+}
+
+fn native_enabled(forced: Option<&str>, term: &str, kitty_window: bool, multiplexed: bool) -> bool {
+    match forced {
+        Some("0") => return false,
+        Some("1") => return !multiplexed,
+        _ => {}
+    }
+    !multiplexed && (term == "xterm-kitty" || kitty_window)
 }
 
 /// Physical cell width / height, if the terminal reports its pixel size.
@@ -299,6 +426,62 @@ fn cell_aspect() -> f64 {
             / (f64::from(window.height) / f64::from(window.rows));
         (0.2..=1.0).contains(&ratio).then_some(ratio)
     }).unwrap_or(0.5)
+}
+
+/// One frame as a PNG: the scene cropped to the window's shape and dimmed in
+/// the middle, the way the cells are, at the picture's own resolution.
+fn encode_frame(animation: &Animation, source: &[u8], area: Rect, aspect: f64) -> io::Result<String> {
+    let width = f64::from(area.width.max(1));
+    let height = f64::from(area.height.max(1));
+    let viewport = width * aspect / height;
+    let image = animation.width as f64 / animation.height as f64;
+    let (crop_w, crop_h) = if viewport >= image {
+        (animation.width as f64, animation.width as f64 / viewport)
+    } else {
+        (animation.height as f64 * viewport, animation.height as f64)
+    };
+    let left = (animation.width as f64 - crop_w) / 2.0;
+    let top = (animation.height as f64 - crop_h) / 2.0;
+    let out_w = (crop_w.round() as usize).max(1);
+    let out_h = (crop_h.round() as usize).max(1);
+    let mut rgb = vec![0u8; out_w * out_h * 3];
+    for y in 0..out_h {
+        let sy = ((top + (y as f64 + 0.5) * crop_h / out_h as f64) as usize).min(animation.height - 1);
+        let dy = ((y as f64 + 0.5) / out_h as f64 - 0.52).abs();
+        for x in 0..out_w {
+            let sx = ((left + (x as f64 + 0.5) * crop_w / out_w as f64) as usize).min(animation.width - 1);
+            let dx = ((x as f64 + 0.5) / out_w as f64 - 0.5).abs();
+            let distance = (dx / 0.40).max(dy / 0.43).min(1.0);
+            let tone = (distance * (TONES - 1) as f64).round() as usize;
+            let scale = 58 + tone as u32 * 5;
+            let (r, g, b) = animation.colors[usize::from(source[sy * animation.width + sx])];
+            let at = (y * out_w + x) * 3;
+            let dim = |v: u8| (u32::from(v) * scale / 100) as u8;
+            rgb[at] = dim(r);
+            rgb[at + 1] = dim(g);
+            rgb[at + 2] = dim(b);
+        }
+    }
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::NoFilter)
+        .write_image(&rgb, out_w as u32, out_h as u32, ExtendedColorType::Rgb8)
+        .map_err(io::Error::other)?;
+    Ok(crate::term::base64(&png))
+}
+
+/// Sends one PNG to kitty, in chunks of the protocol's size, and keeps it under `id`.
+fn transmit(out: &mut impl Write, id: u32, png: &str) -> io::Result<()> {
+    let chunks: Vec<&[u8]> = png.as_bytes().chunks(4096).collect();
+    for (n, chunk) in chunks.iter().enumerate() {
+        let more = u8::from(n + 1 < chunks.len());
+        let chunk = std::str::from_utf8(chunk).unwrap_or_default();
+        if n == 0 {
+            write!(out, "\x1b_Ga=t,f=100,i={id},q=2,m={more};{chunk}\x1b\\")?;
+        } else {
+            write!(out, "\x1b_Gm={more};{chunk}\x1b\\")?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -360,7 +543,6 @@ impl Projection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::layout::Rect;
     use unicode_width::UnicodeWidthStr;
 
     #[test]
@@ -427,6 +609,31 @@ mod tests {
             winter.draw(&mut small, resumed + Duration::from_secs(10), Color::Black, true);
             assert_eq!(winter.next_frame(resumed + Duration::from_secs(10)), None);
         }
+    }
+
+    #[test]
+    fn a_native_frame_is_a_png_of_the_dimmed_crop() {
+        let anim = Animation::embedded();
+        let area = Rect::new(0, 0, 160, 45);
+        let png = encode_frame(anim, &anim.first, area, 0.5).expect("a PNG");
+        let bytes = crate::term::base64_decode(&png).expect("base64");
+        let picture = image::load_from_memory(&bytes).expect("an image").to_rgb8();
+        let (w, h) = picture.dimensions();
+        assert!(w > 200 && h > 100, "{w}x{h}");
+        // The middle is dimmed, the edges keep the art's own colours.
+        let middle = picture.get_pixel(w / 2, h / 2).0;
+        let edge = picture.get_pixel(1, h / 2).0;
+        assert!(u32::from(middle.iter().sum::<u8>()) <= u32::from(edge.iter().sum::<u8>()), "{middle:?} vs {edge:?}");
+    }
+
+    #[test]
+    fn kitty_alone_draws_the_picture() {
+        assert!(native_enabled(None, "xterm-kitty", false, false));
+        assert!(native_enabled(None, "xterm-256color", true, false));
+        assert!(!native_enabled(None, "xterm-256color", false, false));
+        assert!(!native_enabled(None, "xterm-kitty", false, true), "tmux needs passthrough");
+        assert!(!native_enabled(Some("0"), "xterm-kitty", true, false));
+        assert!(native_enabled(Some("1"), "xterm-ghostty", false, false));
     }
 
     #[test]

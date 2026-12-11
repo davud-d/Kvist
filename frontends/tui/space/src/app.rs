@@ -146,7 +146,14 @@ pub struct App {
 }
 
 impl App {
-    pub(crate) fn new(palette: Palette, now: Instant) -> App {
+    pub(crate) fn new(mut palette: Palette, now: Instant) -> App {
+        let winter = crate::winter::Winter::from_env(&palette);
+        if winter.native() {
+            // Kitty shows the picture through cells with the terminal's own
+            // background, so a panel that must stay black needs a colour of
+            // its own — one shade off black, which nobody can tell apart.
+            palette.black = palette.opaque_black();
+        }
         App {
             palette,
             session: Session::new(),
@@ -159,7 +166,7 @@ impl App {
             history: None,
             input_history: None,
             field: Field::new(now.elapsed().as_nanos() as u64 ^ u64::from(std::process::id())),
-            winter: crate::winter::Winter::from_env(&palette),
+            winter,
             focused: true,
             start: now,
             last_key: now,
@@ -1346,8 +1353,7 @@ pub fn run(workspace: &Path) -> io::Result<u8> {
     let argv = core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref()).map_err(io::Error::other)?;
     let now = Instant::now();
     let mut app = App::new(Palette::from_env(), now);
-    let (sender, starting) = mpsc::channel();
-    let (core_argv, folder) = (argv.clone(), workspace.to_path_buf());
+    let (sender, starting) = mpsc::channel();    let (core_argv, folder) = (argv.clone(), workspace.to_path_buf());
     std::thread::spawn(move || {
         let _ = sender.send(Core::spawn(&core_argv, &folder).map_err(|error| error.to_string()));
     });
@@ -1363,6 +1369,7 @@ pub fn run(workspace: &Path) -> io::Result<u8> {
     terminal.clear()?;
     let result = run_loop(&mut app, &mut terminal);
     drop(app.core.take());
+    app.winter.forget(&mut out)?;
     mascot::forget(&mut out)?;
     term::leave()?;
     result?;
@@ -1380,6 +1387,8 @@ fn draw_frame(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut A
     crossterm::execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate, crossterm::cursor::Hide)?;
     let drawn = terminal.draw(|frame| app.draw(frame))?;
     mascot::paint_sixel(&mut io::stdout(), drawn.buffer, drawn.area)?;
+    let focused = app.focused;
+    app.winter.paint_native(&mut io::stdout(), drawn.area, Instant::now(), focused)?;
     crossterm::execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)
 }
 

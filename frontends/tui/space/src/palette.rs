@@ -109,6 +109,17 @@ impl Palette {
         }
     }
 
+    /// A black of the program's own, one shade off the terminal's default: kitty
+    /// shows a background picture through cells that keep the default colour,
+    /// so a panel that must stay solid is painted with this instead.
+    pub fn opaque_black(&self) -> Color {
+        match self.depth {
+            Depth::True => Color::Rgb(1, 1, 1),
+            Depth::Indexed => Color::Indexed(232),
+            Depth::Basic => Color::Black,
+        }
+    }
+
     pub fn from_env() -> Palette {
         let colorterm = std::env::var("COLORTERM").ok();
         let term = std::env::var("TERM").ok();
