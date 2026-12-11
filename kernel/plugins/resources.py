@@ -16,8 +16,11 @@ crashed can be followed by one that finds and stops what it left behind.
 """
 from __future__ import annotations
 
+import logging
 import os
+import re
 import shutil
+import stat
 import signal
 import subprocess
 import sys
@@ -31,7 +34,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
-from kernel.sandbox.process_tree import _CgroupScope, _linux_process_start_time
+from kernel.sandbox.process_tree import _CGROUP_ROOT, _CgroupScope, _linux_process_start_time
+
+_LOG = logging.getLogger(__name__)
 
 REGISTRY_FILE = "resources.json"
 _STOP_POLL = 0.05
@@ -42,6 +47,12 @@ DEFAULT_GRACE_SECONDS = 3.0
 # recovering core can tell its own leftovers from an unrelated program that
 # happens to have the same pid and start time on another boot.
 MARKER_ENV = "KVIST_RESOURCE_ID"
+# What this core's own code creates, and so the only shapes crash recovery acts on: tempfile.mkdtemp(prefix=
+# "kvist-core-") in ResourceManager.runtime_dir, f"{label}-{uuid hex[:10]}" in temp_dir, and
+# f"kvist-{pid}-{uuid hex[:12]}" in _CgroupScope.create.
+_RUNTIME_DIR_NAME = re.compile(r"kvist-core-[A-Za-z0-9_]{8}")
+_TEMP_DIR_NAME = re.compile(r"[^/\\]+-[0-9a-f]{10}")
+_CGROUP_NAME = re.compile(r"kvist-[0-9]+-[0-9a-f]{12}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,7 +477,7 @@ class ResourceManager:
         except (JsonStorageError, OSError):
             return report
         kept: list[dict[str, Any]] = []
-        for entry in document.get("resources", []):
+        for entry in _entries(document):
             if _core_may_be_running(entry):
                 kept.append(entry)
                 continue
@@ -475,7 +486,7 @@ class ResourceManager:
                 report.outcomes.append(outcome)
 
         def update(current: dict[str, Any]) -> dict[str, Any]:
-            current["resources"] = [entry for entry in current.get("resources", []) if entry in kept
+            current["resources"] = [entry for entry in _entries(current) if entry in kept
                                     or entry.get("core_pid") == os.getpid()]
             return current
 
@@ -488,6 +499,12 @@ class ResourceManager:
     def _notify(self, event: str, resource: Resource) -> None:
         if self.listener is not None:
             self.listener(event, resource)
+
+
+def _entries(document: dict[str, Any]) -> list[dict[str, Any]]:
+    # The file can arrive with a cloned repository: a malformed record must not stop the agent from starting.
+    records = document.get("resources")
+    return [entry for entry in records if isinstance(entry, dict)] if isinstance(records, list) else []
 
 
 def _new_id(kind: str) -> str:
@@ -508,14 +525,23 @@ def _process_matches(pid: Any, start: Any) -> bool:
 def _stop_leftover(entry: dict[str, Any]) -> StopOutcome | None:
     label = str(entry.get("label") or entry.get("id") or "resource")
     if entry.get("kind") == "tempdir":
-        path = Path(str(entry.get("path") or ""))
-        if path.name and "kvist" in str(path) and path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-            return StopOutcome(str(entry.get("id")), label, stopped=not path.exists())
-        return None
+        # resources.json can arrive with a cloned repository, so its paths are claims, not facts.
+        path = _own_temp_dir(str(entry.get("path") or ""))
+        if path is None:
+            _LOG.warning("recovery refused a temporary directory this core does not create: %r", entry.get("path"))
+            return None
+        shutil.rmtree(path, ignore_errors=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass  # another resource of that core still lives there
+        return StopOutcome(str(entry.get("id")), label, stopped=not path.exists())
     pid, start = entry.get("pid"), entry.get("start_time")
-    cgroup = Path(str(entry.get("cgroup") or ""))
-    if cgroup.name and (cgroup / "cgroup.kill").exists():
+    raw_cgroup = str(entry.get("cgroup") or "")
+    cgroup = _own_cgroup(raw_cgroup) if raw_cgroup else None
+    if raw_cgroup and cgroup is None:
+        _LOG.warning("recovery refused a cgroup this core does not create: %r", raw_cgroup)
+    if cgroup is not None and (cgroup / "cgroup.kill").exists():
         # A cgroup this core created holds only what it spawned there; killing
         # it cannot reach another program even if a pid was reused.
         error = _CgroupScope(cgroup).kill()
@@ -538,3 +564,53 @@ def _carries_marker(pid: int, resource_id: str) -> bool:
     except OSError:
         return False
     return f"{MARKER_ENV}={resource_id}".encode() in environ.split(b"\0")
+
+
+def _plain_directory(path: Path) -> bool:
+    """A real directory of this user: not a symlink, and no symlink anywhere above it."""
+    try:
+        info = path.lstat()
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode) or resolved != path:
+        return False
+    return not hasattr(os, "getuid") or info.st_uid == os.getuid()
+
+
+def _own_temp_dir(raw: str) -> Path | None:
+    path = Path(raw)
+    if not path.is_absolute() or not _TEMP_DIR_NAME.fullmatch(path.name):
+        return None
+    if not _RUNTIME_DIR_NAME.fullmatch(path.parent.name):
+        return None
+    try:
+        temp_root = Path(tempfile.gettempdir()).resolve(strict=True)
+    except OSError:
+        return None
+    if path.parent.parent != temp_root:
+        return None
+    return path if _plain_directory(path.parent) and _plain_directory(path) else None
+
+
+def _kvist_cgroup_parents() -> list[Path]:
+    """The two places ``_CgroupScope.create`` makes scopes: next to this process's cgroup and inside it."""
+    try:
+        own = Path("/proc/self/cgroup").read_text().strip()
+    except OSError:
+        return []
+    current = _CGROUP_ROOT / own.split("::")[-1].lstrip("/")
+    return [current.parent, current]
+
+
+def _own_cgroup(raw: str) -> Path | None:
+    path = Path(raw)
+    if not path.is_absolute() or not _CGROUP_NAME.fullmatch(path.name):
+        return None
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return None
+    if resolved != path or path.is_symlink():
+        return None
+    return path if path.parent in _kvist_cgroup_parents() else None

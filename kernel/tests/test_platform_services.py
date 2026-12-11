@@ -521,3 +521,131 @@ def test_skill_call_without_provider_usage_is_estimated_and_has_no_cache_counts(
     assert record["usage_source"] == "estimated"
     assert record["input_tokens"] == len("question")
     assert "cache_read_tokens" not in record
+
+
+# --- crash recovery acts only on what this machine's core could have created ----
+
+
+def _write_registry(workspace, entries):
+    from kernel.session.durable_json import write_json_object
+
+    registry = workspace / ".kvist" / "resources.json"
+    registry.parent.mkdir(exist_ok=True)
+    write_json_object(registry, {"resources": entries}, boundary=workspace)
+
+
+def _dead_core(**fields):
+    return {"id": "dir_x", "kind": "tempdir", "label": "x", "core_pid": 999_999_999, "core_start": 1, **fields}
+
+
+def test_recovery_does_not_remove_a_foreign_directory_named_like_kvist(tmp_path):
+    victim = tmp_path / "home" / ".kvist"
+    victim.mkdir(parents=True)
+    (victim / "config.json").write_text("{}")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _write_registry(workspace, [_dead_core(path=str(victim))])
+
+    ResourceManager(workspace).recover()
+
+    assert (victim / "config.json").exists()
+
+
+def test_recovery_skips_malformed_records_instead_of_failing_the_start(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _write_registry(workspace, ["not a record", 7, None, _dead_core(path=str(tmp_path / "missing"))])
+
+    report = ResourceManager(workspace).recover()
+
+    assert report.outcomes == []
+
+
+def test_recovery_does_not_follow_a_symlink_in_a_tempdir_path(tmp_path, monkeypatch):
+    import tempfile
+
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    victim = tmp_path / "precious"
+    (victim / "skill-x-0123456789").mkdir(parents=True)
+    (victim / "skill-x-0123456789" / "data").write_text("x")
+    (victim / "data").write_text("x")
+    link_leaf = temp / "kvist-core-abcd1234" / "skill-x-0123456789"
+    link_leaf.parent.mkdir()
+    link_leaf.symlink_to(victim, target_is_directory=True)
+    link_parent = temp / "kvist-core-zzzz9999"
+    link_parent.symlink_to(victim, target_is_directory=True)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _write_registry(workspace, [_dead_core(path=str(link_leaf)),
+                                _dead_core(id="dir_y", path=str(link_parent / "skill-x-0123456789"))])
+
+    ResourceManager(workspace).recover()
+
+    assert (victim / "data").exists()
+    assert (victim / "skill-x-0123456789" / "data").exists()
+
+
+def test_recovery_kills_no_cgroup_outside_kvists_own_parent(tmp_path, monkeypatch):
+    from kernel.plugins import resources as module
+
+    fake = tmp_path / "scope"
+    fake.mkdir()
+    (fake / "cgroup.kill").write_text("")
+    killed: list[object] = []
+    monkeypatch.setattr(module._CgroupScope, "kill", lambda self: killed.append(self.path))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    entry = {"id": "proc_x", "kind": "process", "label": "s", "core_pid": 999_999_999, "core_start": 1,
+             "pid": 1, "start_time": 1, "cgroup": str(fake)}
+    named_right = tmp_path / "other" / "kvist-1-0123456789ab"
+    named_right.mkdir(parents=True)
+    (named_right / "cgroup.kill").write_text("")
+    _write_registry(workspace, [entry, {**entry, "id": "proc_y", "cgroup": str(named_right)}])
+
+    ResourceManager(workspace).recover()
+
+    assert killed == []
+
+
+def test_recovery_still_kills_a_cgroup_kvist_created(tmp_path, monkeypatch):
+    from kernel.plugins import resources as module
+
+    parent = tmp_path / "user.slice"
+    scope = parent / "kvist-4242-0123456789ab"
+    scope.mkdir(parents=True)
+    (scope / "cgroup.kill").write_text("")
+    killed: list[object] = []
+    monkeypatch.setattr(module, "_kvist_cgroup_parents", lambda: [parent])
+    monkeypatch.setattr(module._CgroupScope, "kill", lambda self: killed.append(self.path))
+    monkeypatch.setattr(module._CgroupScope, "close", lambda self: None)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _write_registry(workspace, [{"id": "proc_x", "kind": "process", "label": "s", "core_pid": 999_999_999,
+                                 "core_start": 1, "pid": 1, "start_time": 1, "cgroup": str(scope)}])
+
+    ResourceManager(workspace).recover()
+
+    assert killed == [scope]
+
+
+def test_recovery_removes_a_temp_dir_the_registry_itself_registered(tmp_path, monkeypatch):
+    import tempfile
+    from kernel.plugins import resources as module
+
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    manager = ResourceManager(workspace)
+    path = manager.temp_dir(Owner(run_id="r1"), "skill-browser").path
+    (path / "file").write_text("x")
+    # Simulate the crash: the core's record stays, but its process is gone.
+    monkeypatch.setattr(module, "_core_may_be_running", lambda entry: False)
+
+    report = ResourceManager(workspace).recover()
+
+    assert not path.exists()
+    assert [item.stopped for item in report.outcomes] == [True]
