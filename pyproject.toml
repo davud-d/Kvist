@@ -105,6 +105,9 @@ packages = [
     "kernel.skills_bundled.visualize",
     "kernel.skills_bundled.visualize.references",
     "kernel.skills_bundled.self_review",
+    "kernel.skills_bundled.video",
+    "kernel.skills_bundled.video.references",
+    "kernel.skills_bundled.presentations",
     "frontends.gui.electron.renderer",
     "frontends.tui.classic",
     "frontends.tui.classic.assets",
@@ -148,6 +151,8 @@ kvist_web = "frontends/web-local/kvist_web"
 "kernel.skills_bundled.website" = ["manifest.json", "SKILL.md", "references/*.md"]
 "kernel.skills_bundled.visualize" = ["manifest.json", "SKILL.md", "references/*.md", "*.css", "*.js"]
 "kernel.skills_bundled.self_review" = ["manifest.json", "SKILL.md"]
+"kernel.skills_bundled.video" = ["manifest.json", "SKILL.md", "references/*.md"]
+"kernel.skills_bundled.presentations" = ["manifest.json", "SKILL.md"]
 "frontends.gui.electron.renderer" = ["image-attachments.js"]
 kvist_web = [
     "client/index.html",

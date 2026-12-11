@@ -21,8 +21,8 @@ def _runtime_directories() -> set[str]:
         cwd=_ROOT, capture_output=True, text=True, check=True,
     ).stdout.split()
     parents = {Path(name).parent for name in tracked}
-    # Not Python: a registry draft, and the Rust crate built into its own binary.
-    not_packages = (Path("frontends/zed/registry"), Path("kernel/session-rs"))
+    # Not Python: a registry draft, and the Rust crates built into binaries of their own.
+    not_packages = (Path("frontends/zed/registry"), Path("kernel/session-rs"), Path("kernel/recorder-rs"))
     return {
         ".".join(parent.parts)
         for parent in parents
