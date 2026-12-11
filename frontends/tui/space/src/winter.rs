@@ -21,11 +21,13 @@ const VGA: [(u8, u8, u8); 16] = [
     (85, 85, 255), (255, 85, 255), (85, 255, 255), (255, 255, 255),
 ];
 
-/// How dark the picture gets right around the conversation's text.
+/// How dark the picture gets behind the conversation.
 const SHADE: f64 = 0.88;
-/// The shade is full this far from the text, then fades out; in rows of height.
-const SHADE_FULL: f64 = 0.7;
-const SHADE_FADE: f64 = 2.5;
+/// The shade reaches this far past the conversation, then fades out; in rows of height.
+const SHADE_FULL: f64 = 0.5;
+const SHADE_FADE: f64 = 5.0;
+/// It comes in over this long when the conversation opens.
+const SHADE_IN: Duration = Duration::from_millis(1600);
 /// Pixels of the shade's own image per cell; the terminal smooths between them.
 const SHADE_PIXELS: (u16, u16) = (2, 4);
 
@@ -235,8 +237,8 @@ struct Native {
     /// The window this set of frames was made for: cells, and the cell's shape.
     key: Option<(u16, u16, u64)>,
     placed: Option<usize>,
-    /// The text blocks and window the shade on screen was made for.
-    shade: Option<(Vec<Rect>, (u16, u16, u64))>,
+    /// The shade on screen, and the window it was made for.
+    shade: Option<(Shade, (u16, u16, u64))>,
 }
 
 pub struct Winter {
@@ -248,8 +250,9 @@ pub struct Winter {
     frame: usize,
     projection: Option<Projection>,
     native: Option<Native>,
-    /// Where this frame has conversation text for the picture to darken around.
-    shaded: Vec<Rect>,
+    /// What this frame darkens, and since when the conversation has been open.
+    shaded: Option<Shade>,
+    shaded_since: Option<Instant>,
     // Time is counted only while the scene is running, including any late draws.
     elapsed: Duration,
     running_since: Option<Instant>,
@@ -278,7 +281,8 @@ impl Winter {
         let native = native && animation.is_some();
         Self { mode, look, animation, colors: animation.map(|a| Colors::new(a, look)),
             source: animation.map_or_else(Vec::new, |a| a.first.clone()), frame: 0,
-            projection: None, native: native.then(Native::default), shaded: Vec::new(),
+            projection: None, native: native.then(Native::default),
+            shaded: None, shaded_since: None,
             elapsed: Duration::ZERO, running_since: None }
     }
 
@@ -340,25 +344,36 @@ impl Winter {
         buf.content.clone_from_slice(&projection.cells);
     }
 
-    pub fn clear_shade(&mut self) {
-        self.shaded.clear();
+    /// No conversation on this frame: the next one opens with the shade coming in again.
+    pub fn unshade(&mut self) {
+        self.shaded = None;
+        self.shaded_since = None;
     }
 
-    /// Darkens the picture around `blocks` of text. Call before the text is
-    /// written: cells are darkened here, a native picture in `paint_native`.
-    pub fn shade(&mut self, buf: &mut Buffer, blocks: Vec<Rect>) {
+    /// Darkens the picture behind the conversation in `area`, whatever it holds.
+    /// Call before the text is written: cells are darkened here, a native
+    /// picture in `paint_native`.
+    pub fn shade(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
         if !self.has_landscape() {
             return;
         }
-        self.shaded = blocks;
+        let since = *self.shaded_since.get_or_insert(now);
+        // A still picture has no frames to come in over.
+        let come = if self.mode == Mode::Animated {
+            (now.saturating_duration_since(since).as_secs_f64() / SHADE_IN.as_secs_f64()).min(1.0)
+        } else {
+            1.0
+        };
+        let shade = Shade { area, peak: (SHADE * smooth(come) * 255.0).round() as u8 };
+        self.shaded = Some(shade);
         if self.native.is_some() {
             return;
         }
         let aspect = self.projection.as_ref().map_or(0.5, |p| p.aspect);
-        let area = buf.area;
-        for y in area.top()..area.bottom() {
-            for x in area.left()..area.right() {
-                let at = |half: f64| shade_at(&self.shaded, f64::from(x) + 0.5, f64::from(y) + half, aspect);
+        let screen = buf.area;
+        for y in screen.top()..screen.bottom() {
+            for x in screen.left()..screen.right() {
+                let at = |half: f64| shade.at(f64::from(x) + 0.5, f64::from(y) + half, aspect);
                 let (top, middle, bottom) = (at(0.25), at(0.5), at(0.75));
                 if top == 0.0 && bottom == 0.0 {
                     continue;
@@ -410,7 +425,7 @@ impl Winter {
     pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
         let Some(mut native) = self.native.take() else { return Ok(()) };
         let result = self.paint_image(&mut native, out, area, now, focused)
-            .and_then(|()| paint_shade(&mut native, &self.shaded, out, area));
+            .and_then(|()| paint_shade(&mut native, self.shaded, out, area));
         self.native = Some(native);
         result
     }
@@ -479,14 +494,24 @@ impl Winter {
     }
 }
 
-/// How much of the picture the shade takes at a point, in cells: 0 away from any text.
-fn shade_at(blocks: &[Rect], x: f64, y: f64, aspect: f64) -> f64 {
-    let outside = |v: f64, from: u16, to: u16| (f64::from(from) - v).max(v - f64::from(to)).max(0.0);
-    let nearest = blocks.iter().map(|b| {
-        (outside(x, b.left(), b.right()) * aspect).hypot(outside(y, b.top(), b.bottom()))
-    }).fold(f64::INFINITY, f64::min);
-    let left = (1.0 - (nearest - SHADE_FULL) / SHADE_FADE).clamp(0.0, 1.0);
-    SHADE * left * left * (3.0 - 2.0 * left)
+/// The darkening behind the conversation: its area, and how strong it is there now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shade { area: Rect, peak: u8 }
+
+impl Shade {
+    /// How much of the picture is taken at a point, in cells: 0 far from the area.
+    fn at(&self, x: f64, y: f64, aspect: f64) -> f64 {
+        let outside = |v: f64, from: u16, to: u16| (f64::from(from) - v).max(v - f64::from(to)).max(0.0);
+        let away = (outside(x, self.area.left(), self.area.right()) * aspect)
+            .hypot(outside(y, self.area.top(), self.area.bottom()));
+        f64::from(self.peak) / 255.0 * smooth(1.0 - (away - SHADE_FULL) / SHADE_FADE)
+    }
+}
+
+/// 0 to 1 with soft ends.
+fn smooth(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    v * v * (3.0 - 2.0 * v)
 }
 
 fn darken(color: Color, shade: f64) -> Color {
@@ -505,19 +530,19 @@ fn darken(color: Color, shade: f64) -> Color {
 }
 
 /// The shade as a see-through picture between the scene and the text, sent
-/// again only when the text has moved.
-fn paint_shade(native: &mut Native, blocks: &[Rect], out: &mut impl Write, area: Rect) -> io::Result<()> {
+/// again only when it or the window changes.
+fn paint_shade(native: &mut Native, shade: Option<Shade>, out: &mut impl Write, area: Rect) -> io::Result<()> {
     let aspect = cell_aspect();
     let key = (area.width, area.height, aspect.to_bits());
-    let wanted = (!blocks.is_empty() && !area.is_empty()).then(|| (blocks.to_vec(), key));
+    let wanted = shade.filter(|_| !area.is_empty()).map(|shade| (shade, key));
     if native.shade == wanted {
         return Ok(());
     }
     if native.shade.is_some() {
         write!(out, "\x1b_Ga=d,d=I,i={SHADE_ID},q=2\x1b\\")?;
     }
-    if wanted.is_some() {
-        transmit(out, SHADE_ID, &encode_shade(blocks, area, aspect)?)?;
+    if let Some((shade, _)) = wanted {
+        transmit(out, SHADE_ID, &encode_shade(shade, area, aspect)?)?;
         write!(out, "\x1b7\x1b[H\x1b_Ga=p,i={SHADE_ID},p={PLACEMENT},c={},r={},z={UNDER_CELLS},q=2,C=1\x1b\\\x1b8", area.width, area.height)?;
     }
     out.flush()?;
@@ -525,7 +550,7 @@ fn paint_shade(native: &mut Native, blocks: &[Rect], out: &mut impl Write, area:
     Ok(())
 }
 
-fn encode_shade(blocks: &[Rect], area: Rect, aspect: f64) -> io::Result<String> {
+fn encode_shade(shade: Shade, area: Rect, aspect: f64) -> io::Result<String> {
     let (per_x, per_y) = SHADE_PIXELS;
     let width = u32::from(area.width) * u32::from(per_x);
     let height = u32::from(area.height) * u32::from(per_y);
@@ -533,7 +558,7 @@ fn encode_shade(blocks: &[Rect], area: Rect, aspect: f64) -> io::Result<String> 
     for (n, pixel) in rgba.chunks_exact_mut(4).enumerate() {
         let x = ((n as u32 % width) as f64 + 0.5) / f64::from(per_x);
         let y = ((n as u32 / width) as f64 + 0.5) / f64::from(per_y);
-        pixel[3] = (shade_at(blocks, x, y, aspect) * 255.0) as u8;
+        pixel[3] = (shade.at(x, y, aspect) * 255.0) as u8;
     }
     let mut png = Vec::new();
     PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::Sub)
@@ -793,21 +818,27 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_darkens_around_text_and_fades_out() {
-        let block = [Rect::new(10, 5, 20, 4)];
-        assert_eq!(shade_at(&block, 15.0, 6.0, 0.5), SHADE);
-        let near = shade_at(&block, 15.0, 11.0, 0.5);
-        assert!(near > 0.0 && near < SHADE, "{near}");
-        assert_eq!(shade_at(&block, 60.0, 20.0, 0.5), 0.0);
+    fn the_picture_darkens_behind_the_conversation_gradually() {
+        let chat = Rect::new(0, 0, 40, 12);
+        let full = Shade { area: chat, peak: 255 };
+        assert_eq!(full.at(15.0, 6.0, 0.5), 1.0);
+        let near = full.at(15.0, 15.0, 0.5);
+        assert!(near > 0.0 && near < 1.0, "{near}");
+        assert_eq!(full.at(70.0, 22.0, 0.5), 0.0);
 
         let mut winter = Winter::new(Mode::Animated, Look::True);
-        let mut screen = Buffer::empty(Rect::new(0, 0, 80, 24));
-        winter.draw(&mut screen, Instant::now(), Color::Rgb(0, 0, 0), true);
-        let scene = screen.clone();
-        winter.shade(&mut screen, block.to_vec());
+        let now = Instant::now();
+        let mut scene = Buffer::empty(Rect::new(0, 0, 80, 24));
+        winter.draw(&mut scene, now, Color::Rgb(0, 0, 0), true);
         let light = |c: Color| match c { Color::Rgb(r, g, b) => u32::from(r) + u32::from(g) + u32::from(b), _ => 0 };
-        assert!(light(screen[(15, 6)].bg) * 4 < light(scene[(15, 6)].bg));
-        assert_eq!(screen[(70, 20)], scene[(70, 20)]);
+        let mut after = |wait| {
+            let mut screen = scene.clone();
+            winter.shade(&mut screen, chat, now + wait);
+            light(screen[(15, 6)].bg)
+        };
+        let (start, half, end) = (after(Duration::ZERO), after(SHADE_IN / 2), after(SHADE_IN));
+        assert_eq!(start, light(scene[(15, 6)].bg));
+        assert!(half < start && end < half && end * 4 < start, "{start} {half} {end}");
     }
 
     #[test]
