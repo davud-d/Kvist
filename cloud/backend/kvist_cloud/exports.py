@@ -20,7 +20,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import FileResponse
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .auth import current_user
@@ -123,6 +123,13 @@ def on_export_done(app: FastAPI, machine_id: int, message: dict) -> None:
         export.error = str(message.get("error", "failed"))[:300]
 
 
+def _fail(app: FastAPI, export_id: int, error: str) -> None:
+    with session_scope(app.state.session_factory) as db:
+        export = db.get(Export, export_id)
+        export.status = "failed"
+        export.error = error
+
+
 async def _start(
     app: FastAPI, db: Session, user: User, machine: Machine, task_id: int | None, paths: list[str] | None = None
 ) -> dict[str, object]:
@@ -204,25 +211,36 @@ async def upload_export(export_id: RowId, request: Request) -> dict[str, bool]:
             and secrets.compare_digest(export.upload_token_hash, _hash(token))
         )
         target = archive_path(app, export) if valid else None
-    if target is None:
+        # Claim the token before any byte is written: of two PUTs that both passed the check above, the database
+        # lets one clear the hash. The export stays "pending" for the page; a runner that reconnects gets a new token.
+        claimed = valid and db.execute(
+            update(Export).where(Export.id == export_id, Export.status == "pending",
+                                 Export.upload_token_hash == _hash(token))
+            .values(upload_token_hash="")).rowcount == 1
+    if not claimed:
         raise ApiError(403, "forbidden", "Not allowed.")
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_suffix(".part")
+    # A name of its own, so a re-issued token's upload never writes into this one's file.
+    partial = target.with_name(f"{target.name}.{secrets.token_hex(4)}.part")
     size = 0
-    with open(partial, "wb") as handle:
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > MAX_ARCHIVE_BYTES:
-                handle.close()
-                partial.unlink(missing_ok=True)
-                raise ApiError(413, "too_large", "Archive too large.")
-            handle.write(chunk)
-    partial.replace(target)
+    finished = False
+    try:
+        with open(partial, "wb") as handle:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_ARCHIVE_BYTES:
+                    _fail(app, export_id, "Archive too large.")
+                    raise ApiError(413, "too_large", "Archive too large.")
+                handle.write(chunk)
+        partial.replace(target)
+        finished = True
+    finally:
+        # A dropped connection or a refusal leaves no half archive behind.
+        if not finished:
+            partial.unlink(missing_ok=True)
     with session_scope(app.state.session_factory) as db:
         export = db.get(Export, export_id)
         export.status = "ready"
         export.size_bytes = size
-        # Spent: the token cannot be used for a second upload.
-        export.upload_token_hash = ""
     log.info("export %s ready (%s bytes)", export_id, size)
     return {"ok": True}

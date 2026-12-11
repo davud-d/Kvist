@@ -21,6 +21,7 @@ from stripe_fake import (
 )
 
 from kvist_cloud import billing, ledger, plans
+from kvist_cloud import wallet as wallet_module
 from kvist_cloud.config import ConfigError, load_settings
 from kvist_cloud.db import session_scope
 from kvist_cloud.models import BillingCheckout, CheckoutStatus, Subscription, User
@@ -284,3 +285,30 @@ def test_a_full_refund_or_a_dispute_takes_the_purchase_back_a_partial_one_does_n
     assert pay(client, again).status_code == 200
     webhook(client, event("charge.dispute.created", payment_intent=rows(client)[1].transaction_id))
     assert rows(client)[1].status == CheckoutStatus.REVOKED
+
+
+def test_the_webhook_landing_between_the_apps_read_and_its_lock_credits_once(client_factory, monkeypatch):
+    # PostgreSQL READ COMMITTED: the app's read of the checkout can be older than the webhook's commit that follows it.
+    # The competing fulfilment is run right before wallet_pay takes the account lock, which is where it can slip in.
+    client, stripe = wallet_client(client_factory)
+    assert pay(client, open_checkout(client, "start")).status_code == 200
+    checkout = open_checkout(client, "hours")
+    real_lock = wallet_module.lock_account
+    raced: list[bool] = []
+
+    def lock_after_a_webhook(db, user_id):
+        if stripe.paid() and len(stripe.paid()) == 2 and not raced:
+            raced.append(True)
+            intent = stripe.intents[f"pi_{len(stripe.intents):024d}"]
+            with session_scope(client.app.state.session_factory) as other:
+                row = other.scalar(select(BillingCheckout).where(BillingCheckout.token == checkout["checkout"]))
+                real_lock(other, row.user_id)
+                other.refresh(row)
+                row.transaction_id = intent["id"]
+                wallet_module.apply_intent(other, row, intent)
+        real_lock(db, user_id)
+
+    monkeypatch.setattr(wallet_module, "lock_account", lock_after_a_webhook)
+    assert pay(client, checkout).status_code == 200
+    assert raced
+    assert hours(client) == 60 and rows(client)[-1].status == CheckoutStatus.PAID

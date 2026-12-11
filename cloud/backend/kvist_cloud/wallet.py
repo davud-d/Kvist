@@ -388,8 +388,9 @@ async def wallet_pay(payload: WalletPayIn, request: Request, user: User = Depend
         raise ApiError(402, "wallet_needs_authentication", "This card needs a confirmation the wallet cannot do. "
                        "Pay another way. / Эта карта требует подтверждения, которого кошелёк не умеет. "
                        "Оплати другим способом.")
-    db.refresh(row)
+    # Lock first: the webhook may have credited this intent while Stripe answered, and the read must see it.
     lock_account(db, user.id)
+    db.refresh(row)
     row.transaction_id = intent_id
     db.flush()
     apply_intent(db, row, intent)
