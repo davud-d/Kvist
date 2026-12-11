@@ -110,7 +110,8 @@ SCREEN_TOKEN = "fake-screen-token-0123456789"
 
 
 def start_viewer() -> ThreadingHTTPServer:
-    """A stand-in for Kvist's screen viewer: loopback only, a token in the URL, two alternating pictures."""
+    """A stand-in for Kvist's screen viewer: loopback only, a token in the URL, two alternating pictures,
+    as single frames on /frame.jpg and as the MJPEG stream on /stream.mjpeg the runner reads."""
     frames = [base64.b64decode(item) for item in json.loads(Path(__file__).with_name("screen_frames.json").read_text())]
 
     class Handler(BaseHTTPRequestHandler):
@@ -118,8 +119,15 @@ def start_viewer() -> ThreadingHTTPServer:
             return
 
         def do_GET(self) -> None:  # noqa: N802
-            if not self.path.startswith("/frame.jpg") or f"t={SCREEN_TOKEN}" not in self.path:
+            if f"t={SCREEN_TOKEN}" not in self.path:
                 self.send_response(401)
+                self.end_headers()
+                return
+            if self.path.startswith("/stream.mjpeg"):
+                self.stream()
+                return
+            if not self.path.startswith("/frame.jpg"):
+                self.send_response(404)
                 self.end_headers()
                 return
             body = frames[int(time.time()) % len(frames)]
@@ -128,6 +136,20 @@ def start_viewer() -> ThreadingHTTPServer:
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def stream(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=kvistframe")
+            self.end_headers()
+            try:
+                while True:
+                    body = frames[int(time.time()) % len(frames)]
+                    head = f"--kvistframe\r\nContent-Type: image/jpeg\r\nContent-Length: {len(body)}\r\n\r\n"
+                    self.wfile.write(head.encode() + body + b"\r\n")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                return  # the runner stopped watching
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

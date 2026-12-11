@@ -137,6 +137,7 @@ FIELDS = [
     ("PATCH", "/api/tasks/1", {"title": "safe"}, "title"),
     *[("POST", "/api/tasks", {"goal": "safe"}, k) for k in ("goal", "repo_url", "project_id")],
     ("POST", "/api/tasks/1/messages", {"text": "safe"}, "text"),
+    ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "paths"),
     *[("POST", "/api/tasks/1/commands", {"name": "memory"}, k) for k in ("name", "args")],
     *[("POST", "/api/tasks/1/input", {"request_id": "r1"}, k) for k in ("request_id", "value", "approved")],
     *[("POST", "/api/projects", {"name": "safe"}, k) for k in ("name", "repo_url")],
@@ -230,7 +231,9 @@ def test_body_field_matrix_covers_every_api_input(app_factory):
             body = operation.get("requestBody", {}).get("content", {}).get("application/json")
             if body is None:
                 continue
-            name = body["schema"]["$ref"].rsplit("/", 1)[-1]
+            # An optional body (`Model | None`) is described as anyOf [model, null].
+            options = body["schema"].get("anyOf", [body["schema"]])
+            name = next(option["$ref"] for option in options if "$ref" in option).rsplit("/", 1)[-1]
             declared.update((method.upper(), normalized, field)
                             for field in schema["components"]["schemas"][name]["properties"])
     assert declared == covered
