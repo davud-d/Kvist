@@ -1103,7 +1103,7 @@ mod tests {
         let twig = |grown| Twig { to: (0.9, 0.0), colour: [40, 250, 40], grown, flow: 0.0 };
         let end = |picture: &[u8]| pixel(picture, BIG, (BIG as f32 * (0.5 + 0.9 / 2.0)) as usize, BIG / 2);
         let middle = |picture: &[u8]| {
-            (0..BIG).map(|y| pixel(picture, BIG, (BIG as f32 * (0.5 + 0.7 / 2.0)) as usize, y)).filter(|p| p[1] > p[0] + 60 && p[3] > 120).count()
+            (0..BIG).map(|y| pixel(picture, BIG, (BIG as f32 * (0.5 + 0.7 / 2.0)) as usize, y)).filter(|p| u16::from(p[1]) > u16::from(p[0]) + 60 && p[3] > 120).count()
         };
         let bare = orb.render(1.0, BIG, BIG, &grey(), &[]);
         let grown = orb.render(1.0, BIG, BIG, &grey(), &[twig(1.0)]);
