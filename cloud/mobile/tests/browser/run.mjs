@@ -420,6 +420,24 @@ scenario("the conversation is the web's: a thought on its own, a run of calls in
   assert.deepEqual(page.problems, []);
 });
 
+scenario("a late chat title reaches the phone drawer and the web workspace", async (page) => {
+  await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
+  await sendTask(page, "title");
+  await page.getByText("A bright galactic nucleus.").waitFor();
+  await page.getByLabel("Sessions").first().click();
+  await page.locator(".session.on .session-title", { hasText: "About quasars" }).waitFor({ timeout: 6000 });
+
+  const publicId = new URL(page.url()).pathname.split("/").at(-1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${page.base}/workspace/s/${publicId}`);
+  await page.locator("h1.session-title", { hasText: "About quasars" }).waitFor();
+  await page.locator(".home-nav .rail-btn").focus();
+  await page.locator(".drawer-sessions .task-row-title", { hasText: "About quasars" }).waitFor();
+  assert.deepEqual(page.problems, []);
+});
+
 scenario("the agent asks, the person answers", async (page) => {
   await signIn(page);
   await startTrial(page);

@@ -429,3 +429,47 @@ def test_hello_says_where_the_approval_switches_stand():
     hello = event_stdio.build_session_hello(agent).to_dict()
     assert hello["auto_approval"] is False
     assert hello["edit_mode"] == "manual"
+
+
+def test_cloud_flushes_a_chat_title_after_turn_end_on_eof(agent_factory, monkeypatch):
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    monkeypatch.setenv("AGENT_SESSION_TITLES", "1")
+    agent = agent_factory()
+    channel = FrontendChannel()
+    agent._ui = EventStreamUI(channel)
+    reader = _ScriptedReader()
+    out = _Collector()
+    closing = threading.Event()
+
+    def title(client, config, goal, reply, **kwargs):
+        assert (goal, reply) == ("What is a quasar?", "A bright galactic nucleus.")
+        assert closing.wait(3)
+        return "Quasars"
+
+    def chat(goal, routed_role=None):
+        reply = "A bright galactic nucleus."
+        agent._ui.print_user_markdown(reply)
+        agent._add_to_session_history(goal, "chat", reply)
+        return reply
+
+    monkeypatch.setattr("kernel.agent.agent.generate_session_title", title)
+    monkeypatch.setattr(agent, "run", chat)
+    wait = agent.wait_for_session_title
+
+    def on_eof():
+        closing.set()
+        wait()
+
+    monkeypatch.setattr(agent, "wait_for_session_title", on_eof)
+    thread = threading.Thread(
+        target=event_stdio.serve_session_multi,
+        kwargs={"session": EventSession(channel, agent), "out_stream": out, "in_reader": reader},
+        daemon=True,
+    )
+    thread.start()
+    reader.push("What is a quasar?")
+    out.wait_for(lambda event: event["type"] == "turn_end")
+    reader.eof()
+    thread.join(timeout=3)
+    assert not thread.is_alive()
+    assert [event["title"] for event in out.events() if event["type"] == "session_title"] == ["Quasars"]

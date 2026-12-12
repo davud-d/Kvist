@@ -2,6 +2,7 @@
 """A stand-in for ``kvist --frontend stdio-multi``: real Mode B framing, scripted turns.
 
 The goal text picks the script:
+  title        answers without tools, then names the session after turn_end
   quick        writes hello.txt, answers, done
   slow N       like quick, but works N seconds first
   ask          asks for a confirmation and waits for the answer
@@ -356,6 +357,12 @@ def main() -> int:
             remembered = session_file(workspace, session)
             earlier = remembered.read_text(encoding="utf-8").splitlines() if remembered.exists() else []
             remembered.write_text("\n".join([*earlier, text]) + "\n", encoding="utf-8")
+            if text == "title":
+                emit({"type": "message", "markdown": "A bright galactic nucleus.", "source": "reply"})
+                emit({"type": "turn_end"})
+                time.sleep(1.5)
+                emit({"type": "session_title", "session": session, "title": "About quasars"})
+                continue
             if text == "launch":
                 emit({"type": "task_state", "state": "running", "reason": ""})
                 auto = os.environ.get("AGENT_AUTO_APPROVAL", "")

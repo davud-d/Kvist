@@ -374,3 +374,55 @@ def test_a_next_message_whose_project_cannot_be_cloned_fails_instead_of_starting
         ws.send_json({"type": "task_exit", "task_id": task_id, "exit_code": None, "reason": "repo_access"})
         eventually(lambda: status(engine, task_id) == TaskStatus.FAILED)
         assert client.get(f"/api/tasks/{task_id}").json()["reason"] == "repo_access"
+
+
+@pytest.mark.parametrize("after_reply", [False, True])
+def test_generated_title_reaches_list_and_open_session(client_factory, engine, fake_provider, after_reply):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task = client.post("/api/tasks", json={"goal": "What is a quasar?"}).json()
+        task_id = task["id"]
+        ws.receive_json()
+        relay(ws, task_id, {"type": "hello", "session": "core"})
+        expected = TaskStatus.RUNNING
+        if after_reply:
+            relay(ws, task_id, {"type": "message", "markdown": "A bright galactic nucleus."})
+            relay(ws, task_id, {"type": "turn_end"})
+            expected = TaskStatus.DONE
+        eventually(lambda: status(engine, task_id) == expected)
+        with client.websocket_connect(f"/api/tasks/{task_id}/stream", headers=browser_headers(client)) as browser:
+            while browser.receive_json()["type"] != "history_end":
+                pass
+            relay(ws, task_id, {"type": "session_title", "session": "core", "title": "  Про\n квазары "})
+            assert browser.receive_json()["event"]["type"] == "session_title"
+            update = browser.receive_json()
+            assert update["type"] == "task"
+            assert (update["task"]["title"], update["task"]["status"]) == ("Про квазары", expected)
+        assert client.get("/api/tasks").json()[0]["title"] == "Про квазары"
+        assert client.get(f"/api/sessions/{task['public_id']}").json()["title"] == "Про квазары"
+        client.patch(f"/api/tasks/{task_id}", json={"title": "Mine"})
+        relay(ws, task_id, {"type": "session_title", "session": "core", "title": "Late"})
+        events_url = f"/api/tasks/{task_id}/events"
+        eventually(lambda: client.get(events_url).json()["events"][-1]["event"].get("title") == "Late")
+        assert client.get(f"/api/tasks/{task_id}").json()["title"] == "Mine"
+
+
+def test_title_migration_recovers_only_unnamed_sessions(database_url, db):
+    from alembic import command
+    from conftest import make_machine, make_task, make_user
+
+    from kvist_cloud.db import alembic_config
+    from kvist_cloud.models import TaskEvent
+
+    config = alembic_config(database_url)
+    command.downgrade(config, "0022")
+    user = make_user(db)
+    machine = make_machine(db, user)
+    for name in ("", "Mine"):
+        task = make_task(db, user, machine)
+        task.title = name
+        db.add(TaskEvent(task_id=task.id, seq=1, type="session_title", payload={"title": "Generated"}))
+    db.commit()
+    command.upgrade(config, "0023")
+    assert list(db.scalars(select(Task.title).order_by(Task.id))) == ["Generated", "Mine"]

@@ -95,6 +95,7 @@ test("what Kvist says about opening or switching a session never reaches the fee
   assert.equal(isPlumbing({ type: "command_result", name: "new", ok: true, effects: { session: "task-7", changed: true } }, false), true);
   assert.equal(isPlumbing({ type: "command_result", name: "session", ok: true }, false), true);
   assert.equal(isPlumbing({ type: "command_result", name: "role", ok: true }, false), false);
+  assert.equal(isPlumbing({ type: "session_title", title: "Old name" }, true), true);
   assert.equal(isPlumbing({ type: "hello" }, true), true);
   assert.equal(isPlumbing({ type: "hello" }, false), false);
   assert.equal(isPlumbing({ type: "final" }, true), false);

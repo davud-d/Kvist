@@ -224,7 +224,7 @@ class Task(Base):
     # None for the tasks from before projects existed: each had a folder of its own.
     project_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     goal: Mapped[str] = mapped_column(Text)
-    # What the person named it; empty means the page shows the first line of the goal.
+    # Generated or named by the person; empty means the page shows the first line of the goal.
     title: Mapped[str] = mapped_column(String(120), default="", server_default="")
     repo_url: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(20), default=TaskStatus.QUEUED, index=True)

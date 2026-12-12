@@ -189,7 +189,7 @@ function tasksCard(tasks, navigate) {
       workspaceLink("chip", t("nav.newTask"), navigate)),
     tasks.length
       ? h("ul.list", {}, tasks.slice(0, 20).map((task) => h("li", {},
-          h("div.spread", {}, h("a.title", { href: `/tasks/${task.id}`, "data-link": "" }, task.goal.split("\n")[0]),
+          h("div.spread", {}, h("a.title", { href: `/tasks/${task.id}`, "data-link": "" }, task.title || task.goal.split("\n")[0]),
             taskPill(task.status)),
           h("p.meta", {}, `${dateTime(task.created_at, locale())} · ${hoursMinutes(task.used_seconds, t)}`))))
       : emptyBox(t("dashboard.noTasks"), workspaceLink("btn", t("dashboard.firstTask"), navigate)));

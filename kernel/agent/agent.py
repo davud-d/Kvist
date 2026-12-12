@@ -135,7 +135,7 @@ from kernel.context.system_context import (
 )
 from kernel.sandbox.self_info import ancestor_chain, describe_host, detect_host
 from kernel.session.session_events import JournalingUI, SessionJournal
-from kernel.session.session_titler import generate_session_title
+from kernel.session.session_titler import GENERATION_TIMEOUT_SECONDS, generate_session_title
 from kernel.config import self_update
 from kernel.tray.tray_link import TrayLink, is_terminal_host
 from kernel.protocol.ui import AgentUI
@@ -354,6 +354,7 @@ class LocalAgent:
         # Session whose title generation already started, so the early request
         # (first action batch) and the end-of-turn one never both run.
         self._title_requested_for: str | None = None
+        self._title_thread: threading.Thread | None = None
         # Set by load_checkpoint; describes a mutation interrupted mid-flight.
         self._pending_action: dict[str, Any] | None = None
         # Identifies the active run; a new run() stamps a fresh id.
@@ -546,6 +547,12 @@ class LocalAgent:
             name="kvist-session-title",
         )
         thread.start()
+        self._title_thread = thread
+
+    def wait_for_session_title(self) -> None:
+        """Give the in-flight title call and its disk write time to finish at cloud shutdown."""
+        if self._title_thread is not None:
+            self._title_thread.join(timeout=GENERATION_TIMEOUT_SECONDS + 1)
 
     def _generate_and_store_title(
         self, session_name: str, user_goal: str, agent_reply: str

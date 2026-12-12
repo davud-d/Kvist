@@ -65,10 +65,11 @@ function connect(agent, taskId) {
   open();
 }
 
-// The core names its own session inside; on this page a task is its id, so that is what stays the session.
-// The page names a session by its task, not by the core's own id: a title for the core's id would match nothing.
-const SESSION_EVENTS = new Set(["hello", "session", "session_title"]);
-
+// A switch in the core retains the cloud task's identity and its current (possibly edited) name.
+function sessionEvent(event, taskId) {
+  if (event.type !== "hello" && event.type !== "session") return event;
+  return { ...event, session: String(taskId), title: undefined };
+}
 
 function handle(agent, taskId, entry, data) {
   if (data.type === "event") {
@@ -83,9 +84,7 @@ function handle(agent, taskId, entry, data) {
       return;
     }
     if (isPlumbing(data.event, entry.announced)) return;
-    // A name the person gave stays; the title the core makes up is only for tasks that have none.
-    if (data.event.type === "session_title" && account.tasks.find((item) => item.id === taskId)?.title) return;
-    emit(agent, SESSION_EVENTS.has(data.event.type) ? { ...data.event, session: String(taskId) } : data.event);
+    emit(agent, sessionEvent(data.event, taskId));
   } else if (data.type === "task") {
     onTask(agent, entry, data.task);
   } else if (data.type === "usage") {
@@ -104,7 +103,7 @@ function onTask(agent, entry, task) {
     entry.announced = true;
     emit(agent, hello(agent));
   }
-  if (task.title) emit(agent, { type: "session_title", session: String(task.id), title: task.title });
+  emit(agent, { type: "session_title", session: String(task.id), title: titleOf(task) });
   emit(agent, taskEvent(task));
   if (!WORKING.has(task.status)) refreshHours();
 }
@@ -194,7 +193,7 @@ async function history(taskId) {
         after = row.seq;
         continue;
       }
-      events.push({ seq: row.seq, event: SESSION_EVENTS.has(row.event.type) ? { ...row.event, session: String(taskId) } : row.event });
+      events.push({ seq: row.seq, event: sessionEvent(row.event, taskId) });
       after = row.seq;
     }
     if (!reply.more) break;

@@ -1,7 +1,7 @@
 // The app's one screen: a bar, the conversation (or the start of a new one), a dock with the composer, and the
 // drawer. It decides what the rest do: open a session, send a message, pause, and which sheet a problem needs.
 
-import { account, onAccount, refresh } from "./account.js";
+import { account, changed, onAccount, refresh } from "./account.js";
 import { api, post } from "./api.js";
 import { createChat } from "./chat.js";
 import { createComposer } from "./composer.js";
@@ -228,7 +228,13 @@ export function startShell(root, { go, onAuth }) {
         if (!live()) return;
         const finished = view.task?.status !== next.status;
         view.task = next;
-        paint();
+        const listed = account.tasks.find((item) => item.id === next.id);
+        if (listed && listed.title !== next.title) {
+          listed.title = next.title;
+          changed();
+        } else {
+          paint();
+        }
         if (finished) {
           clearTimeout(refreshTimer);
           refreshTimer = setTimeout(() => refresh("tasks", "sub", "machines"), 600);

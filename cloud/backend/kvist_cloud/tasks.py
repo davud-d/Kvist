@@ -26,6 +26,7 @@ from .validation import InputModel, Offset, RowId
 router = APIRouter()
 GOAL_LIMIT = 20_000
 HISTORY_PAGE = 500
+MAX_TITLE = 120
 
 # Kept in task_events for the history; everything else (snapshots, deltas) is live only,
 # the same split Kvist's own session journal makes.
@@ -61,6 +62,12 @@ def _finish(task: Task, status: str, reason: str = "") -> None:
 def apply_event(task: Task, event: dict) -> None:
     """Move the task's status the way the event says. Unknown events change nothing."""
     kind = event.get("type")
+    # A chat title can arrive after turn_end. Keep any name already chosen by the owner.
+    if kind == "session_title":
+        title = event.get("title")
+        if not task.title and isinstance(title, str):
+            task.title = " ".join(title.split())[:MAX_TITLE].rstrip()
+        return
     if kind == "wake" and task.status == TaskStatus.DONE:
         # Background work the answer left running ended and the agent took a turn about it.
         task.status = TaskStatus.RUNNING
@@ -208,6 +215,7 @@ def core_session(db: Session, task: Task) -> str:
 def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
     """Store (if it is kept), update the status, fan out. Returns the status before the event."""
     before = task.status
+    previous_title = task.title
     # Second line of defence after the runner's own scrub: every secret this process has seen.
     event = redact_obj(event)
     kind = str(event.get("type", ""))
@@ -232,12 +240,12 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
     apply_event(task, event)
     db.flush()
     app.state.hub.publish(task.id, {"type": "event", "seq": seq, "event": event})
-    if task.status != before:
-        if task.status in TaskStatus.FINISHED:
-            app.state.screens.forget_task(task.id)
+    if task.status != before and task.status in TaskStatus.FINISHED:
+        app.state.screens.forget_task(task.id)
+    if task.status != before or task.title != previous_title:
         app.state.hub.publish(task.id, {"type": "task", "task": task_view(db, task)})
-        if task.status == TaskStatus.DONE:
-            _first_done(db, task)
+    if task.status != before and task.status == TaskStatus.DONE:
+        _first_done(db, task)
     return before
 
 
@@ -424,14 +432,12 @@ def get_task(task_id: RowId, user: User = Depends(current_user), db: Session = D
     return task_payload(db, owned_task(db, user, task_id))
 
 
-MAX_TITLE = 120
-
-
 @router.patch("/api/tasks/{task_id}")
 def rename_task(
     task_id: RowId, payload: TitleIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     """The person's own name for the task; empty goes back to the first line of the goal."""
+    lock_account(db, user.id)
     task = owned_task(db, user, task_id)
     title = " ".join(payload.title.split())
     if len(title) > MAX_TITLE:

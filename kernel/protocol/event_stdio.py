@@ -702,6 +702,10 @@ def serve_session_multi(
         while True:
             item = _next_item(session, goal_queue, out_stream, wake)
             if item is _STDIN_EOF:
+                # The cloud runner closes stdin on turn_end but keeps reading stdout until exit.
+                if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
+                    session.agent.wait_for_session_title()
+                    _stream_events(session, out_stream)
                 return
             if isinstance(item, CommandResultEvent):
                 _write_event(item, out_stream)

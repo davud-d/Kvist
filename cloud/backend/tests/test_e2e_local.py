@@ -28,10 +28,20 @@ FUNNEL = ["pricing_view", "github_login", "checkout_open", "card_added", "key_va
 
 
 @pytest.fixture
-def fake_model():
+def fake_model(request):
     spec = importlib.util.spec_from_file_location("fake_model", CLOUD_ROOT / "scripts" / "fake_model.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if getattr(request, "param", None) == "chat":
+        scripted = module.reply
+
+        def reply(body):
+            tools = body.get("tools") or []
+            if len(tools) > 1:
+                return {"role": "assistant", "content": "A bright galactic nucleus."}
+            return scripted(body)
+
+        module.reply = reply
     server = module.Server(("127.0.0.1", 0), module.make_handler(0.05))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}/v1"
@@ -126,6 +136,7 @@ def test_end_to_end_with_the_real_kvist_core(live_stack, fake_model, dist):
     task_id = walk_the_funnel(stack, fake_model, "Write the cloud notes")
     received = stream_until_done(stack, task_id, timeout=120)
     check_the_outcome(stack, task_id, received, "CLOUD_NOTES.md")
+    eventually(lambda: stack.http.get(f"/api/tasks/{task_id}").json()["title"] == "Kvist Cloud task")
     folder = Path(stack.app.state.settings.data_dir) / "machines" / "m1" / "work" / f"task-{task_id}"
     assert "Written by the fake model." in (folder / "CLOUD_NOTES.md").read_text()
 
@@ -261,3 +272,18 @@ def test_the_real_core_keeps_a_session_per_task_in_a_shared_project_folder(live_
         results = [row["event"] for row in rows if row["event"]["type"] == "command_result"]
         assert sessions == [f"task-{task_id}"], sessions
         assert results and results[0]["name"] == "new" and results[0]["ok"] is True, results
+
+
+@pytest.mark.real_core
+@pytest.mark.skipif(not (REPO_ROOT / ".venv" / "bin" / "python").exists(), reason="the Kvist core's venv is missing")
+@pytest.mark.parametrize("fake_model", ["chat"], indirect=True)
+def test_real_core_titles_a_reply_without_tools(live_stack, fake_model, dist):
+    stack = live_stack(
+        kvist_command=[str(REPO_ROOT / ".venv" / "bin" / "python"), "-m", "kernel"],
+        network=True, FRONTEND_DIST=str(dist), ADMIN_GITHUB_LOGINS="dev",
+    )
+    task_id = walk_the_funnel(stack, fake_model, "What is a quasar?")
+    received = stream_until_done(stack, task_id, timeout=120)
+    assert "bright galactic nucleus" in received[-1]["task"]["final_message"]
+    assert all(item.get("event", {}).get("type") != "action_result" for item in received)
+    eventually(lambda: stack.http.get(f"/api/tasks/{task_id}").json()["title"] == "Kvist Cloud task")

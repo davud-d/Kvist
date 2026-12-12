@@ -115,7 +115,8 @@ export const displayState = (machine) => machine?.display_status ?? "none";
 
 /** What a run of Kvist says about opening or switching a session is plumbing, not news; it must not reach the feed. */
 export const isPlumbing = (event, announced) =>
-  (event.type === "hello" && announced) || (event.type === "command_result" && ["session", "new"].includes(event.name));
+  // The task snapshot carries the current name, including manual edits made after a recorded title.
+  event.type === "session_title" || (event.type === "hello" && announced) || (event.type === "command_result" && ["session", "new"].includes(event.name));
 
 // -- warnings ---------------------------------------------------------------------------------------------------
 
