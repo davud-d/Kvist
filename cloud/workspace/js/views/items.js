@@ -9,7 +9,7 @@ import { counted, t } from "../i18n.js";
 import { renderMarkdown } from "../markdown.js";
 import { animate, enter, finished, playing } from "../motion.js";
 import { DownloadError, downloadFiles } from "../downloads.js";
-import { fileKind } from "../file-kinds.js";
+import { fileKind, isDeck } from "../file-kinds.js";
 import { active, setSheet } from "../store.js";
 import { toast } from "./toast.js";
 
@@ -444,7 +444,7 @@ function fileCard(item, entry, index) {
     fetchFiles(save, [entry.path], spinner());
   });
   const open = () => setSheet({ kind: `file:${item.id}:${index}` });
-  const kind = fileKind(entry.path);
+  const kind = isDeck(entry.path) ? { kind: "deck", label: type, name: t("presentation") } : fileKind(entry.path);
   const mark = kind
     ? h("span", { class: "file-mark lang", "data-kind": kind.kind, "data-length": String(kind.label.length) }, kind.label)
     : h("span", { class: "file-mark" }, icon("file", 18));

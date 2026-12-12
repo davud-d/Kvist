@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import subprocess
 from pathlib import Path
 
 import httpx
 
+from .slides import render_slides
 from .workspace import WorkspaceError, chosen_files, folder_for, write_archive, write_chosen
 
 log = logging.getLogger("kvist_runner.export")
@@ -40,12 +42,17 @@ async def run_export(runner, message: dict) -> None:
         _failed(runner, export_id, "nothing_to_export")
         return
     paths = [str(path) for path in message.get("paths") or []]
-    chosen = chosen_files(source, paths) if task_id and paths else []
-    if paths and not chosen:
-        _failed(runner, export_id, "nothing_to_export")
-        return
     try:
-        if chosen:
+        if message.get("slides"):
+            if not task_id or len(paths) != 1:
+                raise RuntimeError("Invalid deck")
+            async with runner.preview_lock:
+                await asyncio.to_thread(render_slides, source, Path(paths[0]), archive)
+        elif paths:
+            chosen = chosen_files(source, paths) if task_id else []
+            if not chosen:
+                _failed(runner, export_id, "nothing_to_export")
+                return
             await asyncio.to_thread(write_chosen, chosen, archive, alone=len(paths) == 1)
         else:
             await asyncio.to_thread(write_archive, source, archive, skip_hidden=not task_id)
@@ -59,7 +66,7 @@ async def run_export(runner, message: dict) -> None:
         if response.status_code != 200:
             raise RuntimeError(f"upload refused (HTTP {response.status_code})")
         log.info("export %s uploaded", export_id)
-    except (OSError, RuntimeError, httpx.HTTPError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError) as error:
         _failed(runner, export_id, type(error).__name__)
     finally:
         with contextlib.suppress(OSError):

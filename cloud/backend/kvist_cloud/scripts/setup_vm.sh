@@ -118,6 +118,8 @@ packages:
   - python3-xlib
   # browser skill: Chromium renders in software; Mesa gives app_screen's gl=true programs a software OpenGL.
   - chromium
+  - libreoffice-impress
+  - poppler-utils
   - libgl1-mesa-dri
   - libglx-mesa0
   - libegl-mesa0

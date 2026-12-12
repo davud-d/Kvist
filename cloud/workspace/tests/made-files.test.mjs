@@ -49,3 +49,19 @@ test("events from older cores without file_delta make no cards", () => {
   reduce(agent, { type: "turn_end" });
   assert.equal(made(agent).length, 0);
 });
+
+test("script-generated decks appear once in replay alongside ordinary files", () => {
+  const agent = createAgent("a", "1");
+  write(agent, "write_file", "deck.pptx", { created: true, changed: true });
+  reduce(agent, { type: "turn_end", presentations: ["deck.pptx", "out/Доклад.ODP", "skip.html"] });
+  assert.deepEqual(made(agent)[0].files.map((entry) => entry.path), ["deck.pptx", "out/Доклад.ODP"]);
+});
+
+test("preview rejects active content and excessive JPEG dimensions", async () => {
+  const { validSlide } = await import("../js/views/slides.js");
+  const header = (height) => Buffer.from([255, 216, 255, 192, 0, 17, 8, height, 0, 4, 0, 255, 217]).toString("base64");
+  assert.equal(validSlide(header(4)), true);
+  assert.equal(validSlide(header(7)), false);
+  assert.equal(validSlide("<svg onload='alert(1)'></svg>"), false);
+  assert.equal(validSlide("data:text/html;base64,AAAA"), false);
+});

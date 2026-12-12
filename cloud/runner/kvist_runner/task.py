@@ -20,6 +20,7 @@ from . import release
 from .config import RunnerConfig
 from .guard import provider_trouble, scrub, with_machine_limits
 from .screens import ScreenRelay
+from .slides import recent_decks
 from .workspace import WorkspaceError, prepare
 
 log = logging.getLogger("kvist_runner.task")
@@ -162,6 +163,8 @@ class TaskProcess:
             self._exit(None, error.reason)
             return
         self._github_token = ""
+        self._workdir = workdir
+        self._deck_since = time.time_ns()
         argv = [
             *self.config.kvist_command,
             "--workspace", str(workdir),
@@ -267,6 +270,12 @@ class TaskProcess:
             return
         if event.get("type") == "screen":
             event = self.screens.sanitize(event)
+        if event.get("type") == "turn_end":
+            now = time.time_ns()
+            decks = await asyncio.to_thread(recent_decks, self._workdir, self._deck_since)
+            self._deck_since = now
+            if decks:
+                event["presentations"] = [scrub(path, self._secrets) for path in decks]
         event = self._with_thought(event)
         self._emit({"type": "event", "task_id": self.task_id, "event": event})
         await self._track(event)
@@ -373,6 +382,8 @@ class TaskProcess:
         if not self.accepts_goals:
             return False
         busy = self.turn_open
+        if not busy:
+            self._deck_since = time.time_ns()
         self.turn_open = True
         self.background_deadline = None
         self._goals_waiting += 1

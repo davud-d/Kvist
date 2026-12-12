@@ -5,6 +5,7 @@
 // The agent is mutated in place. `agent.rev` rises on every change and each
 // feed item has its own `rev`, so a view redraws only what moved.
 
+import { isDeck } from "./file-kinds.js";
 import { FINISHED } from "./cloud.js";
 import { parseImageGoal } from "./views/attachments.js";
 
@@ -448,6 +449,10 @@ export function reduce(agent, ev, { replay = false } = {}) {
       return;
     case "turn_end":
       settleStreams(agent);
+      for (const path of Array.isArray(ev.presentations) ? ev.presentations : []) {
+        if (!isDeck(path)) continue;
+        if (!agent.made.has(path)) agent.made.set(path, { path, calls: [] });
+      }
       showMade(agent);
       agent.dialogs = [];
       for (const call of agent.calls.values()) {

@@ -33,3 +33,5 @@ export function fileKind(path) {
   const kind = BY_EXTENSION[name.slice(dot + 1).toLowerCase()];
   return kind ? { kind, label: LABELS[kind], name: NAMES[kind] } : null;
 }
+
+export const isDeck = (path) => typeof path === "string" && /\.(pptx?|odp)$/i.test(path);

@@ -4,6 +4,8 @@ import { onAccount } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { animate, finished } from "../motion.js";
+import { isDeck } from "../file-kinds.js";
+import { deckView } from "./slides.js";
 import { madeFileView } from "./items.js";
 import { helpers } from "../panels/helpers.js";
 import { hours } from "../panels/hours.js";
@@ -27,12 +29,12 @@ function madeFile(sheet) {
   return item?.files[Number(index)] ?? null;
 }
 
-function renderMadeFile(el, sheet) {
+function renderMadeFile(el, sheet, signal) {
   const entry = madeFile(sheet);
-  // Painted once per task and file: the text does not change, and a repaint would lose the person's scroll.
-  const key = `${active()?.id}|${sheet.kind}`;
-  if (el.dataset.shown === key) return;
-  el.dataset.shown = key;
+  if (isDeck(entry?.path)) {
+    fill(el, deckView(active().cloud.id, entry.path, signal));
+    return;
+  }
   fill(el, entry ? [h("div", { class: "dialog-path" }, entry.path), ...madeFileView(entry)] : null);
 }
 
@@ -53,6 +55,8 @@ export function mountSheet(root) {
   root.append(h("div", { class: "sheet-head" }, title, close), body);
   root.setAttribute("role", "complementary");
   let shown = null;
+  let controller = new AbortController();
+  let shownKey;
 
   const redraw = frameThrottle(() => {
     const sheet = store.sheet;
@@ -63,11 +67,17 @@ export function mountSheet(root) {
       return;
     }
     if (!shown) show();
-    document.getElementById("app").classList.toggle("has-screen", sheet.kind === "screen");
-    if (shown?.kind !== sheet.kind) delete body.dataset.shown;
+    document.getElementById("app").classList.toggle("has-screen", sheet.kind === "screen" || (kind === KINDS.file && isDeck(madeFile(sheet)?.path)));
+    const key = active()?.id + "|" + sheet.kind;
+    if (key === shownKey && kind === KINDS.file) return;
+    if (key !== shownKey) {
+      controller.abort();
+      controller = new AbortController();
+      shownKey = key;
+    }
     shown = sheet;
     title.textContent = kind.title(sheet);
-    kind.render(body, sheet);
+    kind.render(body, sheet, controller.signal);
   });
 
   function show() {
@@ -78,9 +88,10 @@ export function mountSheet(root) {
 
   async function hide() {
     shown = null;
+    controller.abort();
+    shownKey = null;
     document.getElementById("app").classList.remove("has-sheet", "has-screen");
     fill(body);
-    delete body.dataset.shown;
     await finished(animate(root, [{ transform: "none", opacity: 1 }, { transform: "translateX(16px)", opacity: 0 }], { ms: 160, fill: "forwards" }));
     if (!store.sheet) root.hidden = true;
     root.getAnimations().forEach((animation) => animation.cancel());

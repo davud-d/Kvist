@@ -40,6 +40,7 @@ MAX_PATHS = 500
 
 
 class ChosenFiles(InputModel):
+    slides: bool = False
     paths: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(min_length=1, max_length=MAX_PATHS)
 
 
@@ -53,11 +54,18 @@ def archive_path(app: FastAPI, export: Export) -> Path:
 
 
 def _chosen(export: Export) -> list[str]:
-    return json.loads(export.paths) if export.paths else []
+    stored = json.loads(export.paths) if export.paths else []
+    return [stored["slides"]] if isinstance(stored, dict) else stored
+
+
+def _slides(export: Export) -> bool:
+    return bool(export.paths and export.paths.startswith("{"))
 
 
 def _download_name(export: Export) -> tuple[str, str]:
     """The file name and media type the browser saves it under."""
+    if _slides(export):
+        return "slides.txt", "text/plain"
     chosen = _chosen(export)
     if len(chosen) == 1:
         name = PurePosixPath(chosen[0]).name or "file"
@@ -97,6 +105,7 @@ def _request_message(app: FastAPI, db: Session, export: Export) -> dict[str, obj
         "task_id": export.task_id,
         "folder": _task_folder(db, export.task_id),
         "paths": _chosen(export),
+        "slides": _slides(export),
         "upload_url": f"{app.state.settings.public_url}/gateway/exports/{export.id}",
         "upload_token": token,
     }
@@ -131,9 +140,13 @@ def _fail(app: FastAPI, export_id: int, error: str) -> None:
 
 
 async def _start(
-    app: FastAPI, db: Session, user: User, machine: Machine, task_id: int | None, paths: list[str] | None = None
+    app: FastAPI, db: Session, user: User, machine: Machine, task_id: int | None, body: ChosenFiles | None = None
 ) -> dict[str, object]:
-    chosen = json.dumps(list(dict.fromkeys(paths))) if paths else ""
+    chosen = json.dumps(list(dict.fromkeys(body.paths))) if body else ""
+    if body and body.slides:
+        if len(body.paths) != 1 or PurePosixPath(body.paths[0]).suffix.lower() not in {".pptx", ".ppt", ".odp"}:
+            raise ApiError(422, "bad_deck", "Choose one presentation. / Выбери одну презентацию.")
+        chosen = json.dumps({"slides": body.paths[0]})
     export = Export(user_id=user.id, machine_id=machine.id, task_id=task_id, status="pending", paths=chosen)
     db.add(export)
     db.flush()
@@ -169,7 +182,7 @@ async def export_task(
     machine = live_machine(db, user.id)
     if machine is None or machine.id != task.machine_id:
         raise ApiError(410, "machine_gone", "The machine of this task was deleted. / Машина этой задачи удалена.")
-    return await _start(request.app, db, user, machine, task.id, body.paths if body else None)
+    return await _start(request.app, db, user, machine, task.id, body)
 
 
 def _owned_export(db: Session, user: User, export_id: int) -> Export:
@@ -211,6 +224,7 @@ async def upload_export(export_id: RowId, request: Request) -> dict[str, bool]:
             and secrets.compare_digest(export.upload_token_hash, _hash(token))
         )
         target = archive_path(app, export) if valid else None
+        limit = 64 * 1024**2 if valid and _slides(export) else MAX_ARCHIVE_BYTES
         # Claim the token before any byte is written: of two PUTs that both passed the check above, the database
         # lets one clear the hash. The export stays "pending" for the page; a runner that reconnects gets a new token.
         claimed = valid and db.execute(
@@ -228,7 +242,7 @@ async def upload_export(export_id: RowId, request: Request) -> dict[str, bool]:
         with open(partial, "wb") as handle:
             async for chunk in request.stream():
                 size += len(chunk)
-                if size > MAX_ARCHIVE_BYTES:
+                if size > limit:
                     _fail(app, export_id, "Archive too large.")
                     raise ApiError(413, "too_large", "Archive too large.")
                 handle.write(chunk)

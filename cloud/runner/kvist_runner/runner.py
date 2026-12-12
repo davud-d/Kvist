@@ -52,6 +52,7 @@ class Runner:
         self.restart = asyncio.Event()
         self._staging = False
         self._switching = False
+        self.preview_lock = asyncio.Lock()
         self.exporter = run_export
 
     # -- outgoing -------------------------------------------------------------------------

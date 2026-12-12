@@ -12,10 +12,11 @@ export class DownloadError extends Error {
   }
 }
 
-async function readyExport(taskId, paths) {
-  let job = await api(`/api/tasks/${taskId}/export`, { method: "POST", body: { paths } });
+export async function readyExport(taskId, body, signal) {
+  let job = await api(`/api/tasks/${taskId}/export`, { method: "POST", body });
   while (job.status === "pending") {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    signal?.throwIfAborted();
     job = await api(`/api/exports/${job.id}`);
   }
   if (job.status !== "ready") throw new DownloadError(job.error || "failed");
@@ -25,7 +26,7 @@ async function readyExport(taskId, paths) {
 /** Saves the files to the browser's downloads; throws DownloadError when the machine could not give them. */
 export async function downloadFiles(taskId, paths) {
   if (!taskId) throw new DownloadError("no_task");
-  const url = await readyExport(taskId, paths);
+  const url = await readyExport(taskId, { paths });
   const link = Object.assign(document.createElement("a"), { href: url, download: "" });
   document.body.append(link);
   link.click();

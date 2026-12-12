@@ -10,7 +10,7 @@ import zipfile
 import httpx
 from conftest import dev_login, eventually, make_task, settle
 from sqlalchemy import select
-from test_gateway import _start_hanging_task, _status
+from test_gateway import _events, _start_hanging_task, _status
 
 from kvist_cloud import exports
 from kvist_cloud.db import make_session_factory, session_scope, utcnow
@@ -164,3 +164,21 @@ def test_a_second_upload_with_the_same_token_is_refused_and_the_archive_stays_wh
     assert not list(folder.glob("*.part"))
     again = client.put(f"/gateway/exports/{export_id}", content=b"again", headers={"Authorization": "Bearer one-time"})
     assert again.status_code == 403
+
+
+def test_script_deck_is_listed_and_preview_never_falls_back_to_original(live_stack):
+    stack = live_stack()
+    _, task_id = _start_hanging_task(stack, goal="deck")
+    eventually(lambda: _status(stack, task_id) == TaskStatus.DONE, timeout=30)
+    end = next(e for e in _events(stack.app.state.engine, task_id) if e.type == "turn_end")
+    assert end.payload["presentations"] == ["Talk.pptx"]
+
+    url = f"/api/tasks/{task_id}/export"
+    for paths in [["Talk.pptx", "a.pptx"], ["other.html"]]:
+        assert stack.http.post(url, json={"paths": paths, "slides": True}).status_code == 422
+    job = stack.http.post(url, json={"paths": ["Talk.pptx"], "slides": True}).json()
+    status = f"/api/exports/{job['id']}"
+    eventually(lambda: stack.http.get(status).json()["status"] == "failed", timeout=30)
+    assert stack.http.get(status + "/download").status_code == 404
+    original = stack.http.post(url, json={"paths": ["Talk.pptx"]}).json()
+    assert stack.http.get(_ready(stack, original["id"])["download_url"]).content == b"invalid deck"

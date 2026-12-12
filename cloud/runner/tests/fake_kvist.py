@@ -290,6 +290,10 @@ def run_turn(goal: str, workspace: Path) -> None:
             write_result(workspace, step, path, text)
         finish("Made one file in each language.")
         return
+    if script == "deck":
+        (workspace / "Talk.pptx").write_bytes(b"invalid deck")
+        finish("Talk.pptx")
+        return
     if script == "files":
         write_result(workspace, 1, "notes2.txt", "hello again\n")
         write_result(workspace, 2, "notes3.txt", "hello once more\n")
