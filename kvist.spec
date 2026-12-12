@@ -167,6 +167,7 @@ a = Analysis(
         ('kernel/plugins/telegram_service.py', 'kernel/plugins'),
         ('kernel/plugins/service_browser.py', 'kernel/plugins'),
         ('kernel/skills_bundled', 'kernel/skills_bundled'),
+        ('kernel/blender_mcp/bridge.py', 'kernel/blender_mcp'),
         ('kernel/browser_mcp/page', 'kernel/browser_mcp/page'),
         ('kernel/browser_mcp/firefox', 'kernel/browser_mcp/firefox'),
         ('frontends/tui/classic/assets', 'assets'),

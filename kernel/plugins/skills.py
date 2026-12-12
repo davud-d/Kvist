@@ -39,11 +39,11 @@ from kernel.plugins.schema import validate
 from kernel.plugins.screen import ScreenViewer
 from kernel.plugins.services import AttachedSkill, CoreServices, SkillCall, stage_visualization
 from kernel.sandbox.auto_approval import refusal_note
-from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
+from kernel.sandbox.redaction import defang_prompt_boundary_tags, escape_terminal_controls, redact_text
 from kernel.plugins.resources import CleanupReport, Owner
 
 WIRE_SEPARATOR = "__"
-# Kvist ships 18 skills; at 12 the catalog cut them in alphabetical order, so "video", "visualize" and
+# At 12 the catalog cut bundled skills in alphabetical order, so "video", "visualize" and
 # "website" were never seen by a model asked for a video, a chart or a site.
 CATALOG_PROMPT_LIMIT = 24
 PAGE_SIZE = 20
@@ -598,15 +598,24 @@ class SkillManager:
 
     def _mcp_servers(self) -> dict[str, ServerConfig]:
         try:
-            return load_servers()
+            return self._task_servers()
         except McpError:
             return {}
+
+    def _task_servers(self) -> dict[str, ServerConfig]:
+        servers = load_servers()
+        if os.environ.get("KVIST_BLENDER_SESSION") and os.environ.get("KVIST_BLENDER_SECRET"):
+            from kernel.blender_mcp import live_server
+
+            live = live_server()
+            servers[live.name] = live
+        return servers
 
     def _attach_mcp(self, name: str) -> dict[str, Any]:
         if name in self.mcp_attached:
             return {"attached": f"mcp:{name}", "already": True, "tools": sorted(self.mcp_attached[name].tools)}
         try:
-            server = load_servers().get(name)
+            server = self._task_servers().get(name)
         except McpError as error:
             raise SkillUseError(str(error)) from None
         if server is None:
@@ -673,8 +682,7 @@ class SkillManager:
                 if not getattr(agent.config, "interactive", False):
                     return _failed("This operation needs a separate human confirmation; no interactive UI is available.")
                 ru = self._language() == "ru"
-                title = "Разрешить отправку?" if ru else "Allow this send?"
-                body = f"{name}.{tool_name}\n" + json.dumps(arguments, ensure_ascii=False, indent=2)
+                title, body = _mcp_call_prompt(name, tool_name, arguments, ru)
                 agent.control.awaiting_input(True)
                 try:
                     # Deliberately bypass auto approval and persistent capability grants.
@@ -855,6 +863,19 @@ def approval_text(entry: CatalogEntry, language: str, earlier_digests: list[str]
     title = (f"Разрешить скилл «{manifest.label(language)}» в этом проекте?" if ru
              else f"Allow the skill \"{manifest.label(language)}\" in this project?")
     return title, "\n".join(lines)
+
+
+def _mcp_call_prompt(name: str, tool: str, arguments: dict[str, Any], ru: bool) -> tuple[str, str]:
+    steps = arguments.get("steps")
+    if (name == "blender_live" and tool == "execute" and os.environ.get("KVIST_BLENDER_SESSION")
+            and isinstance(steps, list) and all(isinstance(step, str) for step in steps)):
+        title = "Запустить Python в Blender с твоими правами?" if ru else "Run Python in Blender with your user rights?"
+        label = "Шаг" if ru else "Step"
+        body = "\n\n".join(f"{label} {i}/{len(steps)}\n{escape_terminal_controls(step)}"
+                             for i, step in enumerate(steps, 1))
+        return title, body
+    title = "Разрешить отправку?" if ru else "Allow this send?"
+    return title, f"{name}.{tool}\n" + json.dumps(arguments, ensure_ascii=False, indent=2)
 
 
 def _mcp_approval_text(server: ServerConfig, tools: list[dict[str, Any]], language: str) -> tuple[str, str]:

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "id": "blender",
+  "version": "0.1.0",
+  "plugin_api": 1,
+  "kind": "instructions",
+  "name": {"en": "Blender Live", "ru": "Blender в реальном времени"},
+  "summary": {
+    "en": "Work in the visible Blender window via mcp:blender_live. Inspect, model, shade, rig, animate, light, render and export .blend scenes with bpy. Show progress in the viewport.",
+    "ru": "Работа в открытом окне Blender через mcp:blender_live. Блендер, 3D-модели, материалы, риг, анимация, свет, рендер и экспорт сцен .blend через bpy. Показывай изменения по шагам."
+  },
+  "instructions": "SKILL.md",
+  "platforms": ["linux", "darwin", "win32"],
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "capabilities": {"required": []}
+}

@@ -247,6 +247,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         choices=("list", "add", "remove"),
         help="Manage MCP servers; add reads JSON on stdin or --mcp-payload. Print JSON, exit.",
     )
+    parser.add_argument("--blender", nargs="?", const="", metavar="FILE.blend",
+                        help="Open a live Blender window with this terminal. / Открыть Blender вместе с терминалом.")
     parser.add_argument("--mcp-name", help="Server name for --mcp-op add/remove.")
     parser.add_argument("--mcp-payload", help="JSON server definition for --mcp-op add.")
     parser.add_argument(
@@ -5530,6 +5532,15 @@ def main() -> None:
         return
 
     _require_terminal()
+    if args.blender is not None:
+        from kernel.blender_mcp import launch as launch_blender
+
+        if args.remote:
+            raise SystemExit("Use --local with --blender. / Для Blender укажи --local.")
+        try:
+            launch_blender(args.blender)
+        except (OSError, ValueError, RuntimeError) as error:
+            raise SystemExit(str(error)) from error
     # Set before launch_tui so the Ink app's core inherits it through the environment.
     mark_terminal_host()
     if get_tray_enabled():

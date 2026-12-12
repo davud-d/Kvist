@@ -65,6 +65,11 @@ if "--config-op" in sys.argv or "--config-info" in sys.argv:
 
     hand_over_config_request(sys.argv[1:])
 
+if "--blender-mcp" in sys.argv:
+    from kernel.blender_mcp.server import main as _blender_mcp_main
+
+    raise SystemExit(_blender_mcp_main())
+
 # The browser MCP server and its session relay are standard-library only; they need none of the core.
 if "--browser-bridge" in sys.argv:
     sys.argv.remove("--browser-bridge")

@@ -1,5 +1,6 @@
 {
   "app_screen": {"version": "0.2.0", "digest": "sha256:8d8cd1a7852bad801c1409cbd72c8cb3abea76f0d092acd6422b223b4ae87844"},
+  "blender": {"version": "0.1.0", "digest": "sha256:35be8005913e67afe3bd6b518642b241c3c1866e97b36faa3a7e159837ef0173"},
   "browser": {"version": "0.3.0", "digest": "sha256:e7aa0539e4b3d61cf1374b5f425348be6438740cf1a3b8fd94ef9a090275610e"},
   "code_nav": {"version": "0.1.0", "digest": "sha256:5d118c6ebcf101d0b4930ca41d73d967e77b436f8972777331f16f032b823ce6"},
   "debugging": {"version": "0.1.1", "digest": "sha256:c28200aee55f0a6549b63b8fbe43628b90bced39865fdbfaa694ac0f28a3f4cd"},

@@ -456,6 +456,7 @@ HTTP/SSE servers are not supported.
   `notifications/cancelled`, but what the server already did cannot be undone and is
   reported as unknown.
 
+* `kvist --blender` opens a [live Blender window](blender-mcp.md) beside the terminal.
 * `kvist --browser-mcp` is a built-in server for the person's own browser (Firefox family through the Kvist bridge, Chromium over CDP):
   see [browser-mcp.md](browser-mcp.md).
 

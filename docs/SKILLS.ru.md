@@ -459,6 +459,7 @@ kvist --skill-op check --skill-path ./my_skill              # независим
 * Процесс сервера принадлежит задаче и останавливается вместе с ней. Отмена вызова шлёт
   `notifications/cancelled`, но то, что сервер уже сделал, не откатить, и это сообщается как
   неизвестное.
+* `kvist --blender` открывает [окно Blender](blender-mcp.ru.md) рядом с терминалом.
 * `kvist --browser-mcp` — встроенный сервер для собственного браузера человека (семейство Firefox через мост Kvist, Chromium через CDP):
   см. [browser-mcp.ru.md](browser-mcp.ru.md).
 
