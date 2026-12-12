@@ -250,25 +250,56 @@ def test_classifier_can_refuse_window_before_launch(lazy_agent, monkeypatch):
     assert not lazy_agent.skills.attached and not lazy_agent.skills.mcp_attached
 
 
-def test_launch_environment_prefers_system_libraries(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("platform_name", "system_bin"), [
+    ("linux", "/usr/bin"), ("freebsd15", "/usr/local/bin"), ("openbsd8", "/usr/local/bin"),
+    ("netbsd11", "/usr/pkg/bin"), ("darwin", None), ("win32", None)])
+def test_launch_on_each_system(tmp_path, monkeypatch, platform_name, system_bin):
     from kernel.blender_mcp import start_window
 
     monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("KVIST_BLENDER", "/test/blender")
-    monkeypatch.setenv("PATH", "/home/x/.local/bin:/usr/bin")
-    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/tmp/_MEI123:/kvist/_internal:/opt/graphics")
+    monkeypatch.setenv("PATH", "/home/x/.local/bin")
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", os.pathsep.join(["/tmp/_MEI123", "/kvist/_internal", "/opt/graphics"]))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", platform_name)
     monkeypatch.setattr("kernel.blender_mcp.atexit.register", lambda *_: None)
+    monkeypatch.setattr("kernel.blender_mcp.subprocess.CREATE_NEW_PROCESS_GROUP", 512, raising=False)
 
     def start(argv, *, env, **kwargs):
         assert env["LD_LIBRARY_PATH"] == "/opt/graphics"
-        assert env["PATH"].split(":")[0] == "/usr/bin"
+        expected = [system_bin, "/home/x/.local/bin"] if system_bin else ["/home/x/.local/bin"]
+        assert env["PATH"].split(os.pathsep) == expected
+        assert kwargs.get("creationflags") == (512 if platform_name == "win32" else None)
+        assert kwargs.get("start_new_session", False) is (platform_name != "win32")
         Path(env[SESSION], "ready").touch()
         return SimpleNamespace(wait=lambda: None)
 
     monkeypatch.setattr("kernel.blender_mcp.subprocess.Popen", start)
     start_window()
+
+
+def test_newest_windows_install_is_found_off_path(tmp_path, monkeypatch):
+    from kernel.blender_mcp import find_blender
+
+    for release in ("4.5", "5.2", "4.10", "Launcher"):
+        folder = tmp_path / "Blender Foundation" / f"Blender {release}"
+        folder.mkdir(parents=True)
+        (folder / "blender.exe").touch()
+    monkeypatch.delenv("KVIST_BLENDER", raising=False)
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))
+    monkeypatch.setattr("kernel.blender_mcp.shutil.which", lambda _: None)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert Path(find_blender()).parent.name == "Blender 5.2"
+
+
+@pytest.mark.parametrize("platform_name", ["linux", "darwin", "win32", "freebsd15", "openbsd8", "netbsd11"])
+def test_bundled_skill_is_offered_on_every_system(monkeypatch, platform_name):
+    from kernel.plugins.manifest import supports_platform
+
+    manifest = Path(server.__file__).parents[1] / "skills_bundled" / "blender" / "manifest.json"
+    platforms = tuple(json.loads(manifest.read_text(encoding="utf-8"))["platforms"])
+    monkeypatch.setattr(sys, "platform", platform_name)
+    assert supports_platform(platforms)
 
 
 @pytest.mark.parametrize("status", [0, 1, None])
@@ -284,6 +315,6 @@ def test_launch_failure_reports_bounded_output_without_the_key(tmp_path, monkeyp
 
     monkeypatch.setattr("kernel.blender_mcp.subprocess.Popen", start)
     with pytest.raises(RuntimeError, match="Failure while loading GPU") as error:
-        _start_bridge(["blender"], {KEY: "test-secret"}, tmp_path)
+        _start_bridge(["blender"], {KEY: "test-secret", SESSION: str(tmp_path)})
     assert "test-secret" not in str(error.value)
     assert len(str(error.value)) < 2000

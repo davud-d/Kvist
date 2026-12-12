@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "blender",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "plugin_api": 1,
   "kind": "instructions",
   "name": {"en": "Blender Live", "ru": "Blender в реальном времени"},
@@ -10,7 +10,7 @@
     "ru": "Подключи blender по просьбе открыть Blender или работать в нём. Окно и MCP подключатся автоматически. Блендер, 3D-модели, материалы, риг, анимация, свет, рендер и экспорт сцен .blend через bpy. Показывай изменения по шагам."
   },
   "instructions": "SKILL.md",
-  "platforms": ["linux", "darwin", "win32"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.3.0"},
+  "platforms": ["linux", "darwin", "win32", "freebsd", "openbsd", "netbsd"],
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.4.0"},
   "capabilities": {"required": []}
 }

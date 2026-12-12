@@ -116,7 +116,7 @@ reader и plan, журнал, pending action).
   тому же шаблону. Ни то ни другое не содержит `__` (разделитель в wire-имени).
 * `version`: `MAJOR.MINOR.PATCH`. Установка той же версии с другим содержимым отклоняется:
   поднимите версию.
-* `platforms`: `linux`, `darwin`, `win32`. Скилл вида `tools` работает только в Linux (см.
+* `platforms`: `linux`, `darwin`, `win32`, `freebsd`, `openbsd`, `netbsd`. Скилл вида `tools` работает только в Linux (см.
   [платформы](#платформы-и-ограничения)).
 * `dependencies.python` — точные пины (`name==version`) из PyPI, только бинарные wheel;
   `dependencies.system` — только имена: они показываются человеку, ядро их не устанавливает.

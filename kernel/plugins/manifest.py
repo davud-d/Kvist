@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,8 @@ VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,6}(?:[-+][0-9A-Za-z.-]{1,40})?
 PIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}==[0-9][0-9A-Za-z.!+-]{0,40}$")
 SYSTEM_DEP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,60}$")
 RESERVED_IDS = frozenset({"mcp", "kvist", "core", "skill", "skills", "builtin", "system", "memory", "helper"})
-PLATFORMS = frozenset({"linux", "darwin", "win32"})
+BSD_FAMILIES = ("freebsd", "openbsd", "netbsd")
+PLATFORMS = frozenset({"linux", "darwin", "win32", *BSD_FAMILIES})
 _SKIPPED_NAMES = frozenset({"__pycache__", ".DS_Store"})
 
 _LIMIT_BOUNDS: dict[str, tuple[float, float, float]] = {
@@ -320,6 +322,11 @@ def _localized(value: Any, key: str, limit: int) -> dict[str, str]:
     if any(len(text) > limit for text in cleaned.values()):
         raise ManifestError(f"{key} is longer than {limit} characters")
     return cleaned
+
+
+def supports_platform(platforms: tuple[str, ...]) -> bool:
+    # A BSD names its release in sys.platform ("freebsd15").
+    return any(sys.platform == name or (name in BSD_FAMILIES and sys.platform.startswith(name)) for name in platforms)
 
 
 def _platforms(value: Any) -> tuple[str, ...]:

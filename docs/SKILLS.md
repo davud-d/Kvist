@@ -113,7 +113,7 @@ Rules:
   pattern. Neither contains `__` (the wire-name separator).
 * `version`: `MAJOR.MINOR.PATCH`. Installing the same version with different content is
   refused: bump the version.
-* `platforms`: `linux`, `darwin`, `win32`. A `tools` skill runs only on Linux (see
+* `platforms`: `linux`, `darwin`, `win32`, `freebsd`, `openbsd`, `netbsd`. A `tools` skill runs only on Linux (see
   [platforms](#platforms-and-limits)).
 * `dependencies.python` are exact pins (`name==version`) from PyPI as binary wheels;
   `dependencies.system` are names only, reported to the person and never installed by the core.

@@ -7,8 +7,11 @@ Kvist can attach the bundled `blender` skill, open a visible window and connect
 its MCP tools. In manual mode you approve the launch. In auto mode the classifier
 reviews it. Listing skills alone never launches Blender.
 
-Blender must be on PATH or specified by `KVIST_BLENDER`. Tested on Linux with
-4.5.3 and 5.2.3 LTS. To open a window immediately, use `kvist --blender`.
+Works on Linux, Windows, macOS and FreeBSD, OpenBSD, NetBSD, with Blender 4.0 or
+newer. Kvist takes `KVIST_BLENDER`, then `blender` on PATH; on Windows it then
+looks in `Program Files\Blender Foundation` for the newest release, on macOS in
+`/Applications`. For a Steam or portable copy set `KVIST_BLENDER`. Tested with
+a real Blender on Linux only (4.5.3 and 5.2.3 LTS). To open a window immediately, use `kvist --blender`.
 To start with a specific file, use `kvist --blender "/path/to/studio.blend"`.
 
 Put the Blender window next to the terminal, leave a 3D Viewport visible and try:
@@ -29,10 +32,11 @@ If Blender does not connect, Kvist reports the end of Blender's output. After
 45 seconds without a connection it reports a timeout and leaves the window open;
 check it for a dialog before trying again.
 
-On Linux, Kvist puts `/usr/bin` first on Blender's `PATH`. A distribution
+On Linux and BSD, Kvist puts the system package folder (`/usr/bin`,
+`/usr/local/bin` or NetBSD's `/usr/pkg/bin`) first on Blender's `PATH`. A packaged
 Blender finds Python's standard library through the first `python3.x` there, and
-a uv or `/usr/local` Python makes it crash at start-up. If Blender also crashes
-when you start it yourself, start it with `PATH=/usr/bin:$PATH blender`.
+a uv or hand-built Python makes it crash at start-up. If Blender also crashes
+when you start it yourself on Linux, start it with `PATH=/usr/bin:$PATH blender`.
 
 ## What you approve
 

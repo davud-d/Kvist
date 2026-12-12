@@ -37,6 +37,7 @@ from kernel.plugins.manifest import (
     package_digest,
     package_files,
     read_package_file,
+    supports_platform,
 )
 from kernel.plugins.paths import skills_root
 
@@ -166,7 +167,7 @@ class SkillRegistry:
         if not manifest.api_compatible():
             return (f"needs plugin API {manifest.api_min}..{manifest.api_max}, "
                     f"this Kvist provides {_api_version()}")
-        if sys.platform not in manifest.platforms:
+        if not supports_platform(manifest.platforms):
             return f"not supported on {sys.platform} (supports {', '.join(manifest.platforms)})"
         if manifest.kind != KIND_TOOLS or manifest.core_group:
             return ""

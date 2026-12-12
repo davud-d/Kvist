@@ -32,7 +32,7 @@ from kernel.plugins import capabilities as caps
 from kernel.plugins.builder import BuildLedger
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.host import RunnerHost, RunnerStartError, ServiceError
-from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, ToolDef
+from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, ToolDef, supports_platform
 from kernel.plugins.mcp import AttachedServer, McpClient, McpError, ServerConfig, load_servers, render_result, tools_digest, wire_tool_name
 from kernel.plugins.registry import CatalogEntry, RegistryError, SkillRegistry, reference_path
 from kernel.plugins.schema import validate
@@ -135,7 +135,7 @@ class SkillManager:
         # Preinstalled skills include Linux-only ones; on another OS they could never be used, so the
         # model is not shown them on every step (``skills list`` still reports them with the reason).
         entries = [entry for entry in self.catalog()
-                   if entry.id in self.attached or entry.manifest is None or sys.platform in entry.manifest.platforms]
+                   if entry.id in self.attached or entry.manifest is None or supports_platform(entry.manifest.platforms)]
         servers = self._mcp_servers()
         if not entries and not self.attached and not servers:
             return ""
@@ -337,7 +337,7 @@ class SkillManager:
                 offered[f"mcp:{name}"] = server.description or "tools of a configured MCP server"
         for entry in self.catalog():
             manifest = entry.manifest
-            if manifest is None or manifest.kind != KIND_TOOLS or not entry.available or sys.platform not in manifest.platforms:
+            if manifest is None or manifest.kind != KIND_TOOLS or not entry.available or not supports_platform(manifest.platforms):
                 continue
             if self.awaits_restart(entry.id) or self.grants.granted_digests(entry.id):
                 continue
