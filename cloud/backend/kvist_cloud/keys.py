@@ -131,7 +131,7 @@ SESSION_PLACEHOLDER = "{session}"
 OPENAI_CHAT_MODEL = re.compile(r"^(gpt-|o\d)")
 OPENAI_NOT_CHAT = re.compile(r"audio|realtime|tts|transcribe|image|search|instruct")
 BAD_HEADERS = ApiError(400, "bad_headers", "Check the extra headers: a name, a colon, a value; at most eight. "
-                       "/ Проверь заголовки: имя, двоеточие, значение; не больше восьми.")
+                       "/ Проверьте заголовки: имя, двоеточие, значение; не больше восьми.")
 
 
 def clean_headers(raw: dict[str, str]) -> dict[str, str]:
@@ -449,7 +449,7 @@ async def save_key(
     remember(key)
     provider = PROVIDERS.get(payload.provider)
     if provider is None:
-        raise ApiError(400, "unknown_provider", "Pick a provider. / Выбери провайдера.")
+        raise ApiError(400, "unknown_provider", "Pick a provider. / Выберите провайдера.")
     if provider.sign_in:
         require_enabled(request)
         raise ApiError(400, "sign_in_required", "This one is connected by signing in. / Он подключается входом.")
@@ -488,7 +488,7 @@ def set_effort(
     """Applies from the next start of Kvist: a core that is running keeps the level it began with."""
     level = payload.level.strip().casefold()
     if level and level not in EFFORT_LEVELS:
-        raise ApiError(400, "bad_effort", "Pick one of the listed levels. / Выбери один из уровней списка.")
+        raise ApiError(400, "bad_effort", "Pick one of the listed levels. / Выберите один из уровней списка.")
     user.effort = level
     db.commit()
     return key_summary(user)

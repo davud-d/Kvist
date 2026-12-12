@@ -50,13 +50,13 @@ async def validation_error_handler(_request: Request, error: RequestValidationEr
     """Field names only: FastAPI's default answer echoes the input, which may be a key."""
     fields = [".".join(str(part) for part in item.get("loc", ())[1:]) for item in error.errors()]
     return JSONResponse(
-        {"error": {"code": "bad_request", "message": "Check the form. / Проверь форму.", "fields": fields}},
+        {"error": {"code": "bad_request", "message": "Check the form. / Проверьте форму.", "fields": fields}},
         status_code=422,
     )
 
 
 def not_signed_in() -> ApiError:
-    return ApiError(401, "not_signed_in", "Sign in first. / Сначала войди.")
+    return ApiError(401, "not_signed_in", "Sign in first. / Сначала войдите.")
 
 
 def not_found(what: str) -> ApiError:

@@ -145,7 +145,7 @@ async def _start(
     chosen = json.dumps(list(dict.fromkeys(body.paths))) if body else ""
     if body and body.slides:
         if len(body.paths) != 1 or PurePosixPath(body.paths[0]).suffix.lower() not in {".pptx", ".ppt", ".odp"}:
-            raise ApiError(422, "bad_deck", "Choose one presentation. / Выбери одну презентацию.")
+            raise ApiError(422, "bad_deck", "Choose one presentation. / Выберите одну презентацию.")
         chosen = json.dumps({"slides": body.paths[0]})
     export = Export(user_id=user.id, machine_id=machine.id, task_id=task_id, status="pending", paths=chosen)
     db.add(export)

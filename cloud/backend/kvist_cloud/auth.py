@@ -255,7 +255,7 @@ async def _github_profile(request: Request, code: str) -> tuple[dict, str]:
         if settings.auth_dev_login and code == DEV_CODE:
             require_loopback_peer(request)
             return {"id": 1, "login": "dev", "name": "Dev User", "avatar_url": "", "email": ""}, ""
-        raise ApiError(400, "oauth_failed", "Sign-in failed, try again. / Вход не удался, попробуй ещё раз.")
+        raise ApiError(400, "oauth_failed", "Sign-in failed, try again. / Вход не удался, попробуйте ещё раз.")
     async with http_client(request) as client:
         try:
             token_response = await client.post(
@@ -316,7 +316,7 @@ def _link_github(db: Session, saved: dict, profile: dict) -> User:
     github_id = int(profile["id"])
     if db.scalars(select(User.id).where(User.github_id == github_id)).first() is not None:
         raise ApiError(409, "github_taken", "This GitHub account already has its own Kvist Cloud account: sign in "
-                       "with it. / У этого GitHub уже есть свой аккаунт Kvist Cloud: войди через него.")
+                       "with it. / У этого GitHub уже есть свой аккаунт Kvist Cloud: войдите через него.")
     user.github_id = github_id
     spent = _spent_trial(db, github_id)
     if spent is not None and user.trial_used_at is None:

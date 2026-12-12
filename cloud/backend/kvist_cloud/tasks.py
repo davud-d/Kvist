@@ -320,18 +320,18 @@ def repo_problem(url: str, allow_local: bool) -> str:
 def can_run(db: Session, user: User) -> None:
     """Raise the reason a task cannot start now, in words the person can act on."""
     if ledger.current_subscription(db, user.id) is None:
-        raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начни пробный период.")
+        raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начните пробный период.")
     if not ledger.has_hours(db, user.id):
         raise ApiError(402, "no_hours", "Your hours are used up. / Часы закончились.")
     if not has_model_access(user):
         if user.model_provider == "chatgpt":
-            raise ApiError(400, "chatgpt_login", "Sign in with ChatGPT again. / Войди через ChatGPT снова.")
-        raise ApiError(400, "no_key", "Add your model key first. / Сначала добавь ключ модели.")
+            raise ApiError(400, "chatgpt_login", "Sign in with ChatGPT again. / Войдите через ChatGPT снова.")
+        raise ApiError(400, "no_key", "Add your model key first. / Сначала добавьте ключ модели.")
     from .machines import live_machine, machine_plan
 
     machine = live_machine(db, user.id)
     if machine_plan(db, user.id).own_machine and machine is None:
-        raise ApiError(409, "no_machine", "Connect your machine first. / Сначала подключи свою машину.")
+        raise ApiError(409, "no_machine", "Connect your machine first. / Сначала подключите свою машину.")
     if machine is not None and machine.suspended:
         raise ApiError(409, "machine_suspended", "The machine is stopped by the administrator. "
                        "/ Машина остановлена администратором.")
@@ -584,7 +584,7 @@ async def post_message(
     task = owned_task(db, user, task_id)
     text = payload.text.strip()
     if not text:
-        raise ApiError(400, "empty", "Write something first. / Сначала напиши что-нибудь.")
+        raise ApiError(400, "empty", "Write something first. / Сначала напишите что-нибудь.")
     return await deliver(request.app, db, user, task, prepare_text(text))
 
 
@@ -619,7 +619,7 @@ async def deliver(
         raise ApiError(
             409,
             "not_ready",
-            "The agent is still starting. Write again in a moment. / Агент ещё запускается: напиши через мгновение.",
+            "The agent is still starting. Write again in a moment. / Агент ещё запускается: напишите через мгновение.",
         )
     if task.status in (TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER):
         # Kvist queues a goal that arrives during a turn and takes it when the turn ends.

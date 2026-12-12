@@ -405,8 +405,8 @@ def queue_trial_reminders(db: Session, now: datetime | None = None) -> int:
         user = db.get(User, subscription.user_id)
         if user.locale == "ru":
             subject = "Через 2 дня закончится пробный период"
-            body = ("Пробный период Kvist Cloud заканчивается через 2 дня. Чтобы продолжить, выбери тариф в "
-                    "настройках: карта сама ничего не спишет, платёж только когда ты его подтвердишь.")
+            body = ("Пробный период Kvist Cloud заканчивается через 2 дня. Чтобы продолжить, выберите тариф в "
+                    "настройках: карта сама ничего не спишет, платёж только когда вы его подтвердите.")
         else:
             subject = "Your trial ends in 2 days"
             body = ("Your Kvist Cloud trial ends in 2 days. To keep going, pick a plan in Settings: "
@@ -523,7 +523,7 @@ def _check_purchase_allowed(db: Session, user: User, plan: str) -> None:
             raise ApiError(402, "no_subscription", "An active plan is required. / Нужен активный тариф.")
         if not plans.get_plan(current.plan).metered:
             raise ApiError(409, "hours_not_counted",
-                           "Your plan has no hours to add. / В твоём тарифе часы не считаются.")
+                           "Your plan has no hours to add. / В вашем тарифе часы не считаются.")
     elif plan_start(db, user.id, now) is None:
         raise ApiError(409, "already_subscribed", "A subscription already exists. / Подписка уже есть.")
 
@@ -568,7 +568,7 @@ def _new_checkout_allowed(db: Session, user: User, plan: str, method: int) -> st
         BillingCheckout.user_id == user.id, BillingCheckout.created_at > now - timedelta(hours=1)))
     if recent >= MAX_NEW_CHECKOUTS_PER_HOUR:
         raise ApiError(429, "too_many_checkouts", "Too many payment attempts, try again later. "
-                       "/ Слишком много попыток оплаты, попробуй позже.")
+                       "/ Слишком много попыток оплаты, попробуйте позже.")
     return None
 
 
@@ -692,7 +692,7 @@ def dev_buy_hours(request: Request, user: User = Depends(current_user), db: Sess
     try:
         ledger.purchase(db, user.id, plans.HOUR_PACK_HOURS * 3600, f"{plans.HOUR_PACK_HOURS} h pack (dev)")
     except ledger.LedgerError as error:
-        raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начни пробный период.") from error
+        raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начните пробный период.") from error
     db.commit()
     return subscription_view(db, user)
 

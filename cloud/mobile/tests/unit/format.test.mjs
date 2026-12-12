@@ -41,8 +41,8 @@ test("money as the server states it", () => {
 });
 
 test("the server's bilingual messages are split by language", () => {
-  assert.equal(localized("Start the trial first. / Сначала начни пробный период.", "en"), "Start the trial first.");
-  assert.equal(localized("Start the trial first. / Сначала начни пробный период.", "ru"), "Сначала начни пробный период.");
+  assert.equal(localized("Start the trial first. / Сначала начните пробный период.", "en"), "Start the trial first.");
+  assert.equal(localized("Start the trial first. / Сначала начните пробный период.", "ru"), "Сначала начните пробный период.");
   assert.equal(localized("plain", "ru"), "plain");
 });
 

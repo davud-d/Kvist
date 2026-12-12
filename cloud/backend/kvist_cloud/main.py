@@ -129,7 +129,7 @@ def create_app(
             and request.headers.get(CLIENT_HEADER) != "1"
         ):
             return JSONResponse(
-                {"error": {"code": "csrf", "message": "Reload the page. / Обнови страницу."}}, status_code=403
+                {"error": {"code": "csrf", "message": "Reload the page. / Обновите страницу."}}, status_code=403
             )
         return await call_next(request)
 

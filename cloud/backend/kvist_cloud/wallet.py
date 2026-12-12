@@ -162,7 +162,7 @@ async def stripe_request(app: FastAPI, method: str, path: str, *, key: str, data
                     failure.get("code"))
         if response.status_code == 402 or failure.get("type") == "card_error":
             raise ApiError(402, "card_declined", "The card was declined. Try another card or pay another way. "
-                           "/ Карта отклонена. Попробуй другую карту или другой способ оплаты.")
+                           "/ Карта отклонена. Попробуйте другую карту или другой способ оплаты.")
         raise _unavailable()
     return body
 
@@ -317,7 +317,7 @@ def wallet_checkout(payload: WalletCheckoutIn, request: Request, user: User = De
             BillingCheckout.user_id == user.id, BillingCheckout.created_at > utcnow() - timedelta(hours=1)))
         if recent >= billing.MAX_NEW_CHECKOUTS_PER_HOUR:
             raise ApiError(429, "too_many_checkouts", "Too many payment attempts, try again later. "
-                           "/ Слишком много попыток оплаты, попробуй позже.")
+                           "/ Слишком много попыток оплаты, попробуйте позже.")
         row = BillingCheckout(user_id=user.id, kind=payload.plan, amount=str(wallet.prices[payload.plan]),
                               currency=wallet.currency, payment_method=billing.WALLET_METHOD,
                               token=secrets.token_hex(24))

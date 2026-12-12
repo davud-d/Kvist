@@ -226,7 +226,7 @@ async def reset(app: FastAPI, machine_id: int) -> int:
         else:
             log.error("machine %s could not be removed for a reset: %s", machine_id, error)
             raise ApiError(502, "reset_failed", "The machine could not be reset right now, try again in a minute. "
-                           "/ Не получилось сбросить машину, попробуй через минуту.") from error
+                           "/ Не получилось сбросить машину, попробуйте через минуту.") from error
     with session_scope(app.state.session_factory) as db:
         old = db.get(Machine, machine_id)
         old.status = MachineStatus.DELETED
@@ -338,7 +338,7 @@ async def create_machine(request: Request, user: User = Depends(current_user), d
     _require_hours(request.app, db, user.id)
     if machine_plan(db, user.id).own_machine:
         raise ApiError(409, "own_machine", "This plan runs on your own machine: connect it instead. "
-                       "/ Тариф работает на твоей машине: подключи её.")
+                       "/ Тариф работает на вашей машине: подключите её.")
     existing = live_machine(db, user.id)
     if existing is not None:
         return machine_view(db, existing)
@@ -405,7 +405,7 @@ async def reset_machine(
     machine = owned_machine(db, user, machine_id)
     if machine.provider == REMOTE_PROVIDER:
         raise ApiError(409, "own_machine", "This is your own machine: connect it again instead. "
-                       "/ Это твоя машина: подключи её заново.")
+                       "/ Это ваша машина: подключите её заново.")
     _require_not_suspended(machine)  # a reset would hand out a fresh machine and undo the suspension
     if _has_work(db, machine):
         raise ApiError(409, "machine_busy", "A task is running on it. / На ней идёт задача.")

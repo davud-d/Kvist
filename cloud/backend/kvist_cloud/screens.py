@@ -299,7 +299,7 @@ async def get_frame(
     task = owned_task(db, user, task_id)
     # A hot-linked <img> on another site cannot set this header (and has no cookie either).
     if request.headers.get("x-kvist-client") != "1":
-        raise ApiError(403, "csrf", "Reload the page. / Обнови страницу.")
+        raise ApiError(403, "csrf", "Reload the page. / Обновите страницу.")
     store: ScreenStore = request.app.state.screens
     if not SCREEN_ID.match(screen_id) or not store.knows(task_id, screen_id):
         return Response(status_code=204, headers=_private())
