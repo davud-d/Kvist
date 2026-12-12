@@ -76,6 +76,7 @@ class ServerConfig:
     readonly_tools: frozenset[str]
     description: str
     confirm_tools: frozenset[str] = frozenset()
+    review_changes: bool = False  # Built-in sessions only. Never inferred from a server or mcp.json.
 
 
 def config_path() -> Path:

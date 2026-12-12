@@ -32,11 +32,18 @@ Kvist asks to connect the MCP tools. `scene` lists objects in pages of 100,
 first 3D view through Kvist's normal image and Vision pipeline. Scene data
 and previews can reach your configured providers.
 
-**Every `execute` batch needs your confirmation, even in auto mode.** Review
-the Python before approving. It runs in Blender with your OS privileges, including
+**Each edit is reviewed separately.** In manual mode you decide. In auto mode
+the classifier can allow or deny the action, or ask you when unsure. This also
+applies to `execute` batches. When asked, review the Python before approving. It runs in Blender with your OS privileges, including
 file and network access. The bridge uses signed requests in a private session
 directory and opens no listening port. Blender starts with automatic script
 execution disabled. Only open files you trust.
+
+Kvist can call Blender directly to create and transform objects, inspect and
+extrude mesh faces, add and apply modifiers, assign materials, build a Transform
+Geometry node group, keyframe transforms, change frames, add lights and cameras
+and start a still render. Compositor output nodes can write files. For operations
+outside these tools Kvist can use Python.
 
 A batch runs 1–32 Python steps on Blender's UI thread. Steps share `bpy`,
 `workspace` (the project Path), `view3d()` for viewport operators and their own

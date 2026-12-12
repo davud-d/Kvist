@@ -677,20 +677,23 @@ class SkillManager:
                     self.detach(f"mcp:{name}")
                     return _failed(f"MCP server {name} changed its tools since the person approved them; attach "
                                    "it again so they can review the new list")
-            if tool_name in server.config.confirm_tools:
+            human_only = tool_name in server.config.confirm_tools
+            review = server.config.review_changes and tool_name not in server.config.readonly_tools
+            if human_only or review:
                 agent = self._agent
                 if not getattr(agent.config, "interactive", False):
-                    return _failed("This operation needs a separate human confirmation; no interactive UI is available.")
+                    return _failed("This operation requires an interactive session.")
                 ru = self._language() == "ru"
                 title, body = _mcp_call_prompt(name, tool_name, arguments, ru)
                 agent.control.awaiting_input(True)
                 try:
-                    # Deliberately bypass auto approval and persistent capability grants.
-                    approved = bool(agent._ui.confirm(title, body))
+                    # Human-only sends stay separate. A session grant never covers a specific edit.
+                    approved = bool(agent._ui.confirm(title, body)) if human_only else agent.confirm_action(title, body)
                 finally:
                     agent.control.awaiting_input(False)
                 if not approved or agent.control.interrupted():
-                    return _failed("The person did not approve this operation; nothing was sent.")
+                    reason = refusal_note(agent.executor.approvals) if not human_only else ""
+                    return _failed(reason or "Operation not approved. Nothing was sent.")
             result = server.client.call_tool(tool_name, arguments, self._agent.control)
         except McpError as error:
             return _failed(f"mcp:{name}.{tool_name}: {error}")
@@ -874,7 +877,10 @@ def _mcp_call_prompt(name: str, tool: str, arguments: dict[str, Any], ru: bool) 
         body = "\n\n".join(f"{label} {i}/{len(steps)}\n{escape_terminal_controls(step)}"
                              for i, step in enumerate(steps, 1))
         return title, body
-    title = "Разрешить отправку?" if ru else "Allow this send?"
+    if name == "blender_live" and os.environ.get("KVIST_BLENDER_SESSION"):
+        title = f"Разрешить {tool} в Blender?" if ru else f"Allow {tool} in Blender?"
+    else:
+        title = "Разрешить отправку?" if ru else "Allow this send?"
     return title, f"{name}.{tool}\n" + json.dumps(arguments, ensure_ascii=False, indent=2)
 
 
@@ -891,6 +897,8 @@ def _mcp_approval_text(server: ServerConfig, tools: list[dict[str, Any]], langua
         mark = " (read-only)" if tool["name"] in server.readonly_tools else ""
         if tool["name"] in server.confirm_tools:
             mark += " (confirmation every call)"
+        elif server.review_changes and tool["name"] not in server.readonly_tools:
+            mark += " (проверка каждого вызова)" if ru else " (review every call)"
         lines.append(f"• {tool['name']}{mark} — {str(tool.get('description') or '')[:160]}")
     if len(tools) > 40:
         lines.append(f"… +{len(tools) - 40}")

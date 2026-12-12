@@ -64,8 +64,8 @@ def live_server() -> ServerConfig:
         name="blender_live", command=[*local_core_command(), "--blender-mcp"],
         env={SESSION: os.environ[SESSION], KEY: os.environ[KEY]},
         sandbox="none", network=False, workspace="write",
-        readonly_tools=frozenset({"scene", "object_info", "viewport"}),
-        confirm_tools=frozenset({"execute"}),
+        readonly_tools=frozenset({"scene", "object_info", "face_info", "viewport"}),
+        review_changes=True,
         description="Live Blender window. Attach the blender skill too. Python runs with your user rights. "
                     "Окно Blender. Python работает с твоими правами.",
     )

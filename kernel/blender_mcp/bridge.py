@@ -7,11 +7,12 @@ import contextlib
 import hmac
 import io
 import json
+import math
 import os
 import struct
 import time
-import zlib
 import traceback
+import zlib
 from pathlib import Path
 
 import bpy
@@ -36,6 +37,7 @@ def scene_info(offset):
     return {"version": bpy.app.version_string, "file": bpy.data.filepath, "dirty": bpy.data.is_dirty,
             "scene": scene.name, "mode": bpy.context.mode, "active": active.name if active else None,
             "camera": scene.camera.name if scene.camera else None, "engine": scene.render.engine,
+            "rendering": bpy.app.is_job_running("RENDER"),
             "frame": scene.frame_current, "start": scene.frame_start, "end": scene.frame_end,
             "fps": scene.render.fps / scene.render.fps_base, "count": len(scene.objects),
             "objects": [{"name": obj.name, "type": obj.type, "selected": obj.select_get(),
@@ -97,6 +99,180 @@ def text(value, error=False):
     return {"isError": error, "content": [{"type": "text", "text": report[:100_000]}]}
 
 
+def face_info(args):
+    mesh = mesh_object(args["name"]).data
+    start = args.get("offset", 0)
+    return {"count": len(mesh.polygons), "faces": [
+        {"index": face.index, "center": list(face.center), "normal": list(face.normal)}
+        for face in mesh.polygons[start:start + 100]]}
+
+
+def mesh_object(name):
+    obj = bpy.context.scene.objects[name]
+    if obj.type != "MESH":
+        raise ValueError("Expected a mesh object.")
+    return obj
+
+
+def transform(obj, args):
+    channels = []
+    for key in ("location", "scale"):
+        if key in args:
+            setattr(obj, key, args[key])
+            channels.append(key)
+    if "rotation_degrees" in args:
+        if obj.rotation_mode in {"QUATERNION", "AXIS_ANGLE"}:
+            raise ValueError("Use Euler rotation mode for this tool.")
+        obj.rotation_euler = tuple(map(math.radians, args["rotation_degrees"]))
+        channels.append("rotation_euler")
+    return channels
+
+
+def create(tool, args):
+    from mathutils import Vector
+
+    if args["name"] in bpy.data.objects:
+        raise ValueError("Object already exists. Choose a new name.")
+    if tool == "create_camera":
+        direction = Vector(args["target"]) - Vector(args["location"])
+        if not direction.length:
+            raise ValueError("Camera and target must differ.")
+        bpy.ops.object.camera_add()
+        obj = bpy.context.object
+        obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        obj.data.lens = args.get("lens", 50)
+        bpy.context.scene.camera = obj
+    elif tool == "create_light":
+        bpy.ops.object.light_add(type=args["kind"])
+        obj = bpy.context.object
+        obj.data.energy = args["energy"]
+        obj.data.color = args.get("color", (1, 1, 1))
+    else:
+        mesh = bpy.ops.mesh
+        operators = {"CUBE": mesh.primitive_cube_add, "PLANE": mesh.primitive_plane_add,
+                     "SPHERE": mesh.primitive_uv_sphere_add, "ICO_SPHERE": mesh.primitive_ico_sphere_add,
+                     "CYLINDER": mesh.primitive_cylinder_add, "CONE": mesh.primitive_cone_add,
+                     "TORUS": mesh.primitive_torus_add, "MONKEY": mesh.primitive_monkey_add,
+                     "EMPTY": bpy.ops.object.empty_add}
+        if "FINISHED" not in operators[args["kind"]]():
+            raise RuntimeError("Creation cancelled.")
+        obj = bpy.context.object
+    obj.name = args["name"]
+    transform(obj, args)
+    return {"name": obj.name, "type": obj.type}
+
+
+def extrude(obj, args):
+    import bmesh
+
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        bm.faces.ensure_lookup_table()
+        faces = [bm.faces[i] for i in sorted(set(args["faces"]))]
+        edges = {edge for face in faces for edge in face.edges}
+        geom = bmesh.ops.extrude_face_region(bm, geom=[*faces, *edges])["geom"]
+        verts = [v for v in geom if isinstance(v, bmesh.types.BMVert)]
+        bmesh.ops.translate(bm, vec=args["offset"], verts=verts)
+        bm.normal_update()
+        bm.to_mesh(obj.data)
+    finally:
+        bm.free()
+    obj.data.update()
+    return {"faces": len(obj.data.polygons)}
+
+
+def material(obj, args):
+    mat = bpy.data.materials.new(args["material"])
+    mat.use_nodes = True
+    shader = mat.node_tree.nodes.get("Principled BSDF")
+    mat.diffuse_color = (*args["color"], 1)
+    shader.inputs["Base Color"].default_value = mat.diffuse_color
+    shader.inputs["Metallic"].default_value = args.get("metallic", 0)
+    shader.inputs["Roughness"].default_value = args.get("roughness", 0.5)
+    obj.data.materials.append(mat)
+    for polygon in obj.data.polygons:
+        polygon.material_index = len(obj.data.materials) - 1
+    return {"material": mat.name}
+
+
+def geometry_nodes(obj, args):
+    group = bpy.data.node_groups.new(f"{obj.name} Transform", "GeometryNodeTree")
+    for direction in ("INPUT", "OUTPUT"):
+        group.interface.new_socket(name="Geometry", in_out=direction, socket_type="NodeSocketGeometry")
+    source = group.nodes.new("NodeGroupInput")
+    target = group.nodes.new("NodeGroupOutput")
+    source.location.x, target.location.x = -250, 250
+    node = group.nodes.new("GeometryNodeTransform")
+    node.inputs["Translation"].default_value = args.get("location", (0, 0, 0))
+    node.inputs["Rotation"].default_value = tuple(map(math.radians, args.get("rotation_degrees", (0, 0, 0))))
+    node.inputs["Scale"].default_value = args.get("scale", (1, 1, 1))
+    group.links.new(source.outputs["Geometry"], node.inputs["Geometry"])
+    group.links.new(node.outputs["Geometry"], target.inputs["Geometry"])
+    mod = obj.modifiers.new(group.name, "NODES")
+    mod.node_group = group
+    return {"modifier": mod.name, "group": group.name}
+
+
+def edit_mesh(tool, args):
+    obj = mesh_object(args["name"])
+    if tool == "add_modifier":
+        mod = obj.modifiers.new(args["kind"].title(), args["kind"])
+        if mod.type == "BEVEL":
+            mod.width = args.get("amount", 0.05)
+            mod.segments = args.get("levels", 3)
+        elif mod.type == "SUBSURF":
+            mod.render_levels = mod.levels = args.get("levels", 1)
+        elif mod.type == "SOLIDIFY":
+            mod.thickness = args.get("amount", 0.1)
+        return {"modifier": mod.name}
+    if tool == "create_geometry_nodes":
+        return geometry_nodes(obj, args)
+    if obj.data.users > 1:
+        raise ValueError("Mesh data is shared. Make a single-user copy first.")
+    if tool == "apply_modifier":
+        modifier = obj.modifiers[args["modifier"]]
+        with bpy.context.temp_override(object=obj, active_object=obj):
+            if "FINISHED" not in bpy.ops.object.modifier_apply(modifier=modifier.name):
+                raise RuntimeError("Modifier application cancelled.")
+        return {"applied": args["modifier"]}
+    if tool == "extrude_faces":
+        return extrude(obj, args)
+    if tool == "create_material":
+        return material(obj, args)
+    raise ValueError("Unknown tool.")
+
+
+def edit(tool, args):
+    if bpy.context.window_manager.is_interface_locked or bpy.context.mode != "OBJECT":
+        raise RuntimeError("Wait until Blender is idle in Object mode.")
+    if tool in {"create_camera", "create_light", "create_object"}:
+        return create(tool, args)
+    if tool == "set_frame":
+        bpy.context.scene.frame_set(args["frame"])
+        return {"frame": bpy.context.scene.frame_current}
+    if tool in {"move_object", "animate_object"}:
+        obj = bpy.context.scene.objects[args["name"]]
+        channels = transform(obj, args)
+        if not channels:
+            raise ValueError("Supply at least one transform.")
+        if tool == "animate_object":
+            for channel in channels:
+                if not obj.keyframe_insert(data_path=channel, frame=args["frame"]):
+                    raise RuntimeError("Keyframe insertion failed.")
+        return {"name": obj.name, "channels": channels}
+    return edit_mesh(tool, args)
+
+
+def refresh(label):
+    bpy.context.view_layer.update()
+    if bpy.ops.ed.undo_push.poll():
+        bpy.ops.ed.undo_push(message=label)
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            area.tag_redraw()
+
+
 def execute(request):
     namespace = {"__name__": "__main__", "bpy": bpy, "workspace": Path(request["workspace"]), "view3d": view3d}
     output = io.StringIO()
@@ -106,12 +282,7 @@ def execute(request):
             raise RuntimeError("Blender is busy. Wait until the render or bake finishes.")
         with contextlib.redirect_stdout(output):
             exec(compile(source, f"<Kvist step {index}>", "exec"), namespace)
-        bpy.context.view_layer.update()
-        if bpy.ops.ed.undo_push.poll():
-            bpy.ops.ed.undo_push(message=f"Kvist {index}/{len(steps)}")
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                area.tag_redraw()
+        refresh(f"Kvist {index}/{len(steps)}")
         if index < len(steps):
             yield None
     yield text({"completed": len(steps), "stdout": output.getvalue()[-8000:], "result": namespace.get("result")})
@@ -131,6 +302,15 @@ def dispatch(path, key):
         yield text(scene_info(args.get("offset", 0)))
     elif name == "object_info":
         yield text(object_info(args["name"]))
+    elif name == "face_info":
+        yield text(face_info(args))
+    elif name == "render_scene":
+        if bpy.app.is_job_running("RENDER") or not bpy.context.scene.camera:
+            raise ValueError("Need an active camera and no render in progress.")
+        status = bpy.ops.render.render("INVOKE_DEFAULT", write_still=False)
+        if "CANCELLED" in status:
+            raise RuntimeError("Render cancelled.")
+        yield text({"status": sorted(status)})
     elif name == "viewport":
         yield viewport()
     elif name == "execute":
@@ -139,7 +319,9 @@ def dispatch(path, key):
             if time.monotonic() >= request["deadline"]:
                 raise TimeoutError("Expired between steps.")
     else:
-        raise ValueError("Unknown tool.")
+        result = edit(name, args)
+        refresh(f"Kvist {name}")
+        yield text(result)
 
 
 class Bridge:

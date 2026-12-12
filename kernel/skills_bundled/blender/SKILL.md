@@ -16,16 +16,38 @@ terminal is connected. Never start a replacement session from a shell tool.
    batch. Give progress and outcomes in the terminal. Keep the 3D editor open.
    Use meaningful stages such as silhouette, detail, material, lighting and
    camera. Verify each batch before starting the next.
-3. Call `mcp__blender_live__execute` with `steps`, an array of 1–32 short Python
-   strings. The person reviews the whole batch. Blender redraws between strings.
-   A single long loop blocks the UI. Never sleep or run bpy on another thread.
-   Calls are serial and expire after 54 seconds. Aim for a few seconds each.
+3. Prefer direct tools with the same `mcp__blender_live__` prefix. Each edit
+   is checked separately by the person or the active approval classifier.
+   Respect a refusal and never retry a denied edit through another tool.
+   Use `execute` only when the direct tools cannot express the requested change.
 4. Call `viewport` for an image of the first 3D editor (the Vision model describes
    it). Check framing, proportions, intersections and light. Validate dimensions,
    materials, animation frames and exported files separately. Report what changed,
    what you checked, the output paths and whether the scene is saved.
 
+## Direct tools
+
+- In Object mode use `create_object` with a unique name and kind, e.g.
+  `{"name":"Base","kind":"CYLINDER","scale":[2,2,0.2]}`. Use `move_object`
+  for local absolute location, rotation_degrees or scale. XYZ arrays have three values.
+- Check `face_info` before `extrude_faces`. Indices refer to the base mesh.
+  Use local offsets and refresh indices after topology changes.
+- `add_modifier` supports BEVEL, MIRROR, SOLIDIFY and SUBSURF. Keep them editable
+  unless the person needs `apply_modifier` to bake a named modifier.
+  `create_geometry_nodes` adds an editable Transform Geometry group.
+- `create_material` assigns a new Principled material to all mesh faces.
+  Color is linear RGB in [0,1]. `create_light` adds a light. `create_camera`
+  makes a new active camera aimed at a world-space target.
+- `animate_object` inserts keys for specified transform channels at one frame.
+  Check motion with `set_frame` and `viewport`. `render_scene` starts a still
+  render. Check `scene.rendering` and verify the result before reporting success.
+  Compositor output nodes can write to disk.
+
 ## Python in the window
+
+Call `execute` with 1–32 short Python strings in `steps`. Review covers the
+whole batch. Blender redraws between strings. Never sleep or run bpy on another
+thread. A long loop blocks the UI. Calls expire after 54 seconds.
 
 Each batch shares a fresh namespace containing `bpy`, `workspace` (an absolute
 Path), and `view3d()` (a context manager for viewport operators). Import

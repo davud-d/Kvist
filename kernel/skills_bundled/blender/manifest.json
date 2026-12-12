@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "blender",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "plugin_api": 1,
   "kind": "instructions",
   "name": {"en": "Blender Live", "ru": "Blender в реальном времени"},
@@ -11,6 +11,6 @@
   },
   "instructions": "SKILL.md",
   "platforms": ["linux", "darwin", "win32"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.2.0"},
   "capabilities": {"required": []}
 }

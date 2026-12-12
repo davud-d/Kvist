@@ -13,12 +13,22 @@ import time
 from pathlib import Path
 
 from kernel.blender_mcp import KEY, SESSION
+from kernel.plugins.schema import validate
 
 
 def tool(name, description, properties, required=()):
     return {"name": name, "description": description,
             "inputSchema": {"type": "object", "properties": properties, "required": list(required),
                             "additionalProperties": False}}
+
+
+NAME = {"type": "string", "minLength": 1, "maxLength": 63}
+VECTOR = {"type": "array", "items": {"type": "number", "minimum": -1e6, "maximum": 1e6},
+          "minItems": 3, "maxItems": 3}
+COLOR = {**VECTOR, "items": {"type": "number", "minimum": 0, "maximum": 1}}
+FRAME = {"type": "integer", "minimum": -1048574, "maximum": 1048574}
+TRANSFORM = {"location": VECTOR, "rotation_degrees": VECTOR, "scale": VECTOR}
+UNIT = {"type": "number", "minimum": 0, "maximum": 1}
 
 
 TOOLS = [
@@ -29,6 +39,41 @@ TOOLS = [
         "name": {"type": "string"},
     }, ["name"]),
     tool("viewport", "Capture the live 3D editor as a PNG for visual review.", {}),
+    tool("create_object", "Add a named object. XYZ transforms are local, rotation in degrees.", {
+        "name": NAME, "kind": {"type": "string", "enum": [
+            "CUBE", "PLANE", "SPHERE", "ICO_SPHERE", "CYLINDER", "CONE", "TORUS", "MONKEY", "EMPTY"]},
+        **TRANSFORM}, ["name", "kind"]),
+    tool("move_object", "Set absolute local XYZ transforms on a named object.",
+         {"name": NAME, **TRANSFORM}, ["name"]),
+    tool("extrude_faces", "Extrude base mesh polygon indices together by a local XYZ vector. "
+         "Use face_info first.", {
+             "name": NAME, "faces": {"type": "array", "items": {"type": "integer", "minimum": 0},
+                                      "minItems": 1, "maxItems": 256}, "offset": VECTOR}, ["name", "faces", "offset"]),
+    tool("face_info", "Inspect base mesh polygon indices, local centers and normals. Pages of 100.",
+         {"name": NAME, "offset": {"type": "integer", "minimum": 0}}, ["name"]),
+    tool("add_modifier", "Append a non-destructive modifier. Amount sets bevel width or solidify thickness.",
+         {"name": NAME, "kind": {"type": "string", "enum": ["BEVEL", "SUBSURF", "SOLIDIFY", "MIRROR"]},
+          "amount": {"type": "number", "minimum": 0, "maximum": 1000},
+          "levels": {"type": "integer", "minimum": 1, "maximum": 4}}, ["name", "kind"]),
+    tool("apply_modifier", "Permanently bake an existing named modifier into the mesh.",
+         {"name": NAME, "modifier": NAME}, ["name", "modifier"]),
+    tool("create_material", "Create a Principled material with linear RGB and assign to all faces.",
+         {"name": NAME, "material": NAME, "color": COLOR, "roughness": UNIT, "metallic": UNIT},
+         ["name", "material", "color"]),
+    tool("create_geometry_nodes", "Add a Geometry Nodes modifier with an editable Transform Geometry node.",
+         {"name": NAME, **TRANSFORM}, ["name"]),
+    tool("animate_object", "Insert transform keys at a frame, for supplied channels only.",
+         {"name": NAME, "frame": FRAME, **TRANSFORM}, ["name", "frame"]),
+    tool("set_frame", "Show a timeline frame.", {"frame": FRAME}, ["frame"]),
+    tool("create_light", "Add a named light with RGB color and energy.",
+         {"name": NAME, "kind": {"type": "string", "enum": ["POINT", "AREA", "SUN", "SPOT"]},
+          "energy": {"type": "number", "minimum": 0, "maximum": 1e8}, "color": COLOR, **TRANSFORM},
+         ["name", "kind", "energy"]),
+    tool("create_camera", "Add and activate a perspective camera aimed at a world-space point.",
+         {"name": NAME, "location": VECTOR, "target": VECTOR,
+          "lens": {"type": "number", "minimum": 1, "maximum": 1000}}, ["name", "location", "target"]),
+    tool("render_scene", "Start an interactive still render. Compositor output nodes may write files. "
+         "Check scene.rendering for completion.", {}),
     tool("execute", "Run approved Python steps with full user privileges in Blender. Redraw between steps. "
          "Shared bpy, workspace (Path), view3d() context manager. Assign result for JSON output.", {
              "steps": {"type": "array", "minItems": 1, "maxItems": 32,
@@ -45,22 +90,15 @@ def call(params, cancelled):
     name = params.get("name")
     args = params.get("arguments", {})
     schema = next((item["inputSchema"] for item in TOOLS if item["name"] == name), None)
-    if not schema or not isinstance(args, dict) or args.keys() - schema["properties"].keys():
-        return failure("Unknown tool or invalid arguments.")
-    if name == "execute":
-        steps = args.get("steps")
-        if not isinstance(steps, list) or not 1 <= len(steps) <= 32 or not all(isinstance(s, str) for s in steps):
-            return failure("Provide 1–32 Python strings in steps.")
-    if name == "object_info" and not isinstance(args.get("name"), str):
-        return failure("Provide an object name.")
-    offset = args.get("offset", 0)
-    if type(offset) is not int or offset < 0:
-        return failure("Invalid offset.")
+    if not schema:
+        return failure("Unknown tool.")
+    if errors := validate(args, schema):
+        return failure("; ".join(errors))
     folder = Path(os.environ[SESSION])
     token = secrets.token_hex(16)
     deadline = time.monotonic() + 54
     payload = json.dumps({"id": token, "name": name, "args": args, "workspace": str(Path.cwd()),
-                          "deadline": deadline}).encode()
+                          "deadline": deadline}, allow_nan=False).encode()
     signature = hmac.digest(bytes.fromhex(os.environ[KEY]), payload, "sha256").hex().encode()
     pending = folder / (token + ".request")
     reply = folder / (token + ".reply")
