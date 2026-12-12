@@ -1,10 +1,10 @@
 # Live Blender
 
-Use this for live 3D work. Attach `mcp:blender_live` with the skills tool. If absent,
-tell the person how to open this project with `kvist --local --blender` or
-`kvist --local --blender "/absolute/path/to/scene.blend"`. They can set
-`KVIST_BLENDER` to the executable. Only the Blender window launched with that
-terminal is connected. Never start a replacement session from a shell tool.
+Attaching this skill opens Blender on demand and connects `mcp:blender_live`.
+Inspect the current scene first. If the person closes Blender and requests
+another window, attach `blender` again. Never launch a second instance through
+shell tools or retry a denied request. For an existing file, the person can
+open it in the connected window. Check for unsaved work before switching files.
 
 ## Work where the person can watch
 

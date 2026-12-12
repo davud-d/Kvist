@@ -2,28 +2,28 @@
 
 [Русская версия](blender-mcp.ru.md)
 
-Start in a local project on a graphical desktop. Use a Blender executable on
-PATH or set `KVIST_BLENDER` to its full path. Tested with Blender 4.5.3 LTS on Linux.
+Run `kvist` as usual in a local desktop project and ask for work in Blender.
+Kvist can attach the bundled `blender` skill, open a visible window and connect
+its MCP tools. In manual mode you approve the launch. In auto mode the classifier
+reviews it. Listing skills alone never launches Blender.
 
-```sh
-kvist --local --blender
-kvist --local --blender "/path/to/studio.blend"
-```
+Blender must be on PATH or specified by `KVIST_BLENDER`. Tested on Linux with
+4.5.3 and 5.2.3 LTS. To open a window immediately, use `kvist --blender`.
+To start with a specific file, use `kvist --blender "/path/to/studio.blend"`.
 
-Choose one command. The first opens the startup scene, the second an existing file.
 Put the Blender window next to the terminal, leave a 3D Viewport visible and try:
 
 > In Blender, add a little desk lamp in its own collection. Show the base, arm,
 > shade and warm light in stages. Frame the lamp and check the view. Leave the
 > original objects alone and don't save yet.
 
-The bundled `blender` skill guides the agent. The terminal offers
+The terminal offers
 `mcp:blender_live` for this launch only. It leaves your MCP settings alone and
 connects only to the window it opened. A separate launch gets a separate scene.
 The terminal shows progress, calls and confirmations. You can edit in Blender
 between calls. When the terminal exits normally, the bridge stops and the
 window stays open for you to save. To reconnect, save and reopen the file
-with the second command.
+using `--blender` or open it in the new connected window.
 
 ## What you approve
 

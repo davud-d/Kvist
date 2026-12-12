@@ -22,6 +22,11 @@ KEY = "KVIST_BLENDER_SECRET"
 
 
 def launch(filename: str) -> None:
+    # Only the explicit CLI launch needs to pass its session to child cores.
+    os.environ.update(start_window(filename))
+
+
+def start_window(filename: str = "") -> dict[str, str]:
     binary = os.environ.get("KVIST_BLENDER") or shutil.which("blender")
     if not binary and sys.platform == "darwin":
         binary = "/Applications/Blender.app/Contents/MacOS/Blender"
@@ -56,13 +61,13 @@ def launch(filename: str) -> None:
         (folder / "ready").unlink(missing_ok=True)
 
     threading.Thread(target=watch_window, name="kvist-blender", daemon=True).start()
-    os.environ.update(session)
+    return session
 
 
-def live_server() -> ServerConfig:
+def live_server(session: dict[str, str] | None = None) -> ServerConfig:
     return ServerConfig(
         name="blender_live", command=[*local_core_command(), "--blender-mcp"],
-        env={SESSION: os.environ[SESSION], KEY: os.environ[KEY]},
+        env=session or {SESSION: os.environ[SESSION], KEY: os.environ[KEY]},
         sandbox="none", network=False, workspace="write",
         readonly_tools=frozenset({"scene", "object_info", "face_info", "viewport"}),
         review_changes=True,

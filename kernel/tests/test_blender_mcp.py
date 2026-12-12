@@ -189,3 +189,62 @@ def test_direct_tools_validate_before_dispatch(bridge):
     ]:
         assert server.call({"name": name, "arguments": args}, threading.Event())["isError"]
     assert not list(bridge.folder.glob("*.request"))
+
+
+@pytest.fixture
+def lazy_agent(tmp_path, monkeypatch, agent_factory):
+    from kernel.plugins.bundled import sync_bundled
+    from kernel.plugins.skills import SkillManager
+
+    for var in (SESSION, KEY, "KVIST_CLOUD_WORKSPACE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
+    agent = agent_factory(interactive=True)
+    agent.skills = SkillManager(agent)
+    assert not sync_bundled(agent.skills.registry)
+    agent._run_id = "live"
+    agent._state.response_language = "en"
+    yield agent
+    agent.skills.finish_task("test_end")
+
+
+def test_attach_blender_starts_once_and_reconnects_without_global_env(lazy_agent, tmp_path, monkeypatch):
+    launches = []
+
+    def open_window():
+        folder = tmp_path / f"window-{len(launches)}"
+        folder.mkdir()
+        (folder / "ready").touch()
+        launches.append(folder)
+        return {SESSION: str(folder), KEY: os.urandom(32).hex()}
+
+    monkeypatch.setattr("kernel.blender_mcp.start_window", open_window)
+    monkeypatch.setattr(lazy_agent, "confirm_action", lambda *_: True)
+    manager = lazy_agent.skills
+    assert "opens Blender + MCP" in manager.prompt_section("ru", "Открой Блендер")
+    assert not launches
+    result = manager.attach("blender")
+    assert "mcp__blender_live__scene" in {tool["name"] for tool in result["tools"]}
+    assert SESSION not in os.environ and KEY not in os.environ
+    assert manager.attach("blender")["already"]
+    manager.finish_task("completed")
+    manager.attach("blender")
+    assert len(launches) == 1
+    launches[0].joinpath("ready").unlink()
+    manager.attach("blender")
+    assert len(launches) == 2
+    manager.detach("blender")
+    assert not manager.mcp_attached
+
+
+def test_classifier_can_refuse_window_before_launch(lazy_agent, monkeypatch):
+    from kernel.plugins.skills import SkillUseError
+    from kernel.tests.test_auto_approval import gate_with, verdicts
+
+    gate, person, calls = gate_with(verdicts(("deny", "Window not requested")))
+    monkeypatch.setattr(lazy_agent.executor, "_approvals", gate)
+    monkeypatch.setattr("kernel.blender_mcp.start_window", lambda: pytest.fail("Denied launch"))
+    with pytest.raises(SkillUseError, match="Window not requested"):
+        lazy_agent.skills.attach("blender")
+    assert "Open Blender?" in str(calls) and not person.asked
+    assert not lazy_agent.skills.attached and not lazy_agent.skills.mcp_attached

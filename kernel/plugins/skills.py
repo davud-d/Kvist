@@ -108,6 +108,7 @@ class SkillManager:
         self._catalog_cache: tuple[float, list[CatalogEntry]] | None = None
         self.build = BuildLedger()
         self.mcp_attached: dict[str, AttachedServer] = {}
+        self._blender: ServerConfig | None = None
 
     # --- restart rule ----------------------------------------------------
 
@@ -162,6 +163,10 @@ class SkillManager:
             lines.append(f"- … {len(entries) - CATALOG_PROMPT_LIMIT} more: skills {{\"op\": \"list\", \"query\": \"…\"}}")
         return "\n".join(lines)
 
+    def _bundled_blender(self, entry: CatalogEntry) -> bool:
+        return (entry.id == "blender"
+                and self.registry.versions(entry.id).get(entry.version, {}).get("origin") == "bundled")
+
     def _catalog_line(self, entry: CatalogEntry, language: str) -> str:
         if entry.id in self.attached:
             state = "attached"
@@ -169,6 +174,8 @@ class SkillManager:
             state = f"unavailable: {RESTART_REASON}"
         elif not entry.available:
             state = f"unavailable: {entry.reason}"
+        elif self._bundled_blender(entry):
+            state = "opens Blender + MCP"
         else:
             state = "instructions only" if entry.manifest and entry.manifest.kind != KIND_TOOLS else \
                 f"{len(entry.manifest.tools) if entry.manifest else 0} tools"
@@ -214,8 +221,8 @@ class SkillManager:
         language = self._language()
         if skill_id in self.attached:
             skill = self.attached[skill_id]
-            return {"attached": skill_id, "version": skill.version, "already": True,
-                    "tools": self._tool_list(skill)}
+            tools = self._connect_blender()["tools"] if self._bundled_blender(skill.entry) else self._tool_list(skill)
+            return {"attached": skill_id, "version": skill.version, "already": True, "tools": tools}
         if len(self.attached) >= MAX_ATTACHED:
             raise SkillUseError(f"at most {MAX_ATTACHED} skills can be attached to one task; detach one first")
         entry = self.registry.entry(skill_id)
@@ -230,6 +237,7 @@ class SkillManager:
         grant = None
         if entry.manifest.kind == KIND_TOOLS:
             grant = self._grant_for(entry, language)
+        blender = self._connect_blender() if self._bundled_blender(entry) else None
         skill = AttachedSkill(entry=entry, grant=grant, attached_at=time.time())
         self.attached[skill_id] = skill
         instructions = self.registry.instructions(entry, MAX_INSTRUCTIONS_BYTES)
@@ -243,6 +251,8 @@ class SkillManager:
             "note": "The tools above can be called from your next response." if skill.grant else
                     "This skill has instructions only; it adds no tools.",
         }
+        if blender:
+            result.update(tools=blender["tools"], note=blender.get("note", "Blender MCP is connected."))
         references = self.registry.references(entry)
         if references:
             result["references"] = references
@@ -271,6 +281,8 @@ class SkillManager:
         skill = self.attached.pop(skill_id, None)
         if skill is None:
             raise SkillUseError(f"{skill_id} is not attached")
+        if self._bundled_blender(skill.entry) and "blender_live" in self.mcp_attached:
+            self.detach("mcp:blender_live")
         report = self._stop_host(skill, reason)
         self._notify(skill, "detached")
         return {"detached": skill_id, "stopped": [o.label for o in report.outcomes if o.stopped],
@@ -596,6 +608,37 @@ class SkillManager:
 
     # --- MCP servers -----------------------------------------------------
 
+    def _connect_blender(self) -> dict[str, Any]:
+        from kernel.blender_mcp import SESSION, live_server, start_window
+
+        agent = self._agent
+        if not agent.config.interactive or os.environ.get("KVIST_CLOUD_WORKSPACE") == "1":
+            raise SkillUseError("Blender needs an interactive desktop session.")
+        live = self._mcp_servers().get("blender_live")
+        if live and not live.review_changes:
+            raise SkillUseError("The name blender_live is already used by a configured MCP server.")
+        if live and (Path(live.env[SESSION]) / "ready").is_file():
+            return self._attach_mcp(live.name)
+
+        if "blender_live" in self.mcp_attached:
+            self.detach("mcp:blender_live")
+        ru = self._language() == "ru"
+        title = "Открыть Blender?" if ru else "Open Blender?"
+        body = ("Запустить Blender с мостом Kvist в отдельном окне. Изменения сцены проверяются отдельно."
+                if ru else "Launch Blender with the Kvist bridge in a new window. Scene edits are reviewed separately.")
+        agent.control.awaiting_input(True)
+        try:
+            approved = agent.confirm_action(title, body)
+        finally:
+            agent.control.awaiting_input(False)
+        if not approved or agent.control.interrupted():
+            raise SkillUseError(refusal_note(agent.executor.approvals) or "Blender launch not approved.")
+        try:
+            self._blender = live_server(start_window())
+        except (OSError, RuntimeError, ValueError) as error:
+            raise SkillUseError(str(error)) from None
+        return self._attach_mcp(self._blender.name)
+
     def _mcp_servers(self) -> dict[str, ServerConfig]:
         try:
             return self._task_servers()
@@ -604,7 +647,9 @@ class SkillManager:
 
     def _task_servers(self) -> dict[str, ServerConfig]:
         servers = load_servers()
-        if os.environ.get("KVIST_BLENDER_SESSION") and os.environ.get("KVIST_BLENDER_SECRET"):
+        if self._blender:
+            servers[self._blender.name] = self._blender
+        elif os.environ.get("KVIST_BLENDER_SESSION") and os.environ.get("KVIST_BLENDER_SECRET"):
             from kernel.blender_mcp import live_server
 
             live = live_server()
@@ -684,7 +729,7 @@ class SkillManager:
                 if not getattr(agent.config, "interactive", False):
                     return _failed("This operation requires an interactive session.")
                 ru = self._language() == "ru"
-                title, body = _mcp_call_prompt(name, tool_name, arguments, ru)
+                title, body = _mcp_call_prompt(server.config, tool_name, arguments, ru)
                 agent.control.awaiting_input(True)
                 try:
                     # Human-only sends stay separate. A session grant never covers a specific edit.
@@ -868,16 +913,17 @@ def approval_text(entry: CatalogEntry, language: str, earlier_digests: list[str]
     return title, "\n".join(lines)
 
 
-def _mcp_call_prompt(name: str, tool: str, arguments: dict[str, Any], ru: bool) -> tuple[str, str]:
+def _mcp_call_prompt(server: ServerConfig, tool: str, arguments: dict[str, Any], ru: bool) -> tuple[str, str]:
+    name = server.name
     steps = arguments.get("steps")
-    if (name == "blender_live" and tool == "execute" and os.environ.get("KVIST_BLENDER_SESSION")
+    if (server.review_changes and tool == "execute"
             and isinstance(steps, list) and all(isinstance(step, str) for step in steps)):
         title = "Запустить Python в Blender с твоими правами?" if ru else "Run Python in Blender with your user rights?"
         label = "Шаг" if ru else "Step"
         body = "\n\n".join(f"{label} {i}/{len(steps)}\n{escape_terminal_controls(step)}"
                              for i, step in enumerate(steps, 1))
         return title, body
-    if name == "blender_live" and os.environ.get("KVIST_BLENDER_SESSION"):
+    if server.review_changes:
         title = f"Разрешить {tool} в Blender?" if ru else f"Allow {tool} in Blender?"
     else:
         title = "Разрешить отправку?" if ru else "Allow this send?"
