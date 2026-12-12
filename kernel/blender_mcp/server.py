@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from kernel.blender_mcp import KEY, SESSION
+from kernel.blender_mcp import KEY, SESSION, is_live
 from kernel.plugins.schema import validate
 
 
@@ -109,7 +109,7 @@ def call(params, cancelled):
         while not cancelled.wait(0.05):
             if reply.exists():
                 return json.loads(reply.read_bytes())
-            if time.monotonic() >= deadline or not (folder / "ready").is_file():
+            if time.monotonic() >= deadline or not is_live(folder):
                 return failure("Blender closed or busy. A step may have run. Inspect the scene before retrying.")
         return failure("Cancelled. A running step may still finish.")
     finally:

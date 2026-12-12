@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Standalone --python script run by Blender, without Kvist's Python packages."""
+"""Standalone script run by Blender, without Kvist's Python packages.
+
+Kvist runs it with --python in the window it opens. That window copies it into Blender's start-up scripts,
+so windows the person opens themselves can be connected too.
+"""
 from __future__ import annotations
 
 import base64
@@ -9,7 +13,10 @@ import io
 import json
 import math
 import os
+import secrets
 import struct
+import sys
+import tempfile
 import time
 import traceback
 import zlib
@@ -17,6 +24,9 @@ from pathlib import Path
 
 import bpy
 import gpu
+
+# Set only in the installed start-up copy: where its windows announce themselves.
+ROOT = None
 
 
 @contextlib.contextmanager
@@ -328,6 +338,13 @@ class Bridge:
     def __init__(self, folder, key):
         self.folder = folder
         self.key = key
+        # A start-up script cannot read bpy.data yet; the first tick records the opened file.
+        self.file = ""
+        (folder / "file").write_text("", encoding="utf-8")
+        with open(os.open(folder / "key", os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="ascii") as stored:
+            stored.write(key.hex())
+        # Held until Blender exits, however it exits: this is how Kvist tells an open window from a closed one.
+        self.lock = hold(folder / "lock")
         (folder / "ready").touch()
         self.path = None
         self.steps = None
@@ -336,6 +353,7 @@ class Bridge:
         if not self.folder.is_dir():
             return None
         try:
+            self.note_file()
             if self.path is None:
                 self.path = next(self.folder.glob("*.request"), None)
                 if self.path is None:
@@ -347,6 +365,11 @@ class Bridge:
             traceback.print_exc()
         self.path = self.steps = None
         return 0.1
+
+    def note_file(self):
+        if bpy.data.filepath != self.file:
+            self.file = bpy.data.filepath
+            (self.folder / "file").write_text(self.file, encoding="utf-8")
 
     def advance(self):
         # User scripts may raise custom exceptions. Keep the UI timer alive and
@@ -366,6 +389,51 @@ class Bridge:
         return 0.1
 
 
+def hold(path):
+    handle = open(path, "wb")
+    handle.write(b"\0")
+    handle.flush()
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return handle
+
+
+def start(folder, key):
+    sys.kvist_bridge = Bridge(folder, key)
+    bpy.app.timers.register(sys.kvist_bridge.tick, first_interval=0.1, persistent=True)
+
+
+def install(root):
+    startup = Path(bpy.utils.user_resource("SCRIPTS", path="startup", create=True))
+    source = Path(__file__).read_text(encoding="utf-8") + f"\nROOT = {str(root)!r}\n"
+    (startup / "kvist_bridge.py").write_text(source, encoding="utf-8")
+
+
+def register():
+    # A background render has no timers, and a window Kvist opens gets its session from --python.
+    if bpy.app.background or "KVIST_BLENDER_SESSION" in os.environ or hasattr(sys, "kvist_bridge"):
+        return
+    root = Path(ROOT)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    start(Path(tempfile.mkdtemp(dir=root)), secrets.token_bytes(32))
+
+
+def unregister():
+    pass
+
+
 if __name__ == "__main__":
-    bridge = Bridge(Path(os.environ.pop("KVIST_BLENDER_SESSION")), bytes.fromhex(os.environ.pop("KVIST_BLENDER_SECRET")))
-    bpy.app.timers.register(bridge.tick, first_interval=0.1, persistent=True)
+    session = Path(os.environ.pop("KVIST_BLENDER_SESSION"))
+    start(session, bytes.fromhex(os.environ.pop("KVIST_BLENDER_SECRET")))
+    try:
+        install(session.parent)
+    except OSError:
+        # This window works without it; only windows opened by hand stay unconnected.
+        traceback.print_exc()

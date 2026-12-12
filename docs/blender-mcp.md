@@ -3,9 +3,16 @@
 [Русская версия](blender-mcp.ru.md)
 
 Run `kvist` as usual in a local desktop project and ask for work in Blender.
-Kvist can attach the bundled `blender` skill, open a visible window and connect
-its MCP tools. In manual mode you approve the launch. In auto mode the classifier
+Kvist can attach the bundled `blender` skill and connect its MCP tools to the
+Blender window you already have open, preferring one with a saved file. With no
+window it opens one. In manual mode you approve this. In auto mode the classifier
 reviews it. Listing skills alone never launches Blender.
+
+The first window Kvist opens copies the bridge into Blender's start-up scripts
+(`scripts/startup/kvist_bridge.py` in Blender's user folder). From then on every
+Blender window you open can be connected; windows that were already open need a
+restart once. Each window keeps its own key under `~/.kvist/blender`, which
+sandboxed commands cannot read. Delete `kvist_bridge.py` to remove the bridge.
 
 Works on Linux, Windows, macOS and FreeBSD, OpenBSD, NetBSD, with Blender 4.0 or
 newer. Kvist takes `KVIST_BLENDER`, then `blender` on PATH; on Windows it then
@@ -20,13 +27,10 @@ Put the Blender window next to the terminal, leave a 3D Viewport visible and try
 > shade and warm light in stages. Frame the lamp and check the view. Leave the
 > original objects alone and don't save yet.
 
-The terminal offers
-`mcp:blender_live` for this launch only. It leaves your MCP settings alone and
-connects only to the window it opened. A separate launch gets a separate scene.
 The terminal shows progress, calls and confirmations. You can edit in Blender
-between calls. When the terminal exits normally, the bridge stops and the
-window stays open for you to save. To reconnect, save and reopen the file
-using `--blender` or open it in the new connected window.
+between calls. When the terminal exits, the window and its bridge stay: the next
+terminal connects to it again. `kvist --blender` without a file does the same;
+with a file it opens a new window.
 
 If Blender does not connect, Kvist reports the end of Blender's output. After
 45 seconds without a connection it reports a timeout and leaves the window open;

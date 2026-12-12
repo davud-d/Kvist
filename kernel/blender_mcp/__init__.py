@@ -2,7 +2,6 @@
 """Live Blender session shared by a terminal and the cores it starts."""
 from __future__ import annotations
 
-import atexit
 import os
 import secrets
 import shutil
@@ -12,6 +11,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import BinaryIO
 
 from kernel.launcher import local_core_command
 from kernel.plugins.mcp import ServerConfig
@@ -25,8 +25,59 @@ SYSTEM_BIN = {"linux": "/usr/bin", "freebsd": "/usr/local/bin", "openbsd": "/usr
 
 
 def launch(filename: str) -> None:
+    window = None if filename else find_window()
     # Only the explicit CLI launch needs to pass its session to child cores.
-    os.environ.update(start_window(filename))
+    os.environ.update(session_of(window[0]) if window else start_window(filename))
+
+
+def find_window() -> tuple[Path, str] | None:
+    """The open Blender window to work in and its file; one with a saved file wins, then the newest."""
+    live = []
+    for folder in windows_root().glob("*"):
+        if is_live(folder):
+            opened = (folder / "file").read_text(encoding="utf-8")
+            live.append((bool(opened), (folder / "ready").stat().st_mtime, folder, opened))
+        elif (folder / "ready").is_file():
+            shutil.rmtree(folder)
+    if not live:
+        return None
+    best = max(live)
+    return best[2], best[3]
+
+
+def session_of(folder: Path) -> dict[str, str]:
+    return {SESSION: str(folder), KEY: (folder / "key").read_text(encoding="ascii")}
+
+
+def windows_root() -> Path:
+    return config_dir() / "blender"
+
+
+def is_live(folder: Path) -> bool:
+    if not (folder / "ready").is_file():
+        return False
+    try:
+        handle = (folder / "lock").open("r+b")
+    except FileNotFoundError:
+        return False
+    with handle:
+        return _held_elsewhere(handle)
+
+
+def _held_elsewhere(handle: BinaryIO) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    return False
 
 
 def find_blender() -> str | None:
@@ -65,10 +116,9 @@ def start_window(filename: str = "") -> dict[str, str]:
     if not bridge.is_file():
         raise FileNotFoundError(f"Missing Blender bridge / Нет скрипта моста Blender — {bridge}")
     command.extend(["--python-exit-code", "1", "--python", str(bridge)])
-    root = config_dir()
+    root = windows_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    folder = Path(tempfile.mkdtemp(prefix="blender-", dir=root))
-    atexit.register(shutil.rmtree, folder)
+    folder = Path(tempfile.mkdtemp(dir=root))
     session = {SESSION: str(folder), KEY: secrets.token_hex(32)}
     env = {**os.environ, **session}
     system_bin = next((path for name, path in SYSTEM_BIN.items() if sys.platform.startswith(name)), None)
@@ -85,13 +135,13 @@ def start_window(filename: str = "") -> dict[str, str]:
             env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
         else:
             env.pop("LD_LIBRARY_PATH", None)
-    process = _start_bridge(command, env)
-
-    def watch_window():
-        process.wait()
-        (folder / "ready").unlink(missing_ok=True)
-
-    threading.Thread(target=watch_window, name="kvist-blender", daemon=True).start()
+    try:
+        process = _start_bridge(command, env)
+    except (OSError, RuntimeError):
+        shutil.rmtree(folder)
+        raise
+    # Reaps the window if it closes while this terminal is still running.
+    threading.Thread(target=process.wait, name="kvist-blender", daemon=True).start()
     return session
 
 

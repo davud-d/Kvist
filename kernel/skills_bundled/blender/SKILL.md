@@ -1,10 +1,13 @@
 # Live Blender
 
-Attaching this skill opens Blender on demand and connects `mcp:blender_live`.
-Inspect the current scene first. If the person closes Blender and requests
-another window, attach `blender` again. Never launch a second instance through
-shell tools or retry a denied request. For an existing file, the person can
-open it in the connected window. Check for unsaved work before switching files.
+Attaching this skill connects `mcp:blender_live` to the Blender window that is
+already open, preferring one with a saved file, and opens a new one only when
+there is none. Inspect the current scene first and say which file you are in.
+If the person closes Blender and wants to go on, attach `blender` again. Never
+launch Blender through shell tools or retry a denied request. A window opened
+before the bridge was first installed has no bridge: ask the person to save,
+close and reopen it, then attach again. Check for unsaved work before switching
+files.
 
 ## Work where the person can watch
 

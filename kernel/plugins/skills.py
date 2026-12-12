@@ -91,6 +91,20 @@ def wire_name(skill_id: str, tool: str) -> str:
     return f"{skill_id}{WIRE_SEPARATOR}{tool}"
 
 
+def _blender_question(opened: str | None, ru: bool) -> tuple[str, str]:
+    """``opened`` is the file of the window already there ("" when unsaved), ``None`` when there is no window."""
+    if opened is None:
+        if ru:
+            return ("Открыть Blender?", "Запустить Blender с мостом Kvist в отдельном окне. Мост останется в стартовых "
+                    "скриптах Blender, чтобы позже подключаться к открытым тобой окнам. Изменения сцены проверяются отдельно.")
+        return ("Open Blender?", "Launch Blender with the Kvist bridge in a new window. The bridge stays in Blender's "
+                "start-up scripts, so windows you open later can be connected. Scene edits are reviewed separately.")
+    if ru:
+        return ("Подключиться к открытому Blender?",
+                f"Файл: {opened or 'не сохранён'}. Изменения сцены проверяются отдельно.")
+    return "Connect to the open Blender?", f"File: {opened or 'not saved'}. Scene edits are reviewed separately."
+
+
 class SkillManager:
     def __init__(self, agent: Any, registry: SkillRegistry | None = None, grants: GrantStore | None = None) -> None:
         self._agent = agent
@@ -609,7 +623,7 @@ class SkillManager:
     # --- MCP servers -----------------------------------------------------
 
     def _connect_blender(self) -> dict[str, Any]:
-        from kernel.blender_mcp import SESSION, live_server, start_window
+        from kernel.blender_mcp import SESSION, find_window, is_live, live_server, session_of, start_window
 
         agent = self._agent
         if not agent.config.interactive or os.environ.get("KVIST_CLOUD_WORKSPACE") == "1":
@@ -617,15 +631,14 @@ class SkillManager:
         live = self._mcp_servers().get("blender_live")
         if live and not live.review_changes:
             raise SkillUseError("The name blender_live is already used by a configured MCP server.")
-        if live and (Path(live.env[SESSION]) / "ready").is_file():
+        if live and is_live(Path(live.env[SESSION])):
             return self._attach_mcp(live.name)
 
         if "blender_live" in self.mcp_attached:
             self.detach("mcp:blender_live")
         ru = self._language() == "ru"
-        title = "Открыть Blender?" if ru else "Open Blender?"
-        body = ("Запустить Blender с мостом Kvist в отдельном окне. Изменения сцены проверяются отдельно."
-                if ru else "Launch Blender with the Kvist bridge in a new window. Scene edits are reviewed separately.")
+        window = find_window()
+        title, body = _blender_question(window[1] if window else None, ru)
         agent.control.awaiting_input(True)
         try:
             approved = agent.confirm_action(title, body)
@@ -634,7 +647,7 @@ class SkillManager:
         if not approved or agent.control.interrupted():
             raise SkillUseError(refusal_note(agent.executor.approvals) or "Blender launch not approved.")
         try:
-            self._blender = live_server(start_window())
+            self._blender = live_server(session_of(window[0]) if window else start_window())
         except (OSError, RuntimeError, ValueError) as error:
             raise SkillUseError(str(error)) from None
         return self._attach_mcp(self._blender.name)

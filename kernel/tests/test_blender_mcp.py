@@ -13,7 +13,23 @@ from types import SimpleNamespace
 
 import pytest
 
-from kernel.blender_mcp import KEY, SESSION, launch, live_server, server
+from kernel.blender_mcp import KEY, SESSION, find_window, launch, live_server, server, windows_root
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location("bridge", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def bridge_module():
+    # The script imports Blender's modules; outside the bridge fixture only its lock helper is used.
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("bpy", "gpu"):
+            if name not in sys.modules:
+                patch.setitem(sys.modules, name, SimpleNamespace())
+        return load(Path(server.__file__).with_name("bridge.py"))
 
 
 @pytest.fixture
@@ -24,14 +40,15 @@ def bridge(tmp_path, monkeypatch):
     view_layer = SimpleNamespace(update=lambda: None)
     manager = SimpleNamespace(is_interface_locked=False, windows=[])
     context = SimpleNamespace(window_manager=manager, view_layer=view_layer)
-    monkeypatch.setitem(sys.modules, "bpy", SimpleNamespace(context=context, ops=SimpleNamespace(ed=SimpleNamespace(undo_push=push))))
+    data = SimpleNamespace(filepath="")
+    monkeypatch.setitem(sys.modules, "bpy", SimpleNamespace(context=context, data=data,
+                                                          ops=SimpleNamespace(ed=SimpleNamespace(undo_push=push))))
     monkeypatch.setitem(sys.modules, "gpu", SimpleNamespace())
-    spec = importlib.util.spec_from_file_location("bridge", Path(server.__file__).with_name("bridge.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = bridge_module()
     timer = module.Bridge(tmp_path, bytes.fromhex(os.environ[KEY]))
     timer.tick()
-    return timer
+    yield timer
+    timer.lock.close()
 
 
 def pump(timer, done):
@@ -134,7 +151,6 @@ def test_launch_private_window(tmp_path, monkeypatch):
         return SimpleNamespace(wait=lambda: None)
 
     monkeypatch.setattr("kernel.blender_mcp.subprocess.Popen", start)
-    monkeypatch.setattr("kernel.blender_mcp.atexit.register", lambda *_: None)
     launch(str(source))
     config = live_server()
     assert config.review_changes and config.env[KEY] and config.env[SESSION]
@@ -208,15 +224,23 @@ def lazy_agent(tmp_path, monkeypatch, agent_factory):
     agent.skills.finish_task("test_end")
 
 
-def test_attach_blender_starts_once_and_reconnects_without_global_env(lazy_agent, tmp_path, monkeypatch):
+def open_fake_window(name, opened="", key=None):
+    """A window as the bridge announces it; closing the returned handle is closing the window."""
+    folder = windows_root() / name
+    folder.mkdir(parents=True)
+    (folder / "key").write_text(key or os.urandom(32).hex(), encoding="ascii")
+    (folder / "file").write_text(opened, encoding="utf-8")
+    (folder / "ready").touch()
+    return folder, bridge_module().hold(folder / "lock")
+
+
+def test_attach_blender_opens_one_window_and_only_when_none_is_open(lazy_agent, monkeypatch):
     launches = []
 
     def open_window():
-        folder = tmp_path / f"window-{len(launches)}"
-        folder.mkdir()
-        (folder / "ready").touch()
-        launches.append(folder)
-        return {SESSION: str(folder), KEY: os.urandom(32).hex()}
+        launches.append(open_fake_window(f"launched-{len(launches)}"))
+        folder = launches[-1][0]
+        return {SESSION: str(folder), KEY: (folder / "key").read_text()}
 
     monkeypatch.setattr("kernel.blender_mcp.start_window", open_window)
     monkeypatch.setattr(lazy_agent, "confirm_action", lambda *_: True)
@@ -230,11 +254,58 @@ def test_attach_blender_starts_once_and_reconnects_without_global_env(lazy_agent
     manager.finish_task("completed")
     manager.attach("blender")
     assert len(launches) == 1
-    launches[0].joinpath("ready").unlink()
+    launches[0][1].close()
     manager.attach("blender")
     assert len(launches) == 2
     manager.detach("blender")
     assert not manager.mcp_attached
+    launches[1][1].close()
+
+
+def test_attach_uses_the_window_the_person_already_has(lazy_agent, monkeypatch):
+    asked = []
+    folder, handle = open_fake_window("by-hand", "/art/studio.blend")
+    monkeypatch.setattr("kernel.blender_mcp.start_window", lambda: pytest.fail("A second window"))
+    monkeypatch.setattr(lazy_agent, "confirm_action", lambda *words: asked.append(words) or True)
+    with handle:
+        lazy_agent.skills.attach("blender")
+        assert lazy_agent.skills._blender.env[SESSION] == str(folder)
+        assert "/art/studio.blend" in asked[0][1]
+
+
+def test_window_with_a_file_wins_and_closed_windows_are_removed():
+    closed, handle = open_fake_window("closed", "/art/old.blend")
+    handle.close()
+    saved, first = open_fake_window("saved", "/art/studio.blend")
+    empty, second = open_fake_window("empty")
+    os.utime(saved / "ready", (1, 1))
+    with first, second:
+        assert find_window() == (saved, "/art/studio.blend")
+    assert find_window() is None and not closed.exists()
+
+
+def test_window_opened_by_hand_gets_its_own_session(bridge, tmp_path, monkeypatch):
+    module = bridge_module()
+    timers = []
+    monkeypatch.delenv(SESSION)
+    monkeypatch.delattr(sys, "kvist_bridge", raising=False)
+    monkeypatch.setattr(sys.modules["bpy"], "app", SimpleNamespace(
+        background=False, timers=SimpleNamespace(register=lambda tick, **_: timers.append(tick))), raising=False)
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    monkeypatch.setattr(sys.modules["bpy"], "utils",
+                        SimpleNamespace(user_resource=lambda *_, **__: str(startup)), raising=False)
+    module.install(tmp_path / "windows")
+    # Blender keeps bpy.data closed while start-up scripts register.
+    monkeypatch.setattr(sys.modules["bpy"], "data", object())
+    installed = load(startup / "kvist_bridge.py")
+    installed.register()
+    installed.register()
+    window = sys.kvist_bridge
+    with window.lock:
+        assert len(timers) == 1 and window.folder.parent == tmp_path / "windows"
+        assert (window.folder / "key").read_text() == window.key.hex()
+    monkeypatch.delattr(sys, "kvist_bridge")
 
 
 def test_classifier_can_refuse_window_before_launch(lazy_agent, monkeypatch):
@@ -262,7 +333,6 @@ def test_launch_on_each_system(tmp_path, monkeypatch, platform_name, system_bin)
     monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", os.pathsep.join(["/tmp/_MEI123", "/kvist/_internal", "/opt/graphics"]))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "platform", platform_name)
-    monkeypatch.setattr("kernel.blender_mcp.atexit.register", lambda *_: None)
     monkeypatch.setattr("kernel.blender_mcp.subprocess.CREATE_NEW_PROCESS_GROUP", 512, raising=False)
 
     def start(argv, *, env, **kwargs):
