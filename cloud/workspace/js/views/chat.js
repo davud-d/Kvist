@@ -6,12 +6,11 @@
 import { activate, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
 import { sessionOp } from "../bridge.js";
 import { account, canResume, duration, onAccount, projectName } from "../cloud.js";
-import { fill, frameThrottle, h, icon, keyedList, spinner, inPhase } from "../dom.js";
+import { fill, frameThrottle, h, icon, keyedList } from "../dom.js";
 import { feedBlocks } from "../feed.js";
 import { lang, t } from "../i18n.js";
 import { enter, popIn } from "../motion.js";
 import { summary } from "../reducer.js";
-import { coolDown, formatSeconds, spinnerWord, tokenCount } from "../spinner.js";
 import { active, setSheet, store, subscribe } from "../store.js";
 import { makeDialog } from "./dialogs.js";
 import { Folds } from "../folds.js";
@@ -36,7 +35,6 @@ export function mountChat(root) {
   const notices = h("div", { class: "notices" });
   const feed = h("div", { class: "feed", tabindex: "-1" });
   const empty = h("div", { class: "empty" });
-  const status = h("div", { class: "status" });
   const input = h("textarea", { class: "composer-input", rows: "1", spellcheck: "true" });
   const send = h("button", { class: "btn primary send", type: "button", title: t("send"), "aria-label": t("send"), disabled: true }, icon("send", 18));
   const foot = h("div", { class: "composer-foot" });
@@ -55,7 +53,7 @@ export function mountChat(root) {
   const hint = h("div", { class: "composer-hint" });
   const banner = h("button", { class: "closed-bar", type: "button", hidden: true });
   const question = h("div", { class: "question" });
-  const dock = h("div", { class: "chat-bottom" }, status, question, composer, hint, banner);
+  const dock = h("div", { class: "chat-bottom" }, question, composer, hint, banner);
   root.append(header, notices, h("div", { class: "session-body" }, feed, empty), dock);
   mountNotices(notices);
 
@@ -132,8 +130,6 @@ export function mountChat(root) {
     // A session takes as many messages as you like; while the agent works they queue behind its turn.
     input.placeholder = running ? t("message running") : agent.session ? t("write a message") : t("write your task");
     input.disabled = agent.state === "gone";
-    status.classList.toggle("on", running && !asking);
-    paintStatus();
     // Enter and Shift+Enter need no words; pausing with Esc is not obvious, so it is said while it applies.
     hint.hidden = hint.hidden || !running;
     fill(hint, running ? h("span", {}, t("composer hint running")) : null);
@@ -169,40 +165,6 @@ export function mountChat(root) {
     queueMicrotask(() => (question.querySelector("input, textarea, .btn.primary") ?? question.querySelector(".dialog"))?.focus());
   }
 
-  // The line shown while the turn runs: Claude Code's rippling word, ported (spinner.js). It has its own clock,
-  // so it moves between core events; `shownWait` is the wait the colour is showing, which cools down gradually.
-  let shownWait = 0;
-  let shownAt = Date.now();
-  function paintStatus() {
-    const agent = active();
-    if (!agent || agent.state !== "running" || store.mode !== "chat") {
-      shownWait = 0;
-      return;
-    }
-    const now = Date.now();
-    const calling = [...agent.calls.values()].some((call) => call.phase === "run");
-    const target = agent.turn.waitingSince && !calling ? (now - agent.turn.waitingSince) / 1000 : 0;
-    shownWait = coolDown(shownWait, target, (now - shownAt) / 1000);
-    shownAt = now;
-    const elapsed = agent.turn.startedAt ? (now - agent.turn.startedAt) / 1000 : 0;
-    const request = agent.items.findLast((item) => item.kind === "user")?.text ?? "";
-    const russian = /\p{Script=Cyrillic}/u.test(request);
-    const word = spinnerWord(agent.routedRole || agent.role, agent.turn.startedAt, elapsed, request);
-    const thinking = [...agent.streams.keys()].some((key) => key.startsWith("t:"));
-    const effort = agent.effort && agent.effort !== "false" ? ` ${russian ? "· усилие" : "with"} ${agent.effort}` : "";
-    const output = Math.max(0, agent.spend.output - agent.turn.outputAtStart);
-    const doing = thinking ? `${russian ? "думаю" : "thinking"}${effort}` : (agent.status.text || "").slice(0, 60);
-    const detail = [formatSeconds(elapsed), output > 0 ? `↓ ${tokenCount(output)} ${t("tokens")}` : "", doing].filter(Boolean).join(" · ");
-    // A long wait for the model warms the word: amber, then red (the same thresholds as Claude Code's).
-    const tone = shownWait > 45 ? " stuck" : shownWait > 5 ? " slow" : "";
-    const label = `${word}…`;
-    if (status.dataset.label !== label + tone) {
-      status.dataset.label = label + tone;
-      fill(status, spinner(), inPhase(h("span", { class: `shimmer${tone}` }, label), 2400), h("span", { class: "status-detail" }));
-    }
-    status.lastChild.textContent = detail;
-  }
-  setInterval(paintStatus, 100);
 
   // The orb: at the end of the words while the model speaks, on its own line at the end otherwise.
   const orb = makeOrb();

@@ -1,4 +1,4 @@
-/* The orb and the shimmering status line, ported from the web workspace (cloud/workspace/css/chat.css) onto this page's
+/* The orb and the shimmering "Thinking", ported from the web workspace (cloud/workspace/css/chat.css) onto this page's
    tokens: --dim is --text2, --news the blue, --canvas the page, --warn and --err the state colours. */
 .orb-scope { --dim: var(--text2); --news: #6ea4f5; --canvas: var(--bg); --err: var(--bad); }
 /* -- the orb: where the agent is now (js/views/orb.js). Every loop runs on --orb-period from --orb-phase. ---------- */
@@ -73,14 +73,11 @@
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
   animation: shimmer 2.4s linear infinite;
 }
-.shimmer.slow { background-image: linear-gradient(90deg, var(--warn) 0%, var(--warn) 40%, var(--text) 50%, var(--warn) 60%, var(--warn) 100%); }
-.shimmer.stuck { background-image: linear-gradient(90deg, var(--bad) 0%, var(--bad) 40%, var(--text) 50%, var(--bad) 60%, var(--bad) 100%); }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 
 .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--s3); border-top-color: var(--text2); animation: spin .9s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.status-detail { color: var(--text3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tail { display: grid; gap: 6px; min-height: 28px; }
 .tail:empty { display: none; }
-.tail-status { display: flex; align-items: center; gap: 10px; font-size: 14px; min-height: 22px; }
+.queued-note { color: var(--text3); font-size: 13px; }
 .orb-row { display: flex; align-items: center; height: 28px; }

@@ -284,21 +284,15 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .katex { font-size: 1.1em; color: var(--text); }
 .katex-display { margin: 0; }
 
-/* -- the bottom of a task: status, the agent's question or the composer ----------------------------------------- */
+/* -- the bottom of a task: the agent's question or the composer ----------------------------------------- */
 .chat-bottom { display: flex; flex-direction: column; gap: var(--s2); width: 100%; max-width: 824px; margin: 0 auto; padding: 0 var(--s6) var(--s4); }
-.status { display: none; align-items: center; gap: 10px; height: 26px; padding: 0 6px; font-size: var(--t-ui); }
-.status.on { display: flex; }
-.status .spin { width: 12px; height: 12px; }
 .shimmer {
   font-weight: 500; white-space: nowrap;
   background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 40%, var(--text) 50%, var(--dim) 60%, var(--dim) 100%);
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
   animation: shimmer 2.4s linear infinite;
 }
-.shimmer.slow { background-image: linear-gradient(90deg, var(--warn) 0%, var(--warn) 40%, var(--text) 50%, var(--warn) 60%, var(--warn) 100%); }
-.shimmer.stuck { background-image: linear-gradient(90deg, var(--err) 0%, var(--err) 40%, var(--text) 50%, var(--err) 60%, var(--err) 100%); }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
-.status-detail { color: var(--faint); font-size: var(--t-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .composer-hint { display: flex; justify-content: space-between; gap: 12px; padding: 0 12px; font-size: var(--t-xs); color: var(--faint); }
 
 /* The agent's question stands where the composer was: answering it is the next thing to do. */
