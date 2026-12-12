@@ -25,6 +25,15 @@ between calls. When the terminal exits normally, the bridge stops and the
 window stays open for you to save. To reconnect, save and reopen the file
 using `--blender` or open it in the new connected window.
 
+If Blender does not connect, Kvist reports the end of Blender's output. After
+45 seconds without a connection it reports a timeout and leaves the window open;
+check it for a dialog before trying again.
+
+On Linux, Kvist puts `/usr/bin` first on Blender's `PATH`. A distribution
+Blender finds Python's standard library through the first `python3.x` there, and
+a uv or `/usr/local` Python makes it crash at start-up. If Blender also crashes
+when you start it yourself, start it with `PATH=/usr/bin:$PATH blender`.
+
 ## What you approve
 
 Kvist asks to connect the MCP tools. `scene` lists objects in pages of 100,

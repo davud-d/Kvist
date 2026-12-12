@@ -248,3 +248,42 @@ def test_classifier_can_refuse_window_before_launch(lazy_agent, monkeypatch):
         lazy_agent.skills.attach("blender")
     assert "Open Blender?" in str(calls) and not person.asked
     assert not lazy_agent.skills.attached and not lazy_agent.skills.mcp_attached
+
+
+def test_launch_environment_prefers_system_libraries(tmp_path, monkeypatch):
+    from kernel.blender_mcp import start_window
+
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("KVIST_BLENDER", "/test/blender")
+    monkeypatch.setenv("PATH", "/home/x/.local/bin:/usr/bin")
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/tmp/_MEI123:/kvist/_internal:/opt/graphics")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("kernel.blender_mcp.atexit.register", lambda *_: None)
+
+    def start(argv, *, env, **kwargs):
+        assert env["LD_LIBRARY_PATH"] == "/opt/graphics"
+        assert env["PATH"].split(":")[0] == "/usr/bin"
+        Path(env[SESSION], "ready").touch()
+        return SimpleNamespace(wait=lambda: None)
+
+    monkeypatch.setattr("kernel.blender_mcp.subprocess.Popen", start)
+    start_window()
+
+
+@pytest.mark.parametrize("status", [0, 1, None])
+def test_launch_failure_reports_bounded_output_without_the_key(tmp_path, monkeypatch, status):
+    from kernel.blender_mcp import _start_bridge
+
+    ticks = iter([0, 50])
+    monkeypatch.setattr("kernel.blender_mcp.time", SimpleNamespace(monotonic=lambda: next(ticks)))
+
+    def start(argv, *, stdout, **kwargs):
+        stdout.write(b"x" * 5000 + b"\nFailure while loading GPU test-secret")
+        return SimpleNamespace(poll=lambda: status)
+
+    monkeypatch.setattr("kernel.blender_mcp.subprocess.Popen", start)
+    with pytest.raises(RuntimeError, match="Failure while loading GPU") as error:
+        _start_bridge(["blender"], {KEY: "test-secret"}, tmp_path)
+    assert "test-secret" not in str(error.value)
+    assert len(str(error.value)) < 2000

@@ -16,6 +16,7 @@ from pathlib import Path
 from kernel.launcher import local_core_command
 from kernel.plugins.mcp import ServerConfig
 from kernel.plugins.paths import config_dir
+from kernel.sandbox.redaction import sanitize_display_text
 
 SESSION = "KVIST_BLENDER_SESSION"
 KEY = "KVIST_BLENDER_SECRET"
@@ -38,23 +39,30 @@ def start_window(filename: str = "") -> dict[str, str]:
         if not source.is_file() or source.suffix.lower() != ".blend":
             raise ValueError(f"Expected a .blend file / Нужен файл .blend — {source}")
         command.append(str(source))
-    command.extend(["--python-exit-code", "1", "--python", str(Path(__file__).with_name("bridge.py"))])
+    bridge = Path(__file__).with_name("bridge.py")
+    if not bridge.is_file():
+        raise FileNotFoundError(f"Missing Blender bridge / Нет скрипта моста Blender — {bridge}")
+    command.extend(["--python-exit-code", "1", "--python", str(bridge)])
     root = config_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="blender-", dir=root))
     atexit.register(shutil.rmtree, folder)
     session = {SESSION: str(folder), KEY: secrets.token_hex(32)}
     env = {**os.environ, **session}
+    if sys.platform.startswith("linux"):
+        # A distro Blender finds its Python's standard library through the first
+        # python3.x on PATH; a uv or /usr/local build there crashes it.
+        env["PATH"] = os.pathsep.join(["/usr/bin", env.get("PATH", os.defpath)])
     if getattr(sys, "frozen", False):
-        env["LD_LIBRARY_PATH"] = env.get("LD_LIBRARY_PATH_ORIG", "")
-    # The person's unsaved scene should survive Ctrl-C and the end of a task.
-    process = subprocess.Popen(command, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.monotonic() + 45
-    while not (folder / "ready").exists():
-        if process.poll() is not None or time.monotonic() > deadline:
-            raise RuntimeError("Blender did not start the bridge. / Blender не запустил мост Kvist.")
-        time.sleep(0.1)
+        # Nested cores can inherit another PyInstaller build in the original path.
+        original = env.pop("LD_LIBRARY_PATH_ORIG", "")
+        paths = [path for path in original.split(os.pathsep)
+                 if path and Path(path).name != "_internal" and not Path(path).name.startswith("_MEI")]
+        if paths:
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    process = _start_bridge(command, env, folder)
 
     def watch_window():
         process.wait()
@@ -62,6 +70,26 @@ def start_window(filename: str = "") -> dict[str, str]:
 
     threading.Thread(target=watch_window, name="kvist-blender", daemon=True).start()
     return session
+
+
+def _start_bridge(command: list[str], env: dict[str, str], folder: Path) -> subprocess.Popen:
+    # Keep stdout off the JSON protocol. A pipe could fill while Blender loads.
+    with tempfile.TemporaryFile(dir=folder) as log:
+        process = subprocess.Popen(command, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 45
+        while not (folder / "ready").is_file():
+            code = process.poll()
+            if code is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        else:
+            return process
+        log.seek(max(0, log.seek(0, os.SEEK_END) - 4096))
+        tail = log.read(4096).decode("utf-8", "replace").strip().replace(env[KEY], "[redacted]")
+    status = f"exit {code}" if code is not None else "timeout 45s"
+    raise RuntimeError("Blender bridge failed / Не удалось запустить мост Blender — "
+                       f"{status} {sanitize_display_text(tail)[-900:]}")
 
 
 def live_server(session: dict[str, str] | None = None) -> ServerConfig:
