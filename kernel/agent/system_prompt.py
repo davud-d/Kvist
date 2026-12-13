@@ -334,7 +334,7 @@ def request_for(agent, role: str, request: str, *, native_tools: bool) -> dict[s
     system = build_role_system_prompt(agent, role, native_tools=native_tools and role != "chat")
     tools: list[dict[str, Any]] = []
     if role == "chat":
-        user = agent._chat_turn_message(request, offer_tag=end_session.available(agent, role))
+        user = agent._chat_turn_message(request, offer_tag=end_session.available(agent, role), earlier=[])
     else:
         user = agent._build_runtime_prompt(request, 1)
         if native_tools:

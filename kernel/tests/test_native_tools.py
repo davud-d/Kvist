@@ -234,6 +234,20 @@ def test_compaction_elides_oldest_tool_output_first():
     assert messages[3]["content"].startswith("y")
 
 
+def test_elision_frees_headroom_so_the_next_steps_only_append():
+    messages: list[dict] = [{"role": "system", "content": "s"}]
+    for index in range(10):
+        messages.append({"role": "assistant", "content": "", "tool_calls": [
+            {"id": str(index), "type": "function", "function": {"name": "f", "arguments": "{}"}}]})
+        messages.append({"role": "tool", "tool_call_id": str(index), "content": "x " * 100})
+    count = lambda text: len(text.split())
+
+    assert compact_history(messages, count, budget=900) == 4
+    messages.append({"role": "tool", "tool_call_id": "next", "content": "y " * 100})
+
+    assert compact_history(messages, count, budget=900) == 0
+
+
 _HELD = {"provider": "anthropic", "model": "claude-sonnet-5-5", "blocks": [{"type": "redacted_thinking", "data": "x"}]}
 
 

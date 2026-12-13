@@ -529,8 +529,8 @@ def test_relevant_records_reach_the_action_prompt_and_the_chat_turn(agent_factor
     from kernel.agent.agent_context import _extensions_block
 
     assert "dead-letter queue" in _extensions_block(agent, "en")
-    assert "dead-letter queue" in agent._chat_turn_message("why do billing retries fail?", offer_tag=False)
-    assert "dead-letter queue" not in agent._chat_turn_message("hello there", offer_tag=False)
+    assert "dead-letter queue" in agent._chat_turn_message("why do billing retries fail?", offer_tag=False, earlier=[])
+    assert "dead-letter queue" not in agent._chat_turn_message("hello there", offer_tag=False, earlier=[])
 
 
 def test_a_damaged_memory_never_fails_a_turn(agent_factory, tmp_path):
@@ -539,7 +539,7 @@ def test_a_damaged_memory_never_fails_a_turn(agent_factory, tmp_path):
     path.parent.mkdir(parents=True)
     path.write_bytes(b"garbage" * 200)
 
-    assert agent._chat_turn_message("why do billing retries fail?", offer_tag=False).endswith(
+    assert agent._chat_turn_message("why do billing retries fail?", offer_tag=False, earlier=[]).endswith(
         "why do billing retries fail?")
 
 

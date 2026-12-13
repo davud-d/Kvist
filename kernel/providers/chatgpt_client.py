@@ -18,13 +18,15 @@ httpx = lazy_import("httpx")
 openai = lazy_import("openai")
 
 
-def _input(messages: list[dict]) -> tuple[list[dict], str]:
-    items, instructions = [], []
+def _input(messages: list[dict]) -> list[dict]:
+    items = []
     for message in messages:
         role = message.get("role", "user")
         content = message.get("content") or ""
         if role in {"system", "developer"}:
-            instructions.append(str(content))
+            # Not `instructions`: the plan backend never counts that field as cached for some models
+            # (measured on gpt-6.3-astra: 8% of a repeated request cached with it, 93% without).
+            items.append({"role": "developer", "content": str(content)})
             continue
         if role == "tool":
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": content})
@@ -36,7 +38,7 @@ def _input(messages: list[dict]) -> tuple[list[dict], str]:
         for call in message.get("tool_calls", []):
             items.append({"type": "function_call", "call_id": call["id"], "namespace": "kvist",
                           "name": call["function"]["name"], "arguments": call["function"]["arguments"]})
-    return items, "\n\n".join(instructions)
+    return items
 
 
 def _content_part(part: dict, role: str) -> dict:
@@ -49,10 +51,7 @@ def _content_part(part: dict, role: str) -> dict:
 
 
 def _request(kwargs: dict) -> dict:
-    items, instructions = _input(kwargs["messages"])
-    request = {"model": kwargs["model"], "input": items, "store": False, "stream": True}
-    if instructions:
-        request["instructions"] = instructions
+    request = {"model": kwargs["model"], "input": _input(kwargs["messages"]), "store": False, "stream": True}
     if kwargs.get("timeout") is not None:
         request["timeout"] = kwargs["timeout"]
     # The plan backend sends no reasoning-summary events unless the request asks for them.
@@ -72,7 +71,9 @@ def _request(kwargs: dict) -> dict:
         if isinstance(choice, str):
             request["tool_choice"] = choice
         elif isinstance(choice, dict):
-            request["tool_choice"] = {"type": "function", "namespace": "kvist", "name": choice["function"]["name"]}
+            # The plan backend refuses a named function inside a namespace ("Unknown parameter:
+            # tool_choice.namespace"); the only forced choice is the probe's, which offers one tool.
+            request["tool_choice"] = "required"
     return request
 
 
@@ -89,11 +90,12 @@ def _usage(response: Any) -> NS | None:
 
 
 def _prompt_cache_key(account_id: str, request: dict) -> str:
-    # Growing history must not change the routing key for its reusable prefix, and neither
-    # may the working style: runs that differ only in it must land on the same machine.
-    shared, _style = split_style_tail(request.get("instructions", ""))
-    prefix = {"account": account_id, "model": request["model"],
-              "instructions": shared, "tools": request.get("tools", [])}
+    # Nothing that changes within a conversation may change the routing key: not the growing
+    # history, not a tool attached mid-run, and not the working style (runs that differ only in
+    # it must land on the same machine).
+    first = next(iter(request["input"]), {})
+    shared, _style = split_style_tail(first["content"] if first.get("role") == "developer" else "")
+    prefix = {"account": account_id, "model": request["model"], "instructions": shared}
     digest = hashlib.sha256(json.dumps(prefix, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return "kvist-" + digest[:58]
 

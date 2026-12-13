@@ -18,8 +18,8 @@ def _example_calls(prompt_text: str) -> list[str]:
     following = re.search(r"^== \d+\. ", examples, re.MULTILINE)
     return _TOOL_CALL_RE.findall(examples[: following.start()] if following else examples)
 # Added at run time, never listed by the static prompt files: end_session only by an interactive frontend
-# (end_session.with_tool_in_prompt), load_tools only to a native run (native_tools.without_deferred).
-_CONDITIONAL = {"end_session", "generate_image", "load_tools"}
+# (end_session.with_tool_in_prompt).
+_CONDITIONAL = {"end_session", "generate_image"}
 # Offered by the reviewer's role prompt of a best-of run only (judge_prompt.txt), never by the roles above.
 _REVIEW_ACTIONS = {"executor", "verdict"}
 _REVIEWER_ACTIONS = {"read_file", "read_multiple_files", "list_dir", "list_tree", "find_files",

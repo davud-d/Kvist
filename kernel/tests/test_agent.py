@@ -186,6 +186,25 @@ def test_chat_keyboard_interrupt_mid_stream_keeps_partial_answer_with_note(
     assert agent._session_history[-1]["stopped_by_user"] is True
 
 
+def test_a_chat_turn_is_replayed_exactly_as_it_was_sent(agent_factory, monkeypatch):
+    agent = _chat_agent(agent_factory, monkeypatch, stream=False)
+    requests: list[list[dict]] = []
+
+    def answer(**kwargs):
+        requests.append(kwargs["messages"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))])
+
+    agent.client.chat.completions.create = answer
+    agent.run("first", routed_role="chat")
+    agent.run("second", routed_role="chat")
+
+    first, second = requests[0], requests[-1]
+    # The provider's prompt cache covers only an unchanged prefix.
+    assert second[: len(first)] == first
+    assert agent._chat_history[1]["content"] == "first"
+    assert agent._chat_history[1]["sent"] == first[1]["content"]
+
+
 def test_chat_stream_is_closed_after_a_successful_answer(
     agent_factory,
     monkeypatch,

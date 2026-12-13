@@ -1065,8 +1065,9 @@ def _assert_asked_without_the_tool(first, words):
         # The workspace fact carries pytest's tmp dir name, which contains this test's name.
         without_workspace = re.sub(r"\(Runtime fact: workspace = [^\n]*\)", "", message["content"])
         assert "review" not in without_workspace.lower()
-        assert not re.search(r"message #\d", message["content"])
+    # Earlier turns go back exactly as they were sent; only this message is asked afresh.
     assert rest[:-1] == first["messages"][1:-1]
+    assert not re.search(r"message #\d", rest[-1]["content"])
     assert _last_user_text(first).replace("(Runtime fact: this is the person's message #3.)\n\n", "") + (
         f"\n\n{_AFTER_TOOL_NOTE}"
     ) == _last_user_text(words)

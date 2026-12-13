@@ -208,13 +208,14 @@ def test_responses_request_preserves_tools_history_and_images():
     assert request["stream"] is True and request["store"] is False
     assert request["reasoning"] == {"summary": "auto", "effort": "max"}
     assert transport._request({"model": "m", "messages": []})["reasoning"] == {"summary": "auto"}
-    assert request["instructions"] == "system instructions"
+    assert "instructions" not in request
+    assert request["input"][0] == {"role": "developer", "content": "system instructions"}
     assert "temperature" not in request and "max_output_tokens" not in request
-    assert request["input"][0]["content"][1]["type"] == "input_image"
-    assert request["input"][1]["namespace"] == "kvist"
-    assert request["input"][2]["type"] == "function_call_output"
+    assert request["input"][1]["content"][1]["type"] == "input_image"
+    assert request["input"][2]["namespace"] == "kvist"
+    assert request["input"][3]["type"] == "function_call_output"
     assert request["tools"][0]["type"] == "namespace"
-    assert request["tool_choice"]["namespace"] == "kvist"
+    assert request["tool_choice"] == "required"
 
 
 def fake_responses(monkeypatch, events):
@@ -292,20 +293,27 @@ def test_prompt_cache_key_survives_growing_history_and_client_recreation(monkeyp
     assert calls[1]["input"][-1]["content"] == "next question"
 
 
-@pytest.mark.parametrize("change", ["account", "model", "instructions", "tools"])
+def _cache_key(account: str = "account", model: str = "test", system: str = "instructions") -> str:
+    request = transport._request({"model": model, "messages": [{"role": "system", "content": system}]})
+    return transport._prompt_cache_key(account, request)
+
+
+@pytest.mark.parametrize("change", [{"account": "other-account"}, {"model": "changed"}, {"system": "changed"}])
 def test_prompt_cache_key_separates_accounts_and_prefixes(change):
-    request = {"model": "test", "instructions": "instructions", "tools": []}
-    original = transport._prompt_cache_key("account", request)
-    account = "other-account" if change == "account" else "account"
-    if change != "account":
-        request[change] = [{"type": "function", "name": "read_file"}] if change == "tools" else "changed"
-    assert transport._prompt_cache_key(account, request) != original
+    assert _cache_key(**change) != _cache_key()
 
 
-def test_prompt_cache_key_ignores_the_style_tail_but_not_the_shared_part(monkeypatch):
+def test_a_tool_attached_mid_run_keeps_the_prompt_cache_key():
+    messages = [{"role": "system", "content": "instructions"}]
+    tool = {"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}
+    bare = transport._request({"model": "test", "messages": messages})
+    with_tool = transport._request({"model": "test", "messages": messages, "tools": [tool]})
+    assert transport._prompt_cache_key("account", bare) == transport._prompt_cache_key("account", with_tool)
+
+
+def test_prompt_cache_key_ignores_the_style_tail_but_not_the_shared_part():
     marker = "<selected_style>"
-    request = {"model": "test", "tools": []}
-    key = lambda instructions: transport._prompt_cache_key("account", {**request, "instructions": instructions})
+    key = lambda system: _cache_key(system=system)
 
     assert key(f"rules\n\n{marker}\n\nbe terse") == key(f"rules\n\n{marker}\n\nexplain everything")
     assert key(f"rules\n\n{marker}\n\nbe terse") != key(f"other rules\n\n{marker}\n\nbe terse")
@@ -320,7 +328,7 @@ def test_runs_that_differ_only_in_style_get_one_key_and_one_session_through_the_
 
     assert calls[0]["prompt_cache_key"] == calls[1]["prompt_cache_key"]
     assert calls[0]["extra_headers"] == calls[1]["extra_headers"]
-    assert calls[0]["instructions"] != calls[1]["instructions"]
+    assert calls[0]["input"] != calls[1]["input"]
 
 
 def test_explicit_prompt_cache_key_reaches_transport(monkeypatch):
@@ -456,7 +464,7 @@ def test_sdk_wire_uses_oauth_responses_and_refreshes_once_on_401(monkeypatch):
     assert requests[1].headers['authorization'] == 'Bearer renewed-access'
     body = json.loads(requests[1].content)
     assert body['stream'] is True and body['store'] is False
-    assert body['instructions'] == 'instructions'
+    assert body['input'][0] == {'role': 'developer', 'content': 'instructions'}
     assert body['prompt_cache_key'].startswith('kvist-')
     assert body['prompt_cache_key'] == json.loads(requests[0].content)['prompt_cache_key']
 

@@ -61,7 +61,7 @@ def test_chat_and_manifest(agent_factory, tmp_path, monkeypatch):
     manifest = build_manifest(agent=agent)
     assert manifest["mentions"][:3] == ["@skill:docs", "@mcp-skill:browser", "@file:hello.md"]
     assert "only in the model prompt" not in str(manifest)
-    monkeypatch.setattr(agent, "_run_chat", lambda goal: agent._chat_turn_message(goal, offer_tag=False))
+    monkeypatch.setattr(agent, "_run_chat", lambda goal: agent._chat_turn_message(goal, offer_tag=False, earlier=[]))
     prompt = agent.run("@file:hello.md", routed_role="chat")
     assert "only in the model prompt" in prompt
     assert "only in the model prompt" not in agent.run("hello", routed_role="chat")

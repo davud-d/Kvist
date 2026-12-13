@@ -230,6 +230,18 @@ def _defanged_for_model(messages: list) -> list:
     ]
 
 
+def _wire_message(message: dict) -> dict:
+    """A stored chat message as a request carries it.
+
+    A person's message is replayed exactly as it was first sent, runtime facts
+    and all: the provider's prompt cache covers only an unchanged prefix.
+    """
+    wire = {key: value for key, value in message.items() if key != "sent"}
+    if "sent" in message:
+        wire["content"] = message["sent"]
+    return wire
+
+
 def _end_session_command(args: dict[str, Any]) -> AgentCommand:
     return AgentCommand(plan_step="inspect", action=Action(type="end_session", args=args))
 
@@ -1515,19 +1527,17 @@ class LocalAgent:
         # Snapshot before the turn mutates history: a cancelled or failed turn
         # must not leave a user message that no answer ever replies to.
         history_before = list(self._chat_history)
-        # Persisted/displayed history keeps the clean user text — the runtime
-        # directives are per-turn scaffolding for the model, not part of what
-        # the user said, and must not show up as their message in the GUI or
-        # get baked permanently into every future turn's context.
-        self._chat_history.append({"role": "user", "content": user_goal})
+        # "content" is what the person wrote and what every screen shows; "sent"
+        # is what the model got, replayed unchanged on later turns.
+        user_message = {
+            "role": "user",
+            "content": user_goal,
+            "sent": self._chat_turn_message(user_goal, offer_tag=use_tag, earlier=self._chat_history),
+        }
+        self._chat_history.append(user_message)
 
-        # Wire history sent to the model decorates only the current turn with
-        # the runtime directives; earlier turns are sent as the clean text
-        # that was actually stored. Re-trim afterwards so the decoration
-        # itself can't push the request back over the hard input limit.
-        wire_history = self._chat_history[:-1] + [
-            {"role": "user", "content": self._chat_turn_message(user_goal, offer_tag=use_tag)}
-        ]
+        # Re-trimmed so the runtime facts can't push the request over the hard input limit.
+        wire_history = [_wire_message(message) for message in self._chat_history]
         wire_history = self._trim_chat_messages_to_token_limit(_defanged_for_model(wire_history))
 
         content = ""
@@ -1564,7 +1574,7 @@ class LocalAgent:
                 # answered by what arrived plus a note that the user cut it
                 # short, so the next message is read with that in mind.
                 self._chat_history = history_before + [
-                    {"role": "user", "content": user_goal},
+                    user_message,
                     {"role": "assistant", "content": self._stopped_chat_reply()},
                 ]
                 raise ChatRequestCancelled from error
@@ -1593,7 +1603,7 @@ class LocalAgent:
         self._chat_history.append({"role": "assistant", "content": content})
         return content
 
-    def _chat_turn_message(self, user_goal: str, *, offer_tag: bool) -> str:
+    def _chat_turn_message(self, user_goal: str, *, offer_tag: bool, earlier: list) -> str:
         """The person's message as the model gets it: this turn's runtime facts, the session, the text."""
         # Who the model is and which model serves this turn are two facts: given
         # only the second, the model named itself after its vendor or another product.
@@ -1623,29 +1633,32 @@ class LocalAgent:
             if offer_tag
             else ""
         )
-        # Built per turn and never stored in the chat history, so a record is not repeated turn after turn.
         memory = memory_prompt_section(self, user_goal)
         memory_note = f"{memory}\n\n" if memory else ""
-        # Last before the person's words and never stored: the hour changes every turn, so
-        # anywhere earlier it would cut the cached prefix; it lets a greeting at two in the
-        # night differ from one at noon.
+        # The hour lets a greeting at two in the night differ from one at noon.
         time_note = (
             f"(Runtime fact: local time = {current_time_context()['current_time']})\n"
             f"({auto_approval_fact(self.auto_approval)})\n\n"
         )
         return (
-            model_note + host_note + cloud_note + workspace_note + message_note + memory_note + self._chat_session_context()
+            model_note + host_note + cloud_note + workspace_note + message_note + memory_note + self._chat_session_context(earlier)
             + time_note + _REPLY_END_NOTE + user_goal + self._state.mention_context
         )
 
-    def _chat_session_context(self) -> str:
-        if not getattr(self, "_session_history", None):
+    def _chat_session_context(self, earlier: list) -> str:
+        """The turns of this session that ``earlier``, the chat messages sent before, do not already tell."""
+        entries = getattr(self, "_session_history", None) or []
+        if any("sent" in message for message in earlier):
+            # Each sent message told what preceded it, so only what followed the last chat turn is new.
+            last_chat = max((index for index, entry in enumerate(entries) if entry.get("role") == "chat"), default=-1)
+            entries = entries[last_chat + 1:]
+        if not entries:
             return ""
         history_lines = [_CHAT_HISTORY_PREAMBLE]
         # Newest first: when the budget cuts this message it keeps the
         # head and the tail, so the oldest turns are what goes.
         reports = 0
-        for entry in reversed(self._session_history):
+        for entry in reversed(entries):
             if isinstance(entry.get("scheduled_report"), dict):
                 reports += 1
                 if reports <= scheduled_report.KEPT_IN_PROMPT:
@@ -1749,7 +1762,7 @@ class LocalAgent:
             return self._chat_words(model)
         except (ChatRequestCancelled, KeyboardInterrupt) as error:
             self._chat_history = history_before + [
-                {"role": "user", "content": self._state.user_goal},
+                self._chat_history[-1],
                 {"role": "assistant", "content": self._stopped_chat_reply()},
             ]
             raise ChatRequestCancelled from error
@@ -1787,8 +1800,8 @@ class LocalAgent:
         from kernel.agent.system_prompt import build_role_system_prompt
 
         system_prompt = build_role_system_prompt(self, "chat", offer_end_session=False)
-        earlier = [message for message in self._chat_history[:-1] if message["role"] != "system"]
-        message = self._chat_turn_message(self._state.user_goal, offer_tag=False)
+        earlier = [_wire_message(message) for message in self._chat_history[:-1] if message["role"] != "system"]
+        message = self._chat_turn_message(self._state.user_goal, offer_tag=False, earlier=self._chat_history[:-1])
         turn = {"role": "user", "content": f"{message}\n\n{_AFTER_TOOL_NOTE}"}
         history = [{"role": "system", "content": system_prompt}, *earlier, turn]
         return self._trim_chat_messages_to_token_limit(_defanged_for_model(history))

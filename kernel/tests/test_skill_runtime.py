@@ -269,7 +269,6 @@ def test_filler_in_undeclared_fields_of_a_skill_tool_is_dropped(agent_factory, r
 @requires_runner
 def test_native_tool_list_carries_attached_skill_tools(agent_factory, registry, tmp_path, monkeypatch):
     from kernel.agent.agent_runtime import _call_native_turn
-    from kernel.agent.native_tools import loadable_tools
 
     install(registry, write_skill(tmp_path / "src"))
     agent, _ui = _agent(agent_factory)
@@ -285,9 +284,9 @@ def test_native_tool_list_carries_attached_skill_tools(agent_factory, registry, 
     _call_native_turn(agent, "task", 2)
 
     first, second = ([tool["function"]["name"] for tool in tools] for tools in seen)
-    # `skills` is a deferred tool: offered by load_tools, its schema sent once loaded.
-    assert "echo__say" not in first and "skills" in loadable_tools(seen[0])
-    assert "echo__say" in second
+    assert "echo__say" not in first and "skills" in first
+    # Appended, never reordered: what the provider cached stays a prefix.
+    assert second == [*first, "echo__say"]
 
 
 @requires_runner

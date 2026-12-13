@@ -110,7 +110,7 @@ def test_add_to_session_history_stores_read_content_for_next_role(agent_factory)
     entry = agent._session_history[-1]
     assert "gaps_in = 5" in str(entry["actions"])
     assert '"path": "hypr.conf"' in agent._build_runtime_prompt("продолжай", 1)
-    assert '"path": "hypr.conf"' in agent._chat_session_context()
+    assert '"path": "hypr.conf"' in agent._chat_session_context([])
 
 
 # ── The previous answer reaches the next turn whole ─────────────────────────
@@ -149,7 +149,7 @@ def test_action_arguments_and_results_survive_followup(agent_factory):
     agent._add_to_session_history("do work", "coder", "done")
     for text in ("printf hello", "written text", "read text", "needle", "found"):
         assert text in agent._build_runtime_prompt("continue", 1)
-        assert text in agent._chat_session_context()
+        assert text in agent._chat_session_context([])
     for number in range(11):
         agent._state.step_logs = []
         agent._add_to_session_history(f"turn {number}", "chat", "ok")
