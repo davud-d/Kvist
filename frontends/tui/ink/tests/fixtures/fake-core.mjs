@@ -55,7 +55,7 @@ const rl = readline.createInterface({ input: process.stdin })
 // `session` event (never a second hello). The session name tells which way the person answered.
 if (process.env.FAKE_FOREIGN) {
   out({ type: "input_request", request_id: "fs1", kind: "confirm", purpose: "foreign_state", title: "Trust the Kvist history that came with this folder?", body: "YES keeps it. NO sets it aside.", options: null, current_value: "", help_text: "" })
-  waiting.set("fs1", (reply) => out({ type: "session", session: reply.approved ? "chat-kept" : "chat-fresh", has_checkpoint: false }))
+  waiting.set("fs1", (reply) => out({ type: "session", session: reply.approved ? "chat-kept" : "chat-fresh", has_checkpoint: false, title: reply.approved ? "Kept chat" : "Fresh chat" }))
 }
 
 rl.on("line", (line) => {

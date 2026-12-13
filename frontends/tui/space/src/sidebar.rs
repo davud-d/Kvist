@@ -206,7 +206,7 @@ impl Panel<'_> {
     fn header(&self, pen: &mut Pen) {
         let s = self.session;
         let p = self.palette;
-        let title = if s.title.is_empty() { strings().new_session.to_string() } else { s.title.clone() };
+        let title = if s.title.is_empty() { "Greeting".to_string() } else { s.title.clone() };
         let bold = Style::default().fg(p.white).add_modifier(Modifier::BOLD);
         for line in wrap(&[(title, bold)], usize::from(pen.width), &[], &[]).into_iter().take(2) {
             let text: String = line.spans.iter().map(|x| x.content.as_ref()).collect();

@@ -95,7 +95,7 @@ def test_generate_and_store_title_notifies_the_ui(agent_factory, monkeypatch):
     assert agent._session_title == "Fix the login bug"
 
 
-@pytest.mark.parametrize("stored, expected", [("Add caching", "Add caching"), (None, "fix the login bug")])
+@pytest.mark.parametrize("stored, expected", [("Add caching", "Add caching"), (None, "Greeting")])
 def test_a_resumed_or_switched_session_is_announced_with_the_listed_title(agent_factory, stored, expected):
     agent = agent_factory()
     agent._session_history.append({"goal": "fix the login bug", "role": "chat", "result": "r"})
@@ -111,5 +111,5 @@ def test_a_resumed_or_switched_session_is_announced_with_the_listed_title(agent_
     assert main._session_event(agent).title == expected
 
 
-def test_a_session_with_nothing_in_it_is_announced_without_a_title(agent_factory):
-    assert main._session_event(agent_factory()).title is None
+def test_a_session_with_nothing_in_it_is_announced_with_the_placeholder(agent_factory):
+    assert main._session_event(agent_factory()).title == "Greeting"

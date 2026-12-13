@@ -415,7 +415,7 @@ export function App() {
           </div>
         ) : null}
         <label class="session-picker" title="Switch session">
-          <span class="session-current">{isEmpty ? "New session" : (items.find((item) => item.name === active)?.title ?? active)}</span>
+          <span class="session-current">{isEmpty ? "Greeting" : (items.find((item) => item.name === active)?.title ?? active)}</span>
           <Icon name="chevron" size={14} />
           <select
             value={active}

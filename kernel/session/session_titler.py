@@ -21,6 +21,8 @@ GENERATION_TIMEOUT_SECONDS = 5.0
 TITLE_MAX_WORDS = 6
 TITLE_MAX_CHARS = 50
 FALLBACK_MAX_CHARS = 40
+# What a session is called until it is given a name, by the title model or by hand.
+UNNAMED_SESSION_TITLE = "Greeting"
 
 _SYSTEM_PROMPT = (
     "You title chat sessions. Read the user's request and, when there is one, "
@@ -119,9 +121,7 @@ class _TitleCaller:
 def fallback_session_title(text: str) -> str:
     """Cut *text* to ``FALLBACK_MAX_CHARS`` at a word boundary.
 
-    This is what a session is called when nothing smarter is available: the
-    async-generation fallback, and the title shown for a session that predates
-    this feature or has no generated title yet.
+    Stored as the title when the title model fails or is not configured.
     """
     collapsed = " ".join(text.split())
     if len(collapsed) <= FALLBACK_MAX_CHARS:
@@ -157,48 +157,12 @@ def clean_generated_title(raw: str) -> str:
     return text.strip()
 
 
-def session_display_title(document: dict[str, Any], session_name: str) -> str:
-    """The title to show for a session document: stored, derived, or the name.
-
-    A session saved before this feature existed, or whose background
-    generation has not landed yet, carries no ``title`` — its first recorded
-    message stands in, exactly like the async-generation fallback, so a
-    listing never shows a session as untitled while it already holds content.
-    A run interrupted before its first turn was recorded may only have a
-    checkpoint, whose goal is the final fallback before the storage name.
-    """
+def session_display_title(document: dict[str, Any]) -> str:
+    """The title to show for a session document: the stored one, else the placeholder."""
     title = document.get("title")
     if isinstance(title, str) and title.strip():
         return title.strip()
-    history = document.get("session_history")
-    if isinstance(history, list) and history:
-        first = history[0]
-        if isinstance(first, dict):
-            goal = first.get("goal")
-            if isinstance(goal, str) and goal.strip():
-                return fallback_session_title(goal)
-    chat = document.get("chat_history")
-    if isinstance(chat, list):
-        for message in chat:
-            if (
-                isinstance(message, dict)
-                and message.get("role") == "user"
-                and isinstance(message.get("content"), str)
-                and message["content"].strip()
-            ):
-                return fallback_session_title(message["content"])
-    checkpoint = document.get("checkpoint")
-    if isinstance(checkpoint, dict):
-        goal = checkpoint.get("goal")
-        if isinstance(goal, str) and goal.strip():
-            return fallback_session_title(goal)
-    return session_name
-
-
-def known_session_title(document: dict[str, Any], session_name: str) -> str | None:
-    """What the session list calls this session; None while it could only show the storage name."""
-    title = session_display_title(document, session_name)
-    return None if title == session_name else title
+    return UNNAMED_SESSION_TITLE
 
 
 def build_title_prompt(user_goal: str, agent_reply: str) -> str:

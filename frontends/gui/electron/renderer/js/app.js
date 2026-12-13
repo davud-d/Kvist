@@ -154,8 +154,8 @@
 
   function threadTitle() {
     const item = sessionItem(currentProject(), state.activeSession)
-    if (thread.items.some((entry) => entry.kind === "user") || item?.has_checkpoint) return item?.title || state.lastTitle || "New thread"
-    return "New thread"
+    if (thread.items.some((entry) => entry.kind === "user") || item?.has_checkpoint) return item?.title || state.lastTitle || "Greeting"
+    return "Greeting"
   }
 
   function renderChrome() {
