@@ -542,6 +542,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       return;
     case "cloud_task":
       if (FINISHED.has(ev.task.status)) {
+        settleStreams(agent);
         agent.screens.clear();
         agent.screen = null;
         agent.screenDismissed = false;
@@ -584,8 +585,8 @@ export function reduce(agent, ev, { replay = false } = {}) {
 /** Replays a journal page (oldest first) into an empty feed. */
 export function replayHistory(agent, events) {
   for (const entry of events) reduce(agent, entry.event ?? entry, { replay: true });
-  agent.streams.clear();
-  agent.calls.clear();
+  // What is still open stays known: a page opened mid-turn gets the rest of the same thought or call from the live
+  // stream. Forgetting it here left the card counting for ever beside a second one.
 }
 
 /** What the task's status means for the agent's own state (idle · running · paused). */

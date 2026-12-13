@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { familyOf, highlightLine } from "../js/highlight.js";
-import { createAgent, reduce } from "../js/reducer.js";
+import { createAgent, reduce, replayHistory } from "../js/reducer.js";
 import { addAgent, dispatch, setActive, setMode, setSheet, store } from "../js/store.js";
 
 test("only the active task opens a preview and a dismissed screen stays closed until its next run", () => {
@@ -118,4 +118,14 @@ test("a final the core marks shown is not drawn again, whatever came between", (
     { type: "final", message: "Steam is open.", user_messages: [], outcome: "done", shown: true },
   ]) reduce(agent, event);
   assert.equal(agent.items.filter((item) => item.text === "Steam is open.").length, 1);
+});
+
+test("a page opened while the model thinks goes on with the same thought, not a second one", () => {
+  const agent = createAgent("late", "1");
+  replayHistory(agent, [{ type: "user", text: "go" }, { type: "reasoning_start", stream_id: "t1" }]);
+  reduce(agent, { type: "reasoning_chunk", stream_id: "t1", text: "so", append: true });
+  reduce(agent, { type: "reasoning_commit", stream_id: "t1", duration_seconds: 70 });
+  const thoughts = agent.items.filter((item) => item.kind === "thought");
+  assert.equal(thoughts.length, 1);
+  assert.equal(thoughts[0].live, false);
 });

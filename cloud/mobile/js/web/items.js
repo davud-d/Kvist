@@ -95,6 +95,17 @@ function paintFinal(el, item) {
   fill(el, markdown(item.text, false), chip ? h("span", { class: "chip" }, chip) : null);
 }
 
+/** "45 s", "2 min 5 s", "1 h 0 min 7 s": every counter of the conversation says time this way. */
+function span(seconds) {
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const parts = [`${total % 60} ${t("sec")}`];
+  if (hours || minutes) parts.unshift(`${minutes} ${t("min")}`);
+  if (hours) parts.unshift(`${hours} ${t("hour")}`);
+  return parts.join(" ");
+}
+
 // -- a thought, as Kvist Glass shows it -------------------------------------------------------------------------
 // While the model thinks: "Thinking" shimmering with a clock, and under it a window of its latest lines, the top
 // ones fading. A provider that sends its thinking in bursts is drawn catching up, never slower than MIN_RATE.
@@ -138,7 +149,7 @@ function paintThought(el, item) {
   state.shown = state.text.length;
   state.view.textContent = state.text;
   state.label.className = "thought-label";
-  state.label.textContent = `${t("thought for")} ${Math.max(1, Math.round(item.seconds || 0))} ${t("sec")}`;
+  state.label.textContent = `${t("thought for")} ${span(Math.max(1, item.seconds || 0))}`;
   state.clock.textContent = "";
   if (wasLive && !el.classList.contains("open")) foldThought(el);
 }
@@ -147,7 +158,7 @@ function runClock(el) {
   const state = el.thought;
   const tick = () => {
     if (!el.isConnected && state.timer) return clearInterval(state.timer);
-    state.clock.textContent = `${Math.floor((Date.now() - state.started) / 1000)} ${t("sec")}`;
+    state.clock.textContent = span(Math.floor((Date.now() - state.started) / 1000));
   };
   tick();
   if (!state.timer) state.timer = setInterval(tick, 1000);
@@ -252,12 +263,7 @@ function applyFold(el, now) {
 
 function workedLabel(seconds) {
   if (seconds === null || seconds === undefined) return t("work done");
-  const total = Math.max(1, Math.round(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const parts = hours ? [`${hours} ${t("hour")}`, `${minutes} ${t("min")}`]
-    : minutes ? [`${minutes} ${t("min")}`, `${total % 60} ${t("sec")}`] : [`${total} ${t("sec")}`];
-  return `${t("worked for")} ${parts.join(" ")}`;
+  return `${t("worked for")} ${span(Math.max(1, seconds))}`;
 }
 
 export function makeTurn(block, folds) {
