@@ -34,8 +34,13 @@ def test_shell_permission_rules_survive_native_prompt_conversion(role):
     assert "do not silently add network access" in prompt
 
 
-# The role prompts are copies of one another, and a fix made in one of them has
-# been missed in the others before. These hold the copies together.
+@pytest.mark.parametrize("role", ["coder", "devops", "reader", "universal"])
+def test_every_shared_part_is_put_in_the_role_prompt(role):
+    assert "{{" not in _load_role_prompt(role)
+
+
+# A fix made in one role has been missed in the others before. These hold what
+# every role has to know, shared file or not.
 @pytest.mark.parametrize("role", ["coder", "devops", "reader", "universal"])
 def test_every_role_knows_the_secret_mask_and_the_command_string(role):
     prompt = _load_role_prompt(role)

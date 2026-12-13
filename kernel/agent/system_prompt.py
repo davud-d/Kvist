@@ -90,12 +90,21 @@ def tag_sections(text: str) -> str:
     return "\n\n".join(block for block in blocks if block)
 
 
+# What several roles say in the same words lives once, in shared_<name>.txt: copies of
+# it drifted apart, and a fix made in one role did not reach the others.
+_SHARED_RE = re.compile(r"^\{\{(shared_\w+)\}\}", re.MULTILINE)
+
+
+def _with_shared_parts(text: str) -> str:
+    return _SHARED_RE.sub(lambda m: (_PROMPT_DIR / f"{m.group(1)}.txt").read_text(encoding="utf-8").strip(), text)
+
+
 def _load_role_prompt(role: str) -> str:
     """Load and cache system prompt for the given role."""
     if role in _PROMPT_CACHE:
         return _PROMPT_CACHE[role]
     filename = _ROLE_PROMPT_FILES.get(role, "coder_prompt.txt")
-    text = (_PROMPT_DIR / filename).read_text(encoding="utf-8").strip()
+    text = _with_shared_parts((_PROMPT_DIR / filename).read_text(encoding="utf-8").strip())
     _PROMPT_CACHE[role] = text
     return text
 
