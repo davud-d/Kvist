@@ -21,6 +21,7 @@ def _en(text: str) -> str:
     return localized_examples(text, "en")
 
 _GITIGNORE_COMMENT = "# Kvist agent instructions (local, per-developer)"
+_STATE_COMMENT = "# Kvist: logs, sessions, artifacts (secret, local)"
 
 
 def test_creates_both_templates(tmp_path):
@@ -64,6 +65,7 @@ def test_kvists_files_stay_out_of_git_without_touching_gitignore(tmp_path):
     assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "__pycache__/\n"
     assert exclude.read_text(encoding="utf-8").endswith(
         f"{_GITIGNORE_COMMENT}\n{AGENT_INSTRUCTIONS_FILE}\n{CHAT_INSTRUCTIONS_FILE}\n"
+        f"{_STATE_COMMENT}\n.kvist/\n"
     )
     assert _untracked(tmp_path) == "?? .gitignore\n"
 
@@ -86,7 +88,8 @@ def test_only_the_missing_entry_is_excluded(tmp_path):
 
     text = exclude.read_text(encoding="utf-8")
     assert AGENT_INSTRUCTIONS_FILE not in text.splitlines()
-    assert text.endswith(f"{CHAT_INSTRUCTIONS_FILE}\n")
+    assert f"{CHAT_INSTRUCTIONS_FILE}\n" in text
+    assert text.endswith(".kvist/\n")
 
 
 def test_outside_git_only_the_state_folder_gets_its_ignore(tmp_path):

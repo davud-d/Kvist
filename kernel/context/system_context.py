@@ -265,7 +265,8 @@ _MAX_INSTRUCTIONS_CHARS = 24_000
 # file herself, so she is told the size and decides what to merge or drop.
 _INSTRUCTIONS_BUDGET_CHARS = 8_000
 
-_GITIGNORE_COMMENT = "# Kvist agent instructions (local, per-developer)"
+_GITIGNORE_COMMENT_CONTEXT_PROJECT = "# Kvist agent instructions (local, per-developer)"
+_GITIGNORE_COMMENT_KVIST = "# Kvist: logs, sessions, artifacts (secret, local)"
 
 _AGENT_INSTRUCTIONS_TEMPLATE = """# KVIST.md
 
@@ -500,7 +501,7 @@ def ensure_workspace_instructions(workspace) -> None:
     for filename, template in _INSTRUCTIONS_TEMPLATES.items():
         _create_from_template(root / filename, template.format(date=today))
     _ignore_state_folder(root)
-    _exclude_instructions_from_git(root)
+    _exclude_kvist_files_from_git(root)
 
 
 def workspace_instructions_context(workspace, role: str) -> str:
@@ -575,8 +576,8 @@ def _ignore_state_folder(root: Path) -> None:
     _create_from_template(state / ".gitignore", "*\n")
 
 
-def _exclude_instructions_from_git(root: Path) -> None:
-    """List the instruction files in this clone's ``info/exclude``, once.
+def _exclude_kvist_files_from_git(root: Path) -> None:
+    """List the instruction files and ``.kvist/`` in this clone's ``info/exclude``, once.
 
     Not in ``.gitignore``: that file belongs to the project, and a change to it
     would sit in the person's next commit without their asking.
@@ -587,17 +588,22 @@ def _exclude_instructions_from_git(root: Path) -> None:
     text = exclude.read_text(encoding="utf-8", errors="replace") if exclude.is_file() else ""
     gitignore = root / ".gitignore"
     listed = text + "\n" + (gitignore.read_text(encoding="utf-8", errors="replace") if gitignore.is_file() else "")
-    missing = [
-        name for name in _INSTRUCTIONS_TEMPLATES if not _is_listed_in_gitignore(listed, name)
-    ]
-    if not missing:
+    blocks = (
+        (_GITIGNORE_COMMENT_CONTEXT_PROJECT, tuple(_INSTRUCTIONS_TEMPLATES)),
+        (_GITIGNORE_COMMENT_KVIST, (".kvist/",)),
+    )
+    added = ""
+    for comment, rules in blocks:
+        missing = [rule for rule in rules if not _is_listed_in_gitignore(listed, rule.rstrip("/"))]
+        if missing:
+            added += f"{comment}\n" + "".join(f"{rule}\n" for rule in missing)
+    if not added:
         return
 
     separator = "" if not text or text.endswith("\n") else "\n"
-    entries = "".join(f"{name}\n" for name in missing)
     exclude.parent.mkdir(parents=True, exist_ok=True)
     with open(exclude, "a", encoding="utf-8") as handle:
-        handle.write(f"{separator}{_GITIGNORE_COMMENT}\n{entries}")
+        handle.write(separator + added)
 
 
 def _git_exclude_file(root: Path) -> Path | None:
