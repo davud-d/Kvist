@@ -240,6 +240,16 @@ function applyEffects(agent, name, effects = {}) {
   if (effects.title) agent.title = effects.title;
 }
 
+// The final report closes the turn: everything before it folds into "Worked for ..." (feed.js).
+function markReport(agent, ev, replay) {
+  const report = agent.items.findLast((item) => (item.kind === "reply" || item.kind === "final") && !item.aside);
+  if (!report || ev.paused) return;
+  const at = ev.at ?? (replay ? null : Date.now() / 1000);
+  report.report = true;
+  report.worked = at && agent.askedAt ? at - agent.askedAt : null;
+  touch(agent, report);
+}
+
 /** Folds one core event into the agent. `replay` marks journal events. */
 export function reduce(agent, ev, { replay = false } = {}) {
   agent.rev++;
@@ -288,6 +298,8 @@ export function reduce(agent, ev, { replay = false } = {}) {
       agent.routedRole = ev.role;
       return;
     case "user":
+      // A woken turn has a "user" event with no words; its time counts all the same.
+      agent.askedAt = ev.at ?? (replay ? null : Date.now() / 1000);
       if (ev.text) {
         const goal = parseImageGoal(ev.text);
         push(agent, { kind: "user", text: goal.text, images: goal.images });
@@ -435,11 +447,12 @@ export function reduce(agent, ev, { replay = false } = {}) {
       const tail = ev.shown ? "" : unshownTail(agent, ev.message);
       if (tail !== null) {
         if (tail) addNote(agent, asNote(tail));
-        return;
+      } else {
+        if (ev.closed) push(agent, { kind: "reply", text: ev.message, live: false });
+        else push(agent, { kind: "final", text: ev.message, outcome: ev.outcome ?? "done", paused: ev.paused === true });
+        if (ev.paused && !replay) agent.state = "paused";
       }
-      if (ev.closed) push(agent, { kind: "reply", text: ev.message, live: false });
-      else push(agent, { kind: "final", text: ev.message, outcome: ev.outcome ?? "done", paused: ev.paused === true });
-      if (ev.paused && !replay) agent.state = "paused";
+      markReport(agent, ev, replay);
       return;
     case "error":
       push(agent, { kind: "error", text: ev.message });

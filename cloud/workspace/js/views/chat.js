@@ -15,7 +15,7 @@ import { summary } from "../reducer.js";
 import { active, setSheet, store, subscribe } from "../store.js";
 import { makeDialog } from "./dialogs.js";
 import { Folds } from "../folds.js";
-import { makeItem, makeWork, paintItem, paintWork, wakeWork } from "./items.js";
+import { makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, wakeWork } from "./items.js";
 import { imageGoal, mountAttachments } from "./attachments.js";
 import { attachCommandHint, offeredCommands } from "./commands.js";
 import { makeOrb, orbState, setOrb, syncOrb } from "./orb.js";
@@ -78,8 +78,14 @@ export function mountChat(root) {
     settledOnce = false;
     drawFeed = keyedList(feed, {
       key: (block) => block.id,
-      make: (block) => (isWork(block) ? makeWork(block, folds) : makeItem(block)),
-      update: (el, block) => (isWork(block) ? paintWork(el, block) : paintItem(el, block)),
+      make: (block) => {
+        if (block.kind === "turn") return makeTurn(block, folds);
+        return isWork(block) ? makeWork(block, folds) : makeItem(block);
+      },
+      update: (el, block) => {
+        if (block.kind === "turn") return paintTurn(el, block);
+        return isWork(block) ? paintWork(el, block) : paintItem(el, block);
+      },
       onEnter: (el) => shownAgent?.items.length < 400 && enter(el),
     });
     shownAgent = agent;

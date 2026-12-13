@@ -194,10 +194,13 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   await shot(page, "home-ready");
   await sendTask(page, "quick");
   await page.getByText("Done: wrote hello.txt.").waitFor({ timeout: 30000 });
+  // The finished turn is one line over the answer; it opens into what was done.
+  assert.match(await page.locator(".item-turn > .work-head").innerText(), /^Worked for \d+ s$/);
+  await page.locator(".item-turn > .work-head").click();
   // One call stands on its own, with no group head, as on the web.
   await visible(page, ".item-call .call-label");
   assert.equal(await page.locator(".item-call .call-label").first().innerText(), "writes hello.txt");
-  assert.equal(await page.locator(".work-head").first().isVisible(), false);
+  assert.equal(await page.locator(".item-work > .work-head").first().isVisible(), false);
   await shot(page, "chat");
   assert.equal((await page.locator(".bar-title .t1").innerText()).trim(), "demo", "the bar says only the project");
   // The title stands in the middle of the screen with the pen and dots beside it, and its menu opens centred under it.
@@ -410,11 +413,15 @@ scenario("the conversation is the web's: a thought on its own, a run of calls in
   assert.equal(await page.locator(".item-thought .item-call, .item-work .item-thought").count(), 0, "the thought is not inside the calls");
   assert.equal(await page.locator(".item-work .item-call").count(), 3);
   await page.locator(".item-final, .item-reply:not(.live)").last().waitFor({ timeout: 15000 });
-  // Two seconds after the turn ends the group folds into its head line.
-  await page.waitForFunction(() => document.querySelector(".item-work .work-body")?.hidden === true, null, { timeout: 8000 });
+  // The finished turn folds into one line, which opens into all of it: the thought and the group, unfolded.
+  await page.locator(".item-turn > .work-head").waitFor();
+  assert.equal(await page.locator(".item-work").isVisible(), false);
   await shot(page, "folded");
+  await page.locator(".item-turn > .work-head").click();
+  await visible(page, ".item-turn .item-thought");
+  await visible(page, ".item-turn .item-work .item-call");
   await page.locator(".item-work .work-head").click();
-  await page.waitForFunction(() => document.querySelector(".item-work .work-body")?.hidden === false);
+  await page.waitForFunction(() => document.querySelector(".item-work .work-body")?.hidden === true);
   // Nothing on the page is wider than the screen: it scrolls up and down only.
   assert.equal(await page.evaluate(() => document.querySelector(".feed").scrollWidth <= document.querySelector(".feed").clientWidth), true);
   assert.deepEqual(page.problems, []);

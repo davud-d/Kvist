@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+from datetime import datetime
 from typing import Annotated
 from urllib.parse import urlparse
 
@@ -180,14 +181,20 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
     }
 
 
+def event_message(seq: int | None, event: dict, at: datetime) -> dict[str, object]:
+    """An event as the browser gets it; `at` (Unix seconds) lets the page say how long a turn took."""
+    return {"type": "event", "seq": seq, "event": event, "at": at.timestamp()}
+
+
 def record_user(app: FastAPI, db: Session, task: Task, text: str) -> None:
     """What the person wrote, kept in the task's history like any event: the core's own journal never reaches us."""
     event = redact_obj({"type": "user", "text": text})
     seq = task.next_seq
     task.next_seq += 1
-    db.add(TaskEvent(task_id=task.id, seq=seq, type="user", payload=event))
+    row = TaskEvent(task_id=task.id, seq=seq, type="user", payload=event, created_at=utcnow())
+    db.add(row)
     db.flush()
-    app.state.hub.publish(task.id, {"type": "event", "seq": seq, "event": event})
+    app.state.hub.publish(task.id, event_message(seq, event, row.created_at))
 
 
 def core_session(db: Session, task: Task) -> str:
@@ -234,13 +241,14 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
         event = {"type": "manifest", **{name: event.get(name) or [] for name in MANIFEST_KEPT},
                  **({"mentions": event["mentions"]} if "mentions" in event else {})}
     seq = None
+    at = utcnow()
     if kind in PERSISTED:
         seq = task.next_seq
         task.next_seq += 1
-        db.add(TaskEvent(task_id=task.id, seq=seq, type=kind[:40], payload=event))
+        db.add(TaskEvent(task_id=task.id, seq=seq, type=kind[:40], payload=event, created_at=at))
     apply_event(task, event)
     db.flush()
-    app.state.hub.publish(task.id, {"type": "event", "seq": seq, "event": event})
+    app.state.hub.publish(task.id, event_message(seq, event, at))
     if task.status != before and task.status in TaskStatus.FINISHED:
         app.state.screens.forget_task(task.id)
     if task.status != before or task.title != previous_title:
@@ -462,7 +470,7 @@ def get_events(
             .limit(HISTORY_PAGE)
         )
     )
-    return {"events": [{"seq": row.seq, "event": row.payload} for row in rows], "more": len(rows) == HISTORY_PAGE}
+    return {"events": [{"seq": row.seq, "event": row.payload, "at": row.created_at.timestamp()} for row in rows], "more": len(rows) == HISTORY_PAGE}
 
 
 @router.get("/api/tasks/{task_id}/changes")
@@ -706,7 +714,7 @@ async def stream(socket: WebSocket, task_id: RowId, after: Offset = 0) -> None:
                 select(TaskEvent).where(TaskEvent.task_id == task_id, TaskEvent.seq > after).order_by(TaskEvent.seq)
             )
             for row in rows:
-                await socket.send_json({"type": "event", "seq": row.seq, "event": row.payload})
+                await socket.send_json(event_message(row.seq, row.payload, row.created_at))
         await socket.send_json({"type": "history_end"})
         # Screens are live only: a page that joins late is told which are open (owner only, checked above).
         for view in app.state.screens.views(task_id):

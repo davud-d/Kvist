@@ -57,7 +57,7 @@ function unfold(el, selector) {
   const opening = !el.classList.contains("open");
   el.classList.toggle("open", opening);
   if (!part) return;
-  if (opening) part.querySelector(".picture")?.load();
+  if (opening) part.querySelector(":scope > .picture")?.load();
   el.classList.toggle("closing", !opening);
   const to = opening ? part.scrollHeight : 0;
   const animation = animate(part, [{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], { ms: FOLD_MS, curve: OUT_CUBIC_CSS, fill: "none" });
@@ -248,6 +248,42 @@ function applyFold(el, now) {
   body.style.height = "";
   const full = body.scrollHeight;
   body.style.height = `${full * open}px`;
+}
+
+// -- a finished turn: one line over the final report that opens into all that led to it -------------------------
+
+function workedLabel(seconds) {
+  if (seconds === null || seconds === undefined) return t("work done");
+  const total = Math.max(1, Math.round(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const parts = hours ? [`${hours} ${t("hour")}`, `${minutes} ${t("min")}`]
+    : minutes ? [`${minutes} ${t("min")}`, `${total % 60} ${t("sec")}`] : [`${total} ${t("sec")}`];
+  return `${t("worked for")} ${parts.join(" ")}`;
+}
+
+export function makeTurn(block, folds) {
+  const title = h("span", { class: "work-title" });
+  const head = h("button", { class: "work-head", type: "button", "aria-expanded": "false" }, title, icon("chev", 14));
+  const body = h("div", { class: "turn-body" });
+  const el = h("div", { class: "item item-turn" }, head, body);
+  el.turnTitle = title;
+  el.drawInner = keyedList(body, {
+    key: (inner) => inner.id,
+    make: (inner) => (inner.kind === "work" ? makeWork(inner, folds) : makeItem(inner)),
+    update: (row, inner) => (inner.kind === "work" ? paintWork(row, inner) : paintItem(row, inner)),
+  });
+  head.addEventListener("click", () => {
+    unfold(el, ".turn-body");
+    head.setAttribute("aria-expanded", String(el.classList.contains("open")));
+  });
+  paintTurn(el, block);
+  return el;
+}
+
+export function paintTurn(el, block) {
+  el.turnTitle.textContent = workedLabel(block.seconds);
+  el.drawInner(block.blocks);
 }
 
 /** After the groups were settled: the ones whose hold or fold runs now get the frame loop. */

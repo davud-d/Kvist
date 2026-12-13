@@ -35,6 +35,13 @@ export class Folds {
    */
   settle(blocks, busy, now, { quiet = false } = {}) {
     blocks.forEach((block, index) => {
+      // A finished turn folds as one line; opening it shows all of it, so no group inside stays folded.
+      if (block.kind === "turn") {
+        for (const inner of block.blocks) {
+          this.settled.delete(inner.id);
+          this.reopened.delete(inner.id);
+        }
+      }
       if (block.kind !== "work") return;
       const count = callsOf(block).length;
       const had = this.settled.get(block.id);

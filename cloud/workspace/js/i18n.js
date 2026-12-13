@@ -40,6 +40,9 @@ const RU = {
   "browse": "Обзор…",
   "open": "Открыть",
   "thought for": "Думала",
+  "worked for": "Работала",
+  "hour": "ч",
+  "min": "мин",
   "sec": "с",
   "thinking": "Думаю",
   "agent": "Агент",
@@ -379,6 +382,9 @@ const RU = {
 
 // Keys that are codes or labels rather than English sentences need their English words.
 const EN = {
+  "worked for": "Worked for",
+  "hour": "h",
+  "min": "m",
   "sec": "s",
   "slides loading": "Preparing slides…",
   "slides error": "Could not open slides. You can download the original.",

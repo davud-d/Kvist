@@ -29,7 +29,27 @@ export function feedBlocks(items) {
     run.items.push(item);
   }
   for (const block of blocks) if (block.kind === "work") block.rev = block.items.map((item) => `${item.id}.${item.rev}`).join(",");
-  return blocks;
+  return foldTurns(blocks);
+}
+
+// What was made for the person, and what went wrong, stay in sight when a turn folds.
+const staysOut = (block) => block.kind === "artifact" || block.kind === "error" || block.tone === "error";
+
+/** Once a turn has its final report, what led to it becomes one {kind: "turn", blocks, seconds} block. */
+function foldTurns(blocks) {
+  const out = [];
+  let start = 0;
+  for (const block of blocks) {
+    if (block.report) {
+      const before = out.splice(start);
+      const inside = before.filter((b) => !staysOut(b));
+      if (inside.length) out.push({ kind: "turn", id: `t:${block.id}`, blocks: inside, seconds: block.worked, rev: inside.map((b) => `${b.id}.${b.rev}`).join(";") });
+      out.push(...before.filter(staysOut));
+    }
+    out.push(block);
+    if (block.report || block.kind === "user") start = out.length;
+  }
+  return out;
 }
 
 /** One line about a block of work: how many actions, how many failed, which files changed, whether it still runs. */

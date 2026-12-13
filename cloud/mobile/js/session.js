@@ -33,7 +33,7 @@ export function openStream(taskId, feed, hooks) {
           if (data.seq <= last) return;
           last = data.seq;
         }
-        reduce(feed, data.event, { replay: history });
+        reduce(feed, { ...data.event, at: data.at }, { replay: history });
         hooks.onChange();
       } else if (data.type === "task") {
         feed.task = data.task;

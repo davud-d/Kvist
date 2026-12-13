@@ -84,7 +84,7 @@ function handle(agent, taskId, entry, data) {
       return;
     }
     if (isPlumbing(data.event, entry.announced)) return;
-    emit(agent, sessionEvent(data.event, taskId));
+    emit(agent, sessionEvent({ ...data.event, at: data.at }, taskId));
   } else if (data.type === "task") {
     onTask(agent, entry, data.task);
   } else if (data.type === "usage") {
@@ -193,7 +193,7 @@ async function history(taskId) {
         after = row.seq;
         continue;
       }
-      events.push({ seq: row.seq, event: sessionEvent(row.event, taskId) });
+      events.push({ seq: row.seq, event: sessionEvent({ ...row.event, at: row.at }, taskId) });
       after = row.seq;
     }
     if (!reply.more) break;

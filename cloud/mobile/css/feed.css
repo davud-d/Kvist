@@ -45,6 +45,11 @@
 .artifact-caption { margin-top: 6px; font-size: var(--t-sm); color: var(--dim); }
 
 /* A block of work: one quiet line when it is over, the calls under it while it runs or when opened. */
+.item-turn { display: flex; flex-direction: column; }
+.item-turn > .work-head > .icon { transition: transform var(--d-pop) var(--ease-out); }
+.item-turn.open > .work-head > .icon { transform: rotate(90deg); }
+.turn-body { display: none; flex-direction: column; gap: 10px; padding-top: 10px; }
+.item-turn.open > .turn-body, .item-turn.closing > .turn-body { display: flex; }
 .item-work { display: flex; flex-direction: column; }
 .work-head { display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; max-width: 100%; padding: 5px 10px 5px 6px; margin-left: -6px; border: 0; border-radius: var(--r-sm); cursor: pointer; background: transparent; color: var(--dim); font-size: var(--t-ui); text-align: left; }
 .work-title { font-weight: 600; color: var(--text); }

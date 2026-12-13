@@ -126,12 +126,16 @@ def test_browser_stream_sends_history_then_live_events(client_factory, engine, f
             assert first["type"] == "task" and first["task"]["status"] == "running"
             assert "balance_seconds" in first["task"]
             # What the person wrote is the first thing in the history, then what the agent did.
-            assert browser.receive_json() == {"type": "event", "seq": 1, "event": {"type": "user", "text": "go"}}
+            said = browser.receive_json()
+            assert said.pop("at") > 0
+            assert said == {"type": "event", "seq": 1, "event": {"type": "user", "text": "go"}}
             history = browser.receive_json()
+            assert history.pop("at") >= 0
             assert history == {"type": "event", "seq": 2, "event": {"type": "hello", "protocol_version": 1}}
             assert browser.receive_json() == {"type": "history_end"}
             relay(ws, task_id, {"type": "action_output", "step": 1, "output": "building...", "call_id": "c"})
             live = browser.receive_json()
+            assert live.pop("at") > 0
             assert live == {"type": "event", "seq": None,
                             "event": {"type": "action_output", "step": 1, "output": "building...", "call_id": "c"}}
             relay(ws, task_id, {"type": "task_state", "state": "awaiting_input", "reason": ""})

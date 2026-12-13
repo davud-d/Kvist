@@ -120,6 +120,16 @@ function feedStream(call, ev) {
 
 const newCall = (fields) => ({ kind: "call", step: 0, phase: "run", summary: "", output: "", ...fields });
 
+// The final report closes the turn: everything before it folds into "Worked for ..." (feed.js).
+function markReport(feed, ev, replay) {
+  const report = feed.items.findLast((item) => (item.kind === "reply" || item.kind === "final") && !item.aside);
+  if (!report || ev.paused) return;
+  const at = ev.at ?? (replay ? null : Date.now() / 1000);
+  report.report = true;
+  report.worked = at && feed.askedAt ? at - feed.askedAt : null;
+  touch(feed, report);
+}
+
 /** Folds one core event into the feed. `replay` marks events loaded from history rather than live ones. */
 export function reduce(feed, ev, { replay = false } = {}) {
   if (!replay && LIFE.has(ev.type)) feed.lastLife = Date.now();
@@ -128,6 +138,8 @@ export function reduce(feed, ev, { replay = false } = {}) {
       feed.mentions = ev.mentions;
       return;
     case "user":
+      // A woken turn has a "user" event with no words; its time counts all the same.
+      feed.askedAt = ev.at ?? (replay ? null : Date.now() / 1000);
       if (!ev.text) return;
       if (!replay) feed.turnStartedAt = feed.lastLife = Date.now();
       push(feed, { kind: "user", ...parseImageGoal(ev.text) });
@@ -251,11 +263,9 @@ export function reduce(feed, ev, { replay = false } = {}) {
       feed.dialogs = [];
       // `shown`: the core says the stream already drew it; older cores are guessed at.
       const tail = ev.shown ? "" : unshownTail(feed, ev.message);
-      if (tail !== null) {
-        if (tail) push(feed, { kind: "note", text: asNote(tail), tone: "muted" });
-        return;
-      }
-      push(feed, { kind: "final", text: ev.message, outcome: ev.outcome ?? "done", paused: ev.paused === true });
+      if (tail === null) push(feed, { kind: "final", text: ev.message, outcome: ev.outcome ?? "done", paused: ev.paused === true });
+      else if (tail) push(feed, { kind: "note", text: asNote(tail), tone: "muted" });
+      markReport(feed, ev, replay);
       return;
     case "error":
       push(feed, { kind: "error", text: ev.message });

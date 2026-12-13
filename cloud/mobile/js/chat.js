@@ -13,7 +13,7 @@ import { fitTables, rememberTables, watchTables } from "./tables.js";
 import { keyedList } from "./web/dom.js";
 import { feedBlocks } from "./web/feed.js";
 import { Folds } from "./web/folds.js";
-import { makeItem, makeWork, paintItem, paintWork, wakeWork } from "./web/items.js";
+import { makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, wakeWork } from "./web/items.js";
 import { enter } from "./web/motion.js";
 
 const PIN_DISTANCE = 100;
@@ -66,8 +66,14 @@ export function createChat(root, jump, tail, afterPaint = () => {}) {
     const isWork = (block) => block.kind === "work";
     draw = keyedList(column, {
       key: (block) => block.id,
-      make: (block) => (isWork(block) ? makeWork(block, folds) : makeItem(block)),
-      update: (el, block) => (isWork(block) ? paintWork(el, block) : paintItem(el, block)),
+      make: (block) => {
+        if (block.kind === "turn") return makeTurn(block, folds);
+        return isWork(block) ? makeWork(block, folds) : makeItem(block);
+      },
+      update: (el, block) => {
+        if (block.kind === "turn") return paintTurn(el, block);
+        return isWork(block) ? paintWork(el, block) : paintItem(el, block);
+      },
       onEnter: (el) => feedRef?.items.length < 400 && enter(el),
     });
   }
