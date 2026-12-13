@@ -4,8 +4,8 @@
 import { lang } from "../i18n.js";
 
 const WORDS = {
-  en: { thinking: "Thinking", "thought for": "Thought for", sec: "s", "working now": "Working", "work done": "Done", "task plan": "Plan", paused: "paused", photo: "Photo", copy: "Copy", copied: "Copied" },
-  ru: { thinking: "Думаю", "thought for": "Думала", sec: "с", "working now": "Работает", "work done": "Сделано", "task plan": "План", paused: "пауза", photo: "Фото", copy: "Копировать", copied: "Скопировано" },
+  en: { thinking: "Thinking", "thought for": "Thought for", sec: "s", "working now": "Working", "work done": "Done", "task plan": "Plan", paused: "paused", photo: "Photo", copy: "Copy", copied: "Copied", "picture loading": "Loading the picture…", "picture failed": "Could not load the picture.", "picture show": "Show the picture" },
+  ru: { thinking: "Думаю", "thought for": "Думала", sec: "с", "working now": "Работает", "work done": "Сделано", "task plan": "План", paused: "пауза", photo: "Фото", copy: "Копировать", copied: "Скопировано", "picture loading": "Загружаю картинку…", "picture failed": "Не удалось загрузить картинку.", "picture show": "Показать картинку" },
 };
 
 export function t(key) {

@@ -9,8 +9,9 @@ import { counted, t } from "../i18n.js";
 import { renderMarkdown } from "../markdown.js";
 import { animate, enter, finished, playing } from "../motion.js";
 import { DownloadError, downloadFiles } from "../downloads.js";
-import { fileKind, isDeck } from "../file-kinds.js";
+import { fileKind, isDeck, isPicture } from "../file-kinds.js";
 import { active, setSheet } from "../store.js";
+import { pictureBox } from "./pictures.js";
 import { toast } from "./toast.js";
 
 // How long a finished write stays open before it folds.
@@ -23,6 +24,16 @@ const CALL_ICONS = {
   write_file: "bolt", append_file: "bolt", replace_in_file: "bolt",
   web_search: "globe", fetch_url: "globe", delegate_task: "bot", helper: "bot",
 };
+
+// The calls about one file wear that file's mark.
+const FILE_CALLS = new Set(["read_file", "write_file", "append_file", "replace_in_file"]);
+
+function callMark(item) {
+  const kind = FILE_CALLS.has(item.actionType) ? fileKind(item.args?.path) : null;
+  if (!kind) return icon(CALL_ICONS[item.actionType] ?? "bolt", 16);
+  const content = kind.glyph ? icon(kind.glyph, 16) : kind.label;
+  return h("span", { class: "call-mark", "data-kind": kind.kind, "data-length": String(kind.label?.length ?? 0) }, content);
+}
 
 export function makeItem(item) {
   const el = h("div", { class: `item item-${item.kind}` });
@@ -46,6 +57,7 @@ function unfold(el, selector) {
   const opening = !el.classList.contains("open");
   el.classList.toggle("open", opening);
   if (!part) return;
+  if (opening) part.querySelector(".picture")?.load();
   el.classList.toggle("closing", !opening);
   const to = opening ? part.scrollHeight : 0;
   const animation = animate(part, [{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], { ms: FOLD_MS, curve: OUT_CUBIC_CSS, fill: "none" });
@@ -356,23 +368,29 @@ function codeBox(item) {
   return box;
 }
 
+// What a card opens into: the picture, the change, the output or the text written. Never the call's raw
+// arguments, and nothing for load_tools, whose result is about the tool schemas the model was given.
 function callDetail(item) {
-  if (item.patch) return diffLines(item.patch, item.args?.path);
+  if (item.actionType === "load_tools") return null;
+  const change = item.patch ? diffLines(item.patch, item.args?.path) : null;
+  const path = item.args?.path;
+  if (FILE_CALLS.has(item.actionType) && item.phase === "ok" && isPicture(path)) return [pictureBox(path), change].filter(Boolean);
+  if (change) return change;
   if (item.output) return h("pre", { class: "call-output" }, item.output);
-  const args = Object.keys(item.args ?? {}).length ? JSON.stringify(item.args, null, 2) : "";
-  return args ? h("pre", { class: "call-output dim" }, args) : null;
+  return fileBody(item);
 }
 
 function paintCall(el, item) {
   el.dataset.phase = item.phase;
   const counts = item.added || item.removed ? h("span", { class: "counts" }, h("b", { class: "plus" }, `+${item.added ?? 0}`), " ", h("b", { class: "minus" }, `−${item.removed ?? 0}`)) : null;
   const state = item.phase === "run" ? spinner() : h("span", { class: `mark ${item.phase}` }, icon(item.phase === "ok" ? "check" : "close", 16));
-  const head = h("div", { class: "call-head" }, icon(CALL_ICONS[item.actionType] ?? "bolt", 16), h("span", { class: "call-label" }, item.label), counts, h("span", { class: "call-summary" }, item.summary), state);
+  const head = h("div", { class: "call-head" }, callMark(item), h("span", { class: "call-label" }, item.label), counts, h("span", { class: "call-summary" }, item.summary), state);
   const detail = callDetail(item);
   const tail = item.phase === "run" && item.output ? h("pre", { class: "call-tail" }, item.output.split("\n").slice(-3).join("\n")) : null;
   const typing = item.stream && !item.folded;
   const box = typing ? codeBox(item) : null;
   fill(el, head, tail, box, detail ? h("div", { class: "call-detail" }, detail) : null);
+  if (el.classList.contains("open")) el.querySelector(".picture")?.load();
   if (box) {
     box.follow();
     // The block unrolls downwards the first time it appears; later paints only add lines.
@@ -444,13 +462,13 @@ function fileCard(item, entry, index) {
     fetchFiles(save, [entry.path], spinner());
   });
   const open = () => setSheet({ kind: `file:${item.id}:${index}` });
-  const kind = isDeck(entry.path) ? { kind: "deck", label: type, name: t("presentation") } : fileKind(entry.path);
+  const kind = fileKind(entry.path);
   const mark = kind
-    ? h("span", { class: "file-mark lang", "data-kind": kind.kind, "data-length": String(kind.label.length) }, kind.label)
+    ? h("span", { class: "file-mark lang", "data-kind": kind.kind, "data-length": String(kind.label?.length ?? 0) }, kind.glyph ? icon(kind.glyph, 18) : kind.label)
     : h("span", { class: "file-mark" }, icon("file", 18));
   const card = h("div", { class: "file-card", role: "button", tabindex: "0", title: entry.path, onclick: open },
     mark,
-    h("span", { class: "file-name" }, h("b", {}, title), h("small", {}, kind?.name ?? type)),
+    h("span", { class: "file-name" }, h("b", {}, title), h("small", {}, kind?.name ?? (kind ? t(kind.word) : type))),
     save);
   card.addEventListener("keydown", (event) => {
     if (event.target === card && (event.key === "Enter" || event.key === " ")) {
@@ -488,7 +506,13 @@ export function madeFileView(entry) {
 }
 
 function paintArtifact(el, item) {
-  const picture = item.preview ? h("img", { class: "artifact-image", src: item.preview, alt: item.caption || item.name }) : null;
+  let picture = item.preview ? h("img", { class: "artifact-image", src: item.preview, alt: item.caption || item.name }) : null;
+  // The history keeps no preview: the picture is fetched from the machine when asked for.
+  if (!picture && item.path && isPicture(item.path)) {
+    picture = pictureBox(item.path);
+    picture.addEventListener("click", () => picture.load());
+    picture.firstChild.textContent = t("picture show");
+  }
   fill(el, picture, h("div", { class: "artifact-caption" }, item.caption || item.name));
 }
 

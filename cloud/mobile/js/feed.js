@@ -90,7 +90,7 @@ function callFor(feed, ev) {
 const CLOSING_LINE = /^_[^\n]+_$/;
 
 function unshownTail(feed, message) {
-  const last = feed.items.findLast((item) => item.kind !== "note");
+  const last = feed.items.findLast((item) => item.kind !== "note" && item.kind !== "artifact");
   if (!last || (last.kind !== "reply" && last.kind !== "final") || last.aside) return null;
   const shown = String(last.text).trim();
   const full = String(message ?? "").trim();
@@ -239,6 +239,9 @@ export function reduce(feed, ev, { replay = false } = {}) {
     }
     case "message":
       push(feed, ev.source === "notice" ? { kind: "note", text: ev.markdown, tone: "muted" } : { kind: "reply", text: ev.markdown, live: false });
+      return;
+    case "artifact":
+      push(feed, { kind: "artifact", name: ev.name, mime: ev.mime, caption: ev.caption, preview: ev.preview ?? "", path: ev.path });
       return;
     case "plan":
       push(feed, { kind: "plan", text: ev.markdown });

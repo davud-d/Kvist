@@ -73,6 +73,65 @@
 
 /* One call: a row, not a card. */
 .item-call { border-radius: var(--r-sm); }
+.call-mark { display: inline-grid; place-items: center; flex: none; min-width: 20px; color: var(--kind); font-family: var(--font-code); font-size: 10px; font-weight: 700; letter-spacing: -0.02em; line-height: 16px; white-space: nowrap; }
+.call-mark[data-length="4"] { font-size: 8.5px; }
+.picture { display: grid; justify-items: start; }
+.picture img { display: block; max-width: 100%; max-height: 320px; border-radius: var(--r-sm); }
+.picture + .diff { margin-top: 8px; }
+.picture-note { color: var(--dim); font-size: var(--t-sm); }
+.item-artifact .picture { cursor: pointer; }
+.call-mark[data-kind="rust"] { --kind: #f2a06c; }
+.call-mark[data-kind="python"] { --kind: #7db4ea; }
+.call-mark[data-kind="typescript"] { --kind: #6faaf0; }
+.call-mark[data-kind="javascript"] { --kind: #ecd055; }
+.call-mark[data-kind="html"] { --kind: #f38a63; }
+.call-mark[data-kind="css"] { --kind: #b693f2; }
+.call-mark[data-kind="c"] { --kind: #a2afe4; }
+.call-mark[data-kind="csharp"] { --kind: #76d462; }
+.call-mark[data-kind="cpp"] { --kind: #f077a6; }
+.call-mark[data-kind="asm"] { --kind: #d4ad6e; }
+.call-mark[data-kind="go"] { --kind: #5fd3e6; }
+.call-mark[data-kind="java"] { --kind: #f0906a; }
+.call-mark[data-kind="kotlin"] { --kind: #b99bff; }
+.call-mark[data-kind="swift"] { --kind: #ff8b63; }
+.call-mark[data-kind="ruby"] { --kind: #f4787d; }
+.call-mark[data-kind="php"] { --kind: #a9b0ee; }
+.call-mark[data-kind="shell"] { --kind: #8fd486; }
+.call-mark[data-kind="sql"] { --kind: #e8b45a; }
+.call-mark[data-kind="lua"] { --kind: #8ea0ff; }
+.call-mark[data-kind="dart"] { --kind: #62c8ee; }
+.call-mark[data-kind="scala"] { --kind: #f2848c; }
+.call-mark[data-kind="r"] { --kind: #84b8ee; }
+.call-mark[data-kind="zig"] { --kind: #f2ae45; }
+.call-mark[data-kind="haskell"] { --kind: #b7a6e8; }
+.call-mark[data-kind="elixir"] { --kind: #c99be0; }
+.call-mark[data-kind="clojure"] { --kind: #97d071; }
+.call-mark[data-kind="perl"] { --kind: #9bb6dc; }
+.call-mark[data-kind="vue"] { --kind: #63d3a2; }
+.call-mark[data-kind="svelte"] { --kind: #ff8a5c; }
+.call-mark[data-kind="notebook"] { --kind: #f7a35c; }
+.call-mark[data-kind="json"] { --kind: #d9cc6a; }
+.call-mark[data-kind="yaml"] { --kind: #e58ac4; }
+.call-mark[data-kind="config"] { --kind: #adb6c4; }
+.call-mark[data-kind="xml"] { --kind: #7fd0c0; }
+.call-mark[data-kind="markdown"] { --kind: #9dbbe0; }
+.call-mark[data-kind="text"] { --kind: #adb6c4; }
+.call-mark[data-kind="diff"] { --kind: #8fd486; }
+.call-mark[data-kind="lock"] { --kind: #cdb873; }
+.call-mark[data-kind="pdf"] { --kind: #ff7b72; }
+.call-mark[data-kind="word"] { --kind: #78aef5; }
+.call-mark[data-kind="binary"] { --kind: #adb6c4; }
+.call-mark[data-kind="docker"] { --kind: #6cb8f7; }
+.call-mark[data-kind="image"] { --kind: #c79bf0; }
+.call-mark[data-kind="video"] { --kind: #f282ac; }
+.call-mark[data-kind="audio"] { --kind: #5fd6c6; }
+.call-mark[data-kind="archive"] { --kind: #d9b75c; }
+.call-mark[data-kind="deck"] { --kind: #ff996d; }
+.call-mark[data-kind="sheet"] { --kind: #6fd39a; }
+.call-mark[data-kind="database"] { --kind: #9fb0f5; }
+.call-mark[data-kind="font"] { --kind: #cbb0bd; }
+/* The plain icons take the same column as the marks. */
+.call-head > .icon:first-child { margin: 0 2px; }
 .call-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px; margin-left: -8px; cursor: pointer; font-size: var(--t-ui); border-radius: var(--r-sm); }
 .call-head > .icon:first-child { color: var(--faint); }
 .call-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

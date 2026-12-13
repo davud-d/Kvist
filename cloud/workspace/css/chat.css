@@ -152,16 +152,56 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 /* A known language: its short name in its colour on a tint of it; each colour is a light/dark pair that reads on the card. */
 .file-mark.lang { color: var(--kind); background: color-mix(in srgb, var(--kind) 15%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kind) 30%, transparent); font-family: var(--font-code); font-size: 12px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; }
 .file-mark.lang[data-length="4"] { font-size: 10px; }
-.file-mark[data-kind="rust"] { --kind: light-dark(#a8420f, #f2a06c); }
-.file-mark[data-kind="python"] { --kind: light-dark(#2f6aa3, #7db4ea); }
-.file-mark[data-kind="typescript"] { --kind: light-dark(#2a6cb8, #6faaf0); }
-.file-mark[data-kind="javascript"] { --kind: light-dark(#8a6d00, #ecd055); }
-.file-mark[data-kind="html"] { --kind: light-dark(#c2401a, #f38a63); }
-.file-mark[data-kind="css"] { --kind: light-dark(#6a3db0, #b693f2); }
-.file-mark[data-kind="c"] { --kind: light-dark(#4a5893, #a2afe4); }
-.file-mark[data-kind="csharp"] { --kind: light-dark(#257a17, #76d462); }
-.file-mark[data-kind="cpp"] { --kind: light-dark(#b0215a, #f077a6); }
-.file-mark[data-kind="asm"] { --kind: light-dark(#6e5020, #d4ad6e); }
+.file-mark[data-kind="rust"], .call-mark[data-kind="rust"] { --kind: light-dark(#a8420f, #f2a06c); }
+.file-mark[data-kind="python"], .call-mark[data-kind="python"] { --kind: light-dark(#2f6aa3, #7db4ea); }
+.file-mark[data-kind="typescript"], .call-mark[data-kind="typescript"] { --kind: light-dark(#2a6cb8, #6faaf0); }
+.file-mark[data-kind="javascript"], .call-mark[data-kind="javascript"] { --kind: light-dark(#8a6d00, #ecd055); }
+.file-mark[data-kind="html"], .call-mark[data-kind="html"] { --kind: light-dark(#c2401a, #f38a63); }
+.file-mark[data-kind="css"], .call-mark[data-kind="css"] { --kind: light-dark(#6a3db0, #b693f2); }
+.file-mark[data-kind="c"], .call-mark[data-kind="c"] { --kind: light-dark(#4a5893, #a2afe4); }
+.file-mark[data-kind="csharp"], .call-mark[data-kind="csharp"] { --kind: light-dark(#257a17, #76d462); }
+.file-mark[data-kind="cpp"], .call-mark[data-kind="cpp"] { --kind: light-dark(#b0215a, #f077a6); }
+.file-mark[data-kind="asm"], .call-mark[data-kind="asm"] { --kind: light-dark(#6e5020, #d4ad6e); }
+.file-mark[data-kind="go"], .call-mark[data-kind="go"] { --kind: light-dark(#00707f, #5fd3e6); }
+.file-mark[data-kind="java"], .call-mark[data-kind="java"] { --kind: light-dark(#a5401c, #f0906a); }
+.file-mark[data-kind="kotlin"], .call-mark[data-kind="kotlin"] { --kind: light-dark(#6f3fc4, #b99bff); }
+.file-mark[data-kind="swift"], .call-mark[data-kind="swift"] { --kind: light-dark(#c03a14, #ff8b63); }
+.file-mark[data-kind="ruby"], .call-mark[data-kind="ruby"] { --kind: light-dark(#a81c22, #f4787d); }
+.file-mark[data-kind="php"], .call-mark[data-kind="php"] { --kind: light-dark(#4f5592, #a9b0ee); }
+.file-mark[data-kind="shell"], .call-mark[data-kind="shell"] { --kind: light-dark(#2f6f2a, #8fd486); }
+.file-mark[data-kind="sql"], .call-mark[data-kind="sql"] { --kind: light-dark(#8a5a00, #e8b45a); }
+.file-mark[data-kind="lua"], .call-mark[data-kind="lua"] { --kind: light-dark(#2d3f9e, #8ea0ff); }
+.file-mark[data-kind="dart"], .call-mark[data-kind="dart"] { --kind: light-dark(#046a8c, #62c8ee); }
+.file-mark[data-kind="scala"], .call-mark[data-kind="scala"] { --kind: light-dark(#a32a33, #f2848c); }
+.file-mark[data-kind="r"], .call-mark[data-kind="r"] { --kind: light-dark(#25609c, #84b8ee); }
+.file-mark[data-kind="zig"], .call-mark[data-kind="zig"] { --kind: light-dark(#8c5a00, #f2ae45); }
+.file-mark[data-kind="haskell"], .call-mark[data-kind="haskell"] { --kind: light-dark(#5a4a86, #b7a6e8); }
+.file-mark[data-kind="elixir"], .call-mark[data-kind="elixir"] { --kind: light-dark(#6b3f7d, #c99be0); }
+.file-mark[data-kind="clojure"], .call-mark[data-kind="clojure"] { --kind: light-dark(#3f7322, #97d071); }
+.file-mark[data-kind="perl"], .call-mark[data-kind="perl"] { --kind: light-dark(#3b5578, #9bb6dc); }
+.file-mark[data-kind="vue"], .call-mark[data-kind="vue"] { --kind: light-dark(#1f7a54, #63d3a2); }
+.file-mark[data-kind="svelte"], .call-mark[data-kind="svelte"] { --kind: light-dark(#bd3b0c, #ff8a5c); }
+.file-mark[data-kind="notebook"], .call-mark[data-kind="notebook"] { --kind: light-dark(#b4530a, #f7a35c); }
+.file-mark[data-kind="json"], .call-mark[data-kind="json"] { --kind: light-dark(#7a6a10, #d9cc6a); }
+.file-mark[data-kind="yaml"], .call-mark[data-kind="yaml"] { --kind: light-dark(#8d2f6b, #e58ac4); }
+.file-mark[data-kind="config"], .call-mark[data-kind="config"] { --kind: light-dark(#575f6b, #adb6c4); }
+.file-mark[data-kind="xml"], .call-mark[data-kind="xml"] { --kind: light-dark(#2f7265, #7fd0c0); }
+.file-mark[data-kind="markdown"], .call-mark[data-kind="markdown"] { --kind: light-dark(#3d5a80, #9dbbe0); }
+.file-mark[data-kind="text"], .call-mark[data-kind="text"] { --kind: light-dark(#575f6b, #adb6c4); }
+.file-mark[data-kind="diff"], .call-mark[data-kind="diff"] { --kind: light-dark(#2f6f2a, #8fd486); }
+.file-mark[data-kind="lock"], .call-mark[data-kind="lock"] { --kind: light-dark(#6e5a20, #cdb873); }
+.file-mark[data-kind="pdf"], .call-mark[data-kind="pdf"] { --kind: light-dark(#b3261e, #ff7b72); }
+.file-mark[data-kind="word"], .call-mark[data-kind="word"] { --kind: light-dark(#1f5fb0, #78aef5); }
+.file-mark[data-kind="binary"], .call-mark[data-kind="binary"] { --kind: light-dark(#575f6b, #adb6c4); }
+.file-mark[data-kind="docker"], .call-mark[data-kind="docker"] { --kind: light-dark(#1668b5, #6cb8f7); }
+.file-mark[data-kind="image"], .call-mark[data-kind="image"] { --kind: light-dark(#7a3da8, #c79bf0); }
+.file-mark[data-kind="video"], .call-mark[data-kind="video"] { --kind: light-dark(#a8285a, #f282ac); }
+.file-mark[data-kind="audio"], .call-mark[data-kind="audio"] { --kind: light-dark(#00766c, #5fd6c6); }
+.file-mark[data-kind="archive"], .call-mark[data-kind="archive"] { --kind: light-dark(#80620f, #d9b75c); }
+.file-mark[data-kind="deck"], .call-mark[data-kind="deck"] { --kind: light-dark(#b6401a, #ff996d); }
+.file-mark[data-kind="sheet"], .call-mark[data-kind="sheet"] { --kind: light-dark(#1d7a45, #6fd39a); }
+.file-mark[data-kind="database"], .call-mark[data-kind="database"] { --kind: light-dark(#47589c, #9fb0f5); }
+.file-mark[data-kind="font"], .call-mark[data-kind="font"] { --kind: light-dark(#6a5560, #cbb0bd); }
 /* Where there is a pointer, the download button shows only on the card under it (or focused); a touch screen keeps it. */
 @media (hover: hover) and (pointer: fine) {
   .file-card .btn.icon-only { opacity: 0; transition: opacity var(--d-hover) ease; }
@@ -202,6 +242,15 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 
 /* One call: a row, not a card. */
 .item-call { border-radius: var(--r-sm); }
+.call-mark { display: inline-grid; place-items: center; flex: none; min-width: 20px; color: var(--kind); font-family: var(--font-code); font-size: 10px; font-weight: 700; letter-spacing: -0.02em; line-height: 16px; white-space: nowrap; }
+.call-mark[data-length="4"] { font-size: 8.5px; }
+.picture { display: grid; justify-items: start; }
+.picture img { display: block; max-width: 100%; max-height: 320px; border-radius: var(--r-sm); }
+.picture + .diff { margin-top: 8px; }
+.picture-note { color: var(--dim); font-size: var(--t-sm); }
+.item-artifact .picture { cursor: pointer; }
+/* The plain icons take the same column as the marks. */
+.call-head > .icon:first-child { margin: 0 2px; }
 .call-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px; margin-left: -8px; cursor: pointer; font-size: var(--t-ui); border-radius: var(--r-sm); }
 .call-head > .icon:first-child { color: var(--faint); }
 .call-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -376,7 +425,6 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .command-name { font-family: var(--font-code); font-size: 13px; }
 .command-about { color: var(--dim); font-size: var(--t-sm); }
 
-.file-mark[data-kind="deck"] { --kind: light-dark(#b6401a, #ff996d); }
 .deck { flex: 1; min-height: 0; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
 .deck:focus-visible { outline-offset: -2px; }
 .deck-status, .deck-controls, .deck-stage { display: flex; align-items: center; justify-content: center; gap: var(--s3); }

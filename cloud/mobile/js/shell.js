@@ -4,6 +4,7 @@
 import { account, changed, onAccount, refresh } from "./account.js";
 import { api, post } from "./api.js";
 import { createChat } from "./chat.js";
+import { setPictureTask } from "./web/pictures.js";
 import { createComposer } from "./composer.js";
 import { dialogFor } from "./dialogs.js";
 import { fill, h, icon } from "./dom.js";
@@ -91,6 +92,7 @@ export function startShell(root, { go, onAuth }) {
 
   /** {kind: "new", projectId} or {kind: "session", publicId, task, feed, stream, link}. */
   let view = { kind: "new", projectId: "" };
+  setPictureTask(() => view.task?.id);
   // Every opening of a screen takes a number; an answer that arrives after a later opening is for a screen gone.
   let opening = 0;
 
