@@ -792,9 +792,8 @@ class JournalingUI:
         self._forward("print_tool_mode", mode, reason)
 
     def print_session_title(self, session: str, title: str) -> None:
-        # Fires from the background title-generation thread, strictly after
-        # the turn that started it has already ended — never routed through
-        # the journal (turn-scoped and inactive by then), only forwarded live.
+        # Title updates can outlive their turn. Forward live without recording
+        # obsolete titles in the conversation journal.
         self._forward("print_session_title", session, title)
 
     def print_session_ended(self, payload: dict) -> None:

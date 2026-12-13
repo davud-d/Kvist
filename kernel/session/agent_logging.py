@@ -28,6 +28,7 @@ from kernel.session.session_events import (
     delete_native_conversation,
     journal_size,
 )
+from kernel.session.session_titler import REVIEW_TURNS, TitleReview, conversation_turns
 from kernel.session.session_usage import UsageTotals
 
 _SESSION_VERSION = 1
@@ -615,42 +616,35 @@ def save_session(self) -> None:
     save_active_session(self, session)
 
 
-def store_session_title(self, session: str, title: str) -> None:
-    """Persist a generated title for *session* directly on disk.
+class _ObsoleteTitle(Exception):
+    """Abort the locked update without rewriting or recreating a session."""
 
-    Targets the session by name rather than ``self.current_session``: title
-    generation runs on a background thread, and the user may have switched
-    (or even deleted) sessions by the time it finishes. A title is never
-    written over one the session already has (generated or manual) — set by
-    ``update``, so this is safe to call even if two generations somehow race.
-    A missing session (deleted meanwhile) is silently skipped: there is
-    nothing left to title.
-    """
-    state_path = get_state_path(self, session)
-    try:
-        if not _read_json_object(state_path, boundary=session_root(self)):
-            return  # Session was deleted (or never saved) before this landed.
-    except JsonStorageError:
-        return
 
+def store_session_title(self, session: str, title: str, review: TitleReview | None = None) -> bool:
+    """Publish only if the session still belongs to this generation window."""
     def update(existing: dict[str, Any]) -> dict[str, Any]:
-        if not existing:
-            return existing
-        if existing.get("title_manual") or (
-            isinstance(existing.get("title"), str) and existing["title"].strip()
-        ):
-            return existing
+        if not existing or existing.get("title_manual") or existing.get("title") == title:
+            raise _ObsoleteTitle
+        if not review and existing.get("title"):
+            raise _ObsoleteTitle
+        turns = conversation_turns(
+            existing.get("session_history", []), set(existing.get("messages", {}).get("user_ids", []))
+        )
+        count = len(review.turns) if review else 0
+        if len(turns) >= count + REVIEW_TURNS or (review and turns[:count] != review.turns):
+            raise _ObsoleteTitle
         existing["title"] = title
         return existing
 
     try:
-        update_json_object(state_path, update, boundary=session_root(self))
-    except JsonStorageError:
-        return
-    if session == getattr(self, "current_session", None) and not getattr(
-        self, "_title_manual", False
-    ):
+        update_json_object(get_state_path(self, session), update, boundary=session_root(self))
+    except (_ObsoleteTitle, JsonStorageError):
+        return False
+    if session == self.current_session:
+        if self._title_manual:
+            return False
         self._session_title = title
+    return True
 
 
 def rename_session(self, title: str) -> None:

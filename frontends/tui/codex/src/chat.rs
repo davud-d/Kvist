@@ -161,6 +161,7 @@ pub(crate) struct Chat {
     pet: Option<Pet>,
     /// The footer's status line: the model and its effort (once the core said), the session's title.
     model_label: String,
+    session_name: String,
     session_title: String,
 }
 
@@ -208,6 +209,7 @@ impl Chat {
             write_labels: HashMap::new(),
             pet,
             model_label: String::new(),
+            session_name: String::new(),
             session_title: String::new(),
         }
     }
@@ -416,7 +418,13 @@ impl Chat {
 
     pub(crate) fn on_core_event(&mut self, event: &Value) {
         let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        match text("type").as_str() {
+        let kind = text("type");
+        if matches!(kind.as_str(), "hello" | "session") {
+            self.session_name = text("session");
+            self.session_title = text("title");
+            self.refresh_status_line();
+        }
+        match kind.as_str() {
             "hello" => self.on_hello(event),
             "manifest" => self.on_manifest(event),
             "wake" => self.on_turn_started(),
@@ -440,7 +448,7 @@ impl Chat {
             "input_closed" => self.bottom_pane.close_request(&text("request_id")),
             "command_result" => self.on_command_result(event),
             "session" => self.on_session(event),
-            "session_title" => {
+            "session_title" if text("session") == self.session_name => {
                 self.session_title = text("title");
                 self.refresh_status_line();
             }
@@ -911,6 +919,19 @@ mod tests {
             .collect();
         assert!(lines[0].contains(strings().added) && lines[0].contains("+2"), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("one")) && !lines.iter().any(|l| l.contains("b/b.py")), "{lines:?}");
+    }
+
+    #[test]
+    fn titles_follow_only_the_active_session() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, false, PathBuf::from("/w"), false);
+        chat.on_core_event(&json!({"type":"session", "session":"one", "title":"First"}));
+        assert_eq!(chat.session_title, "First");
+        chat.on_core_event(&json!({"type":"session_title", "session":"one", "title":"Updated"}));
+        assert_eq!(chat.session_title, "Updated");
+        chat.on_core_event(&json!({"type":"session", "session":"two", "title":"Second"}));
+        chat.on_core_event(&json!({"type":"session_title", "session":"one", "title":"Late"}));
+        assert_eq!(chat.session_title, "Second");
     }
 
     /// Every goal waits for this question on a folder whose `.kvist` is not Kvist's own: the early hello has no

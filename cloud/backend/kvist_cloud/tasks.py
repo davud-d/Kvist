@@ -65,7 +65,7 @@ def apply_event(task: Task, event: dict) -> None:
     # A chat title can arrive after turn_end. Keep any name already chosen by the owner.
     if kind == "session_title":
         title = event.get("title")
-        if not task.title and isinstance(title, str):
+        if not task.title_manual and isinstance(title, str) and title.strip():
             task.title = " ".join(title.split())[:MAX_TITLE].rstrip()
         return
     if kind == "wake" and task.status == TaskStatus.DONE:
@@ -443,6 +443,7 @@ def rename_task(
     if len(title) > MAX_TITLE:
         raise ApiError(400, "title_too_long", "Make the name shorter. / Сделай название короче.")
     task.title = title
+    task.title_manual = bool(title)
     db.commit()
     return task_payload(db, task)
 

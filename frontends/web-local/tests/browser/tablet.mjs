@@ -93,6 +93,23 @@ await scenario('the shape follows the window: phone, upright tablet, tablet lyin
     assert.equal(await layout(page), 'narrow', 'wide but short is still a phone');
 });
 
+await scenario('the open chat follows repeated title updates', async page => {
+    await page.addInitScript(() => {
+        window.EventSource = class {
+            constructor() { window.stream = this; }
+            close() {}
+        };
+    });
+    await open(page, sel('review'));
+    for (const title of ['First topic', 'Updated topic']) {
+        await page.evaluate(({ title, workspace }) => {
+            const event = { type: 'session_title', session: 'review', title };
+            window.stream.onmessage({ data: JSON.stringify({ server_id: 'local', workspace, session: 'review', event }) });
+        }, { title, workspace: fx.workspace });
+        await page.waitForFunction(expected => document.querySelector('#chat-title').textContent === expected, title, { timeout: 2000 });
+    }
+});
+
 await scenario('lying down: sessions, conversation and desk side by side; the open session is marked', async page => {
     await open(page, sel('review'));
     for (const selector of ['#home', '#chat', '#desk']) assert.equal(await page.locator(selector).isVisible(), true, selector);

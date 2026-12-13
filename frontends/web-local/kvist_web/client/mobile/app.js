@@ -131,7 +131,9 @@ function paint() {
 
 function paintHeader() {
     const item = sessionItem(app.selection);
-    $('#chat-title').textContent = app.feedState.meta.session_title || item?.title || t('untitled');
+    const update = app.feedState.meta.session_title;
+    const title = update?.session === app.selection.session ? update.title : '';
+    $('#chat-title').textContent = title || item?.title || t('untitled');
     $('#chat-state').textContent = stateWord(app.execution);
     $('#chat-state').dataset.state = app.execution;
     const busy = BUSY.has(app.execution);

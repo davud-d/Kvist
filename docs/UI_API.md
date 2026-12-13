@@ -229,7 +229,7 @@ Every event is a JSON object with a `"type"` field. Outbound (core → frontend)
 | `wake` | — | `--frontend stdio-multi --wake` only: the core starts a turn nobody typed, because helpers or background jobs an answered turn left running ended on their own (see "Wake-ups" below). The turn's events follow, then `turn_end`. It has no request text: its `job_notice` and `helper` events say what ended. |
 | `session` | `session:str, has_checkpoint:bool`; optional `closed:true, closed_notice:str, title:str` | `--frontend stdio-multi` only: the first event of a `resume` turn — the session the interrupted run continues in, which may differ from the one in `hello` — and the session a `session`/`new` command switched to (§8c), and the real session after a `state_pending` hello. `closed` and `closed_notice` are present only for a session `end_session` closed (§8a, "Closed sessions"): show `closed_notice` in place of the input box. `title` is what the session list calls it (the stored title, else one from its first message); absent for a session with nothing in it. |
 | `session_ended` | `session_id:str, warned_msg_id:int, closed_msg_id:int, reason:str, closed_notice:str` | the model closed the conversation for good with `end_session` (§8a, "Closed sessions"). Sent during the turn, before its `final`, which carries the closing words for the person. `session_id` is the session name; `warned_msg_id`/`closed_msg_id` are the numbers of the person's messages that got the warning and that closed it; `reason` is the model's one-line reason, for logs rather than for the person; `closed_notice` is the core's text for the place of the input box, in the session's language. Recorded in the session's journal. |
-| `session_title` | `session:str, title:str` | a session's title became known: generated in the background right after the first batch of actions (from the user's message alone) or, when the turn ends before that, from the first completed turn (see §8a), or set by hand with the `rename` command (§8c). Additive, out-of-band — it can arrive well after the turn's `turn_end`, and `session` may name a different session than the one currently active if the user switched sessions while generation was still running. |
+| `session_title` | `session:str, title:str` | Replace the displayed title for this session on every update, including background revisions (§8a) and manual `rename` (§8c). Additive, out-of-band — it can arrive well after the turn's `turn_end`, and `session` may name a different session than the one currently active if the user switched sessions while generation was still running. |
 | `command_result` | `name:str, ok:bool, message:str, effects:object` | `--frontend stdio-multi` only: the outcome of an inbound `command` message (§8c). It is the last event of that command; **no `turn_end` follows it**. |
 
 **Background shell commands.** `run_shell` accepts an optional `background: true`. The call then returns at once with a job id instead of the command's output, the process keeps running, and its life shows as `job_started` / `job_output` / `job_finished` events. Two further `action_type` values appear in `step` and `action_result`: `job_output` (args `{job_id, wait?}`: read the job's new output, or wait up to `wait` seconds for it to end) and `job_stop` (args `{job_id}`: stop the job). The model's reads of a job are separate calls and do not change the job's events. A turn that ends any way but a final answer (stop all, an error, a limit) kills every job still running; so does a final answer when the frontend did not pass `--wake`.
@@ -430,12 +430,19 @@ that starts its own core keeps calling the core.
 **Session titles.** The `title` in each `status`/`list` item above is derived
 fresh on every call (first goal / first chat message / checkpoint goal, or the
 session name). Separately, the core also generates and *stores* a short title
-in the session document itself: once, in the background, as soon as the first
+in the session document itself. It first names the session in the background, as soon as the first
 batch of actions has run (the model sees the user's message alone) or, when the
 turn ends before that, from the first completed turn (the goal plus the first
 20 lines of the reply). A model that does not answer in
 time falls back to the user's own first message, cut to 40 characters at a
-word boundary, so a session is never left untitled. `rename` (§8c) sets one by
+word boundary, so a session is never left untitled.
+
+After every ten messages (five completed user requests and five final replies),
+the background title model (`title_model` or the provider's fast model) reviews
+the current title and excerpts from every exchange in order. Tool output,
+runtime wake-ups and interrupted turns do not count. The model is asked to keep
+the title unless the topic has changed substantially. Failed reviews leave it
+unchanged. `rename` (§8c) sets one by
 hand and blocks the background generation for that session from then on. The
 stored title (or the same fallback, computed on the fly for a session that
 predates this or has none stored yet) is what the interactive `session`

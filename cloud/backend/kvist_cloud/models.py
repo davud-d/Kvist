@@ -226,6 +226,7 @@ class Task(Base):
     goal: Mapped[str] = mapped_column(Text)
     # Generated or named by the person; empty means the page shows the first line of the goal.
     title: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    title_manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     repo_url: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(20), default=TaskStatus.QUEUED, index=True)
     # Why it is paused or failed: hours_exhausted, provider_unavailable, invalid_key, ...

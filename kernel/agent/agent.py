@@ -135,7 +135,9 @@ from kernel.context.system_context import (
 )
 from kernel.sandbox.self_info import ancestor_chain, describe_host, detect_host
 from kernel.session.session_events import JournalingUI, SessionJournal
-from kernel.session.session_titler import GENERATION_TIMEOUT_SECONDS, generate_session_title
+from kernel.session.session_titler import (
+    GENERATION_TIMEOUT_SECONDS, REVIEW_TURNS, TitleReview, conversation_turns, generate_session_title, is_conversation_turn,
+)
 from kernel.config import self_update
 from kernel.tray.tray_link import TrayLink, is_terminal_host
 from kernel.protocol.ui import AgentUI
@@ -511,24 +513,29 @@ class LocalAgent:
         assert isinstance(safe_entry, dict)
         self._session_history.append(safe_entry)
         self.save_session()
-        # Fallback for a turn that ended before its first action batch ran
-        # (a chat reply, an immediate answer): name the brand-new session now.
-        if len(self._session_history) == 1 and not stopped_by_user:
-            self._request_session_title(user_goal, result)
+        if stopped_by_user or self._title_manual or self.is_helper:
+            return
+        user_ids = set(self._message_ledger["user_ids"])
+        if not is_conversation_turn(safe_entry, user_ids):
+            return
+        turns = conversation_turns(self._session_history, user_ids)
+        if len(turns) == 1:
+            self._request_session_title(*turns[0])
+        elif len(turns) % REVIEW_TURNS == 0:
+            review = TitleReview(self._session_title, turns)
+            self._start_title_generation(self.current_session, "", "", review)
 
     def _request_session_title(self, user_goal: str, agent_reply: str = "") -> None:
-        """Start naming the active session once, unless it already has a title."""
-        if (
-            self._title_manual
-            or self._session_title
-            or self._title_requested_for == self.current_session
-        ):
+        """Start the initial title once, including the early checkpoint path."""
+        if self._title_manual or self._session_title or self.is_helper or self._title_requested_for == self.current_session:
+            return
+        if self._state.message_id and self._state.message_id not in self._message_ledger["user_ids"]:
             return
         self._title_requested_for = self.current_session
         self._start_title_generation(self.current_session, user_goal, agent_reply)
 
     def _start_title_generation(
-        self, session_name: str, user_goal: str, agent_reply: str
+        self, session_name: str, user_goal: str, agent_reply: str, review: TitleReview | None = None
     ) -> None:
         """Spawn the title-generation call on its own thread.
 
@@ -542,7 +549,7 @@ class LocalAgent:
             return
         thread = threading.Thread(
             target=self._generate_and_store_title,
-            args=(session_name, user_goal, agent_reply),
+            args=(session_name, user_goal, agent_reply, review),
             daemon=True,
             name="kvist-session-title",
         )
@@ -555,7 +562,7 @@ class LocalAgent:
             self._title_thread.join(timeout=GENERATION_TIMEOUT_SECONDS + 1)
 
     def _generate_and_store_title(
-        self, session_name: str, user_goal: str, agent_reply: str
+        self, session_name: str, user_goal: str, agent_reply: str, review: TitleReview | None = None
     ) -> None:
         ui = self._ui
         title = generate_session_title(
@@ -563,9 +570,13 @@ class LocalAgent:
             self.config,
             user_goal,
             agent_reply,
+            review=review,
             report=lambda message: ui.debug_print(f"[title] {message}"),
         )
-        self._store_session_title(session_name, title)
+        if not title or (review and title == review.current):
+            return
+        if not self._store_session_title(session_name, title, review):
+            return
         notify = getattr(ui, "print_session_title", None)
         if notify is not None:
             notify(session_name, title)

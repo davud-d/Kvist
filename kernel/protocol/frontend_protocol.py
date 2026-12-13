@@ -1170,9 +1170,8 @@ class ToolModeEvent:
 
 @dataclass(slots=True)
 class SessionTitleEvent:
-    """A session's title became known: generated in the background from its
-    first completed turn, or set by hand with /rename (session_titler.py,
-    agent_logging.rename_session). ``session`` names the session the title
+    """A title was generated, revised in the background or set with /rename.
+    ``session`` names the session the title
     belongs to, which may differ from the one currently active."""
 
     session: str

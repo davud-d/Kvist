@@ -78,9 +78,7 @@ def test_store_session_title_never_overwrites_a_manual_title(agent_factory):
     assert agent._session_title == "My custom title"
 
 
-def test_resumed_session_with_existing_history_never_starts_generation(agent_factory):
-    """A session loaded with history already in it (the /resume case) must
-    never trigger generation — only a brand-new session's first turn does."""
+def test_resuming_does_not_restart_the_initial_generation(agent_factory):
     agent = agent_factory()
     agent._session_history = [{"goal": "earlier turn", "role": "coder", "result": "ok"}]
     calls: list[tuple] = []
@@ -121,3 +119,79 @@ def test_early_request_respects_a_manual_title(agent_factory):
     agent._request_session_title("fix the login bug")
 
     assert calls == []
+
+
+def test_reviews_use_every_exchange_across_resume_and_ignore_runtime_activity(agent_factory, monkeypatch):
+    from kernel.plan.end_session import next_message_id
+
+    agent = agent_factory()
+    agent._session_title = "Initial"
+    for i in range(4):
+        agent._state.message_id = next_message_id(agent, from_person=True)
+        agent._add_to_session_history(f"question {i}", "coder", f"answer {i}")
+    agent._state.message_id = next_message_id(agent, from_person=False)
+    agent._add_to_session_history("wake", "coder", "background")
+    agent._add_to_session_history("cancelled", "chat", "stopped", stopped_by_user=True)
+    agent._session_history.append({"goal": "service", "role": "tool", "result": "tool output"})
+    agent.save_session()
+
+    agent = agent_factory(fast_model="flash", smart_model="expensive")
+    agent._load_session()
+    monkeypatch.setenv("AGENT_SESSION_TITLES", "1")
+    events = []
+    agent._ui.print_session_title = lambda name, title: events.append((name, title))
+    agent.client.content = "KEEP"
+    for i in range(4, 10):
+        agent._state.message_id = next_message_id(agent, from_person=True)
+        agent._state.step_logs = [{"command": "tool output"}]
+        agent._add_to_session_history(f"question {i}", "chat", f"answer {i}")
+        agent.wait_for_session_title()
+        assert len(agent.client.requests) == (i + 1) // 5
+        if i == 4:
+            assert events == []
+            assert agent._session_title == "Initial"
+            agent.client.content = "New topic"
+
+    request = agent.client.requests[-1]
+    assert request["model"] == "flash"
+    prompt = json.loads(request["messages"][-1]["content"])
+    assert prompt["current_title"] == "Initial"
+    assert prompt["conversation"] == [{"user": f"question {i}", "assistant": f"answer {i}"} for i in range(10)]
+    assert events == [(agent.current_session, "New topic")]
+    assert _read_session(agent, agent.current_session)["title"] == "New topic"
+
+
+def test_manual_rename_during_review_blocks_write_and_notification(agent_factory):
+    agent = agent_factory()
+    agent._session_title = "Initial"
+    requests = []
+    events = []
+    agent._start_title_generation = lambda *args: requests.append(args)
+    agent._ui.print_session_title = lambda *args: events.append(args)
+    for _ in range(5):
+        agent._add_to_session_history("question", "chat", "answer")
+    agent.rename_session("Mine")
+    agent.client.content = "Late"
+    agent._generate_and_store_title(*requests[0])
+    for _ in range(5):
+        agent._add_to_session_history("question", "chat", "answer")
+    assert len(requests) == 1
+    assert events == []
+    assert agent._session_title == _read_session(agent, agent.current_session)["title"] == "Mine"
+
+
+def test_obsolete_review_and_empty_reply_leave_current_title_alone(agent_factory):
+    agent = agent_factory()
+    agent._session_title = "Initial"
+    requests = []
+    events = []
+    agent._start_title_generation = lambda *args: requests.append(args)
+    agent._ui.print_session_title = lambda *args: events.append(args)
+    for _ in range(10):
+        agent._add_to_session_history("question", "chat", "answer")
+    agent.client.content = ""
+    agent._generate_and_store_title(*requests[1])
+    agent.client.content = "Obsolete"
+    agent._generate_and_store_title(*requests[0])
+    assert events == []
+    assert agent._session_title == _read_session(agent, agent.current_session)["title"] == "Initial"

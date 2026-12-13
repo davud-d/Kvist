@@ -401,6 +401,8 @@ def test_generated_title_reaches_list_and_open_session(client_factory, engine, f
             assert (update["task"]["title"], update["task"]["status"]) == ("Про квазары", expected)
         assert client.get("/api/tasks").json()[0]["title"] == "Про квазары"
         assert client.get(f"/api/sessions/{task['public_id']}").json()["title"] == "Про квазары"
+        relay(ws, task_id, {"type": "session_title", "session": "core", "title": "New topic"})
+        eventually(lambda: client.get("/api/tasks").json()[0]["title"] == "New topic")
         client.patch(f"/api/tasks/{task_id}", json={"title": "Mine"})
         relay(ws, task_id, {"type": "session_title", "session": "core", "title": "Late"})
         events_url = f"/api/tasks/{task_id}/events"
@@ -416,7 +418,6 @@ def test_title_migration_recovers_only_unnamed_sessions(database_url, db):
     from kvist_cloud.models import TaskEvent
 
     config = alembic_config(database_url)
-    command.downgrade(config, "0022")
     user = make_user(db)
     machine = make_machine(db, user)
     for name in ("", "Mine"):
@@ -424,5 +425,7 @@ def test_title_migration_recovers_only_unnamed_sessions(database_url, db):
         task.title = name
         db.add(TaskEvent(task_id=task.id, seq=1, type="session_title", payload={"title": "Generated"}))
     db.commit()
-    command.upgrade(config, "0023")
+    command.downgrade(config, "0022")
+    command.upgrade(config, "head")
     assert list(db.scalars(select(Task.title).order_by(Task.id))) == ["Generated", "Mine"]
+    assert list(db.scalars(select(Task.title_manual).order_by(Task.id))) == [False, True]
