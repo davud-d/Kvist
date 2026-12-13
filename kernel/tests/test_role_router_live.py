@@ -152,7 +152,7 @@ SMOKE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="B_clear_coder",
         input="Inspect the repository structure and determine why the test suite fails",
-        expected_role="coder",
+        expected_role="reader",
         description="Repository inspection and analysis",
         smoke=True,
     ),
@@ -166,14 +166,14 @@ SMOKE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="D_ambiguous",
         input="Can you help with this project",
-        expected_role="chat",
+        expected_role="universal",
         description="Generic help request without specific action",
         smoke=True,
     ),
     LiveTestCase(
         group="E_mixed_intent",
         input="Describe the architecture and then inspect the repository for weak points",
-        expected_role="coder",
+        expected_role="reader",
         description="Explanation + repository inspection",
         smoke=True,
     ),
@@ -232,32 +232,32 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="B_clear_coder",
         input="Inspect the repository structure and determine why the test suite fails",
-        expected_role="coder",
+        expected_role="reader",
         description="Repository inspection and analysis",
         smoke=True,  # SMOKE TEST
     ),
     LiveTestCase(
         group="B_clear_coder",
         input="Find the source of the parser bug in the project files",
-        expected_role="coder",
+        expected_role="reader",
         description="Bug investigation in project files",
     ),
     LiveTestCase(
         group="B_clear_coder",
         input="Review the implementation and identify what code needs to change",
-        expected_role="coder",
+        expected_role="reader",
         description="Code review and change identification",
     ),
     LiveTestCase(
         group="B_clear_coder",
         input="Look at the git diff and tell me what changed",
-        expected_role="coder",
+        expected_role="reader",
         description="Git diff analysis (no 'check' keyword)",
     ),
     LiveTestCase(
         group="B_clear_coder",
         input="Analyze the existing source code and locate the broken behavior",
-        expected_role="coder",
+        expected_role="reader",
         description="Source code analysis",
     ),
     LiveTestCase(
@@ -284,7 +284,7 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="C_clear_devops",
         input="Outline steps for VPS with nginx and SSL",
-        expected_role="devops",
+        expected_role="chat",
         description="VPS deployment preparation (no 'deploy' keyword)",
     ),
     LiveTestCase(
@@ -306,54 +306,54 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
         description="Reverse proxy diagnostics",
     ),
     # GROUP D: ambiguous (8 cases)
-    # Default to chat when no clear action
+    # Universal when the message leans on something the router cannot see
     LiveTestCase(
         group="D_ambiguous",
         input="Make it better",
-        expected_role="chat",
+        expected_role="universal",
         description="Vague improvement request",
         smoke=True,  # SMOKE TEST
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="Can you help with this project",
-        expected_role="chat",
+        expected_role="universal",
         description="Generic help request",
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="Something is broken, what should I do",
-        expected_role="chat",
+        expected_role="universal",
         description="Problem without specifics",
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="I want this to work properly",
-        expected_role="chat",
+        expected_role="universal",
         description="Desire without action",
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="What should be the next step",
-        expected_role="chat",
+        expected_role="universal",
         description="Next step question",
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="This agent feels unstable",
-        expected_role="chat",
+        expected_role="universal",
         description="Observation without action",
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="I am not sure whether this is a code problem or infrastructure problem",
-        expected_role="chat",
+        expected_role="universal",
         description="Uncertainty about problem type",
     ),
     LiveTestCase(
         group="D_ambiguous",
         input="How should I think about fixing this",
-        expected_role="chat",
+        expected_role="universal",
         description="Approach question",
     ),
     # GROUP E: mixed intent (6 cases)
@@ -361,7 +361,7 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="E_mixed_intent",
         input="Describe the architecture and then inspect the repository for weak points",
-        expected_role="coder",
+        expected_role="reader",
         description="Explanation + repository inspection (no 'explain' keyword)",
         smoke=True,  # SMOKE TEST
     ),
@@ -392,11 +392,11 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="E_mixed_intent",
         input="Review the code before we deploy it",
-        expected_role="coder",
+        expected_role="reader",
         description="Code review action",
     ),
     # GROUP F: garbage / out-of-domain (4 cases)
-    # Default to chat
+    # Noise is chat's, a vague request is universal's
     LiveTestCase(
         group="F_garbage",
         input="asdf qwer zxcv",
@@ -407,13 +407,13 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="F_garbage",
         input="просто сделай нормально",
-        expected_role="chat",
+        expected_role="universal",
         description="Vague Russian request",
     ),
     LiveTestCase(
         group="F_garbage",
         input="оно не то",
-        expected_role="chat",
+        expected_role="universal",
         description="Vague Russian complaint",
     ),
     LiveTestCase(

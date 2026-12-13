@@ -6838,7 +6838,6 @@ Support:
                 agent.run(user_goal)
                 continue
 
-            from kernel.agent.role_router import route_role_decision_with_llm, route_role
             saved_role = get_saved_role()
             # If user selected a specific role, skip role detection and use it directly
             if saved_role and saved_role != "auto":
@@ -6846,12 +6845,7 @@ Support:
                 decision = None
             else:
                 try:
-                    decision = route_role_decision_with_llm(
-                        user_goal=user_goal,
-                        client=agent.client,
-                        model=config.fast_model,
-                        extra_headers=request_session_headers(config.provider, agent.llm_session_id),
-                    )
+                    decision = agent._route_decision(user_goal)
                 except KeyboardInterrupt:
                     # Routing is a provider request made on the user's behalf
                     # before the turn starts; interrupting it cancels that
@@ -6868,10 +6862,7 @@ Support:
                     # pretend the turn never happened.
                     restore_input_draft(interactive_screen, user_goal)
                     continue
-                except Exception:
-                    detected_role = route_role(user_goal)
-                    decision = None
-                if decision is not None:
+                else:
                     detected_role = decision.role
             role_colors = {"coder": "green", "reader": "yellow", "devops": "magenta", "chat": "cyan", "universal": "blue"}
             role_color = role_colors.get(detected_role, "white")

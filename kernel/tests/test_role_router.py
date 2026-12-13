@@ -67,10 +67,10 @@ def _make_client(role: str = "chat", should_raise: bool = False,
 
 # ── Existing tests (must keep passing) ───────────────────────────
 
-def test_keyword_route_identifies_chat_and_devops():
-    assert route_role("explain how this works") == "chat"
+def test_keyword_route_never_picks_chat():
+    assert route_role("explain how this works") == "universal"
     assert route_role("deploy docker compose service") == "devops"
-    # No named file, no chat keyword, no action verb the coder list knows —
+    # No named file, no action verb the coder list knows —
     # this is the genuinely-unmatched catch-all, which is exactly what
     # "universal" (the current _DEFAULT_ROLE) exists for.
     assert route_role("change a function") == "universal"
@@ -242,25 +242,22 @@ class TestDirectCoderRuleDoesNotCallLLM:
         assert client.calls == 0
 
 
-class TestDirectChatRuleDoesNotCallLLM:
-    """Test 3: Direct chat rule fires → LLM is not called."""
+class TestOnlyTheModelChoosesChat:
+    """Test 3: no rule picks chat, whatever words the message is made of."""
 
-    def test_philosophy_is_chat(self, monkeypatch):
+    def test_two_question_words_still_ask_the_router(self, monkeypatch):
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
-        client = _make_client(role="coder")  # LLM would say coder, but direct wins
+        client = _make_client(role="universal")
         decision = route_role_decision_with_llm(
-            "Какова философия Python?",
+            "Объясни, как устроен этот проект",
             client=client,
             model="test-model",
         )
-        assert decision.role == "chat"
-        assert decision.source == "direct"
-        assert client.calls == 0, "LLM must NOT be called when direct rule matches"
+        assert decision.role == "universal"
+        assert decision.source == "llm"
+        assert client.calls == 1
 
     def test_difference_is_chat(self, monkeypatch):
-        # A single chat-pattern hit ("comparison question") is not enough to
-        # short-circuit on its own (see _DIRECT_CHAT_MIN_MATCHES) — it defers
-        # to the LLM router, which is the one asked here.
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(role="chat")
         decision = route_role_decision_with_llm(
@@ -273,7 +270,6 @@ class TestDirectChatRuleDoesNotCallLLM:
         assert client.calls == 1
 
     def test_what_is_is_chat(self, monkeypatch):
-        # Single "definition question" hit — deferred to the LLM router.
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(role="chat")
         decision = route_role_decision_with_llm(
@@ -286,7 +282,6 @@ class TestDirectChatRuleDoesNotCallLLM:
         assert client.calls == 1
 
     def test_explain_is_chat(self, monkeypatch):
-        # Single "explanation request" hit — deferred to the LLM router.
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(role="chat")
         decision = route_role_decision_with_llm(
@@ -354,25 +349,20 @@ class TestDirectDevopsRuleDoesNotCallLLM:
 class TestLLMErrorUsesKeywordFallback:
     """Test 5: LLM error → keyword fallback kicks in."""
 
-    def test_explain_docker_falls_back_to_chat(self, monkeypatch):
+    def test_a_question_falls_back_to_universal(self, monkeypatch):
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(should_raise=True, error_msg="router failed")
         decision = route_role_decision_with_llm(
-            "Объясни как работает Docker",
+            "Объясни, в чём суть замыканий",
             client=client,
             model="test-model",
         )
-        # "Объясни" is a direct chat rule, so it should match BEFORE LLM
-        # This means source should be "direct", not "keyword_fallback"
-        assert decision.role == "chat"
-        # With direct rule in place, "Объясни" matches direct chat
-        assert decision.source == "direct"
-        assert client.calls == 0
+        assert decision.role == "universal"
+        assert decision.source == "keyword_fallback"
 
     def test_docker_explain_without_direct_match(self, monkeypatch):
-        """A single "tell request" hit ('Расскажи') no longer short-circuits
-        on its own, so this has no direct match; LLM fails → keyword
-        fallback picks 'devops' from the 'docker' keyword."""
+        """No direct match; LLM fails → keyword fallback picks 'devops'
+        from the 'docker' keyword."""
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(should_raise=True, error_msg="router failed")
         decision = route_role_decision_with_llm(
@@ -459,9 +449,7 @@ class TestCreateScriptIsCoderNotChat:
 
 
 class TestShowExampleScriptIsChatNotCoder:
-    """Test 8: "Покажи пример скрипта" must be chat (via the LLM router —
-    a single chat-pattern hit no longer short-circuits, see
-    _DIRECT_CHAT_MIN_MATCHES)."""
+    """Test 8: "Покажи пример скрипта" must be chat, as the LLM router says."""
 
     def test_show_example_script(self):
         client = _make_client(role="chat")
@@ -487,8 +475,7 @@ class TestShowExampleScriptIsChatNotCoder:
 
 
 class TestPythonDifferenceIsChat:
-    """Test 9: "Чем Python 2 отличается..." must be chat (via the LLM
-    router — a single "comparison question" hit is not enough on its own)."""
+    """Test 9: "Чем Python 2 отличается..." must be chat, as the LLM router says."""
 
     def test_python_difference(self):
         client = _make_client(role="chat")
@@ -637,7 +624,7 @@ class TestMainPathDoesNotRouteTwice:
 class TestEdgeCases:
     """Additional edge case tests."""
 
-    def test_explain_docker_is_chat(self, monkeypatch):
+    def test_explain_docker_is_the_routers_call(self, monkeypatch):
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(role="devops")
         decision = route_role_decision_with_llm(
@@ -645,9 +632,9 @@ class TestEdgeCases:
             client=client,
             model="test-model",
         )
-        assert decision.role == "chat"
-        assert decision.source == "direct"
-        assert client.calls == 0
+        assert decision.role == "devops"
+        assert decision.source == "llm"
+        assert client.calls == 1
 
     def test_deploy_docker_is_devops_distinct_from_explain(self, monkeypatch):
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
@@ -761,7 +748,6 @@ class TestAdditionalDirectRules:
         assert decision.source == "direct"
 
     def test_kubernetes_question_is_chat(self):
-        # Single "definition question" hit — deferred to the LLM router.
         client = _make_client(role="chat")
         decision = route_role_decision_with_llm(
             "Что такое Kubernetes?",
@@ -842,15 +828,13 @@ class TestKeywordFallbackPriority:
         result = route_role("docker script automation")
         assert result == "devops"
 
-    def test_coder_keyword_wins_over_chat(self):
-        # "создай" is coder keyword, "объясни" would be chat
-        # but "создай" is checked before chat keywords
+    def test_coder_keyword_wins_in_a_mixed_phrase(self):
         result = route_role("создай что-то")
         assert result == "coder"
 
-    def test_chat_keyword_when_no_devops_or_coder(self):
+    def test_a_question_without_an_action_is_left_universal(self):
         result = route_role("объясни концепцию")
-        assert result == "chat"
+        assert result == _DEFAULT_ROLE
 
     def test_default_when_no_keywords(self):
         result = route_role("абракадабра xyz qwerty")
@@ -876,26 +860,10 @@ class TestMatchDirectRule:
         assert role == "coder"
         assert label == "create artifact"
 
-    def test_match_direct_rule_chat(self):
-        # Needs two corroborating chat-pattern hits to short-circuit
-        # (see _DIRECT_CHAT_MIN_MATCHES) — a lone "definition question"
-        # hit like "Что такое Docker?" is covered by
-        # test_match_direct_rule_single_chat_hit_defers below.
+    def test_match_direct_rule_leaves_chat_to_the_router(self):
         from kernel.agent.role_router import _match_direct_rule
-        result = _match_direct_rule("Объясни, как работает Docker")
-        assert result is not None
-        role, label, pattern = result
-        assert role == "chat"
-        assert "explanation request" in label
-        assert "how-it-works question" in label
-
-    def test_match_direct_rule_single_chat_hit_defers(self):
-        # A single chat-pattern hit is weak evidence on its own (it could
-        # just as well appear inside a diagnostic/investigation request),
-        # so it must defer to the LLM router rather than deciding alone.
-        from kernel.agent.role_router import _match_direct_rule
+        assert _match_direct_rule("Объясни, как работает Docker") is None
         assert _match_direct_rule("Что такое Docker?") is None
-        assert _match_direct_rule("Explain Docker") is None
 
     def test_match_direct_rule_none(self):
         from kernel.agent.role_router import _match_direct_rule
@@ -942,8 +910,6 @@ class TestEnglishAndRussianParity:
         assert d2.source == "direct"
 
     def test_explain_vs_obyasni(self):
-        # Each is a single chat-pattern hit — both defer to the LLM router
-        # (see _DIRECT_CHAT_MIN_MATCHES), which agrees on "chat" here.
         client = _make_client(role="chat")
         d1 = route_role_decision_with_llm("Explain Docker", client=client, model="m")
         d2 = route_role_decision_with_llm("Объясни Docker", client=client, model="m")
@@ -1147,11 +1113,10 @@ def test_no_write_scope_with_a_separate_change_request_is_not_read_only(goal):
     [
         ("Add a function apply_discount(price, percent) to pricing.py", "coder"),
         ("Update the timeout in settings.py to 30", "coder"),
-        # No project file named ("Flask" is a library, not a path) and no
-        # chat keyword matched by _CHAT_KEYWORDS — the genuine catch-all,
-        # which is "universal", not a guessed "chat".
+        # No project file named ("Flask" is a library, not a path) — the
+        # catch-all, which is "universal".
         ("How do I add authentication to Flask?", "universal"),
-        ("Explain how to update a dependency in package.json", "chat"),
+        ("Explain how to update a dependency in package.json", "universal"),
     ],
 )
 def test_keyword_fallback_treats_a_change_verb_on_a_named_file_as_an_edit(goal, role):
@@ -1266,10 +1231,9 @@ def test_a_bare_do_not_touch_is_still_read_only():
     [
         ("Очисти проект: убери всё лишнее, что можно пересобрать. src/config не трогай.", "coder"),
         ("Clean everything up. Leave src/config alone.", "coder"),
-        ("Explain how src/config is loaded", "chat"),
+        ("Explain how src/config is loaded", "universal"),
         # No path pattern and no change verb reaches the directory-action
-        # check, no chat keyword matches either — the catch-all default
-        # ("universal"), not a guessed "chat".
+        # check — the catch-all default ("universal").
         ("delete https://example.com/x", "universal"),
     ],
 )
@@ -1324,3 +1288,44 @@ def test_router_request_without_headers_sends_none(monkeypatch):
     client = _make_client(role="reader")
     route_role_decision_with_llm("why was the caching layer removed?", client=client, model="test-model")
     assert "extra_headers" not in client.last_kwargs
+
+
+def test_the_router_reads_the_earlier_turns_and_rules_do_not(monkeypatch):
+    seen: list[str] = []
+
+    class Client:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**request):
+                    seen.append(request["messages"][-1]["content"])
+                    message = type("M", (), {"content": "coder"})()
+                    return type("R", (), {"choices": [type("C", (), {"message": message})()]})()
+
+    monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
+    context = "workspace: shop, 4 top-level entries\n\nearlier: you asked to fix the bug"
+
+    decision = route_role_decision_with_llm("да, давай", client=Client(), model="m", context=context)
+
+    assert decision.role == "coder"
+    assert seen[0].startswith(context)
+    assert seen[0].endswith("== the message to route ==\nда, давай")
+    assert role_router._match_direct_rule("да, давай") is None
+
+
+def test_the_agent_gives_the_router_the_folder_and_the_earlier_turns(agent_factory, monkeypatch):
+    agent = agent_factory()
+    agent._session_history = [{"goal": "покажи пример", "role": "chat", "result": "могу написать скрипт"}]
+    given: dict[str, str] = {}
+
+    def route(**request):
+        given.update(request)
+        return role_router.RoleRouteResult(role="universal", source="llm")
+
+    monkeypatch.setattr("kernel.agent.agent.route_role_decision_with_llm", route)
+
+    agent._route_decision("да, давай")
+
+    assert given["user_goal"] == "да, давай"
+    assert given["context"].startswith("workspace: ")
+    assert "могу написать скрипт" in given["context"]

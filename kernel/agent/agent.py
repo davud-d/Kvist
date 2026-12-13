@@ -51,7 +51,7 @@ from kernel.session.agent_logging import (
 )
 from kernel.agent import scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
-from kernel.agent.agent_tools import memory_model, memory_prompt_section
+from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
@@ -1463,12 +1463,17 @@ class LocalAgent:
 
     def _route_decision(self, user_goal: str) -> RoleRouteResult:
         """Determine agent role via LLM router (fast_model)."""
+        context = f"workspace: {current_workspace_context(self.executor.workspace)}"
+        turns = earlier_turns(self)
+        if turns:
+            context = f"{context}\n\n{turns}"
         try:
             return route_role_decision_with_llm(
                 user_goal=user_goal,
                 client=self.client,
                 model=self.config.fast_model,
                 extra_headers=request_session_headers(self.config.provider, self.llm_session_id),
+                context=context,
             )
         except Exception:
             # Fallback to keyword-based routing

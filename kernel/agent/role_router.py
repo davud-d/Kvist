@@ -8,11 +8,13 @@ Priority (first-match-wins):
   1. explicit read-only    (no-write marker → reader, beats topic)
   2. direct devops action  (deterministic regex)
   3. direct coder action   (deterministic regex)
-  4. direct chat question  (deterministic regex)
-  5. LLM router            (fast_model call; may return "universal" for an
-                            ambiguous/mixed request)
-  6. keyword fallback      (LLM error → lightweight keyword match)
-  7. default               ("universal")
+  4. LLM router            (fast_model call with the earlier turns; the only
+                            step that can choose chat)
+  5. keyword fallback      (LLM error → lightweight keyword match)
+  6. default               ("universal")
+
+No rule picks chat: it has no tools, and whether a message needs none depends
+on the conversation and the folder, which a list of words cannot see.
 
 "universal" is the fallback for everything the rules above and the LLM
 router could not confidently place in one of the other four roles: low
@@ -291,18 +293,6 @@ RouteDecision = RoleRouteResult
 # ── Direct deterministic rules (before LLM) ──────────────────────
 # Priority: reader (no-write marker) → devops → coder → chat (most specific → most general)
 
-# A single chat pattern is a bare filler word ("почему", "привет", "explain",
-# "what is") that says nothing about domain — it fires just as readily inside
-# a genuine "why won't X start, investigate and report" diagnostic request as
-# inside small talk. Enumerating every diagnostic rephrasing as its own regex
-# doesn't scale (any new wording that avoids the exact enumerated verbs slips
-# back into chat). Instead: a lone chat-pattern hit is not enough evidence by
-# itself — require at least two independent chat signals to agree before
-# short-circuiting past the LLM router. One weak signal defers to the LLM
-# router (see prompts/system/router_prompt.txt), which reads the whole
-# sentence and already knows to route inspect-and-report requests to reader.
-_DIRECT_CHAT_MIN_MATCHES = 2
-
 # The router only needs one word back, but reasoning models (deepseek-flash)
 # spend their thinking out of the same budget: at 50 tokens the thinking
 # regularly hit the cap and the reply arrived empty, which silently routed
@@ -385,60 +375,12 @@ _MIXED_EXPLAIN_AND_CHANGE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("\\b(?:explain|walk me through)\\b.{0,80}?\\band\\s+(?:fix|correct|patch|update|rewrite)\\b", "explain+fix"),
 )
 
-_DIRECT_CHAT_PATTERNS: tuple[tuple[str, str], ...] = (
-    # No bare "почему"/"why is" or "привет" here on purpose: a greeting is
-    # zero-content filler that opens messages of every kind, and a bare "why"
-    # is exactly as common in "why won't X start" diagnostics as in trivia
-    # questions — keeping them out of even the multi-match corroboration
-    # pool (see _DIRECT_CHAT_MIN_MATCHES) stops them from combining with
-    # each other to fake a confident match. The LLM router and the keyword
-    # fallback below still classify bare greetings/"why" as chat by default.
-    # Russian: questions / explanations / advice
-    ("(?:что такое|кто такой|каков[аы]|какой смысл)", "definition question"),
-    ("(?:чем|в ч[её]м)\\s.*(?:отличается|разниц[аы])", "comparison question"),
-    ("объясни", "explanation request"),
-    ("расскажи", "tell request"),
-    ("как работает", "how-it-works question"),
-    ("как устроен", "how-it-works question"),
-    ("для чего", "purpose question"),
-    ("зачем", "purpose question"),
-    ("философи[яи]", "philosophy question"),
-    ("посоветуй", "advice request"),
-    ("как лучше", "advice request"),
-    ("покажи пример", "example request"),
-    ("дай код.*без создания", "code example only"),
-    ("что думаешь", "opinion request"),
-    ("помоги разобраться", "help understanding"),
-    # English: questions / explanations / advice
-    ("what is", "definition question"),
-    ("who is", "definition question"),
-    ("explain", "explanation request"),
-    ("tell me about", "tell request"),
-    ("difference between", "comparison question"),
-    ("philosophy", "philosophy question"),
-    ("show.*example", "example request"),
-    ("give.*example", "example request"),
-    ("how does", "how-it-works question"),
-    ("what are", "definition question"),
-    ("compare", "comparison question"),
-    ("pros and cons", "comparison question"),
-    ("trade-?off", "comparison question"),
-    ("best practic", "advice request"),
-    ("architecture.*(?:advice|discuss)", "architecture discussion"),
-    ("what do you think", "opinion request"),
-    ("brainstorm", "brainstorm request"),
-    ("suggest", "suggestion request"),
-    ("how should", "advice request"),
-    ("help me understand", "help understanding"),
-)
-
-
 def _match_direct_rule(user_goal: str) -> tuple[str, str, str] | None:
     """Check if a direct deterministic rule matches the user goal.
 
     Returns (role, matched_rule_label, pattern) or None.
     Checks in priority order: reader (no-write marker) → devops → coder →
-    reader (explain-artifact) → chat.
+    reader (explain-artifact).
     """
     lowered = user_goal.casefold()
 
@@ -471,18 +413,6 @@ def _match_direct_rule(user_goal: str) -> tuple[str, str, str] | None:
     for pattern, label in _DIRECT_READER_PATTERNS:
         if re.search(pattern, lowered):
             return ("reader", label, pattern)
-
-    # Chat patterns are individually weak (bare filler words), so a single
-    # hit does not short-circuit — see _DIRECT_CHAT_MIN_MATCHES above.
-    chat_hits = [
-        (label, pattern)
-        for pattern, label in _DIRECT_CHAT_PATTERNS
-        if re.search(pattern, lowered)
-    ]
-    if len(chat_hits) >= _DIRECT_CHAT_MIN_MATCHES:
-        combined_label = "+".join(label for label, _pattern in chat_hits)
-        combined_pattern = "|".join(pattern for _label, pattern in chat_hits)
-        return ("chat", combined_label, combined_pattern)
 
     return None
 
@@ -531,7 +461,7 @@ _CHAT_KEYWORDS: tuple[str, ...] = (
 
 
 def _keyword_route(user_goal: str) -> str:
-    """Keyword-based fallback routing. Priority: reader (no-write) → devops → coder → reader (explain-artifact) → chat → default."""
+    """Keyword-based fallback routing. Priority: reader (no-write) → devops → coder → reader (explain-artifact) → default."""
     lowered = user_goal.casefold()
 
     # Reader: an explicit "do not modify" wins over any topic keyword.
@@ -546,31 +476,25 @@ def _keyword_route(user_goal: str) -> str:
     if mentions_any(_CODER_KEYWORDS, lowered):
         return "coder"
 
-    # Reader: "explain/summarize <artifact>" reads a workspace file, which
-    # chat cannot do — checked after devops/coder (an action request that
-    # happens to mention "logs" is still an action) but before chat.
+    # Reader: "explain/summarize <artifact>" reads a workspace file — checked
+    # after devops/coder (an action request that happens to mention "logs" is
+    # still an action).
     for pattern, _label in _DIRECT_READER_PATTERNS:
         if re.search(pattern, lowered):
             return "reader"
 
-    # Chat: explanation/discussion keywords
-    if mentions_any(_CHAT_KEYWORDS, lowered):
-        return "chat"
-
     # A change verb aimed at a named file ("add X to pricing.py") is an edit
-    # even when no keyword above knows the verb. Checked after the chat
-    # keywords so "explain how to update package.json" stays a question.
+    # even when no keyword above knows the verb.
     if _is_edit_of_named_file(user_goal):
         return "coder"
 
     # A change verb aimed at a directory ("clean up, leave src/config alone") is
-    # just as much an action request; chat could only answer "reformulate it".
+    # just as much an action request.
     if has_change_verb(user_goal) and _PATH_RE.search(lowered):
         return "coder"
 
-    # Chat has no file access, so a question about a named file answered by chat
-    # is a flat refusal; reader can look and cannot write, which makes it the
-    # safe guess when nothing else decided.
+    # A question about a named file needs it opened; reader can look and cannot
+    # write, which makes it the safe guess when nothing else decided.
     if _NAMED_FILE_RE.search(lowered) and _INSPECT_VERB_RE.search(lowered):
         return "reader"
 
@@ -620,6 +544,7 @@ def route_role_decision_with_llm(
     model: str,
     temperature: float = 0.0,
     extra_headers: dict[str, str] | None = None,
+    context: str = "",
 ) -> RoleRouteResult:
     """Determines role with full observability (RoleRouteResult).
 
@@ -627,14 +552,16 @@ def route_role_decision_with_llm(
     one (OpenCode Go's ``x-opencode-session``) refuses the router's request without it,
     and every turn would then be routed by keywords.
 
+    ``context`` is what the router may know besides the message: the folder and
+    the earlier turns. The rules and the keyword fallback read the message alone.
+
     Priority:
       1. explicit read-only (no-write marker → reader)
       2. direct devops action
       3. direct coder action
-      4. direct chat question
-      5. LLM router
-      6. keyword fallback
-      7. default
+      4. LLM router
+      5. keyword fallback
+      6. default
 
     Returns a RoleRouteResult with role + source + metadata.
     """
@@ -664,7 +591,7 @@ def route_role_decision_with_llm(
     system_prompt = _load_router_prompt()
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_goal},
+        {"role": "user", "content": f"{context}\n\n== the message to route ==\n{user_goal}" if context else user_goal},
     ]
     safe_messages = redact_value(messages)
     assert isinstance(safe_messages, list)
