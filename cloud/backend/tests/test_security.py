@@ -134,6 +134,7 @@ FIELDS = [
       for k in ("provider", "key", "base_url", "model", "headers", "stream")],
     ("PUT", "/api/effort", {"level": "medium"}, "level"),
     ("PUT", "/api/model", {"model": "m1"}, "model"),
+    ("PUT", "/api/model", {"model": "m1"}, "provider"),
     ("PATCH", "/api/tasks/1", {"title": "safe"}, "title"),
     *[("POST", "/api/tasks", {"goal": "safe"}, k) for k in ("goal", "repo_url", "project_id")],
     ("POST", "/api/tasks/1/messages", {"text": "safe"}, "text"),

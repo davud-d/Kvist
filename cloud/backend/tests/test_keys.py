@@ -174,6 +174,8 @@ def test_saved_key_is_encrypted_and_shown_by_last4(client_factory, engine):
     assert client.get("/api/model-key").json() == {
         "provider": "deepseek", "label": "DeepSeek", "last4": "cdef", "base_url": "", "model": "", "headers": [],
         "stream": True, "effort": "", "set": True, "chatgpt_state": "", "chatgpt_email": "",
+        "saved": [{"provider": "deepseek", "label": "DeepSeek", "last4": "cdef", "model": "", "base_url": "",
+                   "stream": True}],
     }
     from kvist_cloud.db import make_session_factory
 
@@ -416,3 +418,69 @@ def test_openai_lists_only_its_chat_models(client_factory):
     client.post("/api/model-key", json={"provider": "openai", "key": KEY})
     assert client.get("/api/model-catalog/saved").json() == {"models": ["gpt-6-astra", "o4-mini"]}
 
+
+
+def test_switching_providers_reuses_the_saved_keys(client_factory, engine):
+    from conftest import dev_login
+
+    from kvist_cloud.db import make_session_factory
+
+    used: list = []
+
+    def vendors(request):
+        used.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path == "/user/balance":
+            return httpx.Response(200, json={"is_available": True})
+        return httpx.Response(200, json={"data": [{"id": "m1"}, {"id": "m2"}]})
+
+    client = client_factory(vendors, AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    client.post("/api/model-key", json={"provider": "other", "key": KEY, "base_url": GATEWAY, "model": "m1"})
+    other_key = "sk-deepseek-key-9999"
+    client.post("/api/model-key", json={"provider": "deepseek", "key": other_key})
+    used.clear()
+    assert client.get("/api/model-catalog/saved?provider=other").json() == {"models": ["m1", "m2"]}
+    assert client.get("/api/model-key").json()["provider"] == "deepseek", "listing does not switch"
+
+    switched = client.put("/api/model", json={"provider": "other", "model": "m2"}).json()["key"]
+    assert (switched["provider"], switched["model"], switched["last4"], switched["base_url"]) == (
+        "other", "m2", "cdef", GATEWAY)
+    assert set(used) == {("gw.example", f"Bearer {KEY}")}, "each provider is asked with its own key"
+    with make_session_factory(engine)() as session:
+        user = session.scalars(select(User)).one()
+        env = kvist_environment(user, client.app.state.vault.decrypt(user.model_key_enc))
+    assert env["OMNIROUTE_API_KEY"] == KEY and env["AGENT_SMART_MODEL"] == "m2"
+
+    client.put("/api/model", json={"provider": "deepseek", "model": ""})
+    saved = {entry["provider"]: entry["model"] for entry in client.get("/api/model-key").json()["saved"]}
+    assert saved == {"other": "m2", "deepseek": ""}, "the model picked there is remembered"
+    assert client.put("/api/model", json={"provider": "qwen", "model": "m1"}).json() == {
+        "ok": False, "code": "model_fixed"}
+
+    removed = client.delete("/api/model-key").json()
+    assert removed["set"] is False
+    assert [entry["provider"] for entry in removed["saved"]] == ["other"], "only the key in use is forgotten"
+
+
+def test_the_key_in_use_becomes_a_saved_key_on_upgrade(tmp_path):
+    from alembic import command
+    from sqlalchemy import create_engine, text
+
+    from kvist_cloud.db import alembic_config
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    command.upgrade(alembic_config(url), "0024")
+    engine = create_engine(url)
+    with engine.begin() as db:
+        columns = [row[1] for row in db.execute(text("PRAGMA table_info(users)"))
+                   if row[3] and row[4] is None and row[1] != "id"]
+        values = {name: "" for name in columns}
+        values.update(github_login="a", model_provider="deepseek", model_key_enc="sealed", model_key_last4="1234",
+                      model_name="m", session_version=1, created_at="2026-01-01 00:00:00")
+        places = ", ".join(f":{name}" for name in values)
+        db.execute(text(f"INSERT INTO users ({', '.join(values)}) VALUES ({places})"), values)
+    command.upgrade(alembic_config(url), "head")
+    with engine.connect() as db:
+        rows = db.execute(text("SELECT provider, key_enc, last4, model FROM model_keys")).all()
+    engine.dispose()
+    assert rows == [("deepseek", "sealed", "1234", "m")]

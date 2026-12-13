@@ -9,6 +9,8 @@ import * as native from "../native.js";
 import { openSheet, toast } from "../sheet.js";
 
 /** A second sheet over the first: the providers are many (forty and more), so they are searched, not scrolled. */
+const savedKey = (id) => account.key?.saved?.find((entry) => entry.provider === id);
+
 function pickProvider(providers, chosen, onPick) {
   openSheet({
     title: t("provider"),
@@ -22,7 +24,7 @@ function pickProvider(providers, chosen, onPick) {
           h("button", { class: `choice${p.id === chosen.id ? " on" : ""}`, type: "button", onclick: () => {
             onPick(p);
             close();
-          } }, h("span", {}, p.label), p.id === chosen.id ? icon("check", 18) : null)));
+          } }, h("span", {}, p.label), p.id === chosen.id ? icon("check", 18) : savedKey(p.id) ? h("small", { class: "dim" }, t("has key")) : null)));
       };
       search.addEventListener("input", paint);
       paint();
@@ -39,14 +41,22 @@ export function keySheet(then = () => {}, providerId = "") {
       const providers = account.providers.filter((p) => !p.sign_in);
       let chosen = providers.find((p) => p.id === (providerId || account.key?.provider)) ?? providers[0];
       const key = h("input", { class: "field", type: "password", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
-        placeholder: account.key?.set ? `•••• ${account.key.last4}` : t("key placeholder"), enterkeyhint: "done" });
+        enterkeyhint: "done" });
       const base = h("input", { class: "field", type: "url", inputmode: "url", autocapitalize: "off", spellcheck: "false",
-        placeholder: "https://…/v1", value: account.key?.base_url ?? "" });
-      const model = h("input", { class: "field", autocapitalize: "off", spellcheck: "false", placeholder: t("model name"),
-        value: account.key?.model ?? "" });
+        placeholder: "https://…/v1" });
+      const model = h("input", { class: "field", autocapitalize: "off", spellcheck: "false", placeholder: t("model name") });
+      // The fields show what is saved for the provider on screen.
+      const prefill = () => {
+        const entry = savedKey(chosen.id);
+        base.value = entry?.base_url ?? "";
+        model.value = entry?.model ?? "";
+        key.placeholder = entry?.last4 ? `•••• ${entry.last4}` : t("key placeholder");
+      };
       const message = h("p", { class: "pay-status", role: "status" });
       const picker = h("button", { class: "row picker", type: "button", onclick: () => pickProvider(providers, chosen, (p) => {
         chosen = p;
+        message.textContent = "";
+        prefill();
         paint();
       }) });
       const extra = h("div", { class: "stack" });
@@ -62,18 +72,24 @@ export function keySheet(then = () => {}, providerId = "") {
             native.open(chosen.keys_page);
           } }, t("get key"), icon("external", 14)) : null);
       };
+      prefill();
       paint();
 
       save.addEventListener("click", async () => {
         message.textContent = "";
-        if (!key.value.trim()) {
+        const entry = savedKey(chosen.id);
+        // A saved key is switched to as it is; a new address is part of the key's setup and needs the key again.
+        const reuse = !key.value.trim() && entry && base.value === entry.base_url;
+        if (!key.value.trim() && !reuse) {
           message.textContent = t("key empty");
           return;
         }
         save.disabled = true;
         save.textContent = t("checking key");
         try {
-          const result = await post("/api/model-key", { provider: chosen.id, key: key.value, base_url: base.value, model: model.value, headers: {}, stream: true });
+          const result = reuse
+            ? await api("/api/model", { method: "PUT", body: { provider: chosen.id, model: model.value } })
+            : await post("/api/model-key", { provider: chosen.id, key: key.value, base_url: base.value, model: model.value, headers: {}, stream: true });
           if (!result.ok) {
             message.textContent = t(`key ${result.code}`);
             return;

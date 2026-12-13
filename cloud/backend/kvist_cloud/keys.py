@@ -26,7 +26,7 @@ from .config import Settings
 from .db import get_db
 from .errors import ApiError
 from .funnel import record_step
-from .models import User
+from .models import ModelKey, User
 from .outbound import PublicEndpointTransport
 from .secrets import Vault, last4, remember
 from .validation import InputModel
@@ -281,11 +281,52 @@ def has_model_access(user: User) -> bool:
     return bool(user.model_key_enc)
 
 
+def _label(provider_id: str) -> str:
+    known = PROVIDERS.get(provider_id)
+    return known.label if known else ""
+
+
+def saved_key(user: User, provider_id: str) -> ModelKey | None:
+    return next((row for row in user.saved_keys if row.provider == provider_id), None)
+
+
+def _activate(user: User, row: ModelKey) -> None:
+    """Makes a saved key the one tasks start with."""
+    user.model_provider = row.provider
+    user.model_key_enc = row.key_enc
+    user.model_key_last4 = row.last4
+    user.model_base_url = row.base_url
+    user.model_name = row.model
+    user.model_headers_enc = row.headers_enc
+    user.model_header_names = row.header_names
+    user.model_stream = row.stream
+
+
+def _deactivate(user: User) -> None:
+    user.model_provider = ""
+    user.model_key_enc = ""
+    user.model_key_last4 = ""
+    user.model_base_url = ""
+    user.model_name = ""
+    user.model_headers_enc = ""
+    user.model_header_names = ""
+    user.model_stream = True
+
+
+def _saved_list(user: User) -> list[dict[str, str]]:
+    """What can be switched to without pasting anything: the saved keys, and a ChatGPT sign-in that still works."""
+    saved = [{"provider": row.provider, "label": _label(row.provider), "last4": row.last4, "model": row.model,
+              "base_url": row.base_url, "stream": row.stream} for row in user.saved_keys]
+    if user.chatgpt_state == "connected":
+        saved.append({"provider": "chatgpt", "label": _label("chatgpt"), "last4": "", "model": "", "base_url": "",
+                      "stream": True})
+    return saved
+
+
 def key_summary(user: User) -> dict[str, object]:
-    known = PROVIDERS.get(user.model_provider)
     return {
         "provider": user.model_provider,
-        "label": known.label if known else "",
+        "label": _label(user.model_provider),
         "last4": user.model_key_last4,
         "base_url": user.model_base_url,
         "model": user.model_name,
@@ -295,6 +336,7 @@ def key_summary(user: User) -> dict[str, object]:
         "set": has_model_access(user),
         "chatgpt_state": user.chatgpt_state,
         "chatgpt_email": user.chatgpt_email,
+        "saved": _saved_list(user),
     }
 
 
@@ -372,41 +414,50 @@ async def _list_models(
     return sorted(ids)
 
 
-def _saved_access(request: Request, user: User) -> tuple[ModelProvider, str, str, dict[str, str]] | None:
-    """The saved provider, key, address and headers, when there is a key to pick a model with."""
-    provider = PROVIDERS.get(user.model_provider)
-    if provider is None or provider.sign_in or not user.model_key_enc:
+def _saved_access(request: Request, row: ModelKey | None) -> tuple[ModelProvider, str, str, dict[str, str]] | None:
+    """A saved key's provider, key, address and headers, when there is one to pick a model with."""
+    provider = PROVIDERS.get(row.provider) if row else None
+    if provider is None:
         return None
     vault: Vault = request.app.state.vault
-    key = vault.decrypt(user.model_key_enc)
+    key = vault.decrypt(row.key_enc)
     remember(key)
-    headers = json.loads(vault.decrypt(user.model_headers_enc)) if user.model_headers_enc else {}
-    return provider, key, user.model_base_url or provider.default_base_url, headers
+    headers = json.loads(vault.decrypt(row.headers_enc)) if row.headers_enc else {}
+    return provider, key, row.base_url or provider.default_base_url, headers
 
 
 @router.get("/api/model-catalog/saved")
-async def saved_model_catalog(request: Request, user: User = Depends(current_user)) -> dict[str, object]:
-    """The models of the provider whose key is saved, so the model can be switched without pasting the key again."""
-    access = _saved_access(request, user)
+async def saved_model_catalog(
+    request: Request, provider: str = "", user: User = Depends(current_user)
+) -> dict[str, object]:
+    """The models of a provider whose key is saved (the one in use unless named), with no key pasted again."""
+    access = _saved_access(request, saved_key(user, provider or user.model_provider))
     if access is None:
         return {"models": []}
-    provider, key, base_url, headers = access
+    known, key, base_url, headers = access
     if not base_url or endpoint_problem(base_url, request.app.state.settings.allow_local_endpoints):
         return {"models": []}
-    return {"models": await _list_models(request, provider, key, base_url, headers)}
+    return {"models": await _list_models(request, known, key, base_url, headers)}
 
 
 class ModelIn(InputModel):
     # "" gives the choice back to Kvist, where the provider allows that.
     model: str = Field(max_length=200)
+    # "" keeps the provider in use; another one must have its key saved.
+    provider: str = Field(default="", max_length=40)
 
 
 @router.put("/api/model")
 async def set_model(
     payload: ModelIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
-    """Another model of the saved provider, checked with one cheap request the way a new key is."""
-    access = _saved_access(request, user)
+    """Another model, of the provider in use or of another saved one, checked with one cheap request."""
+    target = payload.provider or user.model_provider
+    model = payload.model.strip()
+    if target == "chatgpt":
+        return _switch_to_chatgpt(request, user, db, model, payload.provider)
+    row = saved_key(user, target)
+    access = _saved_access(request, row)
     if access is None:
         return {"ok": False, "code": "model_fixed"}
     provider, key, base_url, headers = access
@@ -414,12 +465,11 @@ async def set_model(
     problem = endpoint_problem(base_url, allow_local) if provider.needs_base_url else ""
     if problem:
         return {"ok": False, "code": problem}
-    model = payload.model.strip()
     if not model and provider.needs_model:
         return {"ok": False, "code": "model_missing"}
     if model:
         async with await _provider_client(request, provider) as client:
-            result = await check_key(client, user.model_provider, key, base_url, model, headers)
+            result = await check_key(client, target, key, base_url, model, headers)
         if not result.ok:
             return {"ok": False, "code": result.code}
         # The key check of these providers does not look at the model: their list does.
@@ -427,7 +477,21 @@ async def set_model(
             served = await _list_models(request, provider, key, base_url, headers)
             if model not in served:
                 return {"ok": False, "code": "model_not_found" if served else "provider_down"}
-    user.model_name = model
+    row.model = model
+    _activate(user, row)
+    db.commit()
+    return {"ok": True, "code": "", "key": key_summary(user)}
+
+
+def _switch_to_chatgpt(
+    request: Request, user: User, db: Session, model: str, asked: str
+) -> dict[str, object]:
+    """Back to a ChatGPT sign-in that is still good. Its models are not picked, so there is only the switch."""
+    if model or not asked or user.chatgpt_state != "connected":
+        return {"ok": False, "code": "model_fixed"}
+    require_enabled(request)
+    _deactivate(user)
+    user.model_provider = asked
     db.commit()
     return {"ok": True, "code": "", "key": key_summary(user)}
 
@@ -468,14 +532,18 @@ async def save_key(
     if not result.ok:
         return {"ok": False, "code": result.code}
     vault: Vault = request.app.state.vault
-    user.model_provider = payload.provider
-    user.model_key_enc = vault.encrypt(key)
-    user.model_key_last4 = last4(key)
-    user.model_base_url = base_url
-    user.model_name = model
-    user.model_headers_enc = vault.encrypt(json.dumps(headers)) if headers else ""
-    user.model_header_names = ",".join(headers)
-    user.model_stream = payload.stream if provider.needs_base_url else True
+    row = saved_key(user, payload.provider)
+    if row is None:
+        row = ModelKey(provider=payload.provider)
+        user.saved_keys.append(row)
+    row.key_enc = vault.encrypt(key)
+    row.last4 = last4(key)
+    row.base_url = base_url
+    row.model = model
+    row.headers_enc = vault.encrypt(json.dumps(headers)) if headers else ""
+    row.header_names = ",".join(headers)
+    row.stream = payload.stream if provider.needs_base_url else True
+    _activate(user, row)
     record_step(db, "key_valid", user_id=user.id)
     db.commit()
     return {"ok": True, "code": "", "key": key_summary(user)}
@@ -496,13 +564,10 @@ def set_effort(
 
 @router.delete("/api/model-key")
 def delete_key(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
-    user.model_provider = ""
-    user.model_key_enc = ""
-    user.model_key_last4 = ""
-    user.model_base_url = ""
-    user.model_name = ""
-    user.model_headers_enc = ""
-    user.model_header_names = ""
-    user.model_stream = True
+    """Forgets the key in use; the other providers' keys stay."""
+    row = saved_key(user, user.model_provider)
+    if row is not None:
+        user.saved_keys.remove(row)
+    _deactivate(user)
     db.commit()
     return key_summary(user)

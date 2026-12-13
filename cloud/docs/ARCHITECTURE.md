@@ -386,8 +386,10 @@ Where the brief left a choice open, the simple option was taken and written down
 4. **"Other" provider = any OpenAI-compatible endpoint** (base URL, key, model). Kvist runs it
    through its `omniroute` provider, configured from the environment. The local dev model
    gateway is reached the same way, so there is no dev-only provider.
-5. **One key per account.** Stored on the user row (`model_provider`, `model_key_enc`,
-   `model_key_last4`); there is no keys table.
+5. **One saved key per provider.** `model_keys` keeps each provider's key and settings; the one in use
+   is copied to the user row (`model_provider`, `model_key_enc`, ...), which is what a task starts with.
+   `PUT /api/model {provider, model}` switches between saved providers without the key being pasted again;
+   removing a key removes only the one in use.
 6. **One workspace folder per task** (`work/task-<id>` on the machine). Parallel tasks never
    edit the same checkout; the task archive is that folder, the machine archive is all of them.
 7. **Public repositories only.** Login asks for `read:user` and nothing else; asking for `repo`

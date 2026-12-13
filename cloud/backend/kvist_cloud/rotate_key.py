@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from .config import ConfigError, load_settings, read_env_file
 from .db import make_engine, make_session_factory, session_scope
-from .models import ChatGPTLogin, User
+from .models import ChatGPTLogin, ModelKey, User
 
 # (model, column) of every value that goes through secrets.Vault.
 ENCRYPTED_COLUMNS = (
@@ -30,6 +30,8 @@ ENCRYPTED_COLUMNS = (
     (User, "model_headers_enc"),
     (User, "chatgpt_enc"),
     (User, "apple_token_enc"),
+    (ModelKey, "key_enc"),
+    (ModelKey, "headers_enc"),
     (ChatGPTLogin, "verifier_enc"),
 )
 

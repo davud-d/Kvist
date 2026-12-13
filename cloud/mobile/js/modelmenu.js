@@ -22,28 +22,35 @@ export function pickedLabel() {
   return key.model ? modelName(key.model) : key.label || key.provider;
 }
 
-// The saved key's models, asked once for a key (and again after the key changes).
-const catalog = { forKey: "", models: null, loading: false };
+const savedKey = (id) => account.key?.saved?.find((entry) => entry.provider === id);
+const isActive = (id) => Boolean(account.key?.set) && account.key.provider === id;
 
-async function loadModels(redraw) {
-  const stamp = `${account.key?.provider}:${account.key?.last4}:${account.key?.base_url}`;
-  if (catalog.forKey === stamp && (catalog.models || catalog.loading)) return;
-  Object.assign(catalog, { forKey: stamp, models: null, loading: true });
-  try {
-    catalog.models = (await api("/api/model-catalog/saved")).models ?? [];
-  } catch (error) {
-    catalog.models = [];
-    toast(error.localized, "error");
+// Each saved key's models, asked once (and again after that key changes). null while on the way.
+const catalogs = new Map();
+const stampOf = (entry) => `${entry.provider}:${entry.last4}:${entry.base_url}`;
+
+function modelsOf(entry, redraw) {
+  const stamp = stampOf(entry);
+  if (!catalogs.has(stamp)) {
+    catalogs.set(stamp, null);
+    api(`/api/model-catalog/saved?provider=${encodeURIComponent(entry.provider)}`)
+      .then((reply) => reply.models ?? [], (error) => {
+        toast(error.localized, "error");
+        return [];
+      })
+      .then((models) => {
+        catalogs.set(stamp, models);
+        redraw();
+      });
   }
-  catalog.loading = false;
-  redraw();
+  return catalogs.get(stamp);
 }
 
-async function switchModel(model, close) {
+async function switchModel(provider, model, close) {
   const name = model.trim();
-  if (name === account.key?.model) return close();
+  if (isActive(provider) && name === account.key.model) return close();
   // A refused model is said in words and nothing changes.
-  const reply = await api("/api/model", { method: "PUT", body: { model: name } }).catch((error) => ({ ok: false, text: error.localized }));
+  const reply = await api("/api/model", { method: "PUT", body: { provider, model: name } }).catch((error) => ({ ok: false, text: error.localized }));
   if (!reply.ok) {
     toast(reply.text ?? t(`key ${reply.code}`), "error");
     return undefined;
@@ -60,24 +67,33 @@ export function openModelMenu(anchor) {
   let close = () => {};
 
   const childrenOf = (provider, query) => {
-    const key = account.key;
-    if (key?.set && key.provider === provider.id) {
-      if (provider.sign_in) return [h("p", { class: "model-note" }, t("chatgpt models note"))];
-      loadModels(paint);
-      const models = (catalog.models ?? []).filter((id) => matches(id, query));
+    const entry = savedKey(provider.id);
+    const active = isActive(provider.id);
+    if (provider.sign_in && entry) {
+      return [
+        h("p", { class: "model-note" }, t("chatgpt models note")),
+        active ? null : h("button", { class: "btn", type: "button", onclick: () => switchModel(provider.id, "", close) }, t("use provider")),
+      ];
+    }
+    if (entry) {
+      const listed = modelsOf(entry, paint);
+      // The model last used with this provider comes first: switching back is then one tap.
+      const known = entry.model && listed ? [entry.model, ...listed.filter((id) => id !== entry.model)] : listed ?? [];
+      const models = known.filter((id) => matches(id, query));
+      const current = active ? account.key.model : null;
       const manual = h("input", { class: "field model-manual", type: "text", placeholder: t("type model"), spellcheck: "false", autocapitalize: "off", enterkeyhint: "done", value: query && !models.includes(query) ? query : "" });
-      manual.addEventListener("keydown", (event) => event.key === "Enter" && manual.value.trim() && switchModel(manual.value, close));
+      manual.addEventListener("keydown", (event) => event.key === "Enter" && manual.value.trim() && switchModel(provider.id, manual.value, close));
       // Where Kvist can choose by itself, that choice is the first row.
-      const auto = provider.needs_model || query ? null : h("button", { class: `model-row${key.model ? "" : " on"}`, type: "button", role: "treeitem", onclick: () => switchModel("", close) },
+      const auto = provider.needs_model || query ? null : h("button", { class: `model-row${current === "" ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => switchModel(provider.id, "", close) },
         h("span", { class: "model-names" }, h("span", {}, t("auto model")), h("small", {}, t("kvist picks models"))),
-        key.model ? null : icon("check", 16));
+        current === "" ? icon("check", 16) : null);
       return [
         auto,
-        catalog.loading ? h("p", { class: "model-note" }, t("loading")) : null,
-        ...models.map((id) => h("button", { class: `model-row${id === key.model ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => switchModel(id, close) },
+        listed ? null : h("p", { class: "model-note" }, t("loading")),
+        ...models.map((id) => h("button", { class: `model-row${id === current ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => switchModel(provider.id, id, close) },
           h("span", { class: "model-names" }, h("span", {}, modelName(id)), modelName(id) !== id ? h("small", {}, id) : null),
-          id === key.model ? icon("check", 16) : null)),
-        !catalog.loading && !models.length && !query ? h("p", { class: "model-note" }, t("no model list")) : null,
+          id === current ? icon("check", 16) : null)),
+        listed && !known.length && !query ? h("p", { class: "model-note" }, t("no model list")) : null,
         manual,
       ];
     }
@@ -90,23 +106,35 @@ export function openModelMenu(anchor) {
     ];
   };
 
+  // Opening one provider folds another; without this the list stays scrolled where it was and lands far below.
+  function toggle(id, head) {
+    const before = head.getBoundingClientRect().top;
+    open = open === id ? "" : id;
+    paint();
+    list.scrollTop += list.querySelector(`[data-provider="${id}"]`).getBoundingClientRect().top - before;
+  }
+
   function paint() {
     const query = search.value.trim().toLowerCase();
-    // The connected provider first: its models are what the person switches between most.
-    const providers = [...account.providers.filter((p) => !p.sign_in || p.id === account.key?.provider)]
-      .sort((a, b) => Number(b.id === account.key?.provider) - Number(a.id === account.key?.provider))
-      .filter((provider) => !query || labelOf(provider).toLowerCase().includes(query)
-        || (account.key?.provider === provider.id && (catalog.models ?? []).some((id) => matches(id, query))));
+    // The provider in use first, then the others with a saved key: those are what a person switches between.
+    const rank = (p) => (isActive(p.id) ? 0 : savedKey(p.id) ? 1 : 2);
+    const found = (p) => {
+      const entry = savedKey(p.id);
+      return Boolean(query && entry) && (catalogs.get(stampOf(entry)) ?? []).some((id) => matches(id, query));
+    };
+    const providers = account.providers.filter((p) => !p.sign_in || savedKey(p.id) || isActive(p.id))
+      .sort((a, b) => rank(a) - rank(b))
+      .filter((provider) => !query || labelOf(provider).toLowerCase().includes(query) || found(provider));
     fill(list, providers.length ? providers.map((provider) => {
-      const connected = account.key?.set && account.key.provider === provider.id;
-      const expanded = open === provider.id || (query && connected);
+      const connected = isActive(provider.id);
+      const expanded = open === provider.id || found(provider);
+      const state = connected ? t("connected") : savedKey(provider.id) ? t("has key") : "";
+      const head = h("button", { class: `provider-row${connected ? " connected" : ""}`, type: "button", role: "treeitem", "data-provider": provider.id, aria: { expanded: String(Boolean(expanded)) }, onclick: () => toggle(provider.id, head) },
+        providerMark(provider.id, provider.label, 16), h("span", { class: "provider-name" }, labelOf(provider)),
+        state ? h("span", { class: "provider-state" }, state) : null,
+        h("span", { class: `chev${expanded ? " up" : ""}` }, icon("chevron-down", 14)));
       return h("div", { class: `provider${expanded ? " open" : ""}` },
-        h("button", { class: `provider-row${connected ? " connected" : ""}`, type: "button", role: "treeitem", aria: { expanded: String(Boolean(expanded)) }, onclick: () => {
-          open = open === provider.id ? "" : provider.id;
-          paint();
-        } }, providerMark(provider.id, provider.label, 16), h("span", { class: "provider-name" }, labelOf(provider)),
-        connected ? h("span", { class: "provider-state" }, t("connected")) : null,
-        h("span", { class: `chev${expanded ? " up" : ""}` }, icon("chevron-down", 14))),
+        head,
         h("div", { class: "provider-children", role: "group" }, expanded ? childrenOf(provider, query) : null));
     }) : h("p", { class: "model-note" }, t("nothing found")));
   }

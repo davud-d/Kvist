@@ -36,6 +36,7 @@ from .models import (
     FunnelEvent,
     Machine,
     MachineStatus,
+    ModelKey,
     Notification,
     Outbox,
     Project,
@@ -117,7 +118,7 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
         pending_command=False, resume_requested=False))
     for export_id in db.scalars(select(Export.id).where(Export.user_id == user_id)):
         archive_path(app, export_id).unlink(missing_ok=True)
-    for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse):
+    for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey):
         db.execute(delete(table).where(table.user_id == user_id))
     db.execute(update(Dispute).where(Dispute.user_id == user_id).values(message="", resolution=""))
     db.execute(update(FunnelEvent).where(FunnelEvent.user_id == user_id).values(user_id=None))

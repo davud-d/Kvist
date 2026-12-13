@@ -195,7 +195,9 @@ textarea.input { min-height: 112px; resize: vertical; line-height: 1.5; }
 .hint.err { color: var(--err); }
 .hint.wait { color: var(--dim); }
 
-.tiles { display: grid; gap: var(--s-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* dense: the tiles after the picked one fill its row, so the panel opens under it without leaving holes. */
+.tiles { display: grid; gap: var(--s-2); grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; }
+.tile-panel { grid-column: 1 / -1; min-width: 0; }
 @media (min-width: 720px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .tile {
   position: relative;

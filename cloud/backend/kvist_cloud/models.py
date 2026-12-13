@@ -131,6 +131,28 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # Navigation only, not a schema change: the link is machines.user_id.
     machines: Mapped[list[Machine]] = relationship(back_populates="user")
+    saved_keys: Mapped[list[ModelKey]] = relationship(cascade="all, delete-orphan", order_by="ModelKey.id")
+
+
+class ModelKey(Base):
+    """A provider's key and settings, kept when the account switches away (keys.py).
+
+    The ``model_*`` columns of the user are the copy in use, which is all a task's start reads.
+    """
+
+    __tablename__ = "model_keys"
+    __table_args__ = (UniqueConstraint("user_id", "provider"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(String(40))
+    key_enc: Mapped[str] = mapped_column(Text)
+    last4: Mapped[str] = mapped_column(String(4), default="")
+    base_url: Mapped[str] = mapped_column(String(500), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    headers_enc: Mapped[str] = mapped_column(Text, default="")
+    header_names: Mapped[str] = mapped_column(String(600), default="")
+    stream: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class ChatGPTLogin(Base):

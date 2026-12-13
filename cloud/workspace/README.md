@@ -33,7 +33,8 @@ start work, see what is happening, come back to earlier work. There are no stand
 * **The model picker** (`js/views/model-picker.js`): a search over providers and models, then providers as parent
   rows with their marks. The connected one comes first and lists the models its saved key can use
   (`GET /api/model-catalog/saved`) plus a field to type one; picking one is checked like a new key
-  (`PUT /api/model`). Another provider opens into "Connect key", because the account keeps one key. DeepSeek,
+  (`PUT /api/model`). The account keeps a key per provider: another provider with a saved key lists its models too
+  (the last used one first), and picking one switches to it; one without a key opens into "Connect key". DeepSeek,
   OpenAI and Anthropic have their models chosen by Kvist, and the picker says so.
 * **Model names** (`js/models.js`): a provider's id is read as a name by rules, not by a table of every model
   (`claude-opus-5-5` → "Claude Opus 5.5", `deepseek-v4.1-flash-1017` → "DeepSeek V4.1 Flash"), so tomorrow's model

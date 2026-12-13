@@ -172,21 +172,30 @@ export function keyWidget({ providers, saved, onValid }) {
   headersInput.addEventListener("change", check);
   streamInput.addEventListener("change", check);
 
-  function tiles() {
+  /** The tiles, with what belongs to the picked provider opened right under its own row. */
+  function tiles(panel) {
     return h("fieldset.tiles", { style: "border:0;padding:0;margin:0" },
       h("legend.sr", { text: t("onboarding.modelTitle") }),
-      providers.map((item) => {
+      providers.flatMap((item) => {
         const name = item.id === "other" ? t("onboarding.otherName") : item.label;
         const note = item.id === "other" ? t("onboarding.otherNote")
           : item.sign_in ? t("onboarding.signInNote") : "";
-        return h("label.tile", {},
+        const tile = h("label.tile", {},
           h("input", {
             type: "radio", name: "provider", value: item.id, checked: item.id === provider,
             onchange: () => {
-              provider = item.id; changing = true; onValid(false); baseInput.value = ""; modelInput.value = "";
+              const entry = savedKey(item.id);
+              sequence += 1;
+              provider = item.id; changing = !entry; onValid(false);
+              baseInput.value = entry?.base_url ?? ""; modelInput.value = entry?.model ?? "";
+              setHint("", "");
               remember(); draw();
-              // The form is below a long tile list: bring it into view so the pick visibly did something.
-              form()?.scrollIntoView({ behavior: "smooth", block: "start" });
+              if (entry) {
+                switchTo(item.id, entry.model);
+                return;
+              }
+              // Only as far as needed: the form opens right under the tile that was picked.
+              form()?.scrollIntoView({ behavior: "smooth", block: "nearest" });
               keyInput.focus({ preventScroll: true });
             },
           }),
@@ -195,12 +204,13 @@ export function keyWidget({ providers, saved, onValid }) {
             ? h("a.where.inline", { href: item.keys_page, target: "_blank", rel: "noopener",
                 text: `${t("onboarding.keysLink")} ↗` })
             : note ? h("span.where.small", { text: note }) : null);
+        return item.id === provider ? [tile, h("div.tile-panel", {}, panel)] : [tile];
       }));
   }
 
   // The plan instead of a key: the customer signs in at OpenAI and comes back here (the server keeps it good).
   function chatgptPanel() {
-    const state = saved.provider === "chatgpt" ? saved.chatgpt_state : "";
+    const state = saved.chatgpt_state;
     const notice = h("p.hint", { "aria-live": "polite" });
     const say = (kind, text) => { notice.className = `hint ${kind}`; notice.textContent = text; };
     if (state === "connected") {
@@ -236,22 +246,63 @@ export function keyWidget({ providers, saved, onValid }) {
       h("p", {}, signIn), notice, step);
   }
 
+  const savedKey = (id) => saved.saved?.find((entry) => entry.provider === id);
   const form = () => root.querySelector("[data-form]");
+
+  // A provider with a saved key is switched to as it is: nothing to paste.
+  async function switchTo(id, model) {
+    const mine = ++sequence;
+    setHint("wait", t("keyCheck.checking"));
+    onValid(false);
+    try {
+      const result = await api("/api/model", { method: "PUT", body: { provider: id, model } });
+      if (mine !== sequence) return;
+      if (result.ok) {
+        saved = result.key;
+        changing = false;
+        onValid(true);
+        setHint("", "");
+      } else {
+        // The saved key no longer works (or the model is gone): the form takes a new one.
+        changing = true;
+        setHint("err", t(`keyCheck.${result.code}`));
+      }
+      draw();
+    } catch (error) {
+      if (mine === sequence) setHint("err", t(`errors.${error.code}`));
+    }
+  }
+
+  // The saved key's model, changed in place.
+  function savedModel() {
+    const list = h("datalist", { id: "saved-model-catalog" });
+    const input = h("input.input", { type: "text", spellcheck: "false", autocapitalize: "off", autocomplete: "off",
+      list: "saved-model-catalog", value: saved.model, id: "saved-model-name" });
+    input.addEventListener("change", () => switchTo(saved.provider, input.value.trim()));
+    api(`/api/model-catalog/saved?provider=${encodeURIComponent(saved.provider)}`)
+      .then(({ models }) => replace(list, models.map((id) => h("option", { value: id }))))
+      // No list: the id is typed by hand, as the field allows anyway.
+      .catch(() => {});
+    return h("label.field", { for: "saved-model-name" }, h("span", { text: t("onboarding.modelName") }), input, list);
+  }
 
   function draw() {
     const chosen = providers.find((item) => item.id === provider) ?? {};
     const showSaved = !changing && saved.set && saved.provider === provider;
     if (chosen.sign_in) {
-      replace(root, tiles(), chatgptPanel());
+      replace(root, tiles(h("div.stack", {}, chatgptPanel(), hint)));
       return;
     }
-    replace(root, tiles(),
+    replace(root, tiles(
       showSaved
-        ? h("p.row", {},
-            h("span.hint.ok", { tabindex: "-1", "data-saved": "", text: t("keyCheck.ok", { last4: saved.last4 }) }),
-            saved.headers?.length ? h("span.small", { text: t("onboarding.headersSaved", { names: saved.headers.join(", ") }) }) : null,
-            h("button.linkbtn", { type: "button", text: t("onboarding.changeKey"),
-              onclick: () => { changing = true; onValid(false); draw(); keyInput.focus(); } }))
+        ? h("div.stack", {},
+            h("p.row", {},
+              h("span.hint.ok", { tabindex: "-1", "data-saved": "", text: t("keyCheck.ok", { last4: saved.last4 }) }),
+              saved.headers?.length ? h("span.small", { text: t("onboarding.headersSaved", { names: saved.headers.join(", ") }) }) : null,
+              h("button.linkbtn", { type: "button", text: t("onboarding.changeKey"),
+                onclick: () => { changing = true; onValid(false); setHint("", ""); draw(); keyInput.focus(); } })),
+            chosen.needs_model ? savedModel() : null,
+            hint)
         : h("div.stack", { "data-form": "" },
             chosen.needs_base_url
               ? h("label.field", { for: "model-base" }, h("span", { text: t("onboarding.baseUrl") }), baseInput) : null,
@@ -265,7 +316,7 @@ export function keyWidget({ providers, saved, onValid }) {
               ? h("label.row", { for: "model-stream" }, streamInput, h("span.small", { text: t("onboarding.stream") })) : null,
             h("label.field", { for: "model-key" }, h("span", { text: t("onboarding.keyLabel") }),
               h("span.keyrow", {}, keyInput, pasteButton)),
-            hint));
+            hint)));
   }
 
   draw();
