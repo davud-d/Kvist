@@ -120,7 +120,7 @@ class SessionStore:
             updated_at = document.get("updated_at")
             item = {
                 "name": name,
-                "title": session_display_title(document),
+                "title": session_display_title(document, name),
                 "updated_at": (
                     float(updated_at)
                     if isinstance(updated_at, (int, float))

@@ -20,6 +20,11 @@ pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// `str.split()` with no argument: runs of whitespace separate, none is kept.
+pub fn split(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_space).filter(|part| !part.is_empty())
+}
+
 /// `len(text)`: code points, not bytes.
 pub fn length(text: &str) -> usize {
     text.chars().count()
@@ -114,6 +119,7 @@ mod tests {
         assert!(is_space('\x1c') && is_space('\u{a0}') && is_space('\u{3000}'));
         assert!(!is_space('\u{200b}'));
         assert_eq!(strip("\x1f  goal \n"), "goal");
+        assert_eq!(split(" a\t b\u{2003}c ").collect::<Vec<_>>(), ["a", "b", "c"]);
     }
 
     #[test]

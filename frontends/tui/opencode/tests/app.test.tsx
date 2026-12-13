@@ -169,11 +169,11 @@ describe("a foreign .kvist", () => {
   }
 
   test("yes goes back as approved and the sidebar names the real session", async () => {
-    expect(await answered("enter")).toContain("Kept chat")
+    expect(await answered("enter")).toContain("chat-kept")
   })
 
   test("no goes back as denied and the sidebar names the fresh session", async () => {
-    expect(await answered("escape")).toContain("Fresh chat")
+    expect(await answered("escape")).toContain("chat-fresh")
   })
 })
 

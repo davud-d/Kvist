@@ -1112,7 +1112,7 @@ def test_resume_announces_the_session_then_streams_a_turn_and_ends_with_turn_end
     _finish(reader, thread)
     events = out.events()
     assert [e["type"] for e in events] == ["hello", "manifest", "session", "turn_end"]
-    assert events[2] == {"type": "session", "session": "chat-old", "has_checkpoint": True, "title": "Greeting"}
+    assert events[2] == {"type": "session", "session": "chat-old", "has_checkpoint": True}
     assert agent.resumed == 1 and agent.goals == []
 
 

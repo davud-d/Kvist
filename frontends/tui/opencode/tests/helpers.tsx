@@ -76,8 +76,6 @@ export async function mount(options: MountOptions = {}): Promise<Mounted> {
     ),
     { width: options.width ?? 100, height: options.height ?? 30 },
   )
-  // The test renderer has no terminal to name: setting a window title throws InvalidPhase there.
-  setup.renderer.setTerminalTitle = () => {}
   await setup.renderOnce()
 
   const frame = () => setup.captureCharFrame()
