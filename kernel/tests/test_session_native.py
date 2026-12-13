@@ -332,8 +332,8 @@ def test_a_workspace_with_every_kind_of_session_is_read_identically(tmp_path, bi
     assert len(status["warnings"]) == 3
     titles = {item["name"]: item["title"] for item in status["session_items"]}
     assert titles["titled"] == "Named session"
-    assert titles["goal-first"] == "Rewrite the whole session storage layer"
-    assert titles["chat-only"] == "what is this repository about"
+    assert titles["goal-first"] == "Greeting"
+    assert titles["chat-only"] == "Greeting"
     assert titles["recovered"] == "From the backup"
     secretive = next(item for item in status["session_items"] if item["name"] == "secretive")
     assert "abcd1234efgh" not in json.dumps(secretive) and "hunter2222" not in json.dumps(secretive)

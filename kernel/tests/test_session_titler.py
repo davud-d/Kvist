@@ -172,37 +172,9 @@ def test_title_prompt_without_a_reply_carries_only_the_request():
 
 def test_session_display_title_prefers_stored_title():
     document = {"title": "Add caching", "session_history": [{"goal": "something else"}]}
-    assert session_display_title(document, "chat-1") == "Add caching"
+    assert session_display_title(document) == "Add caching"
 
 
-def test_session_display_title_falls_back_to_first_history_goal():
-    document = {"title": None, "session_history": [{"goal": "fix the login bug now please"}]}
-    assert session_display_title(document, "chat-1") == fallback_session_title(
-        "fix the login bug now please"
-    )
-
-
-def test_session_display_title_falls_back_to_first_chat_message():
-    document = {
-        "title": None,
-        "session_history": [],
-        "chat_history": [{"role": "user", "content": "what does this repo do"}],
-    }
-    assert session_display_title(document, "chat-1") == "what does this repo do"
-
-
-def test_session_display_title_falls_back_to_checkpoint_goal():
-    document = {
-        "title": None,
-        "session_history": [],
-        "chat_history": [],
-        "checkpoint": {"goal": "finish the interrupted parser refactor"},
-    }
-    assert session_display_title(document, "chat-1") == (
-        "finish the interrupted parser refactor"
-    )
-
-
-def test_session_display_title_falls_back_to_session_name():
-    document = {"title": None, "session_history": [], "chat_history": []}
-    assert session_display_title(document, "chat-1") == "chat-1"
+def test_session_display_title_is_the_placeholder_until_named():
+    document = {"title": None, "session_history": [{"goal": "fix the login bug"}]}
+    assert session_display_title(document) == "Greeting"

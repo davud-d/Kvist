@@ -26,7 +26,7 @@ from kernel.agent import person_name
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session.durable_json import JsonStorageError
-from kernel.session.session_titler import known_session_title
+from kernel.session.session_titler import session_display_title
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.sandbox.executor import SafeExecutor
@@ -552,7 +552,7 @@ def _announce_resume(session: EventSession, out_stream) -> bool:
         return False
     # The run may switch sessions itself; announcing the target first lets the
     # frontend show the right conversation before the first turn event.
-    session.emit(SessionEvent(holder, True, title=known_session_title(document, holder)))
+    session.emit(SessionEvent(holder, True, title=session_display_title(document)))
     return True
 
 

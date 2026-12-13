@@ -34,7 +34,8 @@ pub const SESSION_OPS: [&str; 11] = [
 ];
 
 /// What a title falls back to is cut to this many characters at a word boundary.
-const FALLBACK_TITLE_CHARS: usize = 40;
+/// `UNNAMED_SESSION_TITLE` in session_titler.py.
+const UNNAMED_SESSION_TITLE: &str = "Greeting";
 
 /// One request, as the command line states it.
 #[derive(Default)]
@@ -58,41 +59,15 @@ fn resolve_workspace(raw: &str) -> Result<PathBuf> {
 
 // --- Titles and notices -------------------------------------------------------
 
-fn fallback_title(text: &str) -> String {
-    let collapsed = pytext::split(text).collect::<Vec<_>>().join(" ");
-    if pytext::length(&collapsed) <= FALLBACK_TITLE_CHARS {
-        return collapsed;
-    }
-    let cut: String = collapsed.chars().take(FALLBACK_TITLE_CHARS).collect();
-    let kept = match cut.rfind(' ') {
-        Some(boundary) if boundary > 0 => &cut[..boundary],
-        _ => cut.as_str(),
-    };
-    pytext::strip(kept).to_string()
-}
-
 fn text_of<'a>(fields: &'a Object, key: &str) -> Option<&'a str> {
     fields.get(key)?.as_str().filter(|text| !pytext::strip(text).is_empty())
 }
 
-/// The title to show for a session: stored, derived from its first message or
-/// its checkpoint, or the storage name.
-fn display_title(document: &Object, name: &str) -> String {
-    if let Some(title) = text_of(document, "title") {
-        return pytext::strip(title).to_string();
-    }
-    let history = document.get("session_history").and_then(Value::as_array).unwrap_or_default();
-    if let Some(goal) = history.first().and_then(Value::as_object).and_then(|first| text_of(first, "goal")) {
-        return fallback_title(goal);
-    }
-    let chat = document.get("chat_history").and_then(Value::as_array).unwrap_or_default();
-    let from_person = |message: &&Object| message.get("role").and_then(Value::as_str) == Some("user");
-    if let Some(content) = chat.iter().filter_map(Value::as_object).filter(from_person).find_map(|m| text_of(m, "content")) {
-        return fallback_title(content);
-    }
-    match document.get("checkpoint").and_then(Value::as_object).and_then(|checkpoint| text_of(checkpoint, "goal")) {
-        Some(goal) => fallback_title(goal),
-        None => name.to_string(),
+/// The title to show for a session: the stored one, else the placeholder.
+fn display_title(document: &Object) -> String {
+    match text_of(document, "title") {
+        Some(title) => pytext::strip(title).to_string(),
+        None => UNNAMED_SESSION_TITLE.to_string(),
     }
 }
 
@@ -150,7 +125,7 @@ impl Store {
         let updated_at = document.get("updated_at").and_then(Value::as_float).unwrap_or(0.0);
         let mut fields = vec![
             ("name".to_string(), Value::from(name)),
-            ("title".to_string(), Value::String(display_title(document, name))),
+            ("title".to_string(), Value::String(display_title(document))),
             ("updated_at".to_string(), Value::float(updated_at)),
             ("has_checkpoint".to_string(), Value::Bool(document.get("checkpoint").and_then(Value::as_object).is_some())),
             ("journal_bytes".to_string(), Value::from(journal_bytes)),
@@ -369,26 +344,11 @@ mod tests {
     }
 
     #[test]
-    fn a_long_first_message_is_cut_at_a_word() {
-        assert_eq!(fallback_title("  fix   the\nbug "), "fix the bug");
-        assert_eq!(
-            fallback_title("rewrite the session storage layer in another language today"),
-            "rewrite the session storage layer in"
-        );
-        assert_eq!(fallback_title(&"x".repeat(60)), "x".repeat(40));
-    }
-
-    #[test]
-    fn the_title_falls_back_in_python_s_order() {
-        let title = |text: &str| display_title(&object(text), "chat-1");
+    fn a_session_without_a_stored_title_gets_the_placeholder() {
+        let title = |text: &str| display_title(&object(text));
         assert_eq!(title(r#"{"title": " Named ", "session_history": [{"goal": "g"}]}"#), "Named");
-        assert_eq!(title(r#"{"title": " ", "session_history": [{"goal": "first goal"}]}"#), "first goal");
-        assert_eq!(
-            title(r#"{"session_history": [{}], "chat_history": [{"role": "assistant", "content": "a"}, {"role": "user", "content": "asked"}]}"#),
-            "asked"
-        );
-        assert_eq!(title(r#"{"checkpoint": {"goal": "interrupted"}}"#), "interrupted");
-        assert_eq!(title(r#"{"checkpoint": null}"#), "chat-1");
+        assert_eq!(title(r#"{"title": " ", "session_history": [{"goal": "first goal"}]}"#), "Greeting");
+        assert_eq!(title(r#"{"checkpoint": null}"#), "Greeting");
     }
 
     #[test]

@@ -68,7 +68,7 @@ export function Sidebar() {
   const state = kvist.state
   const files = createMemo(() => changedFiles(state().items))
   const running = () => state().jobs.filter((job) => job.status === "running")
-  const title = () => state().info.title || state().info.session || "New session"
+  const title = () => state().info.title || "Greeting"
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const usage = () => state().usage
   const percent = () => (usage().limit > 0 ? Math.round((usage().context / usage().limit) * 100) : undefined)

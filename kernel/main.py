@@ -873,7 +873,7 @@ from kernel.session.agent_logging import (
     is_valid_session_name,
     list_sessions,
 )
-from kernel.session.session_titler import known_session_title, session_display_title
+from kernel.session.session_titler import session_display_title
 from kernel import phone_link
 from kernel.tray import tray_bar
 from kernel.tray.tray_link import mark_terminal_host
@@ -2693,8 +2693,8 @@ def choose_session(agent, verbose: bool, ui: AgentUI | None = None) -> str | Non
     options: list[dict[str, str]] = []
     for name in sessions:
         prefix = "● " if name == current else "  "
-        title = session_display_title(agent._read_session_document(name), name)
-        label = f"{prefix}{name}" if title == name else f"{prefix}{name} — {title}"
+        title = session_display_title(agent._read_session_document(name))
+        label = f"{prefix}{name} — {title}"
         options.append({
             "value": name,
             "label": label,
@@ -4371,7 +4371,7 @@ def _session_event(agent):
         agent.current_session,
         agent._peek_checkpoint() is not None,
         _closed_notice(agent),
-        known_session_title(agent._read_session_document(agent.current_session), agent.current_session),
+        session_display_title(agent._read_session_document(agent.current_session)),
     )
 
 

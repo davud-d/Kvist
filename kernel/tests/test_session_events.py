@@ -527,7 +527,7 @@ def test_a_session_saved_before_journals_existed_reads_as_empty_history(tmp_path
 
     assert history["events"] == [] and history["total_events"] == 0
     item = status["session_items"][0]
-    assert item["title"] == "old work"
+    assert item["title"] == "Greeting"
     assert item["journal_bytes"] == 0
 
 
@@ -543,7 +543,7 @@ def test_status_keeps_histories_and_list_leaves_them_out(agent_factory, monkeypa
     light = listing["session_items"][0]
     assert full["session_history"] and full["chat_history"]
     assert "session_history" not in light and "chat_history" not in light
-    assert light["title"] == full["title"] == "a question"
+    assert light["title"] == full["title"] == "Greeting"
     assert light["journal_bytes"] == full["journal_bytes"] > 0
     assert listing["active_session"] == status["active_session"]
 

@@ -669,7 +669,7 @@ def test_choose_session_shows_each_session_title(monkeypatch):
 
     labels = {option["value"]: option["label"] for option in captured["options"]}
     assert labels["alpha"] == "● alpha — Fix the login bug"
-    assert labels["beta"] == "  beta"
+    assert labels["beta"] == "  beta — Greeting"
 
 
 def test_choose_session_successful_delete_returns_active_session(monkeypatch):

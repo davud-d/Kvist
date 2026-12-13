@@ -430,14 +430,14 @@ operations must go through the core command, which is the ssh proxy. A frontend
 that starts its own core keeps calling the core.
 
 **Session titles.** The `title` in each `status`/`list` item above is derived
-fresh on every call (first goal / first chat message / checkpoint goal, or the
-session name). Separately, the core also generates and *stores* a short title
+fresh on every call: the stored title, or `Greeting` while the session has none
+(`session` events carry the same). Separately, the core also generates and *stores* a short title
 in the session document itself. It first names the session in the background, as soon as the first
 batch of actions has run (the model sees the user's message alone) or, when the
 turn ends before that, from the first completed turn (the goal plus the first
 20 lines of the reply). A model that does not answer in
 time falls back to the user's own first message, cut to 40 characters at a
-word boundary, so a session is never left untitled.
+word boundary.
 
 After every ten messages (five completed user requests and five final replies),
 the background title model (`title_model` or the provider's fast model) reviews
@@ -446,8 +446,8 @@ runtime wake-ups and interrupted turns do not count. The model is asked to keep
 the title unless the topic has changed substantially. Failed reviews leave it
 unchanged. `rename` (§8c) sets one by
 hand and blocks the background generation for that session from then on. The
-stored title (or the same fallback, computed on the fly for a session that
-predates this or has none stored yet) is what the interactive `session`
+stored title (or `Greeting` for a session that predates this or has none stored
+yet) is what the interactive `session`
 command's picker shows, and what a `session_title` event (§7) announces the
 moment it becomes known — which can be well after the turn that triggered it
 has already ended.
