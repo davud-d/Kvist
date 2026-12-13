@@ -292,6 +292,33 @@ export function paintTurn(el, block) {
   el.drawInner(block.blocks);
 }
 
+// The end of a turn in three quick steps, so its work does not vanish in one frame: what was on screen fades,
+// the room it took closes, and the line that now stands for it appears.
+const FADE_MS = 100;
+const CLOSE_MS = 65;
+const SHOW_MS = 140;
+
+const rowOf = (container, id) => container.querySelector(`:scope > [data-key="${id}"]`);
+
+/** For a turn that has just ended: the rows on screen it is about to take into itself, and the room they hold. */
+export function closingTurn(container, blocks) {
+  const turn = blocks.findLast((block) => block.kind === "turn");
+  if (!turn?.fresh || !playing() || rowOf(container, turn.id)) return null;
+  const rows = turn.blocks.map((block) => rowOf(container, block.id)).filter(Boolean);
+  if (!rows.length) return null;
+  return { id: turn.id, rows, height: rows.at(-1).getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top };
+}
+
+export const fadeRows = (rows) => Promise.all(rows.map((row) => finished(animate(row, [{ opacity: 1 }, { opacity: 0 }], { ms: FADE_MS, fill: "forwards" }))));
+
+/** Once the turn's line is in the page: from the room its work took to its own height, then the words. */
+export function showTurn(container, { id, height }) {
+  const el = rowOf(container, id);
+  if (!el) return;
+  animate(el, [{ height: `${height}px`, overflow: "hidden" }, { height: `${el.offsetHeight}px`, overflow: "hidden" }], { ms: CLOSE_MS });
+  animate(el.firstElementChild, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { ms: SHOW_MS, delay: CLOSE_MS });
+}
+
 /** After the groups were settled: the ones whose hold or fold runs now get the frame loop. */
 export function wakeWork(container, now) {
   for (const el of container.querySelectorAll(":scope > .item-work")) if (el.folds.moving(now)) keepTicking(el);

@@ -246,6 +246,8 @@ function markReport(agent, ev, replay) {
   if (!report || ev.paused) return;
   const at = ev.at ?? (replay ? null : Date.now() / 1000);
   report.report = true;
+  // Only a turn that ends before the person's eyes is animated; one read from the history is simply folded.
+  report.fresh = !replay;
   report.worked = at && agent.askedAt ? at - agent.askedAt : null;
   touch(agent, report);
 }

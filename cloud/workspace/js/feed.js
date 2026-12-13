@@ -43,7 +43,7 @@ function foldTurns(blocks) {
     if (block.report) {
       const before = out.splice(start);
       const inside = before.filter((b) => !staysOut(b));
-      if (inside.length) out.push({ kind: "turn", id: `t:${block.id}`, blocks: inside, seconds: block.worked, rev: inside.map((b) => `${b.id}.${b.rev}`).join(";") });
+      if (inside.length) out.push({ kind: "turn", id: `t:${block.id}`, blocks: inside, seconds: block.worked, fresh: block.fresh === true, rev: inside.map((b) => `${b.id}.${b.rev}`).join(";") });
       out.push(...before.filter(staysOut));
     }
     out.push(block);

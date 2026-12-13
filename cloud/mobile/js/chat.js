@@ -13,7 +13,7 @@ import { fitTables, rememberTables, watchTables } from "./tables.js";
 import { keyedList } from "./web/dom.js";
 import { feedBlocks } from "./web/feed.js";
 import { Folds } from "./web/folds.js";
-import { makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, wakeWork } from "./web/items.js";
+import { closingTurn, fadeRows, makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, showTurn, wakeWork } from "./web/items.js";
 import { enter } from "./web/motion.js";
 
 const PIN_DISTANCE = 100;
@@ -27,6 +27,9 @@ export function createChat(root, jump, tail, afterPaint = () => {}) {
   let draw = null;
   let folds = null;
   let settledOnce = false;
+  // The turn whose rows are fading before they fold, and the one whose rows already have.
+  let fading = "";
+  let faded = "";
   let scheduled = 0;
 
   const distance = () => root.scrollHeight - root.scrollTop - root.clientHeight;
@@ -74,7 +77,8 @@ export function createChat(root, jump, tail, afterPaint = () => {}) {
         if (block.kind === "turn") return paintTurn(el, block);
         return isWork(block) ? paintWork(el, block) : paintItem(el, block);
       },
-      onEnter: (el) => feedRef?.items.length < 400 && enter(el),
+      // A turn's line arrives by its own movement (showTurn).
+      onEnter: (el, block) => block.kind !== "turn" && feedRef?.items.length < 400 && enter(el),
     });
   }
 
@@ -88,8 +92,20 @@ export function createChat(root, jump, tail, afterPaint = () => {}) {
     const busy = ["queued", "starting", "running"].includes(feedRef.task?.status);
     folds.settle(blocks, busy, now, { quiet: !settledOnce });
     settledOnce ||= blocks.length > 0;
+    const closing = closingTurn(column, blocks);
+    if (closing && faded !== closing.id) {
+      if (fading !== closing.id) {
+        fading = closing.id;
+        fadeRows(closing.rows).then(() => {
+          faded = closing.id;
+          paint();
+        });
+      }
+      return;
+    }
     const tables = rememberTables(column);
     draw(blocks);
+    if (closing) showTurn(column, closing);
     wakeWork(column, now);
     typeset(column);
     fitTables(column, tables);

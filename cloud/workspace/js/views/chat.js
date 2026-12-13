@@ -15,7 +15,7 @@ import { summary } from "../reducer.js";
 import { active, setSheet, store, subscribe } from "../store.js";
 import { makeDialog } from "./dialogs.js";
 import { Folds } from "../folds.js";
-import { makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, wakeWork } from "./items.js";
+import { closingTurn, fadeRows, makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, showTurn, wakeWork } from "./items.js";
 import { imageGoal, mountAttachments } from "./attachments.js";
 import { attachCommandHint, offeredCommands } from "./commands.js";
 import { makeOrb, orbState, setOrb, syncOrb } from "./orb.js";
@@ -64,6 +64,9 @@ export function mountChat(root) {
   // When the task's groups of calls fold (as in Kvist Glass); a fresh one per task shown.
   let folds = null;
   let settledOnce = false;
+  // The turn whose rows are fading before they fold, and the one whose rows already have.
+  let fading = "";
+  let faded = "";
   let dialogFor = null;
   let history = [];
   let historyAt = -1;
@@ -86,7 +89,8 @@ export function mountChat(root) {
         if (block.kind === "turn") return paintTurn(el, block);
         return isWork(block) ? paintWork(el, block) : paintItem(el, block);
       },
-      onEnter: (el) => shownAgent?.items.length < 400 && enter(el),
+      // A turn's line arrives by its own movement (showTurn).
+      onEnter: (el, block) => block.kind !== "turn" && shownAgent?.items.length < 400 && enter(el),
     });
     shownAgent = agent;
     dialogFor = null;
@@ -209,7 +213,19 @@ export function mountChat(root) {
     // What was already done when the task opened is folded at once, not opened and folded again.
     folds.settle(blocks, agent.state === "running", now, { quiet: !settledOnce });
     settledOnce ||= blocks.length > 0;
+    const closing = closingTurn(feed, blocks);
+    if (closing && faded !== closing.id) {
+      if (fading !== closing.id) {
+        fading = closing.id;
+        fadeRows(closing.rows).then(() => {
+          faded = closing.id;
+          redraw();
+        });
+      }
+      return;
+    }
     drawFeed(blocks);
+    if (closing) showTurn(feed, closing);
     wakeWork(feed, now);
     placeOrb(agent);
     empty.hidden = agent.items.length > 0;
