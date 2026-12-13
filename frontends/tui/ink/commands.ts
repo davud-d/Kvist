@@ -66,7 +66,7 @@ export const ALL_COMMANDS: readonly SlashCommand[] = [...COMMANDS, ...TURN_COMMA
 
 export const NAME_WIDTH = Math.max(...ALL_COMMANDS.map((command) => command.name.length))
 
-export const EFFORTS = ["false", "low", "medium", "high", "xhigh", "max"] as const
+export const EFFORTS = ["false", "low", "medium", "high", "xhigh", "max", "persistent"] as const
 
 // The terminal interfaces a user can switch between; add one here and to the
 // launcher (kernel/main.py) when a new one exists. `value` is what the launcher saves.

@@ -951,8 +951,11 @@ impl App {
         if self.session.busy {
             return self.toast(strings().effort_busy.to_string(), true, now);
         }
-        let at = EFFORTS.iter().position(|e| *e == self.session.effort).unwrap_or(2);
-        let next = if up { (at + 1).min(EFFORTS.len() - 1) } else { at.saturating_sub(1) };
+        // "persistent" is costly and unattended: chosen with /effort, never reached by stepping.
+        // It sits one past the end here, so only a step down leaves it.
+        let unknown = if self.session.effort == "persistent" { EFFORTS.len() } else { 2 };
+        let at = EFFORTS.iter().position(|e| *e == self.session.effort).unwrap_or(unknown);
+        let next = if up { (at + 1).min(EFFORTS.len() - 1).max(at) } else { at.saturating_sub(1) };
         if next == at {
             return;
         }

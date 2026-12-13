@@ -7,7 +7,7 @@ import { post } from "./host"
 import { Icon } from "./icons"
 
 const ROLES = ["auto", "coder", "reader", "devops", "chat", "universal"]
-const EFFORT_LABELS: Record<string, string> = { false: "off", low: "low", medium: "med", high: "high", xhigh: "xhigh", max: "max" }
+const EFFORT_LABELS: Record<string, string> = { false: "off", low: "low", medium: "med", high: "high", xhigh: "xhigh", max: "max", persistent: "24h" }
 
 // The two variables that have their own controls; everything else is a free-form list.
 const SANDBOX_MODE = "AGENT_SANDBOX_MODE"

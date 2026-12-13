@@ -59,7 +59,7 @@ CONFIG_STYLE = "style"
 CONFIG_ADVANCED = "advanced"
 
 ROLE_CHOICES = ("auto", "coder", "reader", "devops", "chat", "universal")
-EFFORT_CHOICES = ("false", "low", "medium", "high", "xhigh", "max")
+EFFORT_CHOICES = ("false", "low", "medium", "high", "xhigh", "max", "persistent")
 
 # Advanced settings menu options (open terminal dialogs)
 ADVANCED_MODELS = "models"

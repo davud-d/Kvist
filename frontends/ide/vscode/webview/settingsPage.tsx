@@ -46,7 +46,7 @@ export function SettingsPage({ russian, config, provider, model, role, effort, e
     universal: t("One mode for everything.", "Один режим для всего."),
   }
   const effortLabels: Record<string, string> = {
-    false: t("Off", "Выкл"), low: t("Low", "Низкая"), medium: t("Medium", "Средняя"), high: t("High", "Высокая"), xhigh: t("Extra", "Очень"), max: t("Max", "Макс"),
+    false: t("Off", "Выкл"), low: t("Low", "Низкая"), medium: t("Medium", "Средняя"), high: t("High", "Высокая"), xhigh: t("Extra", "Очень"), max: t("Max", "Макс"), persistent: t("24h", "24 ч"),
   }
   const keyState = !current ? "—"
     : current.auth_type === "oauth" ? (current.has_credentials ? t("Signed in", "Вход выполнен") : t("Not signed in", "Вход не выполнен"))

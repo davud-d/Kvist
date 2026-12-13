@@ -104,7 +104,7 @@ export function DialogVariant() {
   const kvist = useKvist()
   const dialog = useDialog()
   const options = createMemo(() => {
-    const levels = kvist.manifest()?.effort_levels ?? ["false", "low", "medium", "high", "xhigh", "max"].map((value) => ({ value, description: "" }))
+    const levels = kvist.manifest()?.effort_levels ?? ["false", "low", "medium", "high", "xhigh", "max", "persistent"].map((value) => ({ value, description: "" }))
     return levels.map((level) => ({ value: level.value, title: level.value === "false" ? "off" : level.value, description: englishOnly(level.description) }))
   })
   return (

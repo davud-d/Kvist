@@ -17,7 +17,7 @@ export const SETTINGS = [
     section: "agent",
     rows: [
       { id: "role", label: "role", kind: "segment", options: (a) => values(a.manifest?.roles, ["auto", "coder", "reader", "devops", "chat"]), get: (a) => a.role, set: (a, v) => runCommand(a, "role", [v]) },
-      { id: "effort", label: "effort", kind: "segment", options: (a) => values(a.manifest?.effort_levels, ["false", "low", "medium", "high", "xhigh", "max"]), get: (a) => a.effort, set: (a, v) => runCommand(a, "effort", [v]), compact: true },
+      { id: "effort", label: "effort", kind: "segment", options: (a) => values(a.manifest?.effort_levels, ["false", "low", "medium", "high", "xhigh", "max", "persistent"]), get: (a) => a.effort, set: (a, v) => runCommand(a, "effort", [v]), compact: true },
       { id: "style", label: "style", kind: "select", options: (a) => values(a.manifest?.styles, []), get: () => "", set: (a, v) => runCommand(a, "style", [v]) },
       { id: "models", label: "models", kind: "action", set: (a) => openCatalog(a) },
       { id: "provider", label: "provider", kind: "action", set: (a) => runCommand(a, "provider") },

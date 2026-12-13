@@ -778,7 +778,7 @@ counts as yes, anything else (`false`, no answer, EOF) does nothing.
 | `name` | `args` | `effects` |
 |---|---|---|
 | `role` | `[auto\|coder\|reader\|devops\|chat]` | `{"role": str}` — also the role every following goal is submitted with; saved as the global preference |
-| `effort` | `[false\|low\|medium\|high\|xhigh\|max]` | `{"effort": str, "advisory": str}` — `advisory` is how the level maps onto the active provider (may be empty) |
+| `effort` | `[false\|low\|medium\|high\|xhigh\|max\|persistent]` | `{"effort": str, "advisory": str}` — `advisory` is how the level maps onto the active provider (may be empty) |
 | `mode` | `[manual\|accept_edits]` | `{"mode": str}` — `manual` asks before overwriting an existing file (with a diff), `accept_edits` lets file changes through unasked; commands still ask in both. Saved for the next sessions; `AGENT_WRITE_APPROVAL` overrides it |
 | `permissions` | `[auto on\|off\|…]`; none = the menu | `{"auto_approval": bool}` — where auto mode stands after the line (also when it was refused or the menu changed nothing). `auto on` first asks its own "Auto mode is not safe" `confirm`. Saved for the next sessions. `trust` shows the `.kvist/permissions.json` and `.kvist/schedules.json` that Kvist did not write (they arrived with the folder, or predate the check; until then they are ignored) and asks one `confirm` per file with its content as the body; the answer records the file's hash |
 | `verbose` | `[true\|false]` (none = toggle) | `{"verbose": bool}` — this process only |

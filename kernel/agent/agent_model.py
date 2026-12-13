@@ -76,6 +76,7 @@ from kernel.agent.native_tools import (
 from kernel.llm.pricing import api_equivalent_cost, call_cost, plan_of
 from kernel.providers.chatgpt_client import UsageLimitReached
 from kernel.llm.reasoning_effort import (
+    PERSISTENT,
     THINKING_STYLE_KEY,
     is_reasoning_error,
     merge_reasoning_kwargs,
@@ -688,7 +689,10 @@ def _send_native_turn(
     }
     if _sends_temperature(self, model):
         request["temperature"] = self.config.model_temperature
-    merge_reasoning_kwargs(request, self.config.provider, self.config.reasoning_effort)
+    # Persistent turns run for hours: only a streamed one can be stopped on the provider's side.
+    merge_reasoning_kwargs(
+        request, self.config.provider, self.config.reasoning_effort, long_run=self.config.stream
+    )
     key = (self.config.provider, model)
     if not self.config.stream or key in _STREAM_LOSES_ARGUMENTS:
         return _request_whole_turn(self, request)
@@ -1513,6 +1517,7 @@ def call_model_streaming(
             messages=messages,
             stream=True,
             json_mode=json_mode,
+            long_run=True,
         ),
     )
     chunks: list[str] = []
@@ -1690,6 +1695,9 @@ _ANTHROPIC_THINKING_STYLE: dict[tuple[str, str], str] = {}
 def _send_completion(self, request: dict[str, Any]):
     trajectory.note_request(self, request)
     try:
+        if request.get("reasoning_effort") == PERSISTENT:
+            from kernel.providers.openai_persistent import create_persistent
+            return create_persistent(self.client, request)
         return self.client.chat.completions.create(**request)
     except Exception as error:
         trajectory.note_request_error(self, str(request.get("model", "")), error)
@@ -1829,6 +1837,7 @@ def _create_json_completion(
     messages: list[ChatCompletionMessageParam],
     stream: bool = False,
     json_mode: bool = True,
+    long_run: bool = False,
 ):
     safe_messages = redact_value(messages)
     assert isinstance(safe_messages, list)
@@ -1849,7 +1858,7 @@ def _create_json_completion(
         request_kwargs["stream"] = True
         request_kwargs["stream_options"] = {"include_usage": True}
     merge_reasoning_kwargs(
-        request_kwargs, self.config.provider, self.config.reasoning_effort
+        request_kwargs, self.config.provider, self.config.reasoning_effort, long_run=long_run
     )
 
     first_error: Exception | None = None

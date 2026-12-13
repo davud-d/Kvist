@@ -206,6 +206,25 @@ def _response_error(event: Any) -> RuntimeError:
     return RuntimeError(f"ChatGPT response failed ({code}) / Ответ ChatGPT не завершён.")
 
 
+def event_chunks(event: Any, open_calls: dict[int, list]):
+    """The chat-completion chunks one Responses stream event stands for; failures are the caller's."""
+    if event.type == "response.output_text.delta":
+        yield _chunk(content=event.delta)
+    elif event.type == "response.reasoning_summary_text.delta":
+        yield _chunk(reasoning=event.delta)
+    elif event.type == "response.output_item.added" and event.item.type == "function_call":
+        open_calls[event.output_index] = [len(open_calls), False]
+        yield _chunk(calls=[_tool_call(event.item, open_calls[event.output_index][0], "")])
+    elif event.type == "response.function_call_arguments.delta" and event.delta:
+        call = open_calls[event.output_index]
+        call[1] = True
+        yield _chunk(calls=[_argument_piece(call[0], event.delta)])
+    elif event.type == "response.output_item.done" and event.item.type == "function_call":
+        yield from _finished_call(event, open_calls)
+    elif event.type == "response.completed":
+        yield _chunk(usage=_usage(event.response))
+
+
 class ChatGPTClient:
     def __init__(self):
         self.account_id = auth.account_status()["active"]
@@ -255,24 +274,11 @@ class ChatGPTClient:
                     timeout=httpx.Timeout(60, connect=10)) as client:
             with client.responses.create(**request) as stream:
                 for event in stream:
-                    if event.type == "response.output_text.delta":
-                        yield _chunk(content=event.delta)
-                    elif event.type == "response.reasoning_summary_text.delta":
-                        yield _chunk(reasoning=event.delta)
-                    elif event.type == "response.output_item.added" and event.item.type == "function_call":
-                        open_calls[event.output_index] = [len(open_calls), False]
-                        yield _chunk(calls=[_tool_call(event.item, open_calls[event.output_index][0], "")])
-                    elif event.type == "response.function_call_arguments.delta" and event.delta:
-                        call = open_calls[event.output_index]
-                        call[1] = True
-                        yield _chunk(calls=[_argument_piece(call[0], event.delta)])
-                    elif event.type == "response.output_item.done" and event.item.type == "function_call":
-                        yield from _finished_call(event, open_calls)
-                    elif event.type in {"response.failed", "response.incomplete", "error"}:
+                    if event.type in {"response.failed", "response.incomplete", "error"}:
                         raise _response_error(event)
-                    elif event.type == "response.completed":
+                    yield from event_chunks(event, open_calls)
+                    if event.type == "response.completed":
                         completed = True
-                        yield _chunk(usage=_usage(event.response))
         if not completed:
             raise RuntimeError("ChatGPT stream interrupted before completion / Поток ChatGPT прерван до завершения.")
 

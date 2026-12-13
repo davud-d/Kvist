@@ -156,11 +156,21 @@ model fallbacks. Only values that differ from the defaults are stored.
 `AGENT_API_INTERVAL` wins over the saved interval.
 
 **Reasoning effort.** `/effort` sets `false`, `low`, `medium` (default), `high`,
-`xhigh` or `max`, and Kvist translates it for each provider. DeepSeek maps
+`xhigh`, `max` or `persistent`, and Kvist translates it for each provider. DeepSeek maps
 `medium` and `xhigh` to `high`; `/effort false` turns thinking off. A higher
 level does not guarantee fewer tool calls or a better result. If a provider
 rejects the setting, Kvist retries without it and warns. `AGENT_REASONING_EFFORT`
 overrides the saved level for one launch.
+
+**Persistent reasoning.** `/effort persistent` is for long work with nobody
+watching. It works with `gpt-6.3-astra` on an OpenAI API key and streaming on;
+everywhere else it behaves as `max`. The work loop's requests go to OpenAI's
+Responses API in background mode, one request may run up to 24 hours, and the
+model gets an extra prompt section about working unattended. Stopping the run
+cancels the response on OpenAI's side; if the Kvist process is killed, the
+response keeps running (and billing) until its deadline. OpenAI keeps background
+response data temporarily. The step budget and approvals still apply, so a run
+can wait for you at either.
 
 **Native tool calling.** On the first task of a launch Kvist sends one small
 request to see whether the model calls tools natively. If it does, the run is one

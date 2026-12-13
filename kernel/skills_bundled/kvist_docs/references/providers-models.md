@@ -30,9 +30,11 @@ Kvist keeps it and points to `/models`.
 
 ## Reasoning effort
 
-`/effort` sets `false | low | medium | high | xhigh | max` (default `medium`), translated
+`/effort` sets `false | low | medium | high | xhigh | max | persistent` (default `medium`), translated
 per provider. `false` turns thinking off where the provider allows it. If a provider
 rejects the setting, Kvist retries without it and warns. `AGENT_REASONING_EFFORT` wins for one launch.
+`persistent` is unattended work up to 24h per request: `gpt-6.3-astra` with an OpenAI API key and streaming on
+(elsewhere it equals `max`). It is expensive; approvals and the step budget still wait for the person.
 
 ## Context
 

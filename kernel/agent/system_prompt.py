@@ -22,6 +22,7 @@ from typing import Any
 
 from kernel.agent.native_tools import native_role_prompt, opening_note
 from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER
+from kernel.llm.reasoning_effort import PERSISTENT, supports_persistent
 from kernel.agent import image_generation
 from kernel.agent import person_name
 from kernel.context.system_context import workspace_instructions_context
@@ -178,6 +179,22 @@ def _load_plan_mode_section() -> str:
 
 _VOICE_MODE_KEY = "\x00voice_mode"
 _NARRATOR_KEY = "\x00narrator"
+_PERSISTENT_KEY = "\x00persistent_work"
+
+
+def _load_persistent_section() -> str:
+    """The guidance for long unattended work (the persistent effort)."""
+    if _PERSISTENT_KEY not in _PROMPT_CACHE:
+        _PROMPT_CACHE[_PERSISTENT_KEY] = (_PROMPT_DIR / "persistent_work.txt").read_text(encoding="utf-8").strip()
+    return _PROMPT_CACHE[_PERSISTENT_KEY]
+
+
+def _works_persistently(config) -> bool:
+    """Whether the work loop of this run sends persistent requests."""
+    # Lightweight agents in tests and tools carry only part of a config.
+    if getattr(config, "reasoning_effort", "") != PERSISTENT or not getattr(config, "stream", False):
+        return False
+    return any(supports_persistent(config.provider, model) for model in (config.fast_model, config.smart_model))
 
 
 def _load_voice_mode_section() -> str:
@@ -277,6 +294,8 @@ def build_role_system_prompt(
         base = f"{base}\n\n{tag_sections(_load_plan_mode_section())}"
     if role != "chat":
         base = f"{base}\n\n{tag_sections(_load_extensions_section())}"
+        if _works_persistently(self.config):
+            base = f"{base}\n\n{tag_sections(_load_persistent_section())}"
     from kernel.vision.vision import vision_instruction
     base = f"{base}\n\n{tagged('vision', vision_instruction(self))}"
     # Read from the session root, not the executor's workspace: a best-of executor

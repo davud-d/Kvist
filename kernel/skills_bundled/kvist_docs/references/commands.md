@@ -20,7 +20,7 @@ exist; do not invent subcommands. Some interfaces offer a few more of their own.
 | `/del-provider` | Delete the active custom provider |
 | `/full-reset` | Wipe all saved providers and keys |
 | `/role` | `auto`, `coder`, `reader`, `devops`, `chat` (and `universal`) |
-| `/effort` | Reasoning effort: `false`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `/effort` | Reasoning effort: `false`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent` |
 | `/style` | Agent style (the chat style follows it) |
 | `/web-search-provider` | Tavily, Brave or SearXNG for `web_search`, and its key |
 | `/strime` | Toggle streaming for the active custom provider |

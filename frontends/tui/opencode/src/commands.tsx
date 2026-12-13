@@ -60,7 +60,7 @@ export function createCommands(deps: CommandDeps): KeymapCommand[] {
   }
 
   const cycleEffort = () => {
-    const levels = (kvist.manifest()?.effort_levels.map((level) => level.value) ?? ["false", "low", "medium", "high", "xhigh", "max"]) as string[]
+    const levels = (kvist.manifest()?.effort_levels.map((level) => level.value) ?? ["false", "low", "medium", "high", "xhigh", "max", "persistent"]) as string[]
     const next = cycle(levels, kvist.state().effort, 1)
     if (next) core("effort", [next])
   }

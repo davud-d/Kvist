@@ -2469,7 +2469,7 @@ def render_startup_banner(
     console.print("[dim]Command '/change-api' — update the current provider's API key.[/dim]")
     console.print("[dim]Command '/models' — switch models for the current provider.[/dim]")
     console.print("[dim]Command '/role' — select agent role (auto/coder/reader/devops/chat).[/dim]")
-    console.print("[dim]Command '/effort' — set reasoning effort (false/low/medium/high/xhigh/max).[/dim]")
+    console.print("[dim]Command '/effort' — set reasoning effort (false/low/medium/high/xhigh/max/persistent).[/dim]")
     console.print("[dim]Command '/tui' — choose the Ink terminal UI or Classic Legacy for the next launch.[/dim]")
     console.print("[dim]Command '/session' — manage and switch sessions.[/dim]")
     console.print("[dim]Command '/rename NAME' — set the active session's title by hand.[/dim]")

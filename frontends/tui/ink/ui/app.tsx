@@ -82,9 +82,12 @@ function Footer({ running, armed, usage, version }: { running: boolean; armed: b
 
 // One level up or down the effort scale, stopping at its ends; an unknown level starts from medium.
 export function stepEffort(effort: string, step: 1 | -1): string {
-  const at = (EFFORTS as readonly string[]).indexOf(effort)
-  const from = at < 0 ? EFFORTS.indexOf("medium") : at
-  return EFFORTS[Math.max(0, Math.min(EFFORTS.length - 1, from + step))]!
+  // "persistent" is costly and unattended: chosen by name with /effort, never reached by stepping.
+  if (effort === "persistent") return step < 0 ? "max" : effort
+  const steps = EFFORTS.filter((level) => level !== "persistent")
+  const at = (steps as readonly string[]).indexOf(effort)
+  const from = at < 0 ? steps.indexOf("medium") : at
+  return steps[Math.max(0, Math.min(steps.length - 1, from + step))]!
 }
 
 function initialEffort(): string {

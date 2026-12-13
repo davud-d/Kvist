@@ -82,7 +82,7 @@ export function useKvist(): Kvist {
 
 function initialEffort(): string {
   const value = process.env.AGENT_REASONING_EFFORT ?? ""
-  return ["false", "low", "medium", "high", "xhigh", "max"].includes(value) ? value : ""
+  return ["false", "low", "medium", "high", "xhigh", "max", "persistent"].includes(value) ? value : ""
 }
 
 const CLASSIC_NOTE = "Available in Classic Legacy: python -m kernel --frontend terminal"

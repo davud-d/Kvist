@@ -60,7 +60,7 @@ export function ShellFooter({ russian }: { russian: boolean }) {
   return <Text color={cc.shell}>{PREFIX}{russian ? "! — режим shell" : "! for shell mode"}</Text>
 }
 
-const EFFORT_GLYPH: Record<string, string> = { false: "○", low: "◔", medium: "◐", high: "◕", xhigh: "●", max: "●" }
+const EFFORT_GLYPH: Record<string, string> = { false: "○", low: "◔", medium: "◐", high: "◕", xhigh: "●", max: "●", persistent: "●" }
 
 // The single row above the box: right-aligned, two cells from the edge. A notice wins over the effort.
 export function NoticeLine({ notice, effort, usage, columns, russian }: { notice: { text: string; level: "info" | "warn" | "error" } | null; effort: string; usage: { context: number; limit: number }; columns: number; russian: boolean }) {

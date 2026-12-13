@@ -3,7 +3,7 @@ from __future__ import annotations
 
 """Cross-provider reasoning-effort control.
 
-Kvist exposes one global knob (``/effort``) on a fixed six-level scale.  Every
+Kvist exposes one global knob (``/effort``) on a fixed seven-level scale.  Every
 provider names and slices "how hard should the model think" differently, so this
 module owns the translation from the Kvist scale to whatever the active provider
 actually accepts, plus the human-readable advisory shown when a level does not
@@ -17,6 +17,9 @@ The Kvist scale, coarsest first:
     high
     xhigh
     max    — reason as much as the provider allows
+    persistent — OpenAI persistent reasoning (GPT-6.3 Astra, up to 24h per
+             request). Only the unattended work loop asks for it; everywhere else
+             it means "max".
 
 Only OpenAI-SDK-backed providers receive kwargs from here directly
 (``reasoning_effort`` / ``extra_body``).  The Anthropic and FreeFlow wrapper
@@ -55,6 +58,19 @@ def normalize_effort(value: str | None) -> str:
     if candidate in EFFORT_LEVELS:
         return candidate
     return DEFAULT_EFFORT
+
+
+PERSISTENT = "persistent"
+
+# Exactly the models OpenAI documents it for; -mini/-nano siblings are not them.
+_PERSISTENT_MODEL_RE = re.compile(r"gpt-6\.3-astra(?!-(?:mini|nano))", re.IGNORECASE)
+# Astra takes "max" natively and rejects "minimal" and "none".
+_ASTRA_RE = re.compile(r"gpt-6(?:\.\d+)?-astra(?!-(?:mini|nano))", re.IGNORECASE)
+
+
+def supports_persistent(provider: str, model: str) -> bool:
+    """Persistent reasoning needs OpenAI's own Responses API and an Astra that has it."""
+    return normalize_provider(provider) == OPENAI_PROVIDER and bool(_PERSISTENT_MODEL_RE.match(model))
 
 
 # ── Kvist level → provider-native value ──────────────────────────────────────
@@ -255,7 +271,9 @@ def anthropic_thinking_config(level: str) -> dict[str, Any] | None:
     return {"type": "enabled", "budget_tokens": _ANTHROPIC_BUDGET[normalized]}
 
 
-def reasoning_request_kwargs(provider: str, level: str) -> dict[str, Any]:
+def reasoning_request_kwargs(
+    provider: str, level: str, model: str = "", *, long_run: bool = False
+) -> dict[str, Any]:
     """OpenAI-style ``create()`` kwargs that request reasoning effort ``level``.
 
     Returns ``{}`` when nothing needs to be added.  The Anthropic and FreeFlow
@@ -265,6 +283,11 @@ def reasoning_request_kwargs(provider: str, level: str) -> dict[str, Any]:
     """
     normalized_level = normalize_effort(level)
     normalized_provider = normalize_provider(provider)
+
+    if normalized_level == PERSISTENT:
+        if long_run and supports_persistent(normalized_provider, model):
+            return {"reasoning_effort": PERSISTENT}
+        normalized_level = "max"
 
     if normalized_provider == "chatgpt":
         return {"reasoning_effort": "low" if normalized_level == "false" else normalized_level}
@@ -304,6 +327,8 @@ def reasoning_request_kwargs(provider: str, level: str) -> dict[str, Any]:
         return {"reasoning_effort": "none"}
 
     # openai, omniroute, and custom OpenAI-protocol providers.
+    if _ASTRA_RE.match(model.rsplit("/", 1)[-1]) and normalized_level in ("false", "max"):
+        return {"reasoning_effort": "low" if normalized_level == "false" else "max"}
     if normalized_provider in (OPENAI_PROVIDER, OMNIROUTE_PROVIDER) or is_custom_provider(
         normalized_provider
     ):
@@ -314,13 +339,14 @@ def reasoning_request_kwargs(provider: str, level: str) -> dict[str, Any]:
 
 
 def merge_reasoning_kwargs(
-    request_kwargs: dict[str, Any], provider: str, level: str
+    request_kwargs: dict[str, Any], provider: str, level: str, *, long_run: bool = False
 ) -> None:
     """Merge reasoning kwargs into ``request_kwargs`` in place.
 
     ``extra_body`` is merged key-wise so an existing entry is not dropped.
     """
-    extra = reasoning_request_kwargs(provider, level)
+    model = str(request_kwargs.get("model", ""))
+    extra = reasoning_request_kwargs(provider, level, model, long_run=long_run)
     for key, value in extra.items():
         if key == "extra_body" and isinstance(value, dict):
             body = request_kwargs.setdefault("extra_body", {})
@@ -437,6 +463,15 @@ def effort_advisory(provider: str, level: str) -> str | None:
     normalized_level = normalize_effort(level)
     normalized_provider = normalize_provider(provider)
 
+    if normalized_level == PERSISTENT:
+        if normalized_provider == OPENAI_PROVIDER:
+            return (
+                "OpenAI: 'persistent' applies to gpt-6.3-astra (other models get their highest level). "
+                "One request may run up to 24h in background mode and cost a lot; "
+                "it needs streaming on."
+            )
+        return "'persistent' needs an OpenAI API key and gpt-6.3-astra; the highest level is used instead."
+
     if normalized_provider == "chatgpt":
         return ("ChatGPT: false uses low reasoning / ChatGPT: false использует low."
                 if normalized_level == "false" else None)
@@ -492,7 +527,7 @@ def effort_advisory(provider: str, level: str) -> str | None:
 
     # OpenAI / OmniRoute.
     if normalized_level == "max":
-        return "OpenAI: no 'max' level — 'xhigh' is used instead."
+        return "OpenAI: 'max' is sent as 'xhigh', except on GPT-6 Astra models, which take 'max'."
     if normalized_level == "false":
         return (
             "OpenAI: 'false' maps to 'minimal' (a few models reject a true "
