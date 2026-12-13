@@ -152,7 +152,7 @@ SMOKE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="B_clear_coder",
         input="Inspect the repository structure and determine why the test suite fails",
-        expected_role="reader",
+        expected_role="coder",
         description="Repository inspection and analysis",
         smoke=True,
     ),
@@ -232,7 +232,7 @@ LIVE_TEST_CASES: list[LiveTestCase] = [
     LiveTestCase(
         group="B_clear_coder",
         input="Inspect the repository structure and determine why the test suite fails",
-        expected_role="reader",
+        expected_role="coder",
         description="Repository inspection and analysis",
         smoke=True,  # SMOKE TEST
     ),
