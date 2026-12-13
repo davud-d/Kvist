@@ -34,6 +34,20 @@ def test_shell_permission_rules_survive_native_prompt_conversion(role):
     assert "do not silently add network access" in prompt
 
 
+# The role prompts are copies of one another, and a fix made in one of them has
+# been missed in the others before. These hold the copies together.
+@pytest.mark.parametrize("role", ["coder", "devops", "reader", "universal"])
+def test_every_role_knows_the_secret_mask_and_the_command_string(role):
+    prompt = _load_role_prompt(role)
+    assert "masked by kvist" in prompt
+    assert "list[str]" not in prompt
+
+
+@pytest.mark.parametrize("role", ["coder", "devops", "universal"])
+def test_every_writing_role_keeps_a_denied_overwrite_denied(role):
+    assert "a denied overwrite is the person's answer about that change" in _load_role_prompt(role)
+
+
 def _extract_allowed_actions_block(prompt_text: str) -> set[str]:
     """Extract the action list that follows the ALLOWED ACTIONS header."""
     match = re.search(
