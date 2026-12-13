@@ -59,7 +59,7 @@ forces JSON.
 | --- | --- |
 | `AGENT_LLM_PROVIDER`, `AGENT_FAST_MODEL`, `AGENT_SMART_MODEL` | Provider and models for one launch |
 | `AGENT_REASONING_EFFORT` | Effort for one launch |
-| `AGENT_MAX_STEPS` | Steps before Kvist asks whether to continue (default 150) |
+| `AGENT_MAX_STEPS` | Steps before Kvist asks whether to continue (default 150000) |
 | `AGENT_MAX_CONTEXT_TOKENS` | Pin the prompt budget |
 | `AGENT_API_INTERVAL` | Minimum gap between requests |
 | `AGENT_NATIVE_TOOLS` | `0` forces the JSON protocol |

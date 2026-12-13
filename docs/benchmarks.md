@@ -23,7 +23,7 @@ instruction and then runs the task's tests.
   Outside a Docker or Podman container both the mode and `--container` are refused.
   Secrets are still kept out of the commands' environment.
 - **Steps.** The adapter passes `--max-steps 10000`: the task's own time limit is the
-  budget, and Kvist's headless step budget (150) would stop long tasks with time left.
+  budget, and the step budget is only there to stop a runaway loop.
 - **Workspace.** The container's working directory. Kvist does not create `KVIST.md`
   there or touch `.gitignore`; its own state (`.kvist/`) is moved to the agent logs
   before the tests run.

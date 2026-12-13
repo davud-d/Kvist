@@ -488,7 +488,7 @@ session by its id (the file name without `.json`).
 | --- | --- |
 | `AGENT_LLM_PROVIDER`, `AGENT_FAST_MODEL`, `AGENT_SMART_MODEL` | Provider and models for one launch |
 | `AGENT_REASONING_EFFORT` | Reasoning effort for one launch |
-| `AGENT_MAX_STEPS` | Steps before Kvist asks whether to continue (default 150) |
+| `AGENT_MAX_STEPS` | Steps before Kvist asks whether to continue (default 150000) |
 | `AGENT_MAX_CONTEXT_TOKENS` | Pins the prompt budget |
 | `AGENT_NATIVE_TOOLS` | `0` forces the JSON protocol |
 | `AGENT_SANDBOX_MODE`, `AGENT_SANDBOX_NET` | Sandbox type and network policy |

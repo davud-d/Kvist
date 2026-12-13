@@ -41,6 +41,7 @@ from acp.utils import normalize_result
 
 from acp_events import AcpEventTranslator
 from acp_stdio import stdio_streams
+from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS
 
 # Stable protocol version this agent implements. ``InitializeRequest`` may
@@ -1277,7 +1278,7 @@ class KvistAcpAgent:
                 sys.stdin = null_input
                 agent, _config, _warnings = build_agent_fn(
                     executor,
-                    max_steps=150,
+                    max_steps=DEFAULT_MAX_STEPS,
                     persist_logs=False,
                     verbose=False,
                     ui=ui,

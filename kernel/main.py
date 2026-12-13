@@ -800,6 +800,7 @@ from rich.text import Text
 
 import banner
 from kernel.agent.agent import AgentConfig, LocalAgent
+from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandResult
 from kernel.sandbox.executor import SafeExecutor
 from interactive_screen import InteractiveScreen
@@ -5604,7 +5605,7 @@ def main() -> None:
         if exit_code is not None:
             raise SystemExit(exit_code)
 
-    max_steps = int(os.getenv("AGENT_MAX_STEPS", "150"))
+    max_steps = int(os.getenv("AGENT_MAX_STEPS", str(DEFAULT_MAX_STEPS)))
     persist_logs = os.getenv("AGENT_PERSIST_LOGS", "1") not in {"0", "false", "False"}
     verbose = os.getenv("AGENT_VERBOSE", "0") in {"1", "true", "True", "yes", "on"}
     slash_command_auto_suggest.set_verbose(verbose)

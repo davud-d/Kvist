@@ -4,6 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# Effectively unlimited: an interactive run asks past it, a headless one stops.
+DEFAULT_MAX_STEPS = 150_000
+
 
 class RunCancelled(Exception):
     """The user interrupted an action-loop run while the model was generating.
@@ -26,7 +29,7 @@ class AgentConfig:
     # fourth model id the user has to set explicitly.
     title_model: str = ""
     vision_model: str = ""
-    max_steps: int = 150
+    max_steps: int = DEFAULT_MAX_STEPS
     stagnation_limit: int = 6
     max_consecutive_errors: int = 6
     # Accepted for compatibility with existing configurations; calls have no

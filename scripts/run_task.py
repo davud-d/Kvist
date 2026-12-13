@@ -18,6 +18,8 @@ from pathlib import Path
 # Run as `python scripts/run_task.py`, the repository root is not on the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from kernel.agent.agent_state import DEFAULT_MAX_STEPS  # noqa: E402
+
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -26,7 +28,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--container", action="store_true", help="Run inside a throwaway container without approvals.")
     parser.add_argument("--provider", help="Provider id (default: the saved one).")
     parser.add_argument("--model", help="Model for every step; needs --provider.")
-    parser.add_argument("--max-steps", type=int, default=150, help="Step budget; headless it is a hard stop.")
+    parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS, help="Step budget; headless it is a hard stop.")
     args = parser.parse_args()
     if args.model and not args.provider:
         parser.error("--model needs --provider")

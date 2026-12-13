@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar
 
 from kernel.agent import person_name
+from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_titler import known_session_title
@@ -788,7 +789,7 @@ def launch(
                 # A provider given at launch is not a new pick: it must not replace the saved one.
                 agent, _config, _warnings = build_agent_fn(
                     executor,
-                    max_steps=150,
+                    max_steps=DEFAULT_MAX_STEPS,
                     persist_logs=False,
                     verbose=False,
                     provider_override=provider_override,
@@ -873,7 +874,7 @@ def launch_multi(
                 # A provider given at launch is not a new pick: it must not replace the saved one.
                 agent, _config, _warnings = build_agent_fn(
                     executor,
-                    max_steps=150,
+                    max_steps=DEFAULT_MAX_STEPS,
                     persist_logs=False,
                     verbose=False,
                     provider_override=provider_override,

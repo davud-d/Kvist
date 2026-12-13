@@ -504,7 +504,7 @@ echo '{"files": [{"path": "app.py", "patch": "+print(1)"}]}' \
 | --- | --- |
 | `AGENT_LLM_PROVIDER`, `AGENT_FAST_MODEL`, `AGENT_SMART_MODEL` | Провайдер и модели на один запуск |
 | `AGENT_REASONING_EFFORT` | Глубина рассуждений на один запуск |
-| `AGENT_MAX_STEPS` | Число шагов, после которого Kvist спрашивает, продолжать ли (по умолчанию 150) |
+| `AGENT_MAX_STEPS` | Число шагов, после которого Kvist спрашивает, продолжать ли (по умолчанию 150000) |
 | `AGENT_MAX_CONTEXT_TOKENS` | Задаёт бюджет промпта |
 | `AGENT_NATIVE_TOOLS` | `0` включает JSON-протокол принудительно |
 | `AGENT_SANDBOX_MODE`, `AGENT_SANDBOX_NET` | Тип песочницы и политика сети |

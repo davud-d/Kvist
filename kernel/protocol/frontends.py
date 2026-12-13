@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable
 
+from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.sandbox.executor import SafeExecutor
@@ -26,7 +27,7 @@ Launcher = Callable[[EventSession], None]
 def make_session(
     workspace: str,
     *,
-    max_steps: int = 150,
+    max_steps: int = DEFAULT_MAX_STEPS,
     persist_logs: bool = False,
     verbose: bool = False,
     language_hint: str | None = None,
@@ -76,7 +77,7 @@ def run_frontend(
     name: str,
     workspace: str,
     *,
-    max_steps: int = 150,
+    max_steps: int = DEFAULT_MAX_STEPS,
     persist_logs: bool = False,
     verbose: bool = False,
     language_hint: str | None = None,

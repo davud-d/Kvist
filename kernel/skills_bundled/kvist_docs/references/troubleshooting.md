@@ -16,7 +16,7 @@ nothing. Only the optional last step touches the network: it asks, then sends th
 | A command was refused | `/permissions check <command>` explains the decision; hard blocks (secrets, forbidden syntax, outside the workspace) cannot be allowed by a rule |
 | A command cannot reach the network | The sandbox denies it by default; the command must ask for `network: true`, or set `AGENT_SANDBOX_NET=allow` |
 | A tool is "not found" in a command | Only project toolchains (`.venv/bin`, `node_modules/.bin`) and system directories are on the child PATH; extra directories go in `AGENT_TOOL_PATHS` |
-| A run stopped at the step limit | It asked whether to continue; `AGENT_MAX_STEPS` raises the default (150) |
+| A run stopped at the step limit | It asked whether to continue; `AGENT_MAX_STEPS` changes the default (150000) |
 | Work was interrupted | `/resume`, or just send "continue" |
 | The agent changed something unwanted | `/changes`, then `/revert` |
 | A new skill does not attach | A freshly installed skill works only after Kvist restarts |
