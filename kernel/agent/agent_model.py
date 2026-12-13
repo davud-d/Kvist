@@ -1695,7 +1695,8 @@ _ANTHROPIC_THINKING_STYLE: dict[tuple[str, str], str] = {}
 def _send_completion(self, request: dict[str, Any]):
     trajectory.note_request(self, request)
     try:
-        if request.get("reasoning_effort") == PERSISTENT:
+        # The ChatGPT client translates the level itself; an API key needs the background transport.
+        if request.get("reasoning_effort") == PERSISTENT and self.config.provider != "chatgpt":
             from kernel.providers.openai_persistent import create_persistent
             return create_persistent(self.client, request)
         return self.client.chat.completions.create(**request)

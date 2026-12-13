@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from kernel.llm.reasoning_effort import merge_reasoning_kwargs, reasoning_request_kwargs
-from kernel.providers import openai_persistent as persistent
+from kernel.providers import chatgpt_client, openai_persistent as persistent
 
 
 def event(kind, sequence, **fields):
@@ -55,7 +55,9 @@ REQUEST = {"model": "gpt-6.3-astra", "messages": [{"role": "user", "content": "g
     ("openai", "gpt-6.3-astra-mini", True, "xhigh"),
     ("openai", "gpt-6-astra", True, "max"),
     ("openai", "gpt-5.6-sol", True, "xhigh"),
-    ("chatgpt", "gpt-6.3-astra", True, "max"),
+    ("chatgpt", "gpt-6.3-astra", True, "persistent"),
+    ("chatgpt", "gpt-6.3-astra", False, "max"),
+    ("chatgpt", "gpt-6.2-astra", True, "max"),
     ("openrouter", "openai/gpt-6.3-astra", True, None),
 ])
 def test_persistent_is_asked_only_by_the_work_loop_of_a_supporting_model(provider, model, long_run, sent):
@@ -73,6 +75,13 @@ def test_astra_takes_low_where_other_openai_models_take_minimal():
     merge_reasoning_kwargs(request, "openai", "false")
 
     assert request["reasoning_effort"] == "low"
+
+
+def test_the_chatgpt_plan_gets_the_wire_value_codex_sends():
+    request = chatgpt_client._request(REQUEST)
+
+    assert request["reasoning"]["effort"] == "disabled"
+    assert "background" not in request and "tools" not in request
 
 
 def test_request_is_a_background_one_with_a_deadline_a_clock_and_no_effort():

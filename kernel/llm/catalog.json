@@ -34,7 +34,7 @@
       "high": "Deep reasoning — more inference work for complex tasks",
       "xhigh": "Extended reasoning — noticeably slower, for the hardest tasks",
       "max": "Maximum reasoning the provider allows — slowest",
-      "persistent": "Unattended work, up to 24h per request (GPT-6.3 Astra with an OpenAI key; elsewhere the same as max) — expensive"
+      "persistent": "Unattended work, up to 24h per request (GPT-6.3 Astra with an OpenAI key or ChatGPT; elsewhere the same as max) — expensive"
     }
   },
   "core_providers": {

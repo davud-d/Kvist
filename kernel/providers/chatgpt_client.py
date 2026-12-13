@@ -58,7 +58,10 @@ def _request(kwargs: dict) -> dict:
     # The plan backend sends no reasoning-summary events unless the request asks for them.
     request["reasoning"] = {"summary": "auto"}
     if kwargs.get("reasoning_effort"):
-        request["reasoning"]["effort"] = kwargs["reasoning_effort"]
+        # "persistent" is a client-side level: Codex sends it as "disabled", and the plan backend
+        # takes that, while it refuses the hosted clock that the API's persistent reasoning requires.
+        effort = kwargs["reasoning_effort"]
+        request["reasoning"]["effort"] = "disabled" if effort == "persistent" else effort
     if kwargs.get("response_format"):
         request["text"] = {"format": kwargs["response_format"]}
     if kwargs.get("tools"):
@@ -270,8 +273,10 @@ class ChatGPTClient:
         # before it are then shown at once, not after the minutes a long write's arguments take.
         # Keyed by output_index; the value is the call's index and whether arguments arrived.
         open_calls: dict[int, list] = {}
+        # Long unattended work may stay silent far longer than an ordinary step.
+        quiet = 600 if request.get("reasoning", {}).get("effort") == "disabled" else 60
         with OpenAI(api_key=token, base_url=auth.RESOURCE, max_retries=0,
-                    timeout=httpx.Timeout(60, connect=10)) as client:
+                    timeout=httpx.Timeout(quiet, connect=10)) as client:
             with client.responses.create(**request) as stream:
                 for event in stream:
                     if event.type in {"response.failed", "response.incomplete", "error"}:

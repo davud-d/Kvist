@@ -163,10 +163,13 @@ rejects the setting, Kvist retries without it and warns. `AGENT_REASONING_EFFORT
 overrides the saved level for one launch.
 
 **Persistent reasoning.** `/effort persistent` is for long work with nobody
-watching. It works with `gpt-6.3-astra` on an OpenAI API key and streaming on;
-everywhere else it behaves as `max`. The work loop's requests go to OpenAI's
-Responses API in background mode, one request may run up to 24 hours, and the
-model gets an extra prompt section about working unattended. Stopping the run
+watching. It works with `gpt-6.3-astra` on an OpenAI API key or a ChatGPT plan,
+with streaming on; everywhere else it behaves as `max`. Both add a prompt section
+about working unattended. On a ChatGPT plan Kvist sends what Codex sends for its
+level of the same name (`reasoning.effort: "disabled"`): there is no 24h
+background response, the run lasts as long as its connection, and it can use up
+the plan limit. With an API key the work loop's requests go to OpenAI's
+Responses API in background mode and one request may run up to 24 hours. Stopping the run
 cancels the response on OpenAI's side; if the Kvist process is killed, the
 response keeps running (and billing) until its deadline. OpenAI keeps background
 response data temporarily. The step budget and approvals still apply, so a run

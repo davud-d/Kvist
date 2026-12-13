@@ -17,9 +17,10 @@ The Kvist scale, coarsest first:
     high
     xhigh
     max    — reason as much as the provider allows
-    persistent — OpenAI persistent reasoning (GPT-6.3 Astra, up to 24h per
-             request). Only the unattended work loop asks for it; everywhere else
-             it means "max".
+    persistent — long unattended work on GPT-6.3 Astra. Only the work loop asks
+             for it; everywhere else it means "max". An API key gets OpenAI's
+             persistent reasoning (up to 24h per request); a ChatGPT plan gets
+             what Codex sends for its level of the same name.
 
 Only OpenAI-SDK-backed providers receive kwargs from here directly
 (``reasoning_effort`` / ``extra_body``).  The Anthropic and FreeFlow wrapper
@@ -69,8 +70,8 @@ _ASTRA_RE = re.compile(r"gpt-6(?:\.\d+)?-astra(?!-(?:mini|nano))", re.IGNORECASE
 
 
 def supports_persistent(provider: str, model: str) -> bool:
-    """Persistent reasoning needs OpenAI's own Responses API and an Astra that has it."""
-    return normalize_provider(provider) == OPENAI_PROVIDER and bool(_PERSISTENT_MODEL_RE.match(model))
+    """The level needs OpenAI itself (an API key or a ChatGPT plan) and an Astra that has it."""
+    return normalize_provider(provider) in (OPENAI_PROVIDER, "chatgpt") and bool(_PERSISTENT_MODEL_RE.match(model))
 
 
 # ── Kvist level → provider-native value ──────────────────────────────────────
@@ -470,7 +471,12 @@ def effort_advisory(provider: str, level: str) -> str | None:
                 "One request may run up to 24h in background mode and cost a lot; "
                 "it needs streaming on."
             )
-        return "'persistent' needs an OpenAI API key and gpt-6.3-astra; the highest level is used instead."
+        if normalized_provider == "chatgpt":
+            return (
+                "ChatGPT: 'persistent' applies to gpt-6.3-astra (other models get their highest level). "
+                "A long run can use up the plan limit; it needs streaming on."
+            )
+        return "'persistent' needs OpenAI (API key or ChatGPT) and gpt-6.3-astra; the highest level is used instead."
 
     if normalized_provider == "chatgpt":
         return ("ChatGPT: false uses low reasoning / ChatGPT: false использует low."
