@@ -68,6 +68,12 @@ class ScreenRelay:
         self._leases: dict[str, float] = {}
         self._fps: dict[str, float] = {}
         self._pumps: dict[str, asyncio.Task] = {}
+        # screen_id -> the last event of each open screen, as the server got it.
+        self._open: dict[str, dict] = {}
+
+    def open_events(self) -> list[dict]:
+        """What a server that restarted has forgotten: it keeps the open screens in memory only."""
+        return list(self._open.values())
 
     def sanitize(self, event: dict) -> dict:
         """The event as the server may see it: no address, no token."""
@@ -80,7 +86,10 @@ class ScreenRelay:
             self._note_control(screen_id, event)
         elif screen_id:
             log.warning("task %s: screen %s has no loopback frame address, not relayed", self.task_id, screen_id)
-        return {**event, **{field: "" for field in ADDRESS_FIELDS}}
+        public = {**event, **{field: "" for field in ADDRESS_FIELDS}}
+        if screen_id and event.get("state") != "closed":
+            self._open[screen_id] = public
+        return public
 
     def _note_control(self, screen_id: str, event: dict) -> None:
         urls = (str(event.get("input_url") or ""), str(event.get("done_url") or ""))
@@ -119,11 +128,13 @@ class ScreenRelay:
         self._leases.clear()
         self._fps.clear()
         self._pumps.clear()
+        self._open.clear()
         for pump in pumps:
             pump.cancel()
         await asyncio.gather(*pumps, return_exceptions=True)
 
     def _forget(self, screen_id: str) -> None:
+        self._open.pop(screen_id, None)
         self._frame_urls.pop(screen_id, None)
         self._control_urls.pop(screen_id, None)
         self._leases.pop(screen_id, None)

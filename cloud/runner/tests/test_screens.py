@@ -272,3 +272,13 @@ def test_one_picture_per_screen_waits_to_be_sent_the_newest(tmp_path):
         assert runner.emit_frame(frame(n))
     assert runner.emit_frame(frame(9, "desktop"))
     assert [m.get("jpeg") for m in runner._outbox] == [None, "4", "9"], "a slow link shows the newest, never a queue"
+
+
+def test_the_open_screens_are_said_again_without_their_addresses():
+    relay = ScreenRelay(1, lambda _m: True)
+    relay.sanitize(announce(f"http://127.0.0.1:4100/frame.jpg?t={TOKEN}"))
+    again = relay.open_events()
+    assert [event["state"] for event in again] == ["running"]
+    assert TOKEN not in str(again)
+    relay.sanitize(announce("", state="closed"))
+    assert relay.open_events() == []

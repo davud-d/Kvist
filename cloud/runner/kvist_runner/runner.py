@@ -127,6 +127,9 @@ class Runner:
                 }
             )
         )
+        for task_id, task in self.tasks.items():
+            for event in task.screens.open_events():
+                await socket.send(json.dumps({"type": "event", "task_id": task_id, "event": event}))
         self.heartbeat_now()
         workers = [
             asyncio.create_task(self._send_loop(socket)),
