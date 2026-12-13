@@ -10,6 +10,7 @@ from kernel.protocol.frontend_protocol import ManifestEvent
 def test_build_manifest_keys():
     manifest = build_manifest()
     expected_keys = {
+        "mentions",
         "roles",
         "effort_levels",
         "providers",

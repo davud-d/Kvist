@@ -100,6 +100,11 @@ pub fn from_manifest(manifest: &serde_json::Value) -> Vec<SlashCommand> {
         let description = lower_first(&text(&entry, "description"));
         commands.push(SlashCommand { name, description, aliases: Vec::new(), kind: SlashKind::Plugin });
     }
+    for item in entries("mentions") {
+        if let Some(name) = item.as_str().filter(|s| s.starts_with('@')) {
+            commands.push(SlashCommand { name: name.into(), description: String::new(), aliases: vec![], kind: SlashKind::Plugin });
+        }
+    }
     commands
 }
 

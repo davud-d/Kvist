@@ -928,10 +928,10 @@ def _restore_native_conversation(self) -> None:
     close_open_calls(messages, _INTERRUPTED_CALL)
     said = "\n".join(str(message.get("content")) for message in messages if message["role"] == "user")
     news = [update for update in state.task_updates if update not in said]
-    if news:
+    if news or state.mention_context:
         messages.append(
             {"role": "user", "content": "User follow-ups for this active task (in order; later instructions take precedence):\n"
-             + "\n\n".join(news)}
+             + "\n\n".join(news) + state.mention_context}
         )
     state.native_messages = messages
     state.native_note_sent = state.pending_instruction if state.pending_instruction in said else ""

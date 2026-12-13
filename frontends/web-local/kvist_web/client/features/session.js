@@ -22,6 +22,7 @@ const screenTitle = document.querySelector("#screen-preview-title"), screenState
 // The open session's feed: the reducer state is the single source of what the conversation shows. Retry on a
 // "Not sent" message is handled by app.js, which owns the sending.
 const feedOptions = { onRetry: block => document.dispatchEvent(new CustomEvent('kvist:retry-send', { detail: { localId: block.localId, text: block.text } })) };
+export const currentMentions = () => feedState.meta.mentions;
 let feedState = initialState(), feed = createFeed(conversation, feedOptions);
 let selectionGeneration = 0;
 let activeRecovery = null;

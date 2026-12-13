@@ -192,6 +192,21 @@ await scenario('a phone is unchanged: one screen, no desk, no keyboard shortcuts
     assert.equal(await page.locator('#back').isVisible(), true);
 });
 
+await scenario('mentions insert a skill, server or quoted file without sending', async (page, posts) => {
+    await open(page, sel('review'));
+    const input = page.locator('#prompt');
+    await input.fill('@');
+    await page.getByRole('option', { name: '@skill:docs' }).click();
+    assert.equal(await input.inputValue(), '@skill:docs ');
+    await input.fill('@mcp');
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), '@mcp-skill:browser ');
+    await input.fill('@file:');
+    await input.press('Enter');
+    assert.equal(await input.inputValue(), '@file:"a b.md" ');
+    assert.ok(!posts.some(([path]) => path === '/send'));
+});
+
 await scenario('hardware keyboard: Ctrl/Cmd+K opens the commands, Escape closes them, Ctrl+Enter sends', async (page, posts) => {
     await open(page, sel('review'));
     await page.keyboard.press('Control+k');

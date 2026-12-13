@@ -1,3 +1,4 @@
+import { mountMentions } from "./mentions.js";
 import { mountImageAttachments } from "./image-attachments.js"
 import { renderOverwriteDiff } from "./overwrite-diff.js"
 "use strict"
@@ -137,6 +138,11 @@ const APPROVAL_HINTS = {
 }
 
 let workspace = ""
+let mentions
+mountMentions(promptInput, () => {
+  mentions ??= window.kvist.mentions().then(result => result.mentions).catch(error => { addError(error.message); return [] })
+  return mentions
+})
 let running = false
 let protocol = new ProtocolState()
 let showDetails = false
@@ -248,6 +254,7 @@ function shortWorkspace(value) {
 }
 
 function updateWorkspace(value) {
+  if (workspace !== value) mentions = null
   workspace = value
   workspaceLabel.textContent = shortWorkspace(value)
   workspaceButton.title = value
@@ -1411,6 +1418,7 @@ function showInputRequest(request) {
 }
 
 function handleEvent(event) {
+  if (event.type === "manifest") mentions = event.mentions
   const action = protocol.consume(event)
   if (action.kind === "protocol_error") {
     addError(action.message)

@@ -34,6 +34,25 @@ def bundled_sources() -> list[Path]:
     return sorted(path for path in BUNDLED_ROOT.iterdir() if (path / "manifest.json").is_file())
 
 
+def pending_ids(registry: SkillRegistry) -> list[str]:
+    """Preview first-run completions without installing anything in the picker."""
+    try:
+        declined = _declined(registry)
+    except JsonStorageError:
+        return []
+    result = []
+    for source in bundled_sources():
+        if (registry.root / source.name).exists() or source.name in declined:
+            continue
+        try:
+            manifest = load_manifest(source)
+        except ManifestError:
+            continue
+        if manifest.id not in declined and not registry.unavailable_reason(manifest):
+            result.append(manifest.id)
+    return result
+
+
 def sync_bundled(registry: SkillRegistry) -> list[str]:
     """Bring the bundled skills into ``registry``; returns one problem line per skill that could not be."""
     problems: list[str] = []

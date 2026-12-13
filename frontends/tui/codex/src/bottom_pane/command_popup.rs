@@ -45,7 +45,9 @@ impl CommandPopup {
     pub(crate) fn on_composer_text_change(&mut self, text: String) {
         let first_line = text.lines().next().unwrap_or("");
 
-        if let Some(stripped) = first_line.strip_prefix('/') {
+        if first_line.starts_with('@') {
+            self.command_filter = first_line.to_owned();
+        } else if let Some(stripped) = first_line.strip_prefix('/') {
             // Extract the *first* token (sequence of non-whitespace
             // characters) after the slash so that `/clear something` still
             // shows the help for `/clear`.
@@ -79,13 +81,23 @@ impl CommandPopup {
     /// indices and score, sorted by ascending score, then by name.
     fn filtered(&self) -> Vec<(usize, Option<Vec<usize>>, i32)> {
         let filter = self.command_filter.trim();
-        if filter.is_empty() {
-            // In presentation order.
-            return (0..self.commands.len()).map(|i| (i, None, 0)).collect();
+        if filter.is_empty() || filter.starts_with('@') {
+            let query = filter.to_lowercase();
+            return self.commands.iter().enumerate()
+                .filter(|(_, cmd)| if query.is_empty() {
+                    !cmd.name.starts_with('@')
+                } else {
+                    cmd.name.to_lowercase().starts_with(&query)
+                })
+                .map(|(i, _)| (i, None, 0))
+                .collect();
         }
 
         let mut out: Vec<(usize, Option<Vec<usize>>, i32)> = Vec::new();
         for (idx, cmd) in self.commands.iter().enumerate() {
+            if cmd.name.starts_with('@') {
+                continue;
+            }
             if let Some((indices, score)) = fuzzy_match(cmd.command(), filter) {
                 out.push((idx, Some(indices), score));
             } else if cmd.aliases.iter().any(|alias| fuzzy_match(alias, filter).is_some()) {
@@ -115,7 +127,7 @@ impl CommandPopup {
                 let cmd = &self.commands[idx];
                 let marker = if self.state.selected_idx == Some(row) { "›" } else { " " };
                 GenericDisplayRow {
-                    name: format!("{marker} /{}", cmd.command()),
+                    name: format!("{marker} {}{}", if cmd.name.starts_with('@') { "" } else { "/" }, cmd.command()),
                     // Past the marker, its space and the slash.
                     match_indices: indices.map(|v| v.into_iter().map(|i| i + 3).collect()),
                     display_shortcut: None,
@@ -178,6 +190,19 @@ mod tests {
             kind: SlashKind::Core,
         };
         vec![core("role", &[]), core("resume", &[]), core("session", &["sessions"])]
+    }
+
+    #[test]
+    fn mentions_keep_the_manifest_order_and_stay_out_of_slash_commands() {
+        let manifest = serde_json::json!({"mentions":["@skill:docs", "@mcp-skill:browser", "@file:lib.rs"]});
+        let mut popup = CommandPopup::new(crate::slash_command::from_manifest(&manifest));
+        popup.on_composer_text_change("@".into());
+        assert_eq!(popup.filtered_items().len(), 3);
+        assert_eq!(popup.selected_item().unwrap().name, "@skill:docs");
+        popup.on_composer_text_change("@mcp".into());
+        assert_eq!(popup.selected_item().unwrap().name, "@mcp-skill:browser");
+        popup.on_composer_text_change("/".into());
+        assert!(popup.filtered_items().iter().all(|i| !popup.commands[*i].name.starts_with('@')));
     }
 
     #[test]

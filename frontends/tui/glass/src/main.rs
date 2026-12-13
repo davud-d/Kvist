@@ -34,6 +34,7 @@ mod remote;
 mod screen;
 mod screens;
 mod slash;
+mod mentions;
 mod strings;
 mod term;
 mod text;

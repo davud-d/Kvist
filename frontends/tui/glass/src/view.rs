@@ -1080,7 +1080,7 @@ fn draw_menu(p: &mut Painter, app: &App, now: Instant, drawn: &mut Drawn) {
             p.fill(card.x as i32 + 1, y, card.width as i32 - 2, MOON);
         }
         let name = Style::default().fg(if picked { INK } else { FOG }).add_modifier(if picked { Modifier::BOLD } else { Modifier::empty() });
-        p.text(x, y, &format!("/{}", command.name), name);
+        p.text(x, y, &text::fit(&command.name, (right - x).max(0) as usize), name);
         let room = (right - hint_x).max(0) as usize;
         if room >= 8 {
             p.text(hint_x, y, &text::fit(command.hint(russian), room), st(if picked { INK_SOFT } else { DUSK }));

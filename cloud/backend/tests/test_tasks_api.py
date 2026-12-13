@@ -348,12 +348,13 @@ def test_the_page_learns_the_commands_from_kvist_less_what_the_cloud_takes_away(
         task_id = client.post("/api/tasks", json={"goal": "go"}).json()["id"]
         ws.receive_json()
         commands = [{"name": "memory", "description": "Inspect memory", "via": "core"}]
-        relay(ws, task_id, {"type": "manifest", "slash_commands": commands, "plugin_commands": [],
+        mentions = ["@skill:docs", "@mcp-skill:browser", "@file:README.md"]
+        relay(ws, task_id, {"type": "manifest", "slash_commands": commands, "plugin_commands": [], "mentions": mentions,
                             "providers": [{"id": "x"}], "themes": {"big": True}})
         eventually(lambda: client.get("/api/commands").json()["manifest"] is not None)
-    # Only the commands are kept of the manifest, not its providers and themes.
+    # The composer needs commands and mentions only.
     assert client.get("/api/commands").json()["manifest"] == {
-        "type": "manifest", "slash_commands": commands, "plugin_commands": []}
+        "type": "manifest", "slash_commands": commands, "plugin_commands": [], "mentions": mentions}
 
 
 def test_a_next_message_whose_project_cannot_be_cloned_fails_instead_of_starting_for_ever(

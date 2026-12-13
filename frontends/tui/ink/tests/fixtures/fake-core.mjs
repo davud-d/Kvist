@@ -19,10 +19,11 @@ out({ type: "hello", protocol_version: process.env.FAKE_PROTOCOL ? Number(proces
 // What a proxy to a server says before the machine is ready: a notification, not a message of the agent.
 if (process.env.FAKE_NOTICE) out({ type: "notice", text: process.env.FAKE_NOTICE, level: "info" })
 
-// Only for frontends that fill their pickers from the manifest (UI_API.md §7); the Ink app ignores it.
+// Frontends fill their pickers from the manifest (UI_API.md §7).
 if (process.env.FAKE_MANIFEST) {
   out({
     type: "manifest",
+    mentions: ["@skill:docs", "@mcp-skill:browser", "@file:README.md"],
     roles: [
       { value: "auto", description: "Auto-detect role based on the task" },
       { value: "coder", description: "Edits code and runs checks" },

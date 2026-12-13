@@ -435,6 +435,7 @@ function registerConfigIpc() {
 }
 
 function registerCatalogIpc() {
+  ipcMain.handle("kvist:mentions", () => coreOp("--skill-op", "mentions", { failure: "Could not load mentions. / Не удалось загрузить упоминания." }))
   ipcMain.handle("kvist:skills", () => listOp("--skill-op"))
   ipcMain.handle("kvist:memory", async () => {
     const [status, list] = await Promise.all([

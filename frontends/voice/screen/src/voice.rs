@@ -278,6 +278,7 @@ pub struct Voice {
     title: String,
     /// The slash list's chosen row.
     pick: usize,
+    mentions: Vec<String>,
     /// 0 while the slash list is closed, 1 once it has opened.
     menu_in: Tween,
     /// Start a new session when the core says hello (not with `--continue`).
@@ -349,6 +350,7 @@ impl Voice {
             session_id: String::new(),
             title: String::new(),
             pick: 0,
+            mentions: Vec::new(),
             menu_in: Tween::settled(0.0),
             fresh_session: true,
             error_until: None,
@@ -699,6 +701,7 @@ impl Voice {
     fn on_core(&mut self, event: &Value, now: Instant) {
         let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("");
         match text("type") {
+            "manifest" => self.mentions = crate::mentions::read(event),
             "hello" => {
                 self.core_ready = true;
                 self.provider = text("provider").to_string();
@@ -1157,11 +1160,11 @@ impl Voice {
     }
 
     /// The commands the typed line asks for; none unless it starts with `/`.
-    fn suggestions(&self) -> Vec<&'static slash::Command> {
+    fn suggestions(&self) -> Vec<crate::mentions::Item> {
         if self.ask.is_some() || self.menu.is_some() {
             return Vec::new();
         }
-        self.input.as_deref().map(slash::suggest).unwrap_or_default()
+        crate::mentions::menu(self.input.as_deref().unwrap_or(""), &self.mentions)
     }
 
     /// The slash list's chosen row.
@@ -1190,11 +1193,11 @@ impl Voice {
                 return;
             }
             KeyCode::Tab if shown > 0 => {
-                self.input = Some(format!("/{} ", self.suggestions()[self.chosen()].name));
+                self.input = Some(format!("{} ", self.suggestions()[self.chosen()].name));
                 self.pick = 0;
                 return self.sync_menu(now);
             }
-            KeyCode::Enter if shown > 0 => match slash::resolve_enter(self.input.as_deref().unwrap_or(""), self.chosen()) {
+            KeyCode::Enter if shown > 0 => match crate::mentions::enter(self.input.as_deref().unwrap_or(""), &self.mentions, self.chosen()) {
                 slash::Enter::Fill(line) => self.input = Some(line),
                 slash::Enter::Submit(line) => {
                     self.input = Some(line);
@@ -1972,7 +1975,7 @@ impl Voice {
             let name = Style::default()
                 .fg(if picked { theme::INK } else { theme::FOG })
                 .add_modifier(if picked { Modifier::BOLD } else { Modifier::empty() });
-            p.text(x, y, &format!("/{}", command.name), name);
+            p.text(x, y, &text::fit(&command.name, (right - x).max(0) as usize), name);
             let room = (right - hint_x).max(0) as usize;
             if room >= 8 {
                 let hint = Style::default().fg(if picked { theme::INK_SOFT } else { theme::DUSK });

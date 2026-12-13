@@ -39,7 +39,7 @@ PERSISTED = frozenset(
         "manifest",
     }
 )
-# What the page needs of Kvist's manifest: the commands it offers after "/". The rest (providers, themes,
+# The page needs commands and optional mention completions. The rest (providers, themes,
 # models) is the desktop app's and is large, so it is not kept.
 MANIFEST_KEPT = ("slash_commands", "plugin_commands")
 # Reasons the runner gives for stopping a task that can be continued later.
@@ -231,7 +231,8 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
         task.start_envelope = ""
         task.pending_command = False
     if kind == "manifest":
-        event = {"type": "manifest", **{name: event.get(name) or [] for name in MANIFEST_KEPT}}
+        event = {"type": "manifest", **{name: event.get(name) or [] for name in MANIFEST_KEPT},
+                 **({"mentions": event["mentions"]} if "mentions" in event else {})}
     seq = None
     if kind in PERSISTED:
         seq = task.next_seq

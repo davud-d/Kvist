@@ -44,7 +44,7 @@ const LIVE_JOBS = new Set(['job_started', 'job_finished']);
 export const reducesLive = envelope => envelope?.durable !== true
     || LIVE_DURABLE.has(envelope.event?.type) || LIVE_JOBS.has(envelope.event?.type);
 // Known events that never reach the feed or meta.
-const DROPPED = new Set(['live_start', 'live_stop', 'debug', 'manifest', 'connection.log']);
+const DROPPED = new Set(['live_start', 'live_stop', 'debug', 'connection.log']);
 
 export function initialState() {
     return {
@@ -321,6 +321,7 @@ const HANDLERS = {
     'connection.restored': (s, e) => notice(s, 'connection.restored', 'info', '', { recovered_events: num(e.recovered_events, 0) }),
     'stream.reset': streamReset,
     // frontend_protocol.py:19-63; session.js:185-189
+    manifest: (s, e) => e.mentions ? meta(s, { mentions: e.mentions }) : s,
     hello: (s, e) => meta(s, { hello: e, model: e.models?.fast || s.meta.model }),
     // event_stdio.py:204-218; session.js:190-197
     command_result: (s, e) => closeInputs(meta(s, {

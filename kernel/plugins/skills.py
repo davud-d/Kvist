@@ -140,6 +140,10 @@ class SkillManager:
             self._catalog_cache = (now, self.registry.catalog())
         return self._catalog_cache[1]
 
+    def mention_ids(self) -> tuple[list[str], list[str]]:
+        skills = [entry.id for entry in self.catalog() if entry.available and not self.awaits_restart(entry.id)]
+        return skills, sorted(self._mcp_servers())
+
     def prompt_section(self, language: str, request: str = "") -> str:
         """The short catalog for the model: ids, one line each, attached skills first. Empty when none.
 

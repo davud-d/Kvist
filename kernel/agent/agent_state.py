@@ -124,6 +124,7 @@ class RunState:
     system_host: str = ""
     system_cloud: str = ""
     user_goal: str = ""
+    mention_context: str = ""
     create_goal: bool = False
     modify_goal: bool = False
     # Writes are hard-blocked, so only an authoritative source sets it: the

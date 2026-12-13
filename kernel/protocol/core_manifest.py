@@ -7,9 +7,8 @@ This module does not own any data.  It queries the authoritative source modules
 a single dict that a frontend can consume at startup instead of hardcoding its
 own copies.
 
-The manifest is intentionally cheap: every value it returns is already computed
-and cached in the source module, so calling ``build_manifest`` on every
-connection adds no measurable work.
+Mention completions use the serving agent's skill catalogue and a bounded
+snapshot of workspace paths. They contain no file contents or MCP settings.
 """
 from __future__ import annotations
 
@@ -22,11 +21,14 @@ def build_manifest(
     workspace: str | None = None,
     include_themes: bool = False,
     commands: Iterable[str] = (),
+    agent=None,
 ) -> dict[str, Any]:
     """Assemble the full frontend manifest.
 
     Parameters
     ----------
+    agent:
+        The running agent whose skills are available for this session.
     workspace:
         Workspace path, forwarded to theme discovery so workspace-local
         themes appear in the listing.
@@ -39,7 +41,10 @@ def build_manifest(
         A slash command among them is marked ``via: "core"``, so a frontend lists
         what this core can really do instead of keeping its own list.
     """
+    from kernel.protocol.mentions import choices
+
     return {
+        "mentions": choices(agent, workspace),
         "roles": _roles(),
         "effort_levels": _effort_levels(),
         "providers": _providers(),

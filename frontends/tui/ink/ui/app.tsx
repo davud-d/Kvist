@@ -104,6 +104,7 @@ export function App(props: AppProps) {
   const { exit } = useApp()
   const { columns, rows } = useWindowSize()
   const [state, dispatch] = useReducer(reduce, undefined, () => initialState(initialEffort(), props.skin === "claude"))
+  const [mentions, setMentions] = useState<string[]>([])
   const [history, setHistory] = useState<string[]>([])
   // Typed lines of earlier runs are read from the core; starters wait for them so they do not
   // flash up for a person who already has a history.
@@ -181,6 +182,7 @@ export function App(props: AppProps) {
       if (event.type === "manifest") {
         const visible = new Set(event.slash_commands.map((command) => command.name))
         setConnectedServices(["gmail", "telegram"].filter((name) => !visible.has(name)))
+        setMentions(event.mentions ?? [])
         setPluginCommands(event.plugin_commands ?? [])
         for (const problem of event.plugin_problems ?? []) note(`Plugin skipped: ${problem}`, "warn")
       }
@@ -541,7 +543,7 @@ export function App(props: AppProps) {
     ) : state.closed !== null ? (
       <NoticeBar notice={state.closed} active={!state.running && !state.command} caption={footer} onEnter={() => sendCommand("new", [])} />
     ) : (
-      <InputBox
+      <InputBox mentions={mentions}
         active={!state.command}
         running={state.running}
         history={history}
@@ -649,7 +651,7 @@ export function App(props: AppProps) {
     // Enter takes the same way as /new.
     <NoticeBar notice={state.closed} active={!state.running && !state.command} caption={caption} onEnter={() => sendCommand("new", [])} />
   ) : (
-    <InputBox
+    <InputBox mentions={mentions}
       active={!state.running && !state.command}
       history={history}
       placeholder={state.command ? `running /${state.command}…` : state.running ? "working…" : "Ask Kvist, or / for commands"}

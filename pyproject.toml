@@ -178,6 +178,7 @@ kvist_web = [
     "client/features/chips.js",
     "client/features/setup.js",
     "client/utils/ui.js",
+    "client/utils/mentions.js",
     "client/utils/motion.js",
     "client/kvist-mark.svg",
     "client/fonts/JetBrainsMono.woff2",

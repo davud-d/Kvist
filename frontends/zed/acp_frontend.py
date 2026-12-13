@@ -503,6 +503,11 @@ class KvistAcpSession:
     config_options: list[Any] = field(default_factory=list)
     closed: bool = False
 
+    def mention_metadata(self) -> dict[str, list[str]]:
+        from kernel.protocol.mentions import choices
+
+        return {"kvist/mentions": choices(self.agent, str(self.workspace))}
+
     @property
     def agent(self):
         """The wrapped LocalAgent."""
@@ -640,6 +645,7 @@ class KvistAcpAgent:
         self._require_provider()
         session = self._open_session(cwd, additional_directories, session_id=None)
         return schema.NewSessionResponse(
+            _meta=session.mention_metadata(),
             session_id=session.session_id,
             config_options=session.config_options,
             modes=self._mode_state(session),
@@ -657,6 +663,7 @@ class KvistAcpAgent:
         session = self._open_session(cwd, additional_directories, session_id=session_id)
         await self._replay_history(session)
         return schema.LoadSessionResponse(
+            _meta=session.mention_metadata(),
             config_options=session.config_options,
             modes=self._mode_state(session),
         )

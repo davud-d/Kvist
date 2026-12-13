@@ -665,7 +665,7 @@ impl App {
             }
             let (fg, dim) = if selected { (p.black, p.black) } else { (p.white, p.gray) };
             let bg = if selected { p.white } else { p.black };
-            put(buf, row.x + 1, y, &format!("/{}", command.name), name_width, Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD));
+            put(buf, row.x + 1, y, &command.name, if command.name.starts_with('@') { usize::from(row.width - 1) } else { name_width }, Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD));
             let detail = fit(command.hint(russian), usize::from(row.width).saturating_sub(name_width + 4), false);
             put(buf, row.x + 3 + name_width as u16, y, &detail, usize::from(row.width), Style::default().fg(dim).bg(bg));
             self.hits.push((row, Hit::Slash(n)));

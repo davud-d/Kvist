@@ -36,6 +36,8 @@ mod layout;
 mod probe;
 #[allow(dead_code)]
 mod slash;
+#[path = "../../../tui/glass/src/mentions.rs"]
+mod mentions;
 #[allow(dead_code)]
 mod strings;
 #[allow(dead_code)]

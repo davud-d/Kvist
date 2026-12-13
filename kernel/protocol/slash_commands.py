@@ -276,7 +276,7 @@ def has_slash_command_completion(text: str) -> bool:
     # takes over and the regular command row should disappear.
     if text.casefold() in {"/verbose", "/strime"}:
         return False
-    return _has_slash_command_prefix(text)
+    return _has_slash_command_prefix(text) or (text.startswith("@") and not any(c.isspace() for c in text))
 
 
 class SlashCommandAutoSuggest(AutoSuggest):
@@ -396,11 +396,17 @@ def _handle_tab(event) -> None:
 class SlashCommandCompleter(Completer):
     def __init__(self, commands: tuple[SlashCommand, ...] = SLASH_COMMANDS) -> None:
         self._commands = commands
+        self.mentions: list[str] = []
 
     def get_completions(self, document: Document, complete_event):
         text = document.text_before_cursor
 
-        # Show the menu only if input starts with /
+        if text.startswith("@"):
+            for item in self.mentions:
+                if item.casefold().startswith(text.casefold()):
+                    yield Completion(item + " ", start_position=-len(text), display=item)
+            return
+
         if not text.startswith("/"):
             return
 

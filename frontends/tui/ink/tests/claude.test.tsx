@@ -306,10 +306,10 @@ test("@ lists the workspace's paths, folders ending with a slash, and Tab insert
   }
   await sleep(100)
   const menu = plain(app.lastFrame())
-  assert.match(menu, /\+ README\.md/)
+  assert.match(menu, /\+ file:README\.md/)
   app.stdin.write("\t")
   await sleep(100)
-  assert.match(plain(app.lastFrame()), /❯ read @README\.md$/m)
+  assert.match(plain(app.lastFrame()), /❯ read @file:README\.md$/m)
   app.unmount()
 })
 

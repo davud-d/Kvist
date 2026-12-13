@@ -20,6 +20,7 @@ export interface Manifest {
   providers: { value: string; label: string }[]
   styles: { value: string; description: string }[]
   // `via: "core"`: the running core carries it out; absent: only Classic Legacy has it, so it is not offered (UI_API.md, manifest).
+  mentions?: string[]
   slash_commands: { name: string; description: string; aliases?: string[]; via?: "core" }[]
   // Plain plugins (docs/PLUGINS.md), sent as an ordinary request the core expands.
   plugin_commands?: { name: string; description: string }[]

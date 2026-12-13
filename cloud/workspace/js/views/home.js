@@ -1,3 +1,4 @@
+import { mountMentions } from "../mentions.js";
 // The home screen: where work starts and where the person comes back to. One question and one field to hand a
 // task over (the project it goes to sits inside the field). Sessions and projects live in the drawer beside the
 // home button on the rail, so the screen itself stays quiet: just the field and any notices.
@@ -51,6 +52,7 @@ function projectMenu(close) {
 
 export function mountHome(root) {
   const input = h("textarea", { class: "composer-input", rows: "1", spellcheck: "true", placeholder: t("write your task"), "aria-label": t("write your task") });
+  mountMentions(input, () => account.commands.manifest?.mentions);
   const hints = mountHints(input, {
     account: () => ({ tasks: account.tasks, sub: account.sub, createdAt: account.me?.created_at }),
     language: () => lang.current,

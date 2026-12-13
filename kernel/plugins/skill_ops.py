@@ -267,6 +267,11 @@ def main_skill_op(args) -> None:
     # JSON stays "en" unless --language says otherwise: programs must not depend on the person's locale.
     language = args.language or ("ru" if for_person and os.environ.get("LANG", "").startswith("ru") else "en")
     workspace = Path(args.workspace or ".").resolve()
+    if args.skill_op == "mentions":
+        from kernel.protocol.mentions import workspace_choices
+
+        print(json.dumps({"ok": True, "mentions": workspace_choices(workspace)}))
+        return
     # Skills are installed under the workspace's .kvist, so a foreign one is refused (or set aside) first.
     workspace_state.resolve_headless(workspace)
     try:

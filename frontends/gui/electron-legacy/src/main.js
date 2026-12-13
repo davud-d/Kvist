@@ -98,9 +98,9 @@ async function runSessionOp(projectPath, op, name = "") {
   return payload
 }
 
-async function runConfigInfo() {
+async function runConfigInfo(flags = ["--config-info"]) {
   const command = resolveCommand()
-  const args = [...command.prefixArgs, "--workspace", workspace, "--config-info"]
+  const args = [...command.prefixArgs, "--workspace", workspace, ...flags]
   let stdout = ""
   try {
     const completed = await execFileAsync(command.command, args, {
@@ -323,6 +323,7 @@ function registerIpc() {
 
   ipcMain.handle("kvist:navigation", () => navigationSnapshot())
 
+  ipcMain.handle("kvist:mentions", () => runConfigInfo(["--skill-op", "mentions"]))
   ipcMain.handle("kvist:config-info", () => runConfigInfo())
 
   ipcMain.handle("kvist:add-custom-provider", async (_event, payload) => {

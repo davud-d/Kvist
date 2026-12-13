@@ -353,7 +353,7 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
         cached_prefix = (
             system_block +
             session_history +
-            f"{text['user_task']}:\n{message_line}{user_goal}\n\n"
+            f"{text['user_task']}:\n{message_line}{user_goal}{self._state.mention_context}\n\n"
         )
         language_block = (
             "user-facing language:\n"

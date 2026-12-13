@@ -86,13 +86,14 @@ def _stream_events(session: EventSession, out_stream) -> None:
         out_stream.flush()
 
 
-def _write_manifest(out_stream, commands: list[str] | None = None, workspace: str | None = None) -> None:
+def _write_manifest(out_stream, agent, commands: list[str] | None = None) -> None:
     """The catalogue of roles, providers, effort levels, commands and so on, sent once after ``hello`` so
     frontends fill their pickers and their slash list from the core instead of keeping their own lists."""
     from kernel.protocol.core_manifest import build_manifest
     from kernel.protocol.frontend_protocol import ManifestEvent
 
-    out_stream.write(json.dumps(ManifestEvent(manifest=build_manifest(workspace=workspace, commands=commands or ())).to_dict()) + "\n")
+    manifest = build_manifest(workspace=_workspace_of(agent), agent=agent, commands=commands or ())
+    out_stream.write(json.dumps(ManifestEvent(manifest=manifest).to_dict()) + "\n")
     out_stream.flush()
 
 
@@ -111,7 +112,7 @@ def pump(
     """
     out_stream.write(json.dumps((hello_event or HelloEvent()).to_dict()) + "\n")
     out_stream.flush()
-    _write_manifest(out_stream, workspace=_workspace_of(session.agent))
+    _write_manifest(out_stream, session.agent)
 
     reader = threading.Thread(
         target=_read_responses,
@@ -476,7 +477,7 @@ def _run_command(
         out_stream,
     )
     if result.ok and "connected_services" in result.effects:
-        _write_manifest(out_stream, commands=sorted(handlers), workspace=_workspace_of(session.agent))
+        _write_manifest(out_stream, session.agent, commands=sorted(handlers))
 
 
 def _run_turn_command(session: EventSession, command: _Command, out_stream) -> None:
@@ -686,7 +687,7 @@ def serve_session_multi(
         announcement = hello.to_dict()
     out_stream.write(json.dumps(announcement) + "\n")
     out_stream.flush()
-    _write_manifest(out_stream, served, workspace=_workspace_of(session.agent))
+    _write_manifest(out_stream, session.agent, served)
     # After hello: the interface is up, and a later provider switch need not wait for an SDK.
     preload_sdks_in_background()
 

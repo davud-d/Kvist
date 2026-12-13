@@ -114,6 +114,7 @@ from kernel.agent.shell_mode import model_request, person_view, run_typed_comman
 from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
 from kernel.agent.scheduler import Scheduler
 from kernel.plugins.skills import SkillManager
+from kernel.protocol import mentions
 from kernel.plugins.resources import Owner, ResourceManager
 from kernel.agent.task_control import TaskControl
 from kernel.config.performance_logger import PerfLogger
@@ -912,7 +913,7 @@ class LocalAgent:
                     self._ui.print_final(str(error), [], outcome="incomplete")
                     return str(error)
             if active_task:
-                return self._resume_turn(user_goal, attachments)
+                return self._resume_turn(user_goal, attachments, language_text)
             return self._run_turn(user_goal, routed_role, attachments, language_text=language_text)
         finally:
             self._journal.end_turn()
@@ -1006,6 +1007,7 @@ class LocalAgent:
         self._last_response_language = self._state.response_language
         # A deletion that cannot be undone needs the person's own words for it (delete_intent).
         self.executor.person_request = "" if woken else user_goal
+        self._state.mention_context = mentions.context(self, language_text or "")
         self._warm_token_encoding()
 
         # ── Role routing: either passed from outside or detected locally ─────
@@ -1156,7 +1158,7 @@ class LocalAgent:
         if self._memory_auto is not None:
             self._memory_auto.turn_finished(self.current_session)
 
-    def _resume_turn(self, instruction: str = "", images: list[dict] | None = None) -> str | None:
+    def _resume_turn(self, instruction: str = "", images: list[dict] | None = None, typed: str = "") -> str | None:
         self._reset_cancel()
         self._reset_run_state()
         self._follow_checkpoint_to_its_session()
@@ -1189,6 +1191,7 @@ class LocalAgent:
         if notes:
             self._state.pending_instruction = " ".join([self._state.pending_instruction, *notes]).strip()
         self.skills.resume()
+        self._state.mention_context = mentions.context(self, typed)
         if instruction or images:
             self._state.message_id = end_session.next_message_id(self, from_person=True)
             if images:
@@ -1632,7 +1635,7 @@ class LocalAgent:
         )
         return (
             model_note + host_note + cloud_note + workspace_note + message_note + memory_note + self._chat_session_context()
-            + time_note + _REPLY_END_NOTE + user_goal
+            + time_note + _REPLY_END_NOTE + user_goal + self._state.mention_context
         )
 
     def _chat_session_context(self) -> str:

@@ -39,7 +39,7 @@ use crate::protocol;
 use crate::remote::{self, Remote};
 use crate::screen::{Feed, Playing, Shown, VERSIONS_PER_PICTURE, load_image};
 use crate::screens;
-use crate::slash::{self, Command, Enter};
+use crate::slash::{self, Enter};
 use crate::strings::{self, strings};
 use crate::term;
 use crate::view::{self, Hit};
@@ -196,6 +196,7 @@ pub struct App {
     draft: String,
     /// The slash menu's chosen row (clamped to the list; reset by every edit).
     pick: usize,
+    mentions: Vec<String>,
     /// 0 while the slash menu is closed, 1 once it has opened.
     pub menu_in: Tween,
     pub last_typed: Instant,
@@ -308,6 +309,7 @@ impl App {
             recall: None,
             draft: String::new(),
             pick: 0,
+            mentions: Vec::new(),
             menu_in: Tween::settled(0.0),
             last_typed: now,
             workspace: workspace_label(workspace),
@@ -542,11 +544,11 @@ impl App {
 
     /// The commands the input is asking for; none while a dialog is open or
     /// the input is locked.
-    pub fn menu(&self) -> Vec<&'static Command> {
+    pub fn menu(&self) -> Vec<crate::mentions::Item> {
         if self.modal.is_some() || self.input_locked() || self.shell || !matches!(self.phase, Phase::Main { .. }) {
             return Vec::new();
         }
-        slash::suggest(&self.input)
+        crate::mentions::menu(&self.input, &self.mentions)
     }
 
     /// The menu's chosen row.
@@ -976,6 +978,7 @@ impl App {
     }
 
     fn take_manifest(&mut self, manifest: &Value, now: Instant) {
+        self.mentions = crate::mentions::read(manifest);
         let list = |key: &str| manifest.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
         let field = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         // The core names the commands it carries out (`via: "core"`); the menu offers exactly those,
@@ -1471,8 +1474,8 @@ impl App {
                     return;
                 }
                 KeyCode::Tab => {
-                    let name = self.menu()[self.chosen()].name;
-                    return self.fill(format!("/{name} "), now);
+                    let name = &self.menu()[self.chosen()].name;
+                    return self.fill(format!("{name} "), now);
                 }
                 _ => {}
             }
@@ -1751,7 +1754,7 @@ impl App {
     /// Enter: while the slash menu is open it runs (or completes) the chosen
     /// command; otherwise it sends what was typed.
     fn enter(&mut self, now: Instant) {
-        match slash::resolve_enter(&self.input, self.chosen()) {
+        match crate::mentions::enter(&self.input, &self.mentions, self.chosen()) {
             Enter::Fill(text) => self.fill(text, now),
             Enter::Submit(text) => {
                 self.input = text;

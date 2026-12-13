@@ -1,3 +1,4 @@
+import { mountMentions } from "./mentions.js";
 // The box at the bottom: it grows with the text up to a few lines, then scrolls inside. One round button on its right
 // is send when there is text and stop while the agent works and the box is empty: the same place, the same size.
 //
@@ -10,12 +11,13 @@ import { mountAttachments } from "./attachments.js";
 
 const MAX_ROWS_PX = 160;
 
-export function createComposer({ onSend, onStop, chips, onPlus, onGauge, hints }) {
+export function createComposer({ mentions, onSend, onStop, chips, onPlus, onGauge, hints }) {
   const field = h("textarea", {
     class: "composer-input", rows: "1", enterkeyhint: "enter", autocapitalize: "sentences",
     "aria-label": t("message"), placeholder: t("composer placeholder"),
   });
   const speaking = hints(field);
+  mountMentions(field, mentions);
   const action = h("button", { class: "round", type: "button" });
   const plus = h("button", { class: "plus", type: "button", aria: { label: t("attach") }, onclick: () => onPlus(plus) }, icon("plus", 22));
   const gauge = h("button", { class: "gauge-btn", type: "button", aria: { label: t("effort") }, hidden: true, onclick: () => onGauge(gauge) }, icon("gauge", 18));

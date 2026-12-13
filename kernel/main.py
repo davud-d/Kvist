@@ -225,7 +225,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--skill-op",
-        choices=("list", "show", "install", "approve", "revoke", "install-deps", "rollback", "uninstall",
+        choices=("list", "mentions", "show", "install", "approve", "revoke", "install-deps", "rollback", "uninstall",
                  "remove-version", "reset-data", "check"),
         help="Manage installed skills (see docs/SKILLS.md), print JSON, exit. approve and install-deps "
         "ask on the terminal unless --yes is given.",
@@ -957,6 +957,7 @@ from kernel.protocol.slash_commands import (
 )
 
 console = Console()
+slash_command_completer = SlashCommandCompleter()
 slash_command_auto_suggest = SlashCommandAutoSuggest(
     fallback=AutoSuggestFromHistory()
 )
@@ -1001,7 +1002,7 @@ def _get_session() -> PromptSession:
     if _session is None:
         _session = PromptSession(
             history=InMemoryHistory(),
-            completer=SlashCommandCompleter(),
+            completer=slash_command_completer,
             complete_while_typing=Condition(slash_completion_is_active),
             complete_style=CompleteStyle.COLUMN,
             # One row for the raised input plus one row per command below it.
@@ -5663,6 +5664,9 @@ def main() -> None:
             f"continuing in {agent.current_session}."
         )
 
+    from kernel.protocol.mentions import choices
+
+    slash_command_completer.mentions = choices(agent)
     interactive_screen: InteractiveScreen | None = None
     interactive_screen_error: str | None = None
     if (

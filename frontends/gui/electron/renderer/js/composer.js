@@ -350,7 +350,7 @@
       this.suggestions = entries
       this.suggestIndex = Math.min(this.suggestIndex, entries.length - 1)
       K.clear(this.suggest)
-      this.suggest.append(h("div", { class: "suggest-head" }, kind === "file" ? "Files" : "Commands"))
+      this.suggest.append(h("div", { class: "suggest-head" }, kind === "file" ? "@" : "Commands"))
       entries.forEach((entry, index) => {
         const row = h(
           "button",
@@ -386,13 +386,20 @@
         this.mentionTimer = root.setTimeout(async () => {
           let files = []
           try {
-            files = await root.kvist.listFiles(mention[2])
+            const query = mention[2].replace(/^file:/, "")
+            const catalog = this.mentions || (await root.kvist.mentions()).mentions
+            this.mentions ??= catalog
+            files = catalog.filter((item) => item.toLowerCase().startsWith("@" + mention[2].toLowerCase()))
+            if (!mention[2].includes(":") || mention[2].startsWith("file:")) {
+              const paths = await root.kvist.listFiles(query)
+              files.push(...paths.map((file) => "@file:" + (/\s/.test(file) ? `"${file}"` : file)))
+            }
           } catch {
             files = []
           }
-          if (!/(^|\s)@([^\s@]*)$/.test(this.input.value.slice(0, this.input.selectionStart))) return
+          if (this.input.value.slice(0, this.input.selectionStart) !== before) return
           this.suggestIndex = 0
-          this.showSuggest("file", files.map((file) => ({ icon: "file", label: K.baseName(file), hint: file, value: file, kind: "file" })))
+          this.showSuggest("file", [...new Set(files)].slice(0, 40).map((file) => ({ icon: "file", label: file, value: file.slice(1), kind: "file" })))
         }, 90)
         return
       }
@@ -413,7 +420,7 @@
         this.host.commands().find((command) => `/${command.name}` === entry.value)?.run()
         return
       }
-      const replaced = before.replace(/@([^\s@]*)$/, `@${entry.value} `)
+      const replaced = before.replace(/@([^\s@]*)$/, () => `@${entry.value} `)
       this.input.value = replaced + after
       this.input.setSelectionRange(replaced.length, replaced.length)
       this.closeSuggest()

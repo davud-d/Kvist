@@ -385,6 +385,19 @@ def test_a_relative_cwd_is_refused_rather_than_created(tmp_path):
     run(scenario())
 
 
+def test_session_metadata_offers_workspace_mentions(tmp_path):
+    (tmp_path / "notes.md").write_text("not in metadata")
+
+    async def scenario():
+        async with Wire() as wire:
+            await wire.initialize()
+            reply = await wire.call("session/new", {"cwd": str(tmp_path), "mcpServers": []})
+            items = reply["result"]["_meta"]["kvist/mentions"]
+            assert "@file:notes.md" in items
+
+    run(scenario())
+
+
 def test_new_session_starts_its_own_conversation(tmp_path):
     """A launch must not plan against the previous launch's history."""
     seed_history(tmp_path, "old-session", [("earlier work", "earlier answer")])

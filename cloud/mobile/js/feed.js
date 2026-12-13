@@ -124,6 +124,9 @@ const newCall = (fields) => ({ kind: "call", step: 0, phase: "run", summary: "",
 export function reduce(feed, ev, { replay = false } = {}) {
   if (!replay && LIFE.has(ev.type)) feed.lastLife = Date.now();
   switch (ev.type) {
+    case "manifest":
+      feed.mentions = ev.mentions;
+      return;
     case "user":
       if (!ev.text) return;
       if (!replay) feed.turnStartedAt = feed.lastLife = Date.now();

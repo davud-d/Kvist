@@ -16,6 +16,7 @@ import { color, currentSkin } from "./theme.js"
 import { entersShell, joinShell, leavesShell, SHELL_MARK, splitShell } from "../shell.js"
 
 interface Props {
+  mentions?: string[]
   active: boolean
   history: readonly string[]
   placeholder?: string
@@ -125,7 +126,7 @@ interface Model {
   help: boolean
 }
 
-export function InputBox({ active, history, placeholder, mask = false, starters = null, caption, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, above }: Props) {
+export function InputBox({ mentions = [], active, history, placeholder, mask = false, starters = null, caption, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, above }: Props) {
   // Several keys can arrive in one stdin chunk and are handled before React
   // re-renders, so the source of truth is a ref, not the render's closure.
   const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false, help: false })
@@ -151,8 +152,13 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
   const boxRows = visibleBoxRows(rows)
 
   const { editor, pick, shell, help } = model.current
-  const at = claudeSkin && !mask && !shell ? atFragment(editor.text, editor.cursor) : null
-  const pathOptions = at ? matchPaths(paths, at.fragment) : []
+  const at = !mask && !shell ? atFragment(editor.text, editor.cursor) : null
+  const matches = (query: string) => {
+    const items = mentions.filter((item) => item.toLowerCase().startsWith("@" + query.toLowerCase())).map((item) => item.slice(1))
+    const local = matchPaths(paths, query.replace(/^file:/, "")).map((name) => "file:" + (/\s/.test(name) ? `"${name}"` : name))
+    return [...new Set([...items, ...local])]
+  }
+  const pathOptions = at ? matches(at.fragment) : []
   const options = mask || shell || at ? [] : suggest(editor.text, undefined, claudeSkin)
   const chosen = Math.min(pick, Math.max(0, options.length - 1))
   const first = windowStart(options.length, chosen, claudeSkin ? MENU_ROWS : visible)
@@ -235,8 +241,8 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       if (/^\[\?\d+u$/.test(input)) return
       if (!mask && key.ctrl && input === "v") { attach(clipboardImage); return }
       const { editor: current, recall, pick: picked } = model.current
-      const fragment = claudeSkin && !mask && !model.current.shell ? atFragment(current.text, current.cursor) : null
-      const found = fragment ? matchPaths(paths, fragment.fragment) : []
+      const fragment = !mask && !model.current.shell ? atFragment(current.text, current.cursor) : null
+      const found = fragment ? matches(fragment.fragment) : []
       const shown = mask || model.current.shell || fragment ? [] : suggest(current.text, undefined, claudeSkin)
       if (claudeSkin && !mask) {
         // The shortcuts panel stays until the next key; "?" on the empty box opens it.
@@ -260,8 +266,8 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
         if (key.upArrow || key.downArrow) return update({ pick: (index + (key.upArrow ? -1 : 1) + found.length) % found.length })
         if (key.tab || key.return) {
           const path = found[index]!
-          const text = `${current.text.slice(0, fragment.start)}@${path}${path.endsWith("/") ? "" : " "}${current.text.slice(current.cursor)}`
-          const cursor = fragment.start + 1 + path.length + (path.endsWith("/") ? 0 : 1)
+          const text = `${current.text.slice(0, fragment.start)}@${path} ${current.text.slice(current.cursor)}`
+          const cursor = fragment.start + 1 + path.length + 1
           return change({ text, cursor })
         }
       }
@@ -401,7 +407,7 @@ export function InputBox({ active, history, placeholder, mask = false, starters 
       {shellHint}
       {pasteHint}
       {caption}
-      {suggestions}
+      {pathOptions.length ? <PathMenu paths={pathOptions} picked={chosenPath} first={firstPath} /> : suggestions}
       {starterRows}
     </Box>
   )

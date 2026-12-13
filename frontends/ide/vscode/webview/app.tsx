@@ -44,6 +44,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionInfo | null>(null)
   const [helloEffort, setHelloEffort] = useState("")
   const [text, setText] = useState("")
+  const [mentions, setMentions] = useState<string[]>([])
   const [selected, setSelected] = useState(0)
   const [, setTick] = useState(0)
   const [metrics, setMetrics] = useState<TurnMetrics>(NO_METRICS)
@@ -111,6 +112,7 @@ export function App() {
       switch (message.type) {
         case "event": {
           const core = message.event
+          if (core.type === "manifest") setMentions(core.mentions ?? [])
           const now = Date.now()
           setMetrics((current) => trackMetrics(current, core, (now - callStart.current) / 1000))
           if ((core.type === "usage" && !core.agent_id) || core.type === "action_result") callStart.current = now
@@ -256,7 +258,11 @@ export function App() {
     dispatch({ type: "note", tone: "error", text: route ? `/${slash.name} is not available in this panel.` : `Unknown command: /${slash.name}` })
   }
 
-  const suggestions = suggest(text, PANEL_COMMANDS)
+  const prefix = text.startsWith("@") ? "@" : "/"
+  const suggestions = prefix === "@" && !/\s/.test(text)
+    ? mentions.filter((item) => item.toLowerCase().startsWith(text.toLowerCase())).slice(0, 12)
+        .map((item) => ({ name: item.slice(1), hint: "", needsArgument: true }))
+    : suggest(text, PANEL_COMMANDS)
 
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key === "Escape" && state.running && !state.pending) {
@@ -267,13 +273,13 @@ export function App() {
     }
     if (suggestions.length > 0 && (event.key === "Tab" || event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault()
-      if (event.key === "Tab") return setText(`/${suggestions[selected]?.name ?? suggestions[0].name} `)
+      if (event.key === "Tab") return setText(`${prefix}${suggestions[selected]?.name ?? suggestions[0].name} `)
       return setSelected((selected + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length)
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
       const pick = suggestions[selected]
-      if (pick?.needsArgument) return setText(`/${pick.name} `)
+      if (pick?.needsArgument) return setText(`${prefix}${pick.name} `)
       if (pick && text !== `/${pick.name}`) setText(`/${pick.name}`)
       submit()
     }
@@ -475,8 +481,8 @@ export function App() {
         {suggestions.length > 0 ? (
           <div class="suggestions">
             {suggestions.map((command, i) => (
-              <div key={command.name} class={`suggestion ${i === selected ? "selected" : ""}`} onClick={() => setText(`/${command.name} `)}>
-                <span class="suggestion-name">/{command.name}</span>
+              <div key={command.name} class={`suggestion ${i === selected ? "selected" : ""}`} onClick={() => setText(`${prefix}${command.name} `)}>
+                <span class="suggestion-name">{prefix}{command.name}</span>
                 <span class="hint">{command.hint}</span>
               </div>
             ))}

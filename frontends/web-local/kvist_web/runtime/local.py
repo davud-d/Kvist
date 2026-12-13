@@ -24,6 +24,7 @@ class LocalRuntime(Runtime):
     ) -> None:
         self.server_id = server_id
         self._workspaces: list[str] = []
+        self._mentions: dict[Path, list[str]] = {}
         # Two requests that pick a name at the same moment would pick the same one.
         self._create_lock = threading.Lock()
         self._on_workspace_added = on_workspace_added
@@ -52,7 +53,12 @@ class LocalRuntime(Runtime):
 
     def sessions(self, workspace: str) -> dict[str, Any]:
         path = self._workspace(workspace)
+        from kernel.protocol.mentions import workspace_choices
+
         payload = SessionStore(path).listing()
+        if path not in self._mentions:
+            self._mentions[path] = workspace_choices(path)
+        payload["mentions"] = self._mentions[path]
         processes = {
             item["session"]: item
             for item in self.supervisor.snapshots()

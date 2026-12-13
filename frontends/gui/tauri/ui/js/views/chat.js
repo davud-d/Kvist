@@ -1,3 +1,4 @@
+import { mountMentions } from "../mentions.js";
 // The agent in front: header, feed, and below it the composer, the closed
 // banner or (over everything) the agent's open question.
 
@@ -27,6 +28,7 @@ export function mountChat(root) {
   const input = h("textarea", { class: "composer-input", rows: "1", spellcheck: "false" });
   const send = h("button", { class: "btn primary send", type: "button", title: t("send") }, icon("send", 14));
   const composer = h("div", { class: "composer px" }, input, send);
+  mountMentions(input, () => active()?.manifest?.mentions);
   const attachments = mountAttachments({ composer, field: input, onChange: () => composer.classList.toggle("has-images", attachments.images.length > 0) });
   const banner = h("button", { class: "closed-bar px", type: "button" });
   const dock = h("div", { class: "chat-bottom" }, status, composer, banner);

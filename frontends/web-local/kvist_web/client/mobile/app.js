@@ -1,3 +1,4 @@
+import { mountMentions } from "/assets/utils/mentions.js";
 import { api } from '/assets/utils/api.js';
 import { initialState, reduce, reducesLive } from '/assets/features/blocks.js';
 import { answerSummary } from '/assets/features/format.js';
@@ -44,6 +45,12 @@ const homeMascot = createMascot($('#home-mascot'), { winter });
 const chatMascot = createMascot($('#chat-mascot'), { winter });
 createMascot($('#pick-mascot'), { winter });
 const feedBox = $('#feed'), prompt = $('#prompt'), sheet = $('#request');
+mountMentions(prompt, () => {
+    if (app.feedState.meta.mentions) return app.feedState.meta.mentions;
+    const selection = app.selection;
+    const server = app.navigation.servers.find(entry => entry.server.id === selection?.serverId);
+    return server?.workspaces.find(entry => entry.path === selection.workspace)?.sessions?.mentions;
+});
 const feed = createFeed(feedBox, { onRetry: block => retry(block) });
 if (winter) startSnow($('#snow'));
 

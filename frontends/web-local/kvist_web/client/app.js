@@ -1,8 +1,9 @@
+import { mountMentions } from "/assets/utils/mentions.js";
 import { mountImageAttachments } from "./utils/image-attachments.js";
 import { api } from '/assets/utils/api.js';
 import { state, subscribe, update, serverOf, sessionOf, keyOf, busy, stateLabel } from '/assets/state/store.js';
 import { renderNavigation } from '/assets/features/navigation.js';
-import { applyLive, changeEcho, closeStaleInputs, echoSent, isCurrentSelection, loadDiff, openSession, recoverSelected, requestPause, resetLive, revealFeed, selectionSnapshot, setAgentState, showPlace } from '/assets/features/session.js';
+import { currentMentions, applyLive, changeEcho, closeStaleInputs, echoSent, isCurrentSelection, loadDiff, openSession, recoverSelected, requestPause, resetLive, revealFeed, selectionSnapshot, setAgentState, showPlace } from '/assets/features/session.js';
 import { openView, closeView } from '/assets/features/views.js';
 import { closePalette, openPalette } from '/assets/features/palette.js';
 import { $, icons, toast, closeModal, trapFocus } from '/assets/utils/ui.js';
@@ -267,6 +268,12 @@ function connectEvents() {
         return; state.transport = 'reconnecting'; renderConnection(); probeBrowserSession(source, generation); };
 }
 const form = $('#composer'), prompt = $('#prompt'), sendButton = $('#send-button');
+mountMentions(prompt, () => {
+    if (state.selected && currentMentions()) return currentMentions();
+    const selection = state.selected || state.workspace;
+    const server = state.navigation.servers.find(entry => entry.server.id === selection?.serverId);
+    return server?.workspaces.find(entry => entry.path === selection.workspace)?.sessions?.mentions;
+});
 mountServerSwitcher(form.querySelector('.composer-controls'));
 const imageAttachments = mountImageAttachments(form, prompt, form.querySelector('.composer-controls'), message => toast(message, true));
 // The module draws its button as a "+"; the client restyles it as an icon button with a paperclip.

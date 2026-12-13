@@ -58,7 +58,10 @@ export function startShell(root, { go, onAuth }) {
     prop: "textContent",
     rows: 2,
   });
-  const composer = createComposer({ onSend: (text, images) => send(text, images), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), onGauge: (anchor) => openDial(anchor), hints });
+  let catalog;
+  const mentions = () => view.feed?.mentions ?? (catalog ??= api("/api/commands")
+    .then(data => data.manifest?.mentions ?? []).catch(error => { console.warn(error.message); return []; }));
+  const composer = createComposer({ mentions, onSend: (text, images) => send(text, images), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), onGauge: (anchor) => openDial(anchor), hints });
   const bannerEl = h("div", { class: "banner-slot" });
   const dialogEl = h("div", { class: "dialog-slot" });
   const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, composer.node);

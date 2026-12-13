@@ -134,6 +134,7 @@
 
   function applyNavigation(navigation) {
     state.projects = navigation.projects || []
+    if (navigation.workspace && state.workspace !== navigation.workspace) composer.mentions = null
     state.workspace = navigation.workspace || state.workspace
     const project = currentProject()
     state.activeSession = project?.status?.active_session || ""
@@ -583,6 +584,7 @@
   }
 
   function handleEvent(event) {
+    if (event.type === "manifest") composer.mentions = event.mentions || []
     const action = protocol.consume(event)
     if (action.kind === "protocol_error") {
       thread.apply({ type: "error", message: action.message })

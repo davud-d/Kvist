@@ -370,6 +370,17 @@ describe("commands and dialogs", () => {
 })
 
 describe("mentions", () => {
+  test("the core offers skills and MCP alongside paths", async () => {
+    app = await mount({ height: 40, env: { FAKE_MANIFEST: "1" } })
+    await app.waitFor("fake-fast")
+    await app.type("@")
+    await app.waitFor("skill:docs")
+    expect(app.frame()).toContain("mcp-skill:browser")
+    app.press("down")
+    app.enter()
+    await app.waitFor("@mcp-skill:browser")
+  })
+
   test("@ offers the project's files, completes one with tab and never offers a secret", async () => {
     app = await mount({ height: 40 })
     mkdirSync(path.join(app.workspace, "src"))
@@ -383,7 +394,7 @@ describe("mentions", () => {
     show("mention", app)
     app.press("tab")
     await app.settle(100)
-    expect(app.frame()).toContain("look at @src/app.py")
+    expect(app.frame()).toContain("look at @file:src/app.py")
   })
 
   test("a slash lists commands and tab completes the name", async () => {

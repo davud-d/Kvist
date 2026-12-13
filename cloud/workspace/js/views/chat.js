@@ -1,3 +1,4 @@
+import { mountMentions } from "../mentions.js";
 // One task in focus, across the whole stage. Its header says what it is (name, project, state, time); under it the
 // course of the work (the conversation, with what the agent did folded into blocks). Below it the field for the next message; when the
 // agent asks something, the question takes the field's place, because answering it is the next thing to do.
@@ -36,6 +37,7 @@ export function mountChat(root) {
   const feed = h("div", { class: "feed", tabindex: "-1" });
   const empty = h("div", { class: "empty" });
   const input = h("textarea", { class: "composer-input", rows: "1", spellcheck: "true" });
+  mountMentions(input, () => active()?.manifest?.mentions ?? account.commands.manifest?.mentions);
   const send = h("button", { class: "btn primary send", type: "button", title: t("send"), "aria-label": t("send"), disabled: true }, icon("send", 18));
   const foot = h("div", { class: "composer-foot" });
   const composer = h("div", { class: "composer task-composer" }, input, foot);

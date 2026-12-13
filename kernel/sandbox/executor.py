@@ -1193,6 +1193,32 @@ class SafeExecutor:
                     "so it cannot be changed here. Leave it as it is and put what you learned in your report."
                 )
 
+    def mention_preview(self, path: str, limit: int) -> str:
+        try:
+            target = self._guard_env_file_access(path, read_only=True)
+            self._refuse_declined_read(path, target)
+            if is_secret_path(target) or is_secret_path(Path(path)):
+                return "Protected path."
+            if target.is_dir():
+                items = self._list_dir(path).data["items"]
+                files = sum(item["type"] == "file" for item in items)
+                folders = sum(item["type"] == "dir" for item in items)
+                return f"{path}: {files} files, {folders} folders (direct children)."
+            if not target.is_file():
+                return f"{path}: file unavailable."
+            # A text mention must never invoke the image reader or send another model request.
+            limit = min(limit, self.max_read_chars)
+            with self._canonical_read_target(target).open(encoding="utf-8", newline="") as handle:
+                text = handle.read(limit + 1)
+        except UnicodeDecodeError:
+            return f"{path}: binary or non-UTF-8 file."
+        except (ExecutorError, OSError, ValueError):
+            return f"{path[:256]}: unavailable or access denied."
+        if "\x00" in text:
+            return f"{path}: binary file."
+        suffix = "\n[truncated]" if len(text) > limit else ""
+        return f"{path}:\n{text[:limit]}{suffix}"
+
     def _read_file(
         self, path: str, start_line: int | None = None, end_line: int | None = None
     ) -> ExecutionResult:

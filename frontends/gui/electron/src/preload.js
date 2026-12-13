@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld("kvist", {
   revert: () => invoke("kvist:revert"),
 
   // catalogs
+  mentions: () => invoke("kvist:mentions"),
   skills: () => invoke("kvist:skills"),
   memory: () => invoke("kvist:memory"),
   memoryForget: (id) => invoke("kvist:memory-forget", { id }),

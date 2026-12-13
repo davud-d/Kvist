@@ -1,8 +1,7 @@
 // Derived from OpenAI Codex, codex-rs/tui/src/bottom_pane/chat_composer.rs
 // (rust-v0.57.0), Apache-2.0. Modified for Kvist: the slash commands are the
-// core's (from its manifest) and take arguments; Codex's `@` file search,
-// image attachments and custom prompts are left out, since Kvist's core has
-// no counterpart for them; history comes from the workspace's input history;
+// core's (from its manifest) and take arguments. The same popup offers
+// Kvist's `@` mentions. History comes from the workspace's input history.
 // the footer offers scrolling in the full-screen mode. As in the latest Codex,
 // the command popup opens above the input and the footer (with the status
 // line) stays under it.
@@ -349,7 +348,9 @@ impl ChatComposer {
                     let starts_with_cmd = first_line
                         .trim_start()
                         .starts_with(&format!("/{}", cmd.command()));
-                    if !starts_with_cmd {
+                    if cmd.name.starts_with('@') {
+                        self.textarea.set_text(&format!("{} ", cmd.name));
+                    } else if !starts_with_cmd {
                         self.textarea.set_text(&format!("/{} ", cmd.command()));
                     }
                     if !self.textarea.text().is_empty() {
@@ -375,6 +376,11 @@ impl ChatComposer {
                     return (InputResult::Command(cmd, rest), true);
                 }
                 if let Some(cmd) = selected {
+                    if cmd.name.starts_with('@') {
+                        self.textarea.set_text(&format!("{} ", cmd.name));
+                        self.textarea.set_cursor(self.textarea.text().len());
+                        return (InputResult::None, true);
+                    }
                     self.textarea.set_text("");
                     self.history.record_local_submission(&format!("/{}", cmd.command()));
                     return (InputResult::Command(cmd, String::new()), true);
@@ -812,7 +818,7 @@ impl ChatComposer {
         let cursor = self.textarea.cursor();
         let caret_on_first_line = cursor <= first_line_end;
 
-        let is_editing_slash_command_name = if first_line.starts_with('/') && caret_on_first_line {
+        let is_editing_slash_command_name = if first_line.starts_with(['/', '@']) && caret_on_first_line {
             // Compute the end of the initial '/name' token (name may be empty yet).
             let token_end = first_line
                 .char_indices()

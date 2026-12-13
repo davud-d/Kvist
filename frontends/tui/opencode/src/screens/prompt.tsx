@@ -176,7 +176,9 @@ export function Prompt(props: PromptProps) {
     const mention = mentionAt(text(), caret())
     if (!mention) return []
     if (!wantFiles()) queueMicrotask(() => setWantFiles(true))
-    return rank(files() ?? [], mention.query, (file) => file)
+    const items = (kvist.manifest()?.mentions ?? []).map((item) => item.slice(1))
+    const paths = (files() ?? []).map((file) => "file:" + (/\s/.test(file) ? `"${file}"` : file))
+    return rank([...new Set([...items, ...paths])], mention.query, (file) => file)
       .slice(0, MAX_FILE_CANDIDATES)
       .map((file) => {
         const insert = () => {
