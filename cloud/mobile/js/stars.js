@@ -106,9 +106,12 @@ export function startStars() {
 
   let [width, height, dpr, focal] = [0, 0, 1, 1];
   const resize = () => {
-    dpr = Math.min(window.devicePixelRatio || 1, 4);
+    // Crop the sky as the keyboard rises instead of zooming it and reallocating the canvas every frame.
+    if (width === window.innerWidth && height >= window.innerHeight) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
     width = window.innerWidth;
     height = window.innerHeight;
+    canvas.style.height = `${height}px`;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     focal = (Math.max(width, height) / 2 / Math.tan(FOV / 2)) * dpr;

@@ -198,8 +198,8 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   assert.match(await page.locator(".item-turn > .work-head").innerText(), /^Worked for \d+ s$/);
   await page.locator(".item-turn > .work-head").click();
   // One call stands on its own, with no group head, as on the web.
-  await visible(page, ".item-call .call-label");
-  assert.equal(await page.locator(".item-call .call-label").first().innerText(), "writes hello.txt");
+  // The turn is still unfolding: until the label is uncovered WebKit reports its innerText as empty.
+  await page.waitForFunction(() => document.querySelector(".item-call .call-label")?.innerText === "writes hello.txt");
   assert.equal(await page.locator(".item-work > .work-head").first().isVisible(), false);
   await shot(page, "chat");
   assert.equal((await page.locator(".bar-title .t1").innerText()).trim(), "demo", "the bar says only the project");
@@ -292,7 +292,7 @@ scenario("a photo is shrunk in the browser, sent with the task, and shown in the
   assert.deepEqual(page.problems, []);
 });
 
-scenario("the gauge by the send button sets how hard the model thinks, like the web's slider", async (page) => {
+scenario("the gauge shows the saved reasoning level and opens a slider", async (page) => {
   await signIn(page);
   await startTrial(page);
   assert.equal(await page.locator(".gauge-btn").isVisible(), false, "no model, nothing to set");
@@ -300,12 +300,16 @@ scenario("the gauge by the send button sets how hard the model thinks, like the 
   await page.locator(".gauge-btn").click();
   await visible(page, ".dial-track");
   assert.equal(await page.locator(".dial-word").innerText(), "Medium");
+  await page.locator(".sheet.in").waitFor();
+  await page.waitForFunction(() => document.querySelector(".sheet").getAnimations().length === 0);
+  assert.equal(await page.locator(".toast").count(), 0, "a previous confirmation must not cover the slider");
   await shot(page, "dial");
   const box = await page.locator(".dial-track").boundingBox();
   // A tap near the far end goes to the last stop; the choice is saved when the finger lets go.
   await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
   assert.equal(await page.locator(".dial-word").innerText(), "Max");
   await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "max");
+  await page.locator(".gauge-btn", { hasText: "Max" }).waitFor();
   await page.locator(".dial-reset").click();
   assert.equal(await page.locator(".dial-word").innerText(), "Medium");
   await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "medium");
@@ -366,36 +370,72 @@ scenario("the start screen's heading types out a line letter by letter and stand
   assert.deepEqual(page.problems, []);
 });
 
-scenario("typing folds the composer to one row and letting go brings back its size; the model chip opens a dropdown", async (page) => {
+scenario("home stays still on focus, only a long draft scrolls and model search fits above the keyboard", async (page) => {
   await signIn(page);
   await startTrial(page);
   await addKeyAndProject(page);
+  await page.locator(".toast").waitFor({ state: "detached" });
+  assert.equal(await page.title(), "Kvist Cloud");
+  assert.match(new URL(page.url()).pathname, /^\/m\//);
   const field = page.locator(".composer-input");
-  const height = async () => (await page.locator(".composer").boundingBox()).height;
-  const resting = await height();
-  assert.match(await page.locator(".chip.small").innerText(), /Fake Model/, "the chip names the model");
-  await field.focus();
-  await page.locator(".composer.typing").waitFor();
-  assert.ok(await height() <= 48, "a compact row while typing");
+  const model = page.locator(".chip.small");
+  const greeting = page.locator(".home h1");
+  const resting = await field.boundingBox();
+  const top = (await greeting.boundingBox()).y;
+  const sky = await page.locator("#stars").getAttribute("height");
+  const { width, height } = page.viewportSize();
+  await field.tap();
+  assert.deepEqual(await field.boundingBox(), resting);
+  assert.equal((await greeting.boundingBox()).y, top);
+  await page.setViewportSize({ width, height: 350 });
+  await page.waitForFunction(() => document.querySelector("#app").offsetHeight === 350);
   await field.fill("a few words");
+  await page.mouse.move(width / 2, 120);
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(() => document.querySelector(".home").getAnimations().length === 0);
   await shot(page, "typing");
-  await field.fill("");
+  assert.equal(await page.locator("#stars").getAttribute("height"), sky);
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.equal(await page.locator(".feed").isVisible(), false);
+  const heading = await greeting.boundingBox();
+  assert.ok(heading.y >= 56 && heading.y + heading.height < (await field.boundingBox()).y);
+  assert.match(await model.innerText(), /Fake Model/);
+  await field.fill("a long draft\n".repeat(30));
+  assert.ok(await field.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight <= 106));
+  await field.fill("a few words");
+  await page.setViewportSize({ width, height });
+  await page.waitForFunction(h => document.querySelector("#app").offsetHeight === h, height);
   await field.blur();
-  await page.locator(".composer.typing").waitFor({ state: "detached" });
-  // An empty box is as tall as it was: a placeholder that wraps on a narrow phone does not make it grow.
-  assert.ok(Math.abs(await height() - resting) < 1, `letting go brings back its size: ${resting} -> ${await height()}`);
-  await page.locator(".chip.small").first().click();
-  await visible(page, ".model-menu");
-  assert.equal(await page.locator(".sheet").count(), 0, "a dropdown, not a bottom sheet");
+  await shot(page, "draft");
+  await model.tap();
+  await visible(page, ".sheet.models.in");
+  await page.waitForFunction(() => document.querySelector(".models").getAnimations().length === 0);
   await shot(page, "model-menu");
-  // On the narrowest phone (a large "display size" makes one) the menu still stands whole on the screen.
+  await page.locator(".model-search").fill("fake");
+  // iOS shrinks and pans the visual viewport without resizing the layout viewport.
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    Object.defineProperty(viewport, "height", { configurable: true, value: 340 });
+    Object.defineProperty(viewport, "offsetTop", { configurable: true, value: 32 });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await page.waitForFunction(() => document.querySelector(".models").getBoundingClientRect().bottom === 372);
+  await visible(page, ".model-row.on");
+  assert.ok((await page.locator(".model-search").boundingBox()).y >= 32);
+  await page.evaluate(() => {
+    delete window.visualViewport.height;
+    delete window.visualViewport.offsetTop;
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  });
   await page.evaluate(() => window.kvistBack());
-  await page.locator(".popover").waitFor({ state: "detached" });
+  await page.locator(".sheet").waitFor({ state: "detached" });
+  assert.equal(await field.inputValue(), "a few words");
   await page.setViewportSize({ width: 260, height: 480 });
-  await page.locator(".chip.small").first().click();
-  await visible(page, ".popover.in");
-  await page.waitForTimeout(300);
-  const menu = await page.locator(".popover").boundingBox();
+  await model.tap();
+  await visible(page, ".models.in");
+  await page.waitForFunction(() => document.querySelector(".models").getAnimations().length === 0);
+  await shot(page, "narrow");
+  const menu = await page.locator(".model-menu").boundingBox();
   assert.ok(menu.x >= 0 && menu.x + menu.width <= 260, `menu on screen: ${menu.x}..${menu.x + menu.width}`);
   assert.deepEqual(page.problems, []);
 });
@@ -743,6 +783,8 @@ scenario("the store app sells nothing and points nowhere to buy, but shows the h
 
 scenario("Russian: every word is Russian and nothing is left unfilled", async (page) => {
   await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
   await page.getByLabel("Sessions").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("RU", { exact: true }).click();
@@ -752,7 +794,16 @@ scenario("Russian: every word is Russian and nothing is left unfilled", async (p
   const text = await page.locator("body").innerText();
   assert.match(text, /Новая сессия/);
   assert.doesNotMatch(text, /undefined|\{\w+\}|\[object/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".gauge-btn", { hasText: "Среднее" }).waitFor();
   await shot(page, "home-ru");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByLabel("Глубина рассуждения, Среднее").tap();
+  await visible(page, ".dial");
+  await page.locator(".dial-track").press("ArrowRight");
+  assert.equal(await page.locator(".dial-word").innerText(), "Высокое");
+  await shot(page, "dial-ru");
+  assert.deepEqual(page.problems, []);
 });
 
 scenario("large text on a short phone: the first screen scrolls to its button and back to its top", async (page) => {

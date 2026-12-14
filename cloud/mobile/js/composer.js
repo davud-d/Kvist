@@ -11,7 +11,7 @@ import { mountAttachments } from "./attachments.js";
 
 const MAX_ROWS_PX = 160;
 
-export function createComposer({ mentions, onSend, onStop, chips, onPlus, onGauge, hints }) {
+export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints }) {
   const field = h("textarea", {
     class: "composer-input", rows: "1", enterkeyhint: "enter", autocapitalize: "sentences",
     "aria-label": t("message"), placeholder: t("composer placeholder"),
@@ -20,8 +20,7 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, onGaug
   mountMentions(field, mentions);
   const action = h("button", { class: "round", type: "button" });
   const plus = h("button", { class: "plus", type: "button", aria: { label: t("attach") }, onclick: () => onPlus(plus) }, icon("plus", 22));
-  const gauge = h("button", { class: "gauge-btn", type: "button", aria: { label: t("effort") }, hidden: true, onclick: () => onGauge(gauge) }, icon("gauge", 18));
-  const box = h("div", { class: "composer" }, field, h("div", { class: "composer-foot" }, plus, chips, gauge, action));
+  const box = h("div", { class: "composer" }, field, h("div", { class: "composer-foot" }, plus, chips, action));
   const attachments = mountAttachments({ box, field, onChange: () => paint() });
   let mode = "send";
   let busy = false;
@@ -71,13 +70,8 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, onGaug
   });
   paint();
 
-  // Typing is one row, as in the apps this one is read beside: the keyboard already takes half the screen. The buttons
-  // do not take the focus, or touching one would fold the row back and move it from under the finger.
-  // In an IDE panel there is no on-screen keyboard to make room for: the box stays as it is.
-  const typing = (on) => box.classList.toggle("typing", on && !native.inIde());
-  field.addEventListener("focus", () => typing(true));
-  field.addEventListener("blur", () => typing(false));
-  for (const button of [plus, gauge, action]) button.addEventListener("pointerdown", (event) => {
+  // Keep the keyboard in place for send and attachments.
+  for (const button of [plus, action]) button.addEventListener("pointerdown", (event) => {
     if (document.activeElement === field) event.preventDefault();
   });
 
@@ -100,10 +94,6 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, onGaug
       paint();
     },
     attachments,
-    /** The dial is for a person who has a model to think with. */
-    showGauge(visible) {
-      gauge.hidden = !visible;
-    },
     clear() {
       attachments.clear();
       field.value = "";

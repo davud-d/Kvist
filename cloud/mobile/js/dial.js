@@ -7,13 +7,13 @@ import { api } from "./api.js";
 import { h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import { providerMark } from "./mark.js";
-import { openPopover } from "./popover.js";
-import { toast } from "./sheet.js";
+import { pickedLabel } from "./modelmenu.js";
+import { openSheet, toast } from "./sheet.js";
 
 export const LEVELS = ["false", "low", "medium", "high", "xhigh", "max"];
 const DEFAULT = "medium";
 const LAST = LEVELS.length - 1;
-const INSET = 14;
+const INSET = 18;
 
 export const effortOf = () => (LEVELS.includes(account.key?.effort) ? account.key.effort : DEFAULT);
 export const effortWord = (level) => t(`effort ${level}`);
@@ -24,7 +24,7 @@ function dial() {
   let index = LEVELS.indexOf(effortOf());
   let saved = LEVELS[index];
   const word = h("div", { class: "dial-word", "aria-live": "polite" });
-  const reset = h("button", { class: "dial-reset", type: "button", aria: { label: t("effort reset") }, onclick: () => choose(LEVELS.indexOf(DEFAULT), true) }, icon("close", 16));
+  const reset = h("button", { class: "dial-reset", type: "button", aria: { label: t("effort reset") }, onclick: () => choose(LEVELS.indexOf(DEFAULT), true) }, t("effort reset"));
   const fill = h("div", { class: "dial-fill" });
   const thumb = h("div", { class: "dial-thumb" });
   const stops = LEVELS.map((_, i) => h("i", { class: "dial-stop", style: { left: stopAt(i) } }));
@@ -36,6 +36,7 @@ function dial() {
     fill.style.width = stopAt(i);
     thumb.style.left = stopAt(i);
     stops.forEach((stop, n) => stop.classList.toggle("passed", n < i));
+    track.setAttribute("aria-valuetext", word.textContent);
     track.setAttribute("aria-valuenow", String(i));
     reset.disabled = LEVELS[i] === DEFAULT;
   }
@@ -47,6 +48,10 @@ function dial() {
       await api("/api/effort", { method: "PUT", body: { level } });
       await refresh("key");
     } catch (error) {
+      if (saved === level) {
+        saved = effortOf();
+        show(LEVELS.indexOf(saved));
+      }
       toast(error.localized, "error");
     }
   }
@@ -71,6 +76,10 @@ function dial() {
     track.classList.remove("dragging");
     save();
   });
+  track.addEventListener("pointercancel", () => {
+    track.classList.remove("dragging");
+    show(LEVELS.indexOf(saved));
+  });
   track.addEventListener("keydown", (event) => {
     const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
     if (step === undefined) return;
@@ -81,10 +90,10 @@ function dial() {
 
   const key = account.key;
   return h("div", { class: "dial" },
-    h("div", { class: "dial-head" }, h("span", { class: "dial-gauge" }, icon("gauge", 18)), word, reset),
-    key?.set ? h("div", { class: "dial-model" }, providerMark(key.provider, key.label, 14), h("span", {}, key.model || key.label || key.provider)) : null,
-    track);
+    h("div", { class: "dial-model" }, providerMark(key.provider, key.label, 16), h("span", {}, pickedLabel())),
+    word, track,
+    h("div", { class: "dial-ends" }, h("span", {}, effortWord(LEVELS[0])), h("span", {}, effortWord(LEVELS[LAST]))),
+    reset);
 }
 
-/** The dial above the button that opened it. */
-export const openDial = (anchor) => openPopover(anchor, [], { content: dial() });
+export const openDial = () => openSheet({ title: t("effort"), build: dial });

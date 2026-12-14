@@ -77,7 +77,7 @@ and the page says so once. Payment records stay, as the privacy policy says.
 
 The VS Code and JetBrains side panel switches between "Cloud" and "Local" at the top (the switch and its motion are in
 [`frontends/ide/vscode/webview/cloud.tsx`](../../frontends/ide/vscode/webview/cloud.tsx), a three-beat curve of 50, 75 and 30 ms).
-The cloud there is this page, framed, except that the composer does not fold to one row when focused: there is no on-screen keyboard.
+The IDE embeds the same page. The composer keeps its model and reasoning controls visible while typing.
 
 A frame has no `KvistHost`; the panel around it is the host, with the same calls over `postMessage` (`{kvistCloud: {id, name, args}}` up,
 `{kvistCloudReply: {id, result}}` back). It answers `signIn`, `open` and `copy`, and anything else with `null`. Signing in: GitHub's page

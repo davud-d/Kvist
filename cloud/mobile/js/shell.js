@@ -14,7 +14,7 @@ import { flyHomeAway, flyMessage } from "./flight.js";
 import { createStatus } from "./status.js";
 import { providerMark } from "./mark.js";
 import { openModelMenu, pickedLabel } from "./modelmenu.js";
-import { openDial } from "./dial.js";
+import { effortOf, effortWord, openDial } from "./dial.js";
 import { imageGoal } from "./attachments.js";
 import { openPopover } from "./popover.js";
 import { clock, titleOf } from "./format.js";
@@ -48,7 +48,6 @@ export function startShell(root, { go, onAuth }) {
   const status = createStatus();
   const chat = createChat(feedEl, jump, status.node, () => status.place());
   const homeEl = h("div", { class: "home-wrap" });
-  feedEl.prepend(homeEl);
 
   const chips = h("div", { class: "chips" });
   const hints = (field) => mountHints(field, {
@@ -62,7 +61,7 @@ export function startShell(root, { go, onAuth }) {
   let catalog;
   const mentions = () => view.feed?.mentions ?? (catalog ??= api("/api/commands")
     .then(data => data.manifest?.mentions ?? []).catch(error => { console.warn(error.message); return []; }));
-  const composer = createComposer({ mentions, onSend: (text, images) => send(text, images), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), onGauge: (anchor) => openDial(anchor), hints });
+  const composer = createComposer({ mentions, onSend: (text, images) => send(text, images), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), hints });
   const bannerEl = h("div", { class: "banner-slot" });
   const dialogEl = h("div", { class: "dialog-slot" });
   const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, composer.node);
@@ -86,7 +85,7 @@ export function startShell(root, { go, onAuth }) {
     onAccount: accountSheet,
   });
 
-  root.replaceChildren(bar, feedEl, jump, dock, drawer.node);
+  root.replaceChildren(bar, homeEl, feedEl, jump, dock, drawer.node);
   // The bars are glass over the conversation, so the conversation leaves room for the dock by its height.
   new ResizeObserver(() => root.style.setProperty("--dock-h", `${dock.offsetHeight}px`)).observe(dock);
 
@@ -116,14 +115,15 @@ export function startShell(root, { go, onAuth }) {
     ]);
   }
 
-  /** The row under the field: the project (a new session only), the model with its mark, how hard it thinks. */
   function paintChips() {
-    composer.showGauge(Boolean(account.key?.set));
     const key = account.key;
+    const level = effortWord(effortOf());
     fill(chips,
-      h("button", { class: "chip small", type: "button", "aria-haspopup": "tree", onclick: (event) => openModelMenu(event.currentTarget) },
-        key?.set ? providerMark(key.provider, key.label, 14) : null, h("span", {}, pickedLabel())),
-      null);
+      h("button", { class: "chip small", type: "button", "aria-haspopup": "dialog", onclick: openModelMenu },
+        key?.set ? providerMark(key.provider, key.label, 16) : null,
+        h("span", { class: "model-label" }, pickedLabel()), icon("chevron-down", 14)),
+      key?.set ? h("button", { class: "gauge-btn", type: "button", "aria-haspopup": "dialog",
+        aria: { label: `${t("effort")}, ${level}` }, onclick: openDial }, icon("gauge", 18), h("span", {}, level)) : null);
   }
 
   function paintBanner() {
@@ -181,7 +181,8 @@ export function startShell(root, { go, onAuth }) {
     view = { kind: "new", projectId };
     drawer.setCurrent("");
     homeEl.hidden = false;
-    chat.column.hidden = true;
+    jump.classList.add("hidden");
+    feedEl.hidden = true;
     // A new heading: the lines start over on it, from its own words.
     composer.setStarting(false);
     homeEl.replaceChildren(homeView());
@@ -192,7 +193,7 @@ export function startShell(root, { go, onAuth }) {
     stop();
     drawer.setCurrent(publicId);
     homeEl.hidden = true;
-    chat.column.hidden = false;
+    feedEl.hidden = false;
     const feed = createFeed();
     const mine = opening;
     view = { kind: "session", publicId, feed, task: null, link: "up" };
@@ -219,7 +220,7 @@ export function startShell(root, { go, onAuth }) {
     feed.task = task;
     drawer.setCurrent(task.public_id);
     homeEl.hidden = true;
-    chat.column.hidden = false;
+    feedEl.hidden = false;
     let refreshTimer = 0;
     // A stream closed on leaving may still deliver what was already on its way: only the stream on screen draws.
     const live = () => view.stream === stream;

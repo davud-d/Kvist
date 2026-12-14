@@ -1,14 +1,11 @@
-// The provider and model, picked in a menu that stands above the model chip, as in the web workspace: a search, the providers
-// with their marks (the connected one first, open), and under it the models its saved key can use, or a field to type one. A
-// provider without a key sends the person to connect one. Nothing slides in from the edge: it grows out of the chip.
+// The model list scrolls independently below the search field, even with the keyboard open.
 
 import { account, refresh } from "./account.js";
 import { api } from "./api.js";
 import { fill, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import { providerMark } from "./mark.js";
-import { openPopover } from "./popover.js";
-import { toast } from "./sheet.js";
+import { openSheet, toast } from "./sheet.js";
 import { keySheet } from "./sheets/key.js";
 import { modelName } from "./web/models.js";
 
@@ -59,7 +56,7 @@ async function switchModel(provider, model, close) {
   return close();
 }
 
-export function openModelMenu(anchor) {
+export function openModelMenu() {
   const search = h("input", { class: "model-search", type: "search", placeholder: t("search models"), spellcheck: "false", autocapitalize: "off", "aria-label": t("search models") });
   const list = h("div", { class: "model-tree", role: "tree" });
   const card = h("div", { class: "model-menu" }, h("div", { class: "model-search-row" }, icon("search", 16), search), list);
@@ -140,6 +137,6 @@ export function openModelMenu(anchor) {
   }
   search.addEventListener("input", paint);
   paint();
-  close = openPopover(anchor, [], { content: card, wide: true });
+  close = openSheet({ title: t("choose model"), variant: "models", build: () => card }).close;
   return close;
 }

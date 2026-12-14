@@ -12,9 +12,9 @@ export function closePopover() {
 }
 
 /** items: [{icon: Node, label, detail?, onSelect}]; `anchor` is the button the menu stands above. */
-export function openPopover(anchor, items, { below = false, content = null, wide = false } = {}) {
+export function openPopover(anchor, items, { below = false } = {}) {
   closePopover();
-  const card = h("div", { class: `popover${below ? " below" : ""}${content ? " custom" : ""}${wide ? " wide" : ""}`, role: content ? "dialog" : "menu" }, content ?? items.map((item) =>
+  const card = h("div", { class: `popover${below ? " below" : ""}`, role: "menu" }, items.map((item) =>
     item.divider ? h("hr", { class: "pop-rule" }) : h("button", { class: `pop-item${item.on ? " on" : ""}`, type: "button", role: "menuitem", onclick: () => {
       close();
       item.onSelect();

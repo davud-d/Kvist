@@ -14,6 +14,8 @@ const layer = () => document.getElementById("layer");
  * `variant: "full"` makes it tall, for forms with a keyboard.
  */
 export function openSheet({ title, build, variant = "", onClose = () => {} }) {
+  // A confirmation from the last screen would cover the new controls.
+  document.querySelector("#toasts .toast:not(.error)")?.remove();
   const scrim = h("div", { class: "scrim", onclick: () => close() });
   const body = h("div", { class: "sheet-body" });
   const grab = h("div", { class: "sheet-grab", aria: { hidden: "true" } }, h("i"));
@@ -30,10 +32,10 @@ export function openSheet({ title, build, variant = "", onClose = () => {} }) {
     stack.at(-1)?.node.classList.remove("under");
     panel.classList.add("leaving");
     scrim.classList.add("leaving");
-    setTimeout(() => {
+    Promise.allSettled(panel.getAnimations().map(animation => animation.finished)).then(() => {
       panel.remove();
       scrim.remove();
-    }, 180);
+    });
     onClose();
   }
 
@@ -66,10 +68,11 @@ export function openSheet({ title, build, variant = "", onClose = () => {} }) {
   if (content !== undefined) body.append(...[content].flat(Infinity).filter(Boolean));
   layer().append(scrim, panel);
   stack.push(entry);
-  requestAnimationFrame(() => {
+  // Give the browser the off-screen position before starting the transition.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
     panel.classList.add("in");
     scrim.classList.add("in");
-  });
+  }));
   return { close, body };
 }
 
