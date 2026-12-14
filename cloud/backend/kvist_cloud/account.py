@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from . import apple
+from . import apple, google
 from .auth import SESSION_COOKIE, _ide_cookie, signed_user
 from .db import get_db, lock_account, session_scope, utcnow
 from .exports import archive_path
@@ -70,6 +70,8 @@ async def request_deletion(payload: DeleteIn, request: Request, user: User = Dep
     lock_account(db, user.id)
     now = utcnow()
     user.delete_requested_at = now
+    db.refresh(user, ["gmail_token_enc", "gmail_address"])
+    gmail_grant = google.grant_to_revoke(db, user)
     user.gmail_token_enc = user.gmail_address = user.telegram_chats = ""
     user.telegram_connection = None
     db.execute(update(Task).where(Task.user_id == user.id).values(delivery="", delivery_status=""))
@@ -84,6 +86,7 @@ async def request_deletion(payload: DeleteIn, request: Request, user: User = Dep
     # Apple asks for the token to be revoked when the person deletes the account; signing in with Apple again
     # within the grace period makes a new one.
     await apple.revoke(request.app, sealed)
+    await google.revoke(request.app, gmail_grant)
     for machine_id in awake:
         spawn(request.app, put_to_sleep(request.app, machine_id))
     log.info("account %s asked to be deleted", user.id)

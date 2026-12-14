@@ -24,8 +24,12 @@ from kvist_cloud.models import Machine, Task, User
 @pytest.fixture
 def cloud(client_factory):
     sent = []
+    revoked = []
 
     def handler(request):
+        if request.url.path == "/revoke":
+            revoked.append(parse_qs(request.content.decode())["token"][0])
+            return httpx.Response(200)
         if request.url.path == "/token":
             return httpx.Response(
                 200, json={"access_token": "access", "refresh_token": "secret-refresh", "scope": google.SEND}
@@ -50,6 +54,7 @@ def cloud(client_factory):
     consent(client)
     accept_terms(client)
     settle(client)
+    client.revoked = revoked
     return client, sent
 
 
@@ -140,10 +145,31 @@ def test_gmail(cloud):
     finish(client, "second@example.org")
     assert len(sent) == 2
     assert client.delete("/api/connections/gmail").status_code == 200
+    assert client.revoked == ["secret-refresh"]
     assert client.get("/api/me").json()["gmail"] == ""
     with session_scope(client.app.state.session_factory) as db:
         assert not db.get(Task, 1).delivery
         assert not db.get(User, 1).gmail_token_enc
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_account_deletion_revokes_gmail_unless_shared(cloud, shared):
+    client, _ = cloud
+    consent(client, True)
+    if shared:
+        with session_scope(client.app.state.session_factory) as db:
+            db.add(User(github_login="other", gmail_address="owner@example.org", gmail_token_enc="x"))
+    assert client.post("/api/me/delete", json={"confirm": True}).status_code == 200
+    assert client.revoked == ([] if shared else ["secret-refresh"])
+
+
+def test_google_offer_on_home_page(client_factory, tmp_path):
+    (tmp_path / "pricing.en.html").write_text("<!doctype html><!--google-->")
+    client = client_factory(FRONTEND_DIST=str(tmp_path), GOOGLE_CLIENT_ID="google", GOOGLE_CLIENT_SECRET="secret")
+    for path in ("/", "/auth/choose"):
+        page = client.get(path, headers={"Accept-Language": "en"}).text
+        assert "Continue with Google" in page
+    assert "cannot read your mail" in client.get("/", headers={"Accept-Language": "en"}).text
 
 
 def test_telegram(cloud):

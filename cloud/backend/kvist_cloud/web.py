@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import google
 from .auth import SESSION_COOKIE, me, request_locale, user_from_cookie
 from .db import session_scope
 from .errors import ApiError
@@ -186,6 +187,20 @@ def _with_lang(request: Request, response: Response) -> Response:
     return response
 
 
+def _google_offer(ru: bool) -> str:
+    """The home page's Google button and what the app does with the account: Google's reviewers read it here."""
+    preview = "Вход через Google даёт 20 минут на 3 дня." if ru else "Sign in with Google for 20 minutes over 3 days."
+    gmail = (
+        "По желанию можно подключить Gmail: Kvist отправляет итоговые ответы выбранного чата с вашего адреса "
+        "получателю, которого вы указали. Читать вашу почту Kvist не может."
+        if ru
+        else "You can optionally connect Gmail: Kvist sends the final answers of a chat you choose, from your "
+        "address, to the recipient you set. Kvist cannot read your mail."
+    )
+    button = google.button("next=/start", ru, "btn wide")
+    return f'<p>{button}</p><p class="small">{preview} {gmail}</p>'
+
+
 @router.get("/", include_in_schema=False)
 @router.get("/pricing", include_in_schema=False)
 def pricing(request: Request) -> Response:
@@ -198,9 +213,8 @@ def pricing(request: Request) -> Response:
     response = _page(request, "pricing")
     settings = request.app.state.settings
     if isinstance(response, FileResponse) and settings.google_client_id and settings.google_client_secret:
-        label = "Google · 20 мин на 3 дня" if request_locale(request) == "ru" else "Google · 20 min for 3 days"
-        button = f'<p><a class="btn ghost wide" href="/auth/google/login?next=/start">{label}</a></p>'
-        response = HTMLResponse(Path(response.path).read_text("utf-8").replace("<!--google-->", button))
+        block = _google_offer(request_locale(request) == "ru")
+        response = HTMLResponse(Path(response.path).read_text("utf-8").replace("<!--google-->", block))
     if response.status_code == 200:
         with session_scope(request.app.state.session_factory) as db:
             record_pricing_view(db, request, response)

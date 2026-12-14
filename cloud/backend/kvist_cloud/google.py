@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import secrets
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from itsdangerous import BadSignature
 from sqlalchemy import select
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from .auth import (
     OAUTH_MAX_AGE,
     _serializer,
+    app_http_client,
     cancel_pending_deletion,
     http_client,
     optional_user,
@@ -29,16 +31,67 @@ from .db import get_db, lock_account
 from .errors import ApiError
 from .models import User
 
+log = logging.getLogger("kvist_cloud.google")
 router = APIRouter()
 TOKEN = "https://oauth2.googleapis.com/token"
 SEND = "https://www.googleapis.com/auth/gmail.send"
+REVOKE = "https://oauth2.googleapis.com/revoke"
 COOKIE = "kc_google"
+
+# Google's branding guidelines: the four-colour mark on white, a grey border, one of their approved labels.
+MARK = (
+    '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">'
+    '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 '
+    '5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>'
+    '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 '
+    '7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>'
+    '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 '
+    '20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>'
+    '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 '
+    '0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>'
+)
+BUTTON_STYLE = (
+    "display:flex;align-items:center;justify-content:center;gap:10px;"
+    "background:#fff;color:#1f1f1f;border:1px solid #747775;text-transform:none;letter-spacing:normal"
+)
+
+
+def button(query: str, ru: bool, css_class: str = "") -> str:
+    label = "Продолжить с Google" if ru else "Continue with Google"
+    href = "/auth/google/login?" + query
+    return f'<a class="{css_class}" href="{href}" style="{BUTTON_STYLE}">{MARK}{label}</a>'
 
 
 def credentials(settings):
     if not settings.google_client_id or not settings.google_client_secret:
         raise ApiError(503, "google_disabled", "Google is unavailable. / Google недоступен.")
     return {"client_id": settings.google_client_id, "client_secret": settings.google_client_secret}
+
+
+def grant_to_revoke(db: Session, user: User) -> str:
+    """The sealed Gmail token to revoke when this account lets go of it; "" when there is nothing to revoke.
+
+    Google revokes the whole grant of a Google identity, so another account sending from the same address keeps it.
+    """
+    if not user.gmail_token_enc:
+        return ""
+    shared = db.scalar(select(User.id).where(User.id != user.id, User.gmail_address == user.gmail_address))
+    return "" if shared else user.gmail_token_enc
+
+
+async def revoke(app: FastAPI, sealed: str) -> None:
+    """Failures are logged: disconnecting and account deletion go on regardless."""
+    if not sealed:
+        return
+    token = app.state.vault.decrypt(sealed)
+    async with app_http_client(app) as client:
+        try:
+            response = await client.post(REVOKE, data={"token": token})
+        except httpx.HTTPError as error:
+            log.error("Google token not revoked, Google unreachable: %s", error)
+            return
+    if response.status_code != 200:
+        log.error("Google token not revoked: %s", response.status_code)
 
 
 @router.get("/auth/choose")
@@ -54,7 +107,7 @@ def choose(request: Request, next: str = "/start"):
         <style>body{{font:16px system-ui;max-width:22rem;margin:15vh auto;padding:1rem;color:#20221e}}
         a{{display:block;text-align:center;border:1px solid #858680;border-radius:12px;padding:1rem;
         color:inherit;margin:1rem 0;text-decoration:none}}a:hover{{background:#eee}}</style>
-        <h1>{title}</h1><a href="/auth/google/login?{query}">Google</a>
+        <h1>{title}</h1>{button(query, ru)}
         <a href="/auth/github/login?{query}">GitHub</a></html>""")
 
 

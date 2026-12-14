@@ -302,7 +302,8 @@ under the SIL OFL, see `workspace/fonts/OFL-golostext.txt` and `frontend/src/fon
 Set the optional server variables in [env.example](env.example). Register a Google web OAuth client with
 `<PUBLIC_URL>/auth/google/callback`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and enable the Gmail API
 for sending. Google sign-in uses the verified profile. Gmail asks separately for `gmail.send` and offline access.
-The encrypted refresh token stays on the server. Disconnecting deletes the saved token and turns off its routes.
+The encrypted refresh token stays on the server. Disconnecting Gmail or deleting the account deletes the saved token,
+turns off its routes and revokes the grant at Google (kept while another account sends from the same address).
 You can also revoke access in your Google account.
 
 Starting a Google preview grants 20 minutes of agent work for 3 days, once per Google identity. Link a GitHub

@@ -28,7 +28,7 @@ h1{font-size:18pt;margin-bottom:4px}h2{font-size:13pt;margin-top:20px}
 <body>
 <h1 id="политика-конфиденциальности-kvist-cloud">Политика
 конфиденциальности Kvist Cloud</h1>
-<p>Редакция от 19 ноября 2026 года</p>
+<p>Редакция от 14 декабря 2026 года · <a href="#english">English version</a></p>
 <p>Адрес сервиса: https://cloud.kvist.site</p>
 <h2 id="общие-положения">1. Общие положения</h2>
 <p>1.1. Настоящая Политика описывает, какие персональные данные собирает
@@ -43,18 +43,23 @@ h1{font-size:18pt;margin-bottom:4px}h2{font-size:13pt;margin-top:20px}
 Политикой. Если Пользователь не согласен, он обязан прекратить
 использование Сервиса.</p>
 <h2 id="какие-данные-собираются">2. Какие данные собираются</h2>
-<p>2.1. Контактные данные: email и (или) Telegram username. Нужны для
-входа, уведомлений, связи по оплате, возвратам и спорным ситуациям.</p>
+<p>2.1. Контактные данные: имя, email и (или) Telegram username. Нужны для
+входа, уведомлений, связи по оплате, возвратам и спорным ситуациям. Вход
+возможен через GitHub, Google или Apple; Сервис получает от них
+идентификатор аккаунта, имя и email.</p>
 <p>2.2. Данные об оплатах: сумма, дата, статус и идентификатор платежа.
 Данные банковских карт обрабатывает платёжный агрегатор Platega.
 Оператор их не получает и не хранит.</p>
 <p>2.3. Данные задач: тексты задач, файлы, которые Пользователь
 загружает в рабочую среду, и результаты работы Агента.</p>
-<p>2.4. Технические данные: IP-адрес, тип браузера, время входа, журналы
+<p>2.4. Если Пользователь подключил Telegram Business: идентификатор
+подключения, идентификаторы, имена и время сообщений собеседников —
+чтобы выбрать получателя.</p>
+<p>2.5. Технические данные: IP-адрес, тип браузера, время входа, журналы
 работы рабочих сред, данные учёта часов работы агента.</p>
-<p>2.5. Cookie: только технические cookie для входа и работы интерфейса.
+<p>2.6. Cookie: только технические cookie для входа и работы интерфейса.
 Рекламные и сторонние трекинговые cookie не используются.</p>
-<p>2.6. Оператор не собирает специальные категории данных (здоровье,
+<p>2.7. Оператор не собирает специальные категории данных (здоровье,
 убеждения и т. п.) и просит не загружать такие данные в задачи.</p>
 <h2 id="цели-обработки">3. Цели обработки</h2>
 <ul>
@@ -78,6 +83,8 @@ h1{font-size:18pt;margin-bottom:4px}h2{font-size:13pt;margin-top:20px}
 <li>платёжному агрегатору Platega — данные, необходимые для проведения
 платежа</li>
 <li>хостинг-провайдерам, на серверах которых работает Сервис</li>
+<li>Google (Gmail) и Telegram — текст ответа и получатель, если
+Пользователь сам включил отправку</li>
 </ul>
 <p>4.2. Серверы и провайдеры могут находиться за пределами страны
 Пользователя. Используя Сервис, Пользователь соглашается на такую
@@ -92,6 +99,7 @@ h1{font-size:18pt;margin-bottom:4px}h2{font-size:13pt;margin-top:20px}
 него, если Пользователь не удалил их раньше</li>
 <li>данные об оплатах — 3 года, для разбора спорных платежей и
 возвратов</li>
+<li>резервные копии базы данных и файлов — до 6 месяцев</li>
 <li>технические журналы — до 90 дней</li>
 </ul>
 <p>5.2. Меры защиты: шифрование соединения (HTTPS), изоляция рабочих
@@ -115,12 +123,44 @@ https://github.com/davud-d/Kvist.</p>
 если Пользователь войдёт снова до этого срока, удаление отменяется. Данные
 об оплатах после удаления аккаунта хранятся в сроки из пункта 5.1. Если
 пробный период уже был использован, вместе с ними хранится номер
-аккаунта GitHub, чтобы пробный период не выдавался повторно.</p>
-<h2 id="изменение-политики">7. Изменение политики</h2>
+аккаунта GitHub, а для пробы через Google — хеш идентификатора аккаунта
+Google, чтобы пробный период не выдавался повторно.</p>
+<h2 id="данные-google">7. Данные Google</h2>
+<p>7.1. При входе через Google (права openid, email, profile) Сервис
+получает идентификатор аккаунта Google, имя и подтверждённый email. Они
+используются только для входа, ведения аккаунта и однократной выдачи
+пробного периода.</p>
+<p>7.2. Отправка писем через Gmail подключается отдельно и по желанию
+(право gmail.send). Сервис получает адрес Gmail и токен доступа для
+отправки. Читать, изменять и удалять письма, видеть контакты Сервис не
+может.</p>
+<p>7.3. Письмо отправляется только после того, как Пользователь сам
+выбрал чат и получателя: каждый новый итоговый ответ этого чата уходит
+указанному получателю с адреса Пользователя. Отправку можно остановить в
+любой момент.</p>
+<p>7.4. Сервис хранит адрес Gmail, токен (в зашифрованном виде), адрес
+выбранного получателя и статус последней отправки. Токен и данные
+аккаунта Google не передаются провайдерам языковых моделей.</p>
+<p>7.5. Данные Google не продаются, не используются для рекламы, оценки
+кредитоспособности и обучения нейросетей. Они передаются только самому
+Google для отправки писем, хостинг-провайдерам (в составе базы данных и
+резервных копий), платёжному агрегатору (email, при оплате) и
+государственным органам по законному требованию. Люди читают эти данные
+только по просьбе или с согласия Пользователя, для защиты Сервиса от
+злоупотреблений или по требованию закона.</p>
+<p>7.6. При отключении Gmail или удалении аккаунта токен и адрес Gmail
+удаляются сразу, а доступ отзывается у Google (если с того же адреса не
+отправляет другой аккаунт Сервиса). Отозвать доступ можно и самому:
+https://myaccount.google.com/permissions.</p>
+<p>7.7. Использование и передача Kvist Cloud информации, полученной от
+Google API, соответствуют <a
+href="https://developers.google.com/terms/api-services-user-data-policy">Google
+API Services User Data Policy</a>, включая требования Limited Use.</p>
+<h2 id="изменение-политики">8. Изменение политики</h2>
 <p>Оператор вправе изменять Политику. Новая редакция действует с момента
 публикации на сайте Сервиса. О существенных изменениях Оператор
 уведомляет Пользователя по email или в Telegram.</p>
-<h2 id="контакты">8. Контакты</h2>
+<h2 id="контакты">9. Контакты</h2>
 <ul>
 <li>Оператор: Жураева Гавхар Авазхановна, Кыргызская Республика, г.
 Ош</li>
@@ -129,5 +169,117 @@ https://github.com/davud-d/Kvist.</p>
 <li>Сайт: https://cloud.kvist.site</li>
 </ul>
 <p>Agetalp</p>
+<hr />
+<div id="english" lang="en">
+<h1>Kvist Cloud Privacy Policy</h1>
+<p>Effective 14 December 2026 · Service: https://cloud.kvist.site</p>
+<h2>1. General</h2>
+<p>1.1. This policy describes which personal data Kvist Cloud (the
+“Service”) collects, why, and how it is processed.</p>
+<p>1.2. The data controller is Gavkhar Avazkhanovna Zhuraeva, an
+individual, Osh, Kyrgyz Republic (the “Operator”).</p>
+<p>1.3. Processing follows the Law of the Kyrgyz Republic on Personal
+Information and the mandatory requirements of the user’s country.</p>
+<p>1.4. By using the Service you agree to this policy. If you do not
+agree, stop using the Service.</p>
+<h2>2. Data we collect</h2>
+<p>2.1. Contact data: name, email and/or Telegram username, for sign-in,
+notifications, payments, refunds and disputes. You can sign in with
+GitHub, Google or Apple; the Service receives your account identifier,
+name and email from them.</p>
+<p>2.2. Payment data: amount, date, status and payment identifier. Card
+data is processed by the payment aggregator Platega; the Operator neither
+receives nor stores it.</p>
+<p>2.3. Task data: task texts, files you upload to the work environment
+and the agent’s results.</p>
+<p>2.4. If you connect Telegram Business: the connection identifier, and
+the identifiers, names and message times of the people who write to you,
+so that you can pick a recipient.</p>
+<p>2.5. Technical data: IP address, browser type, sign-in time, work
+environment logs, agent hour accounting.</p>
+<p>2.6. Cookies: only those needed for sign-in and the interface. No
+advertising or third-party tracking cookies.</p>
+<p>2.7. The Operator does not collect special categories of data and asks
+you not to upload them into tasks.</p>
+<h2>3. Purposes</h2>
+<p>Registration and sign-in; providing the service (running the agent and
+work environments, counting hours); payments, refunds and disputes;
+support; protection against abuse; fixing errors and improving the
+Service. The Operator does not sell personal data and does not use task
+data to train neural networks.</p>
+<h2>4. Sharing with third parties</h2>
+<p>4.1. Only as far as the Service needs:</p>
+<ul>
+<li>language model providers (for example OpenAI, Anthropic, DeepSeek):
+task content, so the agent can do the task; the provider you chose or the
+one set by your plan</li>
+<li>the payment aggregator Platega: what is needed to make a payment</li>
+<li>hosting providers whose servers run the Service</li>
+<li>Google (Gmail) and Telegram: the answer text and the recipient, when
+you have turned sending on yourself</li>
+</ul>
+<p>4.2. Servers and providers may be outside your country; by using the
+Service you agree to this cross-border transfer.</p>
+<p>4.3. Data is disclosed to authorities only on a lawful request.</p>
+<h2>5. Retention and security</h2>
+<p>5.1. Account data: until the account is deleted. Work environment
+files: until the task ends and no more than 30 days after, unless you
+delete them earlier. Payment data: 3 years. Technical logs: up to 90
+days. Database and file backups: up to 6 months.</p>
+<p>5.2. Security: HTTPS, isolation of users’ work environments, no direct
+SSH access for users, restricted access to data.</p>
+<p>5.3. The Service’s source code is open (AGPL-3.0-or-later):
+https://github.com/davud-d/Kvist.</p>
+<h2>6. Your rights</h2>
+<p>You may learn which of your data is processed, correct it, delete your
+account and its data, and withdraw consent. Write to support; the
+Operator replies within 10 business days. You can also delete the account
+yourself in the account settings of the Kvist Cloud app or on the mobile
+page (/m). You are then signed out on all devices and the account and its
+data are erased after 90 days; signing in again earlier cancels the
+deletion. Payment data is kept for the term in 5.1. If a trial was already
+used, the GitHub account number, and for a Google preview a hash of the
+Google account identifier, are kept so that a trial is not granted
+twice.</p>
+<h2>7. Google user data</h2>
+<p>7.1. Sign in with Google (openid, email, profile): the Service receives
+your Google account identifier, name and verified email, used only to sign
+you in, keep your account and grant the preview once.</p>
+<p>7.2. Sending through Gmail is a separate, optional connection
+(gmail.send). The Service receives your Gmail address and a token that
+allows sending. It cannot read, change or delete mail, or see your
+contacts.</p>
+<p>7.3. Mail is sent only after you choose a chat and a recipient: each
+new final answer of that chat goes to that recipient from your address.
+You can stop it at any time.</p>
+<p>7.4. The Service stores your Gmail address, the token (encrypted), the
+recipient you chose and the status of the last send. The token and your
+Google account data are not sent to language model providers.</p>
+<p>7.5. Google user data is not sold, and not used for advertising,
+creditworthiness or training neural networks. It is transferred only to
+Google to send mail, to hosting providers (as part of the database and
+backups), to the payment aggregator (email, when you pay) and to
+authorities on a lawful request. People read it only at your request or
+with your consent, to protect the Service against abuse, or when the law
+requires it.</p>
+<p>7.6. When you disconnect Gmail or delete your account, the token and
+Gmail address are deleted at once and the grant is revoked at Google
+(unless another account of the Service sends from the same address). You
+can also revoke it yourself:
+https://myaccount.google.com/permissions.</p>
+<p>7.7. Kvist Cloud’s use and transfer to any other app of information
+received from Google APIs will adhere to the <a
+href="https://developers.google.com/terms/api-services-user-data-policy">Google
+API Services User Data Policy</a>, including the Limited Use
+requirements.</p>
+<h2>8. Changes</h2>
+<p>The Operator may change this policy. A new version takes effect when
+published on the Service. The Operator announces material changes by email
+or Telegram.</p>
+<h2>9. Contacts</h2>
+<p>Operator: Gavkhar Avazkhanovna Zhuraeva, Osh, Kyrgyz Republic.<br />
+Email: support&#64;kvist.site · Telegram: @brmalov<br />
+Website: https://cloud.kvist.site</p>
+</div>
 </body>
 </html>

@@ -14,14 +14,14 @@ from email.message import EmailMessage
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, load_only
 
 from .auth import app_http_client, ban_active, current_user
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
-from .google import TOKEN, credentials
+from .google import TOKEN, credentials, grant_to_revoke, revoke
 from .models import Task, TelegramPair, User
 from .validation import InputModel, RowId
 
@@ -104,11 +104,18 @@ def clear(db, user, service):
 
 @router.delete("/api/connections/{service}")
 def disconnect(
-    service: Literal["gmail", "telegram"], user: User = Depends(current_user), db: Session = Depends(get_db)
+    service: Literal["gmail", "telegram"],
+    request: Request,
+    background: BackgroundTasks,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
     lock_account(db, user.id)
+    db.refresh(user)
+    sealed = grant_to_revoke(db, user) if service == "gmail" else ""
     clear(db, user, service)
     db.commit()
+    background.add_task(revoke, request.app, sealed)
     return {"ok": True}
 
 
