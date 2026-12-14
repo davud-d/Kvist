@@ -532,3 +532,9 @@ dialog.tg-guide {
 }
 @keyframes tg-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes tg-tap { 0% { opacity: .55; } 65% { transform: scale(.95); } 100% { opacity: 1; } }
+
+.gmail { overflow-wrap: anywhere; scroll-margin-top: 5rem; }
+.gmail .row { align-items: center; }
+.gmail .small { color: var(--dim); }
+.gmail-consent { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.gmail-consent input { width: 20px; height: 20px; flex: none; accent-color: var(--acc); }

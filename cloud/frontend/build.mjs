@@ -67,6 +67,7 @@ async function buildOnce() {
 
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(new URL("assets/fonts/", DIST), { recursive: true });
+  cpSync(new URL("gmail.svg", SRC), new URL("assets/gmail.svg", DIST));
   for (const name of [...FONTS.latin, ...FONTS.cyrillic, "OFL.txt"]) {
     cpSync(new URL(`fonts/${name}`, SRC), new URL(`assets/fonts/${name}`, DIST));
   }

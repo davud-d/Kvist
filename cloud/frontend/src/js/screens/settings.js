@@ -5,6 +5,7 @@ import { h, modal, replace, skeleton } from "../dom.js";
 import { shortDate } from "../format.js";
 import { locale, rememberLocale, setLocale, t } from "../i18n.js";
 import { keyWidget } from "../keywidget.js";
+import { gmailCard } from "../gmail.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { errorBox } from "../ui.js";
 import { workspaceLink } from "../workspace.js";
@@ -93,6 +94,7 @@ export async function settingsScreen(root, { me, navigate }) {
 
   replace(root, h("div.stack-lg", {},
     h("h1.h2", {}, t("settings.title")),
+    gmailCard(me?.gmail),
     h("section.card", {}, h("h2.h3", {}, t("settings.planTitle")), planBox),
     h("section.card", {}, h("h2.h3", {}, t("settings.keyTitle")), keyBox),
     h("section.card", {}, h("h2.h3", {}, t("settings.langTitle")), language),
@@ -105,5 +107,6 @@ export async function settingsScreen(root, { me, navigate }) {
         location.href = "/";
       } }))),
     h("section.card", {}, h("h2.h3", {}, t("settings.machineTitle")), machineBox)));
+  if (location.hash === "#gmail") root.querySelector("#gmail")?.scrollIntoView();
   return null;
 }

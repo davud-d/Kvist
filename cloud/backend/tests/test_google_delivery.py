@@ -112,16 +112,35 @@ def finish(client, dest):
     assert client.get("/api/connections").json()["tasks"][0]["status"] == "sent"
 
 
+def test_gmail_declined(cloud):
+    client, sent = cloud
+    assert client.get("/api/me").json()["gmail"] == ""
+    start = client.get("/auth/google/login?gmail=1", follow_redirects=False)
+    params = parse_qs(urlparse(start.headers["location"]).query)
+    assert set(params["scope"][0].split()) == {"openid", "email", google.SEND}
+    assert params["access_type"] == ["offline"]
+    end = client.get("/auth/google/callback?error=access_denied&state=" + params["state"][0], follow_redirects=False)
+    assert end.headers["location"] == "/settings?gmail=declined#gmail"
+    assert client.get("/api/me").json()["gmail"] == ""
+    assert not sent
+
+
 def test_gmail(cloud):
     client, sent = cloud
     consent(client, True)
+    assert client.get("/api/me").json()["gmail"] == "owner@example.org"
+    consent(client)
+    assert client.get("/api/me").json()["gmail"] == "owner@example.org"
     with session_scope(client.app.state.session_factory) as db:
         assert "secret-refresh" not in db.get(User, 1).gmail_token_enc
     finish(client, "friend@example.org")
     assert len(sent) == 1
     raw = base64.urlsafe_b64decode(sent[0]["raw"])
     assert b"To: friend@example.org" in raw and b"Hello" in raw
+    finish(client, "second@example.org")
+    assert len(sent) == 2
     assert client.delete("/api/connections/gmail").status_code == 200
+    assert client.get("/api/me").json()["gmail"] == ""
     with session_scope(client.app.state.session_factory) as db:
         assert not db.get(Task, 1).delivery
         assert not db.get(User, 1).gmail_token_enc

@@ -2,6 +2,7 @@
 import { api } from "../api.js";
 import { h, replace } from "../dom.js";
 import { locale } from "../i18n.js";
+import { gmailCard } from "../gmail.js";
 import { telegramGuide } from "../telegram-guide.js";
 
 export async function connectionsScreen(root) {
@@ -22,12 +23,6 @@ export async function connectionsScreen(root) {
   }
   const disconnect = (service) => button(tr("Disconnect", "Отключить"), () => save(service, "DELETE"));
   const code = h("input.input", { type: "password", autocomplete: "off", placeholder: tr("Private code", "Личный код") });
-  const back = location.pathname + location.search;
-  const gmail = h("section.card.stack", {}, h("h2.h3", {}, "Gmail"),
-    data.gmail ? [h("p", {}, data.gmail), disconnect("gmail")] : [
-      h("p.dim", {}, tr("Send only. Kvist cannot read your inbox.", "Только отправка. У Kvist нет доступа к входящим.")),
-      h("a.btn.ghost", { href: "/auth/google/login?gmail=1&next=" + encodeURIComponent(back) },
-        tr("Connect Gmail", "Подключить Gmail"))]);
   const telegram = h("section.card.stack", {}, h("h2.h3", {}, "Telegram Business"),
     data.telegram ? [h("p.dim", {}, tr("Refresh after a new private message. Replies are available for 24 hours.",
       "Обнови страницу после нового личного сообщения. На ответ есть 24 часа.")), disconnect("telegram")] : [
@@ -36,7 +31,7 @@ export async function connectionsScreen(root) {
       h("a", { href: "https://t.me/" + encodeURIComponent(data.bot), target: "_blank", rel: "noopener noreferrer" },
         tr("Start @", "Запусти @") + data.bot), code,
       button(tr("Connect Telegram", "Подключить Telegram"), () => save("telegram", "POST", { code: code.value }))]);
-  const routes = h("section.card.stack", {}, h("h2.h3", {}, tr("Automatic sending", "Автоотправка")),
+  const routes = h("section.card.stack", { id: "delivery" }, h("h2.h3", {}, tr("Automatic sending", "Автоотправка")),
     h("p.banner", {}, tr("Every new final answer in this chat will go to the recipient without further confirmation. Use a dedicated chat.",
       "Каждый новый итоговый ответ в этом чате уйдёт получателю без подтверждения. Заведи отдельный чат для переписки.")));
   const chat = h("select.input", { "aria-label": tr("Kvist chat", "Чат Kvist") },
@@ -73,7 +68,8 @@ export async function connectionsScreen(root) {
   } else routes.append(h("a", { href: "/workspace/" }, tr("Create a chat", "Создай чат")));
   replace(root, h("div.stack-lg", {},
     h("h1.h2", {}, "Telegram · Gmail"), notice,
-    telegramGuide(), data.google ? gmail : null, data.bot ? telegram : null,
+    data.google || data.gmail ? gmailCard(data.gmail) : null, telegramGuide(), data.bot ? telegram : null,
     data.gmail || data.telegram ? routes : null,
     h("a", { href: query.has("mobile") ? "/m/" : "/settings" }, tr("Back", "Назад"))));
+  if (["#gmail", "#delivery"].includes(location.hash)) root.querySelector(location.hash)?.scrollIntoView();
 }

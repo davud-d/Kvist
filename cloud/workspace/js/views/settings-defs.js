@@ -1,6 +1,7 @@
 // What the settings popover offers, as data. In the cloud there is no core to configure per session:
 // the model is the person's own key, the plan and hours are the account's, and the rest is how this page looks.
 
+import { h } from "../dom.js";
 import { account, signOut } from "../cloud.js";
 import { chooseLanguage, lang, t } from "../i18n.js";
 import { active, setPref } from "../store.js";
@@ -25,7 +26,9 @@ export const SETTINGS = [
       { id: "key", label: keyLabel, kind: "action", set: () => openKeyDialog(), local: true },
       { id: "effort", label: "effort", kind: "dial", build: () => effortDial(), local: true },
       { id: "rename", label: "rename", kind: "action", set: () => openRename(active()), local: true, when: () => Boolean(active()?.session) },
-      { id: "connections", label: () => "Telegram · Gmail", kind: "action", local: true,
+      { id: "connections", label: () => [
+        account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 18, height: 14, alt: "" }) : null,
+        "Telegram · Gmail"], kind: "action", local: true,
         set: () => location.assign("/connections?chat=" + encodeURIComponent(location.pathname.split("/").pop())) },
       { id: "plan", label: "manage plan", kind: "action", set: () => location.assign("/dashboard"), local: true },
       { id: "signout", label: "sign out", kind: "action", set: () => signOut(), local: true },

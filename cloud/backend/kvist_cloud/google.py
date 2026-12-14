@@ -151,11 +151,18 @@ def google_user(db, request, info):
     return user
 
 
+def gmail_declined() -> RedirectResponse:
+    response = RedirectResponse("/settings?gmail=declined#gmail", 302)
+    response.delete_cookie(COOKIE, path="/auth/google")
+    return response
+
+
 @router.get("/auth/google/callback")
 async def callback(
     request: Request,
     code: str = "",
     state: str = "",
+    error: str = "",
     db: Session = Depends(get_db),
     user: User | None = Depends(optional_user),
 ):
@@ -163,9 +170,13 @@ async def callback(
     expired = ApiError(400, "oauth_state", "Restart sign-in. / Начни вход заново.")
     try:
         saved = _serializer(settings, "google").loads(request.cookies.get(COOKIE, ""), max_age=OAUTH_MAX_AGE)
-    except BadSignature as error:
-        raise expired from error
-    if not code or not secrets.compare_digest(saved["state"].encode(), state.encode()):
+    except BadSignature as exc:
+        raise expired from exc
+    if not secrets.compare_digest(saved["state"].encode(), state.encode()):
+        raise expired
+    if "link" in saved and error == "access_denied":
+        return gmail_declined()
+    if not code:
         raise expired
     tokens, info = await exchange(request, code, saved["verifier"])
     response = RedirectResponse(safe_next(saved["next"]), 302)
@@ -178,7 +189,7 @@ async def callback(
         if saved["link"] != [user.id, user.session_version]:
             raise expired
         if not tokens.get("refresh_token") or SEND not in tokens.get("scope", "").split():
-            raise ApiError(403, "gmail_scope", "Allow sending mail. / Разреши отправку писем.")
+            return gmail_declined()
         if user.gmail_address and user.gmail_address != info["email"]:
             raise ApiError(409, "gmail_connected", "Disconnect Gmail first. / Сначала отключи Gmail.")
         user.gmail_token_enc = request.app.state.vault.encrypt(tokens["refresh_token"])
