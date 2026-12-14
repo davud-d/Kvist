@@ -70,6 +70,11 @@ if "--blender-mcp" in sys.argv:
 
     raise SystemExit(_blender_mcp_main())
 
+if "--cloud-mail-mcp" in sys.argv:
+    from kernel.cloud_mail_mcp import main as _cloud_mail_main
+
+    raise SystemExit(_cloud_mail_main())
+
 # The browser MCP server and its session relay are standard-library only; they need none of the core.
 if "--browser-bridge" in sys.argv:
     sys.argv.remove("--browser-bridge")

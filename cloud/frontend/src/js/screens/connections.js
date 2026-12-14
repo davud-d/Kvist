@@ -16,7 +16,9 @@ export async function connectionsScreen(root) {
       await api("/api/connections/" + path, { method, body });
       location.reload();
     } catch (error) {
-      notice.textContent = error.code === "telegram_code" ? tr("Invalid or expired code.", "Код неверный или устарел.")
+      notice.textContent = error.code === "mail_read" ? tr("This chat has read mail, so it cannot send automatically. Pick another chat.",
+        "Этот чат читал почту, поэтому автоотправку в нём включить нельзя. Выберите другой чат.")
+        : error.code === "telegram_code" ? tr("Invalid or expired code.", "Код неверный или устарел.")
         : tr("Check the connection and recipient.", "Проверьте подключение и получателя.");
       notice.scrollIntoView();
     }
@@ -68,7 +70,7 @@ export async function connectionsScreen(root) {
   } else routes.append(h("a", { href: "/workspace/" }, tr("Create a chat", "Создайте чат")));
   replace(root, h("div.stack-lg", {},
     h("h1.h2", {}, "Telegram · Gmail"), notice,
-    data.google || data.gmail ? gmailCard(data.gmail) : null, telegramGuide(), data.bot ? telegram : null,
+    data.google || data.gmail ? gmailCard(data.gmail, data.gmail_read) : null, telegramGuide(), data.bot ? telegram : null,
     data.gmail || data.telegram ? routes : null,
     h("a", { class: query.has("mobile") ? null : "compact-only", href: query.has("mobile") ? "/m/" : "/settings" }, tr("Back", "Назад"))));
   if (["#gmail", "#delivery"].includes(location.hash)) root.querySelector(location.hash)?.scrollIntoView();

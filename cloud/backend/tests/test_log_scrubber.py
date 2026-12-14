@@ -41,6 +41,9 @@ def full_settings(env, tmp_path):
         "APPLE_SIGNIN_ENABLED": "true", "APPLE_TEAM_ID": "ABCDE12345", "APPLE_KEY_ID": "ZYXWV98765",
         "APPLE_PRIVATE_KEY_FILE": str(key_file),
         "PLATEGA_MERCHANT_ID": PLATEGA_MERCHANT, "PLATEGA_SECRET": PLATEGA_SECRET,
+        "GOOGLE_CLIENT_SECRET": "google-synthetic-secret-0123456789",
+        "TELEGRAM_BOT_TOKEN": "bot-synthetic-token-0123456789",
+        "TELEGRAM_WEBHOOK_SECRET": "hook-synthetic-secret-0123456789",
     })
 
 

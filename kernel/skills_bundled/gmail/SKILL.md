@@ -13,6 +13,10 @@ task as a slash command.
 
 ## Connect and inspect
 
+On a Kvist Cloud machine the server `gmail` is built in once the person has allowed reading in
+Settings: it only searches and reads, so attach it and do not ask for `/gmail`. A chat whose answers
+are sent automatically gets no mail tools.
+
 Use `skills list` to find the configured server, normally `mcp:gmail`, then
 `skills attach mcp:gmail`. If the person used another server name, use that name.
 Attachment exposes the actual tool schemas on the next response. Use only those tools

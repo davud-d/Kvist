@@ -397,7 +397,7 @@ def me(request: Request, user: User = Depends(signed_user)) -> dict[str, object]
     settings = request.app.state.settings
     gmail_enabled = settings.google_client_id and settings.google_client_secret
     return {
-        **({"gmail": user.gmail_address} if gmail_enabled or user.gmail_address else {}),
+        **({"gmail": user.gmail_address, "gmail_read": user.gmail_read} if gmail_enabled or user.gmail_address else {}),
         "id": user.id,
         "login": user.github_login,
         "name": user.name,

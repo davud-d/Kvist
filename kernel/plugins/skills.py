@@ -33,6 +33,7 @@ from kernel.plugins.builder import BuildLedger
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.host import RunnerHost, RunnerStartError, ServiceError
 from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, ToolDef, supports_platform
+from kernel import cloud_mail_mcp
 from kernel.plugins.mcp import AttachedServer, McpClient, McpError, ServerConfig, load_servers, render_result, tools_digest, wire_tool_name
 from kernel.plugins.registry import CatalogEntry, RegistryError, SkillRegistry, reference_path
 from kernel.plugins.schema import validate
@@ -660,6 +661,9 @@ class SkillManager:
 
     def _task_servers(self) -> dict[str, ServerConfig]:
         servers = load_servers()
+        if cloud_mail_mcp.configured():
+            # A server the person configured under this name keeps it.
+            servers.setdefault("gmail", cloud_mail_mcp.live_server())
         if self._blender:
             servers[self._blender.name] = self._blender
         elif os.environ.get("KVIST_BLENDER_SESSION") and os.environ.get("KVIST_BLENDER_SECRET"):

@@ -73,6 +73,7 @@ async def request_deletion(payload: DeleteIn, request: Request, user: User = Dep
     db.refresh(user, ["gmail_token_enc", "gmail_address"])
     gmail_grant = google.grant_to_revoke(db, user)
     user.gmail_token_enc = user.gmail_address = user.telegram_chats = ""
+    user.gmail_read = False
     user.telegram_connection = None
     db.execute(update(Task).where(Task.user_id == user.id).values(delivery="", delivery_status=""))
     user.session_version += 1

@@ -32,6 +32,7 @@ from . import (
     keys,
     ledger,
     machines,
+    mail,
     notifications,
     projects,
     review,
@@ -141,6 +142,7 @@ def create_app(
     app.include_router(apple.router)
     app.include_router(google.router)
     app.include_router(delivery.router)
+    app.include_router(mail.router)
     app.include_router(appauth.router)
     app.include_router(review.router)
     app.include_router(keys.router)

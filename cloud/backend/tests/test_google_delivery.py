@@ -16,7 +16,7 @@ from platega_fake import PLATEGA
 from sqlalchemy import select
 from test_auth import GITHUB, fake_github
 
-from kvist_cloud import gateway, google, ledger
+from kvist_cloud import gateway, google, ledger, mail
 from kvist_cloud.db import session_scope, utcnow
 from kvist_cloud.models import Machine, Task, User
 
@@ -31,11 +31,21 @@ def cloud(client_factory):
             revoked.append(parse_qs(request.content.decode())["token"][0])
             return httpx.Response(200)
         if request.url.path == "/token":
-            return httpx.Response(
-                200, json={"access_token": "access", "refresh_token": "secret-refresh", "scope": google.SEND}
-            )
+            scope = f"{google.SEND} {google.READ}"
+            tokens = {"access_token": "access", "refresh_token": "secret-refresh", "scope": scope}
+            return httpx.Response(200, json=tokens)
         if request.url.path == "/v1/userinfo":
             return httpx.Response(200, json={"email": "owner@example.org", "email_verified": True, "sub": "123"})
+        if request.url.path == "/gmail/v1/users/me/messages":
+            return httpx.Response(200, json={"messages": [{"id": "a1"}]})
+        if request.url.path == "/gmail/v1/users/me/messages/a1":
+            headers = [{"name": "Subject", "value": "Lunch"}]
+            return httpx.Response(200, json={"threadId": "f1", "snippet": "Hi", "payload": {"headers": headers}})
+        if request.url.path == "/gmail/v1/users/me/threads/f1":
+            html = base64.urlsafe_b64encode(b"<style>x</style><p>At noon</p>").decode().rstrip("=")
+            payload = {"headers": [], "parts": [{"mimeType": "text/html", "body": {"data": html}},
+                                                {"mimeType": "application/pdf", "filename": "menu.pdf"}]}
+            return httpx.Response(200, json={"messages": [{"payload": payload}]})
         if request.url.path.endswith(("/send", "/sendMessage")):
             sent.append(json.loads(request.content))
             return httpx.Response(200, json={"ok": True})
@@ -122,7 +132,7 @@ def test_gmail_declined(cloud):
     assert client.get("/api/me").json()["gmail"] == ""
     start = client.get("/auth/google/login?gmail=1", follow_redirects=False)
     params = parse_qs(urlparse(start.headers["location"]).query)
-    assert set(params["scope"][0].split()) == {"openid", "email", google.SEND}
+    assert set(params["scope"][0].split()) == {"openid", "email", google.SEND, google.READ}
     assert params["access_type"] == ["offline"]
     end = client.get("/auth/google/callback?error=access_denied&state=" + params["state"][0], follow_redirects=False)
     assert end.headers["location"] == "/settings?gmail=declined#gmail"
@@ -169,7 +179,51 @@ def test_google_offer_on_home_page(client_factory, tmp_path):
     for path in ("/", "/auth/choose"):
         page = client.get(path, headers={"Accept-Language": "en"}).text
         assert "Continue with Google" in page
-    assert "cannot read your mail" in client.get("/", headers={"Accept-Language": "en"}).text
+    assert "searches and reads mail" in client.get("/", headers={"Accept-Language": "en"}).text
+
+
+def mail_task(client):
+    with session_scope(client.app.state.session_factory) as db:
+        machine = make_machine(db, db.get(User, 1))
+        return make_task(db, db.get(User, 1), machine).id
+
+
+def mail_call(client, task_id, path, body, token=None):
+    token = token or mail.mail_token(client.app.state.settings, task_id)
+    return client.post("/gateway/mail/" + path, json=body, headers={"Authorization": "Bearer " + token})
+
+
+def environment(client, task_id):
+    with session_scope(client.app.state.session_factory) as db:
+        return mail.task_environment(client.app.state.settings, db.get(User, 1), db.get(Task, task_id))
+
+
+def test_mail_reading(cloud):
+    client, _ = cloud
+    consent(client, True)
+    task_id = mail_task(client)
+    assert environment(client, task_id)["KVIST_CLOUD_MAIL_URL"].endswith("/gateway/mail")
+    found = mail_call(client, task_id, "search", {"query": "lunch"}).json()
+    assert found["messages"] == [{"thread_id": "f1", "snippet": "Hi", "subject": "Lunch"}]
+    read = mail_call(client, task_id, "thread", {"thread_id": "f1"}).json()
+    assert read["messages"] == [{"body": "At noon", "attachments": ["menu.pdf"]}]
+    refused = client.put(f"/api/connections/{task_id}", json={"target": "a@b.com"})
+    assert refused.json()["error"]["code"] == "mail_read"
+    assert mail_call(client, task_id, "search", {"query": "x"}, token=f"{task_id}.forged").status_code == 403
+    assert mail_call(client, task_id, "thread", {"thread_id": "../x"}).status_code == 422
+    assert client.delete("/api/connections/gmail").status_code == 200
+    assert mail_call(client, task_id, "search", {"query": "x"}).status_code == 403
+    assert environment(client, task_id) == {}
+
+
+def test_sending_chat_cannot_read_mail(cloud):
+    client, _ = cloud
+    consent(client, True)
+    task_id = mail_task(client)
+    assert client.put(f"/api/connections/{task_id}", json={"target": "a@b.com"}).status_code == 200
+    assert environment(client, task_id) == {}
+    response = mail_call(client, task_id, "search", {"query": "x"})
+    assert response.json()["error"]["code"] == "mail_delivery"
 
 
 def test_telegram(cloud):

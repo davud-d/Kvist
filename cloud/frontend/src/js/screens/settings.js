@@ -92,7 +92,7 @@ export async function settingsScreen(root, { me, navigate }) {
 
   replace(root, h("div.stack-lg.settings-page", {},
     h("h1.h2", {}, t("settings.title")),
-    gmailCard(me?.gmail),
+    gmailCard(me?.gmail, me?.gmail_read),
     h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
     h("section.card", { id: "language" }, h("h2.h3", {}, t("settings.langTitle")), language),
     h("section.card", { id: "account" }, h("h2.h3", {}, t("settings.accountTitle")),

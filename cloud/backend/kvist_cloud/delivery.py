@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, load_only
 from .auth import app_http_client, ban_active, current_user
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
-from .google import TOKEN, credentials, grant_to_revoke, revoke
+from .google import access_token, grant_to_revoke, revoke
 from .models import Task, TelegramPair, User
 from .validation import InputModel, RowId
 
@@ -49,6 +49,7 @@ def connections(request: Request, user: User = Depends(current_user), db: Sessio
     tasks = db.scalars(select(Task).options(fields).where(Task.user_id == user.id).order_by(Task.id.desc()))
     return {
         "gmail": user.gmail_address,
+        "gmail_read": user.gmail_read,
         "google": bool(settings.google_client_id and settings.google_client_secret),
         "bot": bot(settings),
         "telegram": bool(user.telegram_connection),
@@ -82,6 +83,9 @@ def configure(task_id: RowId, payload: Route, user: User = Depends(current_user)
     telegram = user.telegram_connection and dest in chats(user)
     if dest and not (email or telegram):
         raise ApiError(422, "recipient", "Check the recipient. / Проверь получателя.")
+    if dest and task.mail_read:
+        raise ApiError(409, "mail_read", "This chat has read mail; pick another one. / Этот чат читал почту, "
+                                         "выберите другой.")
     task.delivery = dest
     task.delivery_status = ""
     db.commit()
@@ -97,6 +101,7 @@ def clear(db, user, service):
     )
     if service == "gmail":
         user.gmail_address = user.gmail_token_enc = ""
+        user.gmail_read = False
     else:
         user.telegram_connection = None
         user.telegram_chats = ""
@@ -205,12 +210,8 @@ async def gmail(app, user, dest, text):
     msg["To"] = dest
     msg["Subject"] = "Kvist"
     msg.set_content(text)
-    refresh = app.state.vault.decrypt(user.gmail_token_enc)
     async with app_http_client(app) as client:
-        response = await client.post(
-            TOKEN, data={**credentials(app.state.settings), "refresh_token": refresh, "grant_type": "refresh_token"}
-        )
-        access = response.raise_for_status().json()["access_token"]
+        access = await access_token(client, app, user.gmail_token_enc)
         response = await client.post(
             GMAIL,
             headers={"Authorization": "Bearer " + access},

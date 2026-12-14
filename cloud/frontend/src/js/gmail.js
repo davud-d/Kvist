@@ -3,7 +3,7 @@ import { h, modal } from "./dom.js";
 import { locale } from "./i18n.js";
 import { errorBox } from "./ui.js";
 
-export function gmailCard(address) {
+export function gmailCard(address, canRead) {
   const tr = (en, ru) => locale() === "ru" ? ru : en;
   const declined = new URLSearchParams(location.search).get("gmail") === "declined";
   const title = h("div.row", {},
@@ -18,8 +18,11 @@ export function gmailCard(address) {
   }
   if (address) {
     card.append(h("p", {}, address),
-      h("p.dim", {}, tr("Kvist can send mail until you disconnect or revoke access. It cannot read your inbox.",
-        "Kvist может отправлять письма, пока вы не отключите Gmail или не отзовёте доступ. Входящие остаются закрытыми.")),
+      h("p.dim", {}, canRead
+        ? tr("Kvist can search, read and send mail until you disconnect or revoke access. It cannot delete or change anything.",
+          "Kvist может искать, читать и отправлять письма, пока вы не отключите Gmail или не отзовёте доступ. Удалять и менять письма она не может.")
+        : tr("Kvist can send mail but not read it. To allow reading, disconnect and connect again.",
+          "Kvist может отправлять письма, но не читать их. Чтобы разрешить чтение, отключите Gmail и подключите снова.")),
       h("div.row", {},
         h("a.btn", { href: location.pathname === "/connections" ? "#delivery" : "/connections#delivery" },
           tr("Set up sending", "Настроить отправку")),
@@ -48,15 +51,17 @@ export function gmailCard(address) {
       allow.onchange = () => { go.disabled = !allow.checked; };
       return h("div.stack", {},
         h("h2.h3", {}, tr("Connect Gmail", "Подключить Gmail")),
-        h("label.gmail-consent", {}, allow, tr("Allow Kvist to send email on my behalf.",
-          "Разрешаю Kvist отправлять письма от моего имени.")),
+        h("label.gmail-consent", {}, allow, tr("Allow Kvist to search, read and send my email.",
+          "Разрешаю Kvist искать, читать и отправлять мои письма.")),
+        h("p.small.dim", {}, tr("Mail that Kvist reads for a task goes to the language model you use.",
+          "Письма, которые Kvist читает для задачи, передаются выбранной вами языковой модели.")),
         h("p.small.dim", {}, tr("Choose an account and confirm in Google. Automatic sending is off until you choose a chat and recipient.",
           "Выберите аккаунт и подтвердите доступ в Google. Автоотправка останется выключенной, пока вы не выберете чат и получателя.")),
         h("div.row", {}, go, h("button.btn.ghost", { type: "button", onclick: close }, tr("Cancel", "Отмена"))));
     });
   }
-  card.append(h("p.dim", {}, tr("Send emails from your address. Kvist won’t have access to your inbox.",
-    "Отправляйте письма со своего адреса. Kvist не получит доступ к входящим.")),
+  card.append(h("p.dim", {}, tr("Let Kvist find and read your mail, and send from your address.",
+    "Kvist сможет находить и читать ваши письма и отправлять их с вашего адреса.")),
     h("button.btn", { type: "button", onclick: connect }, tr("Connect", "Подключить")));
   return card;
 }

@@ -191,11 +191,11 @@ def _google_offer(ru: bool) -> str:
     """The home page's Google button and what the app does with the account: Google's reviewers read it here."""
     preview = "Вход через Google даёт 20 минут на 3 дня." if ru else "Sign in with Google for 20 minutes over 3 days."
     gmail = (
-        "По желанию можно подключить Gmail: Kvist отправляет итоговые ответы выбранного чата с вашего адреса "
-        "получателю, которого вы указали. Читать вашу почту Kvist не может."
+        "По желанию можно подключить Gmail: Kvist ищет и читает письма, когда задаче это нужно, и отправляет "
+        "итоговые ответы выбранного чата получателю, которого вы указали. Удалять и менять письма она не может."
         if ru
-        else "You can optionally connect Gmail: Kvist sends the final answers of a chat you choose, from your "
-        "address, to the recipient you set. Kvist cannot read your mail."
+        else "You can optionally connect Gmail: Kvist searches and reads mail when a task needs it, and sends the "
+        "final answers of a chat you choose to the recipient you set. It cannot delete or change mail."
     )
     button = google.button("next=/start", ru, "btn wide")
     return f'<p>{button}</p><p class="small">{preview} {gmail}</p>'

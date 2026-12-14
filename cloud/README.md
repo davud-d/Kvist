@@ -301,7 +301,9 @@ under the SIL OFL, see `workspace/fonts/OFL-golostext.txt` and `frontend/src/fon
 
 Set the optional server variables in [env.example](env.example). Register a Google web OAuth client with
 `<PUBLIC_URL>/auth/google/callback`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and enable the Gmail API
-for sending. Google sign-in uses the verified profile. Gmail asks separately for `gmail.send` and offline access.
+for sending. Google sign-in uses the verified profile. Gmail asks separately for `gmail.send`,
+`gmail.readonly` (the person may withhold it) and offline access. With reading allowed, tasks get read-only `gmail`
+tools (`kernel/cloud_mail_mcp.py`) that go through this server; a chat that has read mail cannot send automatically.
 The encrypted refresh token stays on the server. Disconnecting Gmail or deleting the account deletes the saved token,
 turns off its routes and revokes the grant at Google (kept while another account sends from the same address).
 You can also revoke access in your Google account.

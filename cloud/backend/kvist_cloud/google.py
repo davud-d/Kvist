@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Google sign-in and separate, optional Gmail send consent."""
+"""Google sign-in and separate, optional Gmail consent: sending, and reading if the person grants it."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ log = logging.getLogger("kvist_cloud.google")
 router = APIRouter()
 TOKEN = "https://oauth2.googleapis.com/token"
 SEND = "https://www.googleapis.com/auth/gmail.send"
+READ = "https://www.googleapis.com/auth/gmail.readonly"
 REVOKE = "https://oauth2.googleapis.com/revoke"
 COOKIE = "kc_google"
 
@@ -138,7 +139,7 @@ def login(
 
         user = current_user(request, signed_user(user), db=db)
         saved["link"] = [user.id, user.session_version]
-        params.update(scope="openid email " + SEND, access_type="offline", prompt="consent select_account")
+        params.update(scope=f"openid email {SEND} {READ}", access_type="offline", prompt="consent select_account")
     response = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params), 302)
     response.set_cookie(
         COOKIE,
@@ -177,6 +178,12 @@ async def exchange(request, code, verifier):
             return tokens, info
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise ApiError(400, "google_failed", "Google sign-in failed. / Не удалось войти через Google.") from error
+
+
+async def access_token(client: httpx.AsyncClient, app: FastAPI, sealed: str) -> str:
+    response = await client.post(TOKEN, data={**credentials(app.state.settings), "grant_type": "refresh_token",
+                                              "refresh_token": app.state.vault.decrypt(sealed)})
+    return response.raise_for_status().json()["access_token"]
 
 
 def google_user(db, request, info):
@@ -247,6 +254,8 @@ async def callback(
             raise ApiError(409, "gmail_connected", "Disconnect Gmail first. / Сначала отключи Gmail.")
         user.gmail_token_enc = request.app.state.vault.encrypt(tokens["refresh_token"])
         user.gmail_address = info["email"]
+        # Google lets the person untick reading and still connect sending.
+        user.gmail_read = READ in tokens["scope"].split()
     else:
         from .billing import upgrade_preview
 

@@ -130,20 +130,24 @@ Google, чтобы пробный период не выдавался повт�
 получает идентификатор аккаунта Google, имя и подтверждённый email. Они
 используются только для входа, ведения аккаунта и однократной выдачи
 пробного периода.</p>
-<p>7.2. Отправка писем через Gmail подключается отдельно и по желанию
-(право gmail.send). Сервис получает адрес Gmail и токен доступа для
-отправки. Читать, изменять и удалять письма, видеть контакты Сервис не
-может.</p>
-<p>7.3. Письмо отправляется только после того, как Пользователь сам
-выбрал чат и получателя: каждый новый итоговый ответ этого чата уходит
-указанному получателю с адреса Пользователя. Отправку можно остановить в
-любой момент.</p>
+<p>7.2. Подключение Gmail — отдельное и по желанию. Права: gmail.send
+(отправка) и gmail.readonly (поиск и чтение). Чтение можно не
+разрешать. Изменять и удалять письма Сервис не может.</p>
+<p>7.3. Письма читаются только для задач Пользователя: Агент ищет их и
+открывает переписку, когда это нужно для ответа. Письмо отправляется,
+только если Пользователь сам выбрал чат и получателя: каждый новый
+итоговый ответ этого чата уходит с адреса Пользователя. Чат, читавший
+почту, не может отправлять ответы автоматически.</p>
 <p>7.4. Сервис хранит адрес Gmail, токен (в зашифрованном виде), адрес
-выбранного получателя и статус последней отправки. Токен и данные
-аккаунта Google не передаются провайдерам языковых моделей.</p>
+выбранного получателя и статус отправки. Тексты прочитанных писем
+передаются языковой модели, выбранной Пользователем или установленной
+тарифом, и могут остаться в истории чата и файлах рабочей среды. Там они
+хранятся и удаляются по правилам пункта 5.1 и раздела 6. Токен моделям не
+передаётся.</p>
 <p>7.5. Данные Google не продаются, не используются для рекламы, оценки
 кредитоспособности и обучения нейросетей. Они передаются только самому
-Google для отправки писем, хостинг-провайдерам (в составе базы данных и
+Google для отправки писем, провайдерам языковых моделей (тексты писем —
+для выполнения задачи, п. 7.4), хостинг-провайдерам (в составе базы данных и
 резервных копий), платёжному агрегатору (email, при оплате) и
 государственным органам по законному требованию. Люди читают эти данные
 только по просьбе или с согласия Пользователя, для защиты Сервиса от
@@ -245,19 +249,24 @@ twice.</p>
 <p>7.1. Sign in with Google (openid, email, profile): the Service receives
 your Google account identifier, name and verified email, used only to sign
 you in, keep your account and grant the preview once.</p>
-<p>7.2. Sending through Gmail is a separate, optional connection
-(gmail.send). The Service receives your Gmail address and a token that
-allows sending. It cannot read, change or delete mail, or see your
-contacts.</p>
-<p>7.3. Mail is sent only after you choose a chat and a recipient: each
-new final answer of that chat goes to that recipient from your address.
-You can stop it at any time.</p>
+<p>7.2. Connecting Gmail is separate and optional. Permissions:
+gmail.send (sending) and gmail.readonly (search and reading). You may
+withhold reading. The Service cannot change or delete mail.</p>
+<p>7.3. Mail is read only for your tasks: the agent searches it and opens
+conversations when a task needs them. Mail is sent only after you choose a
+chat and a recipient: each new final answer of that chat goes to that
+recipient from your address. A chat that has read mail cannot send
+automatically.</p>
 <p>7.4. The Service stores your Gmail address, the token (encrypted), the
-recipient you chose and the status of the last send. The token and your
-Google account data are not sent to language model providers.</p>
+recipient you chose and the status of sending. The text of the mail that
+is read is sent to the language model you chose or your plan sets, and may
+remain in the chat history and the files of your work environment, where
+it is kept and deleted as described in 5.1 and section 6. The token is not
+sent to any model.</p>
 <p>7.5. Google user data is not sold, and not used for advertising,
 creditworthiness or training neural networks. It is transferred only to
-Google to send mail, to hosting providers (as part of the database and
+Google to send mail, to language model providers (mail text, to do your
+task, see 7.4), to hosting providers (as part of the database and
 backups), to the payment aggregator (email, when you pay) and to
 authorities on a lawful request. People read it only at your request or
 with your consent, to protect the Service against abuse, or when the law
