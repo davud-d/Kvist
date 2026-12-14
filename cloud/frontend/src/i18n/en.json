@@ -95,6 +95,7 @@
     "no_key": "There is no model key. Add one in Workspace."
   },
   "errors": {
+    "cancel_unconfirmed": "Cancellation could not be confirmed. Refresh the page to check your subscription status.",
     "terms_both": "Tick both boxes.",
     "reset_failed": "The machine could not be reset right now. Try again in a minute.",
     "no_machine": "Connect your machine first: Dashboard, Connect my machine.",
@@ -388,7 +389,7 @@
     "planTitle": "Plan",
     "trialUntil": "Trial until {date}. After it, Start is ${price} a month, only if you choose it.",
     "activeUntil": "{plan}, ${price} a month. Paid until {date}.",
-    "cancelledUntil": "Cancelled. Access until {date}; nothing more will be charged.",
+    "cancelledUntil": "Subscription cancelled. You have access until {date}. There will be no further charges.",
     "cancel": "Cancel subscription",
     "renew": "Renew for another month",
     "cancelTitle": "Cancel the subscription?",

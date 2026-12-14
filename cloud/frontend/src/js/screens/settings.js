@@ -26,7 +26,7 @@ export async function settingsScreen(root, { me, navigate }) {
   const [view, machines] = await Promise.all([
     api("/api/billing/subscription"), api("/api/machines"),
   ]);
-  const planBox = h("div.stack");
+  const planBox = h("div.stack", { "aria-live": "polite" });
   const drawPlan = (current) => {
     const cancel = h("button.btn.danger", { type: "button", text: t("settings.cancel") });
     cancel.addEventListener("click", () => modal((close) => h("div.stack", {},
@@ -35,9 +35,18 @@ export async function settingsScreen(root, { me, navigate }) {
       h("div.row", {},
         h("button.btn.danger", { type: "button", text: t("settings.cancelYes"), onclick: async () => {
           close();
+          cancel.disabled = true;
           try {
-            drawPlan(await api("/api/billing/cancel", { method: "POST" }));
+            let updated = await api("/api/billing/cancel", { method: "POST" });
+            if (!updated?.period_end || !updated.status) updated = await api("/api/billing/subscription");
+            if (!updated?.period_end || !(updated.cancel_at_period_end || updated.status === "cancelled")) {
+              drawPlan(current);
+              planBox.append(errorBox({ code: "cancel_unconfirmed" }));
+              return;
+            }
+            drawPlan(updated);
           } catch (error) {
+            cancel.disabled = false;
             planBox.append(errorBox(error));
           }
         } }),
