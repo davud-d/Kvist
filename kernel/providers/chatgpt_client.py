@@ -12,6 +12,7 @@ from typing import Any
 from kernel.lazy import lazy_import
 from kernel.llm.llm_clients import OpenAI
 from kernel.llm.prompt_prefix import split_style_tail
+from kernel.llm.responses_wire import event_chunks, input_items, merged_calls
 from kernel.providers import chatgpt_auth as auth
 
 httpx = lazy_import("httpx")
@@ -19,43 +20,9 @@ openai = lazy_import("openai")
 
 
 def _input(messages: list[dict]) -> list[dict]:
-    items = []
-    for message in messages:
-        role = message.get("role", "user")
-        content = message.get("content") or ""
-        if "added_tools" in message:
-            items.append({"type": "additional_tools", "role": "developer",
-                          "tools": [{"type": "function", "strict": False, **tool["function"]}
-                                    for tool in message["added_tools"]]})
-            continue
-        if role in {"system", "developer"}:
-            # Not `instructions`: the plan backend never counts that field as cached for some models
-            # (measured on gpt-6.3-astra: 8% of a repeated request cached with it, 93% without).
-            items.append({"role": "developer", "content": str(content)})
-            continue
-        if role == "tool":
-            items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": content})
-            continue
-        if content:
-            if isinstance(content, list):
-                content = [_content_part(part, role) for part in content]
-            items.append({"role": role, "content": content})
-        for call in message.get("tool_calls", []):
-            name = call["function"]["name"]
-            # A skill's own tool ("__") was offered mid-conversation, outside our namespace.
-            namespace = {} if "__" in name else {"namespace": "kvist"}
-            items.append({"type": "function_call", "call_id": call["id"], **namespace,
-                          "name": name, "arguments": call["function"]["arguments"]})
-    return items
-
-
-def _content_part(part: dict, role: str) -> dict:
-    if part.get("type") == "text":
-        return {"type": "output_text" if role == "assistant" else "input_text", "text": part["text"]}
-    if part.get("type") == "image_url":
-        image = part["image_url"]
-        return {"type": "input_image", "image_url": image["url"], "detail": image.get("detail", "auto")}
-    raise ValueError("ChatGPT does not support this message content type")
+    # "developer", not `instructions`: the plan backend never counts that field as cached for some models
+    # (measured on gpt-6.3-astra: 8% of a repeated request cached with it, 93% without).
+    return input_items(messages, system_role="developer", namespace="kvist")
 
 
 def _request(kwargs: dict) -> dict:
@@ -85,18 +52,6 @@ def _request(kwargs: dict) -> dict:
     return request
 
 
-def _usage(response: Any) -> NS | None:
-    usage = getattr(response, "usage", None)
-    if usage is None:
-        return None
-    details = getattr(usage, "input_tokens_details", None)
-    # No details object means the cache count is unknown, not zero: None keeps it out of the cost maths.
-    return NS(prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens,
-              total_tokens=usage.total_tokens,
-              prompt_tokens_details=NS(cached_tokens=getattr(details, "cached_tokens", None)),
-              completion_tokens_details=getattr(usage, "output_tokens_details", None))
-
-
 def _prompt_cache_key(account_id: str, request: dict) -> str:
     # Nothing that changes within a conversation may change the routing key: not the growing
     # history, not a tool attached mid-run, and not the working style (runs that differ only in
@@ -113,48 +68,6 @@ def _session_headers(cache_key: str) -> dict[str, str]:
     # (measured: 0 of 6 repeats cached without, 4 of 5 with), so every step is billed to the plan limit in full.
     session = str(uuid.uuid5(uuid.NAMESPACE_URL, cache_key))
     return {"session-id": session, "thread-id": session, "x-client-request-id": session}
-
-
-def _chunk(content: str = "", calls: list | None = None, usage: Any = None, reasoning: str = "") -> NS:
-    return NS(choices=[NS(delta=NS(content=content, tool_calls=calls or [], reasoning_content=reasoning),
-                          finish_reason=None)], usage=usage)
-
-
-def _tool_call(item: Any, index: int, arguments: str | None = None) -> NS:
-    if getattr(item, "namespace", None) not in (None, "kvist"):
-        raise RuntimeError("ChatGPT returned an unexpected tool namespace")
-    return NS(index=index, id=item.call_id, type="function",
-              function=NS(name=item.name, arguments=item.arguments if arguments is None else arguments))
-
-
-def _argument_piece(index: int, arguments: str) -> NS:
-    return NS(index=index, id=None, type="function", function=NS(name=None, arguments=arguments))
-
-
-def _finished_call(event: Any, open_calls: dict[int, list]):
-    """What a finished call adds to what its stream already sent: the call itself if it never
-    opened, its arguments if none streamed (a call without parameters may send no deltas)."""
-    call = open_calls.get(event.output_index)
-    if call is None:
-        open_calls[event.output_index] = [len(open_calls), True]
-        yield _chunk(calls=[_tool_call(event.item, open_calls[event.output_index][0])])
-        return
-    if not call[1]:
-        call[1] = True
-        yield _chunk(calls=[_argument_piece(call[0], event.item.arguments)])
-
-
-def _merged_calls(pieces: list) -> list:
-    """The whole calls of a stream that sent each call's arguments in pieces."""
-    calls: dict[int, NS] = {}
-    for piece in pieces:
-        call = calls.get(piece.index)
-        if call is None:
-            calls[piece.index] = NS(index=piece.index, id=piece.id, type="function",
-                                    function=NS(name=piece.function.name, arguments=piece.function.arguments or ""))
-            continue
-        call.function.arguments += piece.function.arguments or ""
-    return [calls[index] for index in sorted(calls)]
 
 
 # Error codes that mean the subscription's usage allowance is spent or cannot be read;
@@ -219,25 +132,6 @@ def _response_error(event: Any) -> RuntimeError:
     return RuntimeError(f"ChatGPT response failed ({code}) / Ответ ChatGPT не завершён.")
 
 
-def event_chunks(event: Any, open_calls: dict[int, list]):
-    """The chat-completion chunks one Responses stream event stands for; failures are the caller's."""
-    if event.type == "response.output_text.delta":
-        yield _chunk(content=event.delta)
-    elif event.type == "response.reasoning_summary_text.delta":
-        yield _chunk(reasoning=event.delta)
-    elif event.type == "response.output_item.added" and event.item.type == "function_call":
-        open_calls[event.output_index] = [len(open_calls), False]
-        yield _chunk(calls=[_tool_call(event.item, open_calls[event.output_index][0], "")])
-    elif event.type == "response.function_call_arguments.delta" and event.delta:
-        call = open_calls[event.output_index]
-        call[1] = True
-        yield _chunk(calls=[_argument_piece(call[0], event.delta)])
-    elif event.type == "response.output_item.done" and event.item.type == "function_call":
-        yield from _finished_call(event, open_calls)
-    elif event.type == "response.completed":
-        yield _chunk(usage=_usage(event.response))
-
-
 class ChatGPTClient:
     def __init__(self):
         self.account_id = auth.account_status()["active"]
@@ -259,7 +153,7 @@ class ChatGPTClient:
             reasoning.append(delta.reasoning_content)
             calls.extend(delta.tool_calls)
             usage = chunk.usage or usage
-        calls = _merged_calls(calls)
+        calls = merged_calls(calls)
         return NS(choices=[NS(message=NS(content="".join(text), reasoning_content="".join(reasoning),
                                          tool_calls=calls), finish_reason="tool_calls" if calls else "stop")], usage=usage)
 

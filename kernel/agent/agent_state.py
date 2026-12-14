@@ -223,6 +223,8 @@ class RunState:
     # Probes of this run that got no answer; the run asks again on its next step
     # until the count reaches the limit in agent_runtime, then stays on text.
     native_probe_failures: int = 0
+    # Both APIs were already asked again after a refusal (agent_model.reprobe_wire).
+    wire_reprobed: bool = False
     # The (mode, reason) last sent as a tool_mode event, so only a change is announced.
     tool_mode_sent: tuple[str, str] | None = None
     # The run's conversation, on both protocols (agent_runtime._grow_conversation).

@@ -92,7 +92,8 @@ from kernel.llm.reasoning_effort import (
 )
 from kernel.context.system_context import workspace_instructions_context
 from kernel.config.user_config import get_user_config_path
-from kernel.llm import native_tools_cache
+from kernel.llm import native_tools_cache, responses_wire
+from kernel.llm.responses_wire import CHAT, RESPONSES, WIRE_KEY
 from kernel.session.agent_logging import session_root
 from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.session.durable_json import JsonStorageError, append_private_bytes
@@ -400,38 +401,81 @@ def native_tools_verdict(self, model: str) -> tuple[bool | None, str]:
         return _NATIVE_TOOL_SUPPORT[key]
     remembered = _recall_native_tools(self, model)
     if remembered is not None:
-        _NATIVE_TOOL_SUPPORT[key] = (remembered.supported, remembered.reason)
+        _keep_verdict(self, model, remembered.supported, remembered.reason, remembered.protocol)
         if remembered.stale:
             _refresh_native_tools_in_background(self, model)
         return remembered.supported, remembered.reason
-    verdict, reason = _probe_native_tools(self, model)
+    verdict, reason, protocol = _probe_native_tools(self, model)
     # Only the provider's own answer is remembered. A probe lost to a timeout
     # or the network says nothing about tool calling: this run uses the text
     # protocol and the next run asks again.
     if verdict is not None:
-        _NATIVE_TOOL_SUPPORT[key] = (verdict, reason)
-        _remember_native_tools(self, model, verdict, reason)
-    outcome = {True: "supported", False: "not supported", None: "probe failed, asking again next run"}[verdict]
+        _keep_verdict(self, model, verdict, reason, protocol)
+        _remember_native_tools(self, model, verdict, reason, protocol)
+    outcome = {True: f"supported over {protocol}", False: "not supported", None: "probe failed, asking again next run"}[verdict]
     self._ui.debug_print(f"[native tools] {self.config.provider}/{model}: {outcome}")
     return verdict, reason
 
 
+def _keep_verdict(self, model: str, supported: bool, reason: str, protocol: str) -> None:
+    _NATIVE_TOOL_SUPPORT[(self.config.provider, model)] = (supported, reason)
+    _PROTOCOLS[(self.config.provider, _endpoint(self), model)] = protocol
+
+
+def _endpoint(self) -> str:
+    return str(getattr(self.client, "base_url", "") or "")
+
+
+def wire_protocol(self, model: str) -> str:
+    """The API this provider and model were found to take; chat until a probe said otherwise."""
+    # Only an OpenAI-style client has the other one.
+    if getattr(self.client, "responses", None) is None:
+        return CHAT
+    key = (self.config.provider, _endpoint(self), model)
+    if key not in _PROTOCOLS:
+        remembered = _recall_native_tools(self, model)
+        if remembered is None:
+            return CHAT
+        _PROTOCOLS[key] = remembered.protocol
+    return _PROTOCOLS[key]
+
+
 def forget_native_tools(self, model: str) -> None:
-    _NATIVE_TOOL_SUPPORT[(self.config.provider, model)] = (False, "provider_rejected")
-    _remember_native_tools(self, model, False, "provider_rejected")
+    protocol = wire_protocol(self, model)
+    _keep_verdict(self, model, False, "provider_rejected", protocol)
+    _remember_native_tools(self, model, False, "provider_rejected", protocol)
+
+
+# What the provider refuses because of the request's shape; a limit, an outage or a wrong key is not fixed by another API.
+_WIRE_REFUSAL_STATUSES = (400, 404, 422)
+
+
+def refuses_wire(error: Exception) -> bool:
+    return getattr(error, "status_code", None) in _WIRE_REFUSAL_STATUSES and not is_context_overflow_error(error)
+
+
+def reprobe_wire(self, model: str) -> bool:
+    """Ask both APIs again after a refusal; True when the answer changed and the step is worth repeating."""
+    before = (wire_protocol(self, model), _NATIVE_TOOL_SUPPORT.get((self.config.provider, model), (None, ""))[0])
+    verdict, reason, protocol = _probe_native_tools(self, model)
+    if verdict is None:
+        return False
+    _keep_verdict(self, model, verdict, reason, protocol)
+    _remember_native_tools(self, model, verdict, reason, protocol)
+    return (protocol, verdict) != before
 
 
 def _recall_native_tools(self, model: str) -> native_tools_cache.RememberedVerdict | None:
     try:
-        return native_tools_cache.recall(self.config.provider, model)
+        return native_tools_cache.recall(self.config.provider, model, _endpoint(self))
     except (JsonStorageError, OSError) as error:
         self._ui.debug_print(f"[native tools] remembered verdict unreadable, probing: {redact_text(str(error))}")
         return None
 
 
-def _remember_native_tools(self, model: str, supported: bool, reason: str) -> None:
+def _remember_native_tools(self, model: str, supported: bool, reason: str, protocol: str) -> None:
     try:
-        native_tools_cache.remember(self.config.provider, model, supported, reason)
+        native_tools_cache.remember(self.config.provider, model, supported, reason, protocol, _endpoint(self))
     except (JsonStorageError, OSError) as error:
         self._ui.debug_print(f"[native tools] verdict not saved: {redact_text(str(error))}")
 
@@ -443,14 +487,23 @@ def _refresh_native_tools_in_background(self, model: str) -> None:
     between native and text tool calls halfway through.
     """
     def probe() -> None:
-        verdict, reason = _probe_native_tools(self, model)
+        verdict, reason, protocol = _probe_native_tools(self, model)
         if verdict is not None:
-            _remember_native_tools(self, model, verdict, reason)
+            _remember_native_tools(self, model, verdict, reason, protocol)
 
     threading.Thread(target=probe, name="kvist-native-tools-refresh", daemon=True).start()
 
 
-def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
+def _probe_native_tools(self, model: str) -> tuple[bool | None, str, str]:
+    """(verdict, reason, protocol): the Responses API where a full round trip passes, else Chat Completions."""
+    if getattr(self.client, "responses", None) is not None:
+        verdict, reason = _probe_channel(self, model, RESPONSES)
+        if verdict:
+            return verdict, reason, RESPONSES
+    return (*_probe_channel(self, model, CHAT), CHAT)
+
+
+def _probe_channel(self, model: str, protocol: str) -> tuple[bool | None, str]:
     """A tiny round trip: a well-formed call of ``ping``, then its result sent back.
 
     The second half is needed because a gateway can pass the call and still
@@ -483,16 +536,20 @@ def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
         "tools": [_PROBE_TOOL],
         "tool_choice": {"type": "function", "function": {"name": "ping"}},
         "timeout": self.config.api_timeout,
+        WIRE_KEY: protocol,
     }
+    # Over Responses the probe streams as a run would: a gateway can answer whole and break the stream.
+    if protocol == RESPONSES and self.config.stream:
+        request["stream"] = True
     try:
-        response = _create_completion_with_reasoning_fallback(self, request)
+        response = _probe_request(self, request)
     except Exception as error:
         if _is_transient_error(error):
             return _failed_probe_verdict(self, error)
         self._ui.debug_print(f"[native tools] forced probe refused, asking without tool_choice: {redact_text(str(error))}")
         request.pop("tool_choice")
         try:
-            response = _create_completion_with_reasoning_fallback(self, request)
+            response = _probe_request(self, request)
         except Exception as retry_error:
             return _failed_probe_verdict(self, retry_error)
     choices = getattr(response, "choices", None) or []
@@ -513,6 +570,11 @@ def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
     return _probe_tool_result(self, request, message, calls[0])
 
 
+def _probe_request(self, request: dict[str, Any]):
+    response = _create_completion_with_reasoning_fallback(self, request)
+    return responses_wire.collect(response) if request.get("stream") else response
+
+
 def _probe_tool_result(self, request: dict[str, Any], message: Any, call: Any) -> tuple[bool | None, str]:
     """Send the probe's call back with its result, as a run's next step would."""
     reasoning = getattr(message, "reasoning_content", None)
@@ -521,11 +583,14 @@ def _probe_tool_result(self, request: dict[str, Any], message: Any, call: Any) -
         tool_calls=[ToolCallRequest(call.id, call.function.name, call.function.arguments)],
         reasoning=reasoning if isinstance(reasoning, str) else "",
         echo_reasoning=isinstance(reasoning, str) and bool(reasoning),
+        # The reasoning items a run would send back with the result.
+        thinking_blocks=_signed_blocks_of(message) if request[WIRE_KEY] == RESPONSES else [],
+        thinking_origin=(self.config.provider, request["model"]),
     )
     request = {key: value for key, value in request.items() if key != "tool_choice"}
     request["messages"] = [*request["messages"], assistant_message(turn), tool_message(call.id, "ok")]
     try:
-        _create_completion_with_reasoning_fallback(self, request)
+        _probe_request(self, request)
     except Exception as error:
         return _failed_probe_verdict(self, error)
     return True, "probe_ok"
@@ -604,13 +669,20 @@ def call_native_action_model(
             _note_rate_limit(self, error)
             if wait_out_usage_limit(self, error):
                 continue
-            if is_tools_rejection(error):
-                raise NativeToolsRejected(redact_text(str(error))) from error
             if "temperature" in str(error).casefold() and _sends_temperature(self, model):
                 # A reasoning model the id pattern does not know yet: learned
                 # once, and the same turn is asked again without it.
                 _TEMPERATURE_UNSUPPORTED.add((self.config.provider, model))
                 continue
+            # Once per run: two APIs that both half work must not be swapped back and forth.
+            if refuses_wire(error) and not self._state.wire_reprobed and attempt < self.config.max_retries:
+                self._state.wire_reprobed = True
+                if reprobe_wire(self, model):
+                    if not _NATIVE_TOOL_SUPPORT[(self.config.provider, model)][0]:
+                        raise NativeToolsRejected(redact_text(str(error))) from error
+                    continue
+            if is_tools_rejection(error):
+                raise NativeToolsRejected(redact_text(str(error))) from error
             if is_context_overflow_error(error):
                 budget = note_input_overflow(model, self._context_ledger.scaled(input_tokens))
                 self._ui.print_error(
@@ -649,8 +721,11 @@ def _request_native_turn(
 ) -> NativeTurn:
     origin = (self.config.provider, model)
     anthropic = isinstance(self.client, AnthropicCompatibleClient)
-    wire = None if origin in _LATE_TOOLS_REFUSED else late_tool_wire(origin[0], anthropic=anthropic)
-    safe = request_messages(messages, origin=origin, send_blocks=anthropic, late_tools=wire)
+    replies = wire_protocol(self, model) == RESPONSES
+    # The tool forms a provider takes mid-conversation are written in the other two APIs' shapes.
+    wire = None if replies or origin in _LATE_TOOLS_REFUSED else late_tool_wire(origin[0], anthropic=anthropic)
+    send_blocks = anthropic or replies
+    safe = request_messages(messages, origin=origin, send_blocks=send_blocks, late_tools=wire)
     started = time.monotonic()
     try:
         turn = _send_native_turn(self, model, safe, tools)
@@ -660,7 +735,7 @@ def _request_native_turn(
         carried = wire is not None and any(ADDED_TOOLS in message for message in messages)
         if not carried or getattr(error, "status_code", None) not in (400, 422) or is_context_overflow_error(error):
             raise
-        safe = request_messages(messages, origin=origin, send_blocks=anthropic)
+        safe = request_messages(messages, origin=origin, send_blocks=send_blocks)
         turn = _send_native_turn(self, model, safe, tools)
         # Learned only once the same turn passes without them: the refusal was about the added tools.
         _LATE_TOOLS_REFUSED.add(origin)
@@ -1707,12 +1782,16 @@ _ANTHROPIC_THINKING_STYLE: dict[tuple[str, str], str] = {}
 
 
 def _send_completion(self, request: dict[str, Any]):
+    request = dict(request)
+    protocol = request.pop(WIRE_KEY, None) or wire_protocol(self, str(request.get("model", "")))
     trajectory.note_request(self, request)
     try:
         # The ChatGPT client translates the level itself; an API key needs the background transport.
         if request.get("reasoning_effort") == PERSISTENT and self.config.provider != "chatgpt":
             from kernel.providers.openai_persistent import create_persistent
             return create_persistent(self.client, request)
+        if protocol == RESPONSES:
+            return responses_wire.create(self.client, request)
         return self.client.chat.completions.create(**request)
     except Exception as error:
         trajectory.note_request_error(self, str(request.get("model", "")), error)
@@ -1844,6 +1923,8 @@ _JSON_MODE_UNSUPPORTED: set[tuple[str, str]] = set()
 # temperature control changes nothing the model formats or the user parses,
 # so there is nothing here worth nagging about every step.
 _TEMPERATURE_UNSUPPORTED: set[tuple[str, str]] = set()
+# (provider, endpoint, model) -> the API its requests go to.
+_PROTOCOLS: dict[tuple[str, str, str], str] = {}
 # (provider, model) pairs that refused a tool added mid-conversation.
 _LATE_TOOLS_REFUSED: set[tuple[str, str]] = set()
 

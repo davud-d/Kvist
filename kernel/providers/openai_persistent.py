@@ -13,7 +13,8 @@ import threading
 from typing import Any
 
 from kernel.lazy import lazy_import
-from kernel.providers.chatgpt_client import _chunk, _prompt_cache_key, _request, _usage, event_chunks
+from kernel.llm.responses_wire import chunk as _chunk, event_chunks, usage_of as _usage
+from kernel.providers.chatgpt_client import _prompt_cache_key, _request
 
 httpx = lazy_import("httpx")
 openai = lazy_import("openai")

@@ -175,10 +175,16 @@ response keeps running (and billing) until its deadline. OpenAI keeps background
 response data temporarily. The step budget and approvals still apply, so a run
 can wait for you at either.
 
-**Native tool calling.** On the first task of a launch Kvist sends one small
-request to see whether the model calls tools natively. If it does, the run is one
-growing conversation of calls and results. If not, or if the provider refuses
-tools in the middle of a run, the run uses Kvist's JSON protocol.
+**Which API, and native tool calling.** With an OpenAI-compatible provider Kvist
+first tries the Responses API: it asks the model to call a tool and sends the
+result back. If that round trip fails, it tries the same over Chat Completions.
+The answer is kept beside the config per provider, model and address, so later
+launches use it at once; one older than a day is checked again in the background.
+If the provider refuses a request mid-run (400, 404 or 422), Kvist asks both APIs
+again, once per run. Anthropic-protocol providers, ChatGPT and FreeFlow keep
+their own way. If the model calls tools natively, the run is one growing
+conversation of calls and results. If neither API takes a tool round trip, or the
+provider refuses tools in the middle of a run, the run uses Kvist's JSON protocol.
 `AGENT_NATIVE_TOOLS=0` forces the JSON protocol.
 
 ## Sessions

@@ -17,7 +17,8 @@ docs, tests, CI and style. Kvist is in beta and has no newer tag yet.
 - **Memory and notes.** Session recaps and background reading so Kvist remembers
   past sessions; `KVIST.md` as Kvist's own project notebook; skill storage on
   SQLite.
-- **Providers.** Sign in with a ChatGPT Plus/Pro plan, waiting out a spent plan
+- **Providers.** The Responses API wherever an OpenAI-compatible provider takes it,
+  with Chat Completions as the fallback; sign in with a ChatGPT Plus/Pro plan, waiting out a spent plan
   window, native tool calling through the Anthropic adapter, Kimi Code, Inception,
   NVIDIA NIM, extra HTTP headers for custom providers (`/headers`), a bundled per-model price
   table.

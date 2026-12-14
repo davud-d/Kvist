@@ -116,6 +116,10 @@ class FakeProvider:
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 request = json.loads(self.rfile.read(length) or b"{}")
+                # A provider with Chat Completions only: Kvist's probe of /responses gets a 404 and falls back.
+                if not self.path.endswith("/chat/completions"):
+                    self.send_error(404)
+                    return
                 provider.requests.append(request)
                 self._send(provider.completion(request))
 
