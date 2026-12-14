@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from kernel.sandbox.executor import ExecutionResult
-from kernel.tests.conftest import make_command
+from kernel.agent.native_tools import TEXT_RESULTS_HEADER, text_protocol_messages
+from kernel.tests.conftest import make_command, request_text
 
 
 def test_execute_command_wraps_executor_success_and_error(agent_factory):
@@ -215,7 +216,7 @@ def test_run_loop_create_task_finishes_only_on_the_models_final_answer(agent_fac
         if index >= len(responses):
             raise AssertionError("run_loop requested an extra action after the final answer")
         call_count["value"] += 1
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return json.dumps(responses[index], ensure_ascii=False)
 
     agent._call_action_model = fake_call_action_model
@@ -1453,7 +1454,7 @@ def test_run_loop_a_response_without_calls_ends_the_turn_with_its_text(agent_fac
     ])
 
     def fake_call_action_model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return next(responses)
 
     agent._call_action_model = fake_call_action_model
@@ -1563,7 +1564,7 @@ def test_no_more_than_thirty_non_read_calls_run_per_response(agent_factory):
     ])
 
     def fake_call_action_model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return next(responses)
 
     def fake_execute(command):
@@ -1590,7 +1591,7 @@ def test_no_more_than_forty_reads_run_per_response(agent_factory):
     ])
 
     def fake_call_action_model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return next(responses)
 
     def fake_execute(command):
@@ -2032,3 +2033,26 @@ def test_a_native_turn_with_stages_answers_each_call_id_with_its_own_result(agen
     answered = {m["tool_call_id"]: m["content"] for m in agent._state.native_messages if m["role"] == "tool"}
     assert list(answered) == ["id-last", "id-first", "id-middle"]
     assert "last.py" in answered["id-last"] and "first.py" in answered["id-first"] and "middle.py" in answered["id-middle"]
+
+
+def test_every_text_step_only_appends_to_the_request_before_it(agent_factory):
+    agent = agent_factory()
+    agent._state.native_tools = False
+    agent._state.response_language = "en"
+    responses = [_v2("Looking.", _tool("list_dir", path=".")), _v2("Again.", _tool("list_dir", path=".")), "Done."]
+    requests: list[list[dict]] = []
+
+    def model(messages):
+        requests.append(text_protocol_messages(messages))
+        return responses[len(requests) - 1]
+
+    agent._call_action_model = model
+    agent._run_loop("What is here?", start_step=1)
+
+    # The provider's prompt cache covers only an unchanged prefix.
+    first, second, third = requests
+    assert second[: len(first)] == first and third[: len(second)] == second
+    assert [message["role"] for message in third] == ["system", "user", "assistant", "user", "assistant", "user"]
+    assert third[-1]["content"].startswith(TEXT_RESULTS_HEADER)
+    assert 'source="list_dir"' in third[-1]["content"]
+

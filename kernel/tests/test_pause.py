@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import time
 
-from kernel.tests.conftest import AllowAllApprovals, NullUI
+from kernel.tests.conftest import AllowAllApprovals, NullUI, request_text
 
 
 class RecordingUI(NullUI):
@@ -87,7 +87,7 @@ def test_the_correction_after_a_pause_reaches_the_model_marked_as_such(agent_fac
     _start(agent, "build the page in red")
 
     def second(prompt):
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return "Switched to blue."
 
     agent._call_action_model = second

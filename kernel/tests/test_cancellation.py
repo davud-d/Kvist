@@ -207,8 +207,7 @@ def test_run_cancelled_is_not_retried_by_call_model(agent_factory):
     with pytest.raises(RunCancelled):
         agent._call_model(
             model="mock-model",
-            system_prompt="sys",
-            user_prompt="user",
+            conversation=[{"role": "system", "content": "sys"}, {"role": "user", "content": "user"}],
         )
 
     # A cancel is not a provider failure: the model layer must not retry it.

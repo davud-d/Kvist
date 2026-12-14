@@ -30,6 +30,10 @@ def test_error_sanitizer_redacts_credential_forms(message):
     assert "[REDACTED]" in sanitized
 
 
+def _conversation(system: str, user: str) -> list[dict]:
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 def test_select_action_model_starts_fast_and_escalates_on_errors(agent_factory):
     # The wording or length of a request never picks the tier.
     complex_run = agent_factory(fast_model="fast", smart_model="smart")
@@ -121,8 +125,8 @@ def test_call_model_uses_cache_and_non_streaming_completion(agent_factory, monke
     agent.client = client
     monkeypatch.setattr(agent_model.time, "sleep", lambda _: None)
 
-    first = agent._call_model("gpt-test", "system", "user")
-    second = agent._call_model("gpt-test", "system", "user")
+    first = agent._call_model("gpt-test", _conversation("system", "user"))
+    second = agent._call_model("gpt-test", _conversation("system", "user"))
 
     assert first == '{"thought":"ok"}'
     assert second == first
@@ -192,7 +196,7 @@ def test_call_model_raises_after_non_retryable_error(agent_factory, monkeypatch)
 
     agent.client.chat.completions.create = fail
     with pytest.raises(RuntimeError, match="Failed to get model response") as caught:
-        agent._call_model("model", "system", "user")
+        agent._call_model("model", _conversation("system", "user"))
     assert synthetic not in str(caught.value)
 
 
@@ -207,7 +211,7 @@ def test_empty_account_402_is_not_retried_and_is_terminal(agent_factory, monkeyp
 
     agent.client.chat.completions.create = fail
     with pytest.raises(RuntimeError, match="Failed to get model response") as caught:
-        agent._call_model("model", "system", "user")
+        agent._call_model("model", _conversation("system", "user"))
 
     assert len(calls) == 1
     assert agent_runtime._is_terminal_model_error(str(caught.value))
@@ -227,7 +231,7 @@ def test_refused_chatgpt_sign_in_is_not_retried_and_is_terminal(agent_factory, m
 
     agent.client.chat.completions.create = fail
     with pytest.raises(RuntimeError, match="Failed to get model response") as caught:
-        agent._call_model("model", "system", "user")
+        agent._call_model("model", _conversation("system", "user"))
 
     assert len(calls) == 1
     assert agent_runtime._is_terminal_model_error(str(caught.value))
@@ -245,7 +249,7 @@ def test_spent_subscription_allowance_is_not_retried_and_is_terminal(agent_facto
 
     agent.client.chat.completions.create = fail
     with pytest.raises(RuntimeError, match="Failed to get model response") as caught:
-        agent._call_model("model", "system", "user")
+        agent._call_model("model", _conversation("system", "user"))
 
     assert len(calls) == 1
     assert agent_runtime._is_terminal_model_error(str(caught.value))
@@ -441,7 +445,7 @@ def test_overflow_shrinks_the_budget_and_retries_instead_of_failing(
 
         monkeypatch.setattr(agent, "_create_json_completion", flaky)
 
-        content = agent._call_model("gpt-6-terra", "system", "u" * 900_000)
+        content = agent._call_model("gpt-6-terra", _conversation("system", "u" * 900_000))
 
         assert content == '{"thought":"ok"}'
         assert len(attempts) == 2
@@ -610,7 +614,7 @@ def test_overflow_does_not_resend_an_identical_prompt(agent_factory, monkeypatch
         monkeypatch.setattr(agent, "_create_json_completion", always_overflows)
 
         with pytest.raises(Exception):
-            agent._call_model("gpt-5.6-luna", "S" * 400_000, "u" * 40_000)
+            agent._call_model("gpt-5.6-luna", _conversation("S" * 400_000, "u" * 40_000))
 
         assert len(sent) == len(set(sent)), "the same prompt was sent twice"
     finally:
@@ -853,8 +857,8 @@ def test_model_call_survives_missing_price_table(agent_factory, monkeypatch, tmp
     agent._ui = _UsageCapturingUI()
     try:
         with caplog.at_level("DEBUG", logger=pricing.__name__):
-            assert agent._call_model("gpt-test", "system", "user") == '{"thought":"ok"}'
-            assert agent._call_model("gpt-test", "system", "user") == '{"thought":"ok"}'
+            assert agent._call_model("gpt-test", _conversation("system", "user")) == '{"thought":"ok"}'
+            assert agent._call_model("gpt-test", _conversation("system", "user")) == '{"thought":"ok"}'
             assert pricing.lookup_max_output_tokens("anthropic", "claude-test") == 8192
         assert agent._ui.usages and "cost_usd" not in agent._ui.usages[-1]
         assert sum("Model price table unavailable" in r.message for r in caplog.records) == 1

@@ -9,6 +9,7 @@ import pytest
 from kernel.protocol.parser import CommandValidationError, validate_action_args
 from kernel.sandbox import workspace_trust
 from kernel.agent.scheduler import ScheduleError, Scheduler, build_repeat, next_after, parse_at
+from kernel.tests.conftest import request_text
 
 
 class _Clock:
@@ -200,7 +201,7 @@ def test_a_woken_turn_gets_the_recorded_task(agent_factory, clock):
     agent = agent_factory(max_steps=4, stream=False)
     agent._state.native_tools = False
     agent._state.current_agent_role = "coder"
-    agent._call_action_model = lambda prompt: prompts.append(prompt) or "Готово."
+    agent._call_action_model = lambda prompt: prompts.append(request_text(prompt)) or "Готово."
     agent.scheduler = Scheduler(agent.executor.workspace, clock=clock)
     agent.wake_listener = lambda: None
     try:

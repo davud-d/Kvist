@@ -179,14 +179,13 @@ def test_oversized_file_is_truncated(tmp_path):
     assert len(block) < 30_000
 
 
-def test_action_model_system_prompt_carries_the_workspace_file(tmp_path):
+def test_action_system_prompt_carries_the_workspace_file(tmp_path):
     from types import SimpleNamespace
 
-    from kernel.agent.agent_model import call_action_model
+    from kernel.agent.system_prompt import build_role_system_prompt
     from kernel.agent.system_prompt import _load_role_prompt, tag_sections
 
     (tmp_path / AGENT_INSTRUCTIONS_FILE).write_text("Never touch vendor/.\n", encoding="utf-8")
-    captured = {}
 
     class Agent:
         config = SimpleNamespace(provider="openai", fast_model="fast", smart_model="smart", voice_mode=False)
@@ -208,15 +207,11 @@ def test_action_model_system_prompt_carries_the_workspace_file(tmp_path):
         def _prefer_smart_model(self):
             return False
 
-        def _call_model(self, model, system_prompt, user_prompt, **kwargs):
-            captured["system_prompt"] = system_prompt
-            return "{}"
-
-    call_action_model(Agent(), "task")
+    captured_prompt = build_role_system_prompt(Agent(), "coder")
 
     # The constitution is prepended, so the role prompt sits inside rather than
     # at the front; the workspace file still lands after both.
-    system_prompt = captured["system_prompt"]
+    system_prompt = captured_prompt
     role_at = system_prompt.index(tag_sections(_en(_load_role_prompt("coder"))))
     assert system_prompt.index("Never touch vendor/.") > role_at
 

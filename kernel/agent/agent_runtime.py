@@ -390,7 +390,6 @@ def run_loop(self, user_goal: str, start_step: int) -> str:
                 _decide_native_tools(self)
             self._current_step = step
             loop_pre = time.monotonic()
-            turn: NativeTurn | None = None
             _collect_job_note(self)
             _collect_helper_note(self)
             _collect_image_note(self)
@@ -403,12 +402,7 @@ def run_loop(self, user_goal: str, start_step: int) -> str:
                     turn.content = feminine(turn.content)
                     response = ModelResponse(text=turn.content.strip(), calls=calls_from_turn(turn))
                 else:
-                    prompt = self._build_runtime_prompt(user_goal, step)
-                    if self._state.job_note:
-                        prompt = f"{prompt}\n\n{self._state.job_note}"
-                    _note_run_context(self, action="waiting for the model")
-                    response = parse_model_response(self._call_action_model(prompt))
-                    response.text = feminine(response.text)
+                    response, turn = _call_text_turn(self, user_goal, step)
             except RunCancelled:
                 # Cancelled mid-generation: the stream was closed and no action
                 # ran, so exit through the same safe-stop finalization as a
@@ -681,7 +675,7 @@ def _decide_native_tools(self) -> None:
 
     An undecided run speaks the text protocol this step and asks again on the
     next; after ``_PROBE_ATTEMPTS`` unanswered probes it stays on text. A
-    switch to native mid-run loses nothing: the conversation is built from the
+    switch to native mid-run loses no work: a new conversation opens with the
     runtime prompt, which carries the results of the steps run on text.
     """
     from kernel.agent.agent_model import native_tools_verdict, resolve_action_model
@@ -690,6 +684,10 @@ def _decide_native_tools(self) -> None:
     verdict, reason = native_tools_verdict(self, resolve_action_model(self))
     _announce_tool_mode(self, bool(verdict), reason)
     if verdict is not None:
+        if verdict and state.native_probe_failures:
+            # A native API refuses the text steps' conversation.
+            state.native_messages = []
+            self._native_log = None
         state.native_tools = verdict
         return
     state.native_probe_failures += 1
@@ -714,14 +712,16 @@ def _announce_tool_mode(self, native: bool, reason: str) -> None:
 def _leave_native_tools(self, error: Exception) -> None:
     """Continue the run on the text protocol after the provider refused tools.
 
-    The runtime prompt the text path builds already carries the recent results,
-    so the switch loses no work — only the conversation.
+    The new conversation opens with a runtime prompt that carries the recent
+    results, so the switch loses no work — only the conversation.
     """
     from kernel.agent.agent_model import forget_native_tools
 
     forget_native_tools(self, self._state.selected_action_model)
     self._state.native_tools = False
     self._state.native_messages = []
+    # The text conversation is written from its start, over the refused one.
+    self._native_log = None
     _announce_tool_mode(self, False, "provider_rejected")
     self._ui.print_error(
         "Провайдер отказался от вызова инструментов; этот прогон продолжается на текстовом протоколе."
@@ -772,18 +772,45 @@ def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
     from kernel.agent.agent_model import call_native_action_model
 
     state = self._state
-    role = state.current_agent_role
     previous_tools = state.native_tool_defs
-    state.native_tool_defs = _native_tool_defs(self, role)
+    state.native_tool_defs = _native_tool_defs(self, state.current_agent_role)
     if previous_tools and previous_tools != state.native_tool_defs:
         # A skill or server added tools: the thinking blocks are signed over the list that is gone.
         drop_thinking_blocks(state.native_messages)
-    if not state.native_messages:
+    _grow_conversation(self, user_goal, step)
+    _note_run_context(self, action="calling tools")
+    return call_native_action_model(self, state.native_messages, state.native_tool_defs)
+
+
+def _call_text_turn(self, user_goal: str, step: int) -> tuple[ModelResponse, NativeTurn]:
+    """One step on the text protocol: the response, and the turn the conversation keeps of it."""
+    self._state.native_tool_defs = []
+    _grow_conversation(self, user_goal, step)
+    _note_run_context(self, action="waiting for the model")
+    content = self._call_action_model(self._state.native_messages)
+    response = parse_model_response(content)
+    response.text = feminine(response.text)
+    # Calls are written inside the text, so a response with calls is kept as it came.
+    return response, NativeTurn(content=content if response.calls else response.text)
+
+
+def _grow_conversation(self, user_goal: str, step: int) -> None:
+    """Open the run's conversation, or append what is new since its last request.
+
+    Nothing already sent is rewritten: the provider's prompt cache covers only
+    an unchanged prefix.
+    """
+    state = self._state
+    # After unanswered probes the saved conversation is this run's own text one, not one to resume.
+    if not state.native_messages and not state.native_probe_failures:
         _restore_native_conversation(self)
     if not state.native_messages:
         state.native_messages = _native_opening_messages(self, user_goal, step)
         state.native_note_sent = state.pending_instruction
-    elif state.pending_instruction and state.pending_instruction != state.native_note_sent:
+    elif state.pending_instruction and (
+        state.pending_instruction != state.native_note_sent or state.native_messages[-1]["role"] == "assistant"
+    ):
+        # Repeated when it is the only answer to the last response: a request cannot end on the model's own words.
         state.native_messages.append(
             {"role": "user", "content": f"Additional instruction:\n{state.pending_instruction}"}
         )
@@ -792,8 +819,6 @@ def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
         state.native_messages.append({"role": "user", "content": state.job_note})
         state.job_note_sent = state.job_note
     _persist_native_conversation(self)
-    _note_run_context(self, action="calling tools")
-    return call_native_action_model(self, state.native_messages, state.native_tool_defs)
 
 
 @dataclass(slots=True)
@@ -852,9 +877,10 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     from kernel.agent.system_prompt import build_role_system_prompt
 
     state = self._state
-    system = build_role_system_prompt(self, state.current_agent_role, native_tools=True)
+    native = bool(state.native_tools)
+    system = build_role_system_prompt(self, state.current_agent_role, native_tools=native)
     system_message = {"role": "system", "content": system}
-    note = opening_note(state.response_language)
+    note = opening_note(state.response_language) if native else ""
     prior = _previous_native_turn(self, system_message) if step == 1 else None
     if prior:
         prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
@@ -917,9 +943,13 @@ def _restore_native_conversation(self) -> None:
     history = self._session_history
     replay_possible = bool(history and isinstance(history[-1], dict) and history[-1].get("native_run_id"))
     messages = _read_native_run(self, run_id, require_intact_prefix=replay_possible)
-    last = messages[-1] if messages else None
+    if not messages or not _written_for_protocol(messages, native=bool(state.native_tools)):
+        return
+    if not state.native_tools:
+        _close_text_calls(messages)
+    last = messages[-1]
     # A conversation that ended on a plain answer has nothing left to continue.
-    if last is None or (last["role"] == "assistant" and not last.get("tool_calls")):
+    if last["role"] == "assistant" and not last.get("tool_calls"):
         return
     close_open_calls(messages, _INTERRUPTED_CALL)
     said = "\n".join(str(message.get("content")) for message in messages if message["role"] == "user")
@@ -935,19 +965,40 @@ def _restore_native_conversation(self) -> None:
     self._native_log = _NativeLog(run_id)
 
 
+def _written_for_protocol(messages: list[dict[str, Any]], *, native: bool) -> bool:
+    """Whether a stored conversation can go back the way this run sends one.
+
+    Text results carry the call's name; native calls sit on the assistant turn.
+    """
+    if native:
+        return not any(message["role"] == "tool" and "name" in message for message in messages)
+    return not any(message.get("tool_calls") for message in messages)
+
+
+def _close_text_calls(messages: list[dict[str, Any]]) -> None:
+    """Answer the calls of a text response the run was cut off in; results are appended all at once."""
+    if messages[-1]["role"] == "assistant":
+        messages.extend(
+            _text_result(call, _INTERRUPTED_CALL) for call in parse_model_response(messages[-1]["content"]).calls
+        )
+
+
+def _text_result(call: ToolCallRequest, answer: str) -> dict[str, Any]:
+    return {**tool_message(call.call_id, answer), "name": call.name}
+
+
 def _run_turn(
-    self, user_goal: str, step: int, response: ModelResponse, turn: NativeTurn | None
+    self, user_goal: str, step: int, response: ModelResponse, turn: NativeTurn
 ) -> tuple[_ActionOutcome, int]:
     """Run one model response: its calls, or the end of the turn when it has none.
 
-    ``turn`` is the native response the calls came from; every one of its calls
-    is answered in the conversation, in call order, because an API rejects a
-    turn with an unanswered call.
+    ``turn`` is what the conversation keeps of the response; every one of its
+    calls is answered there, in call order, because a native API rejects a turn
+    with an unanswered call.
     """
-    if turn is not None:
-        self._state.native_messages.append(assistant_message(turn))
-        _persist_native_conversation(self)
-        _warn_unparsed_history_arguments(self, turn)
+    self._state.native_messages.append(assistant_message(turn))
+    _persist_native_conversation(self)
+    _warn_unparsed_history_arguments(self, turn)
     if any(call.name == end_session.ACTION for call in response.calls):
         # The tool speaks: words the model wrote beside it never reach the person.
         response = ModelResponse(text="", calls=response.calls)
@@ -972,12 +1023,12 @@ def _run_turn(
         }
         for item, answer in zip(planned, answers)
     ])
-    thinking = turn.reasoning if turn is not None else ""
-    aside.note_turn(self, aside.AsideStep(step, thinking, response.text, aside.aside_calls(planned, answers)))
-    if turn is not None:
-        for item, answer in zip(planned, answers):
-            self._state.native_messages.append(tool_message(item.request.call_id, answer))
-        _persist_native_conversation(self)
+    aside.note_turn(self, aside.AsideStep(step, turn.reasoning, response.text, aside.aside_calls(planned, answers)))
+    for item, answer in zip(planned, answers):
+        self._state.native_messages.append(
+            tool_message(item.request.call_id, answer) if self._state.native_tools else _text_result(item.request, answer)
+        )
+    _persist_native_conversation(self)
     # A response whose calls all failed to parse ran nothing, but it still
     # costs a step: otherwise a model repeating a broken call never meets
     # the budget.
@@ -1463,22 +1514,9 @@ def _call_answer(self, serial: int, outcome: _ActionOutcome) -> str:
 
 
 def _note_calls_not_run(self, not_run: list[str]) -> None:
-    """Tell a text-mode model which of its calls did not run, and why.
-
-    A native model reads it in each call's answer. A text-mode model sees
-    results only through the next prompt, where a call that never ran has no
-    result, and a later successful call clears the refusal it left behind.
-    """
-    if not not_run:
-        return
-    self._state.step_logs.append({"status": "calls_not_run", "reasons": not_run})
-    if self._state.native_tools:
-        return
-    pending = self._state.pending_instruction
-    fresh = [reason for reason in not_run if reason not in pending]
-    if fresh:
-        note = "Not every call of your last response ran: " + " ".join(fresh)
-        self._state.pending_instruction = f"{pending} {note}".strip()
+    """Log the calls that did not run; the model reads why in each call's own result."""
+    if not_run:
+        self._state.step_logs.append({"status": "calls_not_run", "reasons": not_run})
 
 
 def _command_log(command: AgentCommand) -> dict[str, Any]:

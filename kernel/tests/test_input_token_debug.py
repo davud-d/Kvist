@@ -10,8 +10,7 @@ def test_call_model_debug_prints_input_tokens(agent_factory):
 
     agent._call_model(
         model="mock-model",
-        system_prompt="you are a system prompt",
-        user_prompt="hello world",
+        conversation=[{"role": "system", "content": "you are a system prompt"}, {"role": "user", "content": "hello world"}],
         usage_kind="step",
     )
 

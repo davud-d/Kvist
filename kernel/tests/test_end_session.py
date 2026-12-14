@@ -24,7 +24,7 @@ from kernel.sandbox.executor import SafeExecutor
 from kernel.protocol.frontend_protocol import FrontendChannel
 from kernel.protocol.parser import CommandValidationError, validate_action_args
 from kernel.session.session_store import run_session_op
-from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command
+from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command, request_text
 from kernel.tests.test_event_stdio_multi import _Collector, _ScriptedReader
 
 _INSULT = "you useless piece of junk"
@@ -76,7 +76,7 @@ def _turn(agent, goal, responses, role="coder"):
     prompts: list[str] = []
 
     def model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return responses[min(len(prompts) - 1, len(responses) - 1)]
 
     agent._call_action_model = model

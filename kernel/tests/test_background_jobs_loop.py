@@ -12,6 +12,7 @@ from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.session.session_events import JournalingUI
 from kernel.tests.test_background_jobs import _spawn_script, _spawn_until_cancelled, _wait_finished
 from kernel.tests.test_native_tools import ScriptedClient, _call, _response
+from kernel.tests.conftest import request_text
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +39,7 @@ def test_json_protocol_prompt_carries_new_job_output_once(agent_factory):
     prompts: list[str] = []
 
     def model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return "The server printed that it is listening."
 
     agent._call_action_model = model

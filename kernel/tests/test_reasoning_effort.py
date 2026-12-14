@@ -27,6 +27,10 @@ from kernel.config.user_config import get_saved_reasoning_effort, save_reasoning
 # ── scale / normalization ───────────────────────────────────────────────────
 
 
+def _conversation(system: str, user: str) -> list[dict]:
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 def test_default_effort_is_medium_and_in_scale():
     assert DEFAULT_EFFORT == "medium"
     assert DEFAULT_EFFORT in EFFORT_LEVELS
@@ -457,7 +461,7 @@ def test_create_json_completion_injects_the_level(agent_factory):
     client = FakeLLMClient(content='{"thought":"ok"}')
     agent.client = client
 
-    agent._call_model("gpt-test", "system", "user")
+    agent._call_model("gpt-test", _conversation("system", "user"))
 
     assert client.requests[0]["reasoning_effort"] == "high"
 
@@ -479,7 +483,7 @@ def test_reasoning_rejection_retries_without_it_and_keeps_warning(agent_factory)
     notices: list[str] = []
     agent._ui.print_notice = lambda message, level="info": notices.append(message)
 
-    out = agent._call_model("gpt-test", "system", "user")
+    out = agent._call_model("gpt-test", _conversation("system", "user"))
 
     assert out == '{"thought":"ok"}'
     assert len(agent.client.requests) == 2
@@ -550,8 +554,8 @@ def test_rejected_thinking_form_is_answered_with_the_other_form_and_keeps_effort
     agent._ui.print_notice = lambda message, level="info": notices.append(message)
 
     # The name list calls this model old, so the first request carries the budget form.
-    assert agent._call_model("claude-haiku-4-5", "system", "user") == '{"thought":"ok"}'
-    assert agent._call_model("claude-haiku-4-5", "system", "user") == '{"thought":"ok"}'
+    assert agent._call_model("claude-haiku-4-5", _conversation("system", "user")) == '{"thought":"ok"}'
+    assert agent._call_model("claude-haiku-4-5", _conversation("system", "user")) == '{"thought":"ok"}'
 
     requests = agent.client.requests
     # First guess (no style), the other form, then the remembered form at once.
@@ -564,7 +568,7 @@ def test_effort_is_dropped_only_when_both_forms_are_rejected(agent_factory, monk
     agent = _anthropic_agent(agent_factory, monkeypatch, accepts="neither")
     agent._ui.print_notice = lambda message, level="info": None
 
-    assert agent._call_model("claude-haiku-4-5", "system", "user") == '{"thought":"ok"}'
+    assert agent._call_model("claude-haiku-4-5", _conversation("system", "user")) == '{"thought":"ok"}'
 
     requests = agent.client.requests
     assert [r.get("thinking_style") for r in requests] == [None, "adaptive", None]
@@ -599,7 +603,7 @@ def test_history_signature_error_is_not_answered_by_dropping_effort(agent_factor
     agent.client = BadSignature()
 
     with pytest.raises(RuntimeError):
-        agent._call_model("claude-haiku-5-5", "system", "user")
+        agent._call_model("claude-haiku-5-5", _conversation("system", "user"))
 
     # Every attempt kept its effort and the other thinking form was never tried.
     assert agent.client.requests

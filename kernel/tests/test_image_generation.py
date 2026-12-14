@@ -13,7 +13,7 @@ from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.native_tools import tool_definition
 from kernel.protocol.parser import ALLOWED_ACTIONS
 from kernel.sandbox.executor import SafeExecutor
-from kernel.tests.conftest import NullUI, commands_from_response, make_command
+from kernel.tests.conftest import NullUI, commands_from_response, make_command, request_text
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
@@ -312,7 +312,7 @@ def test_the_turn_ends_while_the_picture_is_drawn_and_its_end_wakes_the_agent(ag
     replies = iter([
         '<tool_call>{"name": "generate_image", "arguments": {"prompt": "a red fox", "path": "fox"}}</tool_call>',
     ])
-    agent._call_action_model = lambda prompt: prompts.append(prompt) or next(replies, "Готово.")
+    agent._call_action_model = lambda prompt: prompts.append(request_text(prompt)) or next(replies, "Готово.")
 
     agent.control.begin()
     agent._run_loop("нарисуй лису", start_step=1)

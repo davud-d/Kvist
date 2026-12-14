@@ -11,6 +11,10 @@ from kernel.agent.agent_state import RunCancelled
 from kernel.tests.conftest import FakeLLMClient
 
 
+def _conversation(system: str, user: str) -> list[dict]:
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 def _raw(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
@@ -40,7 +44,7 @@ def test_session_records_calls_locally_without_enabling_training_export(agent_fa
     agent = agent_factory(stream=False, cache_enabled=False)
     agent._run_id = "run1"
 
-    agent._call_model("m", "system", "user", usage_kind="step", json_mode=False)
+    agent._call_model("m", _conversation("system", "user"), usage_kind="step", json_mode=False)
 
     assert getattr(agent, "_trajectory", None) is None
     path = tmp_path / ".kvist" / "sessions" / "default.exchanges.jsonl"
@@ -54,7 +58,7 @@ def test_text_call_keeps_the_exact_prompt_and_the_streamed_reasoning(agent_facto
     agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=True, verbose=False, cache_enabled=False)
     agent.client = _StreamingReasoningClient()
 
-    content = agent._call_model("m", "the system", "the task", usage_kind="step", json_mode=False)
+    content = agent._call_model("m", _conversation("the system", "the task"), usage_kind="step", json_mode=False)
 
     [call] = [record for record in trajectory.read_trajectory(path) if record["type"] == "call"]
     assert call["protocol"] == "text"
@@ -110,7 +114,7 @@ def test_interrupted_model_stream_keeps_the_received_text(agent_factory, tmp_pat
 
     agent.client.chat.completions.create = interrupted
     with pytest.raises(RunCancelled):
-        agent._call_model("m", "system", "task", usage_kind="step", json_mode=False)
+        agent._call_model("m", _conversation("system", "task"), usage_kind="step", json_mode=False)
 
     records = trajectory.read_trajectory(path)
     assert [record["type"] for record in records] == ["request", "call"]
@@ -129,7 +133,7 @@ def test_non_streaming_reasoning_is_kept(agent_factory, tmp_path, monkeypatch):
         )])
     )))
 
-    agent._call_model("m", "system", "user", usage_kind="step", json_mode=False)
+    agent._call_model("m", _conversation("system", "user"), usage_kind="step", json_mode=False)
 
     [call] = [record for record in trajectory.read_trajectory(path) if record["type"] == "call"]
     assert call["response"]["reasoning"] == "because"
@@ -139,8 +143,8 @@ def test_a_message_sent_again_is_stored_once(agent_factory, tmp_path, monkeypatc
     agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=False, cache_enabled=False)
     agent.client = FakeLLMClient(content="ok")
 
-    agent._call_model("m", "same system", "first", usage_kind="step", json_mode=False)
-    agent._call_model("m", "same system", "second", usage_kind="step", json_mode=False)
+    agent._call_model("m", _conversation("same system", "first"), usage_kind="step", json_mode=False)
+    agent._call_model("m", _conversation("same system", "second"), usage_kind="step", json_mode=False)
 
     stored = [record["message"] for record in _raw(path) if record["type"] == "message"]
     assert [message["content"] for message in stored] == ["same system", "first", "second"]
@@ -153,7 +157,7 @@ def test_secrets_are_redacted_in_the_record(agent_factory, tmp_path, monkeypatch
     agent.client = FakeLLMClient(content="ok")
     secret = "sk-proj-" + "a" * 24
 
-    agent._call_model("m", "system", f"the key is {secret}", usage_kind="step", json_mode=False)
+    agent._call_model("m", _conversation("system", f"the key is {secret}"), usage_kind="step", json_mode=False)
 
     assert secret not in path.read_text(encoding="utf-8")
 
@@ -190,8 +194,8 @@ def test_an_unwritable_folder_costs_the_record_not_the_call(agent_factory, tmp_p
     agent._ui.debug_print = said.append
     agent.client = FakeLLMClient(content="ok")
 
-    assert agent._call_model("m", "system", "one", usage_kind="step", json_mode=False) == "ok"
-    assert agent._call_model("m", "system", "two", usage_kind="step", json_mode=False) == "ok"
+    assert agent._call_model("m", _conversation("system", "one"), usage_kind="step", json_mode=False) == "ok"
+    assert agent._call_model("m", _conversation("system", "two"), usage_kind="step", json_mode=False) == "ok"
 
     assert len([line for line in said if line.startswith("[trajectory]")]) == 1
 

@@ -219,7 +219,8 @@ def _native_later(agent, tmp_path):
 
 
 def _text_step(agent, tmp_path):
-    call_action_model(agent, "the runtime prompt")
+    system = build_role_system_prompt(agent, "coder")
+    call_action_model(agent, [{"role": "system", "content": system}, {"role": "user", "content": "the runtime prompt"}])
 
 
 def _chat_turn(agent, tmp_path):
@@ -367,102 +368,6 @@ def test_the_chat_system_prompt_is_split_at_its_style(tmp_path):
 
 
 # ── The text protocol's system prompt, byte for byte between steps ───────────
-
-
-def _text_systems(sdk: _Sdk) -> list[str]:
-    return ["".join(block["text"] for block in request["system"]) for request in sdk.requests]
-
-
-def test_three_text_steps_send_the_same_system_even_after_the_instructions_and_the_plan_phase_changed(tmp_path):
-    agent, sdk = _agent(tmp_path)
-    instructions = tmp_path / instructions_filename("coder")
-    instructions.write_text("# Project\n\nUse tabs.\n", encoding="utf-8")
-
-    call_action_model(agent, "step one")
-    instructions.write_text("# Project\n\nUse spaces, and run the linter.\n", encoding="utf-8")
-    agent._state.plan_phase = "planning"
-    call_action_model(agent, "step two")
-    agent._state.plan_phase = ""
-    call_action_model(agent, "step three")
-
-    first, second, third = _text_systems(sdk)
-    assert first == second == third
-    assert "Use tabs." in first
-    assert "Use spaces" not in first
-
-
-def test_the_plan_section_is_the_one_the_run_started_with(tmp_path):
-    agent, sdk = _agent(tmp_path)
-    agent._state.plan_phase = "planning"
-
-    call_action_model(agent, "step one")
-    agent._state.plan_phase = ""
-    call_action_model(agent, "step two")
-
-    first, second = _text_systems(sdk)
-    assert first == second
-    assert "plan mode" in first
-
-
-def test_the_next_run_picks_up_what_changed_in_the_instructions(tmp_path):
-    from kernel.agent.agent_runtime import reset_run_state
-
-    agent, sdk = _agent(tmp_path)
-    instructions = tmp_path / instructions_filename("coder")
-    instructions.write_text("# Project\n\nUse tabs.\n", encoding="utf-8")
-    call_action_model(agent, "step one")
-    instructions.write_text("# Project\n\nUse spaces.\n", encoding="utf-8")
-
-    reset_run_state(agent)
-    agent._state.current_agent_role = "coder"
-    call_action_model(agent, "first step of the next run")
-
-    first, second = _text_systems(sdk)
-    assert "Use tabs." in first
-    assert "Use spaces." in second
-
-
-def test_a_change_of_role_or_of_model_builds_the_system_again(tmp_path, monkeypatch):
-    agent, sdk = _agent(tmp_path)
-    built: list[str] = []
-    real = agent_model.build_role_system_prompt
-    monkeypatch.setattr(agent_model, "build_role_system_prompt", lambda self, role, **kw: built.append(role) or real(self, role, **kw))
-
-    call_action_model(agent, "one")
-    call_action_model(agent, "two")
-    agent._state.current_agent_role = "reader"
-    call_action_model(agent, "three")
-    call_action_model(agent, "four")
-    agent._state.selected_action_model = "claude-opus-5-5"
-    call_action_model(agent, "five")
-
-    assert built == ["coder", "reader", "reader"]
-
-
-def test_leaving_the_native_channel_builds_the_text_system_once_and_it_stays_the_same(tmp_path, monkeypatch):
-    from kernel.agent.agent_runtime import _leave_native_tools
-
-    agent, sdk = _agent(tmp_path)
-    agent._state.selected_action_model = MODEL
-    native_system = build_role_system_prompt(agent, "coder", native_tools=True)
-    agent._state.native_tools = True
-    agent._state.native_messages = [{"role": "system", "content": native_system}]
-    built: list[bool] = []
-    real = system_prompt.build_role_system_prompt
-    monkeypatch.setattr(
-        agent_model, "build_role_system_prompt",
-        lambda self, role, **kw: built.append(kw.get("native_tools", False)) or real(self, role, **kw),
-    )
-
-    _leave_native_tools(agent, RuntimeError("tools are not supported"))
-    call_action_model(agent, "text one")
-    call_action_model(agent, "text two")
-    call_action_model(agent, "text three")
-
-    first, second, third = _text_systems(sdk)
-    assert first == second == third
-    assert first != native_system
-    assert built == [False]
 
 
 def test_the_static_part_of_the_runtime_prompt_is_the_same_on_every_step_of_a_run(tmp_path):

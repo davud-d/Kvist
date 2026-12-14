@@ -29,7 +29,7 @@ from kernel.protocol.parser import (
 )
 from kernel.sandbox.executor import SafeExecutor
 from kernel.session.session_usage import UsageTotals
-from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command
+from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command, request_text
 from kernel.tests.conftest import adopt_kvist
 from kernel.tests.test_event_stdio_multi import _Collector, _ScriptedReader
 from kernel.tests.test_plan_mode import PlanUI
@@ -496,7 +496,7 @@ def scripted_run(agent: LocalAgent, responses: list[str], goal: str = TASK) -> t
     prompts: list[str] = []
 
     def model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return responses[min(len(prompts) - 1, len(responses) - 1)]
 
     agent._call_action_model = model

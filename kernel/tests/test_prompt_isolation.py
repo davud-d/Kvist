@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from kernel.agent import system_prompt
-from kernel.agent.agent_model import call_action_model
 from kernel.agent.system_prompt import _load_constitution, _load_role_prompt, build_role_system_prompt, tag_sections
 from kernel.config.user_config import get_style_options, style_slug
 
@@ -18,8 +17,7 @@ def _en(text: str) -> str:
     return localized_examples(text, "en")
 
 
-def test_action_model_uses_current_agent_role_prompt(tmp_path):
-    captured = {}
+def test_action_system_prompt_uses_current_agent_role_prompt(tmp_path):
 
     class Agent:
         config = SimpleNamespace(provider="openai", fast_model="fast", smart_model="smart", voice_mode=False)
@@ -40,19 +38,13 @@ def test_action_model_uses_current_agent_role_prompt(tmp_path):
 
         def _prefer_smart_model(self):
             return False
-        
-        def _call_model(self, model, system_prompt, user_prompt, **kwargs):
-            captured["model"] = model
-            captured["system_prompt"] = system_prompt
-            captured["user_prompt"] = user_prompt
-            return "{}"
 
-    call_action_model(Agent(), "test task")
+    captured_prompt = build_role_system_prompt(Agent(), "devops")
 
     # build_role_system_prompt narrows: constitution, role prompt, then the
     # selected style and this workspace's instructions. So the role prompt is
     # neither the prefix nor the whole system prompt.
-    system_prompt = captured["system_prompt"]
+    system_prompt = captured_prompt
     assert system_prompt.startswith("<constitution>\n" + tag_sections(_en(_load_constitution())))
     assert tag_sections(_en(_load_role_prompt("devops"))) in system_prompt
     assert tag_sections(_en(_load_role_prompt("coder"))) not in system_prompt

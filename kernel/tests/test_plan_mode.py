@@ -11,7 +11,7 @@ from kernel.agent.system_prompt import build_role_system_prompt
 from kernel.agent.agent_state import PLAN_APPROVED, PLAN_OFFERED, PLAN_PLANNING, AgentConfig
 from kernel.sandbox.executor import SafeExecutor
 from kernel.protocol.parser import CommandValidationError, validate_action_args
-from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command
+from kernel.tests.conftest import FakeLLMClient, NullPerfLogger, NullUI, make_command, request_text
 
 _REASON = "Two designs fit, and they differ in what breaks."
 _PLAN = "## Goal\nAdd retries.\n\n## Key changes\n- retry in client.py"
@@ -286,7 +286,7 @@ def _run(tmp_path, monkeypatch, ui, responses, goal="create hello.py that prints
     prompts: list[str] = []
 
     def model(prompt: str) -> str:
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return responses[min(len(prompts) - 1, len(responses) - 1)]
 
     agent._call_action_model = model
@@ -309,9 +309,9 @@ def test_a_run_writes_nothing_until_the_plan_is_accepted(tmp_path, monkeypatch):
 
     assert (tmp_path / "hello.py").read_text() == "print('hello')\n"
     assert ui.plans == [_PLAN]
-    assert "plan mode" in prompts[1]
+    assert "Files are read-only now" in prompts[1]
     assert "files stay read-only" in prompts[2].lower() or "read-only" in prompts[2].lower()
-    assert f"approved plan:\n{_PLAN}" in prompts[3]
+    assert "The person accepted the plan" in prompts[3]
     assert result == "Created hello.py."
     assert agent._session_history[-1]["plan_outcome"] == "approved"
 
@@ -423,7 +423,7 @@ def test_json_plan_tools_update_then_cancel_and_release_the_task(tmp_path, monke
         responses = [json.dumps(value) for value in objects]
     agent, result, prompts = _run(tmp_path, monkeypatch, PlanUI(), responses, goal="Cancel this task")
 
-    assert "approved plan:\nNew implementation approach" in prompts[1]
+    assert '"plan": "New implementation approach"' in prompts[1]
     assert result == "Task cancelled. The person asked to cancel"
     assert agent._state.task_cancelled
     assert agent._peek_checkpoint() is None
@@ -444,7 +444,7 @@ def test_clarification_forbids_writes_without_discarding_task_context(tmp_path, 
     ])
 
     def model(prompt):
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return next(responses)
 
     agent._call_action_model = model

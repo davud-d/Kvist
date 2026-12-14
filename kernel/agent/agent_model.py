@@ -33,7 +33,6 @@ from kernel.context.context_budget import (
     learned_budget_for,
     note_input_overflow,
 )
-from kernel.context.context_utils import trim_history
 from kernel.agent.system_prompt import (
     build_role_system_prompt,
 )
@@ -69,6 +68,7 @@ from kernel.agent.native_tools import (
     NativeTurn,
     ToolCall,
     compact_history,
+    text_protocol_messages,
     decode_arguments,
     native_role_prompt,
     request_messages,
@@ -337,37 +337,13 @@ def resolve_action_model(self) -> str:
     return preferred_model or self._select_action_model_for_run()
 
 
-def text_system_prompt(self, role: str, model: str) -> str:
-    """The text protocol's system prompt, built once per run, role and model.
-
-    A provider's prompt cache needs the same bytes at every step, and the
-    builder reads the instruction file, the style files and the plan phase
-    afresh on each call. An edit to KVIST.md or a style file mid-run therefore
-    takes effect with the next run, and the plan section is the one the run
-    started with, as in the native channel, which builds its prompt once.
-    """
-    state = self._state
-    key = (role, model)
-    if getattr(state, "text_system_key", None) != key:
-        state.text_system_prompt = build_role_system_prompt(self, role)
-        state.text_system_key = key
-    return state.text_system_prompt
-
-
-def call_action_model(self, prompt: str) -> str:
+def call_action_model(self, messages: list[dict[str, Any]]) -> str:
+    """One text-protocol step: the whole stored conversation in, the response text out."""
     preferred_model = resolve_action_model(self)
-    role = getattr(self._state, "current_agent_role", "coder")
-    system_prompt = text_system_prompt(self, role, preferred_model)
     self._retries_exhausted = False
     started = time.monotonic()
     try:
-        content = self._call_model(
-            model=preferred_model,
-            system_prompt=system_prompt,
-            user_prompt=prompt,
-            usage_kind="step",
-            json_mode=False,
-        )
+        content = self._call_model(preferred_model, messages, usage_kind="step", json_mode=False)
     except RunCancelled:
         # Not a model error: don't mark retries exhausted, just propagate.
         raise
@@ -1202,11 +1178,20 @@ def _emit_usage(
     )
 
 
+def fit_conversation(self, conversation: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The conversation as one text request carries it, shortened only when it outgrows the model."""
+    compact_history(conversation, self._count_tokens, int(context_token_limit(self) / self._context_ledger.scale))
+    # Nothing to elide yet: the opening prompt is all there is to shorten.
+    if len(conversation) == 2:
+        opening = self._trim_prompt_to_token_limit(conversation[0]["content"], conversation[1]["content"])
+        conversation[1] = {**conversation[1], "content": opening}
+    return text_protocol_messages(conversation)
+
+
 def call_model(
     self,
     model: str,
-    system_prompt: str,
-    user_prompt: str,
+    conversation: list[dict[str, Any]],
     *,
     usage_kind: str = "model",
     json_mode: bool = True,
@@ -1214,28 +1199,24 @@ def call_model(
     """One model call. ``json_mode`` asks a provider that supports it for a
     JSON object; the action loop turns it off, since a v2 response is text
     with <tool_call> blocks, which JSON mode would make impossible."""
-    trimmed_prompt = self._trim_prompt_to_token_limit(system_prompt, user_prompt)
-    messages: list[ChatCompletionMessageParam] = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": trimmed_prompt},
-    ]
-    messages = trim_history(messages, max_recent=4)
+    messages = fit_conversation(self, conversation)
 
     # Reset so a non-thinking step never inherits the previous step's timing.
     self._last_reasoning_seconds = 0.0
     self._last_reasoning_text = ""
 
-    # ── context metrics (computed once) ──────────────────────────
-    _prompt_chars = len(system_prompt) + len(trimmed_prompt)
-    _system_tokens = self._count_tokens(system_prompt)
-    _prompt_tokens = self._count_tokens(trimmed_prompt)
-    _input_tokens = _system_tokens + _prompt_tokens
+    def measure() -> tuple[int, int]:
+        return (
+            sum(len(message["content"]) for message in messages),
+            sum(self._count_tokens(message["content"]) for message in messages),
+        )
+
+    _prompt_chars, _input_tokens = measure()
     _estimated_tokens = _prompt_chars // 4
-    _history_size_kb = sys.getsizeof(trimmed_prompt) / 1024.0
+    _history_size_kb = _prompt_chars / 1024.0
     self._ui.debug_print(
         f"[tokens] step={getattr(self, '_current_step', 0)} kind={usage_kind} "
-        f"input={_input_tokens} (system={_system_tokens}, prompt={_prompt_tokens}), "
-        f"chars={_prompt_chars}"
+        f"input={_input_tokens}, messages={len(messages)}, chars={_prompt_chars}"
     )
 
     models_to_try = list(
@@ -1364,28 +1345,18 @@ def call_model(
                 if wait_out_usage_limit(self, error):
                     continue
                 if is_context_overflow_error(error):
-                    shrunk = _shrink_prompt_after_overflow(
-                        self,
-                        model=current_model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        attempted_tokens=_input_tokens,
+                    budget = note_input_overflow(current_model, _input_tokens)
+                    self._ui.print_error(
+                        f"{current_model}: the provider refused a prompt of ~{_input_tokens} tokens. "
+                        f"Retrying within {budget}; set AGENT_MAX_CONTEXT_TOKENS to pin a budget."
                     )
+                    refused_chars = _prompt_chars
+                    messages = fit_conversation(self, conversation)
+                    _prompt_chars, _input_tokens = measure()
                     # An overflow is deterministic, so a retry is worth paying
-                    # for only on a prompt that actually got smaller. It may not
-                    # have: the system prompt is never trimmed, and a learned
-                    # cap is keyed to the model that was refused, which is not
-                    # always the one whose budget the trimmer consults.
-                    if len(shrunk) >= len(trimmed_prompt):
+                    # for only on a prompt that actually got smaller.
+                    if _prompt_chars >= refused_chars:
                         break
-                    trimmed_prompt = shrunk
-                    messages = [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": trimmed_prompt},
-                    ]
-                    _prompt_tokens = self._count_tokens(trimmed_prompt)
-                    _input_tokens = _system_tokens + _prompt_tokens
-                    _prompt_chars = len(system_prompt) + len(trimmed_prompt)
                     continue
                 if not _should_retry_model_error(error):
                     break
@@ -2278,23 +2249,6 @@ def is_context_overflow_error(error: Exception) -> bool:
     if any(marker in message for marker in _RATE_LIMIT_MARKERS):
         return False
     return any(marker in message for marker in _CONTEXT_OVERFLOW_MARKERS)
-
-
-def _shrink_prompt_after_overflow(
-    self,
-    *,
-    model: str,
-    system_prompt: str,
-    user_prompt: str,
-    attempted_tokens: int,
-) -> str:
-    """Learn the model's real ceiling from its rejection and re-trim to it."""
-    budget = note_input_overflow(model, attempted_tokens)
-    self._ui.print_error(
-        f"{model}: the provider refused a prompt of ~{attempted_tokens} tokens. "
-        f"Retrying within {budget}; set AGENT_MAX_CONTEXT_TOKENS to pin a budget."
-    )
-    return self._trim_prompt_to_token_limit(system_prompt, user_prompt)
 
 
 # Anything further off than a day is reported, not slept through: the person decides what to do with that.

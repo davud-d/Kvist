@@ -9,7 +9,7 @@ from kernel.plugins.grants import GrantStore
 from kernel.plugins.registry import SkillRegistry
 from kernel.sandbox.redaction import DEFANGED_TAG
 from kernel.plugins.resources import Owner
-from kernel.tests.conftest import NullUI
+from kernel.tests.conftest import NullUI, request_text
 from kernel.tests.skill_fixtures import (
     ECHO_TOOL, grant_all, install, requires_runner, requires_skill_platform, write_skill,
 )
@@ -66,7 +66,7 @@ def _script(agent, responses):
     queue = list(responses)
 
     def fake(prompt):
-        prompts.append(prompt)
+        prompts.append(request_text(prompt))
         return queue.pop(0) if queue else "All done."
 
     agent._call_action_model = fake

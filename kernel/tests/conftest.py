@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from rich.text import Text
 
+from kernel.agent.native_tools import text_protocol_messages
 from kernel.agent.agent import LocalAgent
 from kernel.agent.agent_state import AgentConfig
 from kernel.sandbox.executor import SafeExecutor
@@ -434,3 +435,8 @@ def commands_from_response(text: str, language: str = "en") -> list[AgentCommand
 
 def make_command(action_type: str, args: dict, plan_step: str = "inspect", text: str = "") -> AgentCommand:
     return AgentCommand(plan_step=plan_step, action=Action(type=action_type, args=args), text=text)
+
+
+def request_text(messages: list[dict]) -> str:
+    """Everything a text-protocol request carries besides the system prompt."""
+    return "\n\n".join(message["content"] for message in text_protocol_messages(messages)[1:])

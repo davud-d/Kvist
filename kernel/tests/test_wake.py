@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from kernel.tests.test_background_jobs import _spawn_script, _spawn_until_cancelled, _wait_finished
-from kernel.tests.conftest import NullUI
+from kernel.tests.conftest import NullUI, request_text
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +32,7 @@ def _agent(agent_factory, prompts: list[str], *, listener: _Listener | None):
     agent._state.current_agent_role = "coder"
     agent._state.response_language = "ru"
     agent._last_response_language = "ru"
-    agent._call_action_model = lambda prompt: prompts.append(prompt) or "Готово."
+    agent._call_action_model = lambda prompt: prompts.append(request_text(prompt)) or "Готово."
     agent.wake_listener = listener
     return agent
 

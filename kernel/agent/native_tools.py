@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
 """The action protocol offered as a provider's native tools.
 
-A run on a model that calls tools natively keeps one growing conversation —
-the task, each response's calls, their results — instead of a prompt rebuilt
-from scratch every step. Everything past the model call is shared with the
-text-mode protocol: a response's calls become the same call requests, pass
-the same validation and run through the same guards.
+A run keeps one growing conversation — the task, each response's calls, their
+results — and only ever appends to it, so the provider's prompt cache holds. A
+model that calls tools natively gets it as it is stored; the text protocol gets
+the same conversation with the results folded into user messages
+(``text_protocol_messages``). Everything past the model call is shared: a
+response's calls become the same call requests, pass the same validation and run
+through the same guards.
 """
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import Any, Callable, Iterable
 
 from kernel.llm.anthropic_wire import THINKING_KEY
@@ -742,6 +745,29 @@ def drop_thinking_blocks(messages: list[dict[str, Any]]) -> int:
         if message.pop(THINKING_KEY, None) is not None:
             dropped += 1
     return dropped
+
+
+TEXT_RESULTS_HEADER = "(Runtime: the results of your last response's calls, in call order. This is not the person speaking.)"
+
+
+def text_protocol_messages(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """A stored conversation as the text protocol sends it: one response's results share a user message.
+
+    Results are stored as ``tool`` messages in both protocols, so compaction and
+    /resume treat them alike; only the request differs. A result the executor
+    wrote names its own call; the runtime's own refusals get the name added.
+    """
+    wire: list[dict[str, str]] = []
+    for is_result, group in groupby(messages, key=lambda message: message["role"] == "tool"):
+        if not is_result:
+            wire.extend({"role": message["role"], "content": message["content"]} for message in group)
+            continue
+        blocks = [
+            message["content"] if message["content"].startswith("<UNTRUSTED") else f"{message['name']}: {message['content']}"
+            for message in group
+        ]
+        wire.append({"role": "user", "content": "\n\n".join([TEXT_RESULTS_HEADER, *blocks])})
+    return wire
 
 
 def request_messages(

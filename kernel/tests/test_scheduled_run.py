@@ -10,6 +10,7 @@ from kernel.agent import scheduled_report
 from kernel.agent.agent_context import render_session_history
 from kernel.agent.scheduler import Scheduler
 from kernel.sandbox.approvals import DenyApprovalGate
+from kernel.tests.conftest import request_text
 
 NOW = datetime(2026, 10, 19, 9, 59)
 
@@ -48,7 +49,7 @@ def test_the_run_is_clean_and_its_report_is_copied_back(agent_factory, clock):
     seen: dict = {}
 
     def model(prompt: str) -> str:
-        seen["prompt"] = prompt
+        seen["prompt"] = request_text(prompt)
         seen["session"] = agent.current_session
         seen["unattended"] = agent.unattended
         seen["gate"] = agent.executor.approvals
