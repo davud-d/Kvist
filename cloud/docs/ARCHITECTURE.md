@@ -415,7 +415,7 @@ Where the brief left a choice open, the simple option was taken and written down
     an email provider is outside the MVP.
 16. **`font-display: optional`**, unlike the landing's `swap`. On slow 3G a late swap moved the
     largest paint by seconds and reflowed the page; now the first visit may render in the system
-    monospace and the next one in Kvist Mono from the cache.
+    sans serif and the next one in Golos Text from the cache.
 17. **The app shell carries the first screen's data** (`<script id="boot" type="application/json">`):
     the person, subscription, billing settings, key summary, providers. It saves one or two round
     trips; a later screen inside the app asks the API as usual.

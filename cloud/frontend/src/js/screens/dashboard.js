@@ -53,6 +53,7 @@ function forecastLine(forecast) {
 
 function hoursCard(view, config, refresh, announce, forecast) {
   const total = view.plan_seconds;
+  const left = percentLeft(view.balance_seconds, total);
   const buy = h("button.btn.ghost", { type: "button",
     text: t("dashboard.buyHoursCharge", { h: config.hour_pack.hours,
       p: chargeLabel(config, "hours", config.hour_pack.price_usd) }) });
@@ -76,9 +77,10 @@ function hoursCard(view, config, refresh, announce, forecast) {
   return h("section.card", { "aria-labelledby": "hours-title" },
     h("div.spread", {}, h("h2.h3", { id: "hours-title" }, t("dashboard.hoursTitle")),
       h("span.small", {}, t("dashboard.periodEnds", { date: shortDate(view.period_end, locale()) }))),
-    h("p", {}, t("dashboard.hoursLeft", { left: hoursMinutes(view.balance_seconds, t), total: hoursMinutes(total, t) })),
-    h("div.bar", { role: "img", "aria-label": `${percentLeft(view.balance_seconds, total)}%` },
-      h("i", { style: `width:${percentLeft(view.balance_seconds, total)}%` })),
+    h("div.balance", {},
+      h("span.balance-ring", { style: `--left:${left}%` }, `${left}%`),
+      h("p.small", {}, h("strong", {}, hoursMinutes(view.balance_seconds, t)),
+        t("dashboard.hoursTotal", { total: hoursMinutes(total, t) }))),
     forecastLine(forecast),
     view.purchased_seconds > 0
       ? h("p.small", {}, t("dashboard.purchased", { h: hoursMinutes(view.purchased_seconds, t) }))
@@ -183,16 +185,15 @@ function machineCard(machines, own, reload) {
       : h("p.dim", {}, own ? t("dashboard.noRemoteMachine") : t("dashboard.noMachine")));
 }
 
-function tasksCard(tasks, navigate) {
+function tasksCard(tasks) {
   return h("section.card", { "aria-labelledby": "tasks-title" },
-    h("div.spread", {}, h("h2.h3", { id: "tasks-title" }, t("dashboard.tasksTitle")),
-      workspaceLink("chip", t("nav.newTask"), navigate)),
+    h("h2.h3", { id: "tasks-title" }, t("dashboard.tasksTitle")),
     tasks.length
       ? h("ul.list", {}, tasks.slice(0, 20).map((task) => h("li", {},
           h("div.spread", {}, h("a.title", { href: `/tasks/${task.id}`, "data-link": "" }, task.title || task.goal.split("\n")[0]),
             taskPill(task.status)),
           h("p.meta", {}, `${dateTime(task.created_at, locale())} · ${hoursMinutes(task.used_seconds, t)}`))))
-      : emptyBox(t("dashboard.noTasks"), workspaceLink("btn", t("dashboard.firstTask"), navigate)));
+      : emptyBox(t("dashboard.noTasks")));
 }
 
 // Under a minute the shown value is 0, and "−0" would read as a glitch.
@@ -249,24 +250,26 @@ export async function dashboardScreen(root, { navigate }) {
       periodEnd: view.period_end,
       lowerable: view.plan === "pro" || view.plan === "max",
     });
-    replace(root, h("div.stack-lg", {},
+    replace(root, h("div.spread.dashboard-heading", {},
       h("h1.h2", {}, t("dashboard.title")),
-      view.trial_reminder
-        ? h("div.banner.warn", { role: "status" },
-            h("p", {}, t("dashboard.trialBanner", { price: view.price_after_trial_usd })),
-            h("p", {}, h("a.inline", { href: "/settings", "data-link": "" }, t("dashboard.toSettings"))))
-        : null,
-      view.own_machine ? remoteCard(view, machines, reload) : hoursCard(view, config, reload, announce, forecast),
-      searchCard(searches, config, reload, announce),
-      machineCard(machines, view.own_machine, reload),
-      tasksCard(tasks, navigate),
-      feedCard(ledgerView.feed, reload),
-      h("section.card", {}, h("h2.h3", {}, t("dashboard.keyTitle")),
-        h("p.row", {}, key.set
-          ? modelLine(key)
-          : t("dashboard.keyNone"),
-          h("a.inline", { href: "/settings", "data-link": "" }, t("common.change")))),
-      announce));
+      workspaceLink("btn", t(tasks.length ? "nav.newTask" : "dashboard.firstTask"), navigate)),
+      h("div.dashboard", {},
+        view.trial_reminder
+          ? h("div.banner.warn", { role: "status" },
+              h("p", {}, t("dashboard.trialBanner", { price: view.price_after_trial_usd })),
+              h("p", {}, h("a.inline", { href: "/settings", "data-link": "" }, t("dashboard.toSettings"))))
+          : null,
+        h("div.dashboard-column", {},
+          tasksCard(tasks),
+          feedCard(ledgerView.feed, reload)),
+        h("div.dashboard-column", {},
+          view.own_machine ? remoteCard(view, machines, reload) : hoursCard(view, config, reload, announce, forecast),
+          searchCard(searches, config, reload, announce),
+          machineCard(machines, view.own_machine, reload),
+          h("section.card", {}, h("h2.h3", {}, t("dashboard.keyTitle")),
+            h("p.row", {}, key.set ? modelLine(key) : t("dashboard.keyNone"),
+              h("a.inline", { href: "/settings", "data-link": "" }, t("common.change")))))),
+      announce);
   };
   const reload = () => load().catch((error) => replace(root, errorBox(error, reload)));
   replace(root, skeleton(3), h("span.skeleton.block"), skeleton(4));

@@ -302,7 +302,7 @@ local-провайдер с настоящим раннером, воронка 
 ## Лицензия
 
 GNU AGPL v3 или новее, см. [LICENSE](LICENSE) и [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
-Шрифт Kvist Mono (подмножество JetBrains Mono) — под SIL OFL, `frontend/src/fonts/OFL.txt`.
+Страницы кабинета используют подмножество шрифта Golos Text из рабочего места. Лицензия SIL OFL в `workspace/fonts/OFL-golostext.txt`.
 
 ## Вход через Google и отправка сообщений
 

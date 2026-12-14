@@ -294,7 +294,7 @@ real Kvist core; deselect it with `-m "not real_core"` when the core's environme
 ## Licence
 
 GNU AGPL v3 or later, see [LICENSE](LICENSE) and [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
-The Kvist Mono font (a JetBrains Mono subset) is under the SIL OFL, `frontend/src/fonts/OFL.txt`.
+The account pages use a subset of the workspace’s Golos Text font under the SIL OFL, `workspace/fonts/OFL-golostext.txt`.
 
 ## Google sign-in and outgoing messages
 

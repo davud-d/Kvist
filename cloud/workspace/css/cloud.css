@@ -48,6 +48,11 @@
 .notice::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--asks); }
 .notice.error { background: var(--err-soft); }
 .notice.error::before { background: var(--err); }
-.notice-text { flex: 1; min-width: 0; }
+.notice-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .notice .btn { min-height: 30px; padding-block: 4px; background: var(--surface); }
 .notice .btn.flat { background: transparent; padding: 4px 6px; }
+@media (max-width: 600px) {
+  .notice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s2); }
+  .notice .btn.flat { grid-column: 3; grid-row: 1; }
+  .notice .btn:not(.flat) { grid-column: 2 / -1; justify-self: start; white-space: normal; }
+}

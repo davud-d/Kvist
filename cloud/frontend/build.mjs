@@ -14,11 +14,9 @@ const DIST = new URL("./dist/", import.meta.url);
 const WORKSPACE = new URL("../workspace/", import.meta.url);
 const MOBILE = new URL("../mobile/", import.meta.url);
 const BUDGET_BYTES = 100 * 1024;
-const FONTS = {
-  latin: ["kvist-mono-latin-400.woff2", "kvist-mono-latin-700.woff2"],
-  cyrillic: ["kvist-mono-cyrillic-400.woff2", "kvist-mono-cyrillic-700.woff2"],
-};
-
+// pyftsubset ../workspace/fonts/GolosText.woff2 --no-hinting --flavor=woff2 --output-file=src/fonts/golos-ui.woff2
+//   --unicodes=U+0020-007E,U+00A0-00BF,U+0401,U+0410-044F,U+0451,U+2116,U+2000-206F,U+20AC,U+20BD,U+2212
+const FONT = "golos-ui.woff2";
 const read = (name) => readFileSync(new URL(name, SRC), "utf8");
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -38,7 +36,8 @@ function shell(styles, lang) {
 <title>Kvist Cloud</title>
 <meta name="description" content="${esc(t.meta.description)}">
 <meta name="robots" content="noindex">
-<link rel="icon" href="data:,">
+<link rel="icon" href="/workspace/icon.svg">
+<script src="/workspace/js/appearance.js"></script>
 <style>${styles}</style>
 <script type="module" src="/assets/app.js"></script>
 <script id="boot" type="application/json">null</script>
@@ -56,11 +55,6 @@ function gz(text) {
   return gzipSync(Buffer.from(text)).length;
 }
 
-function fontBytes(scripts) {
-  return scripts.flatMap((script) => FONTS[script]).reduce(
-    (total, name) => total + readFileSync(new URL(`fonts/${name}`, SRC)).length, 0);
-}
-
 async function buildOnce() {
   const problems = [...checkLocales(new URL("i18n/", SRC)), ...checkLocales(new URL("i18n/", SRC), "admin."), ...checkContrast(new URL("tokens.css", SRC)).failures];
   if (problems.length) throw new Error(`gates failed:\n${problems.join("\n")}`);
@@ -68,15 +62,17 @@ async function buildOnce() {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(new URL("assets/fonts/", DIST), { recursive: true });
   cpSync(new URL("gmail.svg", SRC), new URL("assets/gmail.svg", DIST));
-  for (const name of [...FONTS.latin, ...FONTS.cyrillic, "OFL.txt"]) {
-    cpSync(new URL(`fonts/${name}`, SRC), new URL(`assets/fonts/${name}`, DIST));
-  }
+  cpSync(new URL(`fonts/${FONT}`, SRC), new URL(`assets/fonts/${FONT}`, DIST));
+  cpSync(new URL("fonts/OFL-golostext.txt", WORKSPACE), new URL("assets/fonts/OFL.txt", DIST));
+  const fontBytes = readFileSync(new URL(`fonts/${FONT}`, SRC)).length;
+  const appearanceBytes = readFileSync(new URL("js/appearance.js", WORKSPACE)).length;
   // The workspace page is plain files (no bundler), served as they are under /workspace.
   cpSync(WORKSPACE, new URL("workspace/", DIST), { recursive: true, filter: (from) => !/\/(tests|node_modules)(\/|$)/.test(from) });
   // The phone app is plain files too, served under /m.
   cpSync(MOBILE, new URL("mobile/", DIST), { recursive: true, filter: (from) => !/\/(tests|node_modules|package(-lock)?\.json)(\/|$)/.test(from) });
   const styles = await css();
-  await build({
+  const { metafile } = await build({
+    metafile: true,
     entryPoints: [new URL("js/app.js", SRC).pathname],
     bundle: true,
     minify: true,
@@ -88,12 +84,20 @@ async function buildOnce() {
     chunkNames: "[name]-[hash]",
     legalComments: "none",
   });
-  const js = readFileSync(new URL("assets/app.js", DIST), "utf8");
+  // Include shared chunks loaded by app.js, but leave lazy screens out.
+  const initial = new Set(Object.keys(metafile.outputs).filter((file) => file.endsWith("/app.js")));
+  for (const file of initial) {
+    for (const entry of metafile.outputs[file].imports) {
+      if (entry.kind === "import-statement" && !entry.external) initial.add(entry.path);
+    }
+  }
+  const jsBytes = [...initial].reduce((bytes, file) => bytes + gz(readFileSync(file)), 0);
+  const iconBytes = gz(readFileSync(new URL("icon.svg", WORKSPACE)));
   const report = [];
   for (const lang of ["en", "ru"]) {
     const html = shell(styles, lang);
     writeFileSync(new URL(`app.${lang}.html`, DIST), html);
-    report.push([`app (${lang})`, gz(html) + gz(js) + fontBytes(lang === "ru" ? ["latin", "cyrillic"] : ["latin"])]);
+    report.push([`app (${lang})`, gz(html) + iconBytes + jsBytes + fontBytes + appearanceBytes]);
   }
   const pricing = new URL("pricing.mjs", SRC);
   if (existsSync(pricing)) {
@@ -102,14 +106,14 @@ async function buildOnce() {
     for (const lang of ["en", "ru"]) {
       const html = renderPricing(JSON.parse(read(`i18n/${lang}.json`)), plans, styles);
       writeFileSync(new URL(`pricing.${lang}.html`, DIST), html);
-      report.push([`pricing (${lang})`, gz(html) + fontBytes(lang === "ru" ? ["latin", "cyrillic"] : ["latin"])]);
+      report.push([`pricing (${lang})`, gz(html) + iconBytes + fontBytes]);
     }
   }
   const over = report.filter(([, bytes]) => bytes > BUDGET_BYTES);
   for (const [name, bytes] of report) {
     console.log(`${name.padEnd(16)} first screen ${(bytes / 1024).toFixed(1).padStart(6)} KB (budget 100 KB)`);
   }
-  console.log(`app.js ${(gz(js) / 1024).toFixed(1)} KB gzip, css ${(gz(styles) / 1024).toFixed(1)} KB gzip`);
+  console.log(`initial JS ${(jsBytes / 1024).toFixed(1)} KB gzip, css ${(gz(styles) / 1024).toFixed(1)} KB gzip`);
   if (over.length) throw new Error(`over budget: ${over.map(([name]) => name).join(", ")}`);
 }
 

@@ -122,6 +122,15 @@ code, pre, kbd, .diff, .code-body, .call-output, .call-tail { font-family: var(-
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 ::view-transition-new(root) { z-index: 2; }
 
+/* Cross-document arrivals from the Cloud account keep the old page behind a short fade. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; types: cloud-page; }
+  :root:not([data-motion="off"]):active-view-transition-type(cloud-page)::view-transition-new(root) {
+    animation: arrive 160ms ease-out;
+  }
+}
+@keyframes arrive { from { opacity: 0; } }
+
 /* Reduced motion keeps fades and colour changes but nothing travels. */
 @media (prefers-reduced-motion: reduce) {
   :root { --d-panel: 0ms; }

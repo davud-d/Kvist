@@ -43,7 +43,7 @@ export function checkContrast(path) {
   const rows = [];
   for (const [name, theme] of [["dark", dark], ["light", light]]) {
     const pairs = TEXT.flatMap((fg) => SURFACES.map((bg) => [fg, bg]));
-    pairs.push(["ink", "paper"]);
+    pairs.push(["ink", "paper"], ["acc", "accent-soft"], ["ok", "accent-soft"], ["warn", "warn-soft"]);
     for (const [fg, bg] of pairs) {
       const value = ratio(theme[fg], theme[bg]);
       rows.push(`${name.padEnd(5)} --${fg} on --${bg}: ${value.toFixed(2)}`);

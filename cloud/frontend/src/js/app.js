@@ -39,10 +39,11 @@ function header(active, funnel) {
     h("div.wrap.top-row", {},
       h("a.mark", { href: state.me ? "/dashboard" : "/", "data-link": "" },
         h("span.dot", { "aria-hidden": "true" }), t("common.brand"), h("span.sub", { text: t("common.cloud") })),
-      h("nav.nav", { "aria-label": "main" },
-        // The pixel window is its own page, not a screen of this app: a plain link, a full load.
+      items.length ? h("nav.nav.sections", { "aria-label": "main" },
+        // Workspace has its own document.
         items.map(([href, key]) => h("a", { href, "data-link": href.startsWith("/workspace") ? null : "", "aria-current": active === href ? "page" : null,
-          text: t(key) })),
+          text: t(key) }))) : null,
+      h("div.row.tools", {},
         state.me && !state.me.ban && !funnel ? bellButton() : null,
         h("button.chip", { type: "button", lang: locale() === "ru" ? "en" : "ru", "aria-label": t("common.otherLangName"),
           onclick: switchLanguage, text: t("common.otherLang") }))));
