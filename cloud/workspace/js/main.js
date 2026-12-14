@@ -116,6 +116,12 @@ async function boot() {
   keepFresh();
   watchTasks(openTask);
   await openByAddress();
+  const url = new URL(location.href);
+  if (url.searchParams.get("settings") === "model") {
+    url.searchParams.delete("settings");
+    history.replaceState(history.state, "", url);
+    openKeyDialog();
+  }
   settled = true;
 }
 

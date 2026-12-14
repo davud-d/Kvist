@@ -34,14 +34,7 @@
     "needBoth": "Tick both boxes to continue.",
     "docsRu": "The documents are in Russian."
   },
-  "nav": { "dashboard": "Dashboard", "pixel": "Workspace", "settings": "Settings", "admin": "Admin" },
-  "accountNav": {
-    "back": "Back to workspace",
-    "search": "Search sections",
-    "profile": "Profile",
-    "connections": "Connections",
-    "empty": "No sections found"
-  },
+  "nav": { "dashboard": "Dashboard", "pixel": "Workspace", "settings": "Settings", "admin": "Admin panel" },
   "overview": {
     "runout": {
       "plenty": "At this pace, your hours should last until {date}, beyond this period.",
@@ -84,7 +77,7 @@
   "reason": {
     "hours_exhausted": "Your hours ran out. Buy more and press Continue: the task picks up where it stopped.",
     "provider_unavailable": "The model provider did not answer for 5 minutes. The meter stopped. Press Continue when it is back.",
-    "invalid_key": "The model provider did not accept the key or the ChatGPT sign-in. Change the key in settings or sign in again, then press Continue.",
+    "invalid_key": "The model provider did not accept the key or the ChatGPT sign-in. Change the key in Workspace or sign in again, then press Continue.",
     "command_time_limit": "A command ran longer than your plan allows, so the task was stopped. Press Continue to go on.",
     "machine_restarted": "The machine restarted. Nothing is lost: press Continue.",
     "machine_suspended": "An administrator stopped the machine. Write to support.",
@@ -93,13 +86,13 @@
     "user": "You paused it. Press Continue when you want.",
     "cancelled": "You stopped this task.",
     "agent_error": "The agent hit an error and stopped. The events above say what happened.",
-    "model_refused": "The model's provider refused the request. Check the key, address and model in the settings, or pick another provider.",
+    "model_refused": "The model's provider refused the request. Check the key, address and model in Workspace, or pick another provider.",
     "clone_failed": "Could not clone the repository. Check the link and reconnect GitHub with access to this repository.",
     "repo_not_allowed": "That repository link is not allowed.",
     "start_failed": "Kvist did not start on the machine.",
     "crashed": "Kvist stopped unexpectedly.",
     "resume_failed": "There was nothing to continue from.",
-    "no_key": "There is no model key. Add one in Settings."
+    "no_key": "There is no model key. Add one in Workspace."
   },
   "errors": {
     "terms_both": "Tick both boxes.",
@@ -388,9 +381,7 @@
     "disputeBody": "Tell us what went wrong. A person reads it and answers by email; a refund comes back as a separate line here.",
     "disputePlaceholder": "What went wrong",
     "disputeSend": "Send",
-    "disputeSent": "Sent. We will answer by email.",
-    "keyTitle": "Model key",
-    "keyNone": "No key yet."
+    "disputeSent": "Sent. We will answer by email."
   },
   "settings": {
     "title": "Settings",
@@ -404,11 +395,6 @@
     "cancelBody": "You keep access until {date}. Nothing more will be charged.",
     "cancelYes": "Yes, cancel",
     "cancelKeep": "Keep it",
-    "keyTitle": "Model key",
-    "needKey": "Add a model key first: a task cannot start without one.",
-    "toWorkspace": "Next: the workspace",
-    "keyNone": "No key saved.",
-    "removeKey": "Remove the key",
     "langTitle": "Language",
     "accountTitle": "Account",
     "signedInAs": "Signed in with GitHub as {login}",

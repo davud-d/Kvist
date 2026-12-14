@@ -1,4 +1,4 @@
-// Dashboard: hours and their feed, the machine, the key (last four characters).
+// Dashboard: hours and their feed, the machine.
 import { chargeLabel, syncPayments } from "../billing.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { choosePayment } from "../paydialog.js";
@@ -190,12 +190,6 @@ function machineCard(machines, own, reload) {
 // Under a minute the shown value is 0, and "−0" would read as a glitch.
 const sign = (seconds) => (Math.abs(seconds) < 60 ? "" : seconds < 0 ? "−" : "+");
 
-// What the customer chose to pay for the model: a key shows its last four, a ChatGPT sign-in its account.
-function modelLine(key) {
-  const name = key.provider === "other" ? t("onboarding.otherName") : key.label;
-  return key.provider === "chatgpt" ? `${name}${key.chatgpt_email ? ` · ${key.chatgpt_email}` : ""}` : `${name} ••••${key.last4}`;
-}
-
 function feedCard(feed, refresh) {
   return h("section.card.charges", { "aria-labelledby": "feed-title" },
     h("h2.h3", { id: "feed-title" }, t("dashboard.feedTitle")),
@@ -242,9 +236,8 @@ export async function dashboardScreen(root) {
   root.dataset.view = history.state?.dashboardView === "charges" ? "charges" : "overview";
   const announce = liveRegion();
   const load = async () => {
-    const [ledgerView, config, machines, key, searches] = await Promise.all([
-      api("/api/ledger"), api("/api/billing/config"), api("/api/machines"), api("/api/model-key"),
-      api("/api/search/usage"),
+    const [ledgerView, config, machines, searches] = await Promise.all([
+      api("/api/ledger"), api("/api/billing/config"), api("/api/machines"), api("/api/search/usage"),
     ]);
     const view = ledgerView.subscription;
     if (view.status === "none") {
@@ -277,11 +270,6 @@ export async function dashboardScreen(root) {
       searchCard(searches, config, reload, announce),
       machineCard(machines, view.own_machine, reload),
       feedCard(ledgerView.feed, reload),
-      h("section.card", {}, h("h2.h3", {}, t("dashboard.keyTitle")),
-        h("p.row", {}, key.set
-          ? modelLine(key)
-          : t("dashboard.keyNone"),
-          h("a.inline", { href: "/settings", "data-link": "" }, t("common.change")))),
       announce));
   };
   const reload = () => load().catch((error) => replace(root, errorBox(error, reload)));

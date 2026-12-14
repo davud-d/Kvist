@@ -1,14 +1,12 @@
-// Settings: the plan with a visible one-click cancel, the model key, language, account, machine.
+// Settings: the plan with a visible one-click cancel, language, account, machine.
 import { api } from "../api.js";
 import { choosePayment } from "../paydialog.js";
 import { h, modal, replace, skeleton } from "../dom.js";
 import { shortDate } from "../format.js";
 import { locale, rememberLocale, setLocale, t } from "../i18n.js";
-import { keyWidget } from "../keywidget.js";
 import { gmailCard } from "../gmail.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { errorBox } from "../ui.js";
-import { workspaceLink } from "../workspace.js";
 
 const PRICES = { start: 15, pro: 39, max: 99 };
 
@@ -20,9 +18,13 @@ function planText(view) {
 }
 
 export async function settingsScreen(root, { me, navigate }) {
-  replace(root, skeleton(6));
-  const [view, providers, saved, machines] = await Promise.all([
-    api("/api/billing/subscription"), api("/api/model-providers"), api("/api/model-key"), api("/api/machines"),
+  if (location.hash === "#model" || new URLSearchParams(location.search).get("need") === "key") {
+    location.replace("/workspace/?settings=model");
+    return;
+  }
+  replace(root, skeleton(5));
+  const [view, machines] = await Promise.all([
+    api("/api/billing/subscription"), api("/api/machines"),
   ]);
   const planBox = h("div.stack");
   const drawPlan = (current) => {
@@ -58,19 +60,6 @@ export async function settingsScreen(root, { me, navigate }) {
   };
   drawPlan(view);
 
-  // Sent here by a button that needs a key: say so, and once the key is good, offer the way back.
-  const needKey = new URLSearchParams(location.search).get("need") === "key" && !saved.set;
-  const onward = h("p", { hidden: true }, workspaceLink("btn", t("settings.toWorkspace"), navigate));
-  const keyBox = h("div.stack", {},
-    needKey ? h("div.banner.warn", { role: "status" }, h("p", {}, t("settings.needKey"))) : null,
-    keyWidget({ providers, saved, onValid: (valid) => { if (needKey) onward.hidden = !valid; } }),
-    onward,
-    saved.set ? h("p", {}, h("button.linkbtn", { type: "button",
-      text: saved.provider === "chatgpt" ? t("chatgpt.disconnect") : t("settings.removeKey"), onclick: async () => {
-      await api(saved.provider === "chatgpt" ? "/api/chatgpt" : "/api/model-key", { method: "DELETE" });
-      navigate("/settings", { replace: true });
-    } })) : null);
-
   const language = h("div.row", { role: "group", "aria-label": t("settings.langTitle") },
     [["en", "English"], ["ru", "Русский"]].map(([code, name]) => h("button.chip", {
       type: "button", "aria-pressed": String(locale() === code), lang: code, text: name,
@@ -96,7 +85,6 @@ export async function settingsScreen(root, { me, navigate }) {
     h("h1.h2", {}, t("settings.title")),
     gmailCard(me?.gmail),
     h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
-    h("section.card", { id: "model" }, h("h2.h3", {}, t("settings.keyTitle")), keyBox),
     h("section.card", { id: "language" }, h("h2.h3", {}, t("settings.langTitle")), language),
     h("section.card", { id: "account" }, h("h2.h3", {}, t("settings.accountTitle")),
       h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),

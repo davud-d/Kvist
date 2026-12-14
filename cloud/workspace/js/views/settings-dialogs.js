@@ -107,9 +107,22 @@ export function openKeyDialog(preferred = "") {
   const extra = h("div", { class: "field-stack" });
   const link = h("p", { class: "dim" });
   const save = h("button", { class: "btn primary", type: "button" }, t("save"));
+  const remove = h("button", { class: "btn", type: "button" }, t("remove key"));
+  remove.addEventListener("click", async () => {
+    if (!confirm(t("confirm remove key"))) return;
+    remove.disabled = save.disabled = true;
+    try {
+      await api("/api/model-key", { method: "DELETE" });
+      await refreshKey();
+      modal.close();
+    } catch (error) {
+      status.textContent = error.localized ?? String(error);
+      remove.disabled = save.disabled = false;
+    }
+  });
   const modal = openModal({
     title: t("model key"),
-    content: [providers, link, extra, key, status, h("div", { class: "dialog-buttons" }, save, h("button", { class: "btn", type: "button", onclick: () => modal.close() }, t("cancel")))],
+    content: [providers, link, extra, key, status, h("div", { class: "dialog-buttons" }, remove, save, h("button", { class: "btn", type: "button", onclick: () => modal.close() }, t("cancel")))],
   });
 
   // The plan instead of a key: sign in at OpenAI and come back to this address (the server keeps it good).
@@ -151,6 +164,8 @@ export function openKeyDialog(preferred = "") {
       : current?.keys_page ? h("a", { href: current.keys_page, target: "_blank", rel: "noopener" }, `${t("get a key")} ↗`) : null);
     // A sign-in has no key to paste and nothing to save: its own button does the work.
     const signIn = Boolean(current?.sign_in);
+    // DELETE applies to the active provider only.
+    remove.hidden = signIn || !account.key?.set || account.key.provider !== choice.provider;
     key.style.display = save.style.display = signIn ? "none" : "";
     fill(extra, signIn ? chatgptRows() : [current?.needs_base_url ? base : null, current?.needs_model ? model : null, current?.needs_base_url ? headersBlock() : null, current?.needs_base_url ? streamRow() : null].filter(Boolean));
   };

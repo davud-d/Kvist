@@ -7,7 +7,7 @@
 }
 
 /* The compact header, dashboard and forms use the original layout below 900px. */
-.account-nav, .wide-only { display: none; }
+.wide-only { display: none; }
 
 @media (min-width: 900px) {
   :root {
@@ -28,7 +28,6 @@
     --glass: var(--ink);
     --r-1: 10px;
     --r-2: 16px;
-    --rail: clamp(246px, 19vw, 296px);
     --page: 832px;
     --track-1: normal;
     --track-2: normal;
@@ -96,64 +95,23 @@
     border-radius: 0;
     padding: 0;
     margin-top: 44px;
-    scroll-margin-top: 36px;
+    scroll-margin-top: 88px;
   }
   .stack-lg > section.card > .h3:first-child { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
   .stack-lg > section.card > .row > a.inline { margin-left: auto; }
   .stack-lg > section.card > .stack > p.row { justify-content: space-between; }
   .stack-lg > .gmail > .row:first-child { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 
-  #app:has(.account-nav) { margin-left: var(--rail); }
-  #app:has(.account-nav) .taskbar { top: 0; }
-  .top:has(.account-nav) {
-    position: fixed;
-    inset: 0 auto 0 0;
-    width: var(--rail);
-    overflow-y: auto;
-    background: var(--ink);
-    border: none;
-    border-right: 1px solid var(--line);
-  }
-  .top:has(.account-nav) .top-row {
-    display: flex;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    min-height: 100%;
-    gap: 20px;
-    padding: 10px 12px;
-  }
-  .top:has(.account-nav) .mark, .top:has(.account-nav) .nav a { display: none; }
-  .top:has(.account-nav) .nav {
-    margin: auto 0 0;
-    border-top: 1px solid var(--line);
-    padding-top: 12px;
-    justify-content: space-between;
-    overflow: visible;
-  }
-  .top:has(.account-nav) .chip { padding: 6px 12px; }
-  .account-nav { display: block; }
-  .account-nav a, .nav-search {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    min-height: 41px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    text-decoration: none;
-    overflow-wrap: anywhere;
-  }
-  .account-nav svg { flex: none; width: 19px; height: 19px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-  .account-nav a[hidden] { display: none; }
-  .account-nav a:hover { background: var(--panel); }
-  .account-nav a[aria-current] { background: var(--panel-2); }
-  .nav-search { margin: 16px 0; border: 1px solid var(--line-2); border-radius: 24px; color: var(--dim); }
-  .nav-search:focus-within { border-color: var(--acc); }
-  .nav-search input { min-width: 0; width: 100%; padding: 0; background: none; border: none; outline: none; }
-  .nav-search input::placeholder { color: var(--faint); }
-  .nav-group + .nav-group { margin-top: 26px; }
-  .nav-group p { font-size: 14px; font-weight: 500; color: var(--faint); margin: 0 12px 8px; }
-  .account-nav + .nav .chip[hidden] { display: none; }
+  .top-row { min-height: 64px; max-width: 1180px; }
+  .mark { align-items: center; font-size: 18px; gap: 5px; letter-spacing: -.02em; }
+  .mark .dot { width: 28px; height: 28px; margin-right: 4px; background: url("/workspace/icon.svg") center / contain; }
+  .nav { gap: 4px; }
+  .nav a, .nav .chip { padding: 8px 12px; border: none; border-radius: 22px; }
+  .nav a[aria-current="page"], .nav a:hover { background: var(--panel-2); }
+  .nav .chip[hidden] { display: none; }
+  .nav:has(a) .chip[lang] { display: none; }
+  .taskbar { top: 65px; }
+  .stack-lg > section:target > .h3 { color: var(--acc); }
   main.wrap { padding-block: 36px 80px; min-height: 85vh; }
   .foot { border: none; }
   .foot .row { gap: 10px 20px; }
