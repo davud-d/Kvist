@@ -139,9 +139,9 @@ def test_two_writers_on_one_folder_each_leave_a_trusted_file(tmp_path):
 
 def test_an_old_version_of_the_file_stays_trusted(tmp_path):
     append_rule(tmp_path, "allow", "git status")
-    older = policy_file_path(tmp_path).read_text(encoding="utf-8")
+    older = policy_file_path(tmp_path).read_bytes()
     append_rule(tmp_path, "allow", "git diff")
-    policy_file_path(tmp_path).write_text(older, encoding="utf-8")
+    policy_file_path(tmp_path).write_bytes(older)
 
     assert load_policy(tmp_path)[0].allow == ("git status",)
 

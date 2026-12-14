@@ -233,7 +233,8 @@ def test_assess_risk_is_role_aware_for_allowlisted_commands(tmp_path):
 def test_assess_risk_checks_every_pipe_segment(tmp_path):
     """`safe | dangerous` must be graded by the riskiest segment."""
     executor = TerminalExecutor(tmp_path)
-    assessment = executor._assess_risk(["echo", "x", "|", "rm", "-rf", "dir"], "coder")
+    # git rather than echo: Windows refuses a cmd built-in inside a chain.
+    assessment = executor._assess_risk(["git", "log", "|", "rm", "-rf", "dir"], "coder")
 
     assert assessment.risk is RiskLevel.DANGEROUS
     assert assessment.requires_approval is True
@@ -1041,7 +1042,8 @@ def test_media_tools_and_mkdir_are_allowed_in_the_dev_profile(tmp_path):
 
     executor._validate(["ffmpeg", "-f", "lavfi", "-i", "testsrc2=d=1", "out.mp4"])
     executor._validate(["ffprobe", "-v", "error", "-show_streams", "in.mp4"])
-    executor._validate(["mkdir", "-p", "video/build"])
+    if sys.platform != "win32":  # a cmd built-in there, not on the allowlist
+        executor._validate(["mkdir", "-p", "video/build"])
     executor._validate(["fc-list", ":lang=ru", "family"])
 
 

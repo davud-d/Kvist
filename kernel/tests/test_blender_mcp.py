@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kernel.blender_mcp import KEY, SESSION, find_window, launch, live_server, server, windows_root
+from kernel.blender_mcp import KEY, SESSION, _detached, find_window, launch, live_server, server, windows_root
 
 
 def load(path):
@@ -143,10 +143,10 @@ def test_launch_private_window(tmp_path, monkeypatch):
     source = tmp_path / "my scene.blend"
     source.touch()
 
-    def start(command, *, env, start_new_session, **kwargs):
+    def start(command, *, env, **kwargs):
         assert command[:3] == ["/path to/blender", "--disable-autoexec", str(source)]
         assert command[-2] == "--python" and Path(command[-1]).is_file()
-        assert start_new_session
+        assert _detached().items() <= kwargs.items()
         Path(env[SESSION], "ready").touch()
         return SimpleNamespace(wait=lambda: None)
 

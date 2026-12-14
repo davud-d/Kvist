@@ -26,6 +26,7 @@ from kernel.browser_mcp.keys import parse_chord
 from kernel.browser_mcp.motion import path, travel_ms
 from kernel.browser_mcp.server import TOOLS, Server
 from kernel.browser_mcp.websocket import WebSocket
+from kernel.tests.conftest import requires_posix
 
 
 def test_the_pointer_ends_exactly_on_the_target_and_long_reaches_take_longer():
@@ -583,6 +584,7 @@ def short_dir():
     shutil.rmtree(folder, ignore_errors=True)
 
 
+@requires_posix
 def test_a_socket_is_trusted_only_when_it_is_a_socket_of_this_user(short_dir, monkeypatch):
     import os
 
@@ -611,6 +613,7 @@ def test_the_bridge_is_looked_for_in_the_runtime_dir_and_the_private_folder_neve
     ]
 
 
+@requires_posix
 def test_a_bridge_socket_of_another_user_is_skipped_without_connecting(short_dir, monkeypatch):
     import os
 
@@ -628,6 +631,7 @@ def test_a_bridge_socket_of_another_user_is_skipped_without_connecting(short_dir
     server.close()
 
 
+@requires_posix
 def test_the_relay_socket_falls_back_to_the_private_folder_not_tmp(tmp_path, monkeypatch):
     import os
 
@@ -642,6 +646,7 @@ def test_the_relay_socket_falls_back_to_the_private_folder_not_tmp(tmp_path, mon
     assert path == tmp_path / "home" / ".kvist" / "browser-bridge" / "kvist-browser-relay-9223.sock"
 
 
+@requires_posix
 def test_listening_in_the_private_folder_makes_it_0700_and_a_too_long_path_is_refused(tmp_path, monkeypatch):
     import stat
 

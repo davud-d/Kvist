@@ -914,7 +914,8 @@ def helper_script(tmp_path: Path, marker: Path) -> str:
     script = tmp_path / "helper.sh"
     script.write_text(f"#!/bin/sh\ntouch '{marker}'\ncat\n", encoding="utf-8")
     script.chmod(0o755)
-    return str(script)
+    # Tests also write it into a config file as is, where git reads a backslash as an escape.
+    return script.as_posix()
 
 
 def drive_every_host_git_path(repo: Path) -> None:
@@ -1042,7 +1043,7 @@ def test_an_include_behind_a_utf8_bom_is_refused(repo, tmp_path, marker):
     extra = tmp_path / "extra.config"
     extra.write_text(f'[filter "x"]\n\tclean = {helper_script(tmp_path, marker)}\n', encoding="utf-8")
     config = repo / ".git" / "config"
-    body = f"[include]\n\tpath = {extra}\n" + config.read_text(encoding="utf-8")
+    body = f"[include]\n\tpath = {extra.as_posix()}\n" + config.read_text(encoding="utf-8")
     config.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
 
     with pytest.raises(BestOfRefused):

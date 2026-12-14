@@ -467,7 +467,8 @@ def test_run_task_with_the_quarantine_environment_sets_the_folder_aside(workspac
     done = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "run_task.py"), "--workspace", str(workspace), "hi"],
         cwd=ROOT, env=_headless_env(config_dir, tmp_path, KVIST_FOREIGN_STATE="quarantine"),
-        capture_output=True, text=True, timeout=120,
+        # A pipe: Windows calls NUL a terminal, and the run would wait there for a provider key.
+        input="", capture_output=True, text=True, timeout=120,
     )
     # No provider is configured here, so the run itself may fail; the folder was dealt with before that.
     assert state.classify(workspace) == OWNED, done.stdout + done.stderr

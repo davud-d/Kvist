@@ -54,6 +54,11 @@ fn unknown_session(name: &str) -> OpError {
 
 fn resolve_workspace(raw: &str) -> Result<PathBuf> {
     let expanded = config::expand_user(Path::new(raw));
+    // Python refuses a missing folder itself, before the OS is asked, so it says Errno 2 on Windows too.
+    if !expanded.is_dir() {
+        let path = pytext::repr(&expanded.to_string_lossy());
+        return Err(OpError::Os(format!("[Errno 2] No such file or directory: {path}")));
+    }
     durable::canonical(&expanded)
 }
 

@@ -123,5 +123,6 @@ def test_a_terminal_that_cannot_start_the_follow_up_turns_the_offer_away(repo):
     result = agent.run(TASK, routed_role="coder")
 
     assert ui.asked == []
-    assert "cannot start best-of after an answer" in prompts[1]
+    # The model is handed the conversation so far: the refusal is in one of its messages.
+    assert "cannot start best-of after an answer" in str(prompts[1])
     assert result == "Carried on."

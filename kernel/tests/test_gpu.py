@@ -27,6 +27,7 @@ def test_render_and_compute_nodes_are_given_never_the_display(tmp_path):
     assert names == ["renderD128", "nvidia-uvm", "nvidia0", "nvidiactl"]
 
 
+@requires_posix  # PCI addresses in the folder names hold colons
 def test_display_cards_read_the_pci_bus(tmp_path):
     _touch(tmp_path / "0000:08:00.0" / "class", "0x030000\n")
     _touch(tmp_path / "0000:08:00.0" / "vendor", "0x10de\n")
