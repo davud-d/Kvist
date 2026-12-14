@@ -471,7 +471,8 @@ def get_events(
             .limit(HISTORY_PAGE)
         )
     )
-    return {"events": [{"seq": row.seq, "event": row.payload, "at": row.created_at.timestamp()} for row in rows], "more": len(rows) == HISTORY_PAGE}
+    events = [{"seq": row.seq, "event": row.payload, "at": row.created_at.timestamp()} for row in rows]
+    return {"events": events, "more": len(rows) == HISTORY_PAGE}
 
 
 @router.get("/api/tasks/{task_id}/changes")

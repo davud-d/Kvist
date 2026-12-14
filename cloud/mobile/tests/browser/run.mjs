@@ -370,7 +370,7 @@ scenario("the start screen's heading types out a line letter by letter and stand
   assert.deepEqual(page.problems, []);
 });
 
-scenario("home stays still on focus, only a long draft scrolls and model search fits above the keyboard", async (page) => {
+scenario("home stays still on focus, only a long draft scrolls and model search fits above the keyboard", async (page, profile) => {
   await signIn(page);
   await startTrial(page);
   await addKeyAndProject(page);
@@ -390,8 +390,11 @@ scenario("home stays still on focus, only a long draft scrolls and model search 
   await page.setViewportSize({ width, height: 350 });
   await page.waitForFunction(() => document.querySelector("#app").offsetHeight === 350);
   await field.fill("a few words");
-  await page.mouse.move(width / 2, 120);
-  await page.mouse.wheel(0, 600);
+  // Playwright has no wheel in mobile WebKit.
+  if (profile.browser === "chromium") {
+    await page.mouse.move(width / 2, 120);
+    await page.mouse.wheel(0, 600);
+  }
   await page.waitForFunction(() => document.querySelector(".home").getAnimations().length === 0);
   await shot(page, "typing");
   assert.equal(await page.locator("#stars").getAttribute("height"), sky);

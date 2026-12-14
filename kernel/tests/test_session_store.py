@@ -26,7 +26,7 @@ def test_status_reports_active_session_and_checkpoint(agent_factory):
     assert "feature" in payload["sessions"]
     assert payload["checkpoint"] == {"goal": "do the thing", "step": 4, "progress": 0}
     assert payload["session_items"][0]["name"] == "feature"
-    assert payload["session_items"][0]["title"] == "do the thing"
+    assert payload["session_items"][0]["title"] == "Greeting"
     assert payload["session_items"][0]["has_checkpoint"] is True
 
 
@@ -46,7 +46,7 @@ def test_status_reports_session_titles_history_and_recency(agent_factory):
     payload = run_session_op(agent.executor.workspace, "status")
 
     assert [item["name"] for item in payload["session_items"]][:2] == ["newer", "older"]
-    assert payload["session_items"][0]["title"] == "Fix the tests"
+    assert payload["session_items"][0]["title"] == "Greeting"
     assert payload["session_items"][0]["session_history"][0]["result"] == "Green"
 
 

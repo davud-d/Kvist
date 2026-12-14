@@ -90,6 +90,9 @@ class FakeProvider:
         self.runs_started = 0
         # The file the current run changes: it is read back before the run says it is done.
         self.pending_calls: list[dict] = []
+        self.running = False
+        # Tool results already in the conversation when the run began: earlier turns are replayed.
+        self.replayed_results = 0
         self.requests: list[dict] = []
         self.scratch = ""
         provider = self
@@ -128,15 +131,15 @@ class FakeProvider:
             message = self._call("ping", {"ok": True})
         elif not tools:
             message = {"role": "assistant", "content": "Smoke test"}
-        elif messages and messages[-1].get("role") == "tool":
-            # A run's second request onwards. Only the results since the latest user message count:
-            # a later turn opens with the previous exchange replayed, tool results included.
-            last_user = max(index for index, item in enumerate(messages) if item.get("role") == "user")
-            answered = sum(1 for item in messages[last_user:] if item.get("role") == "tool")
+        elif self.running:
+            # A run's second request onwards. It need not end with a tool result: a background
+            # job's note follows the results as a user message.
+            answered = self._results_in(messages) - self.replayed_results
             if answered < len(self.pending_calls):
                 message = self._call(**self._filled(self.pending_calls[answered]))
             else:
                 message = {"role": "assistant", "content": "Done."}
+                self.running = False
         else:
             index = min(self.runs_started, len(SCENARIOS) - 1)
             scenario = SCENARIOS[index][1]
@@ -148,6 +151,8 @@ class FakeProvider:
                 # goal would continue it instead of starting a run of its own.
                 self.pending_calls.append({"name": "read_file", "arguments": {"path": "hello.txt"}})
             self.runs_started += 1
+            self.running = True
+            self.replayed_results = self._results_in(messages)
             message = self._call(**self._filled(self.pending_calls[0]))
         finish = "tool_calls" if message.get("tool_calls") else "stop"
         return {
@@ -156,6 +161,10 @@ class FakeProvider:
             "choices": [{"index": 0, "message": message, "finish_reason": finish}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
         }
+
+    @staticmethod
+    def _results_in(messages: list[dict]) -> int:
+        return sum(1 for item in messages if item.get("role") == "tool")
 
     @staticmethod
     def _scratch_named_in(messages: list[dict]) -> str:
