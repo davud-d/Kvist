@@ -30,6 +30,8 @@ class _Provider:
 
     def create(self, **kwargs):
         if kwargs["tools"][0]["function"]["name"] == "ping":
+            if kwargs["messages"][-1]["role"] == "tool":
+                return _response("ok")
             outcome = self.probes.pop(0)
             if isinstance(outcome, Exception):
                 raise outcome

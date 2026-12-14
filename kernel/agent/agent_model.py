@@ -69,8 +69,11 @@ from kernel.agent.native_tools import (
     late_tool_wire,
     NativeTurn,
     ToolCall,
+    ToolCallRequest,
+    assistant_message,
     compact_history,
     text_protocol_messages,
+    tool_message,
     decode_arguments,
     native_role_prompt,
     request_messages,
@@ -448,7 +451,11 @@ def _refresh_native_tools_in_background(self, model: str) -> None:
 
 
 def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
-    """One tiny request that must come back as a well-formed call of ``ping``.
+    """A tiny round trip: a well-formed call of ``ping``, then its result sent back.
+
+    The second half is needed because a gateway can pass the call and still
+    refuse every request that carries a result (OpenCode Go does for some
+    models), which would break a run at its second step.
 
     None when the request never got the provider's answer (a timeout, the
     network, a rate limit or an outage): no verdict, nothing to remember.
@@ -501,7 +508,27 @@ def _probe_native_tools(self, model: str) -> tuple[bool | None, str]:
         arguments = decode_arguments(getattr(function, "arguments", ""))
     except json.JSONDecodeError:
         return no_call
-    return (True, "probe_ok") if isinstance(arguments, dict) else no_call
+    if not isinstance(arguments, dict):
+        return no_call
+    return _probe_tool_result(self, request, message, calls[0])
+
+
+def _probe_tool_result(self, request: dict[str, Any], message: Any, call: Any) -> tuple[bool | None, str]:
+    """Send the probe's call back with its result, as a run's next step would."""
+    reasoning = getattr(message, "reasoning_content", None)
+    turn = NativeTurn(
+        content=getattr(message, "content", None) or "",
+        tool_calls=[ToolCallRequest(call.id, call.function.name, call.function.arguments)],
+        reasoning=reasoning if isinstance(reasoning, str) else "",
+        echo_reasoning=isinstance(reasoning, str) and bool(reasoning),
+    )
+    request = {key: value for key, value in request.items() if key != "tool_choice"}
+    request["messages"] = [*request["messages"], assistant_message(turn), tool_message(call.id, "ok")]
+    try:
+        _create_completion_with_reasoning_fallback(self, request)
+    except Exception as error:
+        return _failed_probe_verdict(self, error)
+    return True, "probe_ok"
 
 
 def _failed_probe_verdict(self, error: Exception) -> tuple[bool | None, str]:

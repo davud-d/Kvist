@@ -29,11 +29,16 @@ class _Provider:
 
     @property
     def probe_count(self) -> int:
-        return sum(1 for request in self.requests if request["tools"][0]["function"]["name"] == "ping")
+        return sum(
+            1 for request in self.requests
+            if request["tools"][0]["function"]["name"] == "ping" and request["messages"][-1]["role"] != "tool"
+        )
 
     def create(self, **kwargs):
         self.requests.append(json.loads(json.dumps(kwargs, default=str)))
         if kwargs["tools"][0]["function"]["name"] == "ping":
+            if kwargs["messages"][-1]["role"] == "tool":
+                return _response("ok")
             outcome = self.probes.pop(0)
             if isinstance(outcome, Exception):
                 raise outcome
@@ -114,7 +119,8 @@ def test_a_refusal_that_does_not_name_tool_choice_is_asked_again_without_it(agen
 
     assert agent_model.native_tools_verdict(agent, "m") == (True, "probe_ok")
 
-    assert ["tool_choice" in request for request in agent.client.requests] == [True, False]
+    # Refused, asked again, and the result sent back without forcing another call.
+    assert ["tool_choice" in request for request in agent.client.requests] == [True, False, False]
 
 
 def test_a_provider_that_refuses_both_probes_is_rejected(agent_factory):

@@ -17,6 +17,8 @@ from kernel.config.user_config import get_user_config_path
 from kernel.session.durable_json import read_json_object, update_json_object
 
 STALE_AFTER = 24 * 60 * 60
+# Raised when the probe starts asking more: an older "supported" was not checked for it.
+PROBE_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +40,7 @@ def _key(provider: str, model: str) -> str:
 def recall(provider: str, model: str) -> RememberedVerdict | None:
     path, boundary = _location()
     entry = read_json_object(path, boundary=boundary).get(_key(provider, model))
-    if not isinstance(entry, dict) or not isinstance(entry.get("supported"), bool):
+    if not isinstance(entry, dict) or entry.get("probe") != PROBE_VERSION or not isinstance(entry.get("supported"), bool):
         return None
     checked_at = entry.get("checked_at")
     age = time.time() - checked_at if isinstance(checked_at, (int, float)) else STALE_AFTER
@@ -47,7 +49,7 @@ def recall(provider: str, model: str) -> RememberedVerdict | None:
 
 def remember(provider: str, model: str, supported: bool, reason: str) -> None:
     path, boundary = _location()
-    entry = {"supported": supported, "reason": reason, "checked_at": time.time()}
+    entry = {"supported": supported, "reason": reason, "checked_at": time.time(), "probe": PROBE_VERSION}
 
     def put(current: dict) -> dict:
         current[_key(provider, model)] = entry

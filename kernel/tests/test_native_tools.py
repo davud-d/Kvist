@@ -43,6 +43,13 @@ def _response(content: str = "", calls: list | None = None, reasoning: str | Non
     return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
+def _probe_answer(request: dict) -> SimpleNamespace:
+    """The ping call, then plain words once its result came back."""
+    if request["messages"][-1]["role"] == "tool":
+        return _response("ok")
+    return _response(calls=[_call("probe", "ping", ok=True)])
+
+
 class ScriptedClient:
     """Answers the probe with a ping call, then plays scripted native turns."""
 
@@ -54,7 +61,7 @@ class ScriptedClient:
     def create(self, **kwargs):
         self.requests.append(json.loads(json.dumps(kwargs, default=str)))
         if kwargs["tools"][0]["function"]["name"] == "ping":
-            return _response(calls=[_call("probe", "ping", ok=True)])
+            return _probe_answer(kwargs)
         turn = self.turns.pop(0)
         if isinstance(turn, Exception):
             raise turn
@@ -305,7 +312,7 @@ def test_probe_decides_support_once_per_process(agent_factory):
 
     assert agent_model.native_tools_supported(agent, "m") is True
     assert agent_model.native_tools_supported(agent, "m") is True
-    assert len(agent.client.requests) == 1
+    assert len(agent.client.requests) == 2  # the call, then its result sent back
 
 
 def test_probe_answered_in_prose_means_no_support(agent_factory):
@@ -605,7 +612,7 @@ class _FlakyProbeClient:
         self.requests.append(kwargs)
         if len(self.requests) == 1:
             raise self.error
-        return _response(calls=[_call("probe", "ping", ok=True)])
+        return _probe_answer(kwargs)
 
 
 @pytest.mark.parametrize(
@@ -619,7 +626,20 @@ def test_a_probe_lost_to_the_network_is_asked_again_next_run(agent_factory, erro
     assert agent_model.native_tools_supported(agent, "m") is None
     assert not agent_model._NATIVE_TOOL_SUPPORT
     assert agent_model.native_tools_supported(agent, "m") is True
-    assert len(agent.client.requests) == 2
+    assert len(agent.client.requests) == 3
+
+
+def test_a_provider_that_refuses_a_result_sent_back_is_rejected(agent_factory):
+    agent = agent_factory(max_steps=1)
+
+    def create(**kwargs):
+        if kwargs["messages"][-1]["role"] == "tool":
+            raise RuntimeError("Error code: 400 - input/2/output: must be string")
+        return _response(calls=[_call("probe", "ping", ok=True)])
+
+    agent.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    assert agent_model.native_tools_verdict(agent, "m") == (False, "provider_rejected")
 
 
 def test_an_explicit_refusal_of_tools_is_remembered(agent_factory):
