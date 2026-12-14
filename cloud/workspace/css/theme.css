@@ -123,7 +123,7 @@ code, pre, kbd, .diff, .code-body, .call-output, .call-tail { font-family: var(-
 ::view-transition-new(root) { z-index: 2; }
 
 /* Cross-document arrivals from the Cloud account keep the old page behind a short fade. */
-@media (prefers-reduced-motion: no-preference) {
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; types: cloud-page; }
   :root:not([data-motion="off"]):active-view-transition-type(cloud-page)::view-transition-new(root) {
     animation: arrive 160ms ease-out;

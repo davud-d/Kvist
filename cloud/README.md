@@ -294,7 +294,8 @@ real Kvist core; deselect it with `-m "not real_core"` when the core's environme
 ## Licence
 
 GNU AGPL v3 or later, see [LICENSE](LICENSE) and [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
-The account pages use a subset of the workspace’s Golos Text font under the SIL OFL, `workspace/fonts/OFL-golostext.txt`.
+The account pages use Golos Text on desktop and Kvist Mono on smaller screens. Both fonts are
+under the SIL OFL, see `workspace/fonts/OFL-golostext.txt` and `frontend/src/fonts/OFL.txt`.
 
 ## Google sign-in and outgoing messages
 

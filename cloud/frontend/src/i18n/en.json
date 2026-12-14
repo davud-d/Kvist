@@ -35,6 +35,28 @@
     "docsRu": "The documents are in Russian."
   },
   "nav": { "dashboard": "Dashboard", "newTask": "New task", "pixel": "Workspace", "settings": "Settings", "admin": "Admin" },
+  "accountNav": {
+    "back": "Back to workspace",
+    "search": "Search sections",
+    "profile": "Profile",
+    "connections": "Connections",
+    "empty": "No sections found"
+  },
+  "overview": {
+    "runout": {
+      "plenty": "At this pace, your hours should last until {date}, beyond this period.",
+      "tight": "Your hours may run out on {date}, a few hours before your next charge.",
+      "early": "At this pace, your hours may run out around {date}, before this period ends.",
+      "lower": "By {date}, you’ll use about {used} of {total}. A lower plan may suit you."
+    },
+    "overview": "Overview",
+    "tasks": "Tasks",
+    "charges": "Charges",
+    "subtitle": "Check your remaining time and track your tasks.",
+    "manage": "Manage plan",
+    "limits": "Plan limits",
+    "plan": "Your plan"
+  },
   "units": { "min": "{m} min", "hm": "{h} h {m} min", "h": "{h} h" },
   "taskStatus": {
     "queued": "Queued",
@@ -334,13 +356,13 @@
     "toSettings": "Open Settings",
     "noPlan": "You have no active plan.",
     "startTrial": "Choose a plan",
-    "hoursTitle": "Time remaining",
-    "hoursTotal": "of {total} in your plan",
+    "hoursTitle": "Hours",
+    "hoursLeft": "{left} left of {total}",
     "runout": {
-      "plenty": "At this pace, your hours should last until {date}, beyond this period.",
-      "tight": "Your hours may run out on {date}, a few hours before your next charge.",
-      "early": "At this pace, your hours may run out around {date}, before this period ends.",
-      "lower": "By {date}, you’ll use about {used} of {total}. A lower plan may suit you.",
+      "plenty": "At this pace the hours last to the next charge and beyond: by this count the balance runs out around {date}.",
+      "tight": "At this pace the hours run out around {date}, a couple of hours before the next charge. You can always buy more.",
+      "early": "At this pace the hours run out around {date}, well before the next charge. You can buy more at any time, and if you keep hitting the limit mid-task, look at a bigger plan or a custom one from the administrator.",
+      "lower": "At this pace the hours last the whole period: about {used} of {total} by {date}. A lower plan may suit you better.",
       "empty": "The hours are used up. Buy more to keep working."
     },
     "purchased": "Of which purchased: {h}",
@@ -359,8 +381,8 @@
     "noMachine": "No machine yet. It is created when you start a task.",
     "export": "Export archive",
     "exportReady": "Download the archive",
-    "tasksTitle": "Recent tasks",
-    "noTasks": "Your tasks and results will appear here.",
+    "tasksTitle": "Tasks",
+    "noTasks": "No tasks yet.",
     "firstTask": "Run your first task",
     "feedTitle": "Charges this period",
     "feedEmpty": "Nothing charged yet.",

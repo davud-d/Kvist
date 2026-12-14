@@ -8,7 +8,9 @@ test("both locales have the same keys", () => {
 });
 
 test("every text token clears WCAG AA in both themes", () => {
-  assert.deepEqual(checkContrast(new URL("../src/tokens.css", import.meta.url)).failures, []);
+  for (const file of ["tokens.css", "desktop.css"]) {
+    assert.deepEqual(checkContrast(new URL(`../src/${file}`, import.meta.url)).failures, []);
+  }
 });
 
 test("contrast math", () => {

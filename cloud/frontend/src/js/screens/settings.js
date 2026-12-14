@@ -95,10 +95,10 @@ export async function settingsScreen(root, { me, navigate }) {
   replace(root, h("div.stack-lg", {},
     h("h1.h2", {}, t("settings.title")),
     gmailCard(me?.gmail),
-    h("section.card", {}, h("h2.h3", {}, t("settings.planTitle")), planBox),
-    h("section.card", {}, h("h2.h3", {}, t("settings.keyTitle")), keyBox),
-    h("section.card", {}, h("h2.h3", {}, t("settings.langTitle")), language),
-    h("section.card", {}, h("h2.h3", {}, t("settings.accountTitle")),
+    h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
+    h("section.card", { id: "model" }, h("h2.h3", {}, t("settings.keyTitle")), keyBox),
+    h("section.card", { id: "language" }, h("h2.h3", {}, t("settings.langTitle")), language),
+    h("section.card", { id: "account" }, h("h2.h3", {}, t("settings.accountTitle")),
       h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),
       h("a.btn.ghost", { href: "/connections" }, "Telegram · Gmail"),
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/settings" }, "+ GitHub") : null,
@@ -106,7 +106,8 @@ export async function settingsScreen(root, { me, navigate }) {
         await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
         location.href = "/";
       } }))),
-    h("section.card", {}, h("h2.h3", {}, t("settings.machineTitle")), machineBox)));
-  if (location.hash === "#gmail") root.querySelector("#gmail")?.scrollIntoView();
+    h("section.card", { id: "machine" }, h("h2.h3", {}, t("settings.machineTitle")), machineBox)));
+  const target = document.getElementById(location.hash.slice(1));
+  if (target && root.contains(target)) target.scrollIntoView();
   return null;
 }

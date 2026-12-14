@@ -21,7 +21,7 @@ const read = (name) => readFileSync(new URL(name, SRC), "utf8");
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 async function css() {
-  const source = ["tokens.css", "base.css", "app.css"].map(read).join("\n");
+  const source = ["tokens.css", "base.css", "app.css", "desktop.css"].map(read).join("\n");
   const { code } = await transform(source, { loader: "css", minify: true });
   return code.trim();
 }
@@ -56,15 +56,23 @@ function gz(text) {
 }
 
 async function buildOnce() {
-  const problems = [...checkLocales(new URL("i18n/", SRC)), ...checkLocales(new URL("i18n/", SRC), "admin."), ...checkContrast(new URL("tokens.css", SRC)).failures];
+  const problems = [
+    ...checkLocales(new URL("i18n/", SRC)), ...checkLocales(new URL("i18n/", SRC), "admin."),
+    ...checkContrast(new URL("tokens.css", SRC)).failures, ...checkContrast(new URL("desktop.css", SRC)).failures,
+  ];
   if (problems.length) throw new Error(`gates failed:\n${problems.join("\n")}`);
 
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(new URL("assets/fonts/", DIST), { recursive: true });
   cpSync(new URL("gmail.svg", SRC), new URL("assets/gmail.svg", DIST));
   cpSync(new URL(`fonts/${FONT}`, SRC), new URL(`assets/fonts/${FONT}`, DIST));
-  cpSync(new URL("fonts/OFL-golostext.txt", WORKSPACE), new URL("assets/fonts/OFL.txt", DIST));
-  const fontBytes = readFileSync(new URL(`fonts/${FONT}`, SRC)).length;
+  cpSync(new URL("fonts/OFL-golostext.txt", WORKSPACE), new URL("assets/fonts/OFL-golostext.txt", DIST));
+  cpSync(new URL("fonts/OFL.txt", SRC), new URL("assets/fonts/OFL.txt", DIST));
+  // The UI uses the original Latin glyphs without ligatures (pyftsubset --unicodes='*' --layout-features='').
+  const mono = ["ui", "cyrillic"].flatMap(script => [400, 700].map(weight => `kvist-mono-${script}-${weight}.woff2`));
+  for (const name of mono) cpSync(new URL(`fonts/${name}`, SRC), new URL(`assets/fonts/${name}`, DIST));
+  const fontSize = name => readFileSync(new URL(`fonts/${name}`, SRC)).length;
+  const fontBytes = Math.max(fontSize(FONT), mono.reduce((sum, name) => sum + fontSize(name), 0));
   const appearanceBytes = readFileSync(new URL("js/appearance.js", WORKSPACE)).length;
   // The workspace page is plain files (no bundler), served as they are under /workspace.
   cpSync(WORKSPACE, new URL("workspace/", DIST), { recursive: true, filter: (from) => !/\/(tests|node_modules)(\/|$)/.test(from) });

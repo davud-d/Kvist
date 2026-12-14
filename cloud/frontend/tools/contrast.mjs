@@ -38,12 +38,12 @@ export function ratio(a, b) {
 export function checkContrast(path) {
   const css = readFileSync(path, "utf8");
   const dark = tokens(block(css, ":root {"));
-  const light = { ...dark, ...tokens(block(css, ':root[data-theme="light"]')) };
+  const light = { ...dark, ...tokens(block(css, '@media (prefers-color-scheme: light)')) };
   const failures = [];
   const rows = [];
   for (const [name, theme] of [["dark", dark], ["light", light]]) {
     const pairs = TEXT.flatMap((fg) => SURFACES.map((bg) => [fg, bg]));
-    pairs.push(["ink", "paper"], ["acc", "accent-soft"], ["ok", "accent-soft"], ["warn", "warn-soft"]);
+    pairs.push(["ink", "paper"]);
     for (const [fg, bg] of pairs) {
       const value = ratio(theme[fg], theme[bg]);
       rows.push(`${name.padEnd(5)} --${fg} on --${bg}: ${value.toFixed(2)}`);

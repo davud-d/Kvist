@@ -1,4 +1,5 @@
 // The app shell: header, router, footer. Each screen is a function (root, ctx) → cleanup.
+import { accountNav } from "./account-nav.js";
 import { api } from "./api.js";
 import { readBoot } from "./boot.js";
 import { append, h, replace } from "./dom.js";
@@ -21,6 +22,7 @@ function match(path) {
 export function navigate(path, { replace: swap = false } = {}) {
   if (swap) history.replaceState(null, "", path);
   else history.pushState(null, "", path);
+  if (document.querySelector(".account-nav")?.offsetWidth) window.scrollTo(0, 0);
   render();
 }
 
@@ -39,11 +41,11 @@ function header(active, funnel) {
     h("div.wrap.top-row", {},
       h("a.mark", { href: state.me ? "/dashboard" : "/", "data-link": "" },
         h("span.dot", { "aria-hidden": "true" }), t("common.brand"), h("span.sub", { text: t("common.cloud") })),
-      items.length ? h("nav.nav.sections", { "aria-label": "main" },
-        // Workspace has its own document.
+      items.length && !state.me.ban ? accountNav(state.me) : null,
+      h("nav.nav", { "aria-label": "main" },
+        // The pixel window is its own page, not a screen of this app: a plain link, a full load.
         items.map(([href, key]) => h("a", { href, "data-link": href.startsWith("/workspace") ? null : "", "aria-current": active === href ? "page" : null,
-          text: t(key) }))) : null,
-      h("div.row.tools", {},
+          text: t(key) })),
         state.me && !state.me.ban && !funnel ? bellButton() : null,
         h("button.chip", { type: "button", lang: locale() === "ru" ? "en" : "ru", "aria-label": t("common.otherLangName"),
           onclick: switchLanguage, text: t("common.otherLang") }))));
@@ -117,7 +119,7 @@ async function boot() {
     const link = event.target.closest("a[data-link]");
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || link.origin !== location.origin) return;
     event.preventDefault();
-    navigate(link.pathname + link.search);
+    navigate(link.pathname + link.search + link.hash);
   });
   window.addEventListener("popstate", render);
   // The server puts the signed-in person into the page; one round trip less on a slow phone.

@@ -302,7 +302,8 @@ local-провайдер с настоящим раннером, воронка 
 ## Лицензия
 
 GNU AGPL v3 или новее, см. [LICENSE](LICENSE) и [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
-Страницы кабинета используют подмножество шрифта Golos Text из рабочего места. Лицензия SIL OFL в `workspace/fonts/OFL-golostext.txt`.
+На десктопе кабинет использует Golos Text, на небольших экранах — Kvist Mono. Оба шрифта
+распространяются по лицензии SIL OFL, см. `workspace/fonts/OFL-golostext.txt` и `frontend/src/fonts/OFL.txt`.
 
 ## Вход через Google и отправка сообщений
 

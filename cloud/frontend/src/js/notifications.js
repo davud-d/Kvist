@@ -3,7 +3,6 @@
 import { api } from "./api.js";
 import { h, modal, replace } from "./dom.js";
 import { dateTime, hoursMinutes, shortDate } from "./format.js";
-import { icon } from "./icons.js";
 import { locale, t } from "./i18n.js";
 
 export function noticeText(item) {
@@ -38,14 +37,13 @@ function openList(items, button) {
 }
 
 function paint(button, unread) {
-  replace(button, icon("bell"), unread ? String(unread) : null);
-  button.title = t("notify.title");
+  button.textContent = unread ? `${t("notify.title")} · ${unread}` : t("notify.title");
   button.setAttribute("aria-label", t("notify.label", { n: unread }));
 }
 
 /** The header button; it fills in its count once the server answers, and never blocks the page. */
 export function bellButton() {
-  const button = h("button.chip.bell", { type: "button", hidden: true });
+  const button = h("button.chip", { type: "button", hidden: true });
   paint(button, 0);
   api("/api/notifications").then((answer) => {
     button.hidden = false;
