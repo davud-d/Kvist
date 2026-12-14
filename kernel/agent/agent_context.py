@@ -448,7 +448,7 @@ def _extensions_block(self, language: str) -> str:
             "installed skills: (attach one with skills {\"op\": \"attach\", \"skill\": \"<id>\"} only when the "
             "task needs what it adds and the built-in tools do not suffice)\n" + catalog
         )
-    if self.skills.attached and not self._state.native_tools:
+    if self.skills.attached:
         parts.append("attached skills:\n" + self.skills.attached_instructions())
     memory = memory_prompt_section(self, " ".join([self._state.user_goal, *self._state.task_updates]))
     if memory:

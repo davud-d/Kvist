@@ -327,7 +327,7 @@ def test_a_conversation_the_tool_list_moved_on_from_is_continued_without_blocks(
     _interrupted_run(tmp_path)
     extra = {"type": "function", "function": {"name": "echo__say", "description": "x", "parameters": {"type": "object", "properties": {}}}}
     agent, sdk = _run_agent(tmp_path)
-    monkeypatch.setattr(agent.skills, "tool_definitions", lambda: [extra])
+    monkeypatch.setattr(agent_runtime, "_run_tool_defs", lambda _agent, _role: [extra])
     sdk.replies.append(_reply(call=False))
 
     agent_runtime._call_native_turn(agent, "task", 2)
@@ -374,35 +374,6 @@ def test_a_follow_up_the_conversation_never_heard_is_added_once(tmp_path):
 
 
 # ── edits of the prefix ────────────────────────────────────────────────────
-
-
-def test_a_skill_that_adds_tools_mid_run_drops_the_blocks(tmp_path, monkeypatch):
-    (tmp_path / "a.py").write_text("x", encoding="utf-8")
-    agent, sdk = _run_agent(tmp_path)
-    _step(agent, sdk, 1)
-    assert THINKING_KEY in agent._state.native_messages[2]
-    extra = {"type": "function", "function": {"name": "echo__say", "description": "x", "parameters": {"type": "object", "properties": {}}}}
-    monkeypatch.setattr(agent.skills, "tool_definitions", lambda: [extra])
-    sdk.replies.append(_reply(call=False))
-
-    agent_runtime._call_native_turn(agent, "task", 2)
-
-    assert all(THINKING_KEY not in message for message in agent._state.native_messages)
-    assert SIGNATURE not in json.dumps(sdk.requests[1])
-    assert "thinking" not in sdk.requests[1]
-
-
-def test_blocks_of_the_turns_after_the_change_accumulate_again(tmp_path, monkeypatch):
-    (tmp_path / "a.py").write_text("x", encoding="utf-8")
-    agent, sdk = _run_agent(tmp_path)
-    _step(agent, sdk, 1)
-    extra = {"type": "function", "function": {"name": "echo__say", "description": "x", "parameters": {"type": "object", "properties": {}}}}
-    monkeypatch.setattr(agent.skills, "tool_definitions", lambda: [extra])
-
-    _step(agent, sdk, 2)
-
-    held = [THINKING_KEY in message for message in agent._state.native_messages if message["role"] == "assistant"]
-    assert held == [False, True]
 
 
 def test_eliding_a_tool_output_drops_the_blocks(tmp_path, monkeypatch):

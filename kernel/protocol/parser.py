@@ -156,7 +156,8 @@ def build_command(
     if call.name not in ALLOWED_ACTIONS:
         resolved = resolve_skill_tool(call.name) if resolve_skill_tool is not None else None
         if resolved is None:
-            raise CommandValidationError(f"Unknown tool {call.name!r}")
+            hint = ": no attached skill declares it (attach the skill first)" if "__" in call.name else ""
+            raise CommandValidationError(f"Unknown tool {call.name!r}{hint}")
         return _skill_command(call, resolved, text=text, batch_id=batch_id, plan_step=plan_step, language=language)
     # A model that fills every property of a flat multi-operation schema sends
     # null for the ones this operation does not take; absent and null mean the same.

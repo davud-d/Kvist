@@ -176,37 +176,17 @@ def test_a_write_is_allowed_again_once_the_plan_is_accepted(tmp_path, offered):
     assert _refusal(agent, _write()) is None
 
 
-# ── Only attached skills change the list, and only at its end ────────────────
+# ── Attaching a skill never changes the list ─────────────────────────────
 
 
-def test_a_skill_attached_mid_run_is_appended_and_nothing_else_moves(tmp_path, offered, monkeypatch):
+def test_a_skill_attached_mid_run_leaves_the_list_as_it_was(tmp_path, offered, monkeypatch):
     agent = _agent(tmp_path)
-    skill_tools = []
-    monkeypatch.setattr(agent.skills, "tool_definitions", lambda: list(skill_tools))
     first = _step(agent, offered)
-
-    skill_tools.append({"type": "function", "function": {"name": "echo__say", "parameters": {"type": "object"}}})
-    agent._state.plan_phase = PLAN_PLANNING
-    second = _step(agent, offered)
-    skill_tools.append({"type": "function", "function": {"name": "mcp__docs__search", "parameters": {"type": "object"}}})
-    third = _step(agent, offered)
-
-    assert second[: len(first)] == first
-    assert _names(second)[len(first):] == ["echo__say"]
-    assert third[: len(second)] == second
-    assert _names(third)[len(second):] == ["mcp__docs__search"]
-
-
-def test_a_skill_attached_before_the_first_step_is_part_of_the_fixed_list(tmp_path, offered, monkeypatch):
-    agent = _agent(tmp_path)
-    tool = {"type": "function", "function": {"name": "echo__say", "parameters": {"type": "object"}}}
-    monkeypatch.setattr(agent.skills, "tool_definitions", lambda: [tool])
-
-    first = _step(agent, offered)
+    monkeypatch.setattr(agent.skills, "attached", {"echo": object()})
     second = _step(agent, offered)
 
-    assert _names(first).count("echo__say") == 1
     assert first == second
+    assert _names(first)[-1] == "skill_tool"
 
 
 def test_a_new_run_starts_from_a_new_list(tmp_path, offered):

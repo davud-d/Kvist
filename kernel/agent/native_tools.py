@@ -617,6 +617,35 @@ def tool_definition(name: str) -> dict[str, Any]:
     }
 
 
+# Skill and MCP tools are called through this one fixed tool. The tool list is
+# the start of every request: adding a skill's own tools to it mid-run, and
+# dropping them when the task ends, made the provider read the whole
+# conversation again both times. Their schemas arrive in the attach answer
+# instead, which is only appended.
+SKILL_TOOL = "skill_tool"
+
+
+def skill_tool_definition() -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": SKILL_TOOL,
+            "description": "Call a tool of an attached skill or MCP server; the attach answer lists their names "
+                           "and argument schemas.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The full tool name, e.g. <skill>__<tool>."},
+                    "arguments": {"type": "object", "description": "The arguments, matching that tool's schema."},
+                    STAGE_KEY: _STAGE,
+                },
+                "required": ["name", "arguments"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
 def native_role_prompt(role_prompt: str, channel_section: str) -> str:
     """The role prompt with its text-mode protocol sections replaced by the tool channel.
 
@@ -707,7 +736,27 @@ def _call_request(call: ToolCall, number: int) -> ToolCallRequest:
             call.call_id, call.name, None,
             f"Tool call {number} was not run: stage of {call.name} must be a whole number from 0, got {raw_stage!r}.",
         )
+    if call.name == SKILL_TOOL:
+        return _skill_tool_request(call.call_id, number, value, stage)
     return ToolCallRequest(call.call_id, call.name, value, stage=stage)
+
+
+def _skill_tool_request(call_id: str, number: int, value: dict[str, Any], stage: int | None) -> ToolCallRequest:
+    """The call ``skill_tool`` wraps, under the inner tool's own name."""
+    name, arguments = value.get("name"), value.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = decode_arguments(arguments)
+        except json.JSONDecodeError:
+            pass
+    # Only wire names carry "__": a built-in action must not slip past the role's tool list this way.
+    if not isinstance(name, str) or "__" not in name or not isinstance(arguments, dict):
+        return ToolCallRequest(
+            call_id, SKILL_TOOL, None,
+            f"Tool call {number} was not run: {SKILL_TOOL} takes the name of a skill's or MCP server's tool "
+            "(<skill>__<tool>) and its arguments as a JSON object.",
+        )
+    return ToolCallRequest(call_id, name, arguments, stage=stage)
 
 
 def assistant_message(turn: NativeTurn) -> dict[str, Any]:
@@ -826,12 +875,21 @@ def compact_history(
     total = sum(_message_tokens(message, count_tokens) for message in messages)
     if total <= budget:
         return 0
+    # An attach answer is the only place the conversation holds a skill's instructions and tool schemas.
+    attaches = {
+        call["id"]
+        for message in messages
+        for call in message.get("tool_calls") or ()
+        if call["function"]["name"] == "skills" and '"attach"' in call["function"]["arguments"]
+    }
     latest = max((index for index, message in enumerate(messages) if message.get("role") == "assistant"), default=0)
     elided = 0
     for index, message in enumerate(messages):
         if total <= (budget * 3 // 4 if index < latest else budget):
             break
         if message.get("role") != "tool" or message.get("content") == ELIDED_OUTPUT:
+            continue
+        if message.get("tool_call_id") in attaches:
             continue
         total -= _message_tokens(message, count_tokens)
         message["content"] = ELIDED_OUTPUT

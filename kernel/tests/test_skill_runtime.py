@@ -267,7 +267,7 @@ def test_filler_in_undeclared_fields_of_a_skill_tool_is_dropped(agent_factory, r
 
 
 @requires_runner
-def test_native_tool_list_carries_attached_skill_tools(agent_factory, registry, tmp_path, monkeypatch):
+def test_attaching_a_skill_leaves_the_native_tool_list_unchanged(agent_factory, registry, tmp_path, monkeypatch):
     from kernel.agent.agent_runtime import _call_native_turn
 
     install(registry, write_skill(tmp_path / "src"))
@@ -284,9 +284,8 @@ def test_native_tool_list_carries_attached_skill_tools(agent_factory, registry, 
     _call_native_turn(agent, "task", 2)
 
     first, second = ([tool["function"]["name"] for tool in tools] for tools in seen)
-    assert "echo__say" not in first and "skills" in first
-    # Appended, never reordered: what the provider cached stays a prefix.
-    assert second == [*first, "echo__say"]
+    # A changed list would make the provider read the whole conversation again.
+    assert first == second and "skill_tool" in first and "echo__say" not in first
 
 
 @requires_runner

@@ -75,10 +75,10 @@ from kernel.agent.native_tools import (
     calls_from_turn,
     close_open_calls,
     decode_arguments,
-    drop_thinking_blocks,
     opening_note,
     tool_definition,
     tool_message,
+    skill_tool_definition,
     tools_for_role,
 )
 from kernel.protocol.parser import (
@@ -732,19 +732,14 @@ def _leave_native_tools(self, error: Exception) -> None:
 
 
 def _native_tool_defs(self, role: str) -> list[dict[str, Any]]:
-    """The tools of this run's native turn: fixed at its first step, skill tools added after them.
+    """The tools of this run's native turn, fixed at its first step.
 
     A provider caches the prompt prefix the tool list belongs to, so every tool
-    is offered from the start and the list keeps its order for the whole run. A
-    skill or MCP server attached later can only append its tools; the plan phase
-    never removes one (plan_mode.tools_for_run).
+    is offered from the start and the list never changes: skill and MCP tools go
+    through ``skill_tool``, and the plan phase never removes one
+    (plan_mode.tools_for_run).
     """
-    state = self._state
-    if state.native_tool_defs:
-        offered = {tool["function"]["name"] for tool in state.native_tool_defs}
-        attached = [tool for tool in self.skills.tool_definitions() if tool["function"]["name"] not in offered]
-        return state.native_tool_defs + attached
-    return _run_tool_defs(self, role)
+    return self._state.native_tool_defs or _run_tool_defs(self, role)
 
 
 def _run_tool_defs(self, role: str) -> list[dict[str, Any]]:
@@ -764,19 +759,16 @@ def _run_tool_defs(self, role: str) -> list[dict[str, Any]]:
         # A calendar run has nobody to ask, no conversation to wait in, and must not breed schedules of its own.
         tools = [tool for tool in tools if tool["function"]["name"] not in ("ask_user", "wait", "schedule")]
     tools = bestof_offer.tools_for_run(plan_mode.tools_for_run(tools, self), self)
-    # Last, where a run that attached them mid-way left them: the next turn's list is then the same.
-    return tools + self.skills.tool_definitions()
+    if any(tool["function"]["name"] == "skills" for tool in tools):
+        tools.append(skill_tool_definition())
+    return tools
 
 
 def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
     from kernel.agent.agent_model import call_native_action_model
 
     state = self._state
-    previous_tools = state.native_tool_defs
     state.native_tool_defs = _native_tool_defs(self, state.current_agent_role)
-    if previous_tools and previous_tools != state.native_tool_defs:
-        # A skill or server added tools: the thinking blocks are signed over the list that is gone.
-        drop_thinking_blocks(state.native_messages)
     _grow_conversation(self, user_goal, step)
     _note_run_context(self, action="calling tools")
     return call_native_action_model(self, state.native_messages, state.native_tool_defs)

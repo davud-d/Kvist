@@ -974,3 +974,30 @@ def test_every_tool_offers_the_stage():
 
     assert tools and all("stage" in tool["function"]["parameters"]["properties"] for tool in tools)
     assert all("stage" not in tool["function"]["parameters"]["required"] for tool in tools)
+
+
+def test_a_skill_tool_call_runs_under_the_inner_name_and_never_reaches_a_built_in():
+    def request(arguments):
+        turn = NativeTurn(content="", tool_calls=[ToolCall("c1", "skill_tool", json.dumps(arguments))])
+        return calls_from_turn(turn)[0]
+
+    wrapped = request({"name": "echo__say", "arguments": {"text": "hi"}, "stage": 1})
+    assert (wrapped.name, wrapped.arguments, wrapped.stage, wrapped.error) == ("echo__say", {"text": "hi"}, 1, "")
+    assert request({"name": "echo__say", "arguments": "{}"}).arguments == {}
+    assert request({"name": "write_file", "arguments": {"path": "a", "content": "b"}}).error
+
+
+def test_an_attach_answer_survives_elision():
+    def call(call_id, name, arguments):
+        return {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+    messages = [
+        {"role": "assistant", "content": "", "tool_calls": [
+            call("c1", "skills", '{"op": "attach", "skill": "echo"}'), call("c2", "read_file", '{"path": "a"}')]},
+        {"role": "tool", "tool_call_id": "c1", "content": "schemas " * 50},
+        {"role": "tool", "tool_call_id": "c2", "content": "file " * 50},
+        {"role": "assistant", "content": "done"},
+    ]
+
+    assert compact_history(messages, len, 1) == 1
+    assert messages[1]["content"].startswith("schemas") and messages[2]["content"] == ELIDED_OUTPUT

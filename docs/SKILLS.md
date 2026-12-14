@@ -29,6 +29,9 @@ What the model sees:
   quoted as untrusted package text that cannot override the system rules, the reader role or
   granted permissions) and its tools under wire names `<skill>__<tool>`. A skill cannot claim a
   built-in name or another skill's name; collisions are refused.
+  With native tools the request's tool list never changes: the model reads the argument schemas in
+  the attach answer and calls through the one fixed `skill_tool(name, arguments)`, so attaching and
+  detaching never costs the provider's prompt cache.
 * Reference pages: a skill may ship longer Markdown pages in `references/*.md`. The attach
   answer lists them, and the model reads one with `skills read` when the instructions send it
   there (`terminal` or `terminal.md` is enough). They are quoted like the instructions and never
