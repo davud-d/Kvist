@@ -232,7 +232,9 @@ def _validated_policy_path(workspace: Path) -> Path:
         if current.is_symlink():
             raise ValueError(f"symbolic links are forbidden in {POLICY_RELATIVE_PATH}")
     try:
-        path.resolve(strict=False).relative_to(root)
+        # The folder, not the file: Windows resolves a file another writer is replacing to a \\?\ path,
+        # which is never under the root. The file itself is already known not to be a link.
+        path.parent.resolve(strict=False).relative_to(root)
     except (OSError, ValueError) as error:
         raise ValueError(f"{POLICY_RELATIVE_PATH} resolves outside the workspace") from error
     return path

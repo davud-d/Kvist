@@ -1042,9 +1042,9 @@ def test_media_tools_and_mkdir_are_allowed_in_the_dev_profile(tmp_path):
 
     executor._validate(["ffmpeg", "-f", "lavfi", "-i", "testsrc2=d=1", "out.mp4"])
     executor._validate(["ffprobe", "-v", "error", "-show_streams", "in.mp4"])
-    if sys.platform != "win32":  # a cmd built-in there, not on the allowlist
+    if sys.platform != "win32":  # neither is on the Windows allowlist
         executor._validate(["mkdir", "-p", "video/build"])
-    executor._validate(["fc-list", ":lang=ru", "family"])
+        executor._validate(["fc-list", ":lang=ru", "family"])
 
 
 def test_allowlisted_command_runs_without_approval_gate(tmp_path):
