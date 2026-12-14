@@ -90,7 +90,7 @@ export async function settingsScreen(root, { me, navigate }) {
             onclick: () => resetMachineDialog(machine, () => navigate("/dashboard")) })))
       : h("p.dim", {}, t("dashboard.noMachine"));
 
-  replace(root, h("div.stack-lg", {},
+  replace(root, h("div.stack-lg.settings-page", {},
     h("h1.h2", {}, t("settings.title")),
     gmailCard(me?.gmail),
     h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),

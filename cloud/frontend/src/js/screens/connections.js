@@ -70,6 +70,6 @@ export async function connectionsScreen(root) {
     h("h1.h2", {}, "Telegram · Gmail"), notice,
     data.google || data.gmail ? gmailCard(data.gmail) : null, telegramGuide(), data.bot ? telegram : null,
     data.gmail || data.telegram ? routes : null,
-    h("a", { href: query.has("mobile") ? "/m/" : "/settings" }, tr("Back", "Назад"))));
+    h("a", { class: query.has("mobile") ? null : "compact-only", href: query.has("mobile") ? "/m/" : "/settings" }, tr("Back", "Назад"))));
   if (["#gmail", "#delivery"].includes(location.hash)) root.querySelector(location.hash)?.scrollIntoView();
 }

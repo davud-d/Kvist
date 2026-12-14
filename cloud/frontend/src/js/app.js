@@ -1,4 +1,5 @@
 // The app shell: header, router, footer. Each screen is a function (root, ctx) → cleanup.
+import { accountNav } from "./account-nav.js";
 import { api } from "./api.js";
 import { readBoot } from "./boot.js";
 import { append, h, replace } from "./dom.js";
@@ -40,6 +41,7 @@ function header(active, funnel) {
     h("div.wrap.top-row", {},
       h("a.mark", { href: state.me ? "/dashboard" : "/", "data-link": "" },
         h("span.dot", { "aria-hidden": "true" }), t("common.brand"), h("span.sub", { text: t("common.cloud") })),
+      items.length && !state.me.ban ? accountNav(state.me) : null,
       h("nav.nav", { "aria-label": "main" },
         // Workspace is its own page, not a screen of this app: a plain link, a full load.
         items.map(([href, key]) => h("a", { href, "data-link": href.startsWith("/workspace") ? null : "", "aria-current": active === href ? "page" : null,

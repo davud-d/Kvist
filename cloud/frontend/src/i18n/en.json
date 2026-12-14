@@ -35,6 +35,13 @@
     "docsRu": "The documents are in Russian."
   },
   "nav": { "dashboard": "Dashboard", "pixel": "Workspace", "settings": "Settings", "admin": "Admin panel" },
+  "accountNav": {
+    "back": "Back to workspace",
+    "search": "Search sections",
+    "profile": "Profile",
+    "connections": "Connections",
+    "empty": "No sections found"
+  },
   "overview": {
     "runout": {
       "plenty": "At this pace, your hours should last until {date}, beyond this period.",
