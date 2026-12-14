@@ -7,6 +7,7 @@ import { h, icon } from "../dom.js";
 import { money } from "../format.js";
 import { t } from "../i18n.js";
 import * as native from "../native.js";
+import { keySheet } from "./key.js";
 import { paymentProblem } from "../rules.js";
 import { openSheet, toast } from "../sheet.js";
 import { walletButton } from "../walletbutton.js";
@@ -166,16 +167,25 @@ export function paySheet(kind, parent) {
   });
 }
 
-async function startTrial(close) {
+/** Starts the free trial the account is entitled to: the Google preview, or the GitHub week. */
+export async function grantTrial() {
   try {
     // With billing off (a local run) the trial starts through the development path, as the web app's stub does.
     await post(account.billing?.enabled || account.me?.google ? "/api/billing/checkout" : "/api/billing/dev/skip-checkout", { plan: "trial" });
     await refresh("sub", "machines");
     toast(t("trial started"));
-    close();
+    return true;
   } catch (error) {
     toast(error.localized, "error");
+    return false;
   }
+}
+
+/** The trial taken from the plans sheet: the model key is what is still missing, so ask for it next. */
+async function startTrial(close) {
+  if (!(await grantTrial())) return;
+  close();
+  if (!account.key?.set) keySheet();
 }
 
 /** Connecting GitHub happens in this browser's own session, which the apps' web views do not share. */

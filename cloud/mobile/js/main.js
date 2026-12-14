@@ -8,6 +8,8 @@ import { lang, t } from "./i18n.js";
 import * as native from "./native.js";
 import { closePopover } from "./popover.js";
 import { closeTop, toast } from "./sheet.js";
+import { grantTrial, plansSheet } from "./sheets/billing.js";
+import { keySheet } from "./sheets/key.js";
 import { startShell } from "./shell.js";
 import { startStars } from "./stars.js";
 import { watchViewport } from "./viewport.js";
@@ -169,7 +171,7 @@ function problem(titleKey, bodyKey, retry) {
 
 // -- boot ---------------------------------------------------------------------------------------------------------------
 
-async function boot() {
+async function boot({ firstRun = false } = {}) {
   let me;
   try {
     me = await api("/api/me");
@@ -180,9 +182,11 @@ async function boot() {
   account.me = me;
   lang.adopt(me.locale);
   if (me.ban) return problem("banned title", "banned body", boot);
-  if (!me.terms_accepted) return terms(boot);
+  if (!me.terms_accepted) return terms(() => boot({ firstRun: true }));
   try {
     await load();
+    // Signing in with Google promises the preview, so nobody has to go looking for it.
+    if (me.preview && account.sub?.status === "none") await grantTrial();
   } catch (error) {
     if (error.status === 401) return signIn();
     return problem("offline title", "offline body", boot);
@@ -192,7 +196,16 @@ async function boot() {
   window.addEventListener("popstate", route);
   route();
   sayIfDeletionCancelled();
+  if (firstRun) askForSetup();
   return undefined;
+}
+
+/** Right after a new account: what the first task still needs, the plan before the model key. */
+function askForSetup() {
+  const noPlan = !account.sub || account.sub.status === "none";
+  // A store app sells nothing, so it opens no plans.
+  if (noPlan && !native.storeBuild()) plansSheet();
+  else if (!account.key?.set) keySheet();
 }
 
 // Signing in again during the grace period cancels a deletion (the server leaves a notice); say so once, here.

@@ -122,8 +122,15 @@ async function openPage(profile, server, { host = true, pay = "ok", signin = "ap
 const visible = (page, selector) => page.locator(selector).first().waitFor({ state: "visible", timeout: 15000 });
 const shot = async (page, name) => SHOTS && (await page.waitForTimeout(250), page.screenshot({ path: join(SHOTS, `${name}.png`) }));
 
+/** A new account is shown its next setup step at once; scenarios about something else put it away. */
+async function dismissSetup(page) {
+  await page.locator(".sheet.in:not(.leaving)").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".sheet").waitFor({ state: "detached" });
+}
+
 /** Sign in as the dev user and accept the terms; leaves the page on the start screen. */
-async function signIn(page) {
+async function signIn(page, { keepSetup = false } = {}) {
   await page.goto(`${page.base}/m/`);
   await page.getByText("Continue with GitHub").click();
   await visible(page, "#t1");
@@ -131,17 +138,17 @@ async function signIn(page) {
   await page.check("#t2");
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
+  if (!keepSetup) await dismissSetup(page);
 }
 
 async function startTrial(page) {
-  // What is missing is said once, above the field, with the button that fixes it.
+  // What is missing is said once, above the field, with the button that fixes it; after the trial, the key.
   await page.locator(".banner-action").click();
   await page.locator(".plan-card", { hasText: "Trial" }).click();
-  await page.locator(".sheet").waitFor({ state: "detached" });
+  await page.locator(".picker").waitFor();
 }
 
 async function addKeyAndProject(page) {
-  await page.locator(".banner-action").click();
   await page.locator(".picker").click();
   await page.locator("input[type=search]").fill("other");
   await page.locator(".sheet .choice", { hasText: "Other" }).click();
@@ -186,9 +193,12 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   await page.check("#t2");
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
+  await visible(page, ".plan-card");
   assert.match(await page.locator(".banner").innerText(), /plan/i, "what is missing is said above the field");
   await shot(page, "home-setup");
-  await startTrial(page);
+  // The plans are already open for a new account, and the model key is asked for right after the trial.
+  await page.locator(".plan-card", { hasText: "Trial" }).click();
+  await page.locator(".picker").waitFor();
   await addKeyAndProject(page);
   assert.equal(await page.locator(".banner").count(), 0, "nothing left to say");
   await shot(page, "home-ready");
@@ -241,6 +251,21 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   assert.match(await page.locator(".drawer-account").innerText(), /left/);
   await shot(page, "drawer");
   assert.deepEqual(page.problems, []);
+});
+
+scenario("a Google preview starts by itself and the model key is asked for next", async (page) => {
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    const me = await response.json();
+    await route.fulfill({ response, json: response.ok() ? { ...me, google: true, preview: true } : me });
+  });
+  // The local server has no Google accounts, so its development path stands in for the preview's checkout.
+  await page.route("**/api/billing/checkout", async (route) => {
+    await route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/checkout", "/dev/skip-checkout") }) });
+  });
+  await signIn(page, { keepSetup: true });
+  await page.locator(".picker").waitFor();
+  assert.equal(await page.locator(".plan-card").count(), 0, "the plan is already there");
 });
 
 scenario("in the app, signing in is handed to the app (GitHub's page will not run in a web view)", async (page) => {
@@ -627,6 +652,7 @@ for (const kind of ["google_pay", "apple_pay"]) {
     if (profile.wallet !== kind) return "skipped";
     await signIn(page);
     await startTrial(page);
+    await dismissSetup(page);
     await page.getByLabel("Sessions").first().click();
     await page.locator(".drawer-account").click();
     await page.getByText("Plans", { exact: true }).first().click();
@@ -659,6 +685,7 @@ for (const kind of ["google_pay", "apple_pay"]) {
 scenario("a declined card says so and charges nothing; closing the sheet is not an error", async (page, profile) => {
   await signIn(page);
   await startTrial(page);
+  await dismissSetup(page);
   await page.getByLabel("Sessions").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Plans", { exact: true }).first().click();
@@ -693,6 +720,7 @@ scenario("a declined card says so and charges nothing; closing the sheet is not 
 scenario("a plain browser has no wallet and says nothing false about it", async (page) => {
   await signIn(page);
   await startTrial(page);
+  await dismissSetup(page);
   await page.getByLabel("Sessions").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Plans", { exact: true }).first().click();
@@ -733,6 +761,7 @@ scenario("the iOS app signs in with Apple's sheet; without GitHub the trial wait
   await page.check("#t2");
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
+  await dismissSetup(page);
   await page.getByLabel("Sessions").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Ada Lovelace").first().waitFor();
@@ -832,6 +861,7 @@ scenario("large text on a short phone: the first screen scrolls to its button an
 scenario("it fits every phone: no sideways scroll, nothing wider than the screen", async (page, profile) => {
   await signIn(page);
   await startTrial(page);
+  await dismissSetup(page);
   const sizes = [[320, 568], [360, 640], [390, 844], [430, 932]];
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
