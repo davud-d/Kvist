@@ -1,4 +1,4 @@
-// Dashboard: hours and their feed, the machine, recent tasks, the key (last four characters).
+// Dashboard: hours and their feed, the machine, the key (last four characters).
 import { chargeLabel, syncPayments } from "../billing.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { choosePayment } from "../paydialog.js";
@@ -7,8 +7,7 @@ import { h, modal, replace, skeleton } from "../dom.js";
 import { exportButton } from "../exporter.js";
 import { dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate } from "../format.js";
 import { locale, t } from "../i18n.js";
-import { emptyBox, errorBox, liveRegion, machinePill, manualAccessBox, taskPill } from "../ui.js";
-import { workspaceLink } from "../workspace.js";
+import { emptyBox, errorBox, liveRegion, machinePill, manualAccessBox } from "../ui.js";
 
 function disputeDialog(row, onSent) {
   modal((close) => {
@@ -188,18 +187,6 @@ function machineCard(machines, own, reload) {
       : h("p.dim", {}, own ? t("dashboard.noRemoteMachine") : t("dashboard.noMachine")));
 }
 
-function tasksCard(tasks, navigate) {
-  return h("section.card.recent", { "aria-labelledby": "tasks-title" },
-    h("div.spread", {}, h("h2.h3", { id: "tasks-title" }, t("dashboard.tasksTitle")),
-      workspaceLink("chip", t("nav.newTask"), navigate)),
-    tasks.length
-      ? h("ul.list", {}, tasks.slice(0, 20).map((task) => h("li", {},
-          h("div.spread", {}, h("a.title", { href: `/tasks/${task.id}`, "data-link": "" }, task.title || task.goal.split("\n")[0]),
-            taskPill(task.status)),
-          h("p.meta", {}, `${dateTime(task.created_at, locale())} · ${hoursMinutes(task.used_seconds, t)}`))))
-      : emptyBox(t("dashboard.noTasks"), workspaceLink("btn", t("dashboard.firstTask"), navigate)));
-}
-
 // Under a minute the shown value is 0, and "−0" would read as a glitch.
 const sign = (seconds) => (Math.abs(seconds) < 60 ? "" : seconds < 0 ? "−" : "+");
 
@@ -228,9 +215,9 @@ function feedCard(feed, refresh) {
       : h("p.dim", {}, t("dashboard.feedEmpty")));
 }
 
-function overview(root, view, navigate) {
+function overview(root, view) {
   const tabs = h("div.switcher", { role: "group", "aria-label": t("dashboard.title") });
-  for (const name of ["overview", "tasks", "charges"]) {
+  for (const name of ["overview", "charges"]) {
     const button = h("button", { type: "button", "aria-pressed": String(name === root.dataset.view),
       text: t(`overview.${name}`), onclick: () => {
         root.dataset.view = name;
@@ -242,7 +229,7 @@ function overview(root, view, navigate) {
   const label = t("pricing.planNames")[view.plan] || view.plan;
   return h("div.wide-only.overview", {},
     h("p.dim", {}, t("overview.subtitle")),
-    h("div.spread", {}, tabs, workspaceLink("btn", t("nav.newTask"), navigate)),
+    tabs,
     h("section.plan-summary", {},
       h("h2.h3", {}, t("overview.plan")),
       h("div.spread", {},
@@ -251,12 +238,12 @@ function overview(root, view, navigate) {
     view.own_machine ? null : h("h2.h3.limits", {}, t("overview.limits")));
 }
 
-export async function dashboardScreen(root, { navigate }) {
-  root.dataset.view = history.state?.dashboardView || "overview";
+export async function dashboardScreen(root) {
+  root.dataset.view = history.state?.dashboardView === "charges" ? "charges" : "overview";
   const announce = liveRegion();
   const load = async () => {
-    const [ledgerView, config, machines, tasks, key, searches] = await Promise.all([
-      api("/api/ledger"), api("/api/billing/config"), api("/api/machines"), api("/api/tasks"), api("/api/model-key"),
+    const [ledgerView, config, machines, key, searches] = await Promise.all([
+      api("/api/ledger"), api("/api/billing/config"), api("/api/machines"), api("/api/model-key"),
       api("/api/search/usage"),
     ]);
     const view = ledgerView.subscription;
@@ -280,7 +267,7 @@ export async function dashboardScreen(root, { navigate }) {
     });
     replace(root, h("div.stack-lg.dashboard", {},
       h("h1.h2", {}, t("dashboard.title")),
-      overview(root, view, navigate),
+      overview(root, view),
       view.trial_reminder
         ? h("div.banner.warn", { role: "status" },
             h("p", {}, t("dashboard.trialBanner", { price: view.price_after_trial_usd })),
@@ -289,7 +276,6 @@ export async function dashboardScreen(root, { navigate }) {
       view.own_machine ? remoteCard(view, machines, reload) : hoursCard(view, config, reload, announce, forecast),
       searchCard(searches, config, reload, announce),
       machineCard(machines, view.own_machine, reload),
-      tasksCard(tasks, navigate),
       feedCard(ledgerView.feed, reload),
       h("section.card", {}, h("h2.h3", {}, t("dashboard.keyTitle")),
         h("p.row", {}, key.set

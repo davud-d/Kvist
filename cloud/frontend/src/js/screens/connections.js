@@ -17,7 +17,7 @@ export async function connectionsScreen(root) {
       location.reload();
     } catch (error) {
       notice.textContent = error.code === "telegram_code" ? tr("Invalid or expired code.", "Код неверный или устарел.")
-        : tr("Check the connection and recipient.", "Проверь подключение и получателя.");
+        : tr("Check the connection and recipient.", "Проверьте подключение и получателя.");
       notice.scrollIntoView();
     }
   }
@@ -25,15 +25,15 @@ export async function connectionsScreen(root) {
   const code = h("input.input", { type: "password", autocomplete: "off", placeholder: tr("Private code", "Личный код") });
   const telegram = h("section.card.stack", {}, h("h2.h3", {}, "Telegram Business"),
     data.telegram ? [h("p.dim", {}, tr("Refresh after a new private message. Replies are available for 24 hours.",
-      "Обнови страницу после нового личного сообщения. На ответ есть 24 часа.")), disconnect("telegram")] : [
+      "Обновите страницу после нового личного сообщения. На ответ есть 24 часа.")), disconnect("telegram")] : [
       h("p.dim", {}, tr("In Telegram Business, connect the chatbot below and allow replies. Paste the code it sends you.",
-        "В Telegram Business подключи чат-бота и разреши ему отвечать. Вставь сюда код из сообщения бота.")),
+        "В Telegram Business подключите чат-бота и разрешите ему отвечать. Вставьте сюда код из сообщения бота.")),
       h("a", { href: "https://t.me/" + encodeURIComponent(data.bot), target: "_blank", rel: "noopener noreferrer" },
-        tr("Start @", "Запусти @") + data.bot), code,
+        tr("Start @", "Запустите @") + data.bot), code,
       button(tr("Connect Telegram", "Подключить Telegram"), () => save("telegram", "POST", { code: code.value }))]);
   const routes = h("section.card.stack", { id: "delivery" }, h("h2.h3", {}, tr("Automatic sending", "Автоотправка")),
     h("p.banner", {}, tr("Every new final answer in this chat will go to the recipient without further confirmation. Use a dedicated chat.",
-      "Каждый новый итоговый ответ в этом чате уйдёт получателю без подтверждения. Заведи отдельный чат для переписки.")));
+      "Каждый новый итоговый ответ в этом чате уйдёт получателю без подтверждения. Заведите отдельный чат для переписки.")));
   const chat = h("select.input", { "aria-label": tr("Kvist chat", "Чат Kvist") },
     data.tasks.map(task => h("option", { value: String(task.id), selected: task.public_id === query.get("chat") },
       (task.target ? "● " : "") + task.title + " · #" + task.id)));
@@ -65,7 +65,7 @@ export async function connectionsScreen(root) {
   if (data.tasks.length) {
     routes.append(chat, editor);
     show();
-  } else routes.append(h("a", { href: "/workspace/" }, tr("Create a chat", "Создай чат")));
+  } else routes.append(h("a", { href: "/workspace/" }, tr("Create a chat", "Создайте чат")));
   replace(root, h("div.stack-lg", {},
     h("h1.h2", {}, "Telegram · Gmail"), notice,
     data.google || data.gmail ? gmailCard(data.gmail) : null, telegramGuide(), data.bot ? telegram : null,

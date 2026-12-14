@@ -87,7 +87,7 @@ start work, see what is happening, come back to earlier work. There are no stand
 
 * **Themes:** light, dark, or the system's (`css/theme.css`, every colour is a `light-dark()` pair; the settings
   switch them, the new colours open as a circle from the button). Old saved palettes map onto the new themes.
-* **Colour has roles:** green is the brand and the main action only; the chosen thing is a neutral fill
+* **Colour has roles:** desktop surfaces and primary actions are neutral. Green marks success and compact primary actions; the chosen thing is a neutral fill
   everywhere; blue and yellow are the two signals above; red is an error. Surfaces have levels (the rail below
   the stage, floating things above it) instead of borders around everything.
 * **Type by role:** the home question, a task's name, reading text, interface text, secondary lines (never below

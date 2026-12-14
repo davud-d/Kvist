@@ -1,7 +1,7 @@
 /* Design tokens. Kvist Cloud is a place where people who bill for their time (accountants, doctors,
    founders, developers) hand work to an agent, so the page behaves like a good instrument: quiet surfaces,
-   one spruce-green accent (kvist is a twig), soft rounded shapes and a humanist sans with a real Cyrillic.
-   Colour carries state only: green = yours / done, amber = needs you, red = failed. */
+   neutral backgrounds, soft rounded shapes and a humanist sans with a real Cyrillic.
+   Colour carries state only: green = success, amber = needs you, red = failed. */
 
 @font-face { font-family: "Golos Text"; src: url("../fonts/GolosText.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono.ttf") format("truetype"); font-weight: 100 800; font-display: swap; }
@@ -84,6 +84,28 @@
   /* Older rules name these; they are the hairline border now. */
   --outline: 0 0 0 1px var(--line);
   --paint: var(--surface);
+}
+/* Keep the compact palette. On desktop the stage shares the account pages’ neutral surfaces. */
+@media (min-width: 900px) {
+  :root {
+    --rail: light-dark(#f7f8f9, #101112);
+    --canvas: light-dark(#ffffff, #0c0d0e);
+    --surface: light-dark(#ffffff, #191a1c);
+    --surface-2: light-dark(#f5f6f7, #202123);
+    --select: light-dark(#edeeef, #28292b);
+    --raise: light-dark(#e8e9eb, #303134);
+    --shade: light-dark(#f5f6f7, #121315);
+    --line: light-dark(#e1e3e5, #2b2c2e);
+    --line-strong: light-dark(#c8cbce, #404246);
+    --text: light-dark(#1b1c1e, #f0f1f2);
+    --dim: light-dark(#484b4e, #c1c3c6);
+    --faint: light-dark(#606367, #a3a6ab);
+    --accent: light-dark(#303438, #e5e7ea);
+    --accent-hover: light-dark(#101113, #ffffff);
+    --accent-ink: var(--canvas);
+    --accent-soft: light-dark(#e5ebf1, #2b343e);
+    --focus: light-dark(#0868ac, #77bcff);
+  }
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }

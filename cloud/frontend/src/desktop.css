@@ -21,7 +21,7 @@
     --faint: #a3a6ab;
     --paper: #f0f1f2;
     --acc: #77bcff;
-    --ok: #83d6ac;
+    --ok: #b3c3d4;
     --warn: #edbd71;
     --err: #ff9999;
     --skeleton: #1d1f21;
@@ -48,7 +48,7 @@
       --faint: #606367;
       --paper: #1b1c1e;
       --acc: #0868ac;
-      --ok: #186741;
+      --ok: #435e76;
       --warn: #805105;
       --err: #a72b33;
       --skeleton: #eeeff1;
@@ -66,7 +66,7 @@
     --faint: #606367;
     --paper: #1b1c1e;
     --acc: #0868ac;
-    --ok: #186741;
+    --ok: #435e76;
     --warn: #805105;
     --err: #a72b33;
     --skeleton: #eeeff1;
@@ -159,7 +159,7 @@
   .foot .row { gap: 10px 20px; }
   .overview { margin-top: 8px; }
   .overview > .dim { font-size: 16px; }
-  .overview > .spread { margin-block: 48px 32px; }
+  .overview > .switcher { margin-block: 48px 32px; }
   .switcher { display: flex; gap: 4px; }
   .switcher button { background: none; color: var(--faint); border: 0; padding: 8px 15px; border-radius: 24px; cursor: pointer; }
   .switcher button:hover, .switcher button[aria-pressed="true"] { color: var(--tx); background: var(--panel-2); }
@@ -180,9 +180,7 @@
   .dashboard .list .spread { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .dashboard .list .meta { margin-top: 4px; }
   .dashboard .list li { padding-block: 16px; }
-  .dashboard .recent .chip, .dashboard .recent .empty a { display: none; }
-  [data-view="overview"] .dashboard > :is(.recent, .charges),
-  [data-view="tasks"] .dashboard > section:not(.recent),
+  [data-view="overview"] .dashboard > .charges,
   [data-view="charges"] .dashboard > section:not(.charges),
   [data-view]:not([data-view="overview"]) .overview > :is(.plan-summary, .limits) { display: none; }
 }

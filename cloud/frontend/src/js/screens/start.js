@@ -51,7 +51,7 @@ export async function startScreen(root, { me, navigate }) {
       h("p.kicker", { text: t("start.kicker") }),
       h("h1.h2", { text: t("start.title") }),
       h("p.banner", { text: me?.preview ? (locale() === "ru"
-        ? "Подключи GitHub старше месяца, чтобы увеличить лимит до 5 часов на 7 дней."
+        ? "Подключите GitHub старше месяца, чтобы увеличить лимит до 5 часов на 7 дней."
         : "Link a GitHub account older than one month to extend the trial to 5 hours over 7 days.") : t("start.terms") }),
       me?.preview ? h("p.h3", { text: preview }) : null,
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/start" }, "+ GitHub") : null,

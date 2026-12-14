@@ -19,7 +19,7 @@ export function gmailCard(address) {
   if (address) {
     card.append(h("p", {}, address),
       h("p.dim", {}, tr("Kvist can send mail until you disconnect or revoke access. It cannot read your inbox.",
-        "Kvist может отправлять письма, пока ты не отключишь Gmail или не отзовёшь доступ. Входящие остаются закрытыми.")),
+        "Kvist может отправлять письма, пока вы не отключите Gmail или не отзовёте доступ. Входящие остаются закрытыми.")),
       h("div.row", {},
         h("a.btn", { href: location.pathname === "/connections" ? "#delivery" : "/connections#delivery" },
           tr("Set up sending", "Настроить отправку")),
@@ -51,12 +51,12 @@ export function gmailCard(address) {
         h("label.gmail-consent", {}, allow, tr("Allow Kvist to send email on my behalf.",
           "Разрешаю Kvist отправлять письма от моего имени.")),
         h("p.small.dim", {}, tr("Choose an account and confirm in Google. Automatic sending is off until you choose a chat and recipient.",
-          "Выбери аккаунт и подтверди доступ в Google. Автоотправка останется выключенной, пока ты не выберешь чат и получателя.")),
+          "Выберите аккаунт и подтвердите доступ в Google. Автоотправка останется выключенной, пока вы не выберете чат и получателя.")),
         h("div.row", {}, go, h("button.btn.ghost", { type: "button", onclick: close }, tr("Cancel", "Отмена"))));
     });
   }
   card.append(h("p.dim", {}, tr("Send emails from your address. Kvist won’t have access to your inbox.",
-    "Отправляй письма со своего адреса. Kvist не получит доступ к входящим.")),
+    "Отправляйте письма со своего адреса. Kvist не получит доступ к входящим.")),
     h("button.btn", { type: "button", onclick: connect }, tr("Connect", "Подключить")));
   return card;
 }

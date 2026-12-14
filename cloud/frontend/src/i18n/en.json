@@ -34,7 +34,7 @@
     "needBoth": "Tick both boxes to continue.",
     "docsRu": "The documents are in Russian."
   },
-  "nav": { "dashboard": "Dashboard", "newTask": "New task", "pixel": "Workspace", "settings": "Settings", "admin": "Admin" },
+  "nav": { "dashboard": "Dashboard", "pixel": "Workspace", "settings": "Settings", "admin": "Admin" },
   "accountNav": {
     "back": "Back to workspace",
     "search": "Search sections",
@@ -50,9 +50,8 @@
       "lower": "By {date}, you’ll use about {used} of {total}. A lower plan may suit you."
     },
     "overview": "Overview",
-    "tasks": "Tasks",
     "charges": "Charges",
-    "subtitle": "Check your remaining time and track your tasks.",
+    "subtitle": "Check your remaining hours and review your charges.",
     "manage": "Manage plan",
     "limits": "Plan limits",
     "plan": "Your plan"
@@ -381,9 +380,6 @@
     "noMachine": "No machine yet. It is created when you start a task.",
     "export": "Export archive",
     "exportReady": "Download the archive",
-    "tasksTitle": "Tasks",
-    "noTasks": "No tasks yet.",
-    "firstTask": "Run your first task",
     "feedTitle": "Charges this period",
     "feedEmpty": "Nothing charged yet.",
     "kind": { "reversal": "Payment reversed", "grant": "Plan hours", "purchase": "Bought hours", "refund": "Refund", "adjustment": "Correction", "usage": "Task" },
