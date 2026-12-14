@@ -123,6 +123,8 @@ SQL = "'; UPDATE users SET session_version=999; --"
 XSS = '<img src=x onerror="globalThis.__xss=1"><script>globalThis.__xss=1</script>'
 # All declared JSON body fields, including numeric/boolean fields that must reject strings.
 FIELDS = [
+    ("PUT", "/api/connections/1", {"target": "a@example.com"}, "target"),
+    ("POST", "/api/connections/telegram", {"code": "temporary"}, "code"),
     ("PATCH", "/api/me", {"locale": "en"}, "locale"),
     *[("POST", "/api/me/terms", {"terms": True, "privacy": True}, k) for k in ("terms", "privacy")],
     ("POST", "/api/me/delete", {"confirm": True}, "confirm"),
@@ -138,6 +140,7 @@ FIELDS = [
     ("PATCH", "/api/tasks/1", {"title": "safe"}, "title"),
     *[("POST", "/api/tasks", {"goal": "safe"}, k) for k in ("goal", "repo_url", "project_id")],
     ("POST", "/api/tasks/1/messages", {"text": "safe"}, "text"),
+    ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "slides"),
     ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "paths"),
     *[("POST", "/api/tasks/1/commands", {"name": "memory"}, k) for k in ("name", "args")],
     *[("POST", "/api/tasks/1/input", {"request_id": "r1"}, k) for k in ("request_id", "value", "approved")],

@@ -158,10 +158,37 @@ def _start_period(db: Session, subscription: Subscription, start: datetime, end:
         ledger.grant_period(db, subscription, plan.seconds, f"{plan.id} plan hours")
 
 
+PREVIEW_SECONDS = 20 * 60
+
+
+def preview_eligible(user: User) -> bool:
+    return bool(user.google_sub and not user.preview_at and not user.trial_used_at and not trial_eligible(user))
+
+
+def upgrade_preview(db: Session, user: User) -> None:
+    if not user.preview_at or not trial_eligible(user):
+        return
+    lock_account(db, user.id)
+    db.refresh(user)
+    current = ledger.current_subscription(db, user.id)
+    if not current or current.plan != "trial" or current.current_period_start != user.preview_at:
+        return
+    if not trial_eligible(user):
+        return
+    ledger.adjust(db, user.id, plans.TRIAL.seconds - PREVIEW_SECONDS, "GitHub trial upgrade")
+    user.trial_used_at = utcnow()
+    current.trial_ends_at = current.current_period_end = user.preview_at + timedelta(days=plans.TRIAL.trial_days)
+    current.trial_reminder_sent_at = None
+
+
 def create_trial(db: Session, user: User, now: datetime | None = None) -> Subscription:
     now = now or utcnow()
-    user.trial_used_at = now
-    ends = now + timedelta(days=plans.TRIAL.trial_days)
+    preview = preview_eligible(user)
+    if preview:
+        user.preview_at = now
+    else:
+        user.trial_used_at = now
+    ends = now + timedelta(days=3 if preview else plans.TRIAL.trial_days)
     subscription = Subscription(
         user_id=user.id,
         plan=plans.TRIAL.id,
@@ -171,7 +198,11 @@ def create_trial(db: Session, user: User, now: datetime | None = None) -> Subscr
         trial_ends_at=ends,
     )
     db.add(subscription)
-    _start_period(db, subscription, now, ends)
+    if preview:
+        db.flush()
+        ledger.grant_period(db, subscription, PREVIEW_SECONDS, "Google preview")
+    else:
+        _start_period(db, subscription, now, ends)
     return subscription
 
 
@@ -367,12 +398,14 @@ def subscription_view(db: Session, user: User, now: datetime | None = None) -> d
         and ends - now <= REMINDER_BEFORE
     )
     balance = ledger.balance_seconds(db, user.id, subscription.current_period_start)
+    preview = (plan.id == "trial" and user.preview_at == subscription.current_period_start
+               and ends == user.preview_at + timedelta(days=3))
     return {
         "status": subscription.status,
         "plan": plan.id,
         "converts_to": plan.converts_to,
         "price_after_trial_usd": plans.get_plan(plan.converts_to).price_usd if plan.converts_to else plan.price_usd,
-        "plan_seconds": plan.seconds,
+        "plan_seconds": PREVIEW_SECONDS if preview else plan.seconds,
         "balance_seconds": balance,
         "purchased_seconds": ledger.purchased_seconds(db, user.id, subscription.current_period_start),
         "balance_minutes": ledger.minutes(max(balance, 0)),
@@ -426,7 +459,10 @@ def roll_dev_subscriptions(db: Session, now: datetime | None = None) -> None:
         )
     )
     for subscription in expired:
-        if subscription.cancel_at_period_end:
+        if subscription.cancel_at_period_end or (
+            subscription.plan == "trial"
+            and db.get(User, subscription.user_id).preview_at == subscription.current_period_start
+        ):
             subscription.status = SubscriptionStatus.CANCELLED
             continue
         if subscription.status == SubscriptionStatus.TRIALING:
@@ -490,7 +526,9 @@ def eligibility(user: User = Depends(current_user), db: Session = Depends(get_db
         BillingCheckout.user_id == user.id, BillingCheckout.status == CheckoutStatus.PENDING,
         BillingCheckout.transaction_id.is_not(None), BillingCheckout.payment_method < WALLET_METHOD,
         BillingCheckout.created_at > utcnow() - SYNC_MAX_AGE))
-    return {"trial_eligible": trial_eligible(user), "trial_used": user.trial_used_at is not None,
+    preview = preview_eligible(user)
+    return {"trial_eligible": trial_eligible(user) or preview, **({"preview": True} if preview else {}),
+            "trial_used": user.trial_used_at is not None,
             "payment_pending": pending is not None,
             # An account made with Apple alone: the trial waits for a GitHub account older than a month.
             "github_linked": user.github_id is not None}
@@ -576,7 +614,7 @@ def _new_checkout_allowed(db: Session, user: User, plan: str, method: int) -> st
 async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(current_user),
                    db: Session = Depends(get_db)) -> dict[str, str]:
     settings: Settings = request.app.state.settings
-    if not settings.billing_enabled:
+    if not settings.billing_enabled and not (payload.plan == "trial" and user.google_sub):
         raise ApiError(503, "billing_unavailable", "Billing is unavailable. / Оплата недоступна.")
     # The database work waits for the account's lock: in a worker thread, never on the event loop, or a double
     # click stalls the whole server until the lock's holder (whose release also needs the loop) times out.
@@ -618,7 +656,7 @@ def _open_checkout_locked(db: Session, settings: Settings, user: User,
         # A used trial gets its own code: "older than a month" would blame an account that is old enough.
         if user.trial_used_at is not None:
             raise ApiError(403, "trial_used", "Trial already used. / Пробный период уже использован.")
-        if not trial_eligible(user):
+        if not (trial_eligible(user) or preview_eligible(user)):
             raise ApiError(403, "trial_ineligible", "Trial is available once, for GitHub accounts older than one "
                            "month. / Пробный период доступен один раз, с GitHub-аккаунтом старше месяца.")
         if ledger.current_subscription(db, user.id) is not None:
@@ -677,7 +715,8 @@ def dev_skip_checkout(request: Request, user: User = Depends(current_user), db: 
     if ledger.current_subscription(db, user.id) is None:
         if user.trial_used_at is not None:
             raise ApiError(403, "trial_used", "Trial already used. / Пробный период уже использован.")
-        if request.app.state.settings.github_client_id and not trial_eligible(user):
+        verify = request.app.state.settings.github_client_id or user.google_sub
+        if verify and not (trial_eligible(user) or preview_eligible(user)):
             raise ApiError(403, "trial_ineligible", "Trial is available once, for GitHub accounts older than one "
                            "month. / Пробный период доступен один раз, с GitHub-аккаунтом старше месяца.")
         create_trial(db, user)

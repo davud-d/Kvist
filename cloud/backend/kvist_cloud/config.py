@@ -95,6 +95,11 @@ class Settings:
     public_url: str
     session_secret: str = field(repr=False)
     master_key: str = field(repr=False)
+    google_client_id: str = ""
+    google_client_secret: str = field(default="", repr=False)
+    telegram_bot_token: str = field(default="", repr=False)
+    telegram_webhook_secret: str = field(default="", repr=False)
+    telegram_bot_name: str = ""
     github_client_id: str = ""
     github_client_secret: str = field(default="", repr=False)
     auth_dev_login: bool = False
@@ -423,6 +428,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         public_url=public_url,
         session_secret=session_secret,
         master_key=master_key,
+        google_client_id=env.get("GOOGLE_CLIENT_ID", "").strip(),
+        google_client_secret=env.get("GOOGLE_CLIENT_SECRET", "").strip(),
+        telegram_bot_token=env.get("TELEGRAM_BOT_TOKEN", "").strip(),
+        telegram_webhook_secret=env.get("TELEGRAM_WEBHOOK_SECRET", "").strip(),
+        telegram_bot_name=env.get("TELEGRAM_BOT_NAME", "").strip().lstrip("@"),
         github_client_id=env.get("GITHUB_CLIENT_ID", ""),
         github_client_secret=env.get("GITHUB_CLIENT_SECRET", ""),
         auth_dev_login=auth_dev_login,

@@ -7,7 +7,7 @@ import { lang, localized } from "./i18n.js";
 export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
 /** Sign in, then come back to exactly this address (a session's link works after signing in). */
-export const loginUrl = () => `/auth/github/login?next=${encodeURIComponent(location.pathname)}`;
+export const loginUrl = () => `/auth/choose?next=${encodeURIComponent(location.pathname)}`;
 
 // -- pure helpers -------------------------------------------------------------------------
 

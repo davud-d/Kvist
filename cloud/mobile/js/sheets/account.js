@@ -92,6 +92,7 @@ export function accountSheet() {
       h("div", { class: "group" },
         machineRow(),
         githubRow(),
+        native.inApp() ? null : h("a", { class: "row", href: "/connections?mobile=1" }, "Telegram · Gmail"),
         h("button", { class: "row", type: "button", onclick: () => keySheet() },
           icon("key", 20),
           h("span", { class: "row-main" }, h("span", {}, t("model key")),

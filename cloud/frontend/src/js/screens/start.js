@@ -5,7 +5,7 @@ import { choosePayment } from "../paydialog.js";
 import { api } from "../api.js";
 import { fromBoot } from "../boot.js";
 import { h, replace, skeleton } from "../dom.js";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
 import { watchMachine } from "../machine.js";
 import { errorBox, liveRegion, machinePill, manualAccessBox } from "../ui.js";
 
@@ -42,6 +42,7 @@ export async function startScreen(root, { me, navigate }) {
     navigate("/onboarding", { replace: true });
     return null;
   }
+  const preview = locale() === "ru" ? "Google · 20 минут на 3 дня" : "Google · 20 minutes for 3 days";
   const status = liveRegion();
   const action = h("div");
   const machineLine = h("p.row.small", { "aria-live": "polite" });
@@ -49,7 +50,11 @@ export async function startScreen(root, { me, navigate }) {
     h("section.stack", {},
       h("p.kicker", { text: t("start.kicker") }),
       h("h1.h2", { text: t("start.title") }),
-      h("p.banner", { text: t("start.terms") }),
+      h("p.banner", { text: me?.preview ? (locale() === "ru"
+        ? "Подключи GitHub старше месяца, чтобы увеличить лимит до 5 часов на 7 дней."
+        : "Link a GitHub account older than one month to extend the trial to 5 hours over 7 days.") : t("start.terms") }),
+      me?.preview ? h("p.h3", { text: preview }) : null,
+      me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/start" }, "+ GitHub") : null,
       action,
       machineLine,
       status));
@@ -57,7 +62,15 @@ export async function startScreen(root, { me, navigate }) {
   const done = () => navigate("/onboarding");
   const fail = (error) => replace(action, errorBox(error, () => location.reload()));
 
-  if (!config.enabled && config.dev) {
+  if (!config.enabled && me?.google && (me.preview || me.full_trial)) {
+    replace(action, h("button.btn.wide", { type: "button", text: t("start.addCard"), onclick: async () => {
+      try {
+        if (await startCheckout("trial") === "started") done();
+      } catch (error) {
+        fail(error);
+      }
+    } }));
+  } else if (!config.enabled && config.dev) {
     replace(action, stubForm(async () => {
       try {
         api("/api/billing/checkout-opened", { method: "POST" }).catch(() => {});
@@ -88,7 +101,7 @@ export async function startScreen(root, { me, navigate }) {
       }
     };
     replace(action, h("div.stack", {},
-      eligible.trial_eligible ? h("button.btn.wide", { type: "button", onclick: () => open("trial"), text: t("start.addCard") })
+      eligible.trial_eligible ? h("button.btn.wide", { type: "button", onclick: () => open("trial"), text: eligible.preview ? preview : t("start.addCard") })
         : h("p.hint", { text: t("errors.trial_ineligible") }),
       h("div.row", {}, ...["start", "pro", "max"].map((plan) => h("button.btn.ghost", { type: "button",
         onclick: () => open(plan),

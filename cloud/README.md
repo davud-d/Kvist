@@ -295,3 +295,28 @@ real Kvist core; deselect it with `-m "not real_core"` when the core's environme
 
 GNU AGPL v3 or later, see [LICENSE](LICENSE) and [LICENSE-NOTIFY.md](LICENSE-NOTIFY.md).
 The Kvist Mono font (a JetBrains Mono subset) is under the SIL OFL, `frontend/src/fonts/OFL.txt`.
+
+## Google sign-in and outgoing messages
+
+Set the optional server variables in [env.example](env.example). Register a Google web OAuth client with
+`<PUBLIC_URL>/auth/google/callback`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and enable the Gmail API
+for sending. Google sign-in uses the verified profile. Gmail asks separately for `gmail.send` and offline access.
+The encrypted refresh token stays on the server. Disconnecting deletes the saved token and turns off its routes.
+You can also revoke access in your Google account.
+
+Starting a Google preview grants 20 minutes of agent work for 3 days, once per Google identity. Link a GitHub
+account strictly older than one calendar month in Settings. If its trial is unused, an active preview grows to
+5 hours over 7 days from the original start, preserving usage. After expiry, start the GitHub trial separately.
+An identity fingerprint remains after deletion to prevent another preview.
+
+For Telegram, enable Business mode in BotFather. Set `TELEGRAM_BOT_NAME`, `TELEGRAM_BOT_TOKEN` and a random
+`TELEGRAM_WEBHOOK_SECRET`. Register `<PUBLIC_URL>/hooks/telegram` with setWebhook, passing that secret as
+`secret_token` and requesting `business_connection` and `business_message` updates. Open the bot, press Start,
+connect it in Telegram Business with reply permission, then paste its single-use code within 10 minutes.
+After pairing, refresh the page when a contact writes. The server stores contact IDs, names and timestamps
+for the recipient list. Only private chats with an incoming message in the previous 24 hours are eligible.
+
+In the browser, open Settings → Telegram · Gmail (`/connections`), choose a dedicated Kvist chat and confirm
+one recipient. Each new completed answer goes there automatically until stopped. The server sends plain text,
+without attachments or tool output. It does not monitor inboxes or generate replies to incoming messages.
+Check the latest status on the connections page. Ambiguous failures are not retried to avoid duplicates.

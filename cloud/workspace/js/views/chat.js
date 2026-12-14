@@ -143,8 +143,11 @@ export function mountChat(root) {
     input.placeholder = running ? t("message running") : agent.session ? t("write a message") : t("write your task");
     input.disabled = agent.state === "gone";
     // Enter and Shift+Enter need no words; pausing with Esc is not obvious, so it is said while it applies.
-    hint.hidden = hint.hidden || !running;
-    fill(hint, running ? h("span", {}, t("composer hint running")) : null);
+    const target = agent.cloud?.delivery;
+    hint.hidden = hint.hidden || (!running && !target);
+    fill(hint, target ? h("a", { href: "/connections?chat=" + encodeURIComponent(agent.publicId) },
+      (lang.current === "ru" ? "Автоотправка → " : "Auto-send → ") + (target.includes("@") ? target : "Telegram " + target)) : null,
+      running ? h("span", {}, t("composer hint running")) : null);
     send.disabled = !ready();
   }
 

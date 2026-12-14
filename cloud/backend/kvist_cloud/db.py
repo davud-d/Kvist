@@ -13,6 +13,7 @@ from alembic.config import Config
 from fastapi import Request
 from sqlalchemy import DateTime, Engine, create_engine, event, update
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 from sqlalchemy.types import TypeDecorator
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
@@ -67,7 +68,11 @@ def lock_account(db: Session, user_id: int) -> None:
 
 def make_engine(database_url: str) -> Engine:
     if database_url.startswith("sqlite"):
-        engine = create_engine(database_url, connect_args={"check_same_thread": False, "timeout": 30})
+        # File-backed SQLite can open a short-lived connection for background work even when all
+        # request handlers are waiting for the event loop to finish their transactions.
+        on_disk = database_url.startswith("sqlite:///") and ":memory:" not in database_url
+        options = {"poolclass": NullPool} if on_disk else {}
+        engine = create_engine(database_url, connect_args={"check_same_thread": False, "timeout": 30}, **options)
 
         @event.listens_for(engine, "connect")
         def _sqlite_pragmas(dbapi_connection, _record) -> None:

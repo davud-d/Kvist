@@ -1,4 +1,5 @@
 // Path → screen. The pricing page is not here: it is prerendered HTML served by the server.
+import { connectionsScreen } from "./screens/connections.js";
 import { dashboardScreen } from "./screens/dashboard.js";
 import { onboardingScreen } from "./screens/onboarding.js";
 import { settingsScreen } from "./screens/settings.js";
@@ -6,6 +7,7 @@ import { startScreen } from "./screens/start.js";
 import { taskScreen } from "./screens/task.js";
 
 export const routes = [
+  { pattern: /^\/connections\/?$/, screen: connectionsScreen, title: "nav.settings", nav: "/settings" },
   { pattern: /^\/start\/?$/, screen: startScreen, title: "start.title", nav: null, funnel: true },
   { pattern: /^\/onboarding\/?$/, screen: onboardingScreen, title: "onboarding.title", nav: null, funnel: true },
   { pattern: /^\/dashboard\/?$/, screen: dashboardScreen, title: "nav.dashboard", nav: "/dashboard" },

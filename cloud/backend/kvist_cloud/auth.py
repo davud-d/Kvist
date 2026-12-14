@@ -366,6 +366,10 @@ async def github_callback(
         raise ApiError(400, "oauth_state", "The sign-in link expired, start again. / Ссылка входа устарела.")
     profile, github_token = await _github_profile(request, code)
     user = _link_github(db, saved, profile) if saved.get("l") else _upsert_user(db, profile, request_locale(request))
+    if user.google_sub:
+        from .billing import upgrade_preview
+
+        upgrade_preview(db, user)
     claim_owner(user, settings)
     if github_token:
         # Encrypted at rest; used only for GitHub listing and authenticated clones.
@@ -378,6 +382,14 @@ async def github_callback(
     response.delete_cookie(OAUTH_COOKIE, path="/auth")
     set_session(response, settings, user)
     return response
+
+
+def _google_view(user):
+    if not user.google_sub:
+        return {}
+    from .billing import preview_eligible, trial_eligible
+
+    return {"google": True, "preview": preview_eligible(user), "full_trial": trial_eligible(user)}
 
 
 @router.get("/api/me")
@@ -394,6 +406,7 @@ def me(request: Request, user: User = Depends(signed_user)) -> dict[str, object]
         "terms_accepted": user.terms_accepted_at is not None,
         # How the person signs in: an account made with Apple may have no GitHub yet (and so no trial).
         "github": user.github_id is not None,
+        **_google_view(user),
         "apple": user.apple_sub is not None,
         # The field's rotating hints mark a year with Kvist from it.
         "created_at": user.created_at.isoformat(),

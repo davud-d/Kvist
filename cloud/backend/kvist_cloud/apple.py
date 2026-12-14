@@ -224,7 +224,9 @@ async def _signed_in(request: Request, db: Session, user: User, apple: AppleSett
 def auth_config(request: Request) -> dict[str, bool]:
     """Which ways to sign in the page should offer, before anyone is signed in."""
     apple = request.app.state.settings.apple
-    return {"apple_app": apple is not None, "apple_web": apple is not None and bool(apple.services_id)}
+    return {**({"google": True} if request.app.state.settings.google_client_id and
+               request.app.state.settings.google_client_secret else {}),
+            "apple_app": apple is not None, "apple_web": apple is not None and bool(apple.services_id)}
 
 
 @router.post("/api/auth/apple/nonce")

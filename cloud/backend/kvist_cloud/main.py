@@ -22,10 +22,12 @@ from . import (
     billing,
     chatgpt,
     commands,
+    delivery,
     exports,
     freedompay,
     funnel,
     gateway,
+    google,
     health,
     keys,
     ledger,
@@ -137,6 +139,8 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(account.router)
     app.include_router(apple.router)
+    app.include_router(google.router)
+    app.include_router(delivery.router)
     app.include_router(appauth.router)
     app.include_router(review.router)
     app.include_router(keys.router)

@@ -134,7 +134,7 @@ export function closeAgent(id) {
 // -- what the person can do -----------------------------------------------------------------
 
 function taskEvent(task) {
-  return { type: "cloud_task", task: { id: task.id, public_id: task.public_id, goal: task.goal, repo_url: task.repo_url, status: task.status, reason: task.reason, used_seconds: task.used_seconds } };
+  return { type: "cloud_task", task: { id: task.id, public_id: task.public_id, delivery: task.delivery, goal: task.goal, repo_url: task.repo_url, status: task.status, reason: task.reason, used_seconds: task.used_seconds } };
 }
 
 /** Another message in the conversation: the cloud starts the agent again if it had stopped, or queues it if it is busy. */

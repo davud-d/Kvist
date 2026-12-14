@@ -63,7 +63,8 @@ def start(request: Request, nonce: str = "", port: str = "",
     if user is None or ban_active(user):
         query = {"nonce": nonce, **({"port": listener} if listener else {})}
         back = f"/auth/app/start?{urlencode(query)}"
-        return RedirectResponse(f"/auth/github/login?{urlencode({'next': back})}", status_code=302)
+        login = "choose" if settings.google_client_id and settings.google_client_secret else "github/login"
+        return RedirectResponse(f"/auth/{login}?{urlencode({'next': back})}", status_code=302)
     code = _serializer(settings, "appcode").dumps(
         {"u": user.id, "v": user.session_version, "n": nonce, "ide": listener is not None})
     if listener:

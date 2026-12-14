@@ -164,6 +164,7 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
     return {
         "id": task.id,
         "public_id": task.public_id,
+        **({"delivery": task.delivery} if task.delivery else {}),
         "machine_id": task.machine_id,
         "project_id": task.project_id,
         "goal": task.goal,

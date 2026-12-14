@@ -24,7 +24,7 @@ router = APIRouter()
 LEGAL_DIR = Path(__file__).resolve().parents[2] / "legal"
 LEGAL_FILES = {"/terms": "terms.html", "/privacy": "privacy.html",
                "/terms.pdf": "terms.pdf", "/privacy.pdf": "privacy.pdf"}
-APP_PATHS = ("/start", "/onboarding", "/dashboard", "/settings", "/admin")
+APP_PATHS = ("/connections", "/start", "/onboarding", "/dashboard", "/settings", "/admin")
 
 
 # What the phone app's page loads from Google besides itself: the Google Pay button (its script, its picture, its
@@ -196,6 +196,11 @@ def pricing(request: Request) -> Response:
     if request.url.path == "/" and _signed_in(request):
         return RedirectResponse("/dashboard", status_code=302)
     response = _page(request, "pricing")
+    settings = request.app.state.settings
+    if isinstance(response, FileResponse) and settings.google_client_id and settings.google_client_secret:
+        label = "Google · 20 мин на 3 дня" if request_locale(request) == "ru" else "Google · 20 min for 3 days"
+        button = f'<p><a class="btn ghost wide" href="/auth/google/login?next=/start">{label}</a></p>'
+        response = HTMLResponse(Path(response.path).read_text("utf-8").replace("<!--google-->", button))
     if response.status_code == 200:
         with session_scope(request.app.state.session_factory) as db:
             record_pricing_view(db, request, response)

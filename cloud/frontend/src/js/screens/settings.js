@@ -97,7 +97,9 @@ export async function settingsScreen(root, { me, navigate }) {
     h("section.card", {}, h("h2.h3", {}, t("settings.keyTitle")), keyBox),
     h("section.card", {}, h("h2.h3", {}, t("settings.langTitle")), language),
     h("section.card", {}, h("h2.h3", {}, t("settings.accountTitle")),
-      h("p.dim", {}, t("settings.signedInAs", { login: me ? me.login : "" })),
+      h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),
+      h("a.btn.ghost", { href: "/connections" }, "Telegram · Gmail"),
+      me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/settings" }, "+ GitHub") : null,
       h("p", {}, h("button.btn.ghost", { type: "button", text: t("common.signOut"), onclick: async () => {
         await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
         location.href = "/";

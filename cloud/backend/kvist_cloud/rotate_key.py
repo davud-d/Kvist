@@ -30,6 +30,7 @@ ENCRYPTED_COLUMNS = (
     (User, "model_headers_enc"),
     (User, "chatgpt_enc"),
     (User, "apple_token_enc"),
+    (User, "gmail_token_enc"),
     (ModelKey, "key_enc"),
     (ModelKey, "headers_enc"),
     (ChatGPTLogin, "verifier_enc"),

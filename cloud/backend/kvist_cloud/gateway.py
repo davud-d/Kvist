@@ -15,7 +15,7 @@ from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import chatgpt, commands, exports, ledger, limits, plans, projects, screens, search, tasks, updates
+from . import chatgpt, commands, delivery, exports, ledger, limits, plans, projects, screens, search, tasks, updates
 from .chatgpt import ChatGPTError
 from .db import lock_account, session_scope, utcnow
 from .keys import has_model_access, kvist_environment
@@ -337,7 +337,13 @@ def _event(app: FastAPI, machine_id: int, message: dict) -> bool:
             log.warning("machine %s sent an event for a task it does not own", machine_id)
             return False
         before = tasks.ingest_event(app, db, task, event)
-        return before in limits.SLOT_HOLDERS and task.status not in limits.SLOT_HOLDERS
+        send = (before in TaskStatus.ACTIVE and task.status == TaskStatus.DONE and task.delivery
+                and task.final_message and task.outcome in {"done", "replied", "success", "completed"})
+        if send:
+            task.delivery_status = "sending"
+    if send:
+        spawn(app, delivery.deliver(app, task.id, task.delivery, task.final_message))
+    return before in limits.SLOT_HOLDERS and task.status not in limits.SLOT_HOLDERS
 
 
 def _screen_frame(app: FastAPI, machine_id: int, message: dict) -> None:

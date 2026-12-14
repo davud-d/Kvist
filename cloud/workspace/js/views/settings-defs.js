@@ -25,6 +25,8 @@ export const SETTINGS = [
       { id: "key", label: keyLabel, kind: "action", set: () => openKeyDialog(), local: true },
       { id: "effort", label: "effort", kind: "dial", build: () => effortDial(), local: true },
       { id: "rename", label: "rename", kind: "action", set: () => openRename(active()), local: true, when: () => Boolean(active()?.session) },
+      { id: "connections", label: () => "Telegram · Gmail", kind: "action", local: true,
+        set: () => location.assign("/connections?chat=" + encodeURIComponent(location.pathname.split("/").pop())) },
       { id: "plan", label: "manage plan", kind: "action", set: () => location.assign("/dashboard"), local: true },
       { id: "signout", label: "sign out", kind: "action", set: () => signOut(), local: true },
     ],

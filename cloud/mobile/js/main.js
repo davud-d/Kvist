@@ -94,6 +94,8 @@ async function signIn() {
     h("h1", {}, t("gate title")),
     h("p", { class: "lead" }, t("gate lead")),
     apple,
+    config?.google && !native.inApp() ? h("a", { class: "btn wide", href: "/auth/google/login?next=/m/" },
+      t("google preview")) : null,
     h("a", { class: "btn primary wide", href: `/auth/github/login?next=${encodeURIComponent("/m/")}`, onclick: async (event) => {
       event.preventDefault();
       const href = event.currentTarget.getAttribute("href");
@@ -101,7 +103,7 @@ async function signIn() {
       // and the app reloads this page signed in; anywhere else it is the ordinary redirect.
       if (native.inApp() && (await native.signIn())) return;
       location.assign(href);
-    } }, icon("github", 20), t("continue github")),
+    } }, config?.google && native.inApp() ? "Google / GitHub" : [icon("github", 20), t("continue github")]),
     h("p", { class: "fine" }, t("gate fine")));
 }
 

@@ -76,6 +76,13 @@ class User(Base):
     github_login: Mapped[str] = mapped_column(String(100))
     # Sign in with Apple (apple.py): Apple's stable user id, and the refresh token sealed with the client it was issued
     # to, kept only so deleting the account can revoke it.
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
+    preview_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    preview_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    gmail_token_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+    gmail_address: Mapped[str] = mapped_column(String(320), default="", server_default="")
+    telegram_connection: Mapped[str | None] = mapped_column(String(255), unique=True)
+    telegram_chats: Mapped[str] = mapped_column(Text, default="", server_default="")
     apple_sub: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     apple_token_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
     name: Mapped[str] = mapped_column(String(200), default="")
@@ -170,6 +177,14 @@ class ChatGPTLogin(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class TelegramPair(Base):
+    __tablename__ = "telegram_pairs"
+
+    connection: Mapped[str] = mapped_column(String(255), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class Subscription(Base):
     __tablename__ = "subscriptions"
 
@@ -239,7 +254,9 @@ class Task(Base):
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # What the session's address carries (/workspace/s/<public_id>). Knowing it opens nothing for anyone but the owner.
+    delivery: Mapped[str] = mapped_column(Text, default="", server_default="")
+    delivery_status: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    # The public id opens the session only for its owner.
     public_id: Mapped[str] = mapped_column(String(24), unique=True, index=True, default=new_public_id)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     machine_id: Mapped[int] = mapped_column(ForeignKey("machines.id"), index=True)

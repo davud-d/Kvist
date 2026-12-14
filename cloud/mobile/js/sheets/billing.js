@@ -169,7 +169,7 @@ export function paySheet(kind, parent) {
 async function startTrial(close) {
   try {
     // With billing off (a local run) the trial starts through the development path, as the web app's stub does.
-    await post(account.billing?.enabled ? "/api/billing/checkout" : "/api/billing/dev/skip-checkout", { plan: "trial" });
+    await post(account.billing?.enabled || account.me?.google ? "/api/billing/checkout" : "/api/billing/dev/skip-checkout", { plan: "trial" });
     await refresh("sub", "machines");
     toast(t("trial started"));
     close();
@@ -200,11 +200,14 @@ export function plansSheet() {
       const canBuyPlan = sub.status === "none" || sub.plan === "trial" || sub.can_renew;
       const trial = catalog.find((p) => p.id === "trial");
       const items = [];
+      if (sub.status === "none" && account.me?.preview) {
+        items.push(h("button", { class: "plan-card", type: "button", onclick: () => startTrial(close) }, t("google preview")));
+      }
       if (sub.status === "none" && trial && account.me?.github === false) {
         // An account made with Apple: the trial waits for a GitHub account older than a month; the plans below
         // can be bought straight away without one.
         items.push(trialNeedsGithub(trial));
-      } else if (sub.status === "none" && trial) {
+      } else if (sub.status === "none" && trial && (!account.me?.google || account.me.full_trial)) {
         items.push(h("button", { class: "plan-card", type: "button", onclick: () => startTrial(close) },
           h("div", { class: "plan-top" }, h("strong", {}, t("plan trial")), h("span", { class: "plan-price" }, t("free"))),
           h("div", { class: "dim" }, `${hoursLabel(trial.hours)} · ${t("days n", { n: trial.trial_days })}`),

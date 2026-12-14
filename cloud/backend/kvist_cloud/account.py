@@ -70,6 +70,9 @@ async def request_deletion(payload: DeleteIn, request: Request, user: User = Dep
     lock_account(db, user.id)
     now = utcnow()
     user.delete_requested_at = now
+    user.gmail_token_enc = user.gmail_address = user.telegram_chats = ""
+    user.telegram_connection = None
+    db.execute(update(Task).where(Task.user_id == user.id).values(delivery="", delivery_status=""))
     user.session_version += 1
     db.execute(update(Subscription).where(Subscription.user_id == user.id,
                                           Subscription.status.in_(SubscriptionStatus.USABLE))
@@ -132,6 +135,7 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
 def _anonymize(user: User) -> None:
     user.trial_github_id = user.github_id if user.trial_used_at is not None else None
     user.github_id = None
+    user.google_sub = None
     user.apple_sub = None
     user.apple_token_enc = ""
     user.github_login = DELETED_LOGIN

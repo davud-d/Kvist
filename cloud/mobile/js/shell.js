@@ -101,6 +101,7 @@ export function startShell(root, { go, onAuth }) {
     const task = view.task;
     const projectId = view.kind === "session" ? task?.project_id : view.projectId;
     title.textContent = account.projects.find((p) => String(p.id) === String(projectId))?.name || t("no project");
+    if (task?.delivery) title.textContent = "→ " + (task.delivery.includes("@") ? task.delivery : "Telegram " + task.delivery);
     // The dot on the menu: another session is waiting for an answer.
     pill.hidden = view.kind !== "session";
     bar.classList.toggle("with-pill", !pill.hidden);

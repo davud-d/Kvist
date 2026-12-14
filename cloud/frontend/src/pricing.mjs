@@ -82,6 +82,7 @@ export function renderPricing(t, catalog, styles) {
 <p class="spread"><span class="h3" id="trial-title">${esc(p.trialName)}</span><span class="price">${esc(p.trialPrice)}</span></p>
 <ul class="facts">${p.facts.map((fact) => `<li>${esc(fact)}</li>`).join("")}</ul>
 <p><a class="btn wide" href="/auth/github/login?next=/start">${esc(p.cta)}</a></p>
+<!--google-->
 <p class="terms">${esc(p.terms)}</p>
 <p class="small">${esc(p.github)}</p>
 </section>
