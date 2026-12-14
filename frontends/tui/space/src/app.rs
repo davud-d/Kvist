@@ -120,6 +120,8 @@ pub struct App {
     /// The helpers' picker, and with it a helper's session when one is open.
     pub helpers: Option<Helpers>,
     stop_at: Option<Instant>,
+    /// The first Esc on a filled message: a second press within `CONFIRM` clears it.
+    clear_at: Option<Instant>,
     quit_at: Option<Instant>,
     toasts: Vec<Toast>,
     /// Sparks of a finished turn, falling over the screen for a second.
@@ -190,6 +192,7 @@ impl App {
             viewer: None,
             helpers: None,
             stop_at: None,
+            clear_at: None,
             quit_at: None,
             toasts: Vec::new(),
             sparks: Vec::new(),
@@ -212,6 +215,10 @@ impl App {
 
     pub fn stop_armed(&self, now: Instant) -> bool {
         self.stop_at.is_some_and(|at| now.saturating_duration_since(at) < CONFIRM)
+    }
+
+    fn clear_armed(&self, now: Instant) -> bool {
+        self.clear_at.is_some_and(|at| now.saturating_duration_since(at) < CONFIRM)
     }
 
     pub fn quit_armed(&self, now: Instant) -> bool {
@@ -807,6 +814,10 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // Esc twice is one gesture: anything typed between the presses starts it over.
+        if key.code != KeyCode::Esc {
+            self.clear_at = None;
+        }
         // Any key takes the input's menu away; Esc only closes it.
         if self.context.take().is_some() && key.code == KeyCode::Esc {
             return;
@@ -865,7 +876,7 @@ impl App {
             }
         }
         match key.code {
-            KeyCode::Esc => self.stop(now),
+            KeyCode::Esc => self.escape(now),
             KeyCode::Enter if !(alt || shift || ctrl) => self.enter(now),
             KeyCode::PageUp => self.scroll += 10,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
@@ -1015,6 +1026,26 @@ impl App {
         }
         self.quit_at = Some(now);
         self.notify(strings().quit_again.to_string(), now);
+    }
+
+    /// Esc: while a turn runs, the second press stops it; otherwise the second press on a filled
+    /// message clears it, so one Esc never loses what was written.
+    fn escape(&mut self, now: Instant) {
+        if self.session.busy {
+            self.clear_at = None;
+            return self.stop(now);
+        }
+        if self.input.is_empty() {
+            self.clear_at = None;
+            return;
+        }
+        if self.clear_armed(now) {
+            self.clear_at = None;
+            self.input.take();
+            self.pick = 0;
+        } else {
+            self.clear_at = Some(now);
+        }
     }
 
     /// Esc once arms the stop; Esc again within a few seconds stops the turn and all it started.
@@ -1463,6 +1494,22 @@ mod tests {
         app.session.apply(&json!({"type": "session", "session": "old", "title": "Fix the parser"}), Instant::now(), false);
         app.replay(History { events: vec![json!({"type": "user", "text": "hi"})], has_more: false }, Instant::now());
         assert_eq!(app.window_title(), "Kvist | Fix the parser");
+    }
+
+    #[test]
+    fn a_second_esc_clears_a_filled_message_and_a_lone_esc_keeps_it() {
+        let now = Instant::now();
+        let mut app = app();
+        app.input.set("draft");
+        app.on_key(key(KeyCode::Esc), now);
+        assert_eq!(app.input.text, "draft", "one Esc keeps what was written");
+        app.on_key(key(KeyCode::Char('x')), now);
+        app.on_key(key(KeyCode::Esc), now);
+        assert_eq!(app.input.text, "draftx", "typing between the presses starts the gesture over");
+        app.on_key(key(KeyCode::Esc), now + Duration::from_secs(4));
+        assert_eq!(app.input.text, "draftx", "too late: this press arms the gesture again");
+        app.on_key(key(KeyCode::Esc), now + Duration::from_secs(5));
+        assert!(app.input.is_empty(), "the second press within the window clears it");
     }
 
     #[test]
