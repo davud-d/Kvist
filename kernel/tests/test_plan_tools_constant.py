@@ -182,7 +182,8 @@ def test_a_write_is_allowed_again_once_the_plan_is_accepted(tmp_path, offered):
 def test_a_skill_attached_mid_run_leaves_the_list_as_it_was(tmp_path, offered, monkeypatch):
     agent = _agent(tmp_path)
     first = _step(agent, offered)
-    monkeypatch.setattr(agent.skills, "attached", {"echo": object()})
+    monkeypatch.setattr(agent.skills, "tool_definitions",
+                        lambda: [{"type": "function", "function": {"name": "echo__say"}}])
     second = _step(agent, offered)
 
     assert first == second

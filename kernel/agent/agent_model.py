@@ -64,7 +64,9 @@ from kernel.protocol.frontend_protocol import UsageSource
 from kernel.protocol.parser import parse_model_response, speakable_prefix
 from kernel.agent.feminine import feminine, feminine_so_far
 from kernel.agent.native_tools import (
+    ADDED_TOOLS,
     NativeToolsRejected,
+    late_tool_wire,
     NativeTurn,
     ToolCall,
     compact_history,
@@ -619,9 +621,23 @@ def _request_native_turn(
     self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
 ) -> NativeTurn:
     origin = (self.config.provider, model)
-    safe = request_messages(messages, origin=origin, send_blocks=isinstance(self.client, AnthropicCompatibleClient))
+    anthropic = isinstance(self.client, AnthropicCompatibleClient)
+    wire = None if origin in _LATE_TOOLS_REFUSED else late_tool_wire(origin[0], anthropic=anthropic)
+    safe = request_messages(messages, origin=origin, send_blocks=anthropic, late_tools=wire)
     started = time.monotonic()
-    turn = _send_native_turn(self, model, safe, tools)
+    try:
+        turn = _send_native_turn(self, model, safe, tools)
+    except RunCancelled:
+        raise
+    except Exception as error:
+        carried = wire is not None and any(ADDED_TOOLS in message for message in messages)
+        if not carried or getattr(error, "status_code", None) not in (400, 422) or is_context_overflow_error(error):
+            raise
+        safe = request_messages(messages, origin=origin, send_blocks=anthropic)
+        turn = _send_native_turn(self, model, safe, tools)
+        # Learned only once the same turn passes without them: the refusal was about the added tools.
+        _LATE_TOOLS_REFUSED.add(origin)
+        self._ui.debug_print(f"[late tools] refused, using skill_tool from now on: {redact_text(str(error))}")
     if turn.thinking_blocks:
         turn.thinking_origin = origin
     trajectory.note_call(
@@ -1801,6 +1817,8 @@ _JSON_MODE_UNSUPPORTED: set[tuple[str, str]] = set()
 # temperature control changes nothing the model formats or the user parses,
 # so there is nothing here worth nagging about every step.
 _TEMPERATURE_UNSUPPORTED: set[tuple[str, str]] = set()
+# (provider, model) pairs that refused a tool added mid-conversation.
+_LATE_TOOLS_REFUSED: set[tuple[str, str]] = set()
 
 
 def _create_json_completion(

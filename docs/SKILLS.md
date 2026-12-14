@@ -31,7 +31,10 @@ What the model sees:
   built-in name or another skill's name; collisions are refused.
   With native tools the request's tool list never changes: the model reads the argument schemas in
   the attach answer and calls through the one fixed `skill_tool(name, arguments)`, so attaching and
-  detaching never costs the provider's prompt cache.
+  detaching never costs the provider's prompt cache. Where an API can offer a tool from inside the
+  conversation (ChatGPT `additional_tools`, Anthropic `tool_addition`, Kimi K3 and Together a system
+  message with `tools`), the tool is also added that way and called by its own name. A refusal (400
+  or 422) repeats the step without it and keeps to `skill_tool` for that model.
 * Reference pages: a skill may ship longer Markdown pages in `references/*.md`. The attach
   answer lists them, and the model reads one with `skills read` when the instructions send it
   there (`terminal` or `terminal.md` is enough). They are quoted like the instructions and never

@@ -1532,7 +1532,7 @@ class _AnthropicCompletionsNamespace:
         for item in messages:
             if not isinstance(item, dict):
                 continue
-            if str(item.get("role", "")).casefold() == "system":
+            if str(item.get("role", "")).casefold() == "system" and "added_tools" not in item:
                 system = str(item.get("content", ""))
             else:
                 chat_items.append(item)
@@ -1619,6 +1619,9 @@ class _AnthropicCompletionsNamespace:
 
         if not stream:
             _fit_nonstreaming(request_kwargs)
+
+        if any(message["role"] == "system" for message in request_kwargs["messages"]):
+            request_kwargs["extra_headers"] = {"anthropic-beta": "inline-tools-2026-09-15"}
 
         client = self._owner._create_client()
         if stream:

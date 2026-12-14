@@ -630,8 +630,8 @@ def skill_tool_definition() -> dict[str, Any]:
         "type": "function",
         "function": {
             "name": SKILL_TOOL,
-            "description": "Call a tool of an attached skill or MCP server; the attach answer lists their names "
-                           "and argument schemas.",
+            "description": "Call a tool of an attached skill or MCP server that is not among your tools by name; "
+                           "the attach answer lists the names and argument schemas.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -644,6 +644,31 @@ def skill_tool_definition() -> dict[str, Any]:
             },
         },
     }
+
+
+# Some APIs can also offer a tool from a point inside the conversation, which keeps
+# the cache and gives the model a real schema. The conversation records where each
+# skill tool appeared; a provider that takes no such record is simply not sent it,
+# and the call goes through ``skill_tool``.
+ADDED_TOOLS = "added_tools"
+
+
+def announce_tools(messages: list[dict[str, Any]], definitions: list[dict[str, Any]]) -> None:
+    """Record at the end of the conversation the tools it has not been offered yet."""
+    known = {tool["function"]["name"] for message in messages for tool in message.get(ADDED_TOOLS) or ()}
+    added = [tool for tool in definitions if tool["function"]["name"] not in known]
+    if added:
+        messages.append({"role": "system", "content": "", ADDED_TOOLS: added})
+
+
+def late_tool_wire(provider: str, *, anthropic: bool) -> str | None:
+    """The documented way this provider takes a tool mid-conversation, or None."""
+    if anthropic:
+        return "anthropic"
+    if provider == "chatgpt":
+        return "chatgpt"
+    # Kimi K3's form: a system message with ``tools``. Older models refuse it, which is handled.
+    return "tools_field" if provider in ("moonshot", "kimi", "together") else None
 
 
 def native_role_prompt(role_prompt: str, channel_section: str) -> str:
@@ -820,7 +845,7 @@ def text_protocol_messages(messages: list[dict[str, Any]]) -> list[dict[str, str
 
 
 def request_messages(
-    messages: list[dict[str, Any]], *, origin: tuple[str, str], send_blocks: bool
+    messages: list[dict[str, Any]], *, origin: tuple[str, str], send_blocks: bool, late_tools: str | None = None
 ) -> list[dict[str, Any]]:
     """The conversation as one request carries it: redacted, thinking blocks aside.
 
@@ -830,13 +855,19 @@ def request_messages(
     in the one place all of them pass.
     """
     safe = redact_value([{key: value for key, value in message.items() if key != THINKING_KEY} for message in messages])
-    if not send_blocks:
-        return safe
     for index, message in enumerate(messages):
         held = message.get(THINKING_KEY)
-        if held is not None and (held["provider"], held["model"]) == origin:
+        if send_blocks and held is not None and (held["provider"], held["model"]) == origin:
             safe[index] = {**safe[index], THINKING_KEY: held}
-    return safe
+        added = message.get(ADDED_TOOLS)
+        if added is None:
+            continue
+        # A schema is not a secret, and it goes out as it would in ``tools``.
+        if late_tools == "tools_field":
+            safe[index] = {"role": "system", "tools": added}
+        else:
+            safe[index] = {"role": "system", "content": "", ADDED_TOOLS: added} if late_tools else None
+    return [message for message in safe if message is not None]
 
 
 def close_open_calls(messages: list[dict[str, Any]], note: str) -> int:

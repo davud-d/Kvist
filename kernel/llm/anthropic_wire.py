@@ -148,8 +148,16 @@ def history_to_anthropic(items: list[dict[str, Any]], model: str | None = None) 
     to: an assistant turn's signed thinking blocks are replayed only to it.
     """
     messages: list[dict[str, Any]] = []
+    # A system message must follow a user turn and come before the assistant's or the end.
+    added: list[dict[str, Any]] = []
     for item in items:
         role = str(item.get("role", "")).casefold()
+        if "added_tools" in item:
+            added.extend(_tool_addition(tool) for tool in tools_to_anthropic(item["added_tools"]))
+            continue
+        if role == "assistant" and added:
+            messages.append({"role": "system", "content": added})
+            added = []
         if role == "tool":
             result = {
                 "type": "tool_result",
@@ -166,4 +174,10 @@ def history_to_anthropic(items: list[dict[str, Any]], model: str | None = None) 
             messages.append({"role": role, "content": _answer_with_thinking(item, model)})
         else:
             messages.append({"role": role, "content": anthropic_content(item.get("content", ""))})
+    if added:
+        messages.append({"role": "system", "content": added})
     return messages
+
+
+def _tool_addition(definition: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "tool_addition", "tool": {"type": "tool_definition", "definition": definition}}

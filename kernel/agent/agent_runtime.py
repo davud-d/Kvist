@@ -78,6 +78,7 @@ from kernel.agent.native_tools import (
     opening_note,
     tool_definition,
     tool_message,
+    announce_tools,
     skill_tool_definition,
     tools_for_role,
 )
@@ -810,6 +811,8 @@ def _grow_conversation(self, user_goal: str, step: int) -> None:
     if state.job_note and state.job_note != state.job_note_sent:
         state.native_messages.append({"role": "user", "content": state.job_note})
         state.job_note_sent = state.job_note
+    if state.native_tools:
+        announce_tools(state.native_messages, self.skills.tool_definitions())
     _persist_native_conversation(self)
 
 

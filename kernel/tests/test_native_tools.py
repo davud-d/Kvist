@@ -15,6 +15,8 @@ from kernel.agent.native_tools import (
     ACTION_TOOLS,
     ELIDED_OUTPUT,
     OPENING_NOTE,
+    announce_tools,
+    request_messages,
     NativeTurn,
     READONLY_TOOLS,
     ToolCall,
@@ -26,7 +28,8 @@ from kernel.agent.native_tools import (
     opening_note,
     tools_for_role,
 )
-from kernel.llm.anthropic_wire import THINKING_KEY
+from kernel.llm.anthropic_wire import THINKING_KEY, history_to_anthropic
+from kernel.providers.chatgpt_client import _input
 from kernel.protocol.parser import CommandValidationError, build_command
 from kernel.protocol.protocol import ActionType
 
@@ -1001,3 +1004,25 @@ def test_an_attach_answer_survives_elision():
 
     assert compact_history(messages, len, 1) == 1
     assert messages[1]["content"].startswith("schemas") and messages[2]["content"] == ELIDED_OUTPUT
+
+
+def _added_conversation():
+    tool = {"type": "function", "function": {"name": "echo__say", "description": "Say.",
+                                             "parameters": {"type": "object", "properties": {}}}}
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    announce_tools(messages, [tool])
+    announce_tools(messages, [tool])
+    return messages, tool
+
+
+def test_a_late_tool_is_recorded_once_and_sent_only_where_it_is_understood():
+    messages, tool = _added_conversation()
+    assert len(messages) == 3
+
+    def sent(wire):
+        return request_messages(messages, origin=("p", "m"), send_blocks=False, late_tools=wire)
+
+    assert len(sent(None)) == 2
+    assert sent("tools_field")[2] == {"role": "system", "tools": [tool]}
+    assert history_to_anthropic(sent("anthropic")[1:])[-1]["content"][0]["tool"]["definition"]["name"] == "echo__say"
+    assert _input(sent("chatgpt"))[-1]["type"] == "additional_tools"

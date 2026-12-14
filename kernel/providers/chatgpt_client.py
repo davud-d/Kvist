@@ -23,6 +23,11 @@ def _input(messages: list[dict]) -> list[dict]:
     for message in messages:
         role = message.get("role", "user")
         content = message.get("content") or ""
+        if "added_tools" in message:
+            items.append({"type": "additional_tools", "role": "developer",
+                          "tools": [{"type": "function", "strict": False, **tool["function"]}
+                                    for tool in message["added_tools"]]})
+            continue
         if role in {"system", "developer"}:
             # Not `instructions`: the plan backend never counts that field as cached for some models
             # (measured on gpt-6.3-astra: 8% of a repeated request cached with it, 93% without).
@@ -36,8 +41,11 @@ def _input(messages: list[dict]) -> list[dict]:
                 content = [_content_part(part, role) for part in content]
             items.append({"role": role, "content": content})
         for call in message.get("tool_calls", []):
-            items.append({"type": "function_call", "call_id": call["id"], "namespace": "kvist",
-                          "name": call["function"]["name"], "arguments": call["function"]["arguments"]})
+            name = call["function"]["name"]
+            # A skill's own tool ("__") was offered mid-conversation, outside our namespace.
+            namespace = {} if "__" in name else {"namespace": "kvist"}
+            items.append({"type": "function_call", "call_id": call["id"], **namespace,
+                          "name": name, "arguments": call["function"]["arguments"]})
     return items
 
 

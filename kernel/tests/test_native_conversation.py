@@ -16,7 +16,7 @@ import pytest
 from anthropic.types import RedactedThinkingBlock, TextBlock, ThinkingBlock, ToolUseBlock
 
 from kernel.agent import agent_model, agent_runtime
-from kernel.agent.native_tools import calls_from_turn
+from kernel.agent.native_tools import NativeTurn, calls_from_turn
 from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.protocol.protocol import ModelResponse
 from kernel.session import session_events
@@ -473,3 +473,31 @@ def test_the_file_is_no_session(tmp_path):
     _store_with_conversations(tmp_path)
 
     assert sorted(SessionStore(tmp_path).listing()["sessions"]) == ["alpha", "beta"]
+
+
+def test_a_provider_that_refuses_a_late_tool_is_asked_again_without_it(tmp_path, monkeypatch):
+    agent, _sdk = _run_agent(tmp_path)
+    agent.client = None
+    agent.config.provider = "moonshot"
+    monkeypatch.setattr(agent_model, "_LATE_TOOLS_REFUSED", set())
+    sent: list[list[dict]] = []
+
+    class Refused(Exception):
+        status_code = 400
+
+    def send(_agent, _model, messages, _tools):
+        sent.append(messages)
+        if any("tools" in message for message in messages):
+            raise Refused("tokenization failed")
+        return NativeTurn(content="done")
+
+    monkeypatch.setattr(agent_model, "_send_native_turn", send)
+    added = {"role": "system", "content": "", "added_tools": [{"type": "function", "function": {"name": "echo__say"}}]}
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}, added]
+
+    agent_model._request_native_turn(agent, "kimi-k2", messages, [])
+    agent_model._request_native_turn(agent, "kimi-k2", messages, [])
+
+    assert [len(request) for request in sent] == [3, 2, 2]
+    assert agent_model._LATE_TOOLS_REFUSED == {("moonshot", "kimi-k2")}
+    assert messages[2] == added

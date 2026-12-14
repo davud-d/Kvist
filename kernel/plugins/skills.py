@@ -400,6 +400,22 @@ class SkillManager:
 
     # --- tools for the model ---------------------------------------------
 
+    def tool_definitions(self) -> list[dict[str, Any]]:
+        """The attached skills' and servers' tools, for a provider that takes them mid-conversation."""
+        definitions = [
+            {"type": "function", "function": {
+                "name": tool["name"], "description": f"[MCP server {server.config.name}] {tool['summary']}",
+                "parameters": tool["parameters"]}}
+            for server in self.mcp_attached.values() for tool in _mcp_tool_list(server)
+        ]
+        definitions += [
+            {"type": "function", "function": {
+                "name": tool["name"], "description": f"[{skill.manifest.label('en')} skill] {tool['summary']}",
+                "parameters": tool["parameters"]}}
+            for skill in self.attached.values() for tool in self._tool_list(skill)
+        ]
+        return definitions
+
     def resolve(self, name: str) -> ResolvedTool | None:
         if name.startswith("mcp__"):
             return self._resolve_mcp(name)
