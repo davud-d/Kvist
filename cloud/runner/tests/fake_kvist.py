@@ -279,6 +279,19 @@ def run_turn(goal: str, workspace: Path) -> None:
         viewer.shutdown()
         if stopped:
             return
+    if script == "html-preview":
+        first = ("The task continues in the cloud.\n\n```html\n"
+                 "<style>body{background:#142741;color:white}</style><h1>Kvist Cloud</h1>")
+        last = ("<p>Ready</p><script>try { parent.document.title } catch { "
+                "fetch('/preview-probe').catch(() => document.querySelector('p').textContent='Isolated') }"
+                "</script>\n```\n\nEnd of example.")
+        emit({"type": "stream_chunk", "stream_id": "s1", "text": first, "append": True})
+        if work(1.5):
+            return
+        emit({"type": "stream_chunk", "stream_id": "s1", "text": last, "append": True})
+        emit({"type": "stream_commit", "stream_id": "s1", "text": first + last})
+        finish(first + last)
+        return
     if script == "steps":
         stream_steps(workspace)
         return

@@ -1,0 +1,21 @@
+.md .html-preview {
+  min-width: 0; max-width: 100%; margin: .6em 0 1em; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 18px; background: var(--shade);
+}
+.html-tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px 14px; font: 13px var(--font-text); }
+.html-tools strong { margin-right: auto; white-space: nowrap; }
+.html-tools button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+  min-width: 36px; height: 36px; padding: 0 6px; border: none; border-radius: 20px;
+  background: transparent; cursor: pointer; color: inherit; font: 600 15px var(--font-text);
+}
+.html-tools button:hover, .html-tools button[aria-pressed=true] { background: var(--surface-2); }
+.html-preview [hidden] { display: none; }
+.html-preview iframe, .html-preview .md-pre { height: clamp(230px, 50vh, 460px); }
+.html-preview iframe { display: block; border: 0; width: calc(100% - 10px); margin: 0 5px 5px; border-radius: 12px; background: white; color-scheme: light; }
+.html-preview .md-pre { margin: 0; overflow: auto; border-radius: 0; }
+.html-preview .md-pre.wrapped code { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .html-tools { padding-left: 9px; gap: 0; font-size: 11px; }
+  .html-tools button { min-width: 32px; padding: 0 4px; height: 40px; }
+}

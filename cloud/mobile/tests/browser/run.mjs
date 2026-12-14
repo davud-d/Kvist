@@ -427,6 +427,52 @@ scenario("the conversation is the web's: a thought on its own, a run of calls in
   assert.deepEqual(page.problems, []);
 });
 
+scenario("HTML preview streams on mobile and reopens on desktop with scripts opt-in", async (page) => {
+  await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
+  let requests = 0;
+  await page.route("**/preview-probe", route => {
+    requests++;
+    return route.abort();
+  });
+  await sendTask(page, "html-preview");
+  const card = page.locator(".html-preview").first();
+  const frame = card.frameLocator("iframe");
+  await frame.getByText("Kvist Cloud").waitFor({ timeout: 8000 });
+  assert.equal(await card.getByLabel("Run JavaScript").isVisible(), false);
+  await page.getByText("End of example.").waitFor({ timeout: 8000 });
+  const publicId = new URL(page.url()).pathname.split("/").at(-1);
+  for (const mode of ["phone", "desktop"]) {
+    if (mode === "desktop") {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${page.base}/workspace/s/${publicId}`);
+    }
+    await frame.getByText("Ready").waitFor({ timeout: 5000 });
+    await shot(page, mode + "-html");
+    await card.getByLabel("Code", { exact: true }).click();
+    assert.match(await card.locator("pre").innerText(), /<script>/);
+    await card.getByLabel("Wrap lines").click();
+    await shot(page, mode + "-code");
+    assert.ok(await card.locator("pre .tk-fn").count() > 0);
+    if (mode === "desktop") {
+      const download = page.waitForEvent("download");
+      await card.getByLabel("Download code").click();
+      assert.equal((await download).suggestedFilename(), "preview.html");
+    } else {
+      await card.getByLabel("Copy", { exact: true }).click();
+      assert.ok(await page.evaluate(() => window.__host.some(c => c.name === "copy" && c.args.text.includes("<script>"))));
+    }
+    await card.getByLabel("Run JavaScript").click();
+    await frame.getByText("Isolated").waitFor({ timeout: 5000 });
+    await card.getByLabel("Stop").click();
+    await frame.getByText("Ready").waitFor({ timeout: 5000 });
+    assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  assert.equal(requests, 0);
+  assert.deepEqual(page.problems.filter(p => !/Blocked script execution|preview-probe/.test(p)), []);
+});
+
 scenario("a late chat title reaches the phone drawer and the web workspace", async (page) => {
   await signIn(page);
   await startTrial(page);

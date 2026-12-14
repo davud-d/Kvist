@@ -52,8 +52,11 @@ def is_phone_app(path: str) -> bool:
 IDE_FRAME_ANCESTORS = "'self' vscode-webview: vscode-file: file:"
 
 
-def csp(public_url: str, google_pay: bool = False, ide_frame: bool = False) -> str:
+def csp(public_url: str, google_pay: bool = False, ide_frame: bool = False, preview: bool = False) -> str:
     socket = public_url.replace("https://", "wss://").replace("http://", "ws://")
+    frames = [GOOGLE_PAY_SCRIPT] if google_pay else []
+    if preview:
+        frames.append(f"{public_url}/html-preview")
     return "; ".join(
         [
             "default-src 'self'",
@@ -64,11 +67,36 @@ def csp(public_url: str, google_pay: bool = False, ide_frame: bool = False) -> s
             + (f" {GOOGLE_PAY_IMAGES}" if google_pay else ""),
             "font-src 'self'",
             f"connect-src 'self' {socket}" + (f" {GOOGLE_PAY_SCRIPT}" if google_pay else ""),
-            *([f"frame-src {GOOGLE_PAY_SCRIPT}"] if google_pay else []),
+            *(["frame-src " + " ".join(frames)] if frames else []),
             "frame-ancestors " + (IDE_FRAME_ANCESTORS if ide_frame else "'none'"),
             "base-uri 'none'",
             "form-action 'self' https://github.com",
         ]
+    )
+
+
+@router.get("/html-preview", include_in_schema=False)
+def html_preview() -> HTMLResponse:
+    """An opaque document for explicit JS runs. The source stays in the browser."""
+    policy = (
+        "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+        "style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; "
+        f"form-action 'none'; frame-ancestors {IDE_FRAME_ANCESTORS}"
+    )
+    return HTMLResponse(
+        """<!doctype html><script>
+        addEventListener("message", event => {
+          if (parent === window || event.source !== parent || typeof event.data !== "string") return;
+          document.open();
+          document.write(event.data);
+          document.close();
+        }, { once: true });
+        </script>""",
+        headers={
+            "Content-Security-Policy": policy,
+            "Referrer-Policy": "no-referrer",
+            "X-DNS-Prefetch-Control": "off",
+        },
     )
 
 
@@ -125,7 +153,8 @@ def install(app: FastAPI) -> None:
         settings = app.state.settings
         phone_app = is_phone_app(request.url.path)
         google_pay = settings.wallet is not None and phone_app
-        policy = csp(settings.public_url, google_pay, ide_frame=phone_app)
+        preview = phone_app or request.url.path.startswith("/workspace/")
+        policy = csp(settings.public_url, google_pay, ide_frame=phone_app, preview=preview)
         response.headers.setdefault("Content-Security-Policy", policy)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")

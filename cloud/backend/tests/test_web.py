@@ -99,3 +99,16 @@ def test_missing_build_is_a_clear_message(client_factory, tmp_path):
     client = client_factory(FRONTEND_DIST=str(tmp_path / "nothing"))
     response = client.get("/")
     assert response.status_code == 503 and "npm run build" in response.text
+
+
+def test_html_preview_has_its_own_script_policy(client_factory):
+    client = client_factory()
+    response = client.get("/html-preview")
+    assert response.status_code == 200
+    policy = response.headers["content-security-policy"]
+    assert "sandbox allow-scripts;" in policy
+    assert "default-src 'none'; script-src 'unsafe-inline';" in policy
+    assert "form-action 'none'" in policy and "base-uri 'none'" in policy
+    assert "allow-same-origin" not in policy
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "/html-preview" not in client.get("/").headers["content-security-policy"]

@@ -16,7 +16,7 @@ const KEYWORDS = {
 };
 
 const FAMILY = {
-  py: "py", js: "js", mjs: "js", cjs: "js", ts: "js", tsx: "js", jsx: "js", rs: "rs", go: "go",
+  html: "html", htm: "html", py: "py", js: "js", mjs: "js", cjs: "js", ts: "js", tsx: "js", jsx: "js", rs: "rs", go: "go",
   sh: "sh", bash: "sh", zsh: "sh", sql: "sql", c: "c", h: "c", cpp: "c", hpp: "c", cc: "c", cs: "c",
   java: "java", kt: "java", swift: "java", css: "css", scss: "css",
   python: "py", javascript: "js", typescript: "js", rust: "rs", shell: "sh", golang: "go",
@@ -43,6 +43,15 @@ const span = (kind, text) => `<span class="tk-${kind}">${escapeHtml(text)}</span
 /** One line of code as HTML with coloured tokens; plain (escaped) when the family is unknown. */
 export function highlightLine(line, family) {
   if (!family) return escapeHtml(line);
+  if (family === "html") {
+    return line.split(/(<!--.*?-->|<[/!]?[a-z][\w:-]*|"[^"]*"|'[^']*'|\b[\w:]+(?=\s*=))/gi)
+      .map((part, i) => {
+        if (!(i % 2)) return escapeHtml(part);
+        if (part.startsWith("<!--")) return span("com", part);
+        if (part.startsWith("<")) return span("fn", part);
+        return span(/^['"]/.test(part) ? "str" : "kw", part);
+      }).join("");
+  }
   const keywords = keywordsOf(family);
   const comment = LINE_COMMENT[family];
   let out = "";

@@ -74,3 +74,14 @@ test("deep nesting is bounded", () => {
   assert.doesNotThrow(() => renderMarkdown(">".repeat(5000) + " x"));
   assert.doesNotThrow(() => renderMarkdown(Array.from({ length: 3000 }, (_, i) => `${" ".repeat(i * 2)}- x`).join("\n")));
 });
+
+test("only opted-in HTML fences get preview controls and the source stays escaped", () => {
+  const source = '~~~HTML\n<script>alert(1)</script><img src=x onerror="bad()">';
+  const options = { preview: true, copyLabel: "Copy" };
+  assert.doesNotMatch(renderMarkdown(source), /html-preview/);
+  assert.doesNotMatch(renderMarkdown(source.replace("HTML", "js"), options), /html-preview/);
+  const live = renderMarkdown(source, options);
+  assert.match(live, /class="html-preview" data-closed="false"/);
+  assert.doesNotMatch(live, /<(script|img|iframe)\b/);
+  assert.match(renderMarkdown(source + "\n~~~", options), /data-closed="true"/);
+});

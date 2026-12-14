@@ -217,7 +217,11 @@ function renderFence(lines, start, match, options) {
   let i = start + 1;
   // While the answer streams the closing line may not have come yet: the code so far is shown as it is.
   while (i < lines.length && !close.test(lines[i])) body.push(lines[i++].replace(strip, ""));
-  return { html: renderCode(body, lang, options), next: i + 1 };
+  const html = renderCode(body, lang, options);
+  if (options.preview && /^html?$/i.test(lang) && body.length) {
+    return { html: `<div class="html-preview" data-closed="${i < lines.length}">${html}</div>`, next: i + 1 };
+  }
+  return { html, next: i + 1 };
 }
 
 function renderQuote(lines, start, tokens, options, depth) {

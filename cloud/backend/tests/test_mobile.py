@@ -48,7 +48,7 @@ def test_scripts_are_addressed_by_build_so_no_cache_can_show_an_old_app(client_f
 
 def test_the_page_may_load_googles_button_only_with_the_wallet_on(client_factory, dist):
     off = client_factory(FRONTEND_DIST=str(dist)).get("/m/").headers["content-security-policy"]
-    assert "pay.google.com" not in off and "frame-src" not in off
+    assert "pay.google.com" not in off and "/html-preview" in off
     client = client_factory(FRONTEND_DIST=str(dist), **WALLET)
     on = client.get("/m/").headers["content-security-policy"]
     assert "script-src 'self' https://pay.google.com" in on and "frame-src https://pay.google.com" in on

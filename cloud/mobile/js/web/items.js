@@ -2,6 +2,8 @@
 // One element per feed item: what the person said, what the agent said and
 // thought, and a card for each call it made.
 
+import { paintAnswer } from "/workspace/js/preview.js";
+import { copy, platform, share } from "../native.js";
 import { fill, h, icon, keyedList, spinner } from "./dom.js";
 import { workSummary } from "./feed.js";
 import { FOLD_MS, OUT_CUBIC_CSS } from "./folds.js";
@@ -70,8 +72,8 @@ export function paintItem(el, item) {
   paint(el, item);
 }
 
-function markdown(text, live) {
-  const body = h("div", { class: "md", html: renderMarkdown(text, { copyLabel: t("copy") }) });
+function markdown(text, preview = false) {
+  const body = h("div", { class: "md", html: renderMarkdown(text, { preview, copyLabel: t("copy") }) });
   // No caret: the orb (views/orb.js) stands at the end of words being written.
   return body;
 }
@@ -84,15 +86,21 @@ function paintUser(el, item) {
   fill(el, pictures, item.text ? h("div", { class: "user-text" }, item.text) : null);
 }
 
+function answer(el, text) {
+  const native = ["android", "ios"].includes(platform());
+  paintAnswer(el, markdown(text, true), { copy, share: native ? share : null });
+}
+
 function paintReply(el, item) {
   el.classList.toggle("live", item.live === true);
   el.classList.toggle("aside", item.aside === true);
-  fill(el, markdown(item.text, item.live));
+  answer(el, item.text);
 }
 
 function paintFinal(el, item) {
   const chip = item.paused ? t("paused") : item.outcome === "incomplete" ? "incomplete" : "";
-  fill(el, markdown(item.text, false), chip ? h("span", { class: "chip" }, chip) : null);
+  answer(el, item.text);
+  if (chip) el.append(h("span", { class: "chip" }, chip));
 }
 
 /** "45 s", "2 min 5 s", "1 h 0 min 7 s": every counter of the conversation says time this way. */

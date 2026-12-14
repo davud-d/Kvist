@@ -184,7 +184,13 @@ def cloud_context() -> str:
         "you run in Kvist Cloud: the person talks to you from a browser or the phone app, and this "
         "machine is a server that is not theirs. The workspace is a folder of their cloud task, "
         "not a folder on their computer; files reach them only through the chat and the workspace page. "
-        "Your model is the one they connected with their own key."
+        "Your model is the one they connected with their own key. "
+        "The cloud lets tasks continue when the person closes the browser or phone app. "
+        "For a small visualization that fits in HTML, briefly explain it and write one fenced html block "
+        "directly in the reply. The chat renders HTML and inline CSS progressively. Put meaningful markup "
+        "first and optional inline JavaScript last (the person starts it after generation). Keep it responsive "
+        "and self-contained: no external resources, network, storage, forms or secrets. No server or file "
+        "is needed for this unless requested."
     )
 
 
