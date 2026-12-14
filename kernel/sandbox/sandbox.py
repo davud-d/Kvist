@@ -691,7 +691,7 @@ def wrap_command_for_sandbox(
         raise ValueError(f"Sandbox workspace or cwd cannot be resolved: {error}") from error
     if workspace == Path("/"):
         raise ValueError("Refusing to bind the complete host root as a workspace")
-    if not workspace.is_dir() or not cwd.is_dir() or not _is_relative_to(cwd, workspace):
+    if not workspace.is_dir() or not cwd.is_dir() or not any(_is_relative_to(cwd, root) for root in (workspace, *grants)):
         raise ValueError("Sandbox cwd must be a directory inside the workspace")
     binary = bwrap_path or resolve_bubblewrap_path()
     if not binary:
@@ -732,6 +732,10 @@ def wrap_command_for_sandbox(
     internal_dir = workspace / ".kvist"
     wrapped.extend(("--tmpfs", str(internal_dir)))
     wrapped.extend(git_protection_mounts(workspace))
+    for path in grants:
+        # A hook planted in a granted repository would run on the host too.
+        if path.is_dir():
+            wrapped.extend(git_protection_mounts(path))
     config_dir = _kvist_config_inside(workspace)
     if config_dir is not None:
         # Keys, skill grants and installed skills when KVIST_CONFIG_DIR points into the project.

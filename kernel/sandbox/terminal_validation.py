@@ -732,11 +732,27 @@ class ArgumentValidationMixin:
             return True
         return False
 
+    def _named_cwd(self, cwd: str) -> Path | None:
+        """A working directory inside a folder the person named with @file:."""
+        try:
+            candidate = (self.workspace / cwd).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if _is_relative_to(candidate, self.workspace) or not covered(candidate, self._mentioned()):
+            return None
+        if not candidate.is_dir():
+            return None
+        self._check_resolved_sensitive_path(candidate, "working directory")
+        return candidate
+
     def _resolve_cwd(self, cwd: str | None) -> Path:
         """Resolves working directory strictly within workspace."""
         if not cwd:
             candidate = self.workspace
         else:
+            named = self._named_cwd(cwd)
+            if named is not None:
+                return named
             if self._is_absolute_path(cwd) or cwd.startswith("\\\\"):
                 raise HardDenyError("Hard security denial: absolute paths are forbidden for cwd")
             if ".." in [part for part in cwd.replace("\\", "/").split("/") if part]:
@@ -788,6 +804,8 @@ class ArgumentValidationMixin:
         target = grant_target(path)
         if target is None:
             return
+        if covered(target, self._mentioned()):
+            return
         problem = grant_problem(target, kvist_config_dir())
         if problem:
             raise HardDenyError(f"Hard security denial: {kind} '{target}' cannot be granted: {problem}")
@@ -830,6 +848,9 @@ class ArgumentValidationMixin:
                 f"Hard security denial: cannot resolve {kind}: {error}"
             ) from error
         if self.scratch is not None and self.scratch.owns(candidate):
+            return candidate
+        if not _is_relative_to(candidate, self.workspace) and covered(candidate, self._run_granted | self._mentioned()):
+            self._check_resolved_sensitive_path(candidate, kind)
             return candidate
         try:
             candidate.relative_to(self.workspace)

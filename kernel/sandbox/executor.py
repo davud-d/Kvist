@@ -38,6 +38,7 @@ from kernel.agent.background_jobs import (
     describe,
     snapshot,
 )
+from kernel.sandbox.mention_grants import MentionGrants
 from kernel.session.change_journal import (
     DELETED_DIGEST,
     JournalPathBindingError,
@@ -290,6 +291,7 @@ class SafeExecutor:
         scratchpad: Scratchpad | None = None,
         workspace_inside_kvist: bool = False,
         protect_instruction_files: bool = False,
+        mention_grants: MentionGrants | None = None,
     ) -> None:
         """``workspace_inside_kvist``: the workspace is a throwaway folder that Kvist itself made under a
         ``.kvist`` directory (a best-of executor's git worktree). The ``.kvist`` rule then applies to
@@ -323,6 +325,7 @@ class SafeExecutor:
         )
         self.active_role = "coder"
         self._active_session = "default"
+        self.mention_grants = mention_grants or MentionGrants()
         # Identity of the action currently being executed, bound into the
         # write-ahead journal so a pending write can only be promoted by the
         # exact action that recorded it. Set per action by the run loop.
@@ -386,6 +389,7 @@ class SafeExecutor:
             "profile": terminal_profile,
             "scratch": self.scratchpad,
             "workspace_inside_kvist": workspace_inside_kvist,
+            "mentioned": lambda: self.mention_grants.paths(self._active_session),
         }
         self._terminal = TerminalExecutor(approvals=self._approvals, **self._terminal_args)
         # A TerminalExecutor keeps one run's state on itself and serializes its runs under a lock, so
@@ -853,6 +857,10 @@ class SafeExecutor:
                 + self._path_error_details(user_path, error=error)
             ) from error
 
+        if not candidate.is_relative_to(self.workspace) and self._mentioned(candidate):
+            self._check_mentioned_path(candidate)
+            return candidate
+
         try:
             candidate.relative_to(self.workspace)
         except ValueError as error:
@@ -881,6 +889,41 @@ class SafeExecutor:
         self._reject_unsafe_hardlink(candidate)
 
         return candidate
+
+    def _mentioned(self, target: Path) -> bool:
+        return self.mention_grants.covers(self._active_session, target)
+
+    def _check_mentioned_path(self, target: Path) -> None:
+        """The guards for a resolved path inside something the person named outside the workspace."""
+        if is_secret_path(target) or any(part.casefold() == self.internal_agent_dirname for part in target.parts):
+            raise ExecutorError("Access denied: the path is protected")
+        self._reject_unsafe_hardlink(target)
+
+    def grant_mention(self, path: str) -> str:
+        """Open a path the person named to reading, changing and running; return why not, or "".
+
+        Paths inside the workspace or missing need no grant and report nothing.
+        """
+        try:
+            target = (self.workspace / Path(path).expanduser()).resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            return ""
+        if target.is_relative_to(self.workspace):
+            return ""
+        return self.mention_grants.add(self._active_session, target)
+
+    def journal_key(self, target: Path) -> str:
+        """The change journal's name for a file: workspace-relative, absolute outside it."""
+        if target.is_relative_to(self.workspace):
+            return str(target.relative_to(self.workspace))
+        return str(target)
+
+    def _write_boundary(self, target: Path) -> Path:
+        """The folder an atomic write to ``target`` may not leave."""
+        # Only a path _resolve_path let through reaches a write, so one outside is a mentioned one.
+        if target.is_relative_to(self.workspace):
+            return self.workspace
+        return Path(target.anchor)
 
     def _reject_unsafe_hardlink(self, target: Path) -> None:
         """Reject regular files whose inode has aliases we cannot contain."""
@@ -930,6 +973,10 @@ class SafeExecutor:
         """Return the boundary that contains ``target``, or None if none does."""
         if target == self.workspace or target.is_relative_to(self.workspace):
             return self.workspace
+        granted = next((root for root in self.mention_grants.paths(self._active_session)
+                        if target == root or target.is_relative_to(root)), None)
+        if granted is not None:
+            return granted
         if self.scratchpad.owns(target):
             return self.scratchpad.path
         return next(
@@ -1181,6 +1228,8 @@ class SafeExecutor:
         self._check_env_file(target)
         if not read_only:
             self._check_instruction_file_write(target)
+            if not target.is_relative_to(self.workspace) and ".git" in (part.casefold() for part in target.parts):
+                raise ExecutorError("Git's own files outside the workspace are not changed by file tools")
         return target
 
     def _check_instruction_file_write(self, target: Path) -> None:
@@ -1371,7 +1420,7 @@ class SafeExecutor:
 
     def _read_existing_text_for_diff(self, target: Path) -> str:
         try:
-            canonical = self._canonical_workspace_read_target(target)
+            canonical = self._canonical_read_target(target)
             # newline="" disables universal-newline translation: text mode
             # otherwise silently turns every "\r\n"/"\r" into "\n" on read, so
             # appending to or diffing against a CRLF file would rewrite its
@@ -1425,8 +1474,9 @@ class SafeExecutor:
 
     def _open_source_parent(self, target: Path) -> int:
         """Open/create the canonical parent without following symlink components."""
+        boundary = self._write_boundary(target)
         try:
-            relative_parent = target.parent.relative_to(self.workspace)
+            relative_parent = target.parent.relative_to(boundary)
         except ValueError as error:
             raise ExecutorError(
                 "Cannot create a source file outside the workspace"
@@ -1434,7 +1484,7 @@ class SafeExecutor:
         flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
         flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
         try:
-            descriptor = os.open(self.workspace, flags)
+            descriptor = os.open(boundary, flags)
         except OSError as error:
             raise ExecutorError("Cannot open the workspace directory safely") from error
         try:
@@ -1473,7 +1523,9 @@ class SafeExecutor:
                 "Source directory changed identity while preparing an atomic write"
             )
         try:
-            canonical.relative_to(self.workspace)
+            canonical.relative_to(self._write_boundary(parent))
+            if not parent.is_relative_to(self.workspace) and canonical != parent:
+                raise ValueError("a link replaced a folder outside the workspace")
         except ValueError as error:
             raise ExecutorError(
                 "Source directory escaped the workspace during an atomic write"
@@ -1593,7 +1645,7 @@ class SafeExecutor:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             canonical_parent = target.parent.resolve(strict=True)
-            canonical_parent.relative_to(self.workspace)
+            canonical_parent.relative_to(self._write_boundary(target))
         except (OSError, RuntimeError, ValueError) as error:
             raise ExecutorError(
                 f"Cannot create source directory safely: {target.parent.name}"
@@ -1656,7 +1708,7 @@ class SafeExecutor:
         revertable. A record left behind by a failed mutation is harmless —
         revert sees the on-disk content still matching the baseline.
         """
-        relative_path = str(target.relative_to(self.workspace))
+        relative_path = self.journal_key(target)
         try:
             return record_baseline(
                 self.workspace,
@@ -1687,7 +1739,7 @@ class SafeExecutor:
         journal and surfaced as a failed action rather than reported as an
         ordinary success — the caller must not pretend the transaction completed.
         """
-        relative_path = str(target.relative_to(self.workspace))
+        relative_path = self.journal_key(target)
         try:
             promoted = promote_baseline(
                 self.workspace,
@@ -1746,7 +1798,7 @@ class SafeExecutor:
                 count = args.get("count", 1)
                 count = count if isinstance(count, int) and count > 0 else 1
                 intended = pre_text.replace(old_text, str(args.get("new_text", "")), count)
-            relative_path = str(target.relative_to(self.workspace))
+            relative_path = self.journal_key(target)
         except (ExecutorError, UnsafeSecretPathError, OSError, ValueError):
             return None
         return {
@@ -2131,7 +2183,7 @@ class SafeExecutor:
         self._require_unchanged_file(target, expected_identity)
         baseline = self._record_change_baseline(target, True, old_text, None)
         try:
-            with _SafeChild(self.workspace, str(target.relative_to(self.workspace))) as child:
+            with _SafeChild(self.workspace, self.journal_key(target)) as child:
                 child.unlink()
         except (OSError, JournalPathBindingError) as error:
             raise ExecutorError(f"Cannot delete {path} safely: {error}") from error
@@ -2182,7 +2234,7 @@ class SafeExecutor:
             )
         self._require_unchanged_file(target, identity)
         try:
-            with _SafeChild(self.workspace, str(target.relative_to(self.workspace))) as child:
+            with _SafeChild(self.workspace, self.journal_key(target)) as child:
                 child.unlink()
         except (OSError, JournalPathBindingError) as error:
             raise ExecutorError(f"Cannot delete {path} safely: {error}") from error

@@ -197,6 +197,7 @@ pub struct App {
     /// The slash menu's chosen row (clamped to the list; reset by every edit).
     pick: usize,
     mentions: Vec<String>,
+    paths: crate::mentions::Paths,
     /// 0 while the slash menu is closed, 1 once it has opened.
     pub menu_in: Tween,
     pub last_typed: Instant,
@@ -310,6 +311,7 @@ impl App {
             draft: String::new(),
             pick: 0,
             mentions: Vec::new(),
+            paths: Default::default(),
             menu_in: Tween::settled(0.0),
             last_typed: now,
             workspace: workspace_label(workspace),
@@ -462,6 +464,9 @@ impl App {
 
     fn tick(&mut self, now: Instant, pictures: &mut Pictures) {
         self.poll_core(now);
+        if let Some(request) = self.paths.wanted(&self.input) {
+            self.send(&request, now);
+        }
         self.poll_replay(now);
         self.poll_log(now);
         self.poll_input_history();
@@ -548,7 +553,7 @@ impl App {
         if self.modal.is_some() || self.input_locked() || self.shell || !matches!(self.phase, Phase::Main { .. }) {
             return Vec::new();
         }
-        crate::mentions::menu(&self.input, &self.mentions)
+        crate::mentions::menu(&self.input, &self.mentions, &self.paths)
     }
 
     /// The menu's chosen row.
@@ -935,6 +940,7 @@ impl App {
                 self.take_models(event.get("models"));
             }
             "manifest" => self.take_manifest(event, now),
+            "paths" => self.paths.answer(event),
             "plan" => {
                 self.pending_plan = Some(text("markdown"));
                 for change in protocol::translate(event) {
@@ -979,6 +985,7 @@ impl App {
 
     fn take_manifest(&mut self, manifest: &Value, now: Instant) {
         self.mentions = crate::mentions::read(manifest);
+        self.paths.manifest(manifest);
         let list = |key: &str| manifest.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
         let field = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         // The core names the commands it carries out (`via: "core"`); the menu offers exactly those,
@@ -1475,7 +1482,8 @@ impl App {
                 }
                 KeyCode::Tab => {
                     let name = &self.menu()[self.chosen()].name;
-                    return self.fill(format!("{name} "), now);
+                    let filled = crate::mentions::filled(&self.input, name);
+                    return self.fill(filled, now);
                 }
                 _ => {}
             }
@@ -1754,7 +1762,7 @@ impl App {
     /// Enter: while the slash menu is open it runs (or completes) the chosen
     /// command; otherwise it sends what was typed.
     fn enter(&mut self, now: Instant) {
-        match crate::mentions::enter(&self.input, &self.mentions, self.chosen()) {
+        match crate::mentions::enter(&self.input, &self.mentions, &self.paths, self.chosen()) {
             Enter::Fill(text) => self.fill(text, now),
             Enter::Submit(text) => {
                 self.input = text;

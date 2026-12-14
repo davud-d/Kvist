@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+from collections.abc import Callable
 
 from prompt_toolkit.auto_suggest import AutoSuggest, Suggestion
 from prompt_toolkit.buffer import Buffer
@@ -397,9 +398,26 @@ class SlashCommandCompleter(Completer):
     def __init__(self, commands: tuple[SlashCommand, ...] = SLASH_COMMANDS) -> None:
         self._commands = commands
         self.mentions: list[str] = []
+        self.folder: Callable[[str], list[str]] | None = None
+
+    def _path_completions(self, text: str):
+        typed = text[len("@file:"):].strip('"')
+        folder = typed[:typed.rfind("/") + 1]
+        partial = typed[len(folder):].casefold()
+        for item in self.folder(folder):
+            name = item[len("@file:"):].strip('"')[len(folder):]
+            if not name.casefold().startswith(partial) or (name.startswith(".") and not partial.startswith(".")):
+                continue
+            # A folder stays open for the next level; picking it again (or a file) ends the mention.
+            done = "" if item.endswith(('/', '/"')) and item != text else " "
+            yield Completion(item + done, start_position=-len(text), display=item)
 
     def get_completions(self, document: Document, complete_event):
         text = document.text_before_cursor
+
+        if text.startswith("@file:") and self.folder is not None:
+            yield from self._path_completions(text)
+            return
 
         if text.startswith("@"):
             for item in self.mentions:

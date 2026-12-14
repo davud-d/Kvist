@@ -4,6 +4,9 @@
 
 Every file write and shell command goes through one executor. Writes and commands stay
 in the workspace; read-only actions may use extra directories from `--allow-read DIR`.
+The exception is a path the person names with `@file:` (`../`, `~/`, absolute): for that
+session it may be read, changed and run. Kvist's settings, secret files, the whole home
+folder and the filesystem root cannot be opened this way.
 `.env` files are never read or written by the agent.
 
 ## Shell sandbox

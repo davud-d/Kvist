@@ -115,6 +115,7 @@ pub struct App {
     /// The command list's chosen row.
     pub pick: usize,
     mentions: Vec<String>,
+    paths: crate::mentions::Paths,
     pub viewer: Option<Viewer>,
     /// The helpers' picker, and with it a helper's session when one is open.
     pub helpers: Option<Helpers>,
@@ -185,6 +186,7 @@ impl App {
             dialog_id: String::new(),
             pick: 0,
             mentions: Vec::new(),
+            paths: Default::default(),
             viewer: None,
             helpers: None,
             stop_at: None,
@@ -258,7 +260,7 @@ impl App {
         if self.session.asks.front().is_some() || self.viewer.is_some() || self.helpers.is_some() || self.input.browsing() || self.input.shell || self.session.closed.is_some() {
             return Vec::new();
         }
-        crate::mentions::menu(&self.input.text, &self.mentions)
+        crate::mentions::menu(&self.input.text, &self.mentions, &self.paths)
     }
 
     pub fn chosen(&self) -> usize {
@@ -356,9 +358,11 @@ impl App {
         match event.get("type").and_then(Value::as_str) {
             Some("manifest") => {
                 self.mentions = crate::mentions::read(event);
+                self.paths.manifest(event);
                 take_manifest(event);
             }
             Some("turn_end") => self.send_queued(now),
+            Some("paths") => self.paths.answer(event),
             _ => {}
         }
         // A relaunch elsewhere (§8g) is the launcher's to do.
@@ -393,6 +397,13 @@ impl App {
     // ---- input ----
 
     fn on_event(&mut self, event: Event, now: Instant) {
+        self.apply_event(event, now);
+        if let Some(request) = self.paths.wanted(&self.input.text) {
+            self.send(&request, now);
+        }
+    }
+
+    fn apply_event(&mut self, event: Event, now: Instant) {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 self.last_key = now;
@@ -841,7 +852,7 @@ impl App {
                 }
                 KeyCode::Tab => {
                     let name = &self.menu()[self.chosen()].name;
-                    self.input.set(&format!("{name} "));
+                    self.input.set(&crate::mentions::filled(&self.input.text, name));
                     self.pick = 0;
                     return;
                 }
@@ -965,7 +976,7 @@ impl App {
 
     /// Enter: while the command list is open it runs (or completes) the chosen command; otherwise it sends.
     fn enter(&mut self, now: Instant) {
-        match crate::mentions::enter(&self.input.text, &self.mentions, self.chosen()) {
+        match crate::mentions::enter(&self.input.text, &self.mentions, &self.paths, self.chosen()) {
             Enter::Fill(text) => {
                 self.input.set(&text);
                 self.pick = 0;

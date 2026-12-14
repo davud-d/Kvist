@@ -179,7 +179,10 @@ class TerminalExecutor(
         approvals: ApprovalGate | None = None,
         scratch: Scratchpad | None = None,
         workspace_inside_kvist: bool = False,
+        mentioned: Callable[[], frozenset[Path]] = frozenset,
     ) -> None:
+        # Paths the person named with @file:, bound into every run without a question.
+        self._mentioned = mentioned
         self._approvals = approvals or TerminalApprovalGate()
         self.scratch = scratch
         # See SafeExecutor: the .kvist rule reads paths below the workspace, not the workspace's own location.
@@ -1036,7 +1039,7 @@ class TerminalExecutor(
         try:
             files, dirs = enumerate_secret_targets(self.workspace)
             # A granted folder is masked like the workspace; a granted file was checked by name.
-            for granted in sorted(self._run_granted):
+            for granted in sorted(self._run_granted | self._mentioned()):
                 if granted.is_dir():
                     more_files, more_dirs = enumerate_secret_targets(granted)
                     files, dirs = files + more_files, dirs + more_dirs
@@ -1161,7 +1164,7 @@ class TerminalExecutor(
                 secret_targets=secret_targets,
                 service=(expose.socket_dir, expose.port) if isolated_service else None,
                 scratch=self.scratch.ensure() if self.scratch is not None else None,
-                grants=tuple(sorted(self._run_granted)),
+                grants=tuple(sorted(self._run_granted | self._mentioned())),
                 home=user_home() if self._run_home else None,
                 gpu_mounts=gpu_mounts,
             )

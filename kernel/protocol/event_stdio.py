@@ -19,6 +19,7 @@ import threading
 import uuid
 from contextlib import redirect_stdout
 from collections.abc import Callable
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -29,6 +30,7 @@ from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_titler import session_display_title
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
+from kernel.protocol.mentions import folder_choices
 from kernel.sandbox.executor import SafeExecutor
 from kernel.sandbox import workspace_state
 from kernel.protocol.frontend_protocol import (
@@ -261,6 +263,20 @@ class CommandResultEvent:
 
 
 @dataclass(slots=True)
+class PathsEvent:
+    query: str
+    items: list[str]
+    type: ClassVar[str] = "paths"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "query": self.query, "items": self.items}
+
+
+def _paths_event(session: EventSession, folder: str) -> PathsEvent:
+    return PathsEvent(folder, folder_choices(Path(session.agent.executor.workspace), folder))
+
+
+@dataclass(slots=True)
 class _Command:
     name: str
     args: list[str]
@@ -347,6 +363,9 @@ def _read_multi(
                 continue
             if data is not None and data.get("type") == "command":
                 _queue_command(session, data, goal_queue, gate)
+                continue
+            if data is not None and data.get("type") == "paths" and isinstance(data.get("query"), str):
+                _refuse(session, goal_queue, gate, _paths_event(session, data["query"]))
                 continue
             if data is not None and data.get("type") == "takeover":
                 # Meant for the ssh daemon's lease; a local core has no other frontend to take over from.

@@ -5665,9 +5665,10 @@ def main() -> None:
             f"continuing in {agent.current_session}."
         )
 
-    from kernel.protocol.mentions import choices
+    from kernel.protocol.mentions import choices, folder_choices
 
     slash_command_completer.mentions = choices(agent)
+    slash_command_completer.folder = lambda folder: folder_choices(agent.executor.workspace, folder)
     interactive_screen: InteractiveScreen | None = None
     interactive_screen_error: str | None = None
     if (

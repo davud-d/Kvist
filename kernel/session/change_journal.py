@@ -314,8 +314,9 @@ def journal_path_violation(workspace: Path, relative_path: str) -> str | None:
     the fd-relative primitives below, so this is only the first gate.
     """
     candidate = Path(relative_path)
-    if candidate.is_absolute() or not candidate.parts:
-        return "path is not workspace-relative"
+    # An absolute path is a file outside the workspace that the person named with @file: and Kvist changed.
+    if not candidate.parts:
+        return "path is empty"
     if any(part in ("..", ".") for part in candidate.parts):
         return "path traverses outside the workspace"
     if any(

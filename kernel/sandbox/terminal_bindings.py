@@ -8,6 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
+from kernel.sandbox.outside_paths import covered
 from kernel.sandbox.command_policy import (
     canonical_executable_name,
     is_bare_executable_token,
@@ -113,7 +114,7 @@ class ExecutableBindingMixin:
             referenced_files=referenced,
             secret_mask_digest=mask_digest,
             tool_paths=tuple(str(path) for path in self._external_tool_paths),
-            outside_grants=tuple(sorted(str(path) for path in self._run_granted)),
+            outside_grants=tuple(sorted(str(path) for path in self._run_granted | self._mentioned())),
             home=self._run_home,
         )
 
@@ -422,7 +423,10 @@ class ExecutableBindingMixin:
                     f"lookup={binding.lookup_path!r}, "
                     f"effective={binding.resolved_path!r}"
                 )
-            if not binding.lookup_in_workspace and not binding.trusted_system and self._run_sandbox != "host":
+            if (
+                not binding.lookup_in_workspace and not binding.trusted_system and self._run_sandbox != "host"
+                and not (binding.resolved_path and covered(Path(binding.resolved_path), self._mentioned()))
+            ):
                 raise HardDenyError(
                     "Hard security denial: path-qualified executable is outside trusted system roots"
                 )
@@ -512,6 +516,9 @@ class ExecutableBindingMixin:
                     raise HardDenyError("Hard security denial: referenced execution input is not a regular file")
                 if self.scratch is not None and self.scratch.owns(canonical):
                     # Absolute key: a scratch file has no workspace-relative name.
+                    paths[canonical.as_posix()] = canonical
+                    continue
+                if covered(canonical, self._run_granted | self._mentioned()):
                     paths[canonical.as_posix()] = canonical
                     continue
                 try:

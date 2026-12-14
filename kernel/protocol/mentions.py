@@ -15,6 +15,29 @@ _TOKEN = re.compile(r"""(?<!\S)@(?:file:(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))|(
 _SKIP = {"node_modules", "target", "dist", "build", "__pycache__"}
 
 
+def _item(name: str) -> str:
+    return f'@file:"{name}"' if re.search(r"[\s']|[.,;:!?)]$", name) else f"@file:{name}"
+
+
+def folder_choices(root: Path, folder: str) -> list[str]:
+    """Completions for the folder being typed after ``@file:``: inside the workspace, ``../``, ``~/`` or ``/``.
+
+    Only names are read, and only for the person's own menu; access comes from sending the mention.
+    """
+    try:
+        target = root / Path(folder).expanduser()
+        entries = sorted(islice(target.iterdir(), 512), key=lambda p: p.name)
+    except (OSError, RuntimeError, ValueError):
+        return []
+    items = [_item(folder)] if folder else []
+    for path in entries:
+        name = folder + path.name
+        if not path.name.isprintable() or '"' in name or is_secret_path(path) or path.name == ".kvist":
+            continue
+        items.append(_item(name + "/" if path.is_dir() else name))
+    return items
+
+
 def _files(root: Path):
     # Keep the startup frame bounded even on a remote machine with a large checkout.
     queue = deque([root])
@@ -38,7 +61,7 @@ def _files(root: Path):
                 name += "/"
             elif not path.is_file():
                 continue
-            item = f'@file:"{name}"' if re.search(r"[\s']|[.,;:!?)]$", name) else f"@file:{name}"
+            item = _item(name)
             budget -= len(json.dumps(item))
             if budget < 0:
                 return
@@ -96,6 +119,14 @@ def _skill_note(kind: str, name: str, available: tuple[list[str], list[str]]) ->
     return f"@{kind}:{name} is available. To activate it, call skills {args}."
 
 
+def _outside_note(agent, name: str) -> str:
+    target = (agent.executor.workspace / Path(name).expanduser()).resolve()
+    if target.is_relative_to(agent.executor.workspace) or not target.exists():
+        return ""
+    return (f"The person named {str(target)[:512]}, outside the workspace: for the rest of this session you "
+            "may read, change and run what is there. This opens nothing around it.")
+
+
 def context(agent, message: str) -> str:
     if "@" not in message or agent.is_helper:
         return ""
@@ -115,6 +146,13 @@ def context(agent, message: str) -> str:
                 available = agent.skills.mention_ids()
             notes.append(_skill_note(kind, name, available))
             continue
+        refused = agent.executor.grant_mention(name)
+        if refused:
+            notes.append(f"{name[:256]}: access not granted, {refused}.")
+            continue
+        outside = _outside_note(agent, name)
+        if outside:
+            notes.append(outside)
         if remaining <= 0:
             notes.append("File preview budget exhausted.")
             continue

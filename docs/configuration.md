@@ -196,7 +196,7 @@ content. `/revert` can undo only the last request that changed files, or everyth
 
 Writes and shell commands stay inside the workspace, except for a path outside it
 that you allow for one command (below). Read-only actions may use extra
-directories given with repeatable `--allow-read DIR`.
+directories given with repeatable `--allow-read DIR`. A path you name with `@file:` is also opened, for reading, changing and running, for that session.
 
 - **Linux.** Commands run in Bubblewrap with a private HOME and `/tmp`, hidden
   `/home` and `/root`, protected secret paths masked, and no network.

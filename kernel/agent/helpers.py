@@ -295,7 +295,8 @@ class HelperManager:
         main_gate = main.executor.approvals
         shared_gate = not read_only and getattr(main_gate, "answers_from_any_thread", False)
         executor = SafeExecutor(main.executor.workspace, approvals=main_gate if shared_gate else DenyApprovalGate(),
-                                read_roots=main.executor.read_roots, scratchpad=main.executor.scratchpad)
+                                read_roots=main.executor.read_roots, scratchpad=main.executor.scratchpad,
+                                mention_grants=main.executor.mention_grants)
         ui = _HelperUI(lambda payload: self._activity(helper, payload), lambda usage: self._spent(helper, usage),
                        lambda payload: self._thinking(helper, payload))
         agent = LocalAgent(main.client, executor, config, ui=ui,
