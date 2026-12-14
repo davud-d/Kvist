@@ -2,6 +2,7 @@
 import { api } from "../api.js";
 import { h, replace } from "../dom.js";
 import { locale } from "../i18n.js";
+import { telegramGuide } from "../telegram-guide.js";
 
 export async function connectionsScreen(root) {
   const tr = (en, ru) => locale() === "ru" ? ru : en;
@@ -72,8 +73,7 @@ export async function connectionsScreen(root) {
   } else routes.append(h("a", { href: "/workspace/" }, tr("Create a chat", "Создай чат")));
   replace(root, h("div.stack-lg", {},
     h("h1.h2", {}, "Telegram · Gmail"), notice,
-    data.google ? gmail : null, data.bot ? telegram : null,
-    !data.google && !data.bot ? h("p.dim", {}, tr("Connections are disabled on this server.", "На сервере подключения отключены.")) : null,
+    telegramGuide(), data.google ? gmail : null, data.bot ? telegram : null,
     data.gmail || data.telegram ? routes : null,
     h("a", { href: query.has("mobile") ? "/m/" : "/settings" }, tr("Back", "Назад"))));
 }

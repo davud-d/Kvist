@@ -501,3 +501,34 @@ pre.code {
 .cur-box:checked ~ * .usd { display: none; }
 .cur-box:checked ~ * .rub { display: inline; }
 .cur-box:checked ~ * .rub-note { display: block; }
+
+dialog.tg-guide {
+  margin: auto; min-width: 0; width: calc(100% - 24px); max-width: 27rem;
+  max-height: 94dvh; overflow: auto; color: var(--tx); border-radius: 16px;
+}
+.tg-guide::backdrop { background: var(--scrim); }
+.tg-guide .btn { padding: 8px 12px; font-size: .875rem; min-width: 0; }
+.tg-guide [hidden] { display: none; }
+.tg-guide .spread button { font-size: 1.25rem; padding: 0 12px; }
+.tg-actions, .tg-meter, .tg-caption, .tg-pair { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.tg-meter span { flex: 1; height: 3px; border-radius: 3px; background: var(--line-2); }
+.tg-meter .filled { background: var(--acc); }
+.tg-page { display: grid; gap: 12px; }
+.tg-page p { min-height: 7em; }
+.tg-scene {
+  display: grid; align-content: center; gap: 10px; border-radius: 10px; padding: 14px;
+  min-height: 200px; background: var(--ink); border: 1px solid var(--line); font: .8rem/1.4 var(--f-mono);
+}
+.tg-caption { color: var(--dim); padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.tg-caption span { color: var(--acc); text-transform: uppercase; font-size: .7rem; letter-spacing: .08em; }
+.tg-pair { flex-wrap: wrap; color: var(--dim); }
+.tg-pair b { color: var(--tx); white-space: pre; font-weight: 500; }
+.tg-press { background: var(--acc); color: var(--ink); text-align: center; padding: 8px; border-radius: 6px; font-weight: bold; }
+@media (prefers-reduced-motion: no-preference) {
+  .tg-pair b { animation: tg-type .95s steps(var(--chars)) calc(.2s + var(--order) * 1.1s) both; }
+  .tg-press { animation: tg-tap .55s ease calc(.8s + var(--order) * 1.1s) both; }
+  .tg-guide.paused .tg-scene * { animation-play-state: paused; }
+  .tg-guide.manual .tg-scene * { animation: none; }
+}
+@keyframes tg-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes tg-tap { 0% { opacity: .55; } 65% { transform: scale(.95); } 100% { opacity: 1; } }
