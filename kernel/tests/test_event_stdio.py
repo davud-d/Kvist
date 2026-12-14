@@ -8,7 +8,7 @@ import pytest
 
 from kernel.protocol import event_stdio
 from kernel.agent.agent import LocalAgent
-from kernel.agent.agent_state import AgentConfig
+from kernel.agent.agent_state import DEFAULT_MAX_STEPS, AgentConfig
 from kernel.tests.conftest import FakeLLMClient
 
 
@@ -48,7 +48,7 @@ def test_launch_runs_real_local_agent_over_ndjson(monkeypatch, tmp_path):
         persist_selection,
     ):
         assert persist_selection is False
-        assert max_steps == 150
+        assert max_steps == DEFAULT_MAX_STEPS
         assert persist_logs is False
         assert verbose is False
         assert provider_override == "omniroute"
