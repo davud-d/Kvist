@@ -44,8 +44,9 @@ over a socket (`scripts/vm_ctl.py`), see [DEPLOY.md](DEPLOY.md).
    person to Platega's payment page (or the dev stub while `BILLING_ENABLED=false`). A plan exists
    once the server has asked Platega and found the payment confirmed.
 4. `key_valid` → `first_task_started` → `first_task_done` — onboarding is one screen: provider
-   tile, key (checked with one cheap request through the server as soon as it is pasted),
-   repository, one of three ready-made tasks, "Run". The machine has been waking up meanwhile.
+   tile and key (checked with one cheap request through the server as soon as it is pasted).
+   A working key sends the person to the workspace, where the task is written. The machine
+   has been waking up meanwhile.
 
 ### A task
 

@@ -252,10 +252,9 @@
     "machineError": "Your machine could not be prepared. We will try again when you start a task."
   },
   "onboarding": {
-    "kicker": "Step 4 of 4",
-    "title": "Your first task",
-    "newTitle": "New task",
-    "modelTitle": "1 · Model",
+    "title": "Connect a model",
+    "lead": "The key is checked as soon as you paste it. Then the workspace opens.",
+    "modelTitle": "Model",
     "keysLink": "Where to get a key",
     "otherName": "Other",
     "otherNote": "Any OpenAI-compatible API",
@@ -273,29 +272,7 @@
     "headersHint": "One per line, as Name: value. {session} becomes a fresh id for each request. The values are kept secret.",
     "headersPlaceholder": "x-opencode-session: {session}",
     "headersSaved": "Extra headers: {names}",
-    "checkKey": "Check the key",
-    "repoTitle": "2 · Repository",
-    "repoNone": "Empty folder",
-    "repoPaste": "Paste a link",
-    "repoPastePlaceholder": "https://github.com/owner/repo",
-    "repoLoading": "Loading your repositories…",
-    "repoNoList": "No accessible repositories found. Reconnect GitHub or paste a link.",
-    "taskTitle": "3 · Task",
-    "presets": [
-      "Explain the structure of this project",
-      "Run the tests and fix the failing ones",
-      "Find and fix the bug from the latest issue"
-    ],
-    "goalLabel": "What should the agent do?",
-    "goalPlaceholder": "Describe the task in your own words",
-    "run": "Run",
-    "runStarting": "Starting…",
-    "needKey": "Add a working key above to run the task.",
-    "needGoal": "Write a task or pick one of the three.",
-    "machineReady": "Machine ready",
-    "machineWaking": "Machine waking up",
-    "machineCreating": "Machine being prepared",
-    "machineError": "Machine needs a retry: starting the task retries it"
+    "checkKey": "Check the key"
   },
   "task": {
     "back": "Dashboard",
