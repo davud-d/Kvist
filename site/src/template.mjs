@@ -386,6 +386,7 @@ function results(t, scenes) {
             <p class="result-caption">${esc(t.scenes[scene.id].caption)}</p>
             <p class="result-prompt">“${esc(scene.prompt)}”</p>
             <ul class="chips">
+              ${scene.borrowed ? `<li>${esc(t.film.borrowed)}</li>` : ""}
               <li class="chip-ok">${esc(t.film.kvist)} · ${esc(duration(t, scene.seconds))}</li>
               <li class="chip-warn">${esc(t.film.byHand)} ${esc(t.scenes[scene.id].manual)}</li>
               <li>${esc(scene.model)} · ${esc(scene.effort)}</li>

@@ -72,8 +72,22 @@ async function main() {
 
   const buildId = Date.now().toString(36);
 
-  // The showcase: real recorded runs per locale (assets/showcase/build-showcase.py).
-  const showcase = JSON.parse(readFileSync(resolve(here, "src/showcase.json"), "utf8"));
+  // The showcase: real recorded runs per locale (assets/showcase/build.py). A task with
+  // no clean run in a locale borrows the other locale's run, marked as such on the page.
+  const recorded = JSON.parse(readFileSync(resolve(here, "src/showcase.json"), "utf8"));
+  const ORDER = ["deck", "report", "papers", "landing"];
+  const showcase = Object.fromEntries(
+    ["en", "ru"].map((locale) => {
+      const other = locale === "en" ? "ru" : "en";
+      const scenes = ORDER.map((id) => {
+        const own = recorded[locale]?.find((scene) => scene.id === id);
+        if (own) return own;
+        const borrowed = recorded[other]?.find((scene) => scene.id === id);
+        return borrowed ? { ...borrowed, borrowed: other } : null;
+      }).filter(Boolean);
+      return [locale, scenes];
+    }),
+  );
 
   // CSS: three files, one inlined stylesheet, no request of its own.
   const rawCss = ["src/tokens.css", "src/base.css", "src/components.css"]
