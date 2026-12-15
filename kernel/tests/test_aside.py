@@ -285,6 +285,37 @@ def test_spoken_line_and_the_silence_prefix():
     assert spoken_line('call:  [end_session] {"confirm": true}') == ""
 
 
+_DSML_CALL = '<｜DSML｜function_calls> <｜DSML｜invoke name="read_file"> </｜DSML｜invoke> </｜DSML｜function_calls>'
+
+
+def test_tool_call_markup_is_never_said():
+    assert spoken_line(_DSML_CALL) == ""
+    assert spoken_line("щас гляну onboarding.js " + _DSML_CALL) == "щас гляну onboarding.js"
+    assert may_be_withheld("<") and may_be_withheld("<｜DSML")
+
+
+def test_a_reply_that_is_only_a_tool_call_shows_nothing(agent_factory):
+    agent = _agent(agent_factory, ["<｜DSML｜function", "_calls> <｜DSML｜invoke name=\"read_file\">"])
+
+    for _ in range(SILENT_CALLS):
+        _quiet_step(agent)
+
+    assert _wait_for(lambda: agent.client.requests)
+    time.sleep(0.05)
+    assert agent._ui.events == []
+
+
+def test_markup_after_words_is_cut_while_streaming(agent_factory):
+    agent = _agent(agent_factory, ["нашла редирект ", "<", "｜DSML｜function_calls>", " <｜DSML｜invoke>"])
+
+    for _ in range(SILENT_CALLS):
+        _quiet_step(agent)
+
+    assert _wait_for(lambda: agent._ui.events and agent._ui.events[-1][2])
+    assert all("DSML" not in text and "<" not in text for _, text, _ in agent._ui.events)
+    assert agent._ui.events[-1][1] == "нашла редирект"
+
+
 def test_the_event_says_the_words_are_not_the_models_and_is_never_journaled():
     event = AsideEvent("a1", "i found it", True).to_dict()
 

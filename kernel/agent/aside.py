@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kernel.agent.feminine import feminine, feminine_so_far
+from kernel.llm.tool_markup import before_tool_markup
 from kernel.plan import end_session
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.session.session_events import truncate_middle
@@ -97,8 +98,12 @@ def load_aside_prompt() -> str:
 
 
 def spoken_line(reply: str) -> str:
-    """The line to say, or "" when the model chose silence or copied a record."""
-    line = reply.strip().strip(_QUOTES).strip()
+    """The line to say, or "" when the model chose silence or copied a record.
+
+    The material is a long run of calls and no tools are offered, so a model may
+    go on with the run in its own call syntax; that is cut off, never said.
+    """
+    line = before_tool_markup(reply).strip().strip(_QUOTES).strip()
     if line.upper().rstrip(".!…") == SILENCE or line.upper().startswith(_RECORD_STARTS):
         return ""
     return line
@@ -107,9 +112,19 @@ def spoken_line(reply: str) -> str:
 def may_be_withheld(reply: str) -> bool:
     """Whether what has streamed so far could still turn out to be nothing to show."""
     start = reply.strip().lstrip(_QUOTES).upper()
+    # Tool-call markup opens with "<"; no line of speech does.
+    if start.startswith("<"):
+        return True
     if SILENCE.startswith(start.rstrip(".!…")):
         return True
     return any(record.startswith(start) or start.startswith(record) for record in _RECORD_STARTS)
+
+
+def _streamable(raw: str) -> str:
+    """What may be shown so far: nothing from tool-call markup on, nor a "<" that may begin it."""
+    text = before_tool_markup(raw)
+    opening = text.rfind("<")
+    return text[:opening] if opening >= 0 else text
 
 
 def _material_text(text: str) -> str:
@@ -243,7 +258,7 @@ class Aside:
                     continue
                 voiced = True
                 # Redacted as a whole each time: a secret split across two chunks would pass piecemeal.
-                text = feminine_so_far(redact_text(raw.strip().lstrip(_QUOTES)))
+                text = feminine_so_far(redact_text(_streamable(raw).strip().lstrip(_QUOTES)))
                 if text.startswith(sent) and text != sent:
                     agent._ui.print_aside(aside_id, text[len(sent):], False)
                     sent = text

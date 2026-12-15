@@ -49,6 +49,7 @@ from kernel.llm.llm_clients import (
 )
 from kernel.plugins.plain_plugins import plugin_folders
 from kernel.llm.reasoning_effort import is_reasoning_error, merge_reasoning_kwargs, strip_reasoning_kwargs
+from kernel.llm.tool_markup import TOOL_MARKUP_PATTERN
 from kernel.sandbox.redaction import DEFANGED_TAG, defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.config.user_config import (
     ensure_provider_credentials,
@@ -77,13 +78,11 @@ NO_COMPLETION = "NO_COMPLETION"
 _NO_COMPLETION_RE = re.compile(r"NO[_ ]?COMPLETION", re.IGNORECASE)
 # The plain-plugin API, given to the model for a plugin file so it completes against the real API.
 PLUGIN_API_FILE = Path(__file__).resolve().parents[1] / "prompts" / "plugin_api.md"
-# DeepSeek's tool-call markup (``</｜DSML｜parameter>``) and chat-template tokens
-# leak into the content when the model tries to call a tool it was not given.
-# Plain ``<|`` is not matched: Haskell and Elixir use it as an operator.
-# The prompt's own wrapper names and cursor mark come back too, with or without the angle
-# brackets, and a model closes the cursor it was shown with a made-up ``</cursor>`` tag.
+# Tool-call markup (see kernel.llm.tool_markup), and the prompt's own wrapper names and cursor
+# mark, which come back too, with or without the angle brackets; a model closes the cursor it
+# was shown with a made-up ``</cursor>`` tag.
 _TOOL_MARKUP_RE = re.compile(
-    r"</?｜|<\|(?:DSML|tool_call|im_start|im_end)|(?:</?)?(?i:UNTRUSTED_TOOL_OUTPUT|PROJECT_INSTRUCTIONS)"
+    TOOL_MARKUP_PATTERN + r"|(?:</?)?(?i:UNTRUSTED_TOOL_OUTPUT|PROJECT_INSTRUCTIONS)"
     r"|</?cursor>|⟦cursor"
 )
 # A fill-in-the-middle model answers with code alone, so a short budget is a whole block.

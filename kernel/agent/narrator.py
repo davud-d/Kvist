@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any
 
+from kernel.llm.tool_markup import before_tool_markup
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
 
 SILENCE = "SILENCE"
@@ -68,8 +69,8 @@ def narration_material(
 
 
 def spoken_line(reply: str) -> str:
-    """The line to say, or "" when the narrator chose silence."""
-    line = reply.strip().strip(_QUOTES).strip()
+    """The line to say, or "" when the narrator chose silence (tool-call markup is never said)."""
+    line = before_tool_markup(reply).strip().strip(_QUOTES).strip()
     if line.upper().rstrip(".!…") == SILENCE:
         return ""
     return line
