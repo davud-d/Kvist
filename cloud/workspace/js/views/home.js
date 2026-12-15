@@ -61,10 +61,11 @@ export function mountHome(root) {
   const project = h("button", { class: "project-pick", type: "button", "aria-haspopup": "menu", title: t("project") });
   const foot = h("div", { class: "composer-foot" });
   const composer = h("div", { class: "composer home-composer" }, input, foot);
-  // One menu at a time under the field: the project's, the model's or the effort's.
+  // One menu at a time under the field: the project's or the model's.
   const menus = fieldMenus(input);
   const picks = runPicks(composer, menus);
-  foot.append(project, picks.model, h("span", { class: "spacer" }), picks.effort, send);
+  foot.append(project, picks.model, h("span", { class: "spacer" }), send);
+  const stack = h("div", { class: "composer-stack" }, picks.effort, composer);
   const photos = mountAttachments({ composer, field: input, foot, onChange: () => { send.disabled = !ready(); } });
   const ready = () => Boolean(input.value.trim() || photos.images.length);
   // Before the field's own keys, so the hint answers Enter and the arrows while it is open.
@@ -74,7 +75,7 @@ export function mountHome(root) {
   const notices = h("div", { class: "notices" });
   const title = h("h1", { class: "home-title", id: "home-title" }, t("home title"));
   const line = h("p", { class: "home-line" });
-  const inner = h("div", { class: "home-inner quiet" }, title, line, composer, notices);
+  const inner = h("div", { class: "home-inner quiet" }, title, line, stack, notices);
   root.append(inner);
   mountNotices(notices);
 

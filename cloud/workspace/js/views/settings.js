@@ -28,7 +28,6 @@ function slider(row, agent) {
 function control(row, agent) {
   if (row.kind === "segment") return segment(row, agent);
   if (row.kind === "slider") return slider(row, agent);
-  if (row.kind === "dial") return row.build();
   if (row.kind === "toggle") {
     const on = Boolean(row.get(agent, store.prefs));
     return h("button", { class: `switch${on ? " on" : ""}`, type: "button", role: "switch", "aria-checked": String(on), onclick: () => row.set(agent, !on) }, h("i"));
@@ -38,8 +37,6 @@ function control(row, agent) {
 }
 
 function paint(body) {
-  // A repaint mid-drag would pull the dial from under the pointer; the drag's own save repaints after.
-  if (body.querySelector(".dragging")) return;
   const agent = active();
   const busy = !agent || agent.state === "running";
   fill(body, 
@@ -58,7 +55,7 @@ function rowsOf(rows, agent, busy) {
   const build = (row) => {
           const locked = !row.local && (busy || agent?.state === "asleep" || agent?.state === "gone");
           const label = row.kind === "action" ? null : h("span", { class: "row-label" }, labelOf(row));
-          const stacked = ["segment", "slider", "select", "dial"].includes(row.kind);
+          const stacked = ["segment", "slider", "select"].includes(row.kind);
           return h("div", { class: `setting${stacked ? " stack" : ""}${locked ? " locked" : ""}`, title: locked ? t("available between turns") : "" }, label, control(row, agent));
   };
   const shown = rows.filter((row) => !row.when || row.when());

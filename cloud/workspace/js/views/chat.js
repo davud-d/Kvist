@@ -41,10 +41,11 @@ export function mountChat(root) {
   const send = h("button", { class: "btn primary send", type: "button", title: t("send"), "aria-label": t("send"), disabled: true }, icon("send", 18));
   const foot = h("div", { class: "composer-foot" });
   const composer = h("div", { class: "composer task-composer" }, input, foot);
-  // The model and the effort the task's next message runs on; their menus open upwards, the field is at the bottom.
+  // The model and the effort the task's next message runs on; the model menu opens upwards, the field is at the bottom.
   const menus = fieldMenus(input, "0 100%");
   const picks = runPicks(composer, menus);
-  foot.append(picks.model, h("span", { class: "spacer" }), picks.effort, send);
+  foot.append(picks.model, h("span", { class: "spacer" }), send);
+  const stack = h("div", { class: "composer-stack" }, picks.effort, composer);
   const photos = mountAttachments({ composer, field: input, foot, onChange: () => { send.disabled = !ready(); } });
   const ready = () => Boolean(input.value.trim() || photos.images.length);
   onAccount(picks.redraw);
@@ -55,7 +56,7 @@ export function mountChat(root) {
   const hint = h("div", { class: "composer-hint" });
   const banner = h("button", { class: "closed-bar", type: "button", hidden: true });
   const question = h("div", { class: "question" });
-  const dock = h("div", { class: "chat-bottom" }, question, composer, hint, banner);
+  const dock = h("div", { class: "chat-bottom" }, question, stack, hint, banner);
   root.append(header, notices, h("div", { class: "session-body" }, feed, empty), dock);
   mountNotices(notices);
 
@@ -134,8 +135,10 @@ export function mountChat(root) {
   function paintBottom(agent) {
     const words = bannerWords(agent);
     const asking = agent.dialogs.length > 0;
-    composer.hidden = words !== null || asking;
-    hint.hidden = words !== null || asking;
+    const unavailable = words !== null || asking;
+    picks.effort.hidden = unavailable;
+    composer.hidden = unavailable;
+    hint.hidden = unavailable;
     banner.hidden = words === null || asking;
     if (words !== null) banner.textContent = words;
     const running = agent.state === "running";
