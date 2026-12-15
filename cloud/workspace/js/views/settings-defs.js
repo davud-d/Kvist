@@ -7,6 +7,7 @@ import { chooseLanguage, lang, t } from "../i18n.js";
 import { active, setPref } from "../store.js";
 import { THEMES, switchTheme, themeOf } from "../theme.js";
 import { modelName } from "../models.js";
+import { effortDial } from "./effort.js";
 import { openKeyDialog, openRename } from "./settings-dialogs.js";
 
 function keyLabel() {
@@ -23,6 +24,7 @@ export const SETTINGS = [
     section: "account",
     rows: [
       { id: "key", label: keyLabel, kind: "action", set: () => openKeyDialog(), local: true },
+      { id: "effort", label: "effort", kind: "dial", build: () => effortDial(), local: true },
       { id: "rename", label: "rename", kind: "action", set: () => openRename(active()), local: true, when: () => Boolean(active()?.session) },
       { id: "connections", label: () => [
         account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 18, height: 14, alt: "" }) : null,

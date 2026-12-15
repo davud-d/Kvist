@@ -27,9 +27,8 @@ start work, see what is happening, come back to earlier work. There are no stand
   you*, *While you were away*, *In progress*, and a few *Recent* tasks. A list with nothing in it is not drawn.
   The empty field types out rotating lines (`js/hints.js`, a copy of the phone page's file that a test keeps equal; how
   it speaks is in `cloud/mobile/README.md`). The cursor the page puts in the field does not stop it; a click or a key does.
-* **The model and effort controls** sit around the home field and an open task's field (`js/views/run-picks.js`):
-  the model button is in the field's bottom row, and the effort panel always stands right above the field. The key
-  and the effort are the account's, and a task takes them from its next message; in a task the model menu opens
+* **The model and effort buttons** sit in the home field and under an open task's field (`js/views/run-picks.js`):
+  the key and the effort are the account's, and a task takes them from its next message; in a task the menus open
   upwards, and Esc closes the menu rather than pausing the agent.
 * **The model picker** (`js/views/model-picker.js`): a search over providers and models, then providers as parent
   rows with their marks. The connected one comes first and lists the models its saved key can use
@@ -44,11 +43,11 @@ start work, see what is happening, come back to earlier work. There are no stand
   GLM) the home question names the model ("What should Opus take on?") and a line under it jokes about the irony
   of the task and the model mismatching, with a tip which one fits (never about the person who chose it); each
   family has two or three lines, one picked per visit; no prices, they change every month.
-* **Effort** (`js/views/effort.js`) is a panel right above the message field on home and in a task: a track with a
-  stop per level (from "Off" to "Max"), the level in words above it with the model it applies to (that line opens
-  the model picker), and a "back to medium" button. The scale is blue; at the maximum level a white sheen sweeps
-  across it. It is dragged or moved with the arrow keys; every step, a drag's too, glides to its stop in 160 ms.
-  Several quick steps are saved with one request and no toast: the dial already shows the level.
+* **Effort** (`js/views/effort.js`), next to the model in the field and in the settings: a track with a stop per
+  level (from "Off" to "Max"), the level in words above it with the model it applies to (from the field that line
+  opens the model picker), and a "back to medium" button. It is dragged or moved with the arrow keys; every step,
+  a drag's too, glides to its stop in 160 ms. Several quick steps are saved with one request and no toast: the
+  dial already shows the level.
 * **A task in focus** (`js/views/chat.js`) takes the whole stage. Its header says the name and, in one line, the
   project, the state and the hours it cost; under it the **course of work** (the conversation; what
   the agent did between two messages folds into one line, `js/feed.js`; thoughts stand in the conversation on

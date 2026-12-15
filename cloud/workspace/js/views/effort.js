@@ -39,7 +39,6 @@ export function effortDial({ onModel } = {}) {
     fillBar.style.width = stopAt(i);
     thumb.style.left = stopAt(i);
     stops.forEach((stop, n) => stop.classList.toggle("passed", n < i));
-    track.classList.toggle("max", i === LAST);
     track.setAttribute("aria-valuenow", String(i));
     track.setAttribute("aria-valuetext", effortWord(EFFORT_LEVELS[i]));
     reset.disabled = EFFORT_LEVELS[i] === DEFAULT;
@@ -107,10 +106,7 @@ export function effortDial({ onModel } = {}) {
   });
 
   show(index, false);
-  const root = h("div", { class: "effort-dial effort-panel" }, h("div", { class: "effort-head" }, h("span", { class: "effort-gauge" }, icon("gauge", 16)), word, reset), model, track);
-  // The account's level can change elsewhere (`/effort`, another tab); the open panel follows it.
-  root.sync = () => show(Math.max(0, EFFORT_LEVELS.indexOf(effortNow())), false);
-  return root;
+  return h("div", { class: "effort-dial" }, h("div", { class: "effort-head" }, h("span", { class: "effort-gauge" }, icon("gauge", 16)), word, reset), model, track);
 }
 
 // The first and last stops sit inside the track's rounded ends, so the thumb never hangs over its edge.
