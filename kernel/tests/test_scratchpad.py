@@ -58,6 +58,28 @@ def test_files_written_through_the_executor_land_outside_the_workspace(executor)
 
 
 @requires_posix
+def test_a_scratchpad_script_can_be_fixed_in_place(executor):
+    target = executor.scratchpad.path / "build.py"
+    executor._write_file(str(target), "width = 10\nheight = 10\n")
+    result = executor._replace_in_file(str(target), "height = 10", "height = 20")
+    assert result.ok and result.data["occurrences_replaced"] == 1
+    assert result.data["first_line"] == 2
+    assert target.read_text() == "width = 10\nheight = 20\n"
+    assert not list(executor.workspace.iterdir())
+
+
+@requires_posix
+def test_a_scratchpad_replace_does_not_follow_a_planted_symlink(executor, tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    pad = executor.scratchpad.ensure()
+    (pad / "t.py").symlink_to(victim)
+    with pytest.raises(ExecutorError):
+        executor._replace_in_file(str(pad / "t.py"), "keep", "lose")
+    assert victim.read_text() == "keep me"
+
+
+@requires_posix
 def test_a_write_can_not_leave_through_a_symlink(executor, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()

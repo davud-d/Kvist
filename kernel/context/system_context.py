@@ -259,7 +259,8 @@ def scratchpad_context(scratchpad) -> str:
     megabytes = scratchpad.limit_bytes // (1024 * 1024)
     return (
         f"{scratchpad.path} ({megabytes} MB, shared with helpers, deleted when this session ends). "
-        "For a quick script that only tries something out: write_file, append_file, read_file and run_shell "
+        "For a quick script that only tries something out: write_file, append_file, replace_in_file, delete_file, "
+        "read_file and run_shell "
         "reach it by this absolute path, so nothing is left in the project and nothing needs cleaning up. "
         "It is not in the change journal; work the project should keep belongs in the workspace."
     )

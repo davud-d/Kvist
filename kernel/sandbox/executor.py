@@ -2077,6 +2077,11 @@ class SafeExecutor:
         new_text: str,
         count: int = 1,
     ) -> ExecutionResult:
+        # A script written to the scratchpad has to be fixable the way it was written,
+        # or the model is left rewriting it whole (or failing) after one wrong line.
+        scratch_target = self._scratch_target(path)
+        if scratch_target is not None:
+            return self._replace_in_scratch(path, scratch_target, old_text, new_text, count)
         try:
             with exclusive_storage_lock(
                 self._source_write_lock,
@@ -2090,6 +2095,40 @@ class SafeExecutor:
                 )
         except JsonStorageError as error:
             raise ExecutorError("Cannot acquire the source-file write lock safely") from error
+
+    def _replace_in_scratch(
+        self, path: str, target: Path, old_text: str, new_text: str, count: int
+    ) -> ExecutionResult:
+        """replace_in_file inside the scratchpad: like a write there, no journal and nothing to revert."""
+        if not old_text:
+            raise ExecutorError("old_text parameter cannot be empty")
+        self._check_env_file(target)
+        if not target.is_file():
+            raise ExecutorError(f"File not found: {path}")
+        try:
+            original_text = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            raise ExecutorError(f"Cannot read file: {target.name}") from error
+        occurrences_found = original_text.count(old_text)
+        if occurrences_found == 0:
+            raise ExecutorError("old_text fragment not found in file")
+        occurrences_replaced = min(occurrences_found, count)
+        updated_text = original_text.replace(old_text, new_text, count)
+        written = self._write_scratch("write_file", path, target, updated_text)
+        added, removed = line_changes(old_text, new_text)
+        return ExecutionResult(
+            ok=True,
+            action_type="replace_in_file",
+            data={
+                "path": path,
+                "occurrences_found": occurrences_found,
+                "occurrences_replaced": occurrences_replaced,
+                "bytes_written": written.data["bytes_written"],
+                "first_line": original_text.count("\n", 0, original_text.find(old_text)) + 1,
+                "lines_added": added * occurrences_replaced,
+                "lines_removed": removed * occurrences_replaced,
+            },
+        )
 
     def _replace_in_file_locked(
         self,
