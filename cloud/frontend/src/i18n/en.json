@@ -222,6 +222,7 @@
       "Billed per second, shown in whole minutes, rounded down.",
       "If your hours run out mid-task, the task pauses. Nothing is deleted."
     ],
+    "signIn": "Sign in",
     "signedIn": "Open your dashboard"
   },
   "manual": {

@@ -95,6 +95,20 @@ def test_an_old_pixel_address_opens_the_same_place_in_the_workspace(client_facto
     assert client.get("/pixel/s/aB3_xY-9kQ2").text.startswith("<!doctype html><title>pixel")
 
 
+def test_the_header_offers_sign_in_or_the_dashboard(client_factory, dist):
+    (dist / "pricing.en.html").write_text(
+        "<!doctype html><!--guest--><a class=\"chip\" href=\"/auth/choose?next=/dashboard\">Sign in</a><!--/guest-->"
+        "<!--member--><a class=\"chip\" href=\"/dashboard\">Open your dashboard</a><!--/member-->")
+    client = client_factory(FRONTEND_DIST=str(dist), AUTH_DEV_LOGIN="true")
+    page = client.get("/", headers={"Accept-Language": "en"}).text
+    assert 'href="/auth/choose?next=/dashboard">Sign in<' in page
+    assert "Open your dashboard" not in page
+    dev_login(client)
+    page = client.get("/pricing", headers={"Accept-Language": "en"}).text
+    assert 'href="/dashboard">Open your dashboard<' in page
+    assert ">Sign in<" not in page
+
+
 def test_missing_build_is_a_clear_message(client_factory, tmp_path):
     client = client_factory(FRONTEND_DIST=str(tmp_path / "nothing"))
     response = client.get("/")

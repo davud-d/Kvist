@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -208,13 +209,19 @@ def pricing(request: Request) -> Response:
     if lang in ("en", "ru"):
         response = RedirectResponse(request.url.path, status_code=303)
         return _with_lang(request, response)
-    if request.url.path == "/" and _signed_in(request):
+    signed_in = _signed_in(request)
+    if request.url.path == "/" and signed_in:
         return RedirectResponse("/dashboard", status_code=302)
     response = _page(request, "pricing")
-    settings = request.app.state.settings
-    if isinstance(response, FileResponse) and settings.google_client_id and settings.google_client_secret:
-        block = _google_offer(request_locale(request) == "ru")
-        response = HTMLResponse(Path(response.path).read_text("utf-8").replace("<!--google-->", block))
+    if isinstance(response, FileResponse):
+        settings = request.app.state.settings
+        html = Path(response.path).read_text("utf-8")
+        # The page is static, so the server picks the one top-right link: sign in, or open the dashboard when already in.
+        drop = "guest" if signed_in else "member"
+        html = re.sub(rf"<!--{drop}-->.*?<!--/{drop}-->", "", html, flags=re.S)
+        if settings.google_client_id and settings.google_client_secret:
+            html = html.replace("<!--google-->", _google_offer(request_locale(request) == "ru"))
+        response = HTMLResponse(html)
     if response.status_code == 200:
         with session_scope(request.app.state.session_factory) as db:
             record_pricing_view(db, request, response)
