@@ -203,7 +203,7 @@ function papersView(res) {
             <div class="res-table">
               <p class="res-table-title">${esc(res.table.title)}</p>
               <table>
-                <thead><tr>${res.table.head.map((cell) => `<th>${esc(cell)}</th>`).join("")}</tr></thead>
+                <thead><tr>${res.table.head.map((cell) => `<th scope="col">${esc(cell)}</th>`).join("")}</tr></thead>
                 <tbody>
                 ${rows}
                 </tbody>
