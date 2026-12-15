@@ -45,7 +45,8 @@ start work, see what is happening, come back to earlier work. There are no stand
   family has two or three lines, one picked per visit; no prices, they change every month.
 * **Effort** (`js/views/effort.js`), next to the model in the field and in the settings: a track with a stop per
   level (from "Off" to "Max"), the level in words above it with the model it applies to (from the field that line
-  opens the model picker), and a "back to medium" button. It is dragged or moved with the arrow keys; every step,
+  opens the model picker), and a "back to medium" button. The scale is blue; at the maximum level a white sheen
+  sweeps across it. It is dragged or moved with the arrow keys; every step,
   a drag's too, glides to its stop in 160 ms. Several quick steps are saved with one request and no toast: the
   dial already shows the level.
 * **A task in focus** (`js/views/chat.js`) takes the whole stage. Its header says the name and, in one line, the

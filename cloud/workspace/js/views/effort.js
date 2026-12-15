@@ -39,6 +39,7 @@ export function effortDial({ onModel } = {}) {
     fillBar.style.width = stopAt(i);
     thumb.style.left = stopAt(i);
     stops.forEach((stop, n) => stop.classList.toggle("passed", n < i));
+    track.classList.toggle("max", i === LAST);
     track.setAttribute("aria-valuenow", String(i));
     track.setAttribute("aria-valuetext", effortWord(EFFORT_LEVELS[i]));
     reset.disabled = EFFORT_LEVELS[i] === DEFAULT;
