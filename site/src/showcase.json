@@ -1,0 +1,523 @@
+{
+ "en": [
+  {
+   "id": "deck",
+   "folder": "petal-q3",
+   "prompt": "Make a presentation for Friday's meeting from notes.md. 6-8 slides, clean and beautiful, as a .pptx file.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Glass",
+   "seconds": 1090.5,
+   "cost": "$0.197",
+   "clip": {
+    "src": "/assets/showcase/en-deck.mp4",
+    "poster": "/assets/showcase/en-deck.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 4.7,
+    "doneAt": 11.7,
+    "duration": 15.7,
+    "input": [
+     0.42,
+     0.5
+    ],
+    "work": [
+     0.6,
+     0.45
+    ],
+    "answer": [
+     0.12,
+     0.075
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/en-deck-full.mp4"
+   },
+   "result": {
+    "kind": "slides",
+    "file": "petal-and-co-q3-review.pptx",
+    "images": [
+     {
+      "src": "/assets/showcase/en-deck-slide-1.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-2.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-3.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-4.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-5.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-6.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-7.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/en-deck-slide-8.webp",
+      "w": 1467,
+      "h": 825
+     }
+    ]
+   }
+  },
+  {
+   "id": "report",
+   "folder": "coffee-sales",
+   "prompt": "Every Monday I build the sales report from these exports by hand, it takes half a day. Automate it: one command that makes report.xlsx with totals per store, per week, top products and a chart.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Space",
+   "seconds": 164.8,
+   "cost": "$0.035",
+   "clip": {
+    "src": "/assets/showcase/en-report.mp4",
+    "poster": "/assets/showcase/en-report.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 4.7,
+    "doneAt": 11.7,
+    "duration": 15.7,
+    "input": [
+     0.3,
+     0.607
+    ],
+    "work": [
+     0.36,
+     0.5
+    ],
+    "answer": [
+     0.76,
+     0.446
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/en-report-full.mp4"
+   },
+   "result": {
+    "kind": "sheet",
+    "file": "report.xlsx",
+    "images": [
+     {
+      "src": "/assets/showcase/en-report-sheet-1.webp",
+      "w": 792,
+      "h": 492
+     },
+     {
+      "src": "/assets/showcase/en-report-sheet-2.webp",
+      "w": 678,
+      "h": 418
+     },
+     {
+      "src": "/assets/showcase/en-report-sheet-3.webp",
+      "w": 719,
+      "h": 742
+     }
+    ],
+    "tabs": [
+     "Summary",
+     "Weekly",
+     "Top Products"
+    ]
+   }
+  },
+  {
+   "id": "papers",
+   "folder": "paperwork",
+   "prompt": "Sort out the papers in inbox: put them into folders, give the files clear names and make a table (who, what, amount, due date). Today is Dec 16 2026  tell me what is overdue and what's coming up.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Space",
+   "seconds": 86.4,
+   "cost": "$0.023",
+   "clip": {
+    "src": "/assets/showcase/en-papers.mp4",
+    "poster": "/assets/showcase/en-papers.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 4.7,
+    "doneAt": 11.7,
+    "duration": 15.7,
+    "input": [
+     0.3,
+     0.607
+    ],
+    "work": [
+     0.36,
+     0.5
+    ],
+    "answer": [
+     0.76,
+     0.446
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/en-papers-full.mp4"
+   },
+   "result": {
+    "kind": "papers",
+    "file": "papers/table.md",
+    "folders": [
+     {
+      "name": "contracts",
+      "files": [
+       "lease-agreement-rentals-co-2025-2026.txt",
+       "service-agreement-brightads-2026-2027.txt"
+      ]
+     },
+     {
+      "name": "invoices",
+      "files": [
+       "invoice-2026-339-rentals-2026-12.txt",
+       "invoice-2291-greenline-2026-11.txt",
+       "invoice-2310-greenline-2026-12.txt",
+       "invoice-5521-quickvan-2026-11.txt",
+       "invoice-7710-citypower-2026-11.txt",
+       "invoice-a-5532-brightads-2026-12.txt"
+      ]
+     },
+     {
+      "name": "notices",
+      "files": [
+       "notice-city-tax-q3-2026.txt"
+      ]
+     },
+     {
+      "name": "receipts",
+      "files": [
+       "receipt-88-fixit-plumbing-2026-11-18.txt",
+       "receipt-flowerhub-2026-12-03.txt"
+      ]
+     }
+    ],
+    "table": {
+     "title": "table.md",
+     "head": [
+      "Who",
+      "What",
+      "Amount",
+      "Due date",
+      "Status"
+     ],
+     "rows": [
+      [
+       "Greenline Office Supply LLC",
+       "Invoice #2291 — A4 paper x20, toner x4 (2026-11-02)",
+       "$412.60",
+       "2026-11-30",
+       "overdue, 16 days"
+      ],
+      [
+       "Rentals & Co",
+       "Invoice 2026-339 — December 2026 rent, 14 Elm St",
+       "$2,400.00",
+       "2026-12-01",
+       "overdue, 15 days"
+      ],
+      [
+       "BrightAds Agency",
+       "Invoice #A-5532 — December 2026 advertising services",
+       "$900.00",
+       "2026-12-05",
+       "overdue, 11 days"
+      ],
+      [
+       "QuickVan Logistics",
+       "Invoice #5521 — November 2026 courier van rent",
+       "$640.00",
+       "2026-12-10",
+       "overdue, 6 days"
+      ],
+      [
+       "CityPower Electric",
+       "Invoice #7710 — November 2026 electricity, 14 Elm St",
+       "$286.40",
+       "2026-12-20",
+       "upcoming, in 4 days"
+      ],
+      [
+       "City Tax Office",
+       "Notice — Q3 2026 quarterly sales tax return (5% per month late penalty)",
+       "not stated",
+       "2026-12-25",
+       "upcoming, in 9 days"
+      ],
+      [
+       "Greenline Office Supply LLC",
+       "Invoice #2310 — gift boxes x300 (2026-12-04)",
+       "$1,050.00",
+       "2027-01-04",
+       "upcoming, in 19 days"
+      ],
+      [
+       "Rentals & Co",
+       "Lease agreement — 14 Elm St, 62 sq m, term 2025-01-01 to 2026-12-31",
+       "$2,400.00 / month",
+       "1st of each month",
+       "active; renewal request deadline 2026-12-01 has passed"
+      ],
+      [
+       "BrightAds Agency",
+       "Service agreement No. 14/26 — valid 2026-10-01 to 2027-09-30",
+       "$900.00 / month",
+       "5th of each month",
+       "active"
+      ],
+      [
+       "FixIt Plumbing",
+       "Act of completed works #88 — water heater replacement (2026-11-18)",
+       "$1,180.00",
+       "—",
+       "paid in full"
+      ],
+      [
+       "FlowerHub Wholesale",
+       "Receipt — peonies 200 stems, eucalyptus 50 (2026-12-03)",
+       "$1,940.00",
+       "—",
+       "paid by card"
+      ]
+     ],
+     "overdue": [
+      0,
+      1,
+      2,
+      3
+     ]
+    }
+   }
+  },
+  {
+   "id": "landing",
+   "folder": "birch-cafe",
+   "prompt": "Write a landing page for my coffee shop, everything about us is in about.txt. Make it beautiful and make it work on phones.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Glass",
+   "seconds": 738.3,
+   "cost": "$0.126",
+   "clip": {
+    "src": "/assets/showcase/en-landing.mp4",
+    "poster": "/assets/showcase/en-landing.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 4.61,
+    "doneAt": 11.61,
+    "duration": 15.61,
+    "input": [
+     0.42,
+     0.5
+    ],
+    "work": [
+     0.6,
+     0.45
+    ],
+    "answer": [
+     0.12,
+     0.075
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/en-landing-full.mp4"
+   },
+   "result": {
+    "kind": "site",
+    "file": "index.html",
+    "url": "index.html",
+    "desktop": {
+     "src": "/assets/showcase/en-landing-desktop.webp",
+     "w": 1200,
+     "h": 2258
+    },
+    "mobile": {
+     "src": "/assets/showcase/en-landing-phone.webp",
+     "w": 420,
+     "h": 888
+    }
+   }
+  }
+ ],
+ "ru": [
+  {
+   "id": "papers",
+   "folder": "бумаги",
+   "prompt": "Разберись с бумагами во входящих: разложи по папкам, дай файлам понятные имена и сделай таблицу (кто, что, сумма, срок оплаты). Сегодня 16 декабря 2026 — скажи, что просрочено и что скоро.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Space",
+   "seconds": 295.8,
+   "cost": "$0.034",
+   "clip": {
+    "src": "/assets/showcase/ru-papers.mp4",
+    "poster": "/assets/showcase/ru-papers.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 4.7,
+    "doneAt": 11.7,
+    "duration": 15.7,
+    "input": [
+     0.3,
+     0.607
+    ],
+    "work": [
+     0.36,
+     0.5
+    ],
+    "answer": [
+     0.76,
+     0.446
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/ru-papers-full.mp4"
+   },
+   "result": {
+    "kind": "papers",
+    "file": "таблица_платежей.md",
+    "folders": [
+     {
+      "name": "договоры",
+      "files": [
+       "2025-01-01_договор-аренды_аренда-плюс_ленина-14_до-2026-12-31.txt",
+       "2026-10-01_договор-услуг-14-26_яркая-реклама_до-2027-09-30.txt"
+      ]
+     },
+     {
+      "name": "налоги",
+      "files": [
+       "требование_ифнс-7_усн-2026_аванс-до-2026-10-28_декларация-до-2027-04-25.txt"
+      ]
+     },
+     {
+      "name": "оплачено",
+      "files": [
+       "2026-11-18_акт-88_гаврилов-сантехника_89000_оплачено.txt",
+       "2026-12-03_чек_флорахаб_147300_оплачено.txt"
+      ]
+     },
+     {
+      "name": "счета",
+      "files": [
+       "2026-11-02_счёт-2291_канцлайн_31450_до-2026-11-30.txt",
+       "2026-11_счёт-5521_быстровэн_48600_до-2026-12-10.txt",
+       "2026-11_счёт-7710_горэнергосбыт_21760-40_до-2026-12-20.txt",
+       "2026-12-01_счёт-Р-5532_яркая-реклама_68000_до-2026-12-05.txt",
+       "2026-12-04_счёт-2310_канцлайн_79800_до-2027-01-04.txt",
+       "2026-12_счёт-2026-339_аренда-плюс_180000_до-2026-12-01.txt"
+      ]
+     }
+    ],
+    "table": {
+     "title": "таблица_платежей.md",
+     "head": [
+      "Кто",
+      "Что",
+      "Сумма",
+      "Срок оплаты",
+      "Статус на 16.12.2026"
+     ],
+     "rows": [
+      [
+       "ИФНС № 7 по г. Москве",
+       "Авансовый платёж по УСН за 9 месяцев 2026 (требование)",
+       "сумма не указана",
+       "28.10.2026",
+       "просрочено на 49 дней, не уплачен, начисляются пени"
+      ],
+      [
+       "ООО «Канцлайн»",
+       "Счёт № 2291: бумага А4 x 20, картриджи x 4",
+       "31 450,00 ₽",
+       "30.11.2026",
+       "просрочено на 16 дней"
+      ],
+      [
+       "ООО «Аренда-Плюс»",
+       "Счёт № 2026-339: аренда за декабрь 2026, ул. Ленина, 14",
+       "180 000,00 ₽",
+       "01.12.2026",
+       "просрочено на 15 дней"
+      ],
+      [
+       "ООО «Яркая реклама»",
+       "Счёт № Р-5532: рекламные услуги, декабрь 2026",
+       "68 000,00 ₽",
+       "05.12.2026",
+       "просрочено на 11 дней"
+      ],
+      [
+       "ООО «БыстроВэн»",
+       "Счёт № 5521: аренда курьерского фургона, ноябрь 2026",
+       "48 600,00 ₽",
+       "10.12.2026",
+       "просрочено на 6 дней"
+      ],
+      [
+       "ПАО «Горэнергосбыт»",
+       "Счёт № 7710: ноябрь 2026, лицевой счёт, ул. Ленина, 14",
+       "21 760,40 ₽",
+       "20.12.2026",
+       "срок через 4 дня"
+      ],
+      [
+       "ООО «Канцлайн»",
+       "Счёт № 2310: подарочные коробки x 300",
+       "79 800,00 ₽",
+       "04.01.2027",
+       "срок через 19 дней"
+      ],
+      [
+       "Кто",
+       "Что",
+       "Сумма",
+       "Дата"
+      ],
+      [
+       "ИП Гаврилов (сантехника)",
+       "Акт № 88: замена водонагревателя в магазине",
+       "89 000,00 ₽",
+       "18.11.2026, оплачено полностью"
+      ],
+      [
+       "Оптовая база «ФлораХаб»",
+       "Кассовый чек: пионы 200 шт., эвкалипт 50 шт.",
+       "147 300,00 ₽",
+       "03.12.2026, оплата картой"
+      ]
+     ],
+     "overdue": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    }
+   }
+  }
+ ]
+}

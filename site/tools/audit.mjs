@@ -6,7 +6,7 @@
  *
  * It serves dist/ itself, then for every width and both locales asserts: no
  * horizontal scroll, the install command above the fold at 1366x768, no text
- * under 14px, and both themes. It then repeats the pass
+ * under 14px outside the pictures of a screen. It then repeats the pass
  * with JavaScript off and with reduced motion on.
  *
  * Needs the playwright package and a Chromium. It uses the system Chrome when
@@ -36,6 +36,8 @@ const TYPES = {
   ".woff2": "font/woff2",
   ".png": "image/png",
   ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".mp4": "video/mp4",
   ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
 };
@@ -100,6 +102,9 @@ async function inspect(page) {
     const small = [];
     for (const el of document.querySelectorAll("body *")) {
       if (!el.textContent.trim() || el.children.length) continue;
+      // The film's desktop and the result previews are pictures of a screen,
+      // scaled as a whole; their text is not page text.
+      if (el.closest(".desk, .result-view, template")) continue;
       const size = parseFloat(getComputedStyle(el).fontSize);
       if (size < 14) small.push(`${el.tagName.toLowerCase()}.${el.className} ${size}px`);
     }
@@ -117,19 +122,18 @@ async function inspect(page) {
   });
 }
 
-for (const scheme of ["dark", "light"]) {
+{
   for (const width of WIDTHS) {
     for (const path of ALL) {
       const context = await browser.newContext({
         viewport: { width, height: 768 },
-        colorScheme: scheme,
         deviceScaleFactor: 1,
       });
       const page = await context.newPage();
       await page.goto(base + path, { waitUntil: "load" });
       await page.waitForTimeout(250);
       const r = await inspect(page);
-      const at = `${scheme} ${width}px ${path}`;
+      const at = `${width}px ${path}`;
 
       if (r.scrollWidth > r.clientWidth + 1) {
         note(`${at}: horizontal scroll (${r.scrollWidth} > ${r.clientWidth})`);
@@ -159,7 +163,7 @@ for (const path of ALL) {
   await context.close();
 }
 
-/* Reduced motion: the animation draws one frame and stops and the reveal groups are not left invisible. */
+/* Reduced motion: the film does not play and the reveal groups are not left invisible. */
 for (const path of ALL) {
   const context = await browser.newContext({
     viewport: { width: 1366, height: 768 },
@@ -169,7 +173,7 @@ for (const path of ALL) {
   await page.goto(base + path, { waitUntil: "load" });
   await page.waitForTimeout(600);
   const state = await page.evaluate(() => {
-    const card = document.querySelector(".grid .card");
+    const card = document.querySelector(".reveal > *");
     return {
       cardOpacity: card ? getComputedStyle(card).opacity : "1",
     };
@@ -218,8 +222,6 @@ for (const file of [
   "assets/app.js",
   "assets/og.png",
   "assets/favicon.png",
-  "assets/demo/run-en.json",
-  "assets/demo/run-ru.json",
 ]) {
   console.log(`  ${file.padEnd(26)}${(size(file) / 1024).toFixed(1)} KB`);
 }

@@ -4,12 +4,18 @@ Four static pages — `/` and `/install/` in English, `/ru/` and `/ru/install/` 
 Russian — built by one Node script. No framework, no CSS library, no
 third-party request at runtime.
 
+The front page sells by showing: a film of real Kvist runs (a request typed in
+one sentence, the run sped up, the file it made opened), the results
+themselves, a savings calculator, and then how to install. On phones the film
+comes right after the headline, and the calls to action point to Kvist Cloud
+and to sending the link to a computer — nobody installs an agent on a phone.
+
 Every command below is written for **fish**.
 
 ## Build and look at it
 
 ```fish
-cd web
+cd site
 npm install
 node build.mjs --serve
 ```
@@ -18,76 +24,107 @@ node build.mjs --serve
 alone builds into `dist/` and stops.
 
 The build refuses to finish if a gate fails: the two locales must have the same
-key set, every text token pair must clear 4.5:1, the hero animation must clear
-4.5:1 behind the hero text, and the four weight budgets must hold. A screenshot
-legend with a different number of lines than its outlined boxes also fails it.
+key set, every text token pair must clear 4.5:1, and the four weight budgets
+must hold. A screenshot legend with a different number of lines than its
+outlined boxes also fails it.
 
 ## Layout
 
 ```
-web/
+site/
   build.mjs              renders the four pages into dist/, checks the budgets
   src/
     tokens.css           every colour on the site, and nothing else has one
-    base.css             reset, type, page frame, grain and scanline texture
-    components.css       header, hero, cards, install page, footer
+    base.css             fonts, reset, type, page frame, the aurora
+    components.css       header, hero and film, results, savings, sections,
+                         install page, footer
     template.mjs         both pages, rendered once per locale; the outlined
-                         boxes of each screenshot are the SHOTS table there
-    i18n/*.json          copy; installPage drives /install/
-    agent-install.md     /install.md: install steps for an AI agent (Claude
-                         Code, Codex) that the install.agent request points to
-    font5x7.json         the terminal's bitmap font, exported from banner.py
-    js/hero-frames.js    the banner animation, ported from banner_frames.py
-    js/hero.js           draws those frames into the hero canvas
-    js/main.js           theme, language bar, reveal, copy buttons, nav state
+                         boxes of each install screenshot are the SHOTS table
+    showcase.json        the recorded runs: prompts, timings, results (generated)
+    i18n/*.json          copy; scenes.* names each run, installPage drives /install/
+    agent-install.md     /install.md: install steps for an AI agent
+    js/film.js           the film: desktop, camera, pointer, result windows
+    js/main.js           run viewer, savings, copy and share, reveal, nav state
   assets/
-    fonts/               JetBrains Mono subsets, latin and cyrillic
-    demo/record.fish     re-records the front page's two casts
+    fonts/               Golos Text (variable) and JetBrains Mono 400 subsets
+    showcase/            the recording pipeline (below) and media/, its output
     install/             the install page's screenshots (WebP, 1500 px wide)
-    demo/seed-config.py  the throwaway config a recording starts from
-    demo/stub_gateway.py the local gateway the recordings talk to
-    demo/fixture.py      the throwaway workspace the demo runs against
-    demo/drive.py        types the goal into the TUI over a pty
-    demo/run-*.cast      the raw asciinema recordings
-    demo/run-*.json      the compiled replays the front page loads
+    demo/                the stub gateway and config the install shots use
   tools/
-    contrast.mjs         WCAG over every token pair, plus the border floor
-    hero-contrast.mjs    the hero text against the animation, frame by frame
+    contrast.mjs         WCAG over every token pair
     i18n-check.mjs       locale key parity
-    cast-compile.mjs     cast -> compact replay JSON
-    vt.mjs              the terminal emulator cast-compile runs the cast through
     og.mjs               the social card and the tab icon
-    audit.mjs            widths, themes, no-JS, reduced motion, keyboard
+    audit.mjs            widths, both locales, no-JS, reduced motion, keyboard
     perf.mjs             LCP, CLS and bytes under Fast 3G
   dist/                  the built site — this is what gets deployed
   deploy/                the nginx snippet the deploy includes, generated too
 ```
 
+## The film and the showcase runs
+
+Everything the film and the results section show is a real Kvist run: the
+request is the one typed, the steps and the answer are the run's own, the file
+is what it left in the folder. Only two things are added: the speed (the work
+is squeezed into a few seconds and the corner says by how much) and the Mac
+pointer, drawn on top. Only clean runs are used: the request arrived intact,
+the turn ended with a good result, nothing was left for the person to answer,
+and at most two slips the run corrected itself (shell syntax the sandbox
+refused, a check that exited nonzero). A run that is not clean is recorded
+again from a fresh folder, never edited.
+
+Each run records in its own private X server with `kitty`, in Kvist Glass or
+Kvist Space, against a config made for recording: a model key and nothing else,
+so no name, memory or history of a real person reaches the screen.
+
+```fish
+# once: a config with only a model key (the first-run setup writes it)
+env KVIST_CONFIG_DIR=/tmp/kvist-rec-config kvist --setup
+
+# a private screen per run
+Xvfb :97 -screen 0 1920x1200x24 -nolisten tcp &
+
+# record until clean (fresh workspace and .venv each attempt, at most 4)
+cd assets/showcase
+env KVIST_CONFIG_DIR=/tmp/kvist-rec-config SHOWCASE_WORK=/tmp/kvist-showcase \
+    python3 retry.py 97 glass petal-q3 en-deck en
+
+# check one by hand: every action, the answer, the cost
+python3 review.py /tmp/kvist-showcase/kvist/petal-q3
+
+# clips, posters, result pictures and src/showcase.json
+python3 build.py runs.json
+```
+
+| file | what it does |
+|------|--------------|
+| `fixtures.py` | the starting folders: meeting notes, twelve sales exports, eleven scanned papers, a note about a cafe |
+| `prompts.json` | the requests, word for word, in both languages; the run viewer offers them to copy |
+| `record.py` | starts Kvist in kitty on the given display, types the request, waits for the turn's end in the session journal, records with ffmpeg |
+| `retry.py` | runs `record.py` until a run passes (`BENIGN` and `MAX_STUMBLES` say what a slip is) |
+| `review.py` | lists the run's actions from `.kvist/sessions/*.events.jsonl`, with the cost |
+| `build.py` | cuts the clip (typing squeezed to 3.5 s, the run squeezed to 7 s, a hold on the answer) and a longer one for the viewer, renders the result (slides and sheets through LibreOffice, the page through Chrome) |
+
+`runs.json` lists runs per locale; each replaces the scene with its id and the others stay, in the film's order (deck, report, papers, landing):
+`{"en": [{"id": "deck", "folder": "petal-q3", "ws": "<workspace>", "out": "<recording>"}, …]}`.
+A papers run also names the folder it sorted into (`root`) and its table
+(`table`). Where the pointer clicks is a fraction of the recorded screen per
+interface (`POINTS` in `build.py`); a run can override it with `points`.
+
+The film reads its timings from the clip itself (`typeAt`, `enterAt`,
+`doneAt`): the pointer clicks into the field when the recording starts typing,
+not when a timer guesses it does.
+
 ## Changing the palette
 
 Everything is in `src/tokens.css`. Nothing else on the site — not a component,
-not the canvas, not the SVG texture, not the terminal replay — names a colour.
-Repainting the whole site is an edit to that one file.
-
-The dark values are the starting point; light is the same roles inverted. Both
-live in that file, and so do the sixteen ANSI slots the recorded run is painted
-with, so a repaint reaches the demo too.
-
-After any edit:
+not the film, not the SVG pointer — names a colour. After any edit:
 
 ```fish
 node tools/contrast.mjs
-node tools/hero-contrast.mjs
 ```
 
-The first prints every token pair that carries text and exits non-zero below
-4.5:1. It also checks that no dark-theme border falls below the `#1a1a1a`
-brightness floor — below that a divider disappears on a display at brightness
-35. The second replays the hero animation and measures the worst frame behind
-the hero text. Both run again inside `node build.mjs`.
-
-Accents are budgeted: five places on the whole page, listed by name in a
-comment in `tokens.css`. Adding a sixth is a decision, not a detail.
+It prints every token pair that carries text and exits non-zero below 4.5:1.
+It runs again inside `node build.mjs`.
 
 ## Retaking the install page's screenshots
 
@@ -100,50 +137,21 @@ Grab the window with `import -window <id>`, convert to WebP into
 `assets/install/`, and set each image's outlined boxes in `SHOTS`
 (`src/template.mjs`): pixels in that image, one box per legend line.
 
-The last two screens (`start`, `task`, `commands`) run the real `kvist` against
+The last screens (`start`, `task`, `commands`) run the real `kvist` against
 `demo/stub_gateway.py` on port 20129 with a config from
 `demo/seed-config.py <home> ready`, which is why they name a local provider.
-
-## Re-recording the front page's run
-
-The recording is a real Kvist run against a throwaway workspace in `/tmp`. It
-is not edited — a retry, a tool error or a refusal stays in.
-
-```fish
-cd web/assets/demo
-./record.fish          # both locales
-./record.fish en       # one
-```
-
-You need `asciinema` 2.x on `PATH` and a configured Kvist provider; the script
-reads nothing from `~/.kvist/config.json` itself, it just runs `kvist`.
-
-`record.fish` builds the fixture, drives the TUI over a pty with `drive.py`,
-and compiles the result. To compile an existing cast by hand:
-
-```fish
-node tools/cast-compile.mjs assets/demo/run-en.cast assets/demo/run-en.json
-```
-
-The compiler runs the cast through a terminal emulator (`tools/vt.mjs`), keeps
-only the rows that change, and stores each distinct row once. That is what
-turns a 5 MB cast into roughly 5 KB over the wire. It also drops the tail after
-`/bye` — the driver's own teardown — so the poster frame is the run's result.
-
-Colours are snapped to the sixteen palette slots at compile time, so a cast
-recorded in any terminal theme paints in the site's.
 
 ## Checks
 
 ```fish
-node tools/audit.mjs   # widths, both locales, both themes, no-JS, reduced motion, keyboard
+node tools/audit.mjs   # widths, both locales, no-JS, reduced motion, keyboard
 node tools/perf.mjs    # LCP, CLS, transferred bytes under Fast 3G
 npx html-validate dist/index.html dist/ru/index.html \
-                  dist/guides/index.html dist/ru/guides/index.html
+                  dist/install/index.html dist/ru/install/index.html
 ```
 
-`audit.mjs` and `perf.mjs` use the system Chrome when one is installed rather
-than downloading a second copy.
+Both use the system Chrome when one is installed rather than downloading a
+second copy.
 
 ## Deploying
 
@@ -152,41 +160,35 @@ static host serves it.
 
 `deploy/security-headers.conf` is written by the build. It carries the CSP, HSTS
 and the rest, and it is generated rather than kept here because the policy names
-the digest of the inline theme script — a hand-copied digest goes stale the
-first time that script is edited, and a stale digest is a page that stops
-theming itself. On nginx, include it in every `location` that sets a header of
-its own: `add_header` does not inherit into a block that adds headers, so a
-`location` with a `Cache-Control` line and no `include` silently ships no CSP.
+the digest of the inline script in `<head>` — a hand-copied digest goes stale
+the first time that script is edited. On nginx, include it in every `location`
+that sets a header of its own: `add_header` does not inherit into a block that
+adds headers, so a `location` with a `Cache-Control` line and no `include`
+silently ships no CSP.
 
 Nothing is content-hashed, so HTML should stay fresh (`max-age=0,
 must-revalidate`) while assets revalidate. The `location` for HTML must also
-match `index.html`: `index` redirects the directory URI to the file internally
-and the location is matched again on the file, so matching only the directory
-means its `Cache-Control` never ships. Fonts can be cached as immutable.
+match `index.html`. Fonts can be cached as immutable. The clips need range
+requests, which nginx answers by default.
 
 Behind a CDN, keep HTML minifiers and script deferral (Cloudflare's Rocket
-Loader and the like) off: the theme decision is an inline script in `<head>`
-that has to run before the first paint, and deferring it brings back the white
-flash. If the origin only accepts the CDN, test the proxy's address
+Loader and the like) off: the inline script has to run before the first paint.
+If the origin only accepts the CDN, test the proxy's address
 (`$realip_remote_addr` on nginx), not the visitor's one that `real_ip` puts
 into `$remote_addr`, or the allow list refuses everyone.
 
 ## Things worth knowing before editing
 
-- The install command must stay visible without scrolling at 1366×768.
-  `audit.mjs` asserts it.
-- The hero canvas is an enhancement. The headline, the lede and the command are
-  in the first HTML response, and the demo's final frame is rendered into the
-  `<pre>` at build time, so the page is complete with JavaScript off.
-- `?hero=` is not a thing; the intro runs on its own clock. To inspect the
-  animation, use the browser's animation inspector or lower `--hero-settle`.
 - Widths are stated in `em`, never `ch`. A `ch` resolves against whichever font
   is active, so it measures one thing before the webfont arrives and another
-  after — which reflows paragraphs under the reader. That single unit was most
-  of the Russian pages' layout-shift budget.
-- The replay is set at the page's 14 px floor wherever 100 columns fit. Below
-  that it shrinks and the right-hand telemetry columns are clipped — a
-  horizontal scrollbar inside the page would be worse.
-- `src/font5x7.json` is exported from the repository's `banner.py`. If the
-  terminal's font changes, re-export it; the hero and the social card both read
-  from it.
+  after — which reflows paragraphs under the reader.
+- The film's desktop is 1600×1000 of its own pixels; `film.js` scales it to the
+  view (cover, so a portrait phone crops it) and the camera is one transform on
+  it. Result previews are sized in `cqw`, so the same markup fills a window in
+  the film and a card in the results.
+- The film pauses when it is off screen or the tab is hidden, and does not
+  play at all under reduced motion: the poster and the result stay, the tabs
+  switch them.
+- The page is complete without JavaScript: the results, the prompts, the
+  savings at their defaults and the install commands are in the HTML; the
+  film's view shows the first poster and the "watch" links go to the video file.

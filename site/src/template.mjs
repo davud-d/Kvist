@@ -1,9 +1,14 @@
 /**
- * template.mjs — one page, rendered twice.
+ * template.mjs — the front page and the install page, rendered once per locale.
  *
- * Both locales are fully rendered here at build time, including the demo's
- * final frame, so the first HTML response is the whole page. Nothing below
- * needs JavaScript to be readable.
+ * Everything a reader needs is in the first HTML response: the headline, the
+ * install command, every result of the showcase runs and the savings at their
+ * default values. JavaScript adds the film (the recorded runs played inside a
+ * desktop with a pointer and a camera), the run viewer and the calculator.
+ *
+ * The showcase — prompts, recordings, timings, results — comes from
+ * src/showcase.json, written by assets/showcase/build-showcase.py from real
+ * runs. Nothing here invents a number about a run.
  */
 
 import { CLOUD_URL } from "./config.mjs";
@@ -25,63 +30,27 @@ const esc = (value) =>
     string to a JSON parser and inert to the HTML one. */
 const escJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
-/** The theme decision, inline and before first paint, so nothing flashes. */
-const BOOT = `var d=document.documentElement;d.classList.remove('no-js');d.classList.add('js');try{var t=localStorage.getItem('kvist.theme');if(t){d.dataset.theme=t}}catch(e){}`;
+/** Runs before first paint: the page styles its enhanced state from .js. */
+const BOOT = `var d=document.documentElement;d.classList.remove('no-js');d.classList.add('js');`;
 
-/** True for an --ansi-0..15 index. The compiler only ever writes integers here,
-    but this is the one place a cast reaches markup instead of a DOM property,
-    so the colour is checked rather than trusted. */
-const isSlot = (value) => Number.isInteger(value) && value >= 0 && value <= 15;
-
-/** The recording's final frame, as static markup for the no-JavaScript case. */
-function finalFrame(cast) {
-  return cast.final
-    .map((id) => {
-      const spans = cast.rows[id]
-        .map(([text, fg, bg, bold]) => {
-          const style = [
-            isSlot(fg) ? `color:var(--ansi-${fg})` : "",
-            isSlot(bg) ? `background:var(--ansi-${bg})` : "",
-          ]
-            .filter(Boolean)
-            .join(";");
-          const tag = bold ? "b" : "span";
-          const attr = style ? ` style="${style}"` : "";
-          return `<${tag}${attr}>${esc(text)}</${tag}>`;
-        })
-        .join("");
-      return `<span>${spans || " "}</span>`;
-    })
-    .join("");
+/** "5 min 12 s" / "5 мин 12 с" from seconds. */
+function duration(t, seconds) {
+  const s = Math.round(seconds);
+  const m = Math.floor(s / 60);
+  const rest = s % 60;
+  const [min, sec] = t.lang === "ru" ? ["мин", "с"] : ["min", "s"];
+  if (!m) return `${rest} ${sec}`;
+  return rest ? `${m} ${min} ${rest} ${sec}` : `${m} ${min}`;
 }
 
-/** The front page's recorded run: one clip per interface, the first shown.
-    Both <video> elements are in the markup so nothing needs JavaScript; main.js
-    adds the switch and hides the one not chosen. Nothing is fetched until play. */
-function demoVideos(t) {
-  const clips = [
-    { id: "classic", label: t.demo.tabClassic },
-    { id: "claude", label: t.demo.tabClaude },
-  ];
-  return `<div class="clips" data-clips>
-        <div class="clip-tabs" role="group" aria-label="${esc(t.demo.tabsLabel)}">
-          ${clips
-            .map(
-              (clip, index) =>
-                `<button class="chip" type="button" data-clip-tab="${clip.id}" aria-pressed="${index === 0}">${esc(clip.label)}</button>`,
-            )
-            .join("\n          ")}
-        </div>
-        ${clips
-          .map(
-            (clip) => `<video class="clip" data-clip="${clip.id}" controls playsinline preload="none"
-               poster="/assets/demo/video/${clip.id}.jpg" aria-label="${esc(clip.label)}">
-          <source src="/assets/demo/video/${clip.id}.mp4" type="video/mp4">
-        </video>`,
-          )
-          .join("\n        ")}
-      </div>`;
-}
+/** The Mac pointer, drawn once and reused: black arrow, white rim, soft shadow. */
+const POINTER = `<svg class="pointer-svg" viewBox="0 0 28 40" width="28" height="40" aria-hidden="true" focusable="false"><path d="M2 2v31.5l7.6-7.3 5 11.6 5.4-2.3-5-11.4H25.5z" fill="var(--paper)" stroke="var(--on-paper)" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
+
+/** Traffic lights and a title: the chrome every demo window shares. */
+const winBar = (title) => `<div class="win-bar" aria-hidden="true">
+            <i class="tl tl-r"></i><i class="tl tl-a"></i><i class="tl tl-g"></i>
+            <span class="win-title">${esc(title)}</span>
+          </div>`;
 
 /** Colours a shell command at build time, so it needs no script and the copy
     button still carries the plain text. Only the shapes these commands have are
@@ -190,31 +159,389 @@ function shot({ shot: item }) {
         </figure>`;
 }
 
-const cards = (items) =>
-  items
-    .map(
-      (item) => `<li class="card">
-            <span class="term">${esc(item.term)}</span>
-            <p>${esc(item.text)}</p>
-          </li>`,
-    )
-    .join("\n          ");
 
-/** A front-page section made of a heading and a grid of cards. Kvist Cloud is
-    the one that ends in a link out, so it is the one that carries `link`. */
-function cardSection(t, key) {
-  const block = t[key];
-  const link = block.link
-    ? `\n      <p class="hero-links"><a class="linkout" href="${esc(CLOUD_URL)}" rel="noopener">${esc(block.link)}</a></p>`
-    : "";
-  return `<section class="section" id="${key}">
+/* -- results: one view per kind, shared by the film and the results grid ---- */
+
+const img = (image, alt, cls = "", lazy = true) =>
+  `<img class="${cls}" src="${esc(image.src)}" width="${image.w}" height="${image.h}" alt="${esc(alt)}"${lazy ? ` loading="lazy"` : ""} decoding="async">`;
+
+function slidesView(res, alt) {
+  return `<div class="res res-slides">
+            <ol class="res-thumbs">
+              ${res.images.map((image, i) => `<li${i === 0 ? ` class="on"` : ""}>${img(image, "", "")}</li>`).join("\n              ")}
+            </ol>
+            <div class="res-stage">${res.images.map((image, i) => img(image, i === 0 ? alt : "", i === 0 ? "on" : "")).join("")}</div>
+          </div>`;
+}
+
+function sheetView(res, alt) {
+  return `<div class="res res-sheet">
+            <div class="res-stage">${res.images.map((image, i) => img(image, i === 0 ? alt : "", i === 0 ? "on" : "")).join("")}</div>
+            <ol class="res-tabs">
+              ${res.tabs.map((tab, i) => `<li${i === 0 ? ` class="on"` : ""}>${esc(tab)}</li>`).join("\n              ")}
+            </ol>
+          </div>`;
+}
+
+function papersView(res) {
+  const folders = res.folders
+    .map(
+      (folder) => `<li class="folder"><span class="folder-name">${esc(folder.name)}</span>
+                <ul>${folder.files.map((file) => `<li>${esc(file)}</li>`).join("")}</ul></li>`,
+    )
+    .join("\n              ");
+  const rows = res.table.rows
+    .map(
+      (row, i) =>
+        `<tr${res.table.overdue.includes(i) ? ` class="late"` : ""}>${row.map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`,
+    )
+    .join("\n                ");
+  return `<div class="res res-papers">
+            <ul class="res-tree">
+              ${folders}
+            </ul>
+            <div class="res-table">
+              <p class="res-table-title">${esc(res.table.title)}</p>
+              <table>
+                <thead><tr>${res.table.head.map((cell) => `<th>${esc(cell)}</th>`).join("")}</tr></thead>
+                <tbody>
+                ${rows}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+}
+
+function siteView(res, alt) {
+  return `<div class="res res-site">
+            <div class="res-browser">
+              <div class="res-url"><span>${esc(res.url)}</span></div>
+              <div class="res-page">${img(res.desktop, alt, "res-page-img")}</div>
+            </div>
+            <div class="res-phone">${img(res.mobile, "", "")}</div>
+          </div>`;
+}
+
+function resultView(scene, alt) {
+  const res = scene.result;
+  if (res.kind === "slides") return slidesView(res, alt);
+  if (res.kind === "sheet") return sheetView(res, alt);
+  if (res.kind === "papers") return papersView(res);
+  return siteView(res, alt);
+}
+
+/** Phones only: Kvist is installed on a computer, so the phone gets a way to
+    send the page there (the share sheet, or the link copied without one). */
+function shareBlock(t, text) {
+  return `<div class="share only-phone">
+          <p>${esc(text)}</p>
+          <button class="pill pill-ghost" type="button" data-share="${esc(SITE + t.dir)}"
+                  data-done="${esc(t.hero.phoneShared)}">${esc(t.hero.phoneShare)}</button>
+        </div>`;
+}
+
+/* -- the hero: words on the left, the film on the right ------------------- */
+
+function heroWords(t, scenes) {
+  return `<h1 class="words" data-words>
+        ${scenes
+          .map(
+            (scene, i) =>
+              `<span class="word${i === 0 ? " on" : ""}" data-word="${i}">${esc(t.scenes[scene.id].word)}</span>`,
+          )
+          .join("\n        ")}
+        <span class="words-tail">${esc(t.hero.tail)}</span>
+      </h1>`;
+}
+
+function proof(t, scenes) {
+  const minutes = scenes.reduce((sum, scene) => sum + scene.seconds, 0) / 60;
+  const hours = scenes.reduce((sum, scene) => sum + t.scenes[scene.id].manualHours, 0);
+  const fmt = (n) => (t.lang === "ru" ? String(n).replace(".", ",") : String(n));
+  return `<dl class="proof">
+        <div><dt>${scenes.length}</dt><dd>${esc(t.hero.proofRuns)}</dd></div>
+        <div><dt>${fmt(Math.round(minutes * 10) / 10)}</dt><dd>${esc(t.hero.proofMinutes)}</dd></div>
+        <div><dt>${fmt(hours)}</dt><dd>${esc(t.hero.proofHours)}</dd></div>
+      </dl>`;
+}
+
+/** The film's data for main.js: what each clip is, when it types, when the run
+    ends, where the pointer goes. Timings are seconds into the clip; points are
+    fractions of the recorded screen. */
+function filmData(t, scenes) {
+  return scenes.map((scene) => ({
+    id: scene.id,
+    clip: scene.clip,
+    seconds: scene.seconds,
+    realTime: duration(t, scene.seconds),
+    manual: t.scenes[scene.id].manual,
+    manualHours: t.scenes[scene.id].manualHours,
+    kind: scene.result.kind,
+    file: scene.result.file,
+  }));
+}
+
+function stage(t, scenes) {
+  const first = scenes[0];
+  return `<div class="stage" data-film data-speed-word="${esc(t.film.speed)}">
+      <div class="stage-view" style="--poster:url('${esc(first.clip.poster)}')">
+        <div class="desk" data-desk>
+          <div class="wall" aria-hidden="true"></div>
+          <div class="win win-term" data-term>
+            ${winBar(`kvist — ${first.folder}`)}
+            <div class="win-body">
+              <video class="clip" data-clip muted playsinline preload="auto"
+                     src="${esc(first.clip.src)}" data-src="${esc(first.clip.src)}"
+                     poster="${esc(first.clip.poster)}" width="${first.clip.w}" height="${first.clip.h}"
+                     aria-hidden="true"></video>
+            </div>
+          </div>
+          <div class="win win-res" data-res hidden>
+            ${winBar(first.result.file)}
+            <div class="win-body" data-res-body></div>
+          </div>
+          <span class="ripple" data-ripple aria-hidden="true"></span>
+          <span class="keycap" data-keycap aria-hidden="true">⏎</span>
+          <div class="pointer" data-pointer aria-hidden="true">${POINTER}</div>
+        </div>
+        <div class="hud" aria-hidden="true">
+          <span class="hud-pill hud-speed" data-speed></span>
+          <span class="hud-pill hud-clock"><span>${esc(t.film.realTime)}</span> <b data-clock>0:00</b></span>
+        </div>
+        <div class="payoff" data-payoff aria-hidden="true">
+          <div class="payoff-row payoff-hand"><span>${esc(t.film.byHand)}</span><i><b></b></i><strong data-pay-hand></strong></div>
+          <div class="payoff-row payoff-kvist"><span>${esc(t.film.kvist)}</span><i><b></b></i><strong data-pay-kvist></strong></div>
+        </div>
+      </div>
+      <div class="stage-foot">
+        <div class="tabs" role="tablist" aria-label="${esc(t.film.label)}">
+          ${scenes
+            .map(
+              (scene, i) =>
+                `<button class="tab" type="button" role="tab" data-tab="${i}" aria-selected="${i === 0}"><span>${esc(t.scenes[scene.id].tab)}</span><i><b></b></i></button>`,
+            )
+            .join("\n          ")}
+        </div>
+        <button class="watch" type="button" data-watch hidden>${esc(t.film.open)} <span aria-hidden="true">↗</span></button>
+      </div>
+      ${scenes.map((scene, i) => `<template data-res-tpl="${i}">${resultView(scene, t.scenes[scene.id].caption)}</template>`).join("\n      ")}
+      <script type="application/json" data-film-data>${escJson(filmData(t, scenes))}</script>
+    </div>`;
+}
+
+/* -- the run viewer: the whole recording, the prompt to copy, the model ---- */
+
+function runDialog(t) {
+  return `<dialog class="run" data-run aria-label="${esc(t.film.open)}">
+  <div class="run-frame">
+    <button class="run-close" type="button" data-run-close aria-label="${esc(t.film.close)}">×</button>
+    <video class="run-video" data-run-video controls playsinline preload="none"></video>
+    <div class="run-info">
+      <p class="run-label">${esc(t.film.promptLabel)}</p>
+      <div class="run-prompt">
+        <code data-run-prompt></code>
+        <button class="pill pill-ghost" type="button" data-run-copy data-label="${esc(t.film.copy)}" data-done="${esc(t.film.copied)}">${esc(t.film.copy)}</button>
+      </div>
+      <dl class="run-meta">
+        <div><dt>${esc(t.film.modelLabel)}</dt><dd data-run-model></dd></div>
+        <div><dt>${esc(t.film.interfaceLabel)}</dt><dd data-run-ui></dd></div>
+        <div><dt>${esc(t.film.timeLabel)}</dt><dd data-run-time></dd></div>
+        <div data-run-cost-row><dt>${esc(t.film.costLabel)}</dt><dd data-run-cost></dd></div>
+      </dl>
+    </div>
+  </div>
+</dialog>`;
+}
+
+/** Everything the viewer shows for one run, on the button that opens it, so the
+    no-JS link (straight to the video file) and the dialog read the same facts. */
+function runAttrs(t, scene) {
+  return [
+    `data-run-open`,
+    `data-scene="${esc(scene.id)}"`,
+    `data-video="${esc(scene.full.src)}"`,
+    `data-poster="${esc(scene.clip.poster)}"`,
+    `data-prompt="${esc(scene.prompt)}"`,
+    `data-model="${esc(`${scene.model} · ${scene.effort}`)}"`,
+    `data-ui="${esc(scene.ui)}"`,
+    `data-time="${esc(duration(t, scene.seconds))}"`,
+    `data-cost="${esc(scene.cost ?? "")}"`,
+  ].join(" ");
+}
+
+function results(t, scenes) {
+  return `<section class="section" id="results">
     <div class="wrap">
-      <p class="kicker">${esc(block.kicker)}</p>
-      <h2 class="h2">${esc(block.h2)}</h2>
-      <p class="lede">${esc(block.lede)}</p>
-      <ul class="grid reveal">
-          ${cards(block.items)}
-      </ul>${block.honest ? `\n      <p class="note">${esc(block.honest)}</p>` : ""}${link}
+      <p class="kicker">${esc(t.results.kicker)}</p>
+      <h2 class="h2">${esc(t.results.h2)}</h2>
+      <p class="lede">${esc(t.results.lede)}</p>
+      <ul class="results reveal">
+        ${scenes
+          .map(
+            (scene) => `<li class="result result-${esc(scene.result.kind)}">
+          <div class="result-view">
+            ${resultView(scene, t.scenes[scene.id].caption)}
+          </div>
+          <div class="result-text">
+            <p class="result-caption">${esc(t.scenes[scene.id].caption)}</p>
+            <p class="result-prompt">“${esc(scene.prompt)}”</p>
+            <ul class="chips">
+              <li class="chip-ok">${esc(t.film.kvist)} · ${esc(duration(t, scene.seconds))}</li>
+              <li class="chip-warn">${esc(t.film.byHand)} ${esc(t.scenes[scene.id].manual)}</li>
+              <li>${esc(scene.model)} · ${esc(scene.effort)}</li>
+            </ul>
+            <a class="pill pill-ghost" href="${esc(scene.full.src)}" ${runAttrs(t, scene)}>${esc(t.film.open)} <span class="play" aria-hidden="true"></span></a>
+          </div>
+        </li>`,
+          )
+          .join("\n        ")}
+      </ul>
+      <p class="note">${esc(t.film.note)}</p>
+    </div>
+  </section>`;
+}
+
+/** One slider of the calculator: its label, the value it shows, the input. */
+function range(name, label, shown, attrs) {
+  return `<div class="range">
+            <span><label for="savings-${name}">${esc(label)}</label> <output for="savings-${name}" data-out="${name}">${esc(shown)}</output></span>
+            <input id="savings-${name}" type="range" ${attrs} data-in="${name}">
+          </div>`;
+}
+
+function savings(t) {
+  const s = t.savings;
+  const hours = 6;
+  const share = 50;
+  const back = Math.round(hours * 4.33 * (share / 100));
+  const money = back * s.rateDefault;
+  const fmt = (n) => n.toLocaleString(t.lang === "ru" ? "ru-RU" : "en-US");
+  const money$ = (n) => (t.lang === "ru" ? `${fmt(n)} ${s.currency}` : `${s.currency}${fmt(n)}`);
+  return `<section class="section section-savings" id="savings">
+    <div class="wrap">
+      <div class="savings" data-savings data-currency="${esc(s.currency)}" data-locale="${t.lang === "ru" ? "ru-RU" : "en-US"}">
+        <div class="savings-copy">
+          <p class="kicker">${esc(s.kicker)}</p>
+          <h2 class="h2">${esc(s.h2)}</h2>
+          <p class="lede">${esc(s.lede)}</p>
+          ${range("hours", s.hours, hours, `min="1" max="40" step="1" value="${hours}"`)}
+          ${range("rate", s.rate, money$(s.rateDefault), `min="${s.rateStep}" max="${s.rateMax}" step="${s.rateStep}" value="${s.rateDefault}"`)}
+          ${range("share", s.share, `${share}%`, `min="10" max="90" step="5" value="${share}"`)}
+        </div>
+        <div class="savings-out" aria-live="polite">
+          <p class="big"><strong data-out="back">${back}</strong><span>${esc(s.outHours)}</span></p>
+          <p class="big big-money"><strong data-out="money">${esc(money$(money))}</strong><span>${esc(s.outMoney)}</span></p>
+          <p class="year"><strong data-out="year">${esc(money$(money * 12))}</strong> ${esc(s.outYear)}</p>
+          <p class="note">${esc(s.note)}</p>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function how(t) {
+  return `<section class="section" id="how">
+    <div class="wrap">
+      <p class="kicker">${esc(t.how.kicker)}</p>
+      <h2 class="h2">${esc(t.how.h2)}</h2>
+      <ol class="how reveal">
+        ${t.how.items
+          .map(
+            (item) => `<li class="how-step">
+          <span class="how-n">${esc(item.n)}</span>
+          <h3>${esc(item.term)}</h3>
+          <p>${esc(item.text)}</p>
+        </li>`,
+          )
+          .join("\n        ")}
+      </ol>
+    </div>
+  </section>`;
+}
+
+function trust(t) {
+  return `<section class="section" id="trust">
+    <div class="wrap split">
+      <div>
+        <p class="kicker">${esc(t.trust.kicker)}</p>
+        <h2 class="h2">${esc(t.trust.h2)}</h2>
+      </div>
+      <ul class="cards reveal">
+        ${t.trust.items
+          .map(
+            (item) => `<li class="card">
+          <h3>${esc(item.term)}</h3>
+          <p>${esc(item.text)}</p>
+        </li>`,
+          )
+          .join("\n        ")}
+      </ul>
+    </div>
+  </section>
+  <section class="section section-tight">
+    <div class="wrap">
+      <div class="models">
+        <div>
+          <p class="kicker">${esc(t.models.kicker)}</p>
+          <h2 class="h2">${esc(t.models.h2)}</h2>
+          <p class="lede">${esc(t.models.lede)}</p>
+        </div>
+        <ul class="model-list">
+          ${t.models.list.map((name) => `<li>${esc(name)}</li>`).join("\n          ")}
+        </ul>
+      </div>
+    </div>
+  </section>`;
+}
+
+function cloud(t) {
+  return `<section class="section" id="cloud">
+    <div class="wrap">
+      <div class="cloud">
+        <div class="cloud-copy">
+          <p class="kicker kicker-on-dark">${esc(t.cloud.kicker)}</p>
+          <h2 class="h2">${esc(t.cloud.h2)}</h2>
+          <p class="lede">${esc(t.cloud.lede)}</p>
+          <ul class="cloud-points">
+            ${t.cloud.points.map((point) => `<li>${esc(point)}</li>`).join("\n            ")}
+          </ul>
+          <a class="pill pill-light" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.cloud.link)} <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="cloud-art" aria-hidden="true">
+          <span class="orb orb-1"></span><span class="orb orb-2"></span><span class="orb orb-3"></span>
+          <div class="cloud-card"><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function install(t) {
+  return `<section class="section" id="install">
+    <div class="wrap">
+      <p class="kicker">${esc(t.install.kicker)}</p>
+      <h2 class="h2">${esc(t.install.h2)}</h2>
+      <p class="lede">${esc(t.install.lede)}</p>
+      <ol class="steps reveal">
+        ${t.install.steps
+          .map(
+            (step) => `<li class="step">
+          <span class="n">${esc(step.n)}</span>
+          <div><h3 class="term">${esc(step.term)}</h3>${
+            step.cmd ? cmdBlock(t, { cmd: step.cmd }) : `<p>${esc(step.text)}</p>`
+          }</div>
+        </li>`,
+          )
+          .join("\n        ")}
+      </ol>
+      ${shareBlock(t, t.install.phone)}
+      ${agentBlock(t)}
+      <p class="hero-links"><a class="linkout" href="${esc(t.dir)}install/">${esc(t.install.more)}</a></p>
+      <h3 class="term">${esc(t.install.reqTitle)}</h3>
+      <ul class="req">
+        ${t.install.req.map((item) => `<li>${esc(item)}</li>`).join("\n        ")}
+      </ul>
+      <p class="note">${esc(t.install.alt)}</p>
     </div>
   </section>`;
 }
@@ -225,11 +552,10 @@ function head({ t, css, meta, path, otherPath }) {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: "Kvist",
-    applicationCategory: "DeveloperApplication",
+    applicationCategory: "BusinessApplication",
     operatingSystem: "Linux, Windows",
     description: meta.description,
     url,
-    programmingLanguage: "Python",
     license: "https://opensource.org/licenses/MIT",
     inLanguage: t.lang,
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
@@ -255,35 +581,28 @@ function head({ t, css, meta, path, otherPath }) {
 <meta property="og:locale" content="${t.lang === "ru" ? "ru_RU" : "en_US"}">
 <meta property="og:locale:alternate" content="${t.lang === "ru" ? "en_US" : "ru_RU"}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#fbfaf7">
 <link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon.png">
-<link rel="preload" href="/assets/fonts/kvist-mono-latin-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/assets/fonts/kvist-mono-latin-700.woff2" as="font" type="font/woff2" crossorigin>${
-  t.lang === "ru"
-    ? `\n<link rel="preload" href="/assets/fonts/kvist-mono-cyrillic-400.woff2" as="font" type="font/woff2" crossorigin>` +
-      `\n<link rel="preload" href="/assets/fonts/kvist-mono-cyrillic-700.woff2" as="font" type="font/woff2" crossorigin>`
-    : ""
-}
+<link rel="preload" href="/assets/fonts/golos-text.woff2" as="font" type="font/woff2" crossorigin>
 <script>${BOOT}</script>
 <style>${css}</style>
 <script type="application/ld+json">${escJson(jsonLd)}</script>`;
 }
 
-/** The header is shared; only the rail contents differ between the pages. */
+/** The header is shared; only the rail differs between the pages. */
 function header({ t, home, rail, label = t.meta.title }) {
   return `<header class="top">
   <div class="wrap top-row">
-    <a class="mark" href="${esc(home)}"><span class="dot" aria-hidden="true"></span>Kvist</a>
+    <a class="mark" href="${esc(home)}"><span class="mark-dot" aria-hidden="true"></span>Kvist</a>
     <nav class="rail" aria-label="${esc(label)}">
       ${rail}
     </nav>
     <div class="tools">
-      <button class="chip" type="button" data-theme-toggle
-              data-dark="${esc(t.nav.themeDark)}" data-light="${esc(t.nav.themeLight)}"
-              aria-label="${esc(t.nav.theme)}">${esc(t.nav.themeLight)}</button>
       <a class="chip" href="${esc(t.other.dir)}" lang="${esc(t.other.lang)}"
          hreflang="${esc(t.other.lang)}" aria-label="${esc(t.other.name)}">${esc(t.other.label)}</a>
-      <a class="gh" href="${REPO}" aria-label="${esc(t.nav.repo)}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+      <a class="gh" href="${REPO}" aria-label="${esc(t.nav.repo)}"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+      <a class="pill pill-dark pill-sm" href="${esc(t.dir)}#install">${esc(t.nav.cta)}</a>
     </div>
   </div>
 </header>`;
@@ -300,11 +619,11 @@ function langbar(t, otherPath) {
 </aside>`;
 }
 
-export function render({ t, css, buildId }) {
-  const rail = ["demo", "loop", "boundary", "recovery", "control", "cloud", "install"]
+export function render({ t, css, buildId, scenes }) {
+  const rail = ["film", "results", "savings", "how", "cloud"]
     .map((key) => `<a href="#${key}">${esc(t.nav[key])}</a>`)
-    .join("\n      ") +
-    `\n      <a class="rail-cta" href="${esc(t.dir)}install/">${esc(t.nav.howto)}</a>`;
+    .join("\n      ");
+  const linux = t.install.steps[0].cmd;
 
   return tidy(`<!DOCTYPE html>
 <html lang="${esc(t.lang)}" class="no-js">
@@ -312,86 +631,58 @@ export function render({ t, css, buildId }) {
 ${head({ t, css, meta: t.meta, path: t.dir, otherPath: t.other.dir })}
 </head>
 <body>
-<a class="skip" href="#demo">${esc(t.nav.skip)}</a>
-<div class="texture" aria-hidden="true"></div>
-<div class="cursor-glow" data-cursor-glow aria-hidden="true"></div>
+<a class="skip" href="#film">${esc(t.nav.skip)}</a>
+<div class="aurora" aria-hidden="true"></div>
 
 ${header({ t, home: t.dir, rail })}
 
 <main>
-  <section class="hero">
-    <canvas class="hero-canvas" data-hero-canvas aria-hidden="true"></canvas>
-    <div class="hero-veil" aria-hidden="true"></div>
-    <div class="wrap hero-body">
-      <p><span class="invert">${esc(t.hero.status)}</span></p>
-      <h1>${esc(t.hero.h1)}</h1>
-      <p class="lede">${esc(t.hero.lede)}</p>
-
-      <p class="hero-cta"><a class="btn" href="${esc(t.dir)}install/">${esc(t.hero.installLink)}</a></p>
-
-      <div class="hero-links">
-        <a class="linkout" href="#demo">${esc(t.hero.cta)}</a>
-        <a class="linkout" href="${REPO}">${esc(t.hero.repo)}</a>
+  <section class="hero" id="film">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">${esc(t.hero.eyebrow)}</p>
+        ${heroWords(t, scenes)}
+        <p class="lede">${esc(t.hero.lede)}</p>
+        <div class="hero-cta">
+          <a class="pill pill-dark not-phone" href="#install">${esc(t.hero.ctaInstall)}</a>
+          <a class="pill pill-dark only-phone" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.hero.phoneCloud)}</a>
+          <a class="pill pill-ghost" href="${esc(scenes[0].full.src)}" ${runAttrs(t, scenes[0])} data-run-current>${esc(t.hero.ctaWatch)} <span class="play" aria-hidden="true"></span></a>
+        </div>
+        ${shareBlock(t, t.hero.phoneNote)}
+        <div class="hero-cmd not-phone">
+          <span class="cmd-label">${esc(t.hero.cmdLabel)}</span>
+          ${cmdBlock(t, { cmd: linux })}
+        </div>
+        ${proof(t, scenes)}
       </div>
-      <p class="hero-note">${esc(t.hero.note)}</p>
+      ${stage(t, scenes)}
     </div>
   </section>
 
-  <section class="section" id="demo">
-    <div class="wrap">
-      <p class="kicker">${esc(t.demo.kicker)}</p>
-      <h2 class="h2">${esc(t.demo.h2)}</h2>
-      <p class="lede">${esc(t.demo.lede)}</p>
+  ${results(t, scenes)}
 
-      ${demoVideos(t)}
-    </div>
-  </section>
+  ${savings(t)}
 
-  ${["loop", "boundary", "recovery", "control", "cloud"]
-    .map((key) => cardSection(t, key))
-    .join("\n\n  ")}
+  ${how(t)}
 
-  <section class="section" id="install">
-    <div class="wrap">
-      <p class="kicker">${esc(t.install.kicker)}</p>
-      <h2 class="h2">${esc(t.install.h2)}</h2>
-      <p class="lede">${esc(t.install.lede)}</p>
-      ${agentBlock(t)}
+  ${trust(t)}
 
-      <ol class="steps reveal">
-        ${t.install.steps
-          .map(
-            (step) => `<li class="step">
-          <span class="n">${esc(step.n)}</span>
-          <div><span class="term">${esc(step.term)}</span>${
-            step.cmd ? cmdBlock(t, { cmd: step.cmd }) : `<p>${esc(step.text)}</p>`
-          }</div>
-        </li>`,
-          )
-          .join("\n        ")}
-      </ol>
-      <p class="hero-links" style="margin-top:var(--s-5)"><a class="linkout" href="${esc(t.dir)}install/">${esc(t.install.more)}</a></p>
+  ${cloud(t)}
 
-      <h3 class="term" style="margin-top:var(--s-6)">${esc(t.install.reqTitle)}</h3>
-      <ul class="req">
-        ${t.install.req.map((item) => `<li>${esc(item)}</li>`).join("\n        ")}
-      </ul>
-      <p class="note">${esc(t.install.alt)}</p>
-    </div>
-  </section>
+  ${install(t)}
 </main>
 
 <footer class="foot">
-  <div class="wrap">
-    <p>${esc(t.footer.release)}</p>
-    <div class="foot-row" style="margin-top:var(--s-4)">
-      <span>${esc(t.footer.license)}</span>
-      <a href="${REPO}">${esc(t.footer.repo)}</a>
-      <span>${esc(t.footer.builtWith)}</span>
-    </div>
+  <div class="wrap foot-row">
+    <span class="mark"><span class="mark-dot" aria-hidden="true"></span>Kvist</span>
+    <span>${esc(t.footer.release)}</span>
+    <a href="${REPO}">${esc(t.footer.repo)}</a>
+    <span>${esc(t.footer.license)}</span>
+    <span class="foot-quiet">${esc(t.footer.builtWith)}</span>
   </div>
 </footer>
 
+${runDialog(t)}
 ${langbar(t, t.other.dir)}
 
 <script type="module" src="/assets/app.js?v=${buildId}"></script>
@@ -422,8 +713,7 @@ ${head({ t, css, meta: page.meta, path, otherPath })}
 </head>
 <body>
 <a class="skip" href="#${esc(page.steps[0].id)}">${esc(page.skip)}</a>
-<div class="texture" aria-hidden="true"></div>
-<div class="cursor-glow" data-cursor-glow aria-hidden="true"></div>
+<div class="aurora" aria-hidden="true"></div>
 
 ${header({ t, home: t.dir, rail, label: page.meta.title })}
 

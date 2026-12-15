@@ -2,16 +2,13 @@
 /**
  * contrast.mjs — WCAG contrast over every token pair in src/tokens.css.
  *
- *   node tools/contrast.mjs            # both themes, table on stdout
+ *   node tools/contrast.mjs            # table on stdout
  *   node tools/contrast.mjs --json     # machine-readable
  *
  * Exits non-zero if any pair that CARRIES TEXT falls below 4.5:1, so it can
- * gate a build. Run it after every edit to tokens.css.
- *
- * --line / --line-2 are dividers, never text, so they are not held to 4.5:1.
- * They are held to a different rule that matters more on this project: the
- * owner's display runs at brightness 35, where anything darker than #1a1a1a
- * disappears. Their check is a brightness floor, and it also fails the build.
+ * gate a build. Run it after every edit to tokens.css. The site has one light
+ * theme; the pairs are every text token on every surface it sits on, the
+ * inverted pill, and each accent on its own tint.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,14 +18,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const tokensPath = resolve(here, "../src/tokens.css");
 
 /* -- token extraction ------------------------------------------------------ */
-
-/** Values under `:root[data-theme="<name>"]`, falling back to bare `:root`. */
-function readThemes(css) {
-  const base = block(css, /:root\s*\{/);
-  const dark = { ...base, ...block(css, /:root\[data-theme="dark"\]\s*\{/) };
-  const light = { ...base, ...block(css, /:root\[data-theme="light"\]\s*\{/) };
-  return { dark, light };
-}
 
 function block(css, opener) {
   const match = opener.exec(css);
@@ -88,107 +77,46 @@ export function ratio(a, b) {
 
 /* -- the pairs that actually carry text ------------------------------------ */
 
-const SURFACES = ["ink", "panel"];
-const TEXT = ["tx", "dim", "faint", "acc", "ok"];
-const BORDERS = ["line", "line-2"];
+const SURFACES = ["ink", "panel", "panel-2"];
+const TEXT = ["tx", "dim", "faint", "acc", "ok", "warn", "err"];
+const TINTED = [
+  ["acc", "acc-tint"], ["ok", "ok-tint"], ["warn", "warn-tint"], ["err", "err-tint"], ["tx", "acc-tint"],
+  ["tk-cmd", "paper"], ["tk-flag", "paper"], ["tk-url", "paper"], ["tk-pipe", "paper"], ["on-dark-ok", "paper"],
+  ["term-title", "term-bar"],
+];
 const TEXT_MIN = 4.5;
-/* #1a1a1a — below this a border vanishes on a display at brightness 35. */
-const BORDER_FLOOR = luminance([0x1a, 0x1a, 0x1a]);
 
-function audit(theme, table) {
+function audit(table) {
   const rows = [];
-  for (const surface of SURFACES) {
-    const bg = resolve_(surface, table);
-    if (!bg) continue;
-    for (const token of TEXT) {
-      const fg = resolve_(token, table);
-      if (!fg) continue;
-      rows.push({
-        theme,
-        fg: `--${token}`,
-        bg: `--${surface}`,
-        ratio: ratio(fg, bg),
-        min: TEXT_MIN,
-        kind: "text",
-      });
-    }
-  }
-  // Inverted blocks: --ink text on a --paper fill.
-  const paper = resolve_("paper", table);
-  const ink = resolve_("ink", table);
-  if (paper && ink) {
-    rows.push({
-      theme, fg: "--ink", bg: "--paper",
-      ratio: ratio(ink, paper), min: TEXT_MIN, kind: "text",
-    });
-  }
-  // Every ANSI slot the replay can paint, over the replay's own surface.
-  const replayBg = resolve_("panel", table);
-  for (let i = 0; i < 16; i += 1) {
-    const fg = resolve_(`ansi-${i}`, table);
-    if (!fg || !replayBg) continue;
-    if (i === 0) continue;                       // ansi-0 IS the background
-    rows.push({
-      theme, fg: `--ansi-${i}`, bg: "--panel",
-      ratio: ratio(fg, replayBg), min: TEXT_MIN, kind: "text",
-    });
-  }
+  const pair = (fg, bg) => {
+    const a = resolve_(fg, table);
+    const b = resolve_(bg, table);
+    if (!a || !b) throw new Error(`--${fg} on --${bg}: a token is missing or not a colour`);
+    rows.push({ fg: `--${fg}`, bg: `--${bg}`, ratio: ratio(a, b) });
+  };
+  for (const surface of SURFACES) for (const token of TEXT) pair(token, surface);
+  pair("on-paper", "paper");
+  for (const [fg, bg] of TINTED) pair(fg, bg);
   return rows;
-}
-
-/** Dark-theme borders must stay at or above the #1a1a1a brightness floor. */
-function auditBorders(theme, table) {
-  if (theme !== "dark") return [];
-  return BORDERS.flatMap((token) => {
-    const value = resolve_(token, table);
-    if (!value) return [];
-    return [{
-      theme,
-      token: `--${token}`,
-      lum: luminance(value),
-      floor: BORDER_FLOOR,
-      ok: luminance(value) >= BORDER_FLOOR,
-    }];
-  });
 }
 
 /* -- report ---------------------------------------------------------------- */
 
 const css = readFileSync(tokensPath, "utf8");
-const { dark, light } = readThemes(css);
-const rows = [...audit("dark", dark), ...audit("light", light)];
-const borders = [...auditBorders("dark", dark), ...auditBorders("light", light)];
-const failed = rows.filter((r) => r.ratio < r.min);
-const dimBorders = borders.filter((b) => !b.ok);
+const rows = audit(block(css, /:root\s*\{/));
+const failed = rows.filter((r) => r.ratio < TEXT_MIN);
 
 if (process.argv.includes("--json")) {
-  console.log(JSON.stringify({ rows, borders, failed, dimBorders }, null, 2));
+  console.log(JSON.stringify({ rows, failed }, null, 2));
 } else {
   const w = (s, n) => String(s).padEnd(n);
-  console.log(`${w("THEME", 7)}${w("FOREGROUND", 14)}${w("BACKGROUND", 12)}${w("RATIO", 9)}${w("MIN", 6)}STATUS`);
-  console.log("-".repeat(56));
-  let theme = "";
+  console.log(`${w("FOREGROUND", 14)}${w("BACKGROUND", 14)}${w("RATIO", 9)}STATUS`);
+  console.log("-".repeat(46));
   for (const r of rows) {
-    if (r.theme !== theme) { theme = r.theme; }
-    const ok = r.ratio >= r.min;
-    console.log(
-      w(r.theme, 7) + w(r.fg, 14) + w(r.bg, 12) +
-      w(r.ratio.toFixed(2) + ":1", 9) + w(r.min.toFixed(1), 6) +
-      (ok ? "pass" : "FAIL"),
-    );
+    console.log(w(r.fg, 14) + w(r.bg, 14) + w(r.ratio.toFixed(2) + ":1", 9) + (r.ratio >= TEXT_MIN ? "pass" : "FAIL"));
   }
-  console.log("-".repeat(56));
-  console.log(`${rows.length} text pairs, ${failed.length} below 4.5:1`);
-  console.log("");
-  console.log("BORDER BRIGHTNESS FLOOR (dark theme, #1a1a1a)");
-  console.log("-".repeat(56));
-  for (const b of borders) {
-    console.log(
-      w(b.token, 14) + w(b.lum.toFixed(4), 10) +
-      w(">= " + b.floor.toFixed(4), 14) + (b.ok ? "pass" : "TOO DIM"),
-    );
-  }
-  console.log("-".repeat(56));
+  console.log("-".repeat(46));
+  console.log(`${rows.length} text pairs, ${failed.length} below ${TEXT_MIN}:1`);
 }
 
-if (failed.length > 0 || dimBorders.length > 0) process.exit(1);
+if (failed.length > 0) process.exit(1);

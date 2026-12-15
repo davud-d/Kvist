@@ -1,0 +1,10 @@
+{
+ "en-deck": "Make a presentation for Friday's meeting from notes.md. 6-8 slides, clean and beautiful, as a .pptx file.",
+ "en-report": "Every Monday I build the sales report from these exports by hand, it takes half a day. Automate it: one command that makes report.xlsx with totals per store, per week, top products and a chart.",
+ "en-papers": "Sort out the papers in inbox: put them into folders, give the files clear names and make a table (who, what, amount, due date). Today is Dec 16 2026 — tell me what is overdue and what's coming up.",
+ "en-landing": "Write a landing page for my coffee shop, everything about us is in about.txt. Make it beautiful and make it work on phones.",
+ "ru-deck": "Сделай презентацию к пятничной встрече по заметкам из заметки.md. 6-8 слайдов, красиво и аккуратно, файлом .pptx.",
+ "ru-report": "Каждый понедельник я полдня руками свожу отчёт по продажам из этих выгрузок. Автоматизируй: одна команда, и готов отчёт.xlsx — итоги по точкам, по неделям, топ товаров и график.",
+ "ru-papers": "Разберись с бумагами во входящих: разложи по папкам, дай файлам понятные имена и сделай таблицу (кто, что, сумма, срок оплаты). Сегодня 16 декабря 2026 — скажи, что просрочено и что скоро.",
+ "ru-landing": "Сделай лендинг для моей кофейни, всё про нас в файле «о нас.txt». Чтобы было красиво и нормально открывалось с телефона."
+}

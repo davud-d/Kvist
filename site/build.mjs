@@ -36,8 +36,8 @@ const deploy = resolve(here, "deploy");
 const BUDGET = {
   js: 40 * 1024,
   css: 30 * 1024,
-  fonts: 90 * 1024,
-  firstScreen: 400 * 1024,
+  fonts: 90 * 1024,  // Golos Text (Latin + Cyrillic, variable) + mono 400 in two subsets
+  firstScreen: 500 * 1024,  // includes the first clip's poster
 };
 
 /* Every page the site publishes, for the sitemap. */
@@ -66,12 +66,14 @@ async function main() {
   console.log("gates");
   gate("locale keys", "i18n-check.mjs");
   gate("token contrast", "contrast.mjs");
-  gate("hero contrast", "hero-contrast.mjs");
 
   rmSync(dist, { recursive: true, force: true });
   mkdirSync(join(dist, "assets"), { recursive: true });
 
   const buildId = Date.now().toString(36);
+
+  // The showcase: real recorded runs per locale (assets/showcase/build-showcase.py).
+  const showcase = JSON.parse(readFileSync(resolve(here, "src/showcase.json"), "utf8"));
 
   // CSS: three files, one inlined stylesheet, no request of its own.
   const rawCss = ["src/tokens.css", "src/base.css", "src/components.css"]
@@ -100,18 +102,10 @@ async function main() {
     dereference: true,
     filter: (src) => !src.endsWith("font-face.css"),
   });
-  mkdirSync(join(dist, "assets/demo"), { recursive: true });
-  cpSync(resolve(here, "assets/demo/video"), join(dist, "assets/demo/video"), {
+  cpSync(resolve(here, "assets/showcase/media"), join(dist, "assets/showcase"), {
     recursive: true,
     dereference: true,
   });
-  for (const locale of ["en", "ru"]) {
-    cpSync(
-      resolve(here, `assets/demo/run-${locale}.json`),
-      join(dist, `assets/demo/run-${locale}.json`),
-      { dereference: true },
-    );
-  }
   cpSync(resolve(here, "assets/install"), join(dist, "assets/install"), {
     recursive: true,
     dereference: true,
@@ -137,7 +131,7 @@ async function main() {
       readFileSync(resolve(here, `src/i18n/${locale}.json`), "utf8"),
     );
     const prefix = locale === "en" ? "" : "ru/";
-    write(locale, `${prefix}index.html`, render({ t, css, buildId }));
+    write(locale, `${prefix}index.html`, render({ t, css, buildId, scenes: showcase[locale] }));
     write(
       `${locale} install`,
       `${prefix}install/index.html`,
@@ -174,7 +168,10 @@ ${PATHS
   mkdirSync(deploy, { recursive: true });
   writeFileSync(join(deploy, "security-headers.conf"), securityHeaders());
 
-  report({ css, js, pages });
+  const firstPoster = Object.fromEntries(
+    ["en", "ru"].map((locale) => [locale, showcase[locale][0].clip.poster.slice(1)]),
+  );
+  report({ css, js, pages, firstPoster });
 }
 
 /**
@@ -244,7 +241,7 @@ function fontBytes(path) {
   return total;
 }
 
-function report({ css, js, pages }) {
+function report({ css, js, pages, firstPoster }) {
   const cssGz = gz(css);
   const jsGz = gz(js);
   const fonts = fontBytes(join(dist, "assets/fonts"));
@@ -258,16 +255,17 @@ function report({ css, js, pages }) {
     );
   }
 
-  /* First screen: the HTML response (CSS is inside it), the module, and the
-     fonts the page preloads — latin on /, latin plus cyrillic on /ru/. The
-     cast JSON loads when the demo is scrolled to, and og.png is never fetched
-     by a visitor at all. */
+  /* First screen: the HTML response (CSS is inside it), the module, the fonts
+     and the first clip's poster. The clips themselves stream when the film is
+     on screen, and og.png is never fetched by a visitor at all. */
   const html = Math.max(...pages.map((p) => gz(p.html)));
   const font = (name) => statSync(join(dist, `assets/fonts/${name}.woff2`)).size;
+  const poster = Math.max(
+    ...["en", "ru"].map((locale) => statSync(join(dist, firstPoster[locale])).size),
+  );
   const firstScreen =
-    html + jsGz +
-    font("kvist-mono-latin-400") + font("kvist-mono-latin-700") +
-    font("kvist-mono-cyrillic-400") + font("kvist-mono-cyrillic-700");
+    html + jsGz + poster +
+    font("golos-text") + font("kvist-mono-latin-400") + font("kvist-mono-cyrillic-400");
 
   const rows = [
     ["css (inlined)", cssGz, BUDGET.css],
@@ -287,13 +285,11 @@ function report({ css, js, pages }) {
   }
   console.log(`  ${"og.png".padEnd(18)}${KB(ogSize).padStart(9)}`);
 
-  for (const locale of ["en", "ru"]) {
-    const file = join(dist, `assets/demo/run-${locale}.json`);
-    console.log(
-      `  ${`cast ${locale} (deferred)`.padEnd(18)}${KB(statSync(file).size).padStart(9)}` +
-      ` raw / ${KB(gz(readFileSync(file)))} gzip`,
-    );
-  }
+  const media = readdirSync(join(dist, "assets/showcase")).reduce(
+    (sum, name) => sum + statSync(join(dist, "assets/showcase", name)).size,
+    0,
+  );
+  console.log(`  ${"showcase media".padEnd(18)}${KB(media).padStart(9)} (streamed when seen)`);
   const shots = readdirSync(join(dist, "assets/install")).reduce(
     (sum, name) => sum + statSync(join(dist, "assets/install", name)).size,
     0,
@@ -318,6 +314,7 @@ const TYPES = {
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
   ".mp4": "video/mp4",
+  ".webm": "video/webm",
   ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",

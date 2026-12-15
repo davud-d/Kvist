@@ -77,3 +77,17 @@ See font-face.css in this directory for ready-to-paste @font-face rules.
 The Latin subsets load on every page; the Cyrillic subsets only load when
 a glyph in their unicode-range is actually rendered (e.g. the Russian
 page), thanks to the browser's unicode-range-driven lazy font fetch.
+
+Update, December 2026
+---------------------
+The 700 weights are gone: headings are set in Golos Text now, and the mono
+face is only used for commands, prompts and code, at 400.
+
+golos-text.woff2 is Golos Text (variable, 400-900), the subset Kvist Cloud
+ships (cloud/frontend/src/fonts/golos-ui.woff2), cut from
+cloud/workspace/fonts/GolosText.woff2 with:
+
+  pyftsubset GolosText.woff2 --no-hinting --flavor=woff2 \
+    --unicodes=U+0020-007E,U+00A0-00BF,U+0401,U+0410-044F,U+0451,U+2116,U+2000-206F,U+20AC,U+20BD,U+2212
+
+SIL Open Font License 1.1, text in OFL-golostext.txt.

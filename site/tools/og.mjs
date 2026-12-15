@@ -141,9 +141,9 @@ function card() {
   // The cursor block, in the accent, exactly where the animation parks it.
   s.fill(markX + measure(mark, scale), py + 108, scale * 2, scale * 7, acc);
 
-  const l1 = "one workspace. one action per step.";
-  const l2 = "a supervised terminal coding agent";
-  const l3 = "python . mit . beta";
+  const l1 = "say it in one sentence. get it done.";
+  const l2 = "slides. reports. papers. websites.";
+  const l3 = "free . open source . on your computer";
   s.text(l1, (s.width - measure(l1, 4)) / 2, 452, 4, tx);
   s.text(l2, (s.width - measure(l2, 4)) / 2, 500, 4, faint);
   s.text(l3, (s.width - measure(l3, 3)) / 2, 552, 3, faint);

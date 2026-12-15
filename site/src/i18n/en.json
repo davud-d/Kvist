@@ -8,204 +8,170 @@
     "name": "Русский"
   },
   "meta": {
-    "title": "Kvist — a supervised coding agent for one workspace",
-    "description": "Kvist is a terminal coding agent that works in one project directory. It works through tool calling (JSON fallback for models without it) in a sandbox that masks secrets, blocks .env, and asks before anything dangerous. Python, MIT, open source.",
-    "ogAlt": "The Kvist wordmark drawn in terminal half-blocks"
+    "title": "Kvist — say it in one sentence, get the work done",
+    "description": "Kvist is a free, open-source assistant that does computer work for you: presentations, reports, paperwork, websites — from one plain sentence. Runs on your computer with DeepSeek, ChatGPT, Claude, Gemini and 40 more providers.",
+    "ogAlt": "The Kvist wordmark"
   },
   "nav": {
-    "skip": "Skip to the recorded run",
-    "demo": "Run",
-    "loop": "Loop",
-    "boundary": "Boundary",
-    "recovery": "Recovery",
-    "control": "Control",
+    "skip": "Skip to the runs",
+    "film": "What she does",
+    "results": "Results",
+    "savings": "Savings",
+    "how": "How it works",
     "cloud": "Cloud",
     "install": "Install",
+    "cta": "Install free",
     "repo": "Repository",
-    "theme": "Switch theme",
-    "themeDark": "Dark",
-    "themeLight": "Light",
     "howto": "How to install"
   },
-  "langbar": {
-    "text": "This page is also in Russian.",
-    "go": "Go to /ru/",
-    "dismiss": "Dismiss"
-  },
   "hero": {
-    "status": "Available now",
-    "h1": "One workspace. One gate for every action.",
-    "lede": "Kvist is a terminal coding agent that works in a single project directory. It works through tool calling — read, edit, run, verify — and feeds the results back before deciding the next step. Models without tool calling fall back to JSON. Every action goes through one executor that can refuse it.",
-    "cta": "Watch it run",
-    "installLink": "How to install",
-    "repo": "Open the repository",
-    "note": "Kvist is released, with source available under the MIT license. The recorded run below shows the real interface. Linux and Windows · macOS without guarantees"
+    "eyebrow": "Free · open source · runs on your computer",
+    "tail": "One sentence is enough.",
+    "lede": "Kvist is an assistant that does the work on your computer. Say what you need in plain words: she reads your files, makes the new ones and checks the result. An afternoon of routine becomes a few minutes.",
+    "ctaInstall": "Install for free",
+    "ctaWatch": "Watch a whole run",
+    "cmdLabel": "Linux and macOS, one line in a terminal:",
+    "proofRuns": "real runs",
+    "proofMinutes": "min of her work",
+    "proofHours": "h it takes by hand",
+    "phoneCloud": "Try Kvist Cloud from your phone",
+    "phoneShare": "Send the link to my computer",
+    "phoneShared": "Link copied",
+    "phoneNote": "Kvist installs on a computer. On a phone, Kvist Cloud does the same work for you."
   },
-  "demo": {
-    "kicker": "Recorded run",
-    "h2": "A real run, not a rehearsal",
-    "lede": "Screen recordings of Kvist building a small Python project from a single request, in two of its interfaces. Same agent, same core; pick the look you prefer. The video loads only when you press play.",
-    "tabsLabel": "Interface",
-    "tabClassic": "Classic",
-    "tabClaude": "Claude style"
+  "film": {
+    "label": "Real runs, sped up",
+    "speed": "faster",
+    "realTime": "real time",
+    "byHand": "By hand",
+    "kvist": "Kvist",
+    "open": "Watch the whole run",
+    "pause": "Pause",
+    "play": "Play",
+    "note": "Recorded in Kvist Glass and Kvist Space with DeepSeek V4.1 Flash at max effort. Nothing is staged: the requests, the steps and the files are the runs' own. Only the speed is changed, and the pointer is drawn on top.",
+    "promptLabel": "The request, word for word — paste it to get a result like this",
+    "modelLabel": "Model",
+    "interfaceLabel": "Interface",
+    "timeLabel": "Time",
+    "costLabel": "Cost",
+    "copy": "Copy",
+    "copied": "Copied",
+    "close": "Close"
   },
-  "loop": {
-    "kicker": "The loop",
-    "h2": "Tool calling, a few changes at a time",
-    "lede": "A request is routed to a role and executed step by step through tool calling; a model or provider without it falls back to JSON. In one response the model may ask for any number of reads and searches, which run side by side, up to four at a time. Edits and commands are capped at eight per response and run in order, and a failed one stops the rest. The action set is closed — the model cannot invent a new capability mid-run.",
+  "results": {
+    "kicker": "Results",
+    "h2": "Not mock-ups. The files she made.",
+    "lede": "Each one is the output of the run above it in the film, opened as it was left. Open any of them to watch the whole run."
+  },
+  "savings": {
+    "kicker": "Savings",
+    "h2": "What your routine costs you",
+    "lede": "Count the hours that go into reports, documents, slides and copy-paste every week. Then see what they are worth.",
+    "hours": "Routine hours a week",
+    "rate": "What an hour of your time costs",
+    "share": "Share Kvist takes over",
+    "outHours": "hours back every month",
+    "outMoney": "back every month",
+    "outYear": "a year",
+    "currency": "$",
+    "rateDefault": 30,
+    "rateMax": 200,
+    "rateStep": 5,
+    "note": "Your numbers, your estimate. The runs on this page took minutes for work that takes hours by hand; the share is yours to judge."
+  },
+  "how": {
+    "kicker": "How it works",
+    "h2": "Three steps, no programming",
     "items": [
       {
-        "term": "21 action types",
-        "text": "read_file, write_file, replace_in_file, search_code, run_shell, git_diff, fetch_url, delegate_task, refuse, final_answer and eleven more. The list is a Literal in protocol.py, and a test fails the build if the prompts, the parser and the executor drift apart."
+        "n": "1",
+        "term": "Install it once",
+        "text": "One command, about two minutes. No Python, no administrator rights."
       },
       {
-        "term": "5 roles plus auto",
-        "text": "coder edits, reader investigates without writing, devops handles services and deployment, chat answers without touching files, universal chats and acts as the request needs and is the default when nothing else fits. Routing tries explicit rules first, then a small model, then keywords — in that order, in English and Russian."
+        "n": "2",
+        "term": "Open a folder and say what you need",
+        "text": "Plain words, any language. Kvist works only inside that folder."
       },
       {
-        "term": "Untrusted output stays untrusted",
-        "text": "Every result the model can be influenced by — file contents, search hits, shell output, fetched pages — is wrapped in a delimited block, and a forged closing tag inside the payload is defanged before it reaches the prompt."
-      },
-      {
-        "term": "Progress is derived, not declared",
-        "text": "The model does not report a percentage. Progress is derived from the phase each response is in — inspect, plan, edit, verify — and only moves forward. When the step budget runs out, Kvist asks whether to continue instead of stopping silently."
+        "n": "3",
+        "term": "Take the finished files",
+        "text": "Slides, spreadsheets, documents, a website. Don't like a change? /revert puts everything back."
       }
     ]
   },
-  "boundary": {
-    "kicker": "The boundary",
-    "h2": "What it will not do",
-    "lede": "The parts that hold are the ones that never read the prompt. A hostile file, a poisoned web page or a confused model all meet the same gates.",
+  "trust": {
+    "kicker": "Under control",
+    "h2": "Fast, but not reckless",
     "items": [
       {
-        "term": ".env is refused outright",
-        "text": "Reading or writing a .env file is blocked on the path check, before the file is opened, and blocked again for shell commands. The refusal names the violation instead of failing quietly."
+        "term": "One folder, nothing else",
+        "text": "She reads and writes only in the folder you opened. The rest of your computer stays out of reach."
       },
       {
-        "term": "Secrets are masked, not trusted",
-        "text": "Under Bubblewrap the sandbox shadows .ssh, .aws, .gnupg, .kube and .azure, id_rsa / id_ed25519 / id_ecdsa, .netrc, .npmrc, .git-credentials and every .pem, .key, .p12, .pfx and .crt. Files become /dev/null, directories become empty tmpfs — so a path built at runtime finds nothing either."
+        "term": "Asks before anything risky",
+        "text": "Deleting, installing, sending: she stops and asks. You answer, she continues."
       },
       {
-        "term": "No network from the shell by default",
-        "text": "The sandbox unshares the network namespace unless AGENT_SANDBOX_NET is set to allow. PID, IPC and UTS namespaces are unshared too, host /home and /root are hidden, and the host root is never bound."
+        "term": "Passwords stay hidden",
+        "text": ".env files, SSH keys and tokens are masked before she can see them."
       },
       {
-        "term": "Dangerous commands are approved once each",
-        "text": "git push, git reset, git clean, docker rm, docker prune, systemctl start/stop/enable and package-manager install/remove are per-execution approvals. Project policy can deny more, never less: deny and the built-in hard blocks always win over allow."
-      },
-      {
-        "term": "Approval binds the exact command",
-        "text": "What you approve is argv plus the resolved cwd, the role, the policy digest, the sandbox profile, the child environment, the target executable's identity and content, and the attested shebang interpreter. If any of it changes before the spawn, the approval is void."
-      },
-      {
-        "term": "Nothing detaches and survives",
-        "text": "A child that calls setsid() escapes a process group, so the whole subtree runs in a cgroup v2 scope and is torn down with cgroup.kill on both timeout and completion. Output is drained into fixed-size buffers, so a noisy child cannot grow the parent."
-      }
-    ],
-    "honest": "Kvist is a supervised tool, not a security product. Transitive imports are not individually attested, history-aware tools can surface content that never appears in argv, and a narrow window remains between the final check and the spawn. Read the diff."
-  },
-  "recovery": {
-    "kicker": "Recovery",
-    "h2": "Interrupt it without losing the work",
-    "lede": "A run writes down what it is about to do before it does it. That is what makes an interrupted run resumable and a change reversible.",
-    "items": [
-      {
-        "term": "/resume continues the right conversation",
-        "text": "A checkpoint is written before every externally visible action. Resuming follows the checkpoint into the session it belongs to instead of replaying it into whatever session happens to be open."
-      },
-      {
-        "term": "/revert only touches what it can prove",
-        "text": "The journal separates a write it can prove it made from content that merely looks right. Reverting overwrites the first and leaves the second alone. A corrupt journal stops the mutation instead of being read as an empty one."
-      },
-      {
-        "term": "Sessions are documents, not a scratch buffer",
-        "text": "/new starts a session; it does not erase the previous one. Each session keeps its own history, checkpoint and style, and the style is stamped at the start so a plan and the steps that follow it come from the same beliefs."
+        "term": "Every change can be undone",
+        "text": "/changes shows what she wrote, /revert returns it exactly as it was."
       }
     ]
   },
-  "control": {
-    "kicker": "Control",
-    "h2": "Your models, your rules",
-    "lede": "Providers, effort and tone are settings, not assumptions baked into the agent.",
-    "items": [
-      {
-        "term": "Six providers, plus your own endpoint",
-        "text": "OpenAI, Anthropic, DeepSeek, OpenRouter, OmniRoute and FreeFlow, or any OpenAI-compatible or Anthropic-compatible endpoint you add from /provider. Streaming and JSON mode are per-provider facts, not one assumption applied to all of them."
-      },
-      {
-        "term": "Two model tiers per run",
-        "text": "fast and smart. A run starts on fast and escalates to smart on a complex task, a parse error, repeated errors or stagnation — unless you pinned a model yourself."
-      },
-      {
-        "term": "Six levels of reasoning effort",
-        "text": "false, low, medium, high, xhigh, max — one /effort command, translated per provider. If a provider rejects the setting, Kvist retries without it and warns you every single time."
-      },
-      {
-        "term": "Fourteen working styles",
-        "text": "Nine for the action loop — minimalist, paranoid, architect, perfectionist, senior-dev and more — and five for chat. One session keeps one style, so the executor cannot quietly disagree with the plan it was handed."
-      },
-      {
-        "term": "The project states its own rules",
-        "text": "KVIST.md and KVIST-CHAT.md in the workspace root carry your build commands, layout and conventions into every call. They are workspace content, so they are quoted as data inside bounds that rule out changing the role, the safety rules or the action protocol."
-      },
-      {
-        "term": "Headless when you need it",
-        "text": "A newline-delimited JSON frontend runs Kvist from another process, with session and journal operations available as one-shot commands. The Electron GUI uses that same protocol and nothing else."
-      }
+  "models": {
+    "kicker": "Any model",
+    "h2": "Use the AI you already pay for",
+    "lede": "Sign in with a ChatGPT subscription, or paste a key from DeepSeek, Anthropic, Google, OpenRouter or 40 more providers. The runs on this page used DeepSeek V4.1 Flash: each cost cents.",
+    "list": [
+      "ChatGPT Plus / Pro",
+      "DeepSeek",
+      "Claude",
+      "Gemini",
+      "OpenRouter",
+      "OpenCode Go",
+      "+40 providers"
     ]
   },
   "cloud": {
-    "kicker": "Kvist Cloud",
-    "h2": "Nothing to install: Kvist on a cloud machine",
-    "lede": "Kvist Cloud is a subscription where every customer gets a cloud machine running Kvist. You paste your own model key, write a task, and the agent does it on that machine.",
-    "items": [
-      {
-        "term": "Your machine, your key",
-        "text": "Each customer gets a cloud machine that runs Kvist. Paste your own model key, write what you want done in plain words, and the agent does it there. Nothing has to be installed on your own computer."
-      },
-      {
-        "term": "It sleeps between tasks",
-        "text": "When there is nothing to do the machine sleeps. You pay for the hours the agent actually works, not for the hours it waits."
-      },
-      {
-        "term": "Or keep it on your computer",
-        "text": "On the Remote plan the agent runs on your own computer and the cloud is only the go-between. Tasks, the queue, the web workspace and history work as on any plan, and no hours are counted."
-      }
+    "kicker": "Coming soon",
+    "h2": "Kvist Cloud: the same assistant, nothing to install",
+    "lede": "Your own cloud computer with Kvist on it. Write a task from your phone or browser, close the laptop — she keeps working and tells you when it's done.",
+    "points": [
+      "Works while your computer sleeps",
+      "From any phone or browser",
+      "Your model key, your files"
     ],
-    "honest": "Early access: Kvist Cloud is not generally available yet and there is no date to give. To run Kvist today, install it.",
-    "link": "Kvist Cloud — early access"
+    "link": "Get early access"
   },
   "install": {
     "kicker": "Install",
-    "h2": "Get started with Kvist",
-    "lede": "Run the release installer to install the kvist command and the Node.js needed by its terminal interface. No Python or administrator rights are needed. Choose your components and confirm installation.",
+    "h2": "Start in two minutes",
+    "lede": "One command installs the kvist command and everything its interface needs. The first launch asks where the model comes from — a ChatGPT subscription or a key — and you're ready.",
     "steps": [
       {
         "n": "01",
-        "term": "Install the release (Linux / macOS)",
+        "term": "Linux and macOS",
         "cmd": "curl -fsSL https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.sh | bash"
       },
       {
         "n": "02",
-        "term": "Install the release (Windows, PowerShell)",
+        "term": "Windows (PowerShell)",
         "cmd": "irm https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.ps1 | iex"
       },
       {
         "n": "03",
-        "term": "Start it in a project",
-        "text": "cd into the project and run kvist. The launcher uses the current directory as the workspace. The first launch asks for a provider, the models and the key, and saves them in ~/.kvist/config.json."
-      },
-      {
-        "n": "04",
-        "term": "Give it a task",
-        "text": "Type the task, or / for the command list. Approvals appear inline; answer them and the run continues. /changes shows what was written, /revert puts it back."
+        "term": "Open a folder and start",
+        "text": "In a terminal, go to the folder you want to work in and type kvist. Then say what you need."
       }
     ],
     "reqTitle": "What you need",
     "req": [
-      "A provider API key or sign-in with a ChatGPT Plus/Pro subscription",
-      "A terminal for setup and approvals",
-      "Linux and Windows; macOS without guarantees"
+      "A ChatGPT Plus/Pro subscription or a key from any provider",
+      "Linux or Windows; macOS without guarantees"
     ],
     "alt": "Running from source requires Python 3.11+: clone the repository, install requirements.txt in a venv, and run main.py --workspace <path>. See the repository README for details.",
     "more": "Step-by-step guide with screenshots",
@@ -215,13 +181,49 @@
       "prompt": "Install Kvist for me, a coding agent for the terminal. Instructions for you: https://kvist.site/install.md — read them in full and follow them.",
       "copyLabel": "Copy request",
       "link": "Open the instructions"
-    }
+    },
+    "phone": "Kvist runs on a computer, so open this page there — or send yourself the link."
   },
   "footer": {
     "license": "MIT, © 2026 Davud",
     "repo": "GitHub · davud-d/Kvist",
-    "builtWith": "This page ships no third-party requests, no analytics and no fonts from a CDN.",
-    "release": "Kvist is available to install. The source code is open under the MIT license."
+    "builtWith": "This page makes no third-party requests: no analytics, no fonts from a CDN.",
+    "release": "Kvist is free and open source under the MIT license."
+  },
+  "scenes": {
+    "deck": {
+      "word": "Make presentations.",
+      "tab": "Presentation",
+      "manual": "≈ 3 h",
+      "manualHours": 3,
+      "caption": "A deck for Friday's meeting from a page of notes"
+    },
+    "report": {
+      "word": "Automate reports.",
+      "tab": "Weekly report",
+      "manual": "≈ 4 h",
+      "manualHours": 4,
+      "caption": "Twelve sales exports into one report — and a command for every Monday after"
+    },
+    "papers": {
+      "word": "Sort out paperwork.",
+      "tab": "Paperwork",
+      "manual": "≈ 2 h",
+      "manualHours": 2,
+      "caption": "Eleven scanned papers: sorted, renamed, tabled, the overdue ones called out"
+    },
+    "landing": {
+      "word": "Build websites.",
+      "tab": "Website",
+      "manual": "≈ 1 day",
+      "manualHours": 8,
+      "caption": "A landing page for a coffee shop from a short note about it"
+    }
+  },
+  "langbar": {
+    "text": "This page is also in Russian.",
+    "go": "Go to /ru/",
+    "dismiss": "Dismiss"
   },
   "installPage": {
     "meta": {

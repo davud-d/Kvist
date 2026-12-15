@@ -1,5 +1,14 @@
-/* base.css — reset, type, page frame, texture. No literal colour lives here. */
+/* base.css — fonts, reset, type, page frame, the aurora. No literal colour lives here. */
 
+/* Golos Text: one variable file, Latin + Cyrillic, 400–900 (the subset Kvist
+   Cloud ships, so the two read as one product). */
+@font-face {
+  font-family: "Golos Text";
+  src: url("/assets/fonts/golos-text.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: "Kvist Mono";
   src: url("/assets/fonts/kvist-mono-latin-400.woff2") format("woff2");
@@ -13,27 +22,8 @@
 }
 @font-face {
   font-family: "Kvist Mono";
-  src: url("/assets/fonts/kvist-mono-latin-700.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
-    U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
-    U+FEFF, U+FFFD, U+2500-257F, U+2580-259F, U+25A0-25FF, U+2022, U+00B7,
-    U+2026, U+2190-2199, U+2713, U+2717, U+25CF, U+25CB;
-}
-@font-face {
-  font-family: "Kvist Mono";
   src: url("/assets/fonts/kvist-mono-cyrillic-400.woff2") format("woff2");
   font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
-}
-@font-face {
-  font-family: "Kvist Mono";
-  src: url("/assets/fonts/kvist-mono-cyrillic-700.woff2") format("woff2");
-  font-weight: 700;
   font-style: normal;
   font-display: swap;
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
@@ -52,12 +42,12 @@ body {
   margin: 0;
   background: var(--ink);
   color: var(--tx);
-  font: 400 var(--t-16)/1.6 var(--f-mono);
-  font-variant-ligatures: none;
+  font: 400 var(--t-16)/1.6 var(--f-sans);
+  -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
 
-img, canvas, svg { display: block; max-width: 100%; }
+img, canvas, svg, video { display: block; max-width: 100%; }
 
 a {
   color: inherit;
@@ -66,16 +56,19 @@ a {
 }
 
 :focus-visible {
-  /* ACCENT SLOT 3 — focus ring. */
   outline: 2px solid var(--acc);
   outline-offset: 3px;
   border-radius: var(--r-1);
 }
 
-::selection { background: var(--tx); color: var(--ink); }
+::selection { background: var(--acc); color: var(--on-paper); }
+
+/* A component's display must never beat the hidden attribute. */
+[hidden] { display: none !important; }
 
 h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
+code, kbd, pre { font-family: var(--f-mono); }
 
 /* -- page frame ------------------------------------------------------------ */
 
@@ -84,6 +77,7 @@ ul, ol { padding: 0; list-style: none; }
   max-width: var(--page);
   margin-inline: auto;
   padding-inline: var(--s-5);
+  position: relative;
 }
 
 .skip {
@@ -92,15 +86,14 @@ ul, ol { padding: 0; list-style: none; }
   top: 0;
   z-index: 60;
   background: var(--paper);
-  color: var(--ink);
+  color: var(--on-paper);
   padding: var(--s-2) var(--s-4);
+  border-radius: var(--r-pill);
   font-size: var(--t-14);
-  letter-spacing: var(--track-1);
-  text-transform: uppercase;
 }
 .skip:focus { left: var(--s-4); top: var(--s-4); }
 
-.sr {
+.visually-hidden {
   position: absolute;
   width: 1px; height: 1px;
   margin: -1px; padding: 0;
@@ -109,160 +102,42 @@ ul, ol { padding: 0; list-style: none; }
   white-space: nowrap;
 }
 
-/* -- texture: grain + CRT scan, both inline data URIs, never a request ----- */
+/* -- aurora: four soft glows that drift behind the whole page -------------- */
+/* Decoration only, fixed under everything, pointer-events off. The page stays
+   readable on plain --ink when it is missing (reduced motion freezes it). */
 
-.texture {
+.aurora {
   position: fixed;
-  inset: 0;
-  z-index: 0;
+  inset: -20vmax;
+  z-index: -1;
   pointer-events: none;
-}
-.texture::before,
-.texture::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.texture::before {
-  opacity: var(--grain-alpha);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='3'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 120px 120px;
-}
-.texture::after {
-  opacity: var(--scan-alpha);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    rgb(var(--texture-rgb) / 0) 0 2px,
-    rgb(var(--texture-rgb) / .55) 2px 3px
-  );
+  background:
+    radial-gradient(38vmax 30vmax at 12% 8%, var(--glow-1), transparent 70%),
+    radial-gradient(34vmax 28vmax at 88% 14%, var(--glow-2), transparent 70%),
+    radial-gradient(40vmax 30vmax at 78% 86%, var(--glow-3), transparent 70%),
+    radial-gradient(36vmax 30vmax at 18% 80%, var(--glow-4), transparent 70%);
+  filter: saturate(1.1);
+  animation: aurora 38s ease-in-out infinite alternate;
 }
 
-/* -- cursor glow: a soft accent halo that trails the pointer -------------- */
-/* Decorative only. It sits above the sections but below the header and every
-   fixed bar, never takes pointer events, and blends with screen so it lifts
-   colour without hiding text. JavaScript sets --gx/--gy and toggles is-on. */
-
-.cursor-glow {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 440px;
-  height: 440px;
-  margin: -220px 0 0 -220px;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 2;
-  background: radial-gradient(
-    circle,
-    rgb(79 195 247 / .22),
-    rgb(79 195 247 / .09) 42%,
-    transparent 68%
-  );
-  filter: blur(16px);
-  mix-blend-mode: screen;
-  opacity: 0;
-  transition: opacity 450ms var(--ease, ease);
-  transform: translate3d(var(--gx, 50vw), var(--gy, 50vh), 0);
-  will-change: transform;
+@keyframes aurora {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  50%  { transform: translate3d(-3vmax, 2vmax, 0) rotate(8deg) scale(1.06); }
+  100% { transform: translate3d(2vmax, -2vmax, 0) rotate(-6deg) scale(1.02); }
 }
 
-.cursor-glow.is-on {
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cursor-glow { display: none; }
-}
-
-/* -- typographic roles ----------------------------------------------------- */
-
-.kicker {
-  font-size: var(--t-14);
-  letter-spacing: var(--track-3);
-  text-transform: uppercase;
-  color: var(--faint);
-}
-
-.h2 {
-  font-size: var(--t-28);
-  line-height: 1.2;
-  font-weight: 700;
-  letter-spacing: -.01em;
-  margin-block: var(--s-3) var(--s-4);
-}
-
-.lede {
-  color: var(--dim);
-  max-width: var(--measure);
-  font-size: var(--t-16);
-}
-
-.term {
-  font-size: var(--t-15);
-  font-weight: 700;
-  letter-spacing: var(--track-1);
-  text-transform: uppercase;
-}
-
-/* Inverted block: the only "fill" the page uses instead of a colour. */
-.invert {
-  display: inline-block;
-  background: var(--paper);
-  color: var(--ink);
-  padding: 2px var(--s-2);
-  font-size: var(--t-14);
-  letter-spacing: var(--track-2);
-  text-transform: uppercase;
-  border-radius: var(--r-1);
-}
-
-/* -- section rhythm and its dashed rule ------------------------------------ */
-
-.section {
-  position: relative;
-  z-index: 1;
-  padding-block: var(--s-9);
-}
-
-.section + .section::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  top: 0;
-  height: 1px;
-  background: repeating-linear-gradient(
-    to right,
-    var(--line) 0 8px,
-    transparent 8px 16px
-  );
-}
-
-/* -- appearance: one observer, per-child delay from --i --------------------- */
+/* -- reveal ---------------------------------------------------------------- */
 
 .js .reveal > * {
   opacity: 0;
-  transform: translateY(10px);
+  transform: translateY(18px);
+  transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 70ms);
 }
-.js .reveal.seen > * {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity var(--dur-3) var(--ease),
-    transform var(--dur-3) var(--ease);
-  transition-delay: calc(var(--i, 0) * 60ms);
-}
+.js .reveal.seen > * { opacity: 1; transform: none; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .js .reveal > *,
-  .js .reveal.seen > * {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
-  *, *::before, *::after {
-    animation-duration: .001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .001ms !important;
-  }
+  .aurora { animation: none; }
+  .js .reveal > * { opacity: 1; transform: none; transition: none; }
 }
