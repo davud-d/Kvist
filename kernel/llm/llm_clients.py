@@ -33,10 +33,28 @@ from kernel.sandbox.redaction import redact_text
 
 
 
+# The SDKs are imported off the main thread (preload, first request, the approval and memory models) and
+# several of those can start at once. Two threads importing one package together can trip the interpreter's
+# import deadlock check, which hands one of them a half-built module: "cannot import name 'OpenAI'".
+_SDK_IMPORT_LOCK = threading.Lock()
+# Each SDK with the resource modules its client imports on first use, so no client import races the preload.
+_SDK_MODULES: dict[str, tuple[str, ...]] = {
+    "openai": ("openai", "openai.resources.chat", "openai.resources.models", "openai.resources.responses"),
+    "anthropic": ("anthropic", "anthropic.resources.messages", "anthropic.resources.models"),
+}
+
+
+def import_sdk(name: str) -> Any:
+    """A provider SDK and the parts its clients load lazily, imported by one thread at a time."""
+    with _SDK_IMPORT_LOCK:
+        for module in _SDK_MODULES[name]:
+            importlib.import_module(module)
+        return importlib.import_module(name)
+
+
 def OpenAI(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 - keeps the SDK class name, tests patch it
     """The SDK takes ~0.5 s to import; it is loaded when the first client is built."""
-    from openai import OpenAI as _OpenAI
-    return _OpenAI(*args, **kwargs)
+    return import_sdk("openai").OpenAI(*args, **kwargs)
 
 
 # Provider names.
@@ -465,16 +483,13 @@ def preload_sdks_in_background() -> threading.Thread:
 
 
 def _preload_sdks() -> None:
-    # The resource modules are what each SDK imports on first use.
-    modules = ["openai", "openai.resources.chat", "openai.resources.models", "openai.resources.responses"]
-    if _anthropic_connected():
-        modules += ["anthropic", "anthropic.resources.messages", "anthropic.resources.models"]
-    for module in modules:
+    sdks = ["openai", "anthropic"] if _anthropic_connected() else ["openai"]
+    for sdk in sdks:
         try:
-            importlib.import_module(module)
+            import_sdk(sdk)
         except ImportError as error:
             # The provider that needs it reports the missing package when it is picked.
-            logging.getLogger(__name__).debug("could not preload %s: %s", module, error)
+            logging.getLogger(__name__).debug("could not preload %s: %s", sdk, error)
 
 
 def _anthropic_connected() -> bool:
@@ -497,7 +512,7 @@ def _list_models_via_openai(api_key: str, base_url: str | None) -> list[Any]:
 
 def _list_models_via_anthropic(api_key: str, base_url: str | None) -> list[Any]:
     try:
-        import anthropic  # type: ignore
+        anthropic = import_sdk("anthropic")
     except ImportError as error:
         raise RuntimeError(
             "Anthropic SDK is not installed. Install dependency 'anthropic'."
@@ -1770,7 +1785,7 @@ class AnthropicCompatibleClient:
         """The SDK client, built now when it was left for the first request."""
         if self._client is None:
             try:
-                import anthropic  # type: ignore
+                anthropic = import_sdk("anthropic")
             except ImportError as error:
                 raise RuntimeError(
                     "Anthropic SDK is not installed. Install dependency 'anthropic'."

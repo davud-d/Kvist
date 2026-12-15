@@ -115,11 +115,44 @@ def test_a_deferred_client_still_says_at_once_what_is_wrong_with_the_settings():
 
 def test_a_deferred_anthropic_client_builds_the_sdk_client_at_first_use(monkeypatch):
     built: list[dict] = []
-    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda **kwargs: built.append(kwargs) or "sdk"))
+    fake_sdk = types.SimpleNamespace(Anthropic=lambda **kwargs: built.append(kwargs) or "sdk")
+    monkeypatch.setattr(llm_clients, "import_sdk", lambda name: fake_sdk)
     client = llm_clients.create_llm_client("anthropic", {"anthropic_api_key": "k"}, defer_sdk=True)
     assert isinstance(client, llm_clients.AnthropicCompatibleClient) and not built
     assert client._create_client() == "sdk" == client._create_client()
     assert len(built) == 1
+
+
+def test_the_sdk_is_imported_by_one_thread_at_a_time(monkeypatch):
+    # Two threads importing one SDK together can get a half-built module from the interpreter
+    # ("cannot import name 'OpenAI'"): the preload, the first request and the approval model all import it.
+    import threading
+    import time
+
+    inside = 0
+    most = 0
+    guard = threading.Lock()
+
+    def slow_import(name):
+        nonlocal inside, most
+        with guard:
+            inside += 1
+            most = max(most, inside)
+        time.sleep(0.02)
+        with guard:
+            inside -= 1
+        return SimpleNamespace(OpenAI=lambda **kwargs: "client")
+
+    monkeypatch.setattr(llm_clients.importlib, "import_module", slow_import)
+    monkeypatch.setattr(llm_clients, "_anthropic_connected", lambda: True)
+    threads = [threading.Thread(target=llm_clients._preload_sdks) for _ in range(2)] + [
+        threading.Thread(target=llm_clients.OpenAI, kwargs={"api_key": "k"}) for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert most == 1
 
 
 def test_omniroute_provider_normalization():
