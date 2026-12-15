@@ -94,6 +94,15 @@ def last_turn_end(workspace: Path) -> float | None:
     return ended if time.time() - ended >= QUIET else None
 
 
+def stumbles(workspace: Path) -> int:
+    """Failed actions and nonzero exits so far."""
+    return sum(
+        1 for record in journal(workspace)
+        if record.get("event", {}).get("type") == "action_result"
+        and (not record["event"].get("ok") or record["event"].get("exit_code") not in (None, 0))
+    )
+
+
 def stuck(workspace: Path) -> bool:
     records = journal(workspace)
     return bool(records) and time.time() - records[-1]["ts"] >= STUCK
@@ -157,12 +166,16 @@ def main() -> int:
     deadline = time.time() + 1800
     ended = None
     waiting = False
-    while time.time() < deadline and ended is None and not waiting:
+    # retry.py passes how many slips a showcase run may have; past that, recording on is waste.
+    limit = int(os.environ.get("REC_MAX_STUMBLES", "1000"))
+    over = False
+    while time.time() < deadline and ended is None and not waiting and not over:
         time.sleep(2)
         ended = last_turn_end(workspace)
         waiting = ended is None and stuck(workspace)
+        over = stumbles(workspace) > limit
     timeline["done"] = round(ended - t0, 2) if ended else mark()
-    timeline["status"] = "ended" if ended else ("stuck" if waiting else "timeout")
+    timeline["status"] = "ended" if ended else ("stuck" if waiting else ("over" if over else "timeout"))
     time.sleep(6)
     timeline["end"] = mark()
     ffmpeg.stdin.write(b"q")

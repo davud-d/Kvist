@@ -21,11 +21,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("SHOWCASE_WORK", "/tmp/kvist-showcase"))
-# What a showcase run may contain besides clean steps: a slip the run corrected itself —
-# shell syntax the sandbox refuses, or a probe that exits nonzero. Not a stuck loop, not an
-# unanswered question, not a refusal of the work itself.
+# What a showcase run may contain besides clean steps: a slip the run corrected itself — a
+# command the sandbox refused or that exited nonzero, a read that missed. Not a failed edit,
+# not a stuck loop, not an unanswered question.
 MAX_STUMBLES = 2
-BENIGN = r"shell operator|Command exited with code|Executable not found before process creation|for 'sh' only|clustered Python option"
+BENIGN = r"^\s+(FAIL|EXIT) (run_shell|read_file|read_multiple_files|list_dir|find_files|search_code) "
 
 NAMES = {
     "en-deck": "petal-q3", "en-report": "coffee-sales", "en-papers": "paperwork", "en-landing": "birch-cafe",
@@ -80,7 +80,7 @@ def main() -> int:
         ws = fresh_workspace(key)
         out = WORK / "out" / name
         shutil.rmtree(out, ignore_errors=True)
-        env = dict(os.environ, REC_DISPLAY=f":{display}")
+        env = dict(os.environ, REC_DISPLAY=f":{display}", REC_MAX_STUMBLES=str(MAX_STUMBLES))
         subprocess.run([sys.executable, str(HERE / "record.py"), frontend, str(ws), prompt, str(out), lang], env=env)
         ok, report = clean(ws, out, prompt)
         print(f"{name} attempt {attempt}: {'CLEAN' if ok else 'not clean'}", flush=True)

@@ -518,6 +518,56 @@
      ]
     }
    }
+  },
+  {
+   "id": "landing",
+   "folder": "кофейня-берёза",
+   "prompt": "Сделай лендинг для моей кофейни, всё про нас в файле «о нас.txt». Чтобы было красиво и нормально открывалось с телефона.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Glass",
+   "seconds": 583.8,
+   "cost": "$0.108",
+   "clip": {
+    "src": "/assets/showcase/ru-landing.mp4",
+    "poster": "/assets/showcase/ru-landing.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 4.19,
+    "doneAt": 11.19,
+    "duration": 15.19,
+    "input": [
+     0.42,
+     0.5
+    ],
+    "work": [
+     0.6,
+     0.45
+    ],
+    "answer": [
+     0.12,
+     0.075
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/ru-landing-full.mp4"
+   },
+   "result": {
+    "kind": "site",
+    "file": "index.html",
+    "url": "index.html",
+    "desktop": {
+     "src": "/assets/showcase/ru-landing-desktop.webp",
+     "w": 1200,
+     "h": 2067
+    },
+    "mobile": {
+     "src": "/assets/showcase/ru-landing-phone.webp",
+     "w": 420,
+     "h": 888
+    }
+   }
   }
  ]
 }
