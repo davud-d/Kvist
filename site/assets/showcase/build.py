@@ -66,8 +66,10 @@ def key_moments(evs: list[dict], tl: dict, ws: Path) -> list[dict]:
             continue
         label = short(SCRATCH.sub("", str(event.get("action_description") or "")).replace(f"{ws}/", ""))
         t = record["ts"] - tl["t0_wall"]
-        # KVIST.md is Kvist's own notes about the folder, not the person's work.
-        if label and "KVIST.md" not in label and tl["enter"] < t < tl["done"] and WEIGHT.get(event["action_type"]):
+        # KVIST.md is Kvist's own notes about the folder, not the person's work; a look at "."
+        # names nothing a viewer can read.
+        telling = label and "KVIST.md" not in label and not label.endswith(" .")
+        if telling and tl["enter"] < t < tl["done"] and WEIGHT.get(event["action_type"]):
             steps.append({"t": t, "type": event["action_type"], "label": label})
     if not steps:
         return []
