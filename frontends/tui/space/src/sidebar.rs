@@ -13,7 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::glyphs::glyphs;
 use crate::markdown::wrap;
-use crate::mascot::{self, Squirrel};
+use crate::mascot;
 use crate::palette::Palette;
 use crate::state::{Session, SourceKind, Spend};
 use crate::strings::strings;
@@ -151,7 +151,6 @@ pub struct Panel<'a> {
     pub palette: &'a Palette,
     pub elapsed: Duration,
     pub idle_for: Duration,
-    pub thought_seed: usize,
 }
 
 impl Panel<'_> {
@@ -172,8 +171,8 @@ impl Panel<'_> {
         // spend/context summary and give each list at least one scrollable row.
         let show_squirrel = sq_h > 0 && area.height >= sq_h + 10 && area.width >= sq_w + 4;
         let idle = self.idle_for >= mascot::IDLE_AFTER;
-        let bubble = show_squirrel && area.height >= sq_h + 23 && (idle || squirrel.heist);
-        let reserved = if show_squirrel { sq_h + if bubble { 4 } else { 1 } } else { 1 };
+        let wanted = show_squirrel && area.height >= sq_h + 23 && squirrel.heist;
+        let reserved = if show_squirrel { sq_h + if wanted { 4 } else { 1 } } else { 1 };
         let mut pen = Pen { buf, x: area.x + 3, y: area.y + 1, width: area.width.saturating_sub(5), bottom: area.bottom().saturating_sub(reserved) };
         if pen.bottom.saturating_sub(pen.y) >= 22 {
             self.header(&mut pen);
@@ -199,7 +198,7 @@ impl Panel<'_> {
             let x = area.right() - sq_w - 2;
             let y = area.bottom() - sq_h - 1;
             squirrel.draw(pen.buf, x, y, self.elapsed, idle, p);
-            if bubble { self.above_squirrel(pen.buf, area, y, squirrel, idle); }
+            if wanted { self.wanted_stars(pen.buf, area, y); }
         }
     }
 
@@ -376,32 +375,17 @@ impl Panel<'_> {
         }
     }
 
-    /// The thought bubble of the idle squirrel, or the heist day's wanted stars.
-    fn above_squirrel(&self, buf: &mut Buffer, area: Rect, squirrel_y: u16, squirrel: &Squirrel, idle: bool) {
+    /// The heist day's wanted stars and line above the squirrel.
+    fn wanted_stars(&self, buf: &mut Buffer, area: Rect, squirrel_y: u16) {
         let p = self.palette;
         let x = area.x + 3;
         let width = area.width.saturating_sub(5);
-        if idle {
-            let cream = p.hex(mascot::BUBBLE_COLOR).unwrap_or(p.white);
-            let style = Style::default().fg(cream);
-            let thought = squirrel.thought(self.idle_for, self.thought_seed);
-            let text = fit(thought, usize::from(width.saturating_sub(4)), false);
-            let inner = text.width();
-            let b = glyphs().bubble;
-            let y = squirrel_y.saturating_sub(3);
-            put(buf, x, y, &format!("{}{}{}", b[0], b[1].repeat(inner + 2), b[2]), usize::from(width), style);
-            put(buf, x, y + 1, &format!("{} {text} {}", b[3], b[4]), usize::from(width), style);
-            put(buf, x, y + 2, &format!("{}{}{}", b[5], b[6].repeat(inner + 2), b[7]), usize::from(width), style);
-            return;
-        }
-        if squirrel.heist {
-            let stars = p.hex(mascot::STARS_COLOR).unwrap_or(p.white);
-            let y = squirrel_y.saturating_sub(2);
-            let wanted = glyphs().wanted;
-            put(buf, x, y, wanted, usize::from(width), Style::default().fg(stars));
-            let line = fit(strings().heist_line, usize::from(width).saturating_sub(wanted.width() + 1), false);
-            put(buf, x + wanted.width() as u16 + 1, y, &line, usize::from(width), Style::default().fg(p.gray));
-        }
+        let stars = p.hex(mascot::STARS_COLOR).unwrap_or(p.white);
+        let y = squirrel_y.saturating_sub(2);
+        let wanted = glyphs().wanted;
+        put(buf, x, y, wanted, usize::from(width), Style::default().fg(stars));
+        let line = fit(strings().heist_line, usize::from(width).saturating_sub(wanted.width() + 1), false);
+        put(buf, x + wanted.width() as u16 + 1, y, &line, usize::from(width), Style::default().fg(p.gray));
     }
 }
 
@@ -430,7 +414,7 @@ mod tests {
         session.apply(&serde_json::json!({"type": "usage", "input_tokens": 12000, "output_tokens": 400, "cache_read_tokens": 9000,
             "plan": "chatgpt", "api_equivalent_usd": 0.0421}), Instant::now(), false);
         let palette = Palette::new(Depth::True);
-        let panel = Panel { session: &session, palette: &palette, elapsed: Duration::ZERO, idle_for: Duration::ZERO, thought_seed: 0 };
+        let panel = Panel { session: &session, palette: &palette, elapsed: Duration::ZERO, idle_for: Duration::ZERO };
         let area = Rect::new(0, 0, WIDTH, 40);
         let mut buf = Buffer::empty(area);
         panel.draw(&mut buf, area, &mut Vec::new(), &mut Scroll::default());

@@ -142,7 +142,6 @@ pub struct App {
     next_image: u32,
     /// The terminal draws pictures (kitty, Ghostty): attachments show as picture tiles.
     pub pictures: bool,
-    pub thought_seed: usize,
     /// The window title the terminal was last given.
     title_sent: String,
     quit: bool,
@@ -206,7 +205,6 @@ impl App {
             attachments: Vec::new(),
             next_image: 1,
             pictures: mascot::Look::from_env() == mascot::Look::Pictures,
-            thought_seed: std::process::id() as usize,
             title_sent: term::PRODUCT.to_string(),
             quit: false,
             exit_code: 0,

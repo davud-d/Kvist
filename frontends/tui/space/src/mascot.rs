@@ -1,5 +1,5 @@
 // The squirrel of the Claude-style skin (frontends/tui/ink/ui/skins/claude-code:
-// mascot.tsx, heist.ts, winter.ts, idle-thoughts.ts) in the lower right corner of
+// mascot.tsx, heist.ts, winter.ts) in the lower right corner of
 // the side panel, with every habit it has there:
 //
 // - it greets with six frames at two a second and stays on the last one;
@@ -7,8 +7,8 @@
 //   mug and keeps going (130 ms a frame); KVIST_WINTER=1/0 forces it on or off;
 // - on 19 November it wears a bandit mask and holds up a car key, with five
 //   wanted stars and a line beside it; KVIST_HEIST=1/0 forces it;
-// - after two minutes without a key it sits and thinks, and a bubble above it
-//   shows a thought, a new one every eight seconds.
+// - after two minutes without a key it sits and thinks, silently: the skin's
+//   joke bubble was left out, jokes get in the way of watching a long run.
 //
 // It is drawn as sharp as the terminal allows (`Look`): the real picture where
 // the kitty graphics protocol's Unicode placeholders work (kitty, Ghostty), so
@@ -35,9 +35,7 @@ use crate::sixel::{self, Painter, Placement};
 const GREETING_FRAME: Duration = Duration::from_millis(500);
 const WINTER_FRAME: Duration = Duration::from_millis(130);
 pub const IDLE_AFTER: Duration = Duration::from_secs(2 * 60);
-const THOUGHT_EVERY: Duration = Duration::from_secs(8);
-/// The pale cream of the skin's thought bubble, and the yellow of the wanted stars.
-pub const BUBBLE_COLOR: &str = "#ffe9cc";
+/// The yellow of the wanted stars.
 pub const STARS_COLOR: &str = "#ffd23f";
 /// The kitty image ids: a fixed prefix and the picture's number, small enough
 /// for the 24-bit colour a placeholder carries it in.
@@ -180,7 +178,6 @@ pub struct Squirrel {
     sixels: Vec<String>,
     thinking_sixel: String,
     greeting: usize,
-    thoughts: Vec<String>,
     rows: u16,
     columns: u16,
 }
@@ -224,7 +221,6 @@ fn load(look: Look, heist: bool, winter: bool) -> Squirrel {
         pngs,
         thinking_png,
         greeting,
-        thoughts: strings_of(&skin["idle-thoughts"]["IDLE_THOUGHTS"]),
         rows,
         columns,
     }
@@ -315,15 +311,6 @@ impl Squirrel {
             upload(out, image_id(Some(index)), png, self.columns, self.rows)?;
         }
         out.flush()
-    }
-
-    /// The thought in the bubble `idle_for` after the last key; `seed` picks where the list starts.
-    pub fn thought(&self, idle_for: Duration, seed: usize) -> &str {
-        if self.thoughts.is_empty() {
-            return "…";
-        }
-        let turn = (idle_for.saturating_sub(IDLE_AFTER).as_millis() / THOUGHT_EVERY.as_millis()) as usize;
-        &self.thoughts[(seed + turn) % self.thoughts.len()]
     }
 }
 
@@ -430,7 +417,6 @@ mod tests {
         assert!(winter.frames.len() > 6 && winter.pngs.len() == winter.frames.len());
         let heist = load(Look::Quadrants, true, true);
         assert_eq!(heist.frames.len(), heist.greeting, "the heist day keeps its own squirrel");
-        assert!(load(Look::Pictures, false, false).thoughts.len() > 5);
     }
 
     #[test]

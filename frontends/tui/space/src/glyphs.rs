@@ -34,8 +34,6 @@ pub struct Glyphs {
     pub bar_full: &'static str,
     pub bar_empty: &'static str,
     pub corners: [&'static str; 4],
-    /// The thought bubble's frame: top left, top, top right, left, right, bottom left, bottom, bottom right.
-    pub bubble: [&'static str; 8],
     pub line_v: &'static str,
     pub closed: &'static str,
     pub opened: &'static str,
@@ -84,7 +82,6 @@ const UNICODE: Glyphs = Glyphs {
     bar_full: "█",
     bar_empty: "░",
     corners: ["╭", "╮", "╰", "╯"],
-    bubble: ["▛", "▀", "▜", "▌", "▐", "▙", "▄", "▟"],
     line_v: "│",
     closed: "▸",
     opened: "▾",
@@ -126,7 +123,6 @@ const CONSOLE: Glyphs = Glyphs {
     bar_full: "█",
     bar_empty: "░",
     corners: ["┌", "┐", "└", "┘"],
-    bubble: ["┌", "─", "┐", "│", "│", "└", "─", "┘"],
     line_v: "│",
     closed: "►",
     opened: "▼",
@@ -181,7 +177,6 @@ mod tests {
         }
         all.extend(g.spark);
         all.extend(g.corners);
-        all.extend(g.bubble);
         all.extend(g.star_far.iter().chain(g.star_mid).chain(g.star_near));
         for symbol in all {
             assert!(symbol.chars().all(|c| c.is_ascii() || CP437.contains(c)), "{symbol}");

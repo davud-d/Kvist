@@ -95,7 +95,8 @@ editing the text or pressing Esc takes that Enter back.
 - **The squirrel** in the panel's lower right corner, the Claude-style skin's,
   with all its habits: the greeting, the winter blanket (December to the end of
   February; `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
-  after two idle minutes it sits and thinks, with a thought in a bubble.
+  after two idle minutes it sits and thinks, silently (the skin's joke bubble
+  is left out).
 
 **The window title** is `Kvist | <session title>`, and `Kvist` until the session has one.
 
@@ -143,7 +144,7 @@ It is drawn as sharp as the terminal allows (`KVIST_MASCOT` picks by hand:
 
 The text cells come from `assets/squirrel.json`, made from the skin's PNGs by
 `mascot/make_squirrel.py` (it reuses Ink's `make_mascot_frames.py`; needs a
-Python with Unicode 16, 3.14+). The pictures and the idle thoughts are read
+Python with Unicode 16, 3.14+). The pictures are read
 from the Ink skin at build time (`build.rs`).
 
 ## Backdrop settings

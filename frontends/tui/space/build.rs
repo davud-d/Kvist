@@ -1,5 +1,5 @@
 // The squirrel is the Claude-style skin's (frontends/tui/ink/ui/skins/claude-code):
-// its pictures (for terminals that draw them) and idle thoughts are read from the
+// its pictures (for terminals that draw them) are read from the
 // files Ink's make_mascot_frames.py generated, so every interface draws the same
 // animal and a new frame reaches all of them. The text cells are this
 // interface's own size, in assets/squirrel.json (mascot/make_squirrel.py). The TypeScript constants are JSON
@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 const SKIN: &str = "../ink/ui/skins/claude-code";
-const FILES: [&str; 4] = ["mascot-images.ts", "mascot-heist-images.ts", "mascot-winter-images.ts", "idle-thoughts.ts"];
+const FILES: [&str; 3] = ["mascot-images.ts", "mascot-heist-images.ts", "mascot-winter-images.ts"];
 
 fn main() {
     let mut all = BTreeMap::new();
@@ -48,7 +48,7 @@ fn constants(source: &str, file: &str) -> BTreeMap<String, serde_json::Value> {
 }
 
 /// The generator writes `[a, b, ]`; JSON wants `[a, b]`. Strings in these files
-/// are base64 pictures or thoughts without `]`, so a comma before a closing
+/// are base64 pictures without `]`, so a comma before a closing
 /// bracket is never inside one.
 fn without_trailing_commas(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

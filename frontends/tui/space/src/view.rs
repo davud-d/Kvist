@@ -268,7 +268,6 @@ impl App {
                 palette: &palette,
                 elapsed: now.saturating_duration_since(self.start),
                 idle_for: now.saturating_duration_since(self.last_key),
-                thought_seed: self.thought_seed,
             };
             panel.draw(frame.buffer_mut(), area, &mut self.hits, &mut self.sidebar_scroll);
         } else {
