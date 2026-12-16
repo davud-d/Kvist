@@ -74,7 +74,9 @@ def key_moments(evs: list[dict], tl: dict, ws: Path) -> list[dict]:
     if not steps:
         return []
     work = tl["done"] - tl["enter"]
-    gap = work / (BEATS + 1) * 0.6
+    # Spread the moments over a long run; a short one has few steps, close together, and each
+    # of them counts (the papers sorted and the table written seconds apart).
+    gap = work / (BEATS + 1) * 0.6 if work > 300 else 2.0
     chosen = [steps[0]]
     for step in sorted(steps[1:], key=lambda s: -WEIGHT[s["type"]]):
         if len(chosen) == BEATS:
@@ -154,7 +156,7 @@ def encode(raw: Path, graph: str, out: Path, crf: int) -> None:
         return  # already cut from this recording; encoding is the slow part
     ff("-i", str(raw), "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "slow",
        "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(out))
-    ff("-i", str(out), "-c:v", "libvpx-vp9", "-crf", str(crf + 6), "-b:v", "0", "-row-mt", "1",
+    ff("-i", str(out), "-c:v", "libvpx-vp9", "-crf", str(crf + 14), "-b:v", "0", "-row-mt", "1",
        "-cpu-used", "4", "-deadline", "good", "-an", str(webm))
 
 
@@ -215,7 +217,9 @@ def result_papers(ws: Path, folder_root: str, table: str) -> dict:
     late = [i for i, row in enumerate(body) if any(re.search(r"overdue|просроч|прошёл|прошел", c, re.I) for c in row)]
     root = ws / folder_root
     folders = []
-    for sub in sorted(p for p in root.rglob("*") if p.is_dir()):
+    # The sorted papers may sit right in the workspace: its .venv and .kvist are not among them.
+    hidden = lambda p: any(part.startswith(".") for part in p.relative_to(root).parts)  # noqa: E731
+    for sub in sorted(p for p in root.rglob("*") if p.is_dir() and not hidden(p)):
         files = sorted(f.name for f in sub.iterdir() if f.is_file())
         if files:
             folders.append({"name": str(sub.relative_to(root)), "files": files})

@@ -151,10 +151,12 @@
       1198.38,
       1361.01
      ]
-    ]
+    ],
+    "webm": "/assets/showcase/en-deck.webm"
    },
    "full": {
-    "src": "/assets/showcase/en-deck-full.mp4"
+    "src": "/assets/showcase/en-deck-full.mp4",
+    "webm": "/assets/showcase/en-deck-full.webm"
    },
    "result": {
     "kind": "slides",
@@ -227,10 +229,12 @@
     "answer": [
      0.76,
      0.446
-    ]
+    ],
+    "webm": "/assets/showcase/en-report.webm"
    },
    "full": {
-    "src": "/assets/showcase/en-report-full.mp4"
+    "src": "/assets/showcase/en-report-full.mp4",
+    "webm": "/assets/showcase/en-report-full.webm"
    },
    "result": {
     "kind": "sheet",
@@ -262,21 +266,22 @@
   {
    "id": "papers",
    "folder": "paperwork",
-   "prompt": "Sort out the papers in inbox: put them into folders, give the files clear names and make a table (who, what, amount, due date). Today is Dec 16 2026  tell me what is overdue and what's coming up.",
+   "prompt": "Sort out the papers in inbox: put them into folders, give the files clear names and make a table (who, what, amount, due date). Today is Dec 16 2026 — tell me what is overdue and what's coming up.",
    "model": "DeepSeek V4.1 Flash",
    "effort": "max",
    "ui": "Kvist Space",
-   "seconds": 86.4,
-   "cost": "$0.023",
+   "seconds": 152.2,
+   "cost": "$0.028",
    "clip": {
     "src": "/assets/showcase/en-papers.mp4",
+    "webm": "/assets/showcase/en-papers.webm",
     "poster": "/assets/showcase/en-papers.jpg",
     "w": 1440,
     "h": 900,
     "typeAt": 1.2,
-    "enterAt": 4.7,
-    "doneAt": 11.7,
-    "duration": 15.7,
+    "enterAt": 20.37,
+    "doneAt": 30.27,
+    "duration": 34.27,
     "input": [
      0.3,
      0.607
@@ -285,136 +290,199 @@
      0.36,
      0.5
     ],
+    "latest": [
+     0.14,
+     0.84
+    ],
     "answer": [
      0.76,
      0.446
+    ],
+    "beats": [
+     {
+      "at": 21.33,
+      "t": 17.1,
+      "kind": "read_multiple_files",
+      "label": "reads inbox/contract_final_FINAL.txt +12"
+     },
+     {
+      "at": 24.63,
+      "t": 132.6,
+      "kind": "run_shell",
+      "label": "move and rename papers into folders"
+     },
+     {
+      "at": 26.99,
+      "t": 138.1,
+      "kind": "write_file",
+      "label": "writes papers_summary.md"
+     }
+    ],
+    "clock": [
+     [
+      20.37,
+      21.07,
+      0.0,
+      16.54
+     ],
+     [
+      21.07,
+      23.67,
+      16.54,
+      22.64
+     ],
+     [
+      23.67,
+      24.37,
+      22.64,
+      131.95
+     ],
+     [
+      24.37,
+      26.97,
+      131.95,
+      138.05
+     ],
+     [
+      26.97,
+      29.57,
+      138.05,
+      143.6
+     ],
+     [
+      29.57,
+      30.27,
+      143.6,
+      152.22
+     ]
     ]
    },
    "full": {
-    "src": "/assets/showcase/en-papers-full.mp4"
+    "src": "/assets/showcase/en-papers-full.mp4",
+    "webm": "/assets/showcase/en-papers-full.webm"
    },
    "result": {
     "kind": "papers",
-    "file": "papers/table.md",
+    "file": "papers_summary.md",
     "folders": [
      {
       "name": "contracts",
       "files": [
-       "lease-agreement-rentals-co-2025-2026.txt",
-       "service-agreement-brightads-2026-2027.txt"
+       "2025-01-01_lease_rentals-and-co_14-elm-st.txt",
+       "2026-10-01_service-agreement-14-26_brightads-agency.txt"
       ]
      },
      {
       "name": "invoices",
       "files": [
-       "invoice-2026-339-rentals-2026-12.txt",
-       "invoice-2291-greenline-2026-11.txt",
-       "invoice-2310-greenline-2026-12.txt",
-       "invoice-5521-quickvan-2026-11.txt",
-       "invoice-7710-citypower-2026-11.txt",
-       "invoice-a-5532-brightads-2026-12.txt"
+       "2026-11-02_invoice-2291_greenline-office-supply_412.60usd_due-2026-11-30.txt",
+       "2026-11_invoice-5521_quickvan-logistics_nov-2026_640usd_due-2026-12-10.txt",
+       "2026-11_invoice-7710_citypower-electric_nov-2026_286.40usd_due-2026-12-20.txt",
+       "2026-12-01_invoice-a-5532_brightads-agency_900usd_due-2026-12-05.txt",
+       "2026-12-04_invoice-2310_greenline-office-supply_1050usd_due-2027-01-04.txt",
+       "2026-12_invoice-2026-339_rentals-and-co_dec-2026-rent_2400usd_due-2026-12-01.txt"
       ]
      },
      {
       "name": "notices",
       "files": [
-       "notice-city-tax-q3-2026.txt"
+       "2026-12-25_notice_city-tax-office_q3-2026-sales-tax-return.txt"
       ]
      },
      {
       "name": "receipts",
       "files": [
-       "receipt-88-fixit-plumbing-2026-11-18.txt",
-       "receipt-flowerhub-2026-12-03.txt"
+       "2026-11-18_act-88_fixit-plumbing_water-heater_1180usd_paid.txt",
+       "2026-12-03_receipt_flowerhub-wholesale_peonies-eucalyptus_1940usd_paid.txt"
       ]
      }
     ],
     "table": {
-     "title": "table.md",
+     "title": "papers_summary.md",
      "head": [
-      "Who",
-      "What",
-      "Amount",
-      "Due date",
-      "Status"
+      "who",
+      "what",
+      "amount",
+      "due date",
+      "status"
      ],
      "rows": [
       [
        "Greenline Office Supply LLC",
-       "Invoice #2291 — A4 paper x20, toner x4 (2026-11-02)",
+       "Invoice 2291: paper A4 x20, toner x4",
        "$412.60",
        "2026-11-30",
        "overdue, 16 days"
       ],
       [
-       "Rentals & Co",
-       "Invoice 2026-339 — December 2026 rent, 14 Elm St",
+       "Rentals & Co (landlord)",
+       "Invoice 2026-339: rent for December 2026, 14 Elm St",
        "$2,400.00",
        "2026-12-01",
        "overdue, 15 days"
       ],
       [
        "BrightAds Agency",
-       "Invoice #A-5532 — December 2026 advertising services",
+       "Invoice A-5532: advertising services, December 2026",
        "$900.00",
        "2026-12-05",
        "overdue, 11 days"
       ],
       [
        "QuickVan Logistics",
-       "Invoice #5521 — November 2026 courier van rent",
+       "Invoice 5521: courier van rent, November 2026",
        "$640.00",
        "2026-12-10",
        "overdue, 6 days"
       ],
       [
        "CityPower Electric",
-       "Invoice #7710 — November 2026 electricity, 14 Elm St",
+       "Invoice 7710: electricity, November 2026",
        "$286.40",
        "2026-12-20",
-       "upcoming, in 4 days"
+       "due in 4 days"
       ],
       [
        "City Tax Office",
-       "Notice — Q3 2026 quarterly sales tax return (5% per month late penalty)",
+       "Notice: Q3 2026 quarterly sales tax return; late filing penalty 5% per month",
        "not stated",
        "2026-12-25",
-       "upcoming, in 9 days"
+       "due in 9 days"
       ],
       [
        "Greenline Office Supply LLC",
-       "Invoice #2310 — gift boxes x300 (2026-12-04)",
+       "Invoice 2310: gift boxes x300",
        "$1,050.00",
        "2027-01-04",
-       "upcoming, in 19 days"
-      ],
-      [
-       "Rentals & Co",
-       "Lease agreement — 14 Elm St, 62 sq m, term 2025-01-01 to 2026-12-31",
-       "$2,400.00 / month",
-       "1st of each month",
-       "active; renewal request deadline 2026-12-01 has passed"
-      ],
-      [
-       "BrightAds Agency",
-       "Service agreement No. 14/26 — valid 2026-10-01 to 2027-09-30",
-       "$900.00 / month",
-       "5th of each month",
-       "active"
+       "due in 19 days"
       ],
       [
        "FixIt Plumbing",
-       "Act of completed works #88 — water heater replacement (2026-11-18)",
+       "Act of completed works 88: water heater replacement, shop",
        "$1,180.00",
-       "—",
+       "paid 2026-11-18",
        "paid in full"
       ],
       [
        "FlowerHub Wholesale",
-       "Receipt — peonies 200 stems, eucalyptus 50 (2026-12-03)",
+       "Receipt: peonies 200 stems, eucalyptus 50",
        "$1,940.00",
-       "—",
+       "paid 2026-12-03",
        "paid by card"
+      ],
+      [
+       "Rentals & Co (landlord)",
+       "Lease agreement: 14 Elm St, 62 sq m, 2025-01-01 to 2026-12-31; renewal notice was due 2026-12-01",
+       "$2,400.00 / month",
+       "1st of each month; term ends 2026-12-31",
+       "active; renewal deadline passed"
+      ],
+      [
+       "BrightAds Agency",
+       "Service agreement 14/26: 2026-10-01 to 2027-09-30",
+       "$900.00 / month",
+       "5th of each month; valid to 2027-09-30",
+       "active"
       ]
      ],
      "overdue": [
@@ -577,10 +645,12 @@
       1140.53,
       1432.42
      ]
-    ]
+    ],
+    "webm": "/assets/showcase/en-landing.webm"
    },
    "full": {
-    "src": "/assets/showcase/en-landing-full.mp4"
+    "src": "/assets/showcase/en-landing-full.mp4",
+    "webm": "/assets/showcase/en-landing-full.webm"
    },
    "result": {
     "kind": "site",
@@ -601,23 +671,229 @@
  ],
  "ru": [
   {
-   "id": "papers",
-   "folder": "бумаги",
-   "prompt": "Разберись с бумагами во входящих: разложи по папкам, дай файлам понятные имена и сделай таблицу (кто, что, сумма, срок оплаты). Сегодня 16 декабря 2026 — скажи, что просрочено и что скоро.",
+   "id": "deck",
+   "folder": "пион-итоги",
+   "prompt": "Сделай презентацию к пятничной встрече по заметкам из заметки.md. 6-8 слайдов, красиво и аккуратно, файлом .pptx.",
    "model": "DeepSeek V4.1 Flash",
    "effort": "max",
-   "ui": "Kvist Space",
-   "seconds": 295.8,
-   "cost": "$0.034",
+   "ui": "Kvist Glass",
+   "seconds": 1531.9,
+   "cost": "$0.143",
    "clip": {
-    "src": "/assets/showcase/ru-papers.mp4",
-    "poster": "/assets/showcase/ru-papers.jpg",
+    "src": "/assets/showcase/ru-deck.mp4",
+    "webm": "/assets/showcase/ru-deck.webm",
+    "poster": "/assets/showcase/ru-deck.jpg",
     "w": 1440,
     "h": 900,
     "typeAt": 1.2,
-    "enterAt": 4.7,
-    "doneAt": 11.7,
-    "duration": 15.7,
+    "enterAt": 11.32,
+    "doneAt": 31.82,
+    "duration": 35.82,
+    "input": [
+     0.42,
+     0.5
+    ],
+    "work": [
+     0.6,
+     0.45
+    ],
+    "latest": [
+     0.36,
+     0.77
+    ],
+    "answer": [
+     0.12,
+     0.075
+    ],
+    "beats": [
+     {
+      "at": 12.28,
+      "t": 60.5,
+      "kind": "read_file",
+      "label": "читает заметки.md"
+     },
+     {
+      "at": 15.58,
+      "t": 198.5,
+      "kind": "run_shell",
+      "label": "Проверить python-pptx +1"
+     },
+     {
+      "at": 18.88,
+      "t": 332.7,
+      "kind": "generate_image",
+      "label": "рисует картинку assets/peony"
+     },
+     {
+      "at": 22.18,
+      "t": 687.7,
+      "kind": "write_file",
+      "label": "пишет build_deck.py"
+     },
+     {
+      "at": 25.48,
+      "t": 840.4,
+      "kind": "read_multiple_files",
+      "label": "читает preview/slide-5.png +3"
+     },
+     {
+      "at": 28.78,
+      "t": 1175.9,
+      "kind": "run_shell",
+      "label": "Пересобрать презентацию и отрендерить заново"
+     }
+    ],
+    "clock": [
+     [
+      11.32,
+      12.02,
+      0.0,
+      59.89
+     ],
+     [
+      12.02,
+      14.62,
+      59.89,
+      65.99
+     ],
+     [
+      14.62,
+      15.32,
+      65.99,
+      197.93
+     ],
+     [
+      15.32,
+      17.92,
+      197.93,
+      204.03
+     ],
+     [
+      17.92,
+      18.62,
+      204.03,
+      332.1
+     ],
+     [
+      18.62,
+      21.22,
+      332.1,
+      338.2
+     ],
+     [
+      21.22,
+      21.92,
+      338.2,
+      687.15
+     ],
+     [
+      21.92,
+      24.52,
+      687.15,
+      693.25
+     ],
+     [
+      24.52,
+      25.22,
+      693.25,
+      839.78
+     ],
+     [
+      25.22,
+      27.82,
+      839.78,
+      845.88
+     ],
+     [
+      27.82,
+      28.52,
+      845.88,
+      1175.35
+     ],
+     [
+      28.52,
+      31.12,
+      1175.35,
+      1181.45
+     ],
+     [
+      31.12,
+      31.82,
+      1181.45,
+      1531.89
+     ]
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/ru-deck-full.mp4",
+    "webm": "/assets/showcase/ru-deck-full.webm"
+   },
+   "result": {
+    "kind": "slides",
+    "file": "Пион — итоги 3 квартала.pptx",
+    "images": [
+     {
+      "src": "/assets/showcase/ru-deck-slide-1.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-2.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-3.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-4.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-5.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-6.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-7.webp",
+      "w": 1467,
+      "h": 825
+     },
+     {
+      "src": "/assets/showcase/ru-deck-slide-8.webp",
+      "w": 1467,
+      "h": 825
+     }
+    ]
+   }
+  },
+  {
+   "id": "report",
+   "folder": "продажи-кофеен",
+   "prompt": "Каждый понедельник я полдня руками свожу отчёт по продажам из этих выгрузок. Автоматизируй: одна команда, и готов отчёт.xlsx — итоги по точкам, по неделям, топ товаров и график.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Space",
+   "seconds": 775.2,
+   "cost": "$0.080",
+   "clip": {
+    "src": "/assets/showcase/ru-report.mp4",
+    "webm": "/assets/showcase/ru-report.webm",
+    "poster": "/assets/showcase/ru-report.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 15.6,
+    "doneAt": 32.8,
+    "duration": 36.8,
     "input": [
      0.3,
      0.607
@@ -626,126 +902,405 @@
      0.36,
      0.5
     ],
+    "latest": [
+     0.14,
+     0.84
+    ],
     "answer": [
      0.76,
      0.446
+    ],
+    "beats": [
+     {
+      "at": 16.56,
+      "t": 87.2,
+      "kind": "read_multiple_files",
+      "label": "читает ПРОЧТИ.txt +5"
+     },
+     {
+      "at": 19.86,
+      "t": 211.6,
+      "kind": "run_shell",
+      "label": "проверить python и openpyxl"
+     },
+     {
+      "at": 23.16,
+      "t": 320.2,
+      "kind": "write_file",
+      "label": "пишет report.py"
+     },
+     {
+      "at": 26.46,
+      "t": 541.3,
+      "kind": "run_shell",
+      "label": "пересобрать и снова отрендерить отчёт"
+     },
+     {
+      "at": 29.76,
+      "t": 739.0,
+      "kind": "run_shell",
+      "label": "проверить текст всех страниц pdf"
+     }
+    ],
+    "clock": [
+     [
+      15.6,
+      16.3,
+      0.0,
+      86.62
+     ],
+     [
+      16.3,
+      18.9,
+      86.62,
+      92.72
+     ],
+     [
+      18.9,
+      19.6,
+      92.72,
+      211.02
+     ],
+     [
+      19.6,
+      22.2,
+      211.02,
+      217.12
+     ],
+     [
+      22.2,
+      22.9,
+      217.12,
+      319.64
+     ],
+     [
+      22.9,
+      25.5,
+      319.64,
+      325.74
+     ],
+     [
+      25.5,
+      26.2,
+      325.74,
+      540.68
+     ],
+     [
+      26.2,
+      28.8,
+      540.68,
+      546.78
+     ],
+     [
+      28.8,
+      29.5,
+      546.78,
+      738.42
+     ],
+     [
+      29.5,
+      32.1,
+      738.42,
+      744.52
+     ],
+     [
+      32.1,
+      32.8,
+      744.52,
+      775.16
+     ]
     ]
    },
    "full": {
-    "src": "/assets/showcase/ru-papers-full.mp4"
+    "src": "/assets/showcase/ru-report-full.mp4",
+    "webm": "/assets/showcase/ru-report-full.webm"
+   },
+   "result": {
+    "kind": "sheet",
+    "file": "отчёт.xlsx",
+    "images": [
+     {
+      "src": "/assets/showcase/ru-report-sheet-1.webp",
+      "w": 612,
+      "h": 237
+     },
+     {
+      "src": "/assets/showcase/ru-report-sheet-2.webp",
+      "w": 699,
+      "h": 260
+     },
+     {
+      "src": "/assets/showcase/ru-report-sheet-3.webp",
+      "w": 815,
+      "h": 305
+     },
+     {
+      "src": "/assets/showcase/ru-report-sheet-4.webp",
+      "w": 1024,
+      "h": 548
+     }
+    ],
+    "tabs": [
+     "Итоги по точкам",
+     "По неделям",
+     "Топ товаров",
+     "График"
+    ]
+   }
+  },
+  {
+   "id": "papers",
+   "folder": "бумаги",
+   "prompt": "Разберись с бумагами во входящих: разложи по папкам, дай файлам понятные имена и сделай таблицу (кто, что, сумма, срок оплаты). Сегодня 16 декабря 2026 — скажи, что просрочено и что скоро.",
+   "model": "DeepSeek V4.1 Flash",
+   "effort": "max",
+   "ui": "Kvist Space",
+   "seconds": 182.0,
+   "cost": "$0.038",
+   "clip": {
+    "src": "/assets/showcase/ru-papers.mp4",
+    "webm": "/assets/showcase/ru-papers.webm",
+    "poster": "/assets/showcase/ru-papers.jpg",
+    "w": 1440,
+    "h": 900,
+    "typeAt": 1.2,
+    "enterAt": 18.24,
+    "doneAt": 30.74,
+    "duration": 34.74,
+    "input": [
+     0.3,
+     0.607
+    ],
+    "work": [
+     0.36,
+     0.5
+    ],
+    "latest": [
+     0.14,
+     0.84
+    ],
+    "answer": [
+     0.76,
+     0.446
+    ],
+    "beats": [
+     {
+      "at": 19.2,
+      "t": 11.9,
+      "kind": "read_multiple_files",
+      "label": "читает входящие/download.txt +11"
+     },
+     {
+      "at": 22.5,
+      "t": 148.1,
+      "kind": "run_shell",
+      "label": "разложить входящие по папкам и переименовать"
+     },
+     {
+      "at": 22.75,
+      "t": 151.1,
+      "kind": "write_file",
+      "label": "пишет таблица.md"
+     },
+     {
+      "at": 26.44,
+      "t": 155.1,
+      "kind": "read_file",
+      "label": "читает таблица.md"
+     }
+    ],
+    "clock": [
+     [
+      18.24,
+      18.94,
+      0.0,
+      11.35
+     ],
+     [
+      18.94,
+      21.54,
+      11.35,
+      17.45
+     ],
+     [
+      21.54,
+      22.24,
+      17.45,
+      147.49
+     ],
+     [
+      22.24,
+      24.84,
+      147.49,
+      153.59
+     ],
+     [
+      24.84,
+      27.44,
+      153.59,
+      156.64
+     ],
+     [
+      27.44,
+      30.04,
+      156.64,
+      160.61
+     ],
+     [
+      30.04,
+      30.74,
+      160.61,
+      182.05
+     ]
+    ]
+   },
+   "full": {
+    "src": "/assets/showcase/ru-papers-full.mp4",
+    "webm": "/assets/showcase/ru-papers-full.webm"
    },
    "result": {
     "kind": "papers",
-    "file": "таблица_платежей.md",
+    "file": "таблица.md",
     "folders": [
      {
       "name": "договоры",
       "files": [
-       "2025-01-01_договор-аренды_аренда-плюс_ленина-14_до-2026-12-31.txt",
-       "2026-10-01_договор-услуг-14-26_яркая-реклама_до-2027-09-30.txt"
+       "договор аренды — Аренда-Плюс — Ленина 14 — до 31.12.2026.txt",
+       "договор услуг № 14-26 — Яркая реклама — до 30.09.2027.txt"
       ]
      },
      {
       "name": "налоги",
       "files": [
-       "требование_ифнс-7_усн-2026_аванс-до-2026-10-28_декларация-до-2027-04-25.txt"
+       "требование ИФНС — УСН — аванс за 9 месяцев не уплачен — до 28.10.2026.txt"
       ]
      },
      {
       "name": "оплачено",
       "files": [
-       "2026-11-18_акт-88_гаврилов-сантехника_89000_оплачено.txt",
-       "2026-12-03_чек_флорахаб_147300_оплачено.txt"
+       "акт № 88 — Гаврилов — замена водонагревателя — 89 000 ₽ — оплачено.txt",
+       "кассовый чек — ФлораХаб — пионы и эвкалипт — 147 300 ₽ — оплачено.txt"
       ]
      },
      {
       "name": "счета",
       "files": [
-       "2026-11-02_счёт-2291_канцлайн_31450_до-2026-11-30.txt",
-       "2026-11_счёт-5521_быстровэн_48600_до-2026-12-10.txt",
-       "2026-11_счёт-7710_горэнергосбыт_21760-40_до-2026-12-20.txt",
-       "2026-12-01_счёт-Р-5532_яркая-реклама_68000_до-2026-12-05.txt",
-       "2026-12-04_счёт-2310_канцлайн_79800_до-2027-01-04.txt",
-       "2026-12_счёт-2026-339_аренда-плюс_180000_до-2026-12-01.txt"
+       "счёт № 2026-339 — Аренда-Плюс — 180 000 ₽ — до 01.12.2026.txt",
+       "счёт № 2291 — Канцлайн — 31 450 ₽ — до 30.11.2026.txt",
+       "счёт № 2310 — Канцлайн — 79 800 ₽ — до 04.01.2027.txt",
+       "счёт № 5521 — БыстроВэн — 48 600 ₽ — до 10.12.2026.txt",
+       "счёт № 7710 — Горэнергосбыт — 21 760,40 ₽ — до 20.12.2026.txt",
+       "счёт № Р-5532 — Яркая реклама — 68 000 ₽ — до 05.12.2026.txt"
       ]
      }
     ],
     "table": {
-     "title": "таблица_платежей.md",
+     "title": "таблица.md",
      "head": [
       "Кто",
       "Что",
       "Сумма",
       "Срок оплаты",
-      "Статус на 16.12.2026"
+      "Статус"
      ],
      "rows": [
       [
-       "ИФНС № 7 по г. Москве",
-       "Авансовый платёж по УСН за 9 месяцев 2026 (требование)",
-       "сумма не указана",
-       "28.10.2026",
-       "просрочено на 49 дней, не уплачен, начисляются пени"
-      ],
-      [
        "ООО «Канцлайн»",
-       "Счёт № 2291: бумага А4 x 20, картриджи x 4",
+       "бумага А4 (20 шт.) и картриджи (4 шт.), счёт № 2291 от 02.11.2026",
        "31 450,00 ₽",
        "30.11.2026",
        "просрочено на 16 дней"
       ],
       [
        "ООО «Аренда-Плюс»",
-       "Счёт № 2026-339: аренда за декабрь 2026, ул. Ленина, 14",
+       "аренда помещения за декабрь 2026, счёт № 2026-339",
        "180 000,00 ₽",
        "01.12.2026",
        "просрочено на 15 дней"
       ],
       [
        "ООО «Яркая реклама»",
-       "Счёт № Р-5532: рекламные услуги, декабрь 2026",
+       "рекламные услуги за декабрь 2026, счёт № Р-5532 от 01.12.2026",
        "68 000,00 ₽",
        "05.12.2026",
        "просрочено на 11 дней"
       ],
       [
        "ООО «БыстроВэн»",
-       "Счёт № 5521: аренда курьерского фургона, ноябрь 2026",
+       "аренда курьерского фургона за ноябрь 2026, счёт № 5521",
        "48 600,00 ₽",
        "10.12.2026",
        "просрочено на 6 дней"
       ],
       [
        "ПАО «Горэнергосбыт»",
-       "Счёт № 7710: ноябрь 2026, лицевой счёт, ул. Ленина, 14",
+       "электроэнергия за ноябрь 2026, счёт № 7710",
        "21 760,40 ₽",
        "20.12.2026",
-       "срок через 4 дня"
+       "через 4 дня"
       ],
       [
        "ООО «Канцлайн»",
-       "Счёт № 2310: подарочные коробки x 300",
+       "подарочные коробки, 300 шт., счёт № 2310 от 04.12.2026",
        "79 800,00 ₽",
        "04.01.2027",
-       "срок через 19 дней"
+       "через 19 дней"
       ],
       [
        "Кто",
        "Что",
        "Сумма",
-       "Дата"
+       "Срок оплаты",
+       "Статус"
       ],
       [
-       "ИП Гаврилов (сантехника)",
-       "Акт № 88: замена водонагревателя в магазине",
+       "ИФНС № 7 по г. Москве",
+       "авансовый платёж по УСН за 9 месяцев 2026",
+       "в требовании не указана",
+       "28.10.2026",
+       "не уплачен, просрочено на 49 дней, начисляются пени"
+      ],
+      [
+       "Кто",
+       "Что",
+       "Сумма",
+       "Срок оплаты",
+       "Статус"
+      ],
+      [
+       "ООО «Аренда-Плюс»",
+       "договор аренды помещения, ул. Ленина, 14, 62 кв. м",
+       "180 000,00 ₽ в месяц",
+       "ежемесячно до 1-го числа",
+       "действует до 31.12.2026; уведомить о продлении нужно было до 01.12.2026 — просрочено"
+      ],
+      [
+       "ООО «Яркая реклама»",
+       "договор оказания услуг № 14/26 от 01.10.2026",
+       "68 000,00 ₽ в месяц",
+       "ежемесячно до 5-го числа",
+       "действует до 30.09.2027"
+      ],
+      [
+       "Кто",
+       "Что",
+       "Сумма",
+       "Срок оплаты",
+       "Статус"
+      ],
+      [
+       "ИП Гаврилов",
+       "замена водонагревателя в магазине, акт № 88 от 18.11.2026",
        "89 000,00 ₽",
-       "18.11.2026, оплачено полностью"
+       "—",
+       "оплачено полностью"
       ],
       [
        "Оптовая база «ФлораХаб»",
-       "Кассовый чек: пионы 200 шт., эвкалипт 50 шт.",
+       "пионы 200 шт., эвкалипт 50 шт., кассовый чек от 03.12.2026",
        "147 300,00 ₽",
-       "03.12.2026, оплата картой"
+       "—",
+       "оплачено картой"
       ]
      ],
      "overdue": [
@@ -753,7 +1308,8 @@
       1,
       2,
       3,
-      4
+      7,
+      9
      ]
     }
    }
@@ -909,10 +1465,12 @@
       1051.37,
       1129.07
      ]
-    ]
+    ],
+    "webm": "/assets/showcase/ru-landing.webm"
    },
    "full": {
-    "src": "/assets/showcase/ru-landing-full.mp4"
+    "src": "/assets/showcase/ru-landing-full.mp4",
+    "webm": "/assets/showcase/ru-landing-full.webm"
    },
    "result": {
     "kind": "site",
