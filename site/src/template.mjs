@@ -305,9 +305,8 @@ function stage(t, scenes) {
             ${winBar(`kvist — ${first.folder}`)}
             <div class="win-body">
               <video class="clip" data-clip muted playsinline preload="auto"
-                     src="${esc(first.clip.src)}" data-src="${esc(first.clip.src)}"
                      poster="${esc(first.clip.poster)}" width="${first.clip.w}" height="${first.clip.h}"
-                     aria-hidden="true"></video>
+                     aria-hidden="true">${sources(first.clip)}</video>
             </div>
           </div>
           <div class="win win-res" data-res hidden>
@@ -343,6 +342,11 @@ function stage(t, scenes) {
     </div>`;
 }
 
+/** WebM first: the Firefox family always plays VP9, and Waterfox has no H.264 at all.
+    The browser takes the first source it can play. */
+const sources = (clip) =>
+  `${clip.webm ? `<source src="${esc(clip.webm)}" type="video/webm">` : ""}<source src="${esc(clip.src)}" type="video/mp4">`;
+
 /* -- the run viewer: the whole recording, the prompt to copy, the model ---- */
 
 function runDialog(t) {
@@ -374,6 +378,7 @@ function runAttrs(t, scene) {
     `data-run-open`,
     `data-scene="${esc(scene.id)}"`,
     `data-video="${esc(scene.full.src)}"`,
+    `data-video-webm="${esc(scene.full.webm ?? "")}"`,
     `data-poster="${esc(scene.clip.poster)}"`,
     `data-prompt="${esc(scene.prompt)}"`,
     `data-model="${esc(`${scene.model} · ${scene.effort}`)}"`,
@@ -664,8 +669,10 @@ ${header({ t, home: t.dir, rail })}
     <div class="wrap hero-grid">
       <div class="hero-copy">
         ${heroTitle(t, scenes)}
-        <ol class="story" data-story aria-hidden="true"></ol>
-        <p class="hero-sub">${esc(t.hero.sub)}</p>
+        <div class="hero-say">
+          <ol class="story" data-story aria-hidden="true"></ol>
+          <p class="hero-sub">${esc(t.hero.sub)}</p>
+        </div>
         <div class="hero-cta">
           <a class="btn not-phone" href="#install">${esc(t.hero.ctaInstall)}</a>
           <a class="btn only-phone" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.hero.phoneCloud)}</a>

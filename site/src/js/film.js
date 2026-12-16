@@ -73,6 +73,8 @@ export function mountFilm(root, { reducedMotion }) {
     cam.rate = rate;
   }
 
+  let lastDesk = "";
+  let lastPtr = "";
   function render(dt) {
     if (ptr.tween) {
       const tw = ptr.tween;
@@ -101,8 +103,12 @@ export function mountFilm(root, { reducedMotion }) {
     const halfH = viewH / (2 * s);
     const x = halfW >= W / 2 ? W / 2 : clamp(cam.x, halfW, W - halfW);
     const y = halfH >= H / 2 ? H / 2 : clamp(cam.y, halfH, H - halfH);
-    desk.style.transform = `translate3d(${viewW / 2 - x * s}px, ${viewH / 2 - y * s}px, 0) scale(${s})`;
-    pointerEl.style.transform = `translate3d(${ptr.x}px, ${ptr.y}px, 0)`;
+    // A camera at rest writes nothing: an unchanged transform would still be composited anew
+    // every frame, which a slow machine feels as stutter in the recording under it.
+    const deskT = `translate3d(${(viewW / 2 - x * s).toFixed(1)}px, ${(viewH / 2 - y * s).toFixed(1)}px, 0) scale(${s.toFixed(4)})`;
+    if (deskT !== lastDesk) desk.style.transform = lastDesk = deskT;
+    const ptrT = `translate3d(${ptr.x.toFixed(1)}px, ${ptr.y.toFixed(1)}px, 0)`;
+    if (ptrT !== lastPtr) pointerEl.style.transform = lastPtr = ptrT;
   }
 
   let last = performance.now();
@@ -146,16 +152,23 @@ export function mountFilm(root, { reducedMotion }) {
     });
   }
 
-  /** Resolves when the recording reaches `t` seconds (or ends). */
+  /** Resolves when the recording reaches `t` seconds (or ends). A recording that stops
+      moving for STALL ms of unpaused time counts as ended: a browser that cannot play it
+      must see the scene go on over the poster, not a film frozen at its first step. */
+  const STALL = 5000;
   function at(mine, t) {
+    let seen = video.currentTime;
+    let still = 0;
     return new Promise((resolve, reject) => {
-      const tick = () => {
+      const tick = (dt) => {
         if (mine !== token) {
           waiters.delete(tick);
           reject(new Cancelled());
           return;
         }
-        if (video.currentTime >= t || video.ended) {
+        still = video.currentTime === seen ? still + dt : 0;
+        seen = video.currentTime;
+        if (video.currentTime >= t || video.ended || still > STALL) {
           waiters.delete(tick);
           resolve();
         }
@@ -369,11 +382,16 @@ export function mountFilm(root, { reducedMotion }) {
     ptr.tween = null;
   }
 
+  /** The clip in a format this browser plays: VP9 where it can, H.264 otherwise. */
+  const webm = video.canPlayType('video/webm; codecs="vp9"') !== "";
+  const pick = (clip) => new URL(webm && clip.webm ? clip.webm : clip.src, location.href).href;
+
   function load(scene) {
-    if (video.dataset.src !== scene.clip.src) {
-      video.dataset.src = scene.clip.src;
+    const want = pick(scene.clip);
+    if (video.currentSrc !== want && video.dataset.src !== want) {
+      video.dataset.src = want;
       video.poster = scene.clip.poster;
-      video.src = scene.clip.src;
+      video.src = want;
     }
     if (video.readyState >= 3) return Promise.resolve();
     return new Promise((resolve) => {
@@ -506,7 +524,7 @@ export function mountFilm(root, { reducedMotion }) {
   const setPaused = (value) => {
     paused = value;
     if (value) video.pause();
-    else if (video.dataset.src && !video.ended) video.play().catch(() => {});
+    else if (video.currentSrc && !video.ended) video.play().catch(() => {});
     last = performance.now();
   };
   let visible = false;

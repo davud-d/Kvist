@@ -160,17 +160,20 @@
 }
 .rotor-line.on { opacity: 1; transform: none; }
 .rotor-line.out { opacity: 0; transform: translateY(-.35em); }
-/* The run's key moments as the film reaches them, with the run's own clock: the newest
-   is bright, the older ones step back. Four lines are kept, so nothing below jumps. */
+/* The paragraph and the run's key moments share one place: the paragraph until the film
+   reaches its first moment, then the moments with the run's own clock, the newest bright.
+   Both sit in the same cell, so nothing below moves and nothing leaves a gap. */
+.hero-say { display: grid; margin-top: var(--s-5); }
+.hero-say > * { grid-area: 1 / 1; transition: opacity var(--dur-3) var(--ease); }
 .story {
   display: grid;
   align-content: start;
   gap: 2px;
-  min-height: calc(4 * 1.75em + 6px);
-  margin-top: var(--s-5);
-  font-size: var(--t-15);
+  font-size: var(--t-16);
   line-height: 1.75;
 }
+.story:empty { opacity: 0; }
+.story:not(:empty) + .hero-sub { opacity: 0; }
 .no-js .story { display: none; }
 .story li {
   display: grid;
@@ -186,7 +189,6 @@
 .story time { color: var(--acc); font-variant-numeric: tabular-nums; }
 .story span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hero-sub {
-  margin-top: var(--s-5);
   max-width: 30em;
   color: var(--tx-2);
   font-size: var(--t-20);
@@ -901,8 +903,8 @@
   .hero-copy { display: contents; }
   .hero-title { order: 1; font-size: clamp(32px, 9.6vw, 44px); }
   .stage { order: 2; margin-top: var(--s-5); }
-  .story { order: 3; }
-  .hero-sub { order: 4; font-size: var(--t-18); }
+  .hero-say { order: 3; }
+  .hero-sub { font-size: var(--t-18); }
   .hero-cta { order: 5; margin-top: var(--s-5); }
   .share { order: 6; }
   .hero-facts { order: 7; }

@@ -147,10 +147,15 @@ def segments(tl: dict, work: list[tuple[float, float, float]], hold: float) -> t
 
 
 def encode(raw: Path, graph: str, out: Path, crf: int) -> None:
-    if out.is_file() and out.stat().st_mtime > raw.stat().st_mtime:
+    """The clip twice: VP9 in WebM, which every Firefox plays (Waterfox has no H.264 at all and
+    froze the film on its first frame), and H.264 in MP4 for Safari and older phones."""
+    webm = out.with_suffix(".webm")
+    if webm.is_file() and webm.stat().st_mtime > raw.stat().st_mtime:
         return  # already cut from this recording; encoding is the slow part
     ff("-i", str(raw), "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "slow",
        "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(out))
+    ff("-i", str(out), "-c:v", "libvpx-vp9", "-crf", str(crf + 6), "-b:v", "0", "-row-mt", "1",
+       "-cpu-used", "4", "-deadline", "good", "-an", str(webm))
 
 
 def webp(src: Path, dst: Path, width: int, quality: int = 82, trim: bool = False) -> dict:
@@ -279,10 +284,10 @@ def build(lang: str, run: dict) -> dict:
         "ui": "Kvist Glass" if tl["frontend"] == "glass" else "Kvist Space",
         "seconds": round(tl["done"] - tl["enter"], 1),
         "cost": f"${cost:.3f}" if cost else None,
-        "clip": {"src": f"{WEB}/{key}.mp4", "poster": f"{WEB}/{key}.jpg", "w": CLIP_W, "h": CLIP_H, **timing, **points,
+        "clip": {"src": f"{WEB}/{key}.mp4", "webm": f"{WEB}/{key}.webm", "poster": f"{WEB}/{key}.jpg", "w": CLIP_W, "h": CLIP_H, **timing, **points,
                  "beats": [{**beat, "at": round(timing["enterAt"] + beat["at"], 2)} for beat in beats],
                  "clock": [[round(timing["enterAt"] + a, 2), round(timing["enterAt"] + b, 2), r0, r1] for a, b, r0, r1 in clock]},
-        "full": {"src": f"{WEB}/{key}-full.mp4"},
+        "full": {"src": f"{WEB}/{key}-full.mp4", "webm": f"{WEB}/{key}-full.webm"},
         "result": result,
     }
 

@@ -168,7 +168,7 @@ function setupRunViewer(film) {
     field("cost-row").hidden = !d.cost;
     copy.textContent = copy.dataset.label;
     video.poster = d.poster;
-    video.src = d.video;
+    video.src = d.videoWebm && video.canPlayType('video/webm; codecs="vp9"') ? d.videoWebm : d.video;
     film?.pause();
     dialog.showModal();
     video.play().catch(() => {});
@@ -240,7 +240,7 @@ if (filmRoot) {
   filmRoot.addEventListener("film:scene", ({ detail }) => {
     const source = document.querySelector(`.results [data-run-open][data-scene="${ids[detail.index]}"]`);
     if (!heroLink || !source) return;
-    for (const name of ["scene", "video", "poster", "prompt", "model", "ui", "time", "cost"]) {
+    for (const name of ["scene", "video", "videoWebm", "poster", "prompt", "model", "ui", "time", "cost"]) {
       heroLink.dataset[name] = source.dataset[name];
     }
     heroLink.href = source.href;
