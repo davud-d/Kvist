@@ -462,6 +462,48 @@ def test_run_shell_forwards_active_role_to_terminal(tmp_path, monkeypatch):
     assert executor.active_role == "coder"
 
 
+@pytest.mark.parametrize(
+    "command,expected,stderr",
+    [
+        # As the parser splits "ls x 2>&1 | tail -3" and "ls x 2>/dev/null".
+        (["ls", "x", "2", ">&", "1", "|", "tail", "-3"], ["ls", "x", "|", "tail", "-3"], "no x"),
+        (["ls", "x", "2", ">", "/dev/null"], ["ls", "x"], ""),
+        (["ls", "x", "2>/dev/null"], ["ls", "x"], ""),
+        (["ls", "x", "2>&1"], ["ls", "x"], "no x"),
+    ],
+)
+def test_run_shell_accepts_the_two_harmless_stderr_redirections(tmp_path, monkeypatch, command, expected, stderr):
+    executor = SafeExecutor(tmp_path)
+    captured: dict = {}
+
+    def fake_run(command, cwd=None, timeout=None, role="coder", **kwargs):
+        captured["command"] = command
+        return TerminalResult(command=command, returncode=2, stdout="", stderr="no x")
+
+    monkeypatch.setattr(executor._terminal, "run", fake_run)
+
+    result = executor._run_shell(command)
+
+    assert captured["command"] == expected
+    assert result.data["stderr"] == stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["ls", ">", "out.txt"],
+        ["ls", "2", ">", "err.txt"],
+        ["ls", ">", "/dev/null", "2", ">&", "1"],
+        ["ls", "&>", "/dev/null"],
+    ],
+)
+def test_run_shell_still_refuses_every_other_redirection(tmp_path, command):
+    executor = SafeExecutor(tmp_path)
+
+    with pytest.raises(ExecutorError, match="shell operator"):
+        executor._run_shell(command)
+
+
 # ── Security regressions: .env, workspace boundary, symlink escape ──
 
 def test_env_write_and_replace_still_blocked(tmp_path):

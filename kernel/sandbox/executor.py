@@ -63,6 +63,7 @@ from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApp
 from kernel.sandbox.delete_intent import asks_to_delete
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.git_guard import GitGuard
+from kernel.sandbox.terminal_rules import strip_stderr_redirects
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox import workspace_trust
@@ -2803,6 +2804,7 @@ class SafeExecutor:
         if timeout is not None and not isinstance(timeout, (int, float)):
             raise ExecutorError("run_shell.timeout must be a number")
 
+        command, drop_stderr = strip_stderr_redirects(command)
         command, cwd, rewrites = self._relativize_workspace_paths(command, cwd)
         path_note = _path_rewrite_note(rewrites)
 
@@ -2899,7 +2901,7 @@ class SafeExecutor:
                 "command": result.command,
                 "returncode": result.returncode,
                 "stdout": self._sanitize_internal_paths_in_text(result.stdout),
-                "stderr": self._sanitize_internal_paths_in_text(result.stderr),
+                "stderr": "" if drop_stderr else self._sanitize_internal_paths_in_text(result.stderr),
                 "timed_out": result.timed_out,
                 **({"path_note": path_note} if path_note else {}),
                 **({"port_note": port_note} if port_note else {}),

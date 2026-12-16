@@ -37,6 +37,39 @@ def split_chain(command: list[str]) -> tuple[list[list[str]], list[str]]:
     return segments, operators
 
 
+# The two stderr redirections models write out of habit ("pytest 2>&1 | tail", "ls x 2>/dev/null").
+# The result reports stderr on its own anyway, so 2>&1 changes nothing the model reads, and
+# 2>/dev/null only asks for that stderr to be left out. Refusing them cost runs whole retries;
+# every other redirection still writes or reads a file behind the path checks, and stays refused.
+_STDERR_MERGE = (("2>&1",), ("2", ">&", "1"))
+_STDERR_DROP = (("2>/dev/null",), ("2>", "/dev/null"), ("2", ">", "/dev/null"))
+
+
+def strip_stderr_redirects(command: list[str]) -> tuple[list[str], bool]:
+    """The command without 2>&1 and 2>/dev/null, and whether stderr is to be left out."""
+    kept: list[str] = []
+    drop_stderr = False
+    index = 0
+    while index < len(command):
+        merge = _redirect_at(command, index, _STDERR_MERGE)
+        drop = _redirect_at(command, index, _STDERR_DROP)
+        # The first token is the executable, never a redirection.
+        if index and (merge or drop):
+            drop_stderr = drop_stderr or bool(drop)
+            index += merge or drop
+            continue
+        kept.append(command[index])
+        index += 1
+    return kept, drop_stderr
+
+
+def _redirect_at(command: list[str], index: int, forms: tuple[tuple[str, ...], ...]) -> int:
+    for form in forms:
+        if tuple(command[index:index + len(form)]) == form:
+            return len(form)
+    return 0
+
+
 def chain_line(command: list[str]) -> str:
     """The line as sh runs it, and as the person and the classifier are shown it: operators bare, the rest quoted."""
     return " ".join(token if token in CHAIN_OPERATORS else shlex.quote(token) for token in command)

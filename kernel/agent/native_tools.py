@@ -41,6 +41,7 @@ _COMMAND: dict[str, Any] = {
     "description": (
         'One command line, e.g. "python -m pytest -q". Quote an argument with spaces as in sh; on Windows a backslash is a path separator, never an escape. '
         "Commands may be joined with | && || ; and each is checked and approved as if it ran alone. "
+        "2>&1 and 2>/dev/null are accepted (stderr is reported apart anyway; the second leaves it out). "
         "No other shell syntax: > >> < redirects, & background, $() and variables are rejected; "
         "every command starts in cwd, so cd does not carry over. "
         "Paths relative to cwd; git takes no global options such as -C."
