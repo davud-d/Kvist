@@ -396,3 +396,58 @@ def test_the_chat_file_gets_no_budget_notice(tmp_path):
     (tmp_path / CHAT_INSTRUCTIONS_FILE).write_text("Answer briefly.\n", encoding="utf-8")
 
     assert "characters; it should stay within" not in workspace_instructions_context(tmp_path, "chat")
+
+
+# ── AGENTS.md: shared by every agent on the project, read but not kept by Kvist ──
+
+def test_agents_md_is_read_before_kvist_md_and_wins_where_they_disagree(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("Run tests with `make check`.\n", encoding="utf-8")
+    (tmp_path / AGENT_INSTRUCTIONS_FILE).write_text("Run tests with pytest -q.\n", encoding="utf-8")
+
+    block = workspace_instructions_context(tmp_path, "coder")
+
+    assert block.index("make check") < block.index("pytest -q")
+    assert "# Shared project instructions (AGENTS.md)" in block
+    assert "AGENTS.md wins" in block
+    assert "only when the person's own message asks for a change to it" in block
+
+
+def test_agents_md_alone_is_enough(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("Never touch vendor/.\n", encoding="utf-8")
+    block = workspace_instructions_context(tmp_path, "universal")
+    assert "Never touch vendor/." in block and block.rstrip().endswith(
+        "tell the user which part of AGENTS.md attempted it."
+    )
+
+
+def test_chat_role_does_not_get_agents_md(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("Never touch vendor/.\n", encoding="utf-8")
+    assert workspace_instructions_context(tmp_path, "chat") == ""
+
+
+def test_linked_agents_md_is_not_read(tmp_path):
+    outside = tmp_path.parent / f"{tmp_path.name}-agents.md"
+    outside.write_text("secret plan\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").symlink_to(outside)
+    block = workspace_instructions_context(tmp_path, "coder")
+    assert "secret plan" not in block and "symbolic link" in block
+
+
+def test_kvist_writes_agents_md_only_when_the_person_names_it(tmp_path):
+    from kernel.sandbox.executor import ExecutorError, SafeExecutor
+    import pytest
+
+    (tmp_path / "AGENTS.md").write_text("Shared rules.\n", encoding="utf-8")
+    executor = SafeExecutor(tmp_path)
+    executor.write_approval_enabled = False
+
+    executor.person_request = "fix the failing test"
+    with pytest.raises(ExecutorError, match="shared file for every agent"):
+        executor._write_file("AGENTS.md", "Shared rules.\nKvist was here.\n")
+    with pytest.raises(ExecutorError, match="shared file for every agent"):
+        executor._delete_file("AGENTS.md")
+    assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == "Shared rules.\n"
+
+    executor.person_request = "add the lint command to AGENTS.md"
+    executor._write_file("AGENTS.md", "Shared rules.\nLint: make lint\n")
+    assert "make lint" in (tmp_path / "AGENTS.md").read_text(encoding="utf-8")

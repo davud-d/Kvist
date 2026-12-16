@@ -69,7 +69,7 @@ from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
 from kernel.config.user_config import get_saved_edit_mode, get_web_search_settings
-from kernel.context.system_context import AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE
+from kernel.context.system_context import AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE, SHARED_INSTRUCTIONS_FILE
 from kernel.sandbox.terminal import TerminalExecutor, TerminalError, _is_trusted_system_executable, is_hitl_active
 from kernel.sandbox.terminal_handoff import FOREGROUND_HANDOFF_SECONDS
 
@@ -1234,6 +1234,15 @@ class SafeExecutor:
         return target
 
     def _check_instruction_file_write(self, target: Path) -> None:
+        # AGENTS.md is read by every agent on the project, some maybe working right now: Kvist
+        # changes it only when the person's own message names it, never to keep her notes.
+        if target == self.workspace / SHARED_INSTRUCTIONS_FILE and \
+                SHARED_INSTRUCTIONS_FILE.casefold() not in (self.person_request or "").casefold():
+            raise ExecutorError(
+                f"{SHARED_INSTRUCTIONS_FILE} is the project's shared file for every agent working on it, and the "
+                "person's message does not ask to change it, so it was left as it is. Notes and lessons go in "
+                f"{AGENT_INSTRUCTIONS_FILE}; if {SHARED_INSTRUCTIONS_FILE} itself looks wrong, say so in your report."
+            )
         if not self.protect_instruction_files:
             return
         for name in (AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE):

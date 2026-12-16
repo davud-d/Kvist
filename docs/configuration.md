@@ -424,6 +424,13 @@ ask for approval; each is still recorded in the change journal and can be
 reverted, and a symbolic link named `KVIST.md` gets no exemption. You can edit
 the file by hand at any time. `KVIST-CHAT.md` is not touched by Kvist.
 
+`AGENTS.md` in the workspace root, the file many coding agents read, is quoted into
+the coder, reader, devops and universal prompts before `KVIST.md`, with the same
+bounds. Where the two disagree, `AGENTS.md` wins and Kvist says so. Other people
+and agents may be using it at the same time, so Kvist keeps her own notes in
+`KVIST.md` and does not edit `AGENTS.md`: a write or deletion of it goes through
+only when your own latest message names the file.
+
 The files are part of the project, so Kvist treats them as untrusted: they are
 quoted into the prompt as delimited data, with instructions around them that
 limit them to commands, layout and conventions. This makes a hostile file harder
