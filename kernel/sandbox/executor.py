@@ -1046,8 +1046,11 @@ class SafeExecutor:
             ) from error
         return target
 
-    def _canonical_read_target(self, target: Path) -> Path:
-        """Read-sink resolution that also accepts the configured read roots."""
+    def _canonical_read_target(self, target: Path, *, archive: bool = False) -> Path:
+        """Read-sink resolution that also accepts the configured read roots.
+
+        ``archive`` is passed only by a read_file of a compaction archive; see ``_compaction_archive_file``.
+        """
         try:
             canonical = target.resolve(strict=True)
         except (OSError, RuntimeError) as error:
@@ -1060,7 +1063,7 @@ class SafeExecutor:
                 "Access outside workspace is forbidden while reading a file"
             )
         if boundary == self.workspace:
-            return self._canonical_workspace_read_target(target)
+            return self._canonical_workspace_read_target(target, archive=archive)
         self._check_env_file(canonical)
         if is_secret_path(canonical):
             raise ExecutorError(
@@ -1068,8 +1071,12 @@ class SafeExecutor:
             )
         return canonical
 
-    def _canonical_workspace_read_target(self, target: Path) -> Path:
-        """Resolve a discovered file again at the read sink and enforce guards."""
+    def _canonical_workspace_read_target(self, target: Path, *, archive: bool = False) -> Path:
+        """Resolve a discovered file again at the read sink and enforce guards.
+
+        With ``archive`` a file inside ``.kvist/compact/`` passes the internal-directory rule; every
+        other guard still applies, and any other path under ``.kvist`` is still refused.
+        """
         try:
             canonical = target.resolve(strict=True)
         except (OSError, RuntimeError) as error:
@@ -1082,8 +1089,61 @@ class SafeExecutor:
             raise ExecutorError(
                 "Access outside workspace is forbidden while reading a file"
             ) from error
-        self._guard_internal_agent_path(target, canonical)
+        if not (archive and self._is_compaction_archive(canonical)):
+            self._guard_internal_agent_path(target, canonical)
         self._check_env_file(target)
+        self._check_env_file(canonical)
+        self._reject_unsafe_hardlink(canonical)
+        return canonical
+
+    def _is_compaction_archive(self, canonical: Path) -> bool:
+        """A regular file strictly below ``<workspace>/.kvist/compact/``, by its resolved path.
+
+        The names are compared as written, so a case variant of ".kvist" or "compact" is not it.
+        """
+        try:
+            parts = canonical.relative_to(self.workspace).parts
+        except ValueError:
+            return False
+        if len(parts) < 3 or parts[:2] != (self.internal_agent_dirname, "compact"):
+            return False
+        if self._inside_kvist_config(canonical):
+            return False
+        return canonical.is_file() and not canonical.is_symlink()
+
+    def _compaction_archive_file(self, user_path: str) -> Path | None:
+        """The resolved file when ``user_path`` names a compaction archive, else None.
+
+        A compaction leaves the originals of what it cut in ``.kvist/compact/`` and tells the agent to
+        read them, so read_file (and only it) may open them; everything else in ``.kvist`` stays closed.
+        The decision is on the resolved path, and the path as written must also have no ``..`` and no
+        symbolic link in any component below the workspace. None means "not an archive": the caller
+        takes the ordinary route, which refuses it as internal.
+        """
+        text = self._normalize_user_path(user_path).replace("\\", "/")
+        if not text or "\x00" in text:
+            return None
+        written = Path(text)
+        try:
+            relative = written.relative_to(self.workspace) if written.is_absolute() else written
+        except ValueError:
+            return None
+        parts = relative.parts
+        if ".." in parts or len(parts) < 3 or parts[:2] != (self.internal_agent_dirname, "compact"):
+            return None
+        current = self.workspace
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                return None
+        try:
+            canonical = current.resolve(strict=True)
+        except FileNotFoundError as error:
+            raise ExecutorError(f"File not found: {user_path}") from error
+        except (OSError, RuntimeError):
+            return None
+        if not self._is_compaction_archive(canonical):
+            return None
         self._check_env_file(canonical)
         self._reject_unsafe_hardlink(canonical)
         return canonical
@@ -1281,7 +1341,8 @@ class SafeExecutor:
     def _read_file(
         self, path: str, start_line: int | None = None, end_line: int | None = None
     ) -> ExecutionResult:
-        target = self._guard_env_file_access(path, read_only=True)
+        archive = self._compaction_archive_file(path)
+        target = archive or self._guard_env_file_access(path, read_only=True)
         self._refuse_declined_read(path, target)
 
         if not target.exists():
@@ -1295,10 +1356,12 @@ class SafeExecutor:
             content, truncated = self._safe_read_image(target), False
             read_data = {"content": content, "truncated": truncated, "image": True}
         elif start_line is None and end_line is None:
-            content, truncated = self._safe_read_text(target)
+            content, truncated = self._safe_read_text(target, archive=archive is not None)
             read_data: dict[str, Any] = {"content": content, "truncated": truncated}
         else:
-            read_data = self._safe_read_line_range(target, path, start_line or 1, end_line)
+            read_data = self._safe_read_line_range(
+                target, path, start_line or 1, end_line, archive=archive is not None
+            )
 
         return ExecutionResult(
             ok=True,
@@ -3906,11 +3969,11 @@ class SafeExecutor:
             raise ExecutorError(f"Cannot read image: {target.name}: {error}") from error
         return reader([image])
 
-    def _safe_read_text(self, target: Path) -> tuple[str, bool]:
+    def _safe_read_text(self, target: Path, *, archive: bool = False) -> tuple[str, bool]:
         from kernel.vision.vision import IMAGE_SUFFIXES
         if target.suffix.lower() in IMAGE_SUFFIXES:
             return self._safe_read_image(target), False
-        target = self._canonical_read_target(target)
+        target = self._canonical_read_target(target, archive=archive)
         size = target.stat().st_size
         try:
             # newline="" disables universal-newline translation: plain text
@@ -3937,7 +4000,7 @@ class SafeExecutor:
         )
 
     def _safe_read_line_range(
-        self, target: Path, path: str, start_line: int, end_line: int | None
+        self, target: Path, path: str, start_line: int, end_line: int | None, *, archive: bool = False
     ) -> dict[str, Any]:
         """Lines start_line..end_line (1-based, inclusive) plus the file's line count.
 
@@ -3945,7 +4008,7 @@ class SafeExecutor:
         search_code. The whole file is streamed to count its lines; only the
         requested lines are kept, up to max_read_chars.
         """
-        target = self._canonical_read_target(target)
+        target = self._canonical_read_target(target, archive=archive)
         kept: list[str] = []
         kept_chars = 0
         last_kept = start_line - 1
