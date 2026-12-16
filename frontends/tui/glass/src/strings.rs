@@ -201,7 +201,7 @@ pub const RU: Strings = Strings {
     helpers: "Помощницы",
     helper_name: "Помощница",
     thinking: "Думаю",
-    thought: "Думал",
+    thought: "Думала",
     seconds: "с",
     call_input: "Ввод",
     call_output: "Вывод",
