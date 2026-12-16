@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from rich.text import Text
 
-from kernel.tests.conftest import requires_posix
+from kernel.tests.conftest import AllowAllApprovals, requires_posix
 
 from kernel.sandbox import terminal as terminal_module
 from kernel.sandbox.approvals import TerminalApprovalGate
@@ -1076,6 +1076,18 @@ def test_a_project_venv_python_may_be_asked_its_version_and_nothing_more(tmp_pat
         executor._validate([".venv/bin/python", "-V", "x.py"])
     with pytest.raises(TerminalError, match="concrete workspace script"):
         executor._validate([".venv/bin/python"])
+
+
+@requires_posix
+def test_a_console_script_of_the_project_venv_runs(tmp_path):
+    # pip's #! names .venv/bin/python3: a verified venv launcher, not a system binary.
+    venv.create(tmp_path / ".venv", with_pip=True, symlinks=True)  # as `python -m venv` makes it
+    executor = TerminalExecutor(tmp_path, timeout=60, approvals=AllowAllApprovals())
+
+    result = executor.run([".venv/bin/pip", "--version"])
+
+    assert result.returncode == 0, result.stderr
+    assert "pip" in result.stdout
 
 
 def test_inline_python_stays_forbidden_for_other_interpreters(tmp_path):

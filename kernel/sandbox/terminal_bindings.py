@@ -347,7 +347,11 @@ class ExecutableBindingMixin:
         interpreter = Path(binding.resolved_path)
         self._check_resolved_sensitive_path(interpreter, "shebang interpreter")
         in_workspace = _is_relative_to(interpreter, self.workspace)
-        if not binding.trusted_system and not in_workspace and self._run_sandbox != "host":
+        # A console script a project's venv installed (.venv/bin/pip) names that venv's python,
+        # a verified launcher for a system interpreter: the same program `.venv/bin/python x.py`
+        # runs, so it is no reason to refuse the script.
+        verified_venv = binding.origin is ExecutableOrigin.VERIFIED_VENV
+        if not binding.trusted_system and not verified_venv and not in_workspace and self._run_sandbox != "host":
             raise HardDenyError(
                 "Hard security denial: shebang interpreter is outside trusted system "
                 "roots and the workspace"
