@@ -215,8 +215,8 @@ def test_no_changes_writes_nothing(agent, tmp_path, surgeon):
 
 
 def test_provider_error_midway_is_compaction_failed_with_nothing_on_disk(agent, tmp_path, surgeon):
-    surgeon([call("trim", item=3, keep=[[1, 1]], note="n")], RuntimeError("503 overloaded"))
-    with pytest.raises(CompactionFailed, match="503"):
+    surgeon([call("trim", item=3, keep=[[1, 1]], note="n")], RuntimeError("Error code: 400 - broken request"))
+    with pytest.raises(CompactionFailed, match="400"):
         run(agent, tmp_path)
     assert not (tmp_path / ".kvist" / "compact").exists()
 
@@ -575,3 +575,114 @@ def test_notice_does_not_claim_every_cut_is_marked():
     text = compaction_notice(_result(), "limit")
     assert "every cut is marked" not in text
     assert "may\nhave left no mark" in text and "index.txt lists every cut item" in text
+
+
+# ── notes, retries, redaction, runtime items ────────────────────────────────
+
+
+def test_a_note_may_not_cite_an_item_number(agent, tmp_path, surgeon):
+    fake = surgeon([
+        call("trim", item=3, keep=[[1, 2]], note="read again at #4"),
+        call("drop", items=[4], note="superseded by #3"),
+        call("trim", item=3, keep=[[1, 2]], note="fix for PR #135, see the later read"),
+    ])
+    result = run(agent, tmp_path)
+    first, second, third = fake.results(1)
+    assert "does not see item numbers" in first and "name the thing" in first
+    assert "does not see item numbers" in second
+    assert third.startswith("ok") and result.changes[3].note == "fix for PR #135, see the later read"
+    assert 4 not in result.changes
+
+
+def test_the_prompt_says_why_notes_do_not_cite_numbers():
+    prompt = compaction.load_compact_prompt()
+    assert "does not see the numbers" in prompt and "edited at #N" not in prompt
+    assert "runtime message" in prompt
+
+
+class _Status(Exception):
+    def __init__(self, text, status):
+        super().__init__(text)
+        self.status_code = status
+
+
+def test_a_transient_error_is_retried_whatever_its_wording(agent_factory, tmp_path, surgeon):
+    agent = agent_factory(fast_model="m", stream=False, max_retries=3, retry_base_delay=0)
+    fake = surgeon(
+        RuntimeError("Error code: 503 - Account authentication is unavailable"),
+        _Status("slow down", 429),
+        [call("trim", item=3, keep=[[1, 1]], note="n")],
+    )
+    result = run(agent, tmp_path)
+    assert len(fake.requests) == 4 and 3 in result.changes and result.calls == 2
+
+
+def test_retries_end_with_compaction_failed(agent_factory, tmp_path, surgeon):
+    agent = agent_factory(fast_model="m", stream=False, max_retries=3, retry_base_delay=0)
+    fake = surgeon(*[RuntimeError("Error code: 502 - bad gateway")] * 5)
+    with pytest.raises(CompactionFailed, match="502"):
+        run(agent, tmp_path)
+    assert len(fake.requests) == 3 and not (tmp_path / ".kvist" / "compact").exists()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _Status("invalid api key", 401),
+        _Status("bad request", 400),
+        _Status("Error code: 429 - insufficient credit", 429),
+        _Status("This model's maximum context length is 1000 tokens", 400),
+        RuntimeError("Error code: 404 - model not found"),
+    ],
+)
+def test_other_errors_are_not_retried(agent_factory, tmp_path, surgeon, error):
+    agent = agent_factory(fast_model="m", stream=False, max_retries=3, retry_base_delay=0)
+    fake = surgeon(error)
+    with pytest.raises(CompactionFailed):
+        run(agent, tmp_path)
+    assert len(fake.requests) == 1
+
+
+def test_escape_cancels_the_wait_between_retries(agent_factory, tmp_path, monkeypatch):
+    agent = agent_factory(fast_model="m", stream=False, max_retries=5, retry_base_delay=30)
+    attempts = []
+
+    def fail_and_press_escape(*_args, **_kwargs):
+        attempts.append(1)
+        agent._cancel_event.set()
+        raise RuntimeError("Error code: 503 - overloaded")
+
+    monkeypatch.setattr(agent_model, "_request_native_turn", fail_and_press_escape)
+    with pytest.raises(RunCancelled):
+        run(agent, tmp_path)
+    assert len(attempts) == 1
+
+
+def test_archives_index_and_changes_are_redacted(agent, tmp_path, surgeon):
+    secret = "sk-proj-" + "a" * 24
+    its = [
+        Item(1, "person", "ask", "go"),
+        Item(2, "output", f"read_file: {secret}.txt", f"first\nTOKEN={secret}\nlast\n" + lines(30)),
+    ]
+    surgeon([call("trim", item=2, keep=[[1, 2]], note=f"the key {secret} was in it")])
+    result = run(agent, tmp_path, its)
+    folder = archive_dir(tmp_path)
+    for path in (folder / "2.txt", folder / "index.txt"):
+        assert secret not in path.read_text(encoding="utf-8")
+    change = result.changes[2]
+    assert secret not in change.text and secret not in change.note and change.text.startswith("✂ ")
+
+
+def test_runtime_items_are_shown_as_such_and_can_be_cut(agent, tmp_path, surgeon):
+    its = [
+        Item(1, "person", "ask", "go"),
+        Item(2, "runtime", "background job finished", lines(60, "job")),
+        Item(3, "runtime", "earlier cut notes", lines(5, "n")),
+    ]
+    fake = surgeon([call("trim", item=2, keep=[[1, 3]], note="job output"), call("drop", items=[3])])
+    result = run(agent, tmp_path, its)
+    shown = fake.requests[0][1]["content"]
+    assert "#2 runtime message · background job finished · 60 lines" in shown
+    assert set(result.changes) == {2, 3} and "[person" not in shown.split("#2")[1].split("\n")[0]
+    with pytest.raises(ValueError):
+        run(agent, tmp_path, [Item(1, "system", "x", "y")])

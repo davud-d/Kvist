@@ -15,7 +15,9 @@ note that lies costs much more.
 == what you see ==
 
 items numbered #1, #2, ...: the person's messages, the agent's replies, its
-tool calls and their outputs, with line numbers inside each. the agent's
+tool calls and their outputs, and runtime messages (text the runtime put into
+the conversation: job results, extra instructions, earlier cut notes; that is
+not the person speaking), with line numbers inside each. the agent's
 private reasoning is not shown. a long conversation arrives in parts with a
 table of contents of all items; use read to look at any item in full,
 including items from other parts.
@@ -54,7 +56,7 @@ never write paths yourself.
 == what to cut ==
 
 - reads made stale by later edits or by a fresher read of the same file:
-  drop them, note "read again below" or "edited at #N, read again before use".
+  drop them, note "read again below" or "edited later, read again before use".
 - long outputs where a few lines matter: trim to those lines.
 - sources that turned out irrelevant: drop with no note, or one line saying
   what was looked at and that it did not help.
@@ -66,7 +68,9 @@ never write paths yourself.
 
 a note says what was here and what came of it, in one or two plain lines:
 "pytest run, 418 lines: two failures, kept below" — not a retelling. a note
-never claims more than the item showed. if you are unsure what an output
+never claims more than the item showed. the agent does not see the numbers
+#N, they exist only here, so a note never cites one: name the thing instead
+("the later read of kernel/x.py", "the diff after the edit"). if you are unsure what an output
 meant, keep it rather than describe it. notes are in english.
 
 == never ==

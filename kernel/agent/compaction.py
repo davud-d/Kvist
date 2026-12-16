@@ -57,6 +57,10 @@ _REASONS = {
     "command": "the person ran /compact",
 }
 _COMPACTION_DIR_RE = re.compile(r"c(\d+)")
+# "#14" in a note: the agent never sees item numbers, so a note that cites one points nowhere.
+# Not after a word character, so "C#5" and "a/b#3" are left alone.
+_ITEM_CITATION_RE = re.compile(r"(?<![\w/&])#(\d+)\b")
+_KINDS = ("person", "agent", "call", "output", "runtime")
 _PROMPT_KEY = "compact"
 
 
@@ -67,7 +71,9 @@ class CompactionFailed(RuntimeError):
 @dataclass(slots=True)
 class Item:
     number: int  # shown to the surgeon as #N, unique, ascending in conversation order
-    kind: str  # "person" | "agent" | "call" | "output"
+    # "person" | "agent" | "call" | "output" | "runtime" (a message the runtime wrote into the
+    # conversation as the user: job results, extra instructions, earlier cut notes; not the person)
+    kind: str
     label: str  # one line, e.g. "run_shell: pytest kernel/tests"
     # What the adapter chose to show of the item. For a "call" that is not necessarily its JSON
     # arguments: the surgeon may trim it (a large write_file is a real share of a conversation),
@@ -147,7 +153,7 @@ def _span(start: int, end: int, word: str) -> str:
 def _kind_text(item: Item) -> str:
     if item.kind == "output" and item.pair is not None:
         return f"output of #{item.pair}"
-    return item.kind
+    return "runtime message" if item.kind == "runtime" else item.kind
 
 
 def compaction_notice(result: CompactionResult, reason: str) -> str:
@@ -297,7 +303,7 @@ class _Surgery:
         edit = self.edits.get(number)
         state = "" if edit is None else " [trimmed]" if edit.action == "trim" else " [dropped]"
         label = f" {item.label}" if item.label else ""
-        return f"#{number} {item.kind}{label} ~{_k(self.base[number])}{state}"
+        return f"#{number} {_kind_text(item)}{label} ~{_k(self.base[number])}{state}"
 
     def toc_tokens(self) -> int:
         return self.count("\n".join(self.toc_line(number) for number in self.items))
@@ -389,6 +395,13 @@ class _Surgery:
             return "", "error: a note is required: say in a line what was cut and what came of it."
         if len(note) > NOTE_MAX_CHARS:
             return "", f"error: the note is {len(note)} characters, the limit is {NOTE_MAX_CHARS}; shorten it and send the call again."
+        for match in _ITEM_CITATION_RE.finditer(note):
+            if int(match.group(1)) in self.items:
+                return "", (
+                    f"error: the note cites {match.group(0)}, but the agent does not see item numbers; "
+                    "name the thing instead (the file, the command, \"the later read\"). "
+                    "If it is a real outside reference such as a PR number, write it without the #."
+                )
         return note, ""
 
     def _ranges(self, number: int, value: Any) -> tuple[list[tuple[int, int]], str]:
@@ -543,8 +556,9 @@ class _Surgery:
         result: dict[int, ItemChange] = {}
         for number in sorted(self.edits):
             edit = self.edits[number]
-            text = self.trimmed_text(number) if edit.action == "trim" else None
-            result[number] = ItemChange(edit.action, text, edit.note, self.archive_path(number))
+            # The conversation the surgeon saw may carry a secret the agent's own record would have masked.
+            text = redact_text(self.trimmed_text(number)) if edit.action == "trim" else None
+            result[number] = ItemChange(edit.action, text, redact_text(edit.note), self.archive_path(number))
         return result
 
     def index_text(self) -> str:
@@ -554,7 +568,7 @@ class _Surgery:
             item = self.items[number]
             note = " ".join(edit.note.split()) or "no note"
             rows.append(f"#{number} {item.kind} · {item.label} · {'trimmed' if edit.action == 'trim' else 'dropped'} · {note}")
-        return "\n".join(rows) + "\n"
+        return redact_text("\n".join(rows)) + "\n"
 
 
 # ── the surgeon's own caller ────────────────────────────────────────────────
@@ -662,6 +676,45 @@ def _first_message(
     return "\n".join(lines)
 
 
+_STATUS_IN_TEXT_RE = re.compile(r"error code:\s*(\d{3})", re.IGNORECASE)
+_TRANSIENT_STATUSES = (408, 409, 429)
+# A 429 that is a spent allowance or an empty account stays that way between retries.
+_SPENT_MARKERS = ("insufficient", "plan usage", "payment required", "quota")
+
+
+def _is_transient(error: Exception) -> bool:
+    """Whether another try can help. The status code decides first: a gateway's 503 reads
+    "Account authentication is unavailable", and the main loop's wording check would call it a bad key."""
+    if agent_model.is_context_overflow_error(error):
+        return False
+    status = getattr(error, "status_code", None)
+    if type(status) is not int:
+        found = _STATUS_IN_TEXT_RE.search(str(error))
+        status = int(found.group(1)) if found else None
+    if status is None:
+        return agent_model._should_retry_model_error(error)
+    if status in _TRANSIENT_STATUSES or 500 <= status < 600:
+        return not any(marker in str(error).casefold() for marker in _SPENT_MARKERS)
+    return False
+
+
+def _request_turn(agent: Any, caller: Any, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
+    """One surgeon call, tried again after a transient provider error as often as the agent's own calls."""
+    attempts = max(1, agent.config.max_retries)
+    for attempt in range(1, attempts + 1):
+        try:
+            return agent_model._request_native_turn(caller, model, messages, tools)
+        except RunCancelled:
+            raise
+        except Exception as error:
+            if attempt == attempts or not _is_transient(error):
+                raise CompactionFailed(redact_text(f"{type(error).__name__}: {error}")) from error
+        # Waiting on the cancel event, not sleeping: Esc ends the wait.
+        if agent._cancel_event.wait(agent.config.retry_base_delay * (2 ** (attempt - 1))):
+            raise RunCancelled
+    raise AssertionError("unreachable")
+
+
 def _run_part(
     agent: Any, caller: Any, model: str, surgery: _Surgery, user_text: str, tools: list[dict[str, Any]],
     window: int, spend: _Spend,
@@ -677,12 +730,7 @@ def _run_part(
         if _round and input_estimate > window:
             return
         started = time.monotonic()
-        try:
-            turn = agent_model._request_native_turn(caller, model, messages, tools)
-        except RunCancelled:
-            raise
-        except Exception as error:
-            raise CompactionFailed(redact_text(f"{type(error).__name__}: {error}")) from error
+        turn = _request_turn(agent, caller, model, messages, tools)
         output_text = turn.reasoning + turn.content + "".join(call.arguments for call in turn.tool_calls)
         cost = agent_model._emit_usage(
             agent,
@@ -722,7 +770,8 @@ def _write_archives(session_root: Path, session: str, compaction_id: str, surger
         folder.mkdir(parents=True, mode=0o700)
         for number in surgery.edits:
             item = surgery.items[number]
-            content = f"#{number} {item.kind} · {item.label}\n\n{item.text}".encode("utf-8")
+            # Like everything else Kvist writes to disk, the archive is redacted.
+            content = redact_text(f"#{number} {item.kind} · {item.label}\n\n{item.text}").encode("utf-8")
             update_private_bytes(folder / f"{number}.txt", lambda _current, data=content: data, boundary=session_root)
         index = surgery.index_text().encode("utf-8")
         update_private_bytes(folder / "index.txt", lambda _current: index, boundary=session_root)
@@ -737,7 +786,7 @@ def _check_items(items: list[Item]) -> None:
         raise ValueError("item numbers must be unique and ascending")
     known = set(numbers)
     for item in items:
-        if item.kind not in ("person", "agent", "call", "output"):
+        if item.kind not in _KINDS:
             raise ValueError(f"unknown item kind {item.kind!r}")
         if item.pair is not None and item.pair not in known:
             raise ValueError(f"item #{item.number} is paired with unknown #{item.pair}")
