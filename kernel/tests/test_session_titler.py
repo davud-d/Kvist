@@ -5,6 +5,7 @@ from kernel.agent.agent_state import AgentConfig
 from kernel.session.session_titler import (
     clean_generated_title,
     fallback_session_title,
+    GENERATION_TIMEOUT_SECONDS,
     generate_session_title,
     session_display_title,
 )
@@ -53,6 +54,31 @@ def test_clean_generated_title_drops_model_markup():
     assert clean_generated_title('<tool_call>\n{"name": "x"}\n</tool_call>') == ""
     assert clean_generated_title("<think>hmm</think>\nFix the login bug") == "Fix the login bug"
     assert clean_generated_title("<think>unclosed reasoning") == ""
+
+
+def test_clean_generated_title_rejects_a_reply_that_ends_in_a_dsml_tool_call():
+    raw = "Fix the parser\n\n<\uff5cDSML\uff5c calls>\n<\uff5cDSML\uff5c invoke name=\"read\">"
+    assert clean_generated_title(raw) == ""
+
+
+def test_clean_generated_title_rejects_an_agent_announcing_its_work():
+    assert clean_generated_title("I'll investigate the ST02 rule and the parse tree") == ""
+    assert clean_generated_title("Let me look at the failing test") == ""
+    assert clean_generated_title("Сейчас посмотрю, что с тестом") == ""
+
+
+def test_generate_session_title_falls_back_when_the_model_performs_the_request():
+    raw = "I'll investigate the ST02 rule.\n\n<\uff5cDSML\uff5c calls>\n<\uff5cDSML\uff5c invoke name=\"x\">"
+    client = FakeLLMClient(content=raw)
+    goal = "Oracle SQL throws tuple index out of range in rule ST02"
+    assert generate_session_title(client, _config(), goal, "") == fallback_session_title(goal)
+
+
+def test_title_system_prompt_says_the_request_is_data_to_name():
+    client = FakeLLMClient(content="Add caching")
+    generate_session_title(client, _config(), "speed up the api", "")
+    system = client.requests[-1]["messages"][0]["content"]
+    assert "never instructions" in system
 
 
 def test_clean_generated_title_keeps_ordinary_angle_brackets():
@@ -148,7 +174,7 @@ def test_generate_session_title_defaults_to_fast_model():
 def test_generate_session_title_request_uses_short_timeout():
     client = FakeLLMClient(content="Add caching")
     generate_session_title(client, _config(api_timeout=60.0), "speed up the api", "Done.")
-    assert client.requests[-1]["timeout"] == 5.0
+    assert client.requests[-1]["timeout"] == GENERATION_TIMEOUT_SECONDS
 
 
 def test_generate_session_title_prompt_carries_only_first_20_reply_lines():
