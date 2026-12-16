@@ -421,7 +421,12 @@
 .payoff-hand strong { color: var(--cap-warn); }
 .payoff-kvist strong { color: var(--cap-ok); }
 
-.stage-foot { margin-top: var(--s-3); }
+.stage-foot { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-3); }
+.stage-foot .tabs { flex: 1; min-width: 0; }
+.sound .i-waves { display: none; }
+.sound[aria-pressed="true"] { color: var(--acc); }
+.sound[aria-pressed="true"] .i-waves { display: block; }
+.sound[aria-pressed="true"] .i-mute { display: none; }
 .tabs { display: flex; gap: var(--s-2); }
 .tab {
   flex: 1;

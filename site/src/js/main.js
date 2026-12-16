@@ -4,9 +4,11 @@
  * is an enhancement: the page is complete before this file runs.
  */
 import { mountFilm } from "./film.js";
+import { createSound } from "./sound.js";
 
 const LANG_KEY = "kvist.lang-bar";
 const THEME_KEY = "kvist.theme";
+const SOUND_KEY = "kvist.sound";
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const reducedMotion = () => motionQuery.matches;
@@ -67,6 +69,47 @@ function setupTheme() {
       /* nothing to remember it with; the choice lasts this page */
     }
   });
+}
+
+/* -- the film's sound ----------------------------------------------------------- */
+/* Off until the reader turns it on: no page should start making noise by itself, and a
+   browser lets audio start only after a gesture. A remembered "on" waits for the first
+   click or key anywhere on the page. */
+
+function setupSound(filmRoot) {
+  const sound = createSound();
+  const button = filmRoot.querySelector("[data-sound]");
+  if (!button || !window.AudioContext) return sound;
+  const show = () => button.setAttribute("aria-pressed", String(sound.on));
+  const remember = (value) => {
+    try {
+      localStorage.setItem(SOUND_KEY, value ? "on" : "off");
+    } catch {
+      /* nothing to remember it with; the choice lasts this page */
+    }
+  };
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    sound.set(!sound.on);
+    remember(sound.on);
+    show();
+  });
+  let wanted = false;
+  try {
+    wanted = localStorage.getItem(SOUND_KEY) === "on";
+  } catch {
+    wanted = false;
+  }
+  if (wanted) {
+    const wake = (event) => {
+      if (event.target.closest?.("[data-sound]")) return;
+      sound.set(true);
+      show();
+    };
+    window.addEventListener("pointerdown", wake, { once: true });
+    window.addEventListener("keydown", wake, { once: true });
+  }
+  return sound;
 }
 
 /* -- nav state ---------------------------------------------------------------- */
@@ -234,7 +277,7 @@ let film = null;
 setupRunViewer({ pause: () => film?.pause(), resume: () => film?.resume() });
 if (filmRoot) {
   const ids = JSON.parse(filmRoot.querySelector("[data-film-data]").textContent).map((scene) => scene.id);
-  film = mountFilm(filmRoot, { reducedMotion });
+  film = mountFilm(filmRoot, { reducedMotion, sound: setupSound(filmRoot) });
   // The hero's "watch a whole run" follows the scene on screen.
   const heroLink = document.querySelector("[data-run-current]");
   filmRoot.addEventListener("film:scene", ({ detail }) => {

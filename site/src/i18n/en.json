@@ -41,7 +41,6 @@
     "label": "Real runs",
     "typing": "The request is typed live, not sped up",
     "working": "Kvist is working",
-    "faster": "Shown {n} times faster than it ran",
     "done": "Done in {time}",
     "byHand": "By hand",
     "open": "Watch the whole run",
@@ -56,7 +55,8 @@
     "close": "Close",
     "borrowed": "recorded in Russian",
     "sent": "Request sent",
-    "ready": "Done: {file}"
+    "ready": "Done: {file}",
+    "sound": "Sound of the film"
   },
   "results": {
     "h2": "Not mock-ups. The files she made.",

@@ -218,6 +218,10 @@ into `$remote_addr`, or the allow list refuses everyone.
   view (cover, so a portrait phone crops it) and the camera is one transform on
   it. Result previews are sized in `cqw`, so the same markup fills a window in
   the film and a card in the results.
+- The film's sound (`js/sound.js`) is synthesised with Web Audio, nothing is
+  downloaded: a rising pick-pick-PICK when the camera goes somewhere new, a soft
+  pick on a click, a quiet looping tune while the run works and a chord at the
+  end. It is off until the reader turns it on with the speaker under the film.
 - The film pauses when it is off screen or the tab is hidden, and does not
   play at all under reduced motion: the poster and the result stay, the tabs
   switch them.

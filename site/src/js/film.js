@@ -23,7 +23,7 @@ class Cancelled extends Error {}
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-export function mountFilm(root, { reducedMotion }) {
+export function mountFilm(root, { reducedMotion, sound }) {
   const view = root.querySelector(".stage-view");
   const desk = root.querySelector("[data-desk]");
   const video = root.querySelector("[data-clip]");
@@ -200,6 +200,7 @@ export function mountFilm(root, { reducedMotion }) {
   }
 
   async function click(mine) {
+    sound.click();
     pointerEl.classList.add("down");
     pulse(ripple, ptr.x, ptr.y);
     await sleep(mine, 140);
@@ -424,6 +425,7 @@ export function mountFilm(root, { reducedMotion }) {
     phase += 1;
     capBar.style.width = "0";
     story?.replaceChildren();
+    sound.stopTune();
     payoff.classList.remove("on");
     for (const bar of payoff.querySelectorAll("b")) bar.style.width = "0";
     resWin.classList.remove("opening", "closing");
@@ -506,12 +508,10 @@ export function mountFilm(root, { reducedMotion }) {
       return r0 + (r1 - r0) * clamp((t - a) / (b - a), 0, 1);
     };
     const runTime = clockText(scene.seconds);
+    sound.move();
+    sound.startTune();
     caption(
-      mine, say.sayWorking,
-      (t) => {
-        const [a, b, r0, r1] = segment(t);
-        return say.sayFaster.replace("{n}", String(Math.max(2, Math.round((r1 - r0) / (b - a)))));
-      },
+      mine, say.sayWorking, "",
       (t) => realAt(t) / scene.seconds,
       (k) => `${clockText(k * scene.seconds)} / ${runTime}`,
     );
@@ -529,10 +529,13 @@ export function mountFilm(root, { reducedMotion }) {
       move(mine, spot.x + 24, spot.y + 22, 650).catch(ignore);
       capSay.textContent = beat.label;
       tell(clockText(beat.t), beat.label);
+      sound.move();
     }
 
     // Done: point at what she made and open it.
     await at(mine, doneAt);
+    sound.stopTune();
+    sound.done();
     caption(mine, say.sayDone.replace("{time}", scene.realTime), "", () => 1);
     tell(clockText(scene.seconds), say.sayReady.replace("{file}", scene.file), "done");
     cap.classList.add("done");
@@ -574,8 +577,13 @@ export function mountFilm(root, { reducedMotion }) {
   /* Pause the whole film, recording included, when nobody can see it. */
   const setPaused = (value) => {
     paused = value;
-    if (value) video.pause();
-    else if (video.currentSrc && !video.ended) video.play().catch(() => {});
+    if (value) {
+      video.pause();
+      sound.pause();
+    } else {
+      sound.resume();
+      if (video.currentSrc && !video.ended) video.play().catch(() => {});
+    }
     last = performance.now();
   };
   let visible = false;
