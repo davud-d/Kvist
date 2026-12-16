@@ -271,7 +271,8 @@ class _Surgery:
         return sum(self.tokens.values())
 
     def status(self) -> str:
-        return f"now ~{_k(self.total)} tokens, target ~{_k(self.target)}"
+        size = f"now ~{_k(self.total)} tokens, target ~{_k(self.target)}"
+        return f"{size}: reached, call done unless something is still worth cutting" if self.total <= self.target else size
 
     def archive_path(self, number: int) -> str:
         return f"{self.archive_dir}/{number}.txt"
@@ -473,8 +474,11 @@ class _Surgery:
                 f"not smaller than the original ~{self.base[number]}; leave it as it is."
             )
         restored = self._restore(number) if self._dropped(number) else []
+        unchanged = self.edits.get(number) == candidate
         self.edits[number] = candidate
         self.tokens[number] = size
+        if unchanged:
+            return f"ok: #{number} was already trimmed exactly so; nothing changed. If no other cut is left, call done. {self.status()}"
         kept = ", ".join(f"{start}-{end}" for start, end in ranges) or "none"
         back = ""
         if restored:
@@ -818,6 +822,7 @@ def _run_part(
         {"role": "system", "content": load_compact_prompt()},
         {"role": "user", "content": user_text},
     ]
+    rounds_seen: set[tuple[tuple[str, str], ...]] = set()
     for _round in range(MAX_ROUNDS_PER_PART):
         input_estimate = agent_model.native_input_tokens(agent, messages, tools)
         # The last guard: reads are refused when they do not fit (see below), but a part whose
@@ -855,8 +860,12 @@ def _run_part(
             used += agent._count_tokens(text)
             messages.append(tool_message(call.call_id, text))
             finished = finished or done
-        if finished:
+        # The same calls again get the same answers: the surgeon is going round in circles (a live run sent
+        # one pair of trims some thirty times, until the round limit). What it cut so far is valid.
+        this_round = tuple((call.name, call.arguments) for call in turn.tool_calls)
+        if finished or this_round in rounds_seen:
             return
+        rounds_seen.add(this_round)
 
 
 def _write_archives(session_root: Path, session: str, compaction_id: str, surgery: _Surgery) -> None:

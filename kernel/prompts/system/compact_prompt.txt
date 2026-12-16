@@ -82,10 +82,16 @@ the name of the test that was added. do not point at another place ("error
 below", "content below", "see the diff below") unless that item is kept whole
 and you will not cut it; something you dropped or trimmed may be gone by the
 time the note is read. the one pointer that is always true is "kept" on a trim:
-the lines you kept follow the note, so "two failures, kept" is right there. the agent does not see the numbers
-#N, they exist only here, so a note never cites one: name the thing instead
-("kernel/x.py", "the failing pytest run"). if you are unsure what an output
-meant, keep it rather than describe it. notes are in english.
+the lines you kept follow the note, so "two failures, kept" is right there.
+
+the agent does not see the numbers used here, so a note never cites them. item
+numbers #N: name the thing instead ("kernel/x.py", "the failing pytest run").
+line numbers: they count the lines of the item, not the file's, and the agent
+would look in the wrong place; name the function or the constant. the kept
+lines get the right numbers by themselves.
+
+if you are unsure what an output meant, keep it rather than describe it.
+notes are in english.
 
 == never ==
 

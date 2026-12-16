@@ -865,3 +865,20 @@ def test_dropping_a_call_does_not_take_its_trimmed_output_along():
     # Both named: that is a decision about the output too.
     assert _use(surgery, "drop", items=[2, 3], note="superseded").startswith("ok")
     assert surgery.edits[3].action == "drop"
+
+
+def test_a_surgeon_that_repeats_itself_ends_the_part_with_its_cuts(agent, tmp_path, surgeon):
+    same = [call("trim", item=4, keep=[[1, 1]], note="the reply, first line")]
+    surgeon(*[same for _ in range(compaction.MAX_ROUNDS_PER_PART)])
+
+    result = run(agent, tmp_path, correction_items())
+
+    assert result.calls == 2 and set(result.changes) == {4}
+
+    surgery = _surgery_of([Item(1, "agent", "reply", "a long line of text\n" * 60)])
+    _use(surgery, "trim", item=1, keep=[[1, 1]], note="first line")
+    assert "nothing changed" in _use(surgery, "trim", item=1, keep=[[1, 1]], note="first line")
+
+
+def test_the_prompt_says_whose_line_numbers_these_are():
+    assert "not the file's" in compaction.load_compact_prompt()
