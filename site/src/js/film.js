@@ -211,24 +211,49 @@ export function mountFilm(root, { reducedMotion }) {
   };
 
   /** One phase of the caption; `progress(t)` maps the clip's time to 0..1 of the bar,
-      `clock(k)` writes the clock for that share. Runs until the phase is replaced. */
+      `clock(k)` writes the clock for that share, `note(t)` the line under it. Runs until
+      the next phase replaces it; the first line may change meanwhile (say()). */
+  let phase = 0;
   function caption(mine, text, note, progress, clock) {
+    phase += 1;
+    const mePhase = phase;
+    const noteAt = typeof note === "function" ? note : () => note;
     capSay.textContent = text;
-    capNote.textContent = note;
+    capNote.textContent = noteAt(video.currentTime);
     capClock.textContent = "";
     cap.classList.remove("done");
     cap.classList.add("on");
     const tick = () => {
-      if (mine !== token || cap.dataset.phase !== text) {
+      if (mine !== token || mePhase !== phase) {
         waiters.delete(tick);
         return;
       }
       const k = clamp(progress(video.currentTime), 0, 1);
       capBar.style.width = `${k * 100}%`;
       if (clock) capClock.textContent = clock(k);
+      const line = noteAt(video.currentTime);
+      if (capNote.textContent !== line) capNote.textContent = line;
     };
-    cap.dataset.phase = text;
     waiters.add(tick);
+  }
+
+  /* -- the story on the left: the run's key moments, with their real time ---- */
+
+  const story = document.querySelector("[data-story]");
+  const STORY_LINES = 4;
+  function tell(time, text, cls = "") {
+    if (!story) return;
+    const item = document.createElement("li");
+    item.className = cls;
+    const when = document.createElement("time");
+    when.textContent = time;
+    const what = document.createElement("span");
+    what.textContent = text;
+    item.append(when, what);
+    story.append(item);
+    story.hidden = false;
+    while (story.children.length > STORY_LINES) story.firstElementChild.remove();
+    requestAnimationFrame(() => item.classList.add("in"));
   }
 
   /* -- the result window ---------------------------------------------------- */
@@ -333,8 +358,9 @@ export function mountFilm(root, { reducedMotion }) {
 
   function reset() {
     cap.classList.remove("on", "done");
-    cap.dataset.phase = "";
+    phase += 1;
     capBar.style.width = "0";
+    story?.replaceChildren();
     payoff.classList.remove("on");
     for (const bar of payoff.querySelectorAll("b")) bar.style.width = "0";
     resWin.classList.remove("opening", "closing");
@@ -399,24 +425,47 @@ export function mountFilm(root, { reducedMotion }) {
     caption(mine, say.sayTyping, "", (t) => (t - typeAt) / (enterAt - typeAt));
     await move(mine, input.x + 260, input.y + 70, 900);
 
-    // Enter: the run starts and the film speeds up; the caption keeps its real clock.
+    // Enter: the run starts. The film is a tour of its key moments, each shown slowly,
+    // with a fast-forward between; the caption keeps the run's real clock throughout.
     await at(mine, enterAt);
     pulse(keycap, input.x + 260, input.y + 70);
-    const faster = Math.max(2, Math.round(scene.seconds / (doneAt - enterAt)));
+    tell(clockText(0), say.saySent);
+    const map = scene.clip.clock ?? [[enterAt, doneAt, 0, scene.seconds]];
+    const segment = (t) => map.find(([, b]) => t <= b) ?? map[map.length - 1];
+    const realAt = (t) => {
+      const [a, b, r0, r1] = segment(t);
+      return r0 + (r1 - r0) * clamp((t - a) / (b - a), 0, 1);
+    };
     const runTime = clockText(scene.seconds);
     caption(
-      mine, say.sayWorking, say.sayFaster.replace("{n}", String(faster)),
-      (t) => (t - enterAt) / (doneAt - enterAt),
+      mine, say.sayWorking,
+      (t) => {
+        const [a, b, r0, r1] = segment(t);
+        return say.sayFaster.replace("{n}", String(Math.max(2, Math.round((r1 - r0) / (b - a)))));
+      },
+      (t) => realAt(t) / scene.seconds,
       (k) => `${clockText(k * scene.seconds)} / ${runTime}`,
     );
     const work = onScreen(scene.clip.work ?? [0.5, 0.45]);
+    const latest = onScreen(scene.clip.latest ?? scene.clip.work ?? [0.5, 0.75]);
+    const files = onScreen(scene.clip.answer);
     aim(work.x, work.y, 1.3, 1.2);
-    await sleep(mine, 600);
-    await move(mine, work.x + 380, work.y + 260, 1600);
+    const beats = scene.clip.beats ?? [];
+    if (!beats.length) await move(mine, work.x + 380, work.y + 260, 1600);
+    // Like a guide in a room: to each moment as it happens, a word on what it is.
+    for (const beat of beats) {
+      await at(mine, Math.max(enterAt, beat.at - 0.6));
+      const spot = beat.kind === "write_file" ? files : latest;
+      aim(spot.x + 160, spot.y - 60, 1.45, 2.6);
+      move(mine, spot.x + 24, spot.y + 22, 650).catch(ignore);
+      capSay.textContent = beat.label;
+      tell(clockText(beat.t), beat.label);
+    }
 
     // Done: point at what she made and open it.
     await at(mine, doneAt);
     caption(mine, say.sayDone.replace("{time}", scene.realTime), "", () => 1);
+    tell(clockText(scene.seconds), say.sayReady.replace("{file}", scene.file), "done");
     cap.classList.add("done");
     const answer = onScreen(scene.clip.answer);
     aim(answer.x, answer.y, 1.7, 2.4);

@@ -296,7 +296,8 @@ function stage(t, scenes) {
   const f = t.film;
   return `<div class="stage" data-film
          data-say-typing="${esc(f.typing)}" data-say-working="${esc(f.working)}"
-         data-say-faster="${esc(f.faster)}" data-say-done="${esc(f.done)}">
+         data-say-faster="${esc(f.faster)}" data-say-done="${esc(f.done)}"
+         data-say-sent="${esc(f.sent)}" data-say-ready="${esc(f.ready)}">
       <div class="stage-view" style="--poster:url('${esc(first.clip.poster)}')">
         <div class="desk" data-desk>
           <div class="wall" aria-hidden="true"></div>
@@ -663,6 +664,7 @@ ${header({ t, home: t.dir, rail })}
     <div class="wrap hero-grid">
       <div class="hero-copy">
         ${heroTitle(t, scenes)}
+        <ol class="story" data-story aria-hidden="true"></ol>
         <p class="hero-sub">${esc(t.hero.sub)}</p>
         <div class="hero-cta">
           <a class="btn not-phone" href="#install">${esc(t.hero.ctaInstall)}</a>

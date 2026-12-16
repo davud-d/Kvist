@@ -160,6 +160,31 @@
 }
 .rotor-line.on { opacity: 1; transform: none; }
 .rotor-line.out { opacity: 0; transform: translateY(-.35em); }
+/* The run's key moments as the film reaches them, with the run's own clock: the newest
+   is bright, the older ones step back. Four lines are kept, so nothing below jumps. */
+.story {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: calc(4 * 1.75em + 6px);
+  margin-top: var(--s-5);
+  font-size: var(--t-15);
+  line-height: 1.75;
+}
+.no-js .story { display: none; }
+.story li {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+  color: var(--tx-3);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.story li.in { opacity: 1; transform: none; }
+.story li:last-child { color: var(--tx); }
+.story li.done:last-child { color: var(--ok); }
+.story time { color: var(--acc); font-variant-numeric: tabular-nums; }
+.story span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hero-sub {
   margin-top: var(--s-5);
   max-width: 30em;
@@ -876,10 +901,11 @@
   .hero-copy { display: contents; }
   .hero-title { order: 1; font-size: clamp(32px, 9.6vw, 44px); }
   .stage { order: 2; margin-top: var(--s-5); }
-  .hero-sub { order: 3; font-size: var(--t-18); }
-  .hero-cta { order: 4; margin-top: var(--s-5); }
-  .share { order: 5; }
-  .hero-facts { order: 6; }
+  .story { order: 3; }
+  .hero-sub { order: 4; font-size: var(--t-18); }
+  .hero-cta { order: 5; margin-top: var(--s-5); }
+  .share { order: 6; }
+  .hero-facts { order: 7; }
   .section { padding-top: var(--s-8); }
 }
 

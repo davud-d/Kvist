@@ -21,19 +21,31 @@ SITE = Path(__file__).resolve().parents[2]
 MEDIA = SITE / "assets/showcase/media"
 WEB = "/assets/showcase"
 CLIP_W, CLIP_H = 1440, 900
-WORK_SECONDS = 7.0  # the run, squeezed, in the film
 PRE = 1.2
 HOLD = 4.0
+# The film is a guided tour of the run: a few key moments shown slowly enough to read, with a
+# short fast-forward between them. Squeezing a whole run into a few seconds made every frame
+# jump a minute of work, and nothing on screen could be followed.
+BEATS = 6           # key moments per run, at most
+LEAD = 0.6          # real seconds shown before the step appears
+DWELL = 5.5         # real seconds shown after it
+BEAT_SECONDS = 2.6  # what a key moment takes in the film
+SKIP_SECONDS = 0.7  # what the fast-forward between two moments takes
 ORDER = ("deck", "report", "papers", "landing")  # the film's order, the headline words' order
 
 # The first recordings drew the X server's own small pointer where xdotool left it.
 DELOGO = "delogo=x=794:y=874:w=22:h=32,"
 
-# Where the pointer goes, as fractions of the recorded screen, per interface.
+# Where the pointer goes, as fractions of the recorded screen, per interface: the field,
+# the newest line of the transcript (where a step appears), the panel of changed files.
 POINTS = {
-    "glass": {"input": [0.42, 0.5], "work": [0.6, 0.45], "answer": [0.12, 0.075]},
-    "space": {"input": [0.30, 0.607], "work": [0.36, 0.5], "answer": [0.76, 0.446]},
+    "glass": {"input": [0.42, 0.5], "work": [0.6, 0.45], "latest": [0.36, 0.77], "answer": [0.12, 0.075]},
+    "space": {"input": [0.30, 0.607], "work": [0.36, 0.5], "latest": [0.14, 0.84], "answer": [0.76, 0.446]},
 }
+# What makes a step a key moment, by action type; the first look at the files always is one.
+WEIGHT = {"write_file": 3, "run_shell": 2, "read_multiple_files": 2, "generate_image": 3,
+          "replace_in_file": 1, "read_file": 1, "list_tree": 1, "list_dir": 1}
+SCRATCH = re.compile(r"/tmp/kvist-scratch-[0-9a-f]+/")
 
 
 def ff(*args: str) -> None:
@@ -45,16 +57,78 @@ def events(ws: Path) -> list[dict]:
     return [json.loads(line) for line in open(path, encoding="utf-8")]
 
 
-def segments(tl: dict, work_seconds: float, hold: float) -> tuple[str, dict]:
-    """ffmpeg filter for pre-roll, typing, work and hold; and where each phase starts in the result."""
-    t0 = max(0.0, tl["type_start"] - PRE)
-    typing = tl["enter"] - tl["type_start"]
+def key_moments(evs: list[dict], tl: dict, ws: Path) -> list[dict]:
+    """The run's own steps worth stopping at: time on the recording, kind and its own words."""
+    steps = []
+    for record in evs:
+        event = record["event"]
+        if event["type"] != "step" or event.get("action_type") == "final_answer":
+            continue
+        label = short(SCRATCH.sub("", str(event.get("action_description") or "")).replace(f"{ws}/", ""))
+        t = record["ts"] - tl["t0_wall"]
+        # KVIST.md is Kvist's own notes about the folder, not the person's work.
+        if label and "KVIST.md" not in label and tl["enter"] < t < tl["done"] and WEIGHT.get(event["action_type"]):
+            steps.append({"t": t, "type": event["action_type"], "label": label})
+    if not steps:
+        return []
     work = tl["done"] - tl["enter"]
-    type_speed = 1.0  # typed at a person's pace, and shown as typed
+    gap = work / (BEATS + 1) * 0.6
+    chosen = [steps[0]]
+    for step in sorted(steps[1:], key=lambda s: -WEIGHT[s["type"]]):
+        if len(chosen) == BEATS:
+            break
+        if all(abs(step["t"] - c["t"]) >= gap for c in chosen):
+            chosen.append(step)
+    return sorted(chosen, key=lambda s: s["t"])
+
+
+def short(label: str) -> str:
+    """A step's own description, one line: a list of files keeps its first and a count."""
+    head, sep, rest = label.partition(", ")
+    if sep:
+        label = f"{head} +{rest.count(', ') + 1}"
+    return label if len(label) <= 64 else label[:63] + "…"
+
+
+def tour(tl: dict, moments: list[dict]) -> tuple[list[tuple[float, float, float]], list[dict], list[list[float]]]:
+    """Work segments (start, end, speed) of the recording: each moment slowly, fast-forward between.
+
+    Returns the segments, the moments with their time in the film, and the clock map
+    [film start, film end, run start, run end] per segment, so the film can show the real time.
+    """
+    parts, beats, clock = [], [], []
+    cursor = tl["enter"]
+    film = 0.0
+
+    def add(a: float, b: float, seconds: float) -> None:
+        nonlocal film
+        parts.append((a, b, (b - a) / seconds))
+        clock.append([round(film, 3), round(film + seconds, 3), round(a - tl["enter"], 2), round(b - tl["enter"], 2)])
+        film += seconds
+
+    for moment in moments:
+        start = max(cursor, moment["t"] - LEAD)
+        end = min(tl["done"], moment["t"] + DWELL)
+        if end - start < 1.0:
+            continue
+        if start - cursor > 1.0:
+            add(cursor, start, SKIP_SECONDS)
+        beats.append({"at": round(film + (moment["t"] - start) / ((end - start) / BEAT_SECONDS), 2),
+                      "t": round(moment["t"] - tl["enter"], 1), "kind": moment["type"], "label": moment["label"]})
+        add(start, end, BEAT_SECONDS)
+        cursor = end
+    if tl["done"] - cursor > 0.2:
+        add(cursor, tl["done"], SKIP_SECONDS)
+    return parts, beats, clock
+
+
+def segments(tl: dict, work: list[tuple[float, float, float]], hold: float) -> tuple[str, dict]:
+    """ffmpeg filter for pre-roll, typing, the work segments and a hold; where each phase starts."""
+    t0 = max(0.0, tl["type_start"] - PRE)
     parts = [
         (t0, tl["type_start"], 1.0),
-        (tl["type_start"], tl["enter"], type_speed),
-        (tl["enter"], tl["done"], work / work_seconds),
+        (tl["type_start"], tl["enter"], 1.0),  # typed at a person's pace, and shown as typed
+        *work,
         (tl["done"], min(tl["end"], tl["done"] + hold), 1.0),
     ]
     chains, labels = [], []
@@ -64,9 +138,9 @@ def segments(tl: dict, work_seconds: float, hold: float) -> tuple[str, dict]:
         labels.append(f"[p{i}]")
     graph = ";".join(chains) + f";{''.join(labels)}concat=n={len(parts)}:v=1:a=0[v]"
     type_at = tl["type_start"] - t0
-    enter_at = type_at + typing / type_speed
-    done_at = enter_at + work_seconds
-    duration = done_at + (parts[3][1] - parts[3][0])
+    enter_at = type_at + (tl["enter"] - tl["type_start"])
+    done_at = enter_at + sum((b - a) / speed for a, b, speed in work)
+    duration = done_at + (parts[-1][1] - parts[-1][0])
     return graph, {"typeAt": round(type_at, 2), "enterAt": round(enter_at, 2), "doneAt": round(done_at, 2), "duration": round(duration, 2)}
 
 
@@ -171,15 +245,16 @@ def build(lang: str, run: dict) -> dict:
     tl = json.loads((out / "timeline.json").read_text())
     key = f"{lang}-{run['id']}"
     raw = out / "raw.mp4"
-    graph, timing = segments(tl, WORK_SECONDS, HOLD)
+    evs = events(ws)
+    parts, beats, clock = tour(tl, key_moments(evs, tl, ws))
+    graph, timing = segments(tl, parts, HOLD)
     encode(raw, graph, MEDIA / f"{key}.mp4", 30)
     work = tl["done"] - tl["enter"]
-    full_graph, _ = segments(tl, max(12.0, min(40.0, work / 6)), 7.0)
+    full_graph, _ = segments(tl, [(tl["enter"], tl["done"], work / max(12.0, min(40.0, work / 6)))], 7.0)
     encode(raw, full_graph, MEDIA / f"{key}-full.mp4", 28)
     poster = MEDIA / f"{key}.jpg"
     ff("-ss", f"{max(0.0, tl['type_start'] - PRE) + 0.3:.2f}", "-i", str(raw), "-frames:v", "1",
        "-vf", f"scale={CLIP_W}:{CLIP_H}", "-q:v", "5", str(poster))
-    evs = events(ws)
     usage = [e["event"] for e in evs if e["event"]["type"] == "usage" and e["event"].get("kind") == "turn"]
     cost = sum(u.get("cost_usd", 0) for u in usage)
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -202,7 +277,9 @@ def build(lang: str, run: dict) -> dict:
         "ui": "Kvist Glass" if tl["frontend"] == "glass" else "Kvist Space",
         "seconds": round(tl["done"] - tl["enter"], 1),
         "cost": f"${cost:.3f}" if cost else None,
-        "clip": {"src": f"{WEB}/{key}.mp4", "poster": f"{WEB}/{key}.jpg", "w": CLIP_W, "h": CLIP_H, **timing, **points},
+        "clip": {"src": f"{WEB}/{key}.mp4", "poster": f"{WEB}/{key}.jpg", "w": CLIP_W, "h": CLIP_H, **timing, **points,
+                 "beats": [{**beat, "at": round(timing["enterAt"] + beat["at"], 2)} for beat in beats],
+                 "clock": [[round(timing["enterAt"] + a, 2), round(timing["enterAt"] + b, 2), r0, r1] for a, b, r0, r1 in clock]},
         "full": {"src": f"{WEB}/{key}-full.mp4"},
         "result": result,
     }

@@ -54,7 +54,9 @@
     "copy": "Copy",
     "copied": "Copied",
     "close": "Close",
-    "borrowed": "recorded in Russian"
+    "borrowed": "recorded in Russian",
+    "sent": "Request sent",
+    "ready": "Done: {file}"
   },
   "results": {
     "h2": "Not mock-ups. The files she made.",
