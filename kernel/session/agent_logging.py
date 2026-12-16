@@ -996,6 +996,9 @@ def load_checkpoint(self) -> tuple[str, int] | None:
     self._state.read_only_streak = data.get("read_only_streak", 0)
     # Old checkpoints may contain orders to write/verify that were removed.
     self._state.pending_instruction = "" if data.get("required_next_actions") else data.get("pending_instruction", "")
+    if self._state.pending_instruction:
+        # Whose words it holds is not saved with it; compaction must not take it for the runtime's.
+        self._state.outside_instructions.append(self._state.pending_instruction)
     self._state.last_action_signature = data.get("last_action_signature", "")
     self._state.corrective_read_budget = 0
     self._state.stalled_reasons = data.get("stalled_reasons", [])

@@ -32,6 +32,10 @@ TARGET_SHARE = 0.3
 # After an attempt (it failed, or cut too little) the next one waits until the request has grown by
 # this much: the same conversation would meet the same surgeon and the same result.
 RETRY_GROWTH_SHARE = 0.1
+# Counting a conversation of hundreds of thousands of tokens costs about a tenth of a second, at every step.
+# Far below the trigger the size is the last request's plus the messages added since; from this share of the
+# limit on, the exact count decides. The estimate errs by a few percent at most, so 80% cannot be 90%.
+ESTIMATE_TRUSTED_BELOW = 0.8
 
 # What a failure can be besides CompactionFailed: a conversation that does not have the shape the items
 # expect (a damaged resumed file). The run must outlive a defect in a step that only saves space, so
@@ -49,6 +53,28 @@ def request_size(agent: Any, messages: list[dict[str, Any]]) -> int:
     return agent._context_ledger.scaled(tokens)
 
 
+def note_sent(agent: Any, messages: list[dict[str, Any]]) -> None:
+    """A request with these messages has just been made: its size (the ledger's) is the start of the next estimate."""
+    agent._state.compaction_sent = (messages, len(messages), agent._context_ledger.prompt)
+
+
+def _message_tokens(agent: Any, message: dict[str, Any]) -> int:
+    if agent._state.native_tools:
+        return agent._count_tokens(json.dumps(message, ensure_ascii=False))
+    return agent._count_tokens(message["content"]) if message.get("role") != "tool" else agent._count_tokens(
+        text_protocol_messages([message])[0]["content"]
+    )
+
+
+def estimated_size(agent: Any, messages: list[dict[str, Any]]) -> int | None:
+    """The request's size from the last request's and the messages added since; None when there is no such start."""
+    sent = agent._state.compaction_sent
+    if sent is None or sent[0] is not messages or sent[1] > len(messages) or sent[2] <= 0:
+        return None
+    added = sum(_message_tokens(agent, message) for message in messages[sent[1]:])
+    return sent[2] + agent._context_ledger.scaled(added)
+
+
 def _fixed_tokens(agent: Any, messages: list[dict[str, Any]]) -> int:
     """What every request carries whatever is cut (local tokens): the system messages and the tool schemas."""
     state = agent._state
@@ -59,13 +85,27 @@ def _fixed_tokens(agent: Any, messages: list[dict[str, Any]]) -> int:
 
 
 def may_try(agent: Any, size: int) -> bool:
-    """False while the request has not grown enough since the last attempt."""
-    return size >= agent._state.compaction_next_at
+    """False while the request has not grown enough since the last attempt.
+
+    "Grown" is measured from the lowest size seen since then: when the old trimming of tool output (or
+    anything else) brings the request down, the mark comes down with it. Otherwise a failed attempt at 91%
+    followed by a fall to 75% would wait for 101%, which a conversation that is trimmed at 100% never reaches.
+    """
+    state = agent._state
+    if state.compaction_next_at:
+        growth = int(context_token_limit(agent) * RETRY_GROWTH_SHARE)
+        state.compaction_next_at = min(state.compaction_next_at, size + growth)
+    return size >= state.compaction_next_at
 
 
 def due(agent: Any, messages: list[dict[str, Any]]) -> bool:
-    size = request_size(agent, messages)
-    return size >= context_token_limit(agent) * TRIGGER_SHARE and may_try(agent, size)
+    limit = context_token_limit(agent)
+    size = estimated_size(agent, messages)
+    if size is None or size >= limit * ESTIMATE_TRUSTED_BELOW:
+        size = request_size(agent, messages)
+    # may_try first, every time: it lowers the mark as the request falls, even while it is far below the trigger.
+    allowed = may_try(agent, size)
+    return allowed and size >= limit * TRIGGER_SHARE
 
 
 def compact_if_due(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
@@ -86,6 +126,13 @@ def compacted(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str, Any]
     growth = int(limit * RETRY_GROWTH_SHARE)
     # Set first so that every way out below (a failure included) waits for the conversation to grow.
     state.compaction_next_at = before + growth
+    if not (agent.config.compact_model or agent.config.fast_model):
+        # Nothing to run the surgeon on: say so once, not at every attempt for the rest of the run.
+        if not state.compaction_unavailable_told:
+            state.compaction_unavailable_told = True
+            _say_failure(agent, "no model is set for it: neither compact_model nor fast_model" if not _russian(agent)
+                         else "для этого не задана модель: ни compact_model, ни fast_model")
+        return None
     scale = agent._context_ledger.scale or 1.0
     target = max(1, int(limit * TARGET_SHARE / scale) - _fixed_tokens(agent, messages))
     _say_start(agent, before, limit)
@@ -113,6 +160,7 @@ def compacted(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str, Any]
         return None
     after = request_size(agent, smaller)
     state.compaction_next_at = after + growth
+    state.compaction_sent = None
     _say_end(agent, before, after, result)
     return smaller
 

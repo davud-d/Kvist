@@ -28,10 +28,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kernel.agent.compaction import (
-    LONG_LINE_CHARS,
     CompactionResult,
     Item,
     ItemChange,
+    _units,
     compaction_notice,
 )
 from kernel.agent.native_tools import RUNTIME_KEY, decode_arguments, runtime_message
@@ -47,6 +47,26 @@ _BLOCK_OPEN = "<UNTRUSTED_TOOL_OUTPUT "
 _BLOCK_CLOSE = "</UNTRUSTED_TOOL_OUTPUT>"
 # A string this long, or with a line break, is shown to the surgeon as a block of real lines.
 _BLOCK_STRING_CHARS = 200
+# The tools whose result IS the person's answer or decision: a question put to them, a plan they were asked
+# about, the choice of a plan or of best-of. Their answers exist nowhere else in the conversation.
+_PERSON_TOOLS = frozenset({"ask_user", "offer_plan", "propose_plan", "offer_best_of"})
+# What the other results say when the person (or the permission classifier acting for them) decided
+# something: a command, a change, a read or a deletion declined, a skill's question answered or confirmed.
+# Read from the texts the executor, the terminal, the approvals and the skill services write; a result
+# that quotes one of them by chance is pinned too, which costs little.
+_PERSON_MARKERS = (
+    "the person declined",
+    "the person said no",
+    "said no to what",
+    "the person did not accept",
+    "the person chose",
+    "the person wants a plan",
+    "the person accepted",
+    "classifier declined",
+    "no_interactive_user",
+    '"status": "answered"',
+    '"approved":',
+)
 # An argument shown in a call's label; longer ones are what the surgeon trims, not what names the call.
 _LABEL_ARGUMENT_CHARS = 80
 _STAGE = "stage"
@@ -71,7 +91,10 @@ class _Slot:
     path: tuple[str | int, ...] = ()  # where in a call's arguments the item's text is
     arguments: Any = None  # a call's decoded arguments
     wrapper: _Wrapper | None = None
-    help: str = ""  # a line appended to a trimmed output (read_file's line numbers)
+    # A read_file output: (the file line its content starts at, how many lines of the shown text come before
+    # the content), and the text shown, so a trim can name the kept lines by the file's own numbers.
+    read: tuple[int, int] | None = None
+    shown: str = ""
 
 
 @dataclass(slots=True)
@@ -177,39 +200,22 @@ def _render_payload(payload: dict[str, Any]) -> tuple[str, int, str, dict[str, A
     return "\n".join(text), first_block, blocks[0][0] if blocks else "", data
 
 
-def _read_file_help(data: dict[str, Any], text: str, before_content: int) -> str:
-    """For a read_file result: how to turn a marked line number of the trimmed output into the file's own.
-
-    The item's lines are the result's fields and then the content, so a marked line N is the file's line
-    N - before_content + start_line - 1. The numbers refer to display parts when a line is very long.
-    """
-    start = data.get("start_line", 1)
-    if type(start) is not int or any(len(row) > LONG_LINE_CHARS for row in text.split("\n")):
-        return ""
-    offset = start - 1 - before_content
-    rule = "equals the marked line" if offset == 0 else f"= the marked line {offset:+d}"
-    return (
-        f"[runtime: in this read_file output of {data.get('path', 'the file')} the marked line numbers count "
-        f"from the first line of the output, not of the file; the file's own line {rule}]"
-    )
-
-
-def _decode_output(content: str) -> tuple[str, _Wrapper | None, str]:
-    """(the text the surgeon sees, the wrapper to restore, the help line for a trimmed read)."""
+def _decode_output(content: str) -> tuple[str, _Wrapper | None, tuple[int, int] | None]:
+    """(the text the surgeon sees, the wrapper to restore, where a read_file's content starts)."""
     wrapper, body = _split_wrapper(content)
     if wrapper is None:
-        return content, None, ""
+        return content, None, None
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:
-        return body, wrapper, ""
+        return body, wrapper, None
     if not isinstance(payload, dict):
-        return body, wrapper, ""
+        return body, wrapper, None
     text, before_content, first_block, data = _render_payload(payload)
-    help_line = ""
     if payload.get("action_type") == "read_file" and first_block == "content":
-        help_line = _read_file_help(data, text, before_content)
-    return text, wrapper, help_line
+        start = data.get("start_line", 1)
+        return text, wrapper, (start if type(start) is int else 1, before_content)
+    return text, wrapper, None
 
 
 # ── tool calls ──────────────────────────────────────────────────────────────
@@ -369,7 +375,7 @@ class _Builder:
         attach = name == "skills" and '"attach"' in str(function.get("arguments"))
         item = self.add(
             "call", _call_label(name, arguments), text, slot,
-            pinned=not isinstance(arguments, dict) or attach,
+            pinned=not isinstance(arguments, dict) or attach or name in _PERSON_TOOLS,
         )
         self.open_calls[call["id"]] = item
 
@@ -379,21 +385,27 @@ class _Builder:
         if not isinstance(content, str):
             self.add("output", "tool result", "", _Slot("output", index), pinned=True)
             return
-        text, wrapper, help_line = _decode_output(content)
-        slot = _Slot("output", index, wrapper=wrapper, help=help_line)
+        text, wrapper, read = _decode_output(content)
+        slot = _Slot("output", index, wrapper=wrapper, read=read, shown=text if read else "")
+        person = _carries_person(content)
         if not self.native:
             name = str(message.get("name") or "tool")
-            self.add("output", name, text, slot, pinned=unseen or name == "skills")
+            self.add("output", name, text, slot, pinned=unseen or person or name == "skills" or name in _PERSON_TOOLS)
             return
         call = self.open_calls.pop(str(message.get("tool_call_id")), None)
         if call is None:
-            self.add("output", "tool result", text, slot, pinned=unseen)
+            self.add("output", "tool result", text, slot, pinned=unseen or person)
             return
         slot.call_id = self.slots[call.number].call_id
         slot.owner = self.slots[call.number].message
-        output = self.add("output", call.label, text, slot, pinned=unseen or call.pinned)
+        output = self.add("output", call.label, text, slot, pinned=unseen or call.pinned or person)
         output.pair, call.pair = call.number, output.number
         call.pinned = output.pinned
+
+
+def _carries_person(content: str) -> bool:
+    folded = content.casefold()
+    return any(marker in folded for marker in _PERSON_MARKERS)
 
 
 def to_items(messages: list[dict[str, Any]], *, native: bool) -> Conversation:
@@ -415,11 +427,63 @@ def _stub(change: ItemChange) -> str:
     return f"✂ {change.note or 'dropped'} [original: {change.archive}]"
 
 
+def _kept_text(pieces: list[str], continues: list[bool], first: int, last: int) -> str:
+    """Display units first..last (1-based) joined back; a unit that continues a line follows it without a newline."""
+    out = []
+    for index in range(first, last + 1):
+        if index > first and not continues[index - 1]:
+            out.append("\n")
+        out.append(pieces[index - 1])
+    return "".join(out)
+
+
+def _trimmed_read(slot: _Slot, change: ItemChange) -> str:
+    """A cut read_file result whose marks name lines of the FILE, not of the text the surgeon was shown.
+
+    The shown text is the result's fields (path, line counts, the "content:" label) and then the file's
+    lines. A kept range in the fields is marked as such; one in the content says which lines of the file it
+    holds, from the read's own start line, so the agent does no arithmetic.
+    """
+    assert slot.read is not None
+    start_line, before = slot.read
+    pieces, continues = _units(slot.shown)
+    rows: list[int] = []
+    row = 0
+    for continued in continues:
+        row += 0 if continued else 1
+        rows.append(row)
+    out = [(change.text or "").split("\n", 1)[0]]
+    for first, last in change.kept:
+        index = first
+        while index <= last:
+            in_fields = rows[index - 1] <= before
+            end = index
+            while end < last and (rows[end] <= before) == in_fields:
+                end += 1
+            out.append(_read_mark(rows, continues, index, end, in_fields, before, start_line))
+            out.append(_kept_text(pieces, continues, index, end))
+            index = end + 1
+    return "\n".join(out)
+
+
+def _read_mark(rows: list[int], continues: list[bool], first: int, last: int, in_fields: bool, before: int, start_line: int) -> str:
+    if in_fields:
+        return "[result fields]"
+    low, high = start_line + rows[first - 1] - before - 1, start_line + rows[last - 1] - before - 1
+    span = f"[file line {low}" if low == high else f"[file lines {low}-{high}"
+    notes = []
+    if continues[first - 1]:
+        notes.append("from the middle of the line")
+    if last < len(continues) and continues[last]:
+        notes.append("cut inside the line")
+    return span + (f" ({', '.join(notes)})" if notes else "") + "]"
+
+
 def _trimmed_output(slot: _Slot, change: ItemChange) -> str:
-    text = change.text or ""
+    text = _trimmed_read(slot, change) if slot.read is not None else change.text or ""
     if slot.wrapper is None:
         return text
-    body = defang_prompt_boundary_tags(f"{text}\n{slot.help}" if slot.help else text)
+    body = defang_prompt_boundary_tags(text)
     return f"{slot.wrapper.opening}{slot.wrapper.notice}{body}\n{_BLOCK_CLOSE}{slot.wrapper.suffix}"
 
 
@@ -561,7 +625,12 @@ class _Applier:
                 out.append(message)
             pending.extend(after.get(index, ()))
         flush()
-        out.append(runtime_message(compaction_notice(self.result, reason), "compaction"))
+        # What the model has not answered yet stays last: it must answer the person, not the notice. After
+        # trailing tool results the notice is the last thing, as nothing there is a request.
+        place = len(out)
+        while place > 0 and out[place - 1]["role"] == "user":
+            place -= 1
+        out.insert(place, runtime_message(compaction_notice(self.result, reason), "compaction"))
         return [_without_thinking(message) for message in out]
 
 

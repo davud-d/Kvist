@@ -587,6 +587,7 @@ def _drain_inbox(self) -> None:
         return
     for text in source():
         self._state.task_updates.append(text)
+        self._state.outside_instructions.append(text)
         self._state.pending_instruction = f"{self._state.pending_instruction}\n{text}".strip()
 
 
@@ -767,6 +768,7 @@ def _run_tool_defs(self, role: str) -> list[dict[str, Any]]:
 
 
 def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
+    from kernel.agent import compaction_run
     from kernel.agent.agent_model import call_native_action_model
 
     state = self._state
@@ -774,16 +776,21 @@ def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
     _grow_conversation(self, user_goal, step)
     _compact_if_due(self)
     _note_run_context(self, action="calling tools")
-    return call_native_action_model(self, state.native_messages, state.native_tool_defs)
+    turn = call_native_action_model(self, state.native_messages, state.native_tool_defs)
+    compaction_run.note_sent(self, state.native_messages)
+    return turn
 
 
 def _call_text_turn(self, user_goal: str, step: int) -> tuple[ModelResponse, NativeTurn]:
     """One step on the text protocol: the response, and the turn the conversation keeps of it."""
+    from kernel.agent import compaction_run
+
     self._state.native_tool_defs = []
     _grow_conversation(self, user_goal, step)
     _compact_if_due(self)
     _note_run_context(self, action="waiting for the model")
     content = self._call_action_model(self._state.native_messages)
+    compaction_run.note_sent(self, self._state.native_messages)
     response = parse_model_response(content)
     response.text = feminine(response.text)
     # Calls are written inside the text, so a response with calls is kept as it came.
@@ -807,9 +814,10 @@ def _grow_conversation(self, user_goal: str, step: int) -> None:
         state.pending_instruction != state.native_note_sent or state.native_messages[-1]["role"] == "assistant"
     ):
         # Repeated when it is the only answer to the last response: a request cannot end on the model's own words.
-        state.native_messages.append(
-            runtime_message(f"Additional instruction:\n{state.pending_instruction}", "instruction")
-        )
+        message = f"Additional instruction:\n{state.pending_instruction}"
+        # Text from outside the runtime, or of unknown origin, makes the whole message the person's: the safe side.
+        mixed = any(text in state.pending_instruction for text in state.outside_instructions)
+        state.native_messages.append({"role": "user", "content": message} if mixed else runtime_message(message, "instruction"))
         state.native_note_sent = state.pending_instruction
     if state.job_note and state.job_note != state.job_note_sent:
         state.native_messages.append(runtime_message(state.job_note, "jobs"))
@@ -1627,6 +1635,8 @@ def _run_plan_action(self, step: int, command: AgentCommand) -> _ActionOutcome:
     result = run(self, command)
     outcome = _finish_action(self, step, command, result.feedback)
     if result.instruction:
+        # The person's own words about the plan: never the runtime's.
+        self._state.outside_instructions.append(result.instruction)
         self._state.pending_instruction = result.instruction
     if result.ended:
         self._state.finished_incomplete = True

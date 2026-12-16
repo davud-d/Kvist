@@ -316,24 +316,6 @@ def test_a_trimmed_output_keeps_its_wrapper_and_untrusted_notice():
     assert cut[4] == simple()[4]
 
 
-def test_the_files_own_line_numbers_can_be_recovered_from_a_trimmed_read():
-    text = file_text(60)
-    messages = simple()
-    messages[3] = tool_message("c1", read_output("c1", "a.py", text, start_line=21, end_line=80, total_lines=200))
-    conversation = to_items(messages, native=True)
-    output = next(i for i in conversation.items if i.kind == "output" and i.label == "read_file path=a.py")
-    rows = output.text.split("\n")
-    marked = rows.index("row 5") + 1  # the line a keep range would name
-
-    cut = apply(conversation, result_of({output.number: trim(output.number, f"[line {marked}]\nrow 5")}), reason="limit")
-
-    help_line = [row for row in cut[3]["content"].split("\n") if row.startswith("[runtime:")][0]
-    offset = int(help_line.rsplit("marked line ", 1)[1].split("]")[0])
-    # row 5 of this read is line 25 of the file (the read began at line 21).
-    assert marked + offset == 25
-    assert "a.py" in help_line
-
-
 def test_output_without_a_wrapper_is_shown_whole_and_trimmed_without_one():
     conversation = to_items(simple(), native=True)
     number = next(i.number for i in conversation.items if i.kind == "output" and i.text == "Not executed: nope")
@@ -732,3 +714,151 @@ def test_the_marker_survives_the_session_file(tmp_path):
 
     assert back == messages
     assert [m.get(RUNTIME_KEY) for m in back] == [None, None, None, None, "instruction", "compaction"]
+
+
+# ── what the person said or decided is never offered ────────────────────────
+
+
+def _asked(name: str, content: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
+    messages = simple()
+    call = {"id": "c3", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
+    messages[5] = assistant("", call)
+    messages[6] = tool_message("c3", content)
+    return messages
+
+
+PERSON_RESULTS = [
+    ("ask_user", wrapped("ask_user", "c3", {"status": "answered", "answer": "use the staging database"}), {"question": "which database?"}),
+    ("offer_plan", wrapped("offer_plan", "c3", {"answer": "plan", "note": "The person wants a plan first."}), {"reason": "big change"}),
+    ("propose_plan", wrapped("propose_plan", "c3", {"decision": "accepted", "note": "The person accepted the plan."}), {"plan": "x"}),
+    ("offer_best_of", wrapped("offer_best_of", "c3", {"note": "The person chose an ordinary run."}), {"reason": "hard"}),
+    ("run_shell", "Error: the person declined this command (too risky). They saw it and said no.", {"command": ["rm", "-r", "build"]}),
+    ("write_file", "The person declined this change to 'a.py'. They saw the diff and said no to what it does.", {"path": "a.py", "content": "x"}),
+    ("skill_tool", wrapped("skill_call", "c3", {"status": "answered", "value": "blue"}), {"name": "design__ask", "arguments": {}}),
+    ("run_shell", "AUTO MODE: the automatic permission classifier declined this action.", {"command": ["curl", "x"]}),
+]
+
+
+@pytest.mark.parametrize("name, content, arguments", PERSON_RESULTS, ids=[f"{n}-{i}" for i, (n, _c, _a) in enumerate(PERSON_RESULTS)])
+def test_what_the_person_answered_or_decided_is_pinned_with_its_call(name, content, arguments):
+    conversation = to_items(_asked(name, content, arguments), native=True)
+
+    output = next(i for i in conversation.items if i.kind == "output" and i.number > 6 and i.label.startswith(name))
+    call = conversation.items[output.pair - 1]
+    assert output.pinned and call.pinned
+
+
+@pytest.mark.parametrize("name, content, arguments", PERSON_RESULTS[:2], ids=["ask_user", "offer_plan"])
+def test_on_the_text_protocol_the_persons_answers_are_pinned_too(name, content, arguments):
+    messages = text_conversation()
+    messages[6] = {**tool_message("c2", content), "name": name}
+
+    conversation = to_items(messages, native=False)
+
+    assert next(i for i in conversation.items if i.label == name).pinned
+    # Even when the model has read it already.
+    messages.append({"role": "assistant", "content": "thanks"})
+    assert next(i for i in to_items(messages, native=False).items if i.label == name).pinned
+
+
+# ── the compaction notice goes where the model does not answer it ───────────
+
+
+def test_the_notice_goes_before_the_new_request_it_must_not_be_answered_instead_of():
+    messages = [SYSTEM, {"role": "user", "content": prompt_text("first")}, assistant("", call_dict("c1", "read_file", path="a")),
+                tool_message("c1", read_output("c1", "a", file_text(10))), assistant("all done"),
+                {"role": "user", "content": prompt_text("second")}]
+    conversation = to_items(messages, native=True)
+    output = next(i.number for i in conversation.items if i.kind == "output")
+
+    cut = apply(conversation, result_of({output: drop(output), output - 1: drop(output - 1)}), reason="limit")
+
+    assert cut[-1] == messages[-1]
+    assert cut[-2][RUNTIME_KEY] == "compaction"
+
+
+def test_after_trailing_results_the_notice_stays_last():
+    conversation = to_items(simple(), native=True)
+    number = numbers(conversation, "agent")[0]
+
+    cut = apply(conversation, result_of({number: trim(number, "short")}), reason="limit")
+
+    assert cut[-1][RUNTIME_KEY] == "compaction" and cut[-2]["role"] == "tool"
+
+
+def test_the_notice_goes_before_every_trailing_user_message():
+    messages = simple() + [runtime_message("Additional instruction:\nretry", "instruction"), {"role": "user", "content": "and tidy up"}]
+    conversation = to_items(messages, native=True)
+    number = numbers(conversation, "agent")[0]
+
+    cut = apply(conversation, result_of({number: trim(number, "short")}), reason="limit")
+
+    assert [m.get(RUNTIME_KEY) for m in cut[-3:]] == ["compaction", "instruction", None]
+    assert cut[-4]["role"] == "tool"
+
+
+# ── a cut read says which lines of the file it kept ─────────────────────────
+
+
+def _read_conversation(start_line: int | None = None, rows: int = 60, text: str | None = None):
+    extra = {} if start_line is None else {"start_line": start_line, "end_line": start_line + rows - 1, "total_lines": 500}
+    messages = simple()
+    messages[3] = tool_message("c1", read_output("c1", "a.py", text if text is not None else file_text(rows), **extra))
+    conversation = to_items(messages, native=True)
+    output = next(i for i in conversation.items if i.kind == "output" and i.label == "read_file path=a.py")
+    return messages, conversation, output
+
+
+def _cut_read(conversation, output, keep: list[tuple[int, int]]) -> str:
+    change = ItemChange("trim", "✂ cut [original: x]\n(compaction's own marks)", "cut", "x", kept=tuple(keep))
+    return apply(conversation, result_of({output.number: change}), reason="limit")[3]["content"]
+
+
+def line_of(output, text: str) -> int:
+    return output.text.split("\n").index(text) + 1
+
+
+def test_a_cut_read_marks_the_kept_lines_with_the_files_own_numbers():
+    _messages, conversation, output = _read_conversation(start_line=88)
+    a, b = line_of(output, "row 3"), line_of(output, "row 5")
+
+    content = _cut_read(conversation, output, [(a, b)])
+
+    assert "[file lines 90-92]\nrow 3\nrow 4\nrow 5" in content
+    assert "runtime:" not in content and "marked line" not in content
+    assert content.startswith('<UNTRUSTED_TOOL_OUTPUT source="read_file" call_id="c1">\n' + UNTRUSTED_CONTENT_NOTICE)
+    assert content.count("</UNTRUSTED_TOOL_OUTPUT>") == 1
+
+
+def test_a_whole_file_read_numbers_from_one_and_a_single_line_is_singular():
+    _messages, conversation, output = _read_conversation()
+    only = line_of(output, "row 7")
+
+    content = _cut_read(conversation, output, [(only, only)])
+
+    assert "[file line 7]\nrow 7" in content
+
+
+def test_the_result_fields_are_marked_apart_from_the_files_lines():
+    _messages, conversation, output = _read_conversation(start_line=21)
+    path_row = line_of(output, "path: a.py")
+    through = line_of(output, "row 2")  # a range that runs from the fields into the content
+
+    content = _cut_read(conversation, output, [(path_row, through)])
+
+    assert "[result fields]\npath: a.py" in content
+    assert "[file lines 21-22]\nrow 1\nrow 2" in content
+    # The "content:" label is a field, not a line of the file.
+    assert content.index("content:") < content.index("[file lines 21-22]")
+
+
+def test_kept_lines_of_a_very_long_line_are_marked_as_part_of_that_file_line():
+    long_line = "x" * 5000
+    _messages, conversation, output = _read_conversation(text=f"first\n{long_line}\nlast\n")
+    # The surgeon sees the long line in numbered parts; keep its first part and the last line.
+    start = line_of(output, "first")
+
+    content = _cut_read(conversation, output, [(start + 1, start + 1)])
+
+    assert "[file line 2 (cut inside the line)]\n" + "x" * 2000 in content
+    assert "x" * 2001 not in content

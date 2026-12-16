@@ -508,3 +508,162 @@ def test_the_originals_are_archived_where_the_agents_read_file_finds_them(
     assert relative in notice
     first = sorted(p.name for p in archive.iterdir() if p.suffix == ".txt" and not p.name.startswith(".") and p.name != "index.txt")[0]
     assert agent.executor._read_file(relative + first).data["content"].startswith("#")
+
+
+# ── words that came from people stay the persons ────────────────────────────
+
+
+def test_a_helpers_instructions_from_the_main_agent_are_not_marked_as_the_runtimes(make_agent):
+    agent = make_agent()
+    agent._state.native_messages = [SYSTEM, {"role": "user", "content": "the task"}, assistant("ok")]
+    agent.inbox_source = lambda: ["use the staging database, not production"]
+
+    agent_runtime._drain_inbox(agent)
+    agent_runtime._grow_conversation(agent, "task", 2)
+
+    message = agent._state.native_messages[3]
+    assert "staging database" in message["content"] and RUNTIME_KEY not in message
+    assert to_items(agent._state.native_messages, native=True).items[-1].kind == "person"
+
+
+def test_the_persons_words_in_a_plan_instruction_are_not_marked_either(make_agent, monkeypatch):
+    from kernel.plan import plan_mode
+    from kernel.plan.plan_mode import PlanStep
+    from kernel.tests.conftest import make_command
+
+    agent = make_agent()
+    agent._state.native_messages = [SYSTEM, {"role": "user", "content": "the task"}, assistant("ok")]
+    words = 'The person did not accept the plan and wrote: "keep the old API". Change the plan accordingly.'
+    step = PlanStep({"ok": True, "action_type": "propose_plan", "data": {"decision": "not accepted"}}, instruction=words)
+    monkeypatch.setattr(plan_mode, "propose_plan", lambda _agent, _command: step)
+
+    agent_runtime._run_plan_action(agent, 1, make_command("propose_plan", {"plan": "x"}))
+    agent_runtime._grow_conversation(agent, "task", 2)
+
+    message = agent._state.native_messages[3]
+    assert "keep the old API" in message["content"] and RUNTIME_KEY not in message
+
+
+def test_a_pending_instruction_restored_from_a_checkpoint_is_not_trusted_to_be_the_runtimes(make_agent):
+    agent = make_agent()
+    agent._state.native_messages = [SYSTEM, {"role": "user", "content": "the task"}, assistant("ok")]
+    agent._state.pending_instruction = "something a checkpoint carried over"
+    agent._save_checkpoint("task", 2)
+    agent._state.pending_instruction = ""
+
+    assert agent._load_checkpoint() == ("task", 2)
+    agent_runtime._grow_conversation(agent, "task", 2)
+
+    assert RUNTIME_KEY not in agent._state.native_messages[3]
+
+
+def test_a_purely_runtime_instruction_is_still_marked(make_agent):
+    agent = make_agent()
+    agent._state.native_messages = [SYSTEM, {"role": "user", "content": "the task"}, assistant("ok")]
+    agent._state.pending_instruction = "The previous action failed. Do not repeat the same step."
+
+    agent_runtime._grow_conversation(agent, "task", 2)
+
+    assert agent._state.native_messages[3][RUNTIME_KEY] == "instruction"
+
+
+# ── a failure is not forever ────────────────────────────────────────────────
+
+
+def test_after_a_failure_the_surgeon_comes_back_when_the_size_has_fallen_and_grown_again(make_agent, model, monkeypatch):
+    agent = make_agent()
+    messages = agent._state.native_messages = conversation(agent)
+    agent.config.max_context_tokens = 1000
+    size = [0]
+    monkeypatch.setattr(compaction_run, "request_size", lambda _agent, _messages: size[0])
+    model.say(*[RuntimeError("the model does not exist")] * 4)
+
+    called = []
+    for percent in (91, 75, 88, 92, 96, 99):
+        size[0] = percent * 10
+        before = len(model.surgeon_requests)
+        agent_runtime._compact_if_due(agent)
+        called.append((percent, len(model.surgeon_requests) > before))
+
+    assert called == [(91, True), (75, False), (88, False), (92, True), (96, False), (99, False)]
+    assert agent._state.native_messages is messages
+
+
+# ── the notice, where a turn opens ──────────────────────────────────────────
+
+
+def test_the_notice_comes_before_the_new_request_when_a_turn_opens(make_agent, model):
+    from kernel.agent.system_prompt import build_role_system_prompt
+
+    agent = make_agent()
+    system = {"role": "system", "content": build_role_system_prompt(agent, "coder", native_tools=True)}
+    earlier = [system, {"role": "user", "content": agent._build_runtime_prompt("first task", 1)}]
+    for serial in range(1, 7):
+        earlier += exchange(True, serial, 150)
+    earlier.append(assistant("all done"))
+    agent._state.native_messages = earlier
+    agent_runtime._persist_native_conversation(agent)
+    agent._state.native_messages = []
+    agent._run_id = "run-2"
+    agent._session_history = [{"goal": "first task", "result": "all done", "native_run_id": RUN}]
+    new_prompt = agent._build_runtime_prompt("second task", 1, include_history=False)
+    agent.config.max_context_tokens = int(compaction_run.request_size(agent, [*earlier, {"role": "user", "content": new_prompt}]) * 0.97)
+    model.say(cut_stale_reads(earlier, count=6))
+
+    opened = agent_runtime._native_opening_messages(agent, "second task", 1)
+
+    assert "second task" in opened[-1]["content"] and RUNTIME_KEY not in opened[-1]
+    assert opened[-2][RUNTIME_KEY] == "compaction"
+
+
+# ── no model for the surgeon ────────────────────────────────────────────────
+
+
+def test_without_a_model_for_the_surgeon_the_person_hears_it_once_per_run(make_agent, model):
+    agent = make_agent()
+    agent.config.fast_model = ""
+    agent.config.compact_model = ""
+    messages = agent._state.native_messages = conversation(agent)
+    sized(agent, messages, 0.95)
+    limit = agent_model.context_token_limit(agent)
+
+    agent_runtime._compact_if_due(agent)
+    for serial in range(300, 330):
+        agent._state.native_messages += exchange(True, serial, 120)
+    assert compaction_run.request_size(agent, agent._state.native_messages) > limit * 1.2
+    agent_runtime._compact_if_due(agent)
+
+    assert len(agent._ui.errors) == 1 and "model" in agent._ui.errors[0]
+    assert model.surgeon_requests == [] and agent._ui.said == []
+
+
+# ── what a step costs when nothing is near the limit ────────────────────────
+
+
+def test_far_below_the_limit_only_the_messages_added_since_the_last_request_are_counted(make_agent, model, monkeypatch):
+    agent = make_agent()
+    messages = agent._state.native_messages = conversation(agent)
+    sized(agent, messages, 0.5)
+    model.main = NativeTurn(content="all done", input_tokens=compaction_run.request_size(agent, messages), output_tokens=2)
+    agent_runtime._call_native_turn(agent, "fix the build", 2)
+    messages.append(assistant("a thought"))
+    counted = []
+    real = compaction_run.request_size
+    monkeypatch.setattr(compaction_run, "request_size", lambda a, m: counted.append(len(m)) or real(a, m))
+
+    assert compaction_run.due(agent, messages) is False
+    assert counted == [], "the whole conversation was tokenized for a step far below the limit"
+
+    sized(agent, messages, 0.85)  # near the trigger the exact count decides
+    counted.clear()
+    compaction_run.due(agent, messages)
+    assert counted == [len(messages)]
+
+
+def test_a_replaced_conversation_is_measured_in_full(make_agent, model):
+    agent = make_agent()
+    messages = agent._state.native_messages = conversation(agent)
+    agent_runtime._call_native_turn(agent, "fix the build", 2)
+
+    assert compaction_run.estimated_size(agent, messages) is not None
+    assert compaction_run.estimated_size(agent, list(messages)) is None

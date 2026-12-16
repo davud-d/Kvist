@@ -240,6 +240,16 @@ class RunState:
     # every attempt, successful or not, so a run never pays for the surgeon on every step
     # (agent/compaction_run.py).
     compaction_next_at: int = 0
+    # The surgeon has no model to run on, and the person was told: said once per run, not at every attempt.
+    compaction_unavailable_told: bool = False
+    # (the conversation list, how many of its messages the last request carried, that request's size in the
+    # provider's tokens): what compaction_run starts from, so a step far below the limit measures only the
+    # messages added since instead of tokenizing the whole conversation again.
+    compaction_sent: tuple[list[dict[str, Any]], int, int] | None = None
+    # Text in pending_instruction that did not come from the runtime (a helper's follow-ups from the main
+    # agent, the person's words about a plan, an instruction restored from a checkpoint, whose origin is
+    # not known). A message that carries any of it is not marked as the runtime's.
+    outside_instructions: list[str] = field(default_factory=list)
     # Legacy inspection-nudge counter, no longer used to direct the workflow.
     inspection_note_streak: int = 0
     # (provider, model) pairs already warned about this run for a dropped

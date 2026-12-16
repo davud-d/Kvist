@@ -90,6 +90,9 @@ class ItemChange:
     text: str | None  # the item's new text for "trim"; None for "drop"
     note: str  # the surgeon's note ("" allowed only for drop)
     archive: str  # path of the archived original, relative to the session root
+    # For "trim": the kept ranges, inclusive 1-based display units of the item's text (the numbers the
+    # surgeon used), so an adapter can name them in its own terms without parsing ``text`` back.
+    kept: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(slots=True)
@@ -558,7 +561,8 @@ class _Surgery:
             edit = self.edits[number]
             # The conversation the surgeon saw may carry a secret the agent's own record would have masked.
             text = redact_text(self.trimmed_text(number)) if edit.action == "trim" else None
-            result[number] = ItemChange(edit.action, text, redact_text(edit.note), self.archive_path(number))
+            kept = tuple(edit.ranges) if edit.action == "trim" else ()
+            result[number] = ItemChange(edit.action, text, redact_text(edit.note), self.archive_path(number), kept)
         return result
 
     def index_text(self) -> str:
