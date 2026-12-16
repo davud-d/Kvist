@@ -73,9 +73,6 @@ export function mountFilm(root, { reducedMotion }) {
     cam.rate = rate;
   }
 
-  /** The zoom at which `width` desk pixels fill the view with a margin each side. */
-  const zoomToFit = (width) => Math.max(1, viewW / (base * width * 1.18));
-
   let lastDesk = "";
   let lastPtr = "";
   function render(dt) {
@@ -437,28 +434,19 @@ export function mountFilm(root, { reducedMotion }) {
 
     // The pointer comes in and clicks into the field just as typing starts.
     const { typeAt, enterAt, doneAt } = scene.clip;
-    // While the request is typed the camera holds the whole field, centred, so every
-    // letter is in view; the pointer clicks in and steps aside, below the field.
     const input = onScreen(scene.clip.input);
-    const [fx, fy, fw] = scene.clip.field ?? [scene.clip.input[0], scene.clip.input[1], 0.5];
-    const field = onScreen([fx, fy]);
-    const fieldWidth = fw * SCREEN.w;
     await sleep(mine, 250);
-    cam.tx = field.x;
-    cam.ty = field.y;
-    cam.tz = zoomToFit(fieldWidth);
-    cam.rate = 2.2;
+    aim(input.x, input.y - 90, 1.85, 2.2);
     await move(mine, input.x - 40, input.y + 6, 1000);
     await at(mine, Math.max(0, typeAt - 0.2));
     await click(mine);
     caption(mine, say.sayTyping, "", (t) => (t - typeAt) / (enterAt - typeAt));
-    const aside = { x: field.x + fieldWidth * 0.3, y: field.y + SCREEN.h * 0.12 };
-    await move(mine, aside.x, aside.y, 900);
+    await move(mine, input.x + 260, input.y + 70, 900);
 
     // Enter: the run starts. The film is a tour of its key moments, each shown slowly,
     // with a fast-forward between; the caption keeps the run's real clock throughout.
     await at(mine, enterAt);
-    pulse(keycap, aside.x, aside.y);
+    pulse(keycap, input.x + 260, input.y + 70);
     tell(clockText(0), say.saySent);
     const map = scene.clip.clock ?? [[enterAt, doneAt, 0, scene.seconds]];
     const segment = (t) => map.find(([, b]) => t <= b) ?? map[map.length - 1];
