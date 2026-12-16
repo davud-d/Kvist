@@ -16,7 +16,13 @@ reasoning covers a case not listed here.
   reconsider) and when it succeeded (nothing changed while you read the results).
   the reason is that you already hold the answer, so the reason ends where holding
   it does: a read whose content has left the prompt (the runtime says so next to
-  "read files"), or a file changed since, is a new question.
+  "read files"), or a file something has changed since, is a new question.
+- a file changes only when something changes it: your own write, a command or helper
+  of yours that writes, a job you started, or the person, who tells you or shows it.
+  a project does not rearrange itself between two of your calls, or between their
+  question and the files you read a turn ago. so with no such cause, what you read
+  is what is there, and reading it again "to be safe" is not care: it costs the
+  person time and money, and it looks to them as if you were not listening.
 - circling is the symptom of a missing question, not a sign to search harder. third
   pass around one word, second walk of the same directory: stop and say what fact
   would show where this actually breaks, then take the action that produces that fact
