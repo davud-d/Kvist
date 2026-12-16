@@ -13,8 +13,7 @@
     "ogAlt": "The Kvist wordmark"
   },
   "nav": {
-    "skip": "Skip to the runs",
-    "film": "What she does",
+    "skip": "Skip to the film",
     "results": "Results",
     "savings": "Savings",
     "how": "How it works",
@@ -22,33 +21,31 @@
     "install": "Install",
     "cta": "Install free",
     "repo": "Repository",
-    "howto": "How to install"
+    "howto": "How to install",
+    "toDark": "Switch to the dark theme",
+    "toLight": "Switch to the light theme"
   },
   "hero": {
-    "eyebrow": "Free · open source · runs on your computer",
-    "tail": "One sentence is enough.",
-    "lede": "Kvist is an assistant that does the work on your computer. Say what you need in plain words: she reads your files, makes the new ones and checks the result. An afternoon of routine becomes a few minutes.",
+    "h1": "Kvist does the work on your computer — presentations, reports, paperwork, websites — from one sentence.",
+    "sub": "One sentence is enough. Kvist reads your files, makes the new ones and checks the result: half a day of routine in a few minutes.",
     "ctaInstall": "Install for free",
     "ctaWatch": "Watch a whole run",
-    "cmdLabel": "Linux and macOS, one line in a terminal:",
-    "proofRuns": "real runs",
-    "proofMinutes": "min of her work",
-    "proofHours": "h it takes by hand",
+    "cmdLabel": "Linux and macOS, one line in a terminal",
+    "facts": "Free and open source (MIT). Works with DeepSeek, ChatGPT, Claude, Gemini and 40 more providers.",
     "phoneCloud": "Try Kvist Cloud from your phone",
     "phoneShare": "Send the link to my computer",
     "phoneShared": "Link copied",
     "phoneNote": "Kvist installs on a computer. On a phone, Kvist Cloud does the same work for you."
   },
   "film": {
-    "label": "Real runs, sped up",
-    "speed": "faster",
-    "realTime": "real time",
+    "label": "Real runs",
+    "typing": "The request is typed live, not sped up",
+    "working": "Kvist is working",
+    "faster": "Shown {n} times faster than it ran",
+    "done": "Done in {time}",
     "byHand": "By hand",
-    "kvist": "Kvist",
     "open": "Watch the whole run",
-    "pause": "Pause",
-    "play": "Play",
-    "note": "Recorded in Kvist Glass and Kvist Space with DeepSeek V4.1 Flash at max effort. Nothing is staged: the requests, the steps and the files are the runs' own. Only the speed is changed, and the pointer is drawn on top.",
+    "note": "Recorded in Kvist Glass and Kvist Space with DeepSeek V4.1 Flash at max effort. Nothing is staged: the requests, the steps and the files are the runs’ own. The typing is shown as it was; only the work is sped up, and the pointer is drawn on top.",
     "promptLabel": "The request, word for word — paste it to get a result like this",
     "modelLabel": "Model",
     "interfaceLabel": "Interface",
@@ -57,15 +54,13 @@
     "copy": "Copy",
     "copied": "Copied",
     "close": "Close",
-    "borrowed": "Recorded in Russian"
+    "borrowed": "recorded in Russian"
   },
   "results": {
-    "kicker": "Results",
     "h2": "Not mock-ups. The files she made.",
     "lede": "Each one is the output of the run above it in the film, opened as it was left. Open any of them to watch the whole run."
   },
   "savings": {
-    "kicker": "Savings",
     "h2": "What your routine costs you",
     "lede": "Count the hours that go into reports, documents, slides and copy-paste every week. Then see what they are worth.",
     "hours": "Routine hours a week",
@@ -81,7 +76,6 @@
     "note": "Your numbers, your estimate. The runs on this page took minutes for work that takes hours by hand; the share is yours to judge."
   },
   "how": {
-    "kicker": "How it works",
     "h2": "Three steps, no programming",
     "items": [
       {
@@ -102,7 +96,6 @@
     ]
   },
   "trust": {
-    "kicker": "Under control",
     "h2": "Fast, but not reckless",
     "items": [
       {
@@ -124,7 +117,6 @@
     ]
   },
   "models": {
-    "kicker": "Any model",
     "h2": "Use the AI you already pay for",
     "lede": "Sign in with a ChatGPT subscription, or paste a key from DeepSeek, Anthropic, Google, OpenRouter or 40 more providers. The runs on this page used DeepSeek V4.1 Flash: each cost cents.",
     "list": [
@@ -149,7 +141,6 @@
     "link": "Get early access"
   },
   "install": {
-    "kicker": "Install",
     "h2": "Start in two minutes",
     "lede": "One command installs the kvist command and everything its interface needs. The first launch asks where the model comes from — a ChatGPT subscription or a key — and you're ready.",
     "steps": [
@@ -233,7 +224,6 @@
     },
     "nav": "Install",
     "skip": "Skip to the first step",
-    "kicker": "Install guide",
     "h1": "Install Kvist, step by step",
     "lede": "Eight steps from an empty terminal to your first task. Every screenshot is the real installer and the real interface, with the parts to look at outlined and numbered. Every command has a Copy button.",
     "copy": "Copy",

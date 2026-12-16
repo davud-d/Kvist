@@ -1,104 +1,134 @@
 /* ==========================================================================
    tokens.css — the only file in this site that is allowed to name a colour.
    --------------------------------------------------------------------------
-   One light theme. The page is daylight paper with colour coming from light,
-   not from ink: soft aurora glows behind the page and a saturated "wallpaper"
-   behind the demo window, the way a product film shows a Mac desktop.
+   The palette is Kvist's own, not a theme picked for the page: the cyan of
+   the `>_` mark (branding/icon.svg) on its deep teal, and the squirrel's fur
+   for the rare warm note. Dark is the default, as the mark and both
+   interfaces are; light is the same family on paper. The toggle in the
+   header writes data-theme on <html> before the first paint (see BOOT).
 
    Components, SVG and JS read these variables; none of them carry a literal
-   colour. tools/contrast.mjs checks every text pair below at 4.5:1.
+   colour. tools/contrast.mjs checks every text pair of both themes at 4.5:1.
    ========================================================================== */
 
-:root {
-  color-scheme: light;
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
 
   /* -- surfaces ---------------------------------------------------------- */
-  --ink:    #fbfaf7;   /* page background: warm paper                       */
-  --panel:  #ffffff;   /* cards, windows                                    */
-  --panel-2:#f3f1ec;   /* sunken fills: terminal bands, table heads         */
-  --line:   #e4e0d8;   /* hairlines                                         */
-  --line-2: #cfc9bd;   /* hover / active border                             */
+  --bg:     #0a1419;   /* page                                              */
+  --bg-2:   #0f1e25;   /* raised: panels, the run viewer                    */
+  --bg-3:   #15282f;   /* sunken fills: table heads, command rows           */
+  --line:   #1f3640;   /* hairlines                                         */
+  --line-2: #33505c;   /* hover / active border                             */
 
   /* -- text -------------------------------------------------------------- */
-  --tx:     #16141a;   /* primary text                                      */
-  --dim:    #4c4853;   /* secondary text                                    */
-  --faint:  #6b6672;   /* tertiary text                                     */
+  --tx:     #e6f0f3;   /* primary                                           */
+  --tx-2:   #a9bec6;   /* secondary                                         */
+  --tx-3:   #7f99a3;   /* quiet: notes, labels                              */
 
-  /* -- inversion: the dark pill buttons and the cursor -------------------- */
-  --paper:  #16141a;
-  --on-paper: #ffffff;
+  /* -- brand ------------------------------------------------------------- */
+  --acc:      #43d3ff; /* the mark's cyan: links, focus, the active line    */
+  --acc-fill: #43d3ff; /* the primary button                                */
+  --on-acc:   #04202b; /* text on it                                        */
+  --fur:      #ff9a52; /* the squirrel: one warm note per screen at most    */
 
-  /* -- accents ----------------------------------------------------------- */
-  --acc:    #5b3df5;   /* violet: links, focus, the active word             */
-  --acc-2:  #e2458f;   /* pink: second stop of the headline gradient        */
-  --acc-3:  #f08a24;   /* amber: third stop                                 */
-  --ok:     #0a7350;   /* done, the time Kvist took                         */
-  --warn:   #a04a06;   /* "by hand": the time it would have cost            */
-  --err:    #c22f45;   /* overdue rows in the papers table                  */
+  /* -- states ------------------------------------------------------------ */
+  --ok:   #5fd3a0;     /* done, the time Kvist took                         */
+  --warn: #ffb366;     /* "by hand": the time it would have cost            */
 
-  /* -- tints of the accents, for fills behind text ------------------------ */
-  --acc-tint:  #efebff;
-  --ok-tint:   #e3f5ec;
-  --warn-tint: #fdf0e2;
-  --err-tint:  #fde8eb;
+  /* -- elevation --------------------------------------------------------- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-2: 0 24px 60px -24px rgba(0, 0, 0, .7);
+  --scrim:    rgba(2, 8, 11, .72);
+}
 
-  /* -- aurora behind the page (decoration, never behind small text) ------- */
-  --glow-1: rgba(122, 92, 255, .20);
-  --glow-2: rgba(255, 112, 170, .16);
-  --glow-3: rgba(255, 176, 92, .16);
-  --glow-4: rgba(64, 196, 255, .14);
+:root[data-theme="light"] {
+  color-scheme: light;
 
-  /* -- the demo's desktop wallpaper ------------------------------------- */
-  --wall-1: #6d5cff;
-  --wall-2: #c56cf0;
-  --wall-3: #ff8fb1;
-  --wall-4: #ffc48a;
-  --wall-5: #7fd3ff;
+  --bg:     #f2f6f7;
+  --bg-2:   #ffffff;
+  --bg-3:   #e4ecef;
+  --line:   #d3dee2;
+  --line-2: #a9bcc3;
 
-  /* -- the macOS window chrome in the demo ------------------------------- */
-  --win-bar:  #f6f4f1;
-  --tl-red:   #ff5f57;
-  --tl-amber: #febc2e;
-  --tl-green: #28c840;
-  --shadow-1: 0 1px 2px rgba(22, 20, 26, .06), 0 8px 24px rgba(22, 20, 26, .08);
-  --shadow-2: 0 2px 6px rgba(22, 20, 26, .08), 0 30px 80px -20px rgba(40, 20, 90, .35);
-  --shadow-win: 0 0 0 1px rgba(22, 20, 26, .12), 0 40px 90px -20px rgba(30, 10, 70, .55), 0 12px 30px rgba(30, 10, 70, .25);
-  --shadow-pointer: 0 6px 10px rgba(0, 0, 0, .35);
-  --glow-cta:       0 10px 30px -10px rgba(91, 61, 245, .55);
-  --glow-cta-hover: 0 14px 40px -10px rgba(226, 69, 143, .6);
-  --shade-1:  rgba(22, 20, 26, .2);
-  --shade-2:  rgba(22, 20, 26, .35);
-  --hover:    rgba(22, 20, 26, .04);
-  --glass:    rgba(255, 255, 255, .72);
-  --header-glass: rgba(251, 250, 247, .72);
-  --scrim:    rgba(22, 20, 26, .55);
+  --tx:     #0a1a21;
+  --tx-2:   #34505b;
+  --tx-3:   #4b6873;
 
-  /* -- the recorded terminal's own frame (the recordings are dark) -------- */
+  --acc:      #006d8f;
+  --acc-fill: #43d3ff;
+  --on-acc:   #04202b;
+  --fur:      #a9480f;
+
+  --ok:   #0a6e4c;
+  --warn: #8f4500;
+
+  --shadow-1: 0 1px 2px rgba(10, 26, 33, .08);
+  --shadow-2: 0 24px 60px -24px rgba(10, 26, 33, .35);
+  --scrim:    rgba(10, 26, 33, .6);
+}
+
+/* Theme-independent: the film is a desktop with dark recordings and paper
+   documents in it, and the install screenshots are dark terminals, whatever
+   the page around them is. */
+:root {
+  /* -- the mark: branding/icon.svg and the pixel wordmark ------------------- */
+  --mark-bg:  #12303b;
+  --mark-fg:  #43d3ff;
+  --mark-dim: #477b93;
+
+  /* -- the film's desktop and its windows ----------------------------------- */
+  --desk:       #0c1c24;   /* behind the wallpaper while it loads           */
   --term:       #0b0b0d;
-  --term-bar:   #1c1b20;
-  --term-line:  #2a2930;
-  --term-title: #a9a7b0;
+  --term-bar:   #1c1d21;
+  --term-line:  #2a2b30;
+  --term-title: #a7a9b0;
+  --win:        #ffffff;   /* the result windows: documents are paper       */
+  --win-2:      #f1f4f5;
+  --win-line:   #dde4e7;
+  --win-tx:     #10181c;
+  --win-tx-2:   #4a5961;
+  --win-ok:     #0a6e4c;
+  --win-err:    #b42a40;
+  --win-err-tint: #fbe4e8;
+  --win-acc:    #0b7fa6;
+  --win-folder: #e9a23b;
+  --tl-red:     #ff5f57;
+  --tl-amber:   #febc2e;
+  --tl-green:   #28c840;
+  --pointer:      #000000; /* the big Mac arrow: black body, white rim      */
+  --pointer-rim:  #ffffff;
+  --shadow-win:   0 0 0 1px rgba(0, 0, 0, .35), 0 30px 70px -20px rgba(0, 0, 0, .7);
+  --shadow-pointer: 0 4px 6px rgba(0, 0, 0, .45);
+  --ripple:       rgba(255, 255, 255, .85);
+  --wall-dim:     rgba(6, 14, 18, .28);
+  --cap:          #0b171c;   /* the film's caption plate                    */
+  --cap-tx:       #eef5f7;
+  --cap-tx-2:     #b4c5cc;
+  --cap-acc:      #43d3ff;
+  --cap-warn:     #ffb366;
+  --cap-ok:       #5fd3a0;
+  --cap-bar:      #2a3c44;
+  --shade:        rgba(0, 0, 0, .22);
 
-  /* -- text and fills on the dark blocks (cloud, command rows) ------------ */
-  --on-dark-1:  rgba(255, 255, 255, .12);
-  --on-dark-2:  rgba(255, 255, 255, .25);
-  --on-dark-3:  rgba(255, 255, 255, .55);
-  --on-dark-ok: #9ef0c8;
-  --tk-cmd:  #a9f0cf;
-  --tk-flag: #c8b8ff;
+  /* -- shell commands (always on --term) ------------------------------------ */
+  --tk-tx:   #e6e8ea;
+  --tk-cmd:  #5fd3a0;
+  --tk-flag: #9ecbff;
   --tk-url:  #ffd0a8;
-  --tk-pipe: #ff9ec4;
+  --tk-pipe: #43d3ff;
+  --tk-chip: #26272c;
+  --tk-chip-line: #44464d;
 
-  /* -- screenshot outlines on the install page: the pictures are a dark
-        terminal, so these stay as they are ------------------------------ */
+  /* -- screenshot outlines on the install page ------------------------------ */
   --mark:      #ffd24a;
   --ink-fixed: #000000;
 
   /* -- geometry ---------------------------------------------------------- */
-  --r-1: 8px;
-  --r-2: 14px;
-  --r-3: 22px;
-  --r-pill: 999px;
+  --r-1: 6px;
+  --r-2: 10px;
+  --r-3: 14px;
 
   --s-1: 4px;
   --s-2: 8px;
@@ -107,14 +137,13 @@
   --s-5: 24px;
   --s-6: 32px;
   --s-7: 48px;
-  --s-8: 64px;
-  --s-9: 96px;
-  --s-10: 140px;
+  --s-8: 72px;
+  --s-9: 112px;
 
   /* Widths in em, never ch: ch follows whichever font is active and reflows
      text when the webfont replaces the fallback. */
   --measure: 34em;
-  --page: 1240px;
+  --page: 1280px;
 
   /* -- type -------------------------------------------------------------- */
   --f-sans: "Golos Text", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -124,15 +153,14 @@
   --t-15: 15px;
   --t-16: 16px;
   --t-18: 18px;
-  --t-21: 21px;
-  --t-28: clamp(24px, 3vw, 32px);
-  --t-48: clamp(34px, 5.4vw, 60px);
-  --t-hero: clamp(38px, 5.2vw, 72px);
+  --t-20: 20px;
+  --t-h2: clamp(28px, 3.4vw, 44px);
+  --t-hero: clamp(40px, 4.6vw, 66px);
 
   /* -- motion ------------------------------------------------------------ */
   --dur-1: 140ms;
-  --dur-2: 280ms;
-  --dur-3: 600ms;
-  --ease: cubic-bezier(.2, .7, .3, 1);
+  --dur-2: 260ms;
+  --dur-3: 480ms;
+  --ease: cubic-bezier(.4, 0, .2, 1);
   --ease-out: cubic-bezier(.16, 1, .3, 1);
 }

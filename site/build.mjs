@@ -37,7 +37,7 @@ const BUDGET = {
   js: 40 * 1024,
   css: 30 * 1024,
   fonts: 90 * 1024,  // Golos Text (Latin + Cyrillic, variable) + mono 400 in two subsets
-  firstScreen: 500 * 1024,  // includes the first clip's poster
+  firstScreen: 500 * 1024,  // includes the first clip's poster and the film's wallpaper
 };
 
 /* Every page the site publishes, for the sitemap. */
@@ -124,12 +124,15 @@ async function main() {
     recursive: true,
     dereference: true,
   });
+  // The mark, the squirrel, the film's wallpaper and the social card: Kvist's own
+  // pictures, made from branding/ and the interfaces (see assets/brand/README.txt).
+  cpSync(resolve(here, "assets/brand"), join(dist, "assets/brand"), {
+    recursive: true,
+    dereference: true,
+    filter: (src) => !src.endsWith("README.txt"),
+  });
   // The install instructions an AI agent is pointed at from both install sections.
   cpSync(resolve(here, "src/agent-install.md"), join(dist, "install.md"));
-  execFileSync(process.execPath, [
-    resolve(here, "tools/og.mjs"),
-    join(dist, "assets/og.png"),
-  ]);
 
   // Pages: the front page and the install page, once per locale.
   const pages = [];
@@ -259,7 +262,7 @@ function report({ css, js, pages, firstPoster }) {
   const cssGz = gz(css);
   const jsGz = gz(js);
   const fonts = fontBytes(join(dist, "assets/fonts"));
-  const ogSize = statSync(join(dist, "assets/og.png")).size;
+  const ogSize = statSync(join(dist, "assets/brand/og.jpg")).size;
 
   console.log("\noutput");
   for (const page of pages) {
@@ -269,16 +272,18 @@ function report({ css, js, pages, firstPoster }) {
     );
   }
 
-  /* First screen: the HTML response (CSS is inside it), the module, the fonts
-     and the first clip's poster. The clips themselves stream when the film is
-     on screen, and og.png is never fetched by a visitor at all. */
+  /* First screen: the HTML response (CSS is inside it), the module, the fonts,
+     the first clip's poster and the film's wallpaper. The clips themselves
+     stream when the film is on screen, and og.jpg is never fetched by a
+     visitor at all. */
   const html = Math.max(...pages.map((p) => gz(p.html)));
   const font = (name) => statSync(join(dist, `assets/fonts/${name}.woff2`)).size;
   const poster = Math.max(
     ...["en", "ru"].map((locale) => statSync(join(dist, firstPoster[locale])).size),
   );
+  const wallpaper = statSync(join(dist, "assets/brand/valley.webp")).size;
   const firstScreen =
-    html + jsGz + poster +
+    html + jsGz + poster + wallpaper +
     font("golos-text") + font("kvist-mono-latin-400") + font("kvist-mono-cyrillic-400");
 
   const rows = [
@@ -297,7 +302,7 @@ function report({ css, js, pages, firstPoster }) {
       `  ${name.padEnd(18)}${KB(value).padStart(9)} / ${KB(limit).padStart(9)}  ${ok ? "ok" : "OVER"}`,
     );
   }
-  console.log(`  ${"og.png".padEnd(18)}${KB(ogSize).padStart(9)}`);
+  console.log(`  ${"og.jpg".padEnd(18)}${KB(ogSize).padStart(9)}`);
 
   const media = readdirSync(join(dist, "assets/showcase")).reduce(
     (sum, name) => sum + statSync(join(dist, "assets/showcase", name)).size,

@@ -1,7 +1,9 @@
 /**
  * film.js — the hero's film: each recorded run plays inside a desktop window,
  * a Mac pointer clicks into the request, the camera follows it, the run is
- * shown sped up, and the file it made opens in a window of its own.
+ * shown sped up, and the file it made opens in a window of its own. The
+ * typing is shown as it was recorded, at a person's pace; a caption under the
+ * window says in words what is happening and keeps the run's real clock.
  *
  * The desktop (.desk) is drawn in its own 1600×1000 pixels. Every frame the
  * camera's position and zoom become one transform on it, so the pointer, the
@@ -13,7 +15,7 @@
 const W = 1600;
 const H = 1000;
 /* The recording inside the terminal window, in desk pixels (see .win-term). */
-const SCREEN = { x: 80, y: 30 + 36, w: 1440, h: 900 };
+const SCREEN = { x: 160, y: 64 + 36, w: 1280, h: 800 };
 const OFFSTAGE = { x: 1720, y: 1120 };
 
 class Cancelled extends Error {}
@@ -21,7 +23,7 @@ class Cancelled extends Error {}
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-export function mountFilm(root, { reducedMotion, openRun }) {
+export function mountFilm(root, { reducedMotion }) {
   const view = root.querySelector(".stage-view");
   const desk = root.querySelector("[data-desk]");
   const video = root.querySelector("[data-clip]");
@@ -32,18 +34,18 @@ export function mountFilm(root, { reducedMotion, openRun }) {
   const pointerEl = root.querySelector("[data-pointer]");
   const ripple = root.querySelector("[data-ripple]");
   const keycap = root.querySelector("[data-keycap]");
-  const hud = root.querySelector(".hud");
-  const speedEl = root.querySelector("[data-speed]");
-  const clockEl = root.querySelector("[data-clock]");
+  const cap = root.querySelector("[data-cap]");
+  const capSay = root.querySelector("[data-cap-say]");
+  const capClock = root.querySelector("[data-cap-clock]");
+  const capNote = root.querySelector("[data-cap-note]");
+  const capBar = root.querySelector("[data-cap-bar]");
   const payoff = root.querySelector("[data-payoff]");
   const tabs = [...root.querySelectorAll("[data-tab]")];
   const words = [...document.querySelectorAll("[data-word]")];
-  const watch = root.querySelector("[data-watch]");
   const scenes = JSON.parse(root.querySelector("[data-film-data]").textContent);
-  const speedWord = root.dataset.speedWord ?? "";
+  const say = root.dataset;
 
   root.classList.add("film-live");
-  watch.hidden = false;
 
   /* -- camera and pointer, advanced once per animation frame -------------- */
 
@@ -61,10 +63,13 @@ export function mountFilm(root, { reducedMotion, openRun }) {
   measure();
   new ResizeObserver(measure).observe(view);
 
+  /** A tall view (a phone) shows a narrow slice of the desk; the same zoom would
+      cut the request off mid-line, so it zooms less, never below the whole desk. */
   function aim(x, y, z, rate = 3) {
+    const fit = Math.min(1, viewW / viewH / (W / H));
     cam.tx = x;
     cam.ty = y;
-    cam.tz = z;
+    cam.tz = Math.max(1, z * fit);
     cam.rate = rate;
   }
 
@@ -198,24 +203,31 @@ export function mountFilm(root, { reducedMotion, openRun }) {
 
   const onScreen = ([fx, fy]) => ({ x: SCREEN.x + fx * SCREEN.w, y: SCREEN.y + fy * SCREEN.h });
 
-  /* -- the run's clock in the corner -------------------------------------- */
+  /* -- the caption: what is happening, in words, with the run's real clock -- */
 
   const clockText = (seconds) => {
     const s = Math.round(seconds);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   };
 
-  function runClock(mine, scene) {
-    const { enterAt, doneAt } = scene.clip;
+  /** One phase of the caption; `progress(t)` maps the clip's time to 0..1 of the bar,
+      `clock(k)` writes the clock for that share. Runs until the phase is replaced. */
+  function caption(mine, text, note, progress, clock) {
+    capSay.textContent = text;
+    capNote.textContent = note;
+    capClock.textContent = "";
+    cap.classList.remove("done");
+    cap.classList.add("on");
     const tick = () => {
-      if (mine !== token) {
+      if (mine !== token || cap.dataset.phase !== text) {
         waiters.delete(tick);
         return;
       }
-      const k = clamp((video.currentTime - enterAt) / (doneAt - enterAt), 0, 1);
-      clockEl.textContent = clockText(k * scene.seconds);
-      if (k >= 1) waiters.delete(tick);
+      const k = clamp(progress(video.currentTime), 0, 1);
+      capBar.style.width = `${k * 100}%`;
+      if (clock) capClock.textContent = clock(k);
     };
+    cap.dataset.phase = text;
     waiters.add(tick);
   }
 
@@ -309,18 +321,24 @@ export function mountFilm(root, { reducedMotion, openRun }) {
       bar.style.transition = "none";
       bar.style.width = i < index ? "100%" : "0";
     });
-    words.forEach((word, i) => word.classList.toggle("on", i === index));
+    // The line that leaves goes up and out while the new one rises into place.
+    words.forEach((word, i) => {
+      const leaving = word.classList.contains("on") && i !== index;
+      word.classList.toggle("out", leaving);
+      word.classList.toggle("on", i === index);
+    });
     termTitle.textContent = `kvist — ${scenes[index].folder ?? ""}`.replace(/ — $/, "");
     root.dispatchEvent(new CustomEvent("film:scene", { detail: { index } }));
   }
 
   function reset() {
-    hud.classList.remove("on");
+    cap.classList.remove("on", "done");
+    cap.dataset.phase = "";
+    capBar.style.width = "0";
     payoff.classList.remove("on");
     for (const bar of payoff.querySelectorAll("b")) bar.style.width = "0";
     resWin.classList.remove("opening", "closing");
     resWin.hidden = true;
-    clockEl.textContent = "0:00";
     ptr.follow = false;
     ptr.tween = null;
   }
@@ -364,34 +382,42 @@ export function mountFilm(root, { reducedMotion, openRun }) {
     video.play().catch(() => {});
 
     const bar = tabs[index].querySelector("b");
-    const total = scene.clip.duration + 9;
+    const span = scene.clip.duration + 9;
     requestAnimationFrame(() => {
-      bar.style.transition = `width ${total}s linear`;
+      bar.style.transition = `width ${span}s linear`;
       bar.style.width = "100%";
     });
 
     // The pointer comes in and clicks into the field just as typing starts.
+    const { typeAt, enterAt, doneAt } = scene.clip;
     const input = onScreen(scene.clip.input);
     await sleep(mine, 250);
     aim(input.x, input.y - 90, 1.85, 2.2);
     await move(mine, input.x - 40, input.y + 6, 1000);
-    await at(mine, Math.max(0, scene.clip.typeAt - 0.2));
+    await at(mine, Math.max(0, typeAt - 0.2));
     await click(mine);
+    caption(mine, say.sayTyping, "", (t) => (t - typeAt) / (enterAt - typeAt));
     await move(mine, input.x + 260, input.y + 70, 900);
 
-    // Enter: the run starts and the film speeds up.
-    await at(mine, scene.clip.enterAt);
+    // Enter: the run starts and the film speeds up; the caption keeps its real clock.
+    await at(mine, enterAt);
     pulse(keycap, input.x + 260, input.y + 70);
-    speedEl.textContent = `×${Math.max(2, Math.round(scene.seconds / (scene.clip.doneAt - scene.clip.enterAt)))} ${speedWord}`;
-    hud.classList.add("on");
-    runClock(mine, scene);
+    const faster = Math.max(2, Math.round(scene.seconds / (doneAt - enterAt)));
+    const runTime = clockText(scene.seconds);
+    caption(
+      mine, say.sayWorking, say.sayFaster.replace("{n}", String(faster)),
+      (t) => (t - enterAt) / (doneAt - enterAt),
+      (k) => `${clockText(k * scene.seconds)} / ${runTime}`,
+    );
     const work = onScreen(scene.clip.work ?? [0.5, 0.45]);
     aim(work.x, work.y, 1.3, 1.2);
     await sleep(mine, 600);
     await move(mine, work.x + 380, work.y + 260, 1600);
 
     // Done: point at what she made and open it.
-    await at(mine, scene.clip.doneAt);
+    await at(mine, doneAt);
+    caption(mine, say.sayDone.replace("{time}", scene.realTime), "", () => 1);
+    cap.classList.add("done");
     const answer = onScreen(scene.clip.answer);
     aim(answer.x, answer.y, 1.7, 2.4);
     await sleep(mine, 700);
@@ -406,6 +432,7 @@ export function mountFilm(root, { reducedMotion, openRun }) {
     // The payoff: what it would have cost by hand.
     aim(W / 2, H / 2, 1, 1.6);
     await move(mine, OFFSTAGE.x - 200, OFFSTAGE.y - 160, 900);
+    cap.classList.remove("on");
     payoff.querySelector("[data-pay-hand]").textContent = scene.manual;
     payoff.querySelector("[data-pay-kvist]").textContent = scene.realTime;
     payoff.classList.add("on");
@@ -425,8 +452,6 @@ export function mountFilm(root, { reducedMotion, openRun }) {
   const start = (index) => play(index).catch(ignore);
 
   for (const tab of tabs) tab.addEventListener("click", () => start(Number(tab.dataset.tab)));
-  for (const word of words) word.addEventListener("click", () => start(Number(word.dataset.word)));
-  watch.addEventListener("click", () => openRun(current));
 
   /* Pause the whole film, recording included, when nobody can see it. */
   const setPaused = (value) => {

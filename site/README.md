@@ -10,6 +10,13 @@ themselves, a savings calculator, and then how to install. On phones the film
 comes right after the headline, and the calls to action point to Kvist Cloud
 and to sending the link to a computer — nobody installs an agent on a phone.
 
+The look is Kvist's own and nothing generic: the cyan `>_` mark on deep teal
+(`branding/icon.svg`), the pixel wordmark, the squirrel, and the sunset valley
+from the Ink interface as the film's desktop. Dark by default, light by the
+switch in the header (remembered; applied before the first paint). One button
+colour, one radius family, no gradients on text, no glass, no decorative
+motion: what moves is the film and the headline line it swaps.
+
 Every command below is written for **fish**.
 
 ## Build and look at it
@@ -35,7 +42,7 @@ site/
   build.mjs              renders the four pages into dist/, checks the budgets
   src/
     tokens.css           every colour on the site, and nothing else has one
-    base.css             fonts, reset, type, page frame, the aurora
+    base.css             fonts, reset, type, page frame
     components.css       header, hero and film, results, savings, sections,
                          install page, footer
     template.mjs         both pages, rendered once per locale; the outlined
@@ -44,16 +51,17 @@ site/
     i18n/*.json          copy; scenes.* names each run, installPage drives /install/
     agent-install.md     /install.md: install steps for an AI agent
     js/film.js           the film: desktop, camera, pointer, result windows
-    js/main.js           run viewer, savings, copy and share, reveal, nav state
+    js/main.js           run viewer, savings, copy and share, theme, nav state
   assets/
     fonts/               Golos Text (variable) and JetBrains Mono 400 subsets
+    brand/               the mark, the squirrel, the film's wallpaper, the social
+                         card — made from the repo's art (brand/README.txt)
     showcase/            the recording pipeline (below) and media/, its output
     install/             the install page's screenshots (WebP, 1500 px wide)
     demo/                the stub gateway and config the install shots use
   tools/
     contrast.mjs         WCAG over every token pair
     i18n-check.mjs       locale key parity
-    og.mjs               the social card and the tab icon
     audit.mjs            widths, both locales, no-JS, reduced motion, keyboard
     perf.mjs             LCP, CLS and bytes under Fast 3G
   dist/                  the built site — this is what gets deployed
@@ -64,9 +72,11 @@ site/
 
 Everything the film and the results section show is a real Kvist run: the
 request is the one typed, the steps and the answer are the run's own, the file
-is what it left in the folder. Only two things are added: the speed (the work
-is squeezed into a few seconds and the corner says by how much) and the Mac
-pointer, drawn on top. Only clean runs are used: the request arrived intact,
+is what it left in the folder. The request is typed key by key at a person's
+pace, with one slip put right, and the film shows that typing as recorded.
+Only two things are added: the speed of the work (squeezed into a few seconds;
+the caption under the window keeps the run's real clock and says how much
+faster it is shown) and the Mac pointer, drawn on top. Only clean runs are used: the request arrived intact,
 the turn ended with a good result, nothing was left for the person to answer,
 and at most two slips the run corrected itself (shell syntax the sandbox
 refused, a check that exited nonzero). A run that is not clean is recorded
@@ -85,11 +95,11 @@ Xvfb :97 -screen 0 1920x1200x24 -nolisten tcp &
 
 # record until clean (fresh workspace and .venv each attempt, at most 4)
 cd assets/showcase
-env KVIST_CONFIG_DIR=/tmp/kvist-rec-config SHOWCASE_WORK=/tmp/kvist-showcase \
+env KVIST_CONFIG_DIR=/tmp/kvist-rec-config SHOWCASE_WORK=/tmp/demo \
     python3 retry.py 97 glass petal-q3 en-deck en
 
 # check one by hand: every action, the answer, the cost
-python3 review.py /tmp/kvist-showcase/kvist/petal-q3
+python3 review.py /tmp/demo/Documents/petal-q3
 
 # clips, posters, result pictures and src/showcase.json
 python3 build.py runs.json
@@ -99,10 +109,10 @@ python3 build.py runs.json
 |------|--------------|
 | `fixtures.py` | the starting folders: meeting notes, twelve sales exports, eleven scanned papers, a note about a cafe |
 | `prompts.json` | the requests, word for word, in both languages; the run viewer offers them to copy |
-| `record.py` | starts Kvist in kitty on the given display, types the request, waits for the turn's end in the session journal, records with ffmpeg |
+| `record.py` | starts Kvist in kitty on the given display, types the request key by key through kitty's remote-control socket (a typist's rhythm, one slip corrected), waits for the turn's end in the session journal, records with ffmpeg |
 | `retry.py` | runs `record.py` until a run passes (`BENIGN` and `MAX_STUMBLES` say what a slip is) |
 | `review.py` | lists the run's actions from `.kvist/sessions/*.events.jsonl`, with the cost |
-| `build.py` | cuts the clip (typing squeezed to 3.5 s, the run squeezed to 7 s, a hold on the answer) and a longer one for the viewer, renders the result (slides and sheets through LibreOffice, the page through Chrome) |
+| `build.py` | cuts the clip (typing as it was, the run squeezed to 7 s, a hold on the answer) and a longer one for the viewer, renders the result (slides and sheets through LibreOffice, the page through Chrome) |
 
 `runs.json` lists runs per locale; each replaces the scene with its id and the others stay, in the film's order (deck, report, papers, landing):
 `{"en": [{"id": "deck", "folder": "petal-q3", "ws": "<workspace>", "out": "<recording>"}, …]}`.
@@ -116,14 +126,17 @@ not when a timer guesses it does.
 
 ## Changing the palette
 
-Everything is in `src/tokens.css`. Nothing else on the site — not a component,
-not the film, not the SVG pointer — names a colour. After any edit:
+Everything is in `src/tokens.css`: a dark block, a light block over it, and the
+parts that do not follow the theme (the film's desktop, the paper result
+windows, the terminal command rows). Nothing else on the site — not a
+component, not the film, not the SVG pointer — names a colour. After any edit:
 
 ```fish
 node tools/contrast.mjs
 ```
 
-It prints every token pair that carries text and exits non-zero below 4.5:1.
+It prints every token pair that carries text, in both themes, and exits
+non-zero below 4.5:1.
 It runs again inside `node build.mjs`.
 
 ## Retaking the install page's screenshots
@@ -144,7 +157,7 @@ The last screens (`start`, `task`, `commands`) run the real `kvist` against
 ## Checks
 
 ```fish
-node tools/audit.mjs   # widths, both locales, no-JS, reduced motion, keyboard
+node tools/audit.mjs   # widths, both locales, no-JS, reduced motion, theme, keyboard
 node tools/perf.mjs    # LCP, CLS, transferred bytes under Fast 3G
 npx html-validate dist/index.html dist/ru/index.html \
                   dist/install/index.html dist/ru/install/index.html

@@ -4,11 +4,12 @@
  * Everything a reader needs is in the first HTML response: the headline, the
  * install command, every result of the showcase runs and the savings at their
  * default values. JavaScript adds the film (the recorded runs played inside a
- * desktop with a pointer and a camera), the run viewer and the calculator.
+ * desktop with a pointer and a camera), the run viewer, the calculator and the
+ * theme switch.
  *
  * The showcase — prompts, recordings, timings, results — comes from
- * src/showcase.json, written by assets/showcase/build-showcase.py from real
- * runs. Nothing here invents a number about a run.
+ * src/showcase.json, written by assets/showcase/build.py from real runs.
+ * Nothing here invents a number about a run.
  */
 
 import { CLOUD_URL } from "./config.mjs";
@@ -30,8 +31,9 @@ const esc = (value) =>
     string to a JSON parser and inert to the HTML one. */
 const escJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
 
-/** Runs before first paint: the page styles its enhanced state from .js. */
-const BOOT = `var d=document.documentElement;d.classList.remove('no-js');d.classList.add('js');`;
+/** Runs before first paint: the page styles its enhanced state from .js, and a
+    theme the reader picked earlier must be there before anything is drawn. */
+const BOOT = `var d=document.documentElement;d.classList.remove('no-js');d.classList.add('js');try{var m=localStorage.getItem('kvist.theme');if(m==='light'||m==='dark')d.setAttribute('data-theme',m)}catch(e){}`;
 
 /** "5 min 12 s" / "5 мин 12 с" from seconds. */
 function duration(t, seconds) {
@@ -43,10 +45,25 @@ function duration(t, seconds) {
   return rest ? `${m} ${min} ${rest} ${sec}` : `${m} ${min}`;
 }
 
-/** The Mac pointer, drawn once and reused: black arrow, white rim, soft shadow. */
-const POINTER = `<svg class="pointer-svg" viewBox="0 0 28 40" width="28" height="40" aria-hidden="true" focusable="false"><path d="M2 2v31.5l7.6-7.3 5 11.6 5.4-2.3-5-11.4H25.5z" fill="var(--paper)" stroke="var(--on-paper)" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
+/** The Kvist mark, branding/icon.svg: a prompt and its cursor on deep teal. */
+const MARK = `<svg class="mark-icon" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true" focusable="false"><rect x="16" y="16" width="480" height="480" rx="112" fill="var(--mark-bg)"/><path d="M150 150 L266 256 L150 362" fill="none" stroke="var(--mark-fg)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/><rect x="286" y="332" width="118" height="42" rx="21" fill="var(--mark-fg)"/></svg>`;
 
-/** Traffic lights and a title: the chrome every demo window shares. */
+/** The pixel wordmark the first desktop app shipped (KVI in teal, ST in cyan). */
+const PIXEL_KVIST = (() => {
+  const cells = (list) => list.map(([x, y]) => `M${x} ${y}h10v10h-10z`).join("");
+  const kvi = [[0,0],[52,0],[0,13],[39,13],[0,26],[26,26],[0,39],[13,39],[0,52],[26,52],[0,65],[39,65],[0,78],[52,78],[78,0],[130,0],[78,13],[130,13],[78,26],[130,26],[78,39],[130,39],[78,52],[130,52],[91,65],[117,65],[104,78],[156,0],[169,0],[182,0],[195,0],[208,0],[182,13],[182,26],[182,39],[182,52],[182,65],[156,78],[169,78],[182,78],[195,78],[208,78]];
+  const st = [[234,0],[247,0],[260,0],[273,0],[286,0],[234,13],[234,26],[234,39],[247,39],[260,39],[273,39],[286,39],[286,52],[286,65],[234,78],[247,78],[260,78],[273,78],[286,78],[312,0],[325,0],[338,0],[351,0],[364,0],[338,13],[338,26],[338,39],[338,52],[338,65],[338,78]];
+  return `<svg class="pixel-kvist" viewBox="0 0 374 88" width="112" height="26" role="img" aria-label="Kvist" focusable="false"><path fill="var(--mark-dim)" d="${cells(kvi)}"/><path fill="var(--mark-fg)" d="${cells(st)}"/></svg>`;
+})();
+
+/** The Mac pointer, drawn once and reused: black arrow, white rim. */
+const POINTER = `<svg class="pointer-svg" viewBox="0 0 28 40" width="28" height="40" aria-hidden="true" focusable="false"><path d="M2 2v31.5l7.6-7.3 5 11.6 5.4-2.3-5-11.4H25.5z" fill="var(--pointer)" stroke="var(--pointer-rim)" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
+
+const SUN = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" class="i-sun"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const MOON = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" class="i-moon"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const GITHUB = `<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>`;
+
+/** Traffic lights and a title: the chrome every window on the film's desktop shares. */
 const winBar = (title) => `<div class="win-bar" aria-hidden="true">
             <i class="tl tl-r"></i><i class="tl tl-a"></i><i class="tl tl-g"></i>
             <span class="win-title">${esc(title)}</span>
@@ -79,13 +96,13 @@ function highlight(cmd) {
 
 /** A command the reader will paste. The text sits in a <code> that selects whole
     on a click, so copying works with no script and no clipboard permission; the
-    button is the convenience on top, added to the page by main.js. */
+    button is the convenience on top, shown by main.js. */
 function cmdBlock(t, { label, cmd }) {
   return `<div class="cmd">
           ${label ? `<span class="cmd-label">${esc(label)}</span>` : ""}
           <div class="cmd-row">
             <code class="cmd-text" tabindex="0">${highlight(cmd)}</code>
-            <button class="chip" type="button" data-copy="${esc(cmd)}"
+            <button class="cmd-copy" type="button" data-copy="${esc(cmd)}"
                     data-done="${esc(t.installPage.copied)}"
                     aria-label="${esc(t.installPage.copyLabel)}: ${esc(cmd)}" hidden>${esc(t.installPage.copy)}</button>
           </div>
@@ -97,17 +114,17 @@ function cmdBlock(t, { label, cmd }) {
 function agentBlock(t) {
   const agent = t.install.agent;
   return `<div class="agent-ask">
-        <span class="term">${esc(agent.term)}</span>
+        <h3 class="h3">${esc(agent.term)}</h3>
         <p>${esc(agent.text)}</p>
         <div class="cmd cmd-prompt">
           <div class="cmd-row">
             <code class="cmd-text" tabindex="0">${esc(agent.prompt)}</code>
-            <button class="chip" type="button" data-copy="${esc(agent.prompt)}"
+            <button class="cmd-copy" type="button" data-copy="${esc(agent.prompt)}"
                     data-done="${esc(t.installPage.copied)}"
                     aria-label="${esc(agent.copyLabel)}" hidden>${esc(t.installPage.copy)}</button>
           </div>
         </div>
-        <a class="linkout" href="/install.md">${esc(agent.link)}</a>
+        <a class="textlink" href="/install.md">${esc(agent.link)}</a>
       </div>`;
 }
 
@@ -159,8 +176,7 @@ function shot({ shot: item }) {
         </figure>`;
 }
 
-
-/* -- results: one view per kind, shared by the film and the results grid ---- */
+/* -- results: one view per kind, shared by the film and the results list ---- */
 
 const img = (image, alt, cls = "", lazy = true) =>
   `<img class="${cls}" src="${esc(image.src)}" width="${image.w}" height="${image.h}" alt="${esc(alt)}"${lazy ? ` loading="lazy"` : ""} decoding="async">`;
@@ -235,34 +251,27 @@ function resultView(scene, alt) {
 function shareBlock(t, text) {
   return `<div class="share only-phone">
           <p>${esc(text)}</p>
-          <button class="pill pill-ghost" type="button" data-share="${esc(SITE + t.dir)}"
+          <button class="btn btn-quiet" type="button" data-share="${esc(SITE + t.dir)}"
                   data-done="${esc(t.hero.phoneShared)}">${esc(t.hero.phoneShare)}</button>
         </div>`;
 }
 
-/* -- the hero: words on the left, the film on the right ------------------- */
+/* -- the hero: one line that changes with the film, and the film ------------ */
 
-function heroWords(t, scenes) {
-  return `<h1 class="words" data-words>
-        ${scenes
-          .map(
-            (scene, i) =>
-              `<span class="word${i === 0 ? " on" : ""}" data-word="${i}">${esc(t.scenes[scene.id].word)}</span>`,
-          )
-          .join("\n        ")}
-        <span class="words-tail">${esc(t.hero.tail)}</span>
+/** The visible headline is one line at a time, swapped by the film; the h1's
+    text for search engines and screen readers is the whole sentence. */
+function heroTitle(t, scenes) {
+  return `<h1 class="hero-title">
+        <span class="visually-hidden">${esc(t.hero.h1)}</span>
+        <span class="rotor" aria-hidden="true" data-rotor>
+          ${scenes
+            .map(
+              (scene, i) =>
+                `<span class="rotor-line${i === 0 ? " on" : ""}" data-word="${i}">${esc(t.scenes[scene.id].word)}</span>`,
+            )
+            .join("\n          ")}
+        </span>
       </h1>`;
-}
-
-function proof(t, scenes) {
-  const minutes = scenes.reduce((sum, scene) => sum + scene.seconds, 0) / 60;
-  const hours = scenes.reduce((sum, scene) => sum + t.scenes[scene.id].manualHours, 0);
-  const fmt = (n) => (t.lang === "ru" ? String(n).replace(".", ",") : String(n));
-  return `<dl class="proof">
-        <div><dt>${scenes.length}</dt><dd>${esc(t.hero.proofRuns)}</dd></div>
-        <div><dt>${fmt(Math.round(minutes * 10) / 10)}</dt><dd>${esc(t.hero.proofMinutes)}</dd></div>
-        <div><dt>${fmt(hours)}</dt><dd>${esc(t.hero.proofHours)}</dd></div>
-      </dl>`;
 }
 
 /** The film's data for main.js: what each clip is, when it types, when the run
@@ -271,6 +280,7 @@ function proof(t, scenes) {
 function filmData(t, scenes) {
   return scenes.map((scene) => ({
     id: scene.id,
+    folder: scene.folder,
     clip: scene.clip,
     seconds: scene.seconds,
     realTime: duration(t, scene.seconds),
@@ -283,7 +293,10 @@ function filmData(t, scenes) {
 
 function stage(t, scenes) {
   const first = scenes[0];
-  return `<div class="stage" data-film data-speed-word="${esc(t.film.speed)}">
+  const f = t.film;
+  return `<div class="stage" data-film
+         data-say-typing="${esc(f.typing)}" data-say-working="${esc(f.working)}"
+         data-say-faster="${esc(f.faster)}" data-say-done="${esc(f.done)}">
       <div class="stage-view" style="--poster:url('${esc(first.clip.poster)}')">
         <div class="desk" data-desk>
           <div class="wall" aria-hidden="true"></div>
@@ -304,17 +317,18 @@ function stage(t, scenes) {
           <span class="keycap" data-keycap aria-hidden="true">⏎</span>
           <div class="pointer" data-pointer aria-hidden="true">${POINTER}</div>
         </div>
-        <div class="hud" aria-hidden="true">
-          <span class="hud-pill hud-speed" data-speed></span>
-          <span class="hud-pill hud-clock"><span>${esc(t.film.realTime)}</span> <b data-clock>0:00</b></span>
+        <div class="cap" data-cap aria-hidden="true">
+          <p class="cap-line"><span data-cap-say></span><span class="cap-clock" data-cap-clock></span></p>
+          <p class="cap-note" data-cap-note></p>
+          <i class="cap-bar"><b data-cap-bar></b></i>
         </div>
         <div class="payoff" data-payoff aria-hidden="true">
-          <div class="payoff-row payoff-hand"><span>${esc(t.film.byHand)}</span><i><b></b></i><strong data-pay-hand></strong></div>
-          <div class="payoff-row payoff-kvist"><span>${esc(t.film.kvist)}</span><i><b></b></i><strong data-pay-kvist></strong></div>
+          <div class="payoff-row payoff-hand"><span>${esc(f.byHand)}</span><i><b></b></i><strong data-pay-hand></strong></div>
+          <div class="payoff-row payoff-kvist"><span>Kvist</span><i><b></b></i><strong data-pay-kvist></strong></div>
         </div>
       </div>
       <div class="stage-foot">
-        <div class="tabs" role="tablist" aria-label="${esc(t.film.label)}">
+        <div class="tabs" role="tablist" aria-label="${esc(f.label)}">
           ${scenes
             .map(
               (scene, i) =>
@@ -322,7 +336,6 @@ function stage(t, scenes) {
             )
             .join("\n          ")}
         </div>
-        <button class="watch" type="button" data-watch hidden>${esc(t.film.open)} <span aria-hidden="true">↗</span></button>
       </div>
       ${scenes.map((scene, i) => `<template data-res-tpl="${i}">${resultView(scene, t.scenes[scene.id].caption)}</template>`).join("\n      ")}
       <script type="application/json" data-film-data>${escJson(filmData(t, scenes))}</script>
@@ -340,7 +353,7 @@ function runDialog(t) {
       <p class="run-label">${esc(t.film.promptLabel)}</p>
       <div class="run-prompt">
         <code data-run-prompt></code>
-        <button class="pill pill-ghost" type="button" data-run-copy data-label="${esc(t.film.copy)}" data-done="${esc(t.film.copied)}">${esc(t.film.copy)}</button>
+        <button class="btn btn-quiet btn-sm" type="button" data-run-copy data-label="${esc(t.film.copy)}" data-done="${esc(t.film.copied)}">${esc(t.film.copy)}</button>
       </div>
       <dl class="run-meta">
         <div><dt>${esc(t.film.modelLabel)}</dt><dd data-run-model></dd></div>
@@ -353,7 +366,7 @@ function runDialog(t) {
 </dialog>`;
 }
 
-/** Everything the viewer shows for one run, on the button that opens it, so the
+/** Everything the viewer shows for one run, on the link that opens it, so the
     no-JS link (straight to the video file) and the dialog read the same facts. */
 function runAttrs(t, scene) {
   return [
@@ -372,29 +385,31 @@ function runAttrs(t, scene) {
 function results(t, scenes) {
   return `<section class="section" id="results">
     <div class="wrap">
-      <p class="kicker">${esc(t.results.kicker)}</p>
-      <h2 class="h2">${esc(t.results.h2)}</h2>
-      <p class="lede">${esc(t.results.lede)}</p>
-      <ul class="results reveal">
+      <div class="section-head">
+        <h2 class="h2">${esc(t.results.h2)}</h2>
+        <p class="lede">${esc(t.results.lede)}</p>
+      </div>
+      <ul class="results">
         ${scenes
-          .map(
-            (scene) => `<li class="result result-${esc(scene.result.kind)}">
-          <div class="result-view">
-            ${resultView(scene, t.scenes[scene.id].caption)}
-          </div>
+          .map((scene) => {
+            const s = t.scenes[scene.id];
+            return `<li class="result">
+          <a class="result-view" href="${esc(scene.full.src)}" ${runAttrs(t, scene)}>
+            ${resultView(scene, s.caption)}
+          </a>
           <div class="result-text">
-            <p class="result-caption">${esc(t.scenes[scene.id].caption)}</p>
-            <p class="result-prompt">“${esc(scene.prompt)}”</p>
-            <ul class="chips">
-              ${scene.borrowed ? `<li>${esc(t.film.borrowed)}</li>` : ""}
-              <li class="chip-ok">${esc(t.film.kvist)} · ${esc(duration(t, scene.seconds))}</li>
-              <li class="chip-warn">${esc(t.film.byHand)} ${esc(t.scenes[scene.id].manual)}</li>
-              <li>${esc(scene.model)} · ${esc(scene.effort)}</li>
-            </ul>
-            <a class="pill pill-ghost" href="${esc(scene.full.src)}" ${runAttrs(t, scene)}>${esc(t.film.open)} <span class="play" aria-hidden="true"></span></a>
+            <h3 class="h3">${esc(s.caption)}</h3>
+            <p class="result-prompt">${esc(scene.prompt)}</p>
+            <p class="result-meta">
+              <span class="t-ok">Kvist: ${esc(duration(t, scene.seconds))}</span>
+              <span class="t-warn">${esc(t.film.byHand)}: ${esc(s.manual)}</span>
+              <span>${esc(scene.model)} · ${esc(scene.effort)}${scene.cost ? ` · ${esc(scene.cost)}` : ""}</span>
+              <span>${esc(scene.ui)}${scene.borrowed ? ` · ${esc(t.film.borrowed)}` : ""}</span>
+            </p>
+            <a class="textlink" href="${esc(scene.full.src)}" ${runAttrs(t, scene)}>${esc(t.film.open)}</a>
           </div>
-        </li>`,
-          )
+        </li>`;
+          })
           .join("\n        ")}
       </ul>
       <p class="note">${esc(t.film.note)}</p>
@@ -418,11 +433,10 @@ function savings(t) {
   const money = back * s.rateDefault;
   const fmt = (n) => n.toLocaleString(t.lang === "ru" ? "ru-RU" : "en-US");
   const money$ = (n) => (t.lang === "ru" ? `${fmt(n)} ${s.currency}` : `${s.currency}${fmt(n)}`);
-  return `<section class="section section-savings" id="savings">
+  return `<section class="section" id="savings">
     <div class="wrap">
       <div class="savings" data-savings data-currency="${esc(s.currency)}" data-locale="${t.lang === "ru" ? "ru-RU" : "en-US"}">
-        <div class="savings-copy">
-          <p class="kicker">${esc(s.kicker)}</p>
+        <div class="savings-in">
           <h2 class="h2">${esc(s.h2)}</h2>
           <p class="lede">${esc(s.lede)}</p>
           ${range("hours", s.hours, hours, `min="1" max="40" step="1" value="${hours}"`)}
@@ -431,7 +445,7 @@ function savings(t) {
         </div>
         <div class="savings-out" aria-live="polite">
           <p class="big"><strong data-out="back">${back}</strong><span>${esc(s.outHours)}</span></p>
-          <p class="big big-money"><strong data-out="money">${esc(money$(money))}</strong><span>${esc(s.outMoney)}</span></p>
+          <p class="big"><strong class="t-ok" data-out="money">${esc(money$(money))}</strong><span>${esc(s.outMoney)}</span></p>
           <p class="year"><strong data-out="year">${esc(money$(money * 12))}</strong> ${esc(s.outYear)}</p>
           <p class="note">${esc(s.note)}</p>
         </div>
@@ -443,14 +457,12 @@ function savings(t) {
 function how(t) {
   return `<section class="section" id="how">
     <div class="wrap">
-      <p class="kicker">${esc(t.how.kicker)}</p>
       <h2 class="h2">${esc(t.how.h2)}</h2>
-      <ol class="how reveal">
+      <ol class="how">
         ${t.how.items
           .map(
-            (item) => `<li class="how-step">
-          <span class="how-n">${esc(item.n)}</span>
-          <h3>${esc(item.term)}</h3>
+            (item) => `<li>
+          <h3 class="h3"><span class="how-n">${esc(item.n)}</span>${esc(item.term)}</h3>
           <p>${esc(item.text)}</p>
         </li>`,
           )
@@ -463,33 +475,23 @@ function how(t) {
 function trust(t) {
   return `<section class="section" id="trust">
     <div class="wrap split">
-      <div>
-        <p class="kicker">${esc(t.trust.kicker)}</p>
-        <h2 class="h2">${esc(t.trust.h2)}</h2>
-      </div>
-      <ul class="cards reveal">
+      <h2 class="h2">${esc(t.trust.h2)}</h2>
+      <dl class="facts">
         ${t.trust.items
           .map(
-            (item) => `<li class="card">
-          <h3>${esc(item.term)}</h3>
-          <p>${esc(item.text)}</p>
-        </li>`,
+            (item) => `<div>
+          <dt>${esc(item.term)}</dt>
+          <dd>${esc(item.text)}</dd>
+        </div>`,
           )
           .join("\n        ")}
-      </ul>
+      </dl>
     </div>
-  </section>
-  <section class="section section-tight">
-    <div class="wrap">
-      <div class="models">
-        <div>
-          <p class="kicker">${esc(t.models.kicker)}</p>
-          <h2 class="h2">${esc(t.models.h2)}</h2>
-          <p class="lede">${esc(t.models.lede)}</p>
-        </div>
-        <ul class="model-list">
-          ${t.models.list.map((name) => `<li>${esc(name)}</li>`).join("\n          ")}
-        </ul>
+    <div class="wrap split models">
+      <h2 class="h2">${esc(t.models.h2)}</h2>
+      <div>
+        <p class="lede">${esc(t.models.lede)}</p>
+        <p class="model-list">${t.models.list.map((name) => `<span>${esc(name)}</span>`).join("")}</p>
       </div>
     </div>
   </section>`;
@@ -500,18 +502,15 @@ function cloud(t) {
     <div class="wrap">
       <div class="cloud">
         <div class="cloud-copy">
-          <p class="kicker kicker-on-dark">${esc(t.cloud.kicker)}</p>
+          <p class="cloud-tag">${esc(t.cloud.kicker)}</p>
           <h2 class="h2">${esc(t.cloud.h2)}</h2>
           <p class="lede">${esc(t.cloud.lede)}</p>
-          <ul class="cloud-points">
+          <ul class="ticks">
             ${t.cloud.points.map((point) => `<li>${esc(point)}</li>`).join("\n            ")}
           </ul>
-          <a class="pill pill-light" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.cloud.link)} <span aria-hidden="true">→</span></a>
+          <a class="btn" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.cloud.link)}</a>
         </div>
-        <div class="cloud-art" aria-hidden="true">
-          <span class="orb orb-1"></span><span class="orb orb-2"></span><span class="orb orb-3"></span>
-          <div class="cloud-card"><i></i><i></i><i></i></div>
-        </div>
+        <img class="cloud-squirrel" src="/assets/brand/squirrel.webp" width="480" height="570" alt="" loading="lazy" decoding="async">
       </div>
     </div>
   </section>`;
@@ -520,15 +519,16 @@ function cloud(t) {
 function install(t) {
   return `<section class="section" id="install">
     <div class="wrap">
-      <p class="kicker">${esc(t.install.kicker)}</p>
-      <h2 class="h2">${esc(t.install.h2)}</h2>
-      <p class="lede">${esc(t.install.lede)}</p>
-      <ol class="steps reveal">
+      <div class="section-head">
+        <h2 class="h2">${esc(t.install.h2)}</h2>
+        <p class="lede">${esc(t.install.lede)}</p>
+      </div>
+      <ol class="steps">
         ${t.install.steps
           .map(
             (step) => `<li class="step">
-          <span class="n">${esc(step.n)}</span>
-          <div><h3 class="term">${esc(step.term)}</h3>${
+          <span class="step-n">${esc(step.n)}</span>
+          <div><h3 class="h3">${esc(step.term)}</h3>${
             step.cmd ? cmdBlock(t, { cmd: step.cmd }) : `<p>${esc(step.text)}</p>`
           }</div>
         </li>`,
@@ -537,11 +537,15 @@ function install(t) {
       </ol>
       ${shareBlock(t, t.install.phone)}
       ${agentBlock(t)}
-      <p class="hero-links"><a class="linkout" href="${esc(t.dir)}install/">${esc(t.install.more)}</a></p>
-      <h3 class="term">${esc(t.install.reqTitle)}</h3>
-      <ul class="req">
-        ${t.install.req.map((item) => `<li>${esc(item)}</li>`).join("\n        ")}
-      </ul>
+      <div class="install-foot">
+        <div>
+          <h3 class="h3">${esc(t.install.reqTitle)}</h3>
+          <ul class="req">
+            ${t.install.req.map((item) => `<li>${esc(item)}</li>`).join("\n            ")}
+          </ul>
+        </div>
+        <a class="textlink" href="${esc(t.dir)}install/">${esc(t.install.more)}</a>
+      </div>
       <p class="note">${esc(t.install.alt)}</p>
     </div>
   </section>`;
@@ -575,16 +579,18 @@ function head({ t, css, meta, path, otherPath }) {
 <meta property="og:url" content="${esc(url)}">
 <meta property="og:title" content="${esc(meta.title)}">
 <meta property="og:description" content="${esc(meta.description)}">
-<meta property="og:image" content="${SITE}/assets/og.png">
+<meta property="og:image" content="${SITE}/assets/brand/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(t.meta.ogAlt)}">
 <meta property="og:locale" content="${t.lang === "ru" ? "ru_RU" : "en_US"}">
 <meta property="og:locale:alternate" content="${t.lang === "ru" ? "en_US" : "ru_RU"}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#fbfaf7">
-<link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon.png">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0a1419">
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/brand/favicon.png">
+<link rel="icon" type="image/svg+xml" href="/assets/brand/icon.svg">
+<link rel="apple-touch-icon" href="/assets/brand/icon-256.png">
 <link rel="preload" href="/assets/fonts/golos-text.woff2" as="font" type="font/woff2" crossorigin>
 <script>${BOOT}</script>
 <style>${css}</style>
@@ -595,18 +601,34 @@ function head({ t, css, meta, path, otherPath }) {
 function header({ t, home, rail, label = t.meta.title }) {
   return `<header class="top">
   <div class="wrap top-row">
-    <a class="mark" href="${esc(home)}"><span class="mark-dot" aria-hidden="true"></span>Kvist</a>
+    <a class="mark" href="${esc(home)}">${MARK}<span>Kvist</span></a>
     <nav class="rail" aria-label="${esc(label)}">
       ${rail}
     </nav>
     <div class="tools">
-      <a class="chip" href="${esc(t.other.dir)}" lang="${esc(t.other.lang)}"
+      <button class="icon-btn" type="button" data-theme-toggle
+              data-dark="${esc(t.nav.toDark)}" data-light="${esc(t.nav.toLight)}"
+              aria-label="${esc(t.nav.toLight)}" hidden>${SUN}${MOON}</button>
+      <a class="lang" href="${esc(t.other.dir)}" lang="${esc(t.other.lang)}"
          hreflang="${esc(t.other.lang)}" aria-label="${esc(t.other.name)}">${esc(t.other.label)}</a>
-      <a class="gh" href="${REPO}" aria-label="${esc(t.nav.repo)}"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
-      <a class="pill pill-dark pill-sm" href="${esc(t.dir)}#install">${esc(t.nav.cta)}</a>
+      <a class="icon-btn" href="${REPO}" aria-label="${esc(t.nav.repo)}">${GITHUB}</a>
+      <a class="btn btn-sm not-phone" href="${esc(t.dir)}#install">${esc(t.nav.cta)}</a>
     </div>
   </div>
 </header>`;
+}
+
+function footer(t, extra = "") {
+  return `<footer class="foot">
+  <div class="wrap foot-row">
+    <a class="foot-mark" href="${esc(t.dir)}">${PIXEL_KVIST}</a>
+    <p>${esc(t.footer.release)}</p>
+    ${extra}
+    <a href="${REPO}">${esc(t.footer.repo)}</a>
+    <span>${esc(t.footer.license)}</span>
+    <p class="foot-quiet">${esc(t.footer.builtWith)}</p>
+  </div>
+</footer>`;
 }
 
 function langbar(t, otherPath) {
@@ -614,14 +636,14 @@ function langbar(t, otherPath) {
        aria-label="${esc(t.other.name)}">
   <div class="wrap langbar-row">
     <p>${esc(t.langbar.text)}</p>
-    <a class="chip" href="${esc(otherPath)}">${esc(t.langbar.go)}</a>
-    <button class="chip" type="button" data-langbar-close>${esc(t.langbar.dismiss)}</button>
+    <a class="btn btn-sm" href="${esc(otherPath)}">${esc(t.langbar.go)}</a>
+    <button class="btn btn-quiet btn-sm" type="button" data-langbar-close>${esc(t.langbar.dismiss)}</button>
   </div>
 </aside>`;
 }
 
 export function render({ t, css, buildId, scenes }) {
-  const rail = ["film", "results", "savings", "how", "cloud"]
+  const rail = ["results", "savings", "how", "cloud", "install"]
     .map((key) => `<a href="#${key}">${esc(t.nav[key])}</a>`)
     .join("\n      ");
   const linux = t.install.steps[0].cmd;
@@ -633,7 +655,6 @@ ${head({ t, css, meta: t.meta, path: t.dir, otherPath: t.other.dir })}
 </head>
 <body>
 <a class="skip" href="#film">${esc(t.nav.skip)}</a>
-<div class="aurora" aria-hidden="true"></div>
 
 ${header({ t, home: t.dir, rail })}
 
@@ -641,20 +662,18 @@ ${header({ t, home: t.dir, rail })}
   <section class="hero" id="film">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow">${esc(t.hero.eyebrow)}</p>
-        ${heroWords(t, scenes)}
-        <p class="lede">${esc(t.hero.lede)}</p>
+        ${heroTitle(t, scenes)}
+        <p class="hero-sub">${esc(t.hero.sub)}</p>
         <div class="hero-cta">
-          <a class="pill pill-dark not-phone" href="#install">${esc(t.hero.ctaInstall)}</a>
-          <a class="pill pill-dark only-phone" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.hero.phoneCloud)}</a>
-          <a class="pill pill-ghost" href="${esc(scenes[0].full.src)}" ${runAttrs(t, scenes[0])} data-run-current>${esc(t.hero.ctaWatch)} <span class="play" aria-hidden="true"></span></a>
+          <a class="btn not-phone" href="#install">${esc(t.hero.ctaInstall)}</a>
+          <a class="btn only-phone" href="${esc(CLOUD_URL)}" rel="noopener">${esc(t.hero.phoneCloud)}</a>
+          <a class="textlink" href="${esc(scenes[0].full.src)}" ${runAttrs(t, scenes[0])} data-run-current>${esc(t.hero.ctaWatch)}</a>
         </div>
         ${shareBlock(t, t.hero.phoneNote)}
         <div class="hero-cmd not-phone">
-          <span class="cmd-label">${esc(t.hero.cmdLabel)}</span>
-          ${cmdBlock(t, { cmd: linux })}
+          ${cmdBlock(t, { label: t.hero.cmdLabel, cmd: linux })}
         </div>
-        ${proof(t, scenes)}
+        <p class="hero-facts">${esc(t.hero.facts)}</p>
       </div>
       ${stage(t, scenes)}
     </div>
@@ -673,15 +692,7 @@ ${header({ t, home: t.dir, rail })}
   ${install(t)}
 </main>
 
-<footer class="foot">
-  <div class="wrap foot-row">
-    <span class="mark"><span class="mark-dot" aria-hidden="true"></span>Kvist</span>
-    <span>${esc(t.footer.release)}</span>
-    <a href="${REPO}">${esc(t.footer.repo)}</a>
-    <span>${esc(t.footer.license)}</span>
-    <span class="foot-quiet">${esc(t.footer.builtWith)}</span>
-  </div>
-</footer>
+${footer(t)}
 
 ${runDialog(t)}
 ${langbar(t, t.other.dir)}
@@ -714,23 +725,21 @@ ${head({ t, css, meta: page.meta, path, otherPath })}
 </head>
 <body>
 <a class="skip" href="#${esc(page.steps[0].id)}">${esc(page.skip)}</a>
-<div class="aurora" aria-hidden="true"></div>
 
 ${header({ t, home: t.dir, rail, label: page.meta.title })}
 
 <main>
   <section class="section section-lead">
     <div class="wrap">
-      <p class="kicker">${esc(page.kicker)}</p>
       <h1 class="h1-page">${esc(page.h1)}</h1>
       <p class="lede">${esc(page.lede)}</p>
       ${agentBlock(t)}
-      <h2 class="term" style="margin-top:var(--s-5)">${esc(page.needTitle)}</h2>
-      <ul class="req" style="margin-top:var(--s-3)">
+      <h2 class="h3 need-title">${esc(page.needTitle)}</h2>
+      <ul class="req">
         ${page.need.map((item) => `<li>${esc(item)}</li>`).join("\n        ")}
       </ul>
       <p class="note">
-        <span class="term">${esc(page.caveat.term)}</span>
+        <strong>${esc(page.caveat.term)}.</strong>
         ${esc(page.caveat.text)}
       </p>
     </div>
@@ -741,7 +750,7 @@ ${header({ t, home: t.dir, rail, label: page.meta.title })}
       (step) => `<section class="section istep" id="${esc(step.id)}" aria-labelledby="${esc(step.id)}-h">
     <div class="wrap">
       <div class="guide-head">
-        <span class="n"><span class="visually-hidden">${esc(page.stepWord)} </span>${esc(step.n)}</span>
+        <span class="step-n"><span class="visually-hidden">${esc(page.stepWord)} </span>${esc(step.n)}</span>
         <div>
           <h2 class="h2" id="${esc(step.id)}-h">${esc(step.term)}</h2>
           <p class="lede">${esc(step.text)}</p>
@@ -758,25 +767,17 @@ ${header({ t, home: t.dir, rail, label: page.meta.title })}
 
   <section class="section">
     <div class="wrap">
-      <p class="cloud-aside">
-        <span class="term">${esc(page.cloud.term)}</span>
-        ${esc(page.cloud.text)}
-        <a class="linkout" href="${esc(CLOUD_URL)}" rel="noopener">${esc(page.cloud.link)}</a>
-      </p>
-      <p class="note" style="margin-top:0">${esc(page.alt)}</p>
+      <div class="cloud-aside">
+        <h2 class="h3">${esc(page.cloud.term)}</h2>
+        <p>${esc(page.cloud.text)}</p>
+        <a class="textlink" href="${esc(CLOUD_URL)}" rel="noopener">${esc(page.cloud.link)}</a>
+      </div>
+      <p class="note">${esc(page.alt)}</p>
     </div>
   </section>
 </main>
 
-<footer class="foot">
-  <div class="wrap">
-    <div class="foot-row">
-      <a class="linkout" href="${esc(t.dir)}">${esc(page.back)}</a>
-      <a href="${REPO}">${esc(t.footer.repo)}</a>
-      <span>${esc(t.footer.license)}</span>
-    </div>
-  </div>
-</footer>
+${footer(t, `<a href="${esc(t.dir)}">${esc(page.back)}</a>`)}
 
 ${langbar(t, otherPath)}
 

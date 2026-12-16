@@ -6,9 +6,11 @@
  *   node tools/contrast.mjs --json     # machine-readable
  *
  * Exits non-zero if any pair that CARRIES TEXT falls below 4.5:1, so it can
- * gate a build. Run it after every edit to tokens.css. The site has one light
- * theme; the pairs are every text token on every surface it sits on, the
- * inverted pill, and each accent on its own tint.
+ * gate a build. Run it after every edit to tokens.css. Both themes are
+ * checked: each is the shared :root block with the theme's own block over it.
+ * The pairs are every text token on every surface it sits on, the button,
+ * and the fixed parts that do not follow the theme (the film's caption, the
+ * paper result windows, the terminal command rows).
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -19,7 +21,8 @@ const tokensPath = resolve(here, "../src/tokens.css");
 
 /* -- token extraction ------------------------------------------------------ */
 
-function block(css, opener) {
+function block(css, opener, from = 0) {
+  opener.lastIndex = from;
   const match = opener.exec(css);
   if (!match) return {};
   let depth = 1;
@@ -77,11 +80,13 @@ export function ratio(a, b) {
 
 /* -- the pairs that actually carry text ------------------------------------ */
 
-const SURFACES = ["ink", "panel", "panel-2"];
-const TEXT = ["tx", "dim", "faint", "acc", "ok", "warn", "err"];
-const TINTED = [
-  ["acc", "acc-tint"], ["ok", "ok-tint"], ["warn", "warn-tint"], ["err", "err-tint"], ["tx", "acc-tint"],
-  ["tk-cmd", "paper"], ["tk-flag", "paper"], ["tk-url", "paper"], ["tk-pipe", "paper"], ["on-dark-ok", "paper"],
+const SURFACES = ["bg", "bg-2", "bg-3"];
+const TEXT = ["tx", "tx-2", "tx-3", "acc", "fur", "ok", "warn"];
+const FIXED = [
+  ["on-acc", "acc-fill"],
+  ["cap-tx", "cap"], ["cap-tx-2", "cap"], ["cap-acc", "cap"], ["cap-ok", "cap"], ["cap-warn", "cap"],
+  ["win-tx", "win"], ["win-tx-2", "win"], ["win-tx-2", "win-2"], ["win-ok", "win"], ["win-err", "win-err-tint"], ["win-acc", "win"],
+  ["tk-tx", "term"], ["tk-cmd", "term"], ["tk-flag", "term"], ["tk-url", "term"], ["tk-pipe", "term"], ["tk-tx", "tk-chip"],
   ["term-title", "term-bar"],
 ];
 const TEXT_MIN = 4.5;
@@ -95,27 +100,32 @@ function audit(table) {
     rows.push({ fg: `--${fg}`, bg: `--${bg}`, ratio: ratio(a, b) });
   };
   for (const surface of SURFACES) for (const token of TEXT) pair(token, surface);
-  pair("on-paper", "paper");
-  for (const [fg, bg] of TINTED) pair(fg, bg);
+  for (const [fg, bg] of FIXED) pair(fg, bg);
   return rows;
 }
 
 /* -- report ---------------------------------------------------------------- */
 
 const css = readFileSync(tokensPath, "utf8");
-const rows = audit(block(css, /:root\s*\{/));
+const shared = block(css, /^:root\s*\{/gm);
+const dark = block(css, /:root\[data-theme="dark"\]\s*\{/g);
+const light = block(css, /:root\[data-theme="light"\]\s*\{/g);
+const rows = [
+  ...audit({ ...shared, ...dark }).map((r) => ({ ...r, theme: "dark" })),
+  ...audit({ ...shared, ...dark, ...light }).map((r) => ({ ...r, theme: "light" })),
+];
 const failed = rows.filter((r) => r.ratio < TEXT_MIN);
 
 if (process.argv.includes("--json")) {
   console.log(JSON.stringify({ rows, failed }, null, 2));
 } else {
   const w = (s, n) => String(s).padEnd(n);
-  console.log(`${w("FOREGROUND", 14)}${w("BACKGROUND", 14)}${w("RATIO", 9)}STATUS`);
-  console.log("-".repeat(46));
+  console.log(`${w("THEME", 7)}${w("FOREGROUND", 14)}${w("BACKGROUND", 16)}${w("RATIO", 9)}STATUS`);
+  console.log("-".repeat(54));
   for (const r of rows) {
-    console.log(w(r.fg, 14) + w(r.bg, 14) + w(r.ratio.toFixed(2) + ":1", 9) + (r.ratio >= TEXT_MIN ? "pass" : "FAIL"));
+    console.log(w(r.theme, 7) + w(r.fg, 14) + w(r.bg, 16) + w(r.ratio.toFixed(2) + ":1", 9) + (r.ratio >= TEXT_MIN ? "pass" : "FAIL"));
   }
-  console.log("-".repeat(46));
+  console.log("-".repeat(54));
   console.log(`${rows.length} text pairs, ${failed.length} below ${TEXT_MIN}:1`);
 }
 

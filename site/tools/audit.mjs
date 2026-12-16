@@ -5,9 +5,9 @@
  *   node build.mjs && node tools/audit.mjs
  *
  * It serves dist/ itself, then for every width and both locales asserts: no
- * horizontal scroll, the install command above the fold at 1366x768, no text
- * under 14px outside the pictures of a screen. It then repeats the pass
- * with JavaScript off and with reduced motion on.
+ * horizontal scroll, the install command in the page, no text under 14px
+ * outside the pictures of a screen. It then repeats the pass with JavaScript
+ * off and with reduced motion on, and switches the theme both ways.
  *
  * Needs the playwright package and a Chromium. It uses the system Chrome when
  * one is installed rather than downloading a second copy; if neither is there
@@ -163,8 +163,8 @@ for (const path of ALL) {
   await context.close();
 }
 
-/* Reduced motion: the film does not play and the reveal groups are not left invisible. */
-for (const path of ALL) {
+/* Reduced motion: the headline still shows a line, and nothing is left invisible. */
+for (const path of LOCALES) {
   const context = await browser.newContext({
     viewport: { width: 1366, height: 768 },
     reducedMotion: "reduce",
@@ -172,15 +172,25 @@ for (const path of ALL) {
   const page = await context.newPage();
   await page.goto(base + path, { waitUntil: "load" });
   await page.waitForTimeout(600);
-  const state = await page.evaluate(() => {
-    const card = document.querySelector(".reveal > *");
-    return {
-      cardOpacity: card ? getComputedStyle(card).opacity : "1",
-    };
-  });
-  if (Number(state.cardOpacity) < 1) {
-    note(`reduced-motion ${path}: cards stay at opacity ${state.cardOpacity}`);
-  }
+  const shown = await page.evaluate(() =>
+    [...document.querySelectorAll(".rotor-line")].filter((line) => getComputedStyle(line).opacity === "1").length,
+  );
+  if (shown !== 1) note(`reduced-motion ${path}: ${shown} headline lines visible`);
+  await context.close();
+}
+
+/* The theme switch: dark by default, light after a click, remembered on reload. */
+{
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const page = await context.newPage();
+  await page.goto(base + "/", { waitUntil: "load" });
+  const before = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.click("[data-theme-toggle]");
+  const after = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.reload({ waitUntil: "load" });
+  const kept = await page.evaluate(() => document.documentElement.dataset.theme);
+  if (before === after) note("theme: the switch did not change the page");
+  if (kept !== "light") note(`theme: the choice was not remembered (${kept})`);
   await context.close();
 }
 
@@ -201,7 +211,7 @@ for (const path of ALL) {
       }),
     );
   }
-  const want = ["a.skip", "button.chip", "code.cmd-text"];
+  const want = ["a.skip", "button.cmd-copy", "code.cmd-text"];
   for (const target of want) {
     if (!stops.includes(target)) note(`keyboard: never focused ${target}`);
   }
@@ -220,8 +230,9 @@ for (const file of [
   "install/index.html",
   "ru/install/index.html",
   "assets/app.js",
-  "assets/og.png",
-  "assets/favicon.png",
+  "assets/brand/og.jpg",
+  "assets/brand/valley.webp",
+  "assets/brand/squirrel.webp",
 ]) {
   console.log(`  ${file.padEnd(26)}${(size(file) / 1024).toFixed(1)} KB`);
 }

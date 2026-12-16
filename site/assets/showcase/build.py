@@ -22,7 +22,6 @@ MEDIA = SITE / "assets/showcase/media"
 WEB = "/assets/showcase"
 CLIP_W, CLIP_H = 1440, 900
 WORK_SECONDS = 7.0  # the run, squeezed, in the film
-TYPE_SECONDS = 3.5  # the typing, whatever it took live
 PRE = 1.2
 HOLD = 4.0
 ORDER = ("deck", "report", "papers", "landing")  # the film's order, the headline words' order
@@ -51,7 +50,7 @@ def segments(tl: dict, work_seconds: float, hold: float) -> tuple[str, dict]:
     t0 = max(0.0, tl["type_start"] - PRE)
     typing = tl["enter"] - tl["type_start"]
     work = tl["done"] - tl["enter"]
-    type_speed = max(1.5, typing / TYPE_SECONDS)
+    type_speed = 1.0  # typed at a person's pace, and shown as typed
     parts = [
         (t0, tl["type_start"], 1.0),
         (tl["type_start"], tl["enter"], type_speed),

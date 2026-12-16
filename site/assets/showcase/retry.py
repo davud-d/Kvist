@@ -2,11 +2,11 @@
 """Re-record a job until a run is clean: the turn ended, the request arrived intact, at most two
 slips the run corrected itself (see BENIGN), and nothing worse.
 
-    SHOWCASE_WORK=/tmp/kvist-showcase python3 retry.py <display> <frontend> <workspace-name> <prompt-key> <lang> [attempts]
+    SHOWCASE_WORK=/tmp/demo python3 retry.py <display> <frontend> <workspace-name> <prompt-key> <lang> [attempts]
 
 Each attempt starts from a fresh workspace (fixtures.py plus a project .venv with
-the office libraries). Workspaces go under $SHOWCASE_WORK/kvist/ — the parent's
-name shows in Glass's status line — and recordings under $SHOWCASE_WORK/out/.
+the office libraries). Workspaces go under $SHOWCASE_WORK/Documents/ — the parents'
+names show in Glass's status line — and recordings under $SHOWCASE_WORK/out/.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-WORK = Path(os.environ.get("SHOWCASE_WORK", "/tmp/kvist-showcase"))
+WORK = Path(os.environ.get("SHOWCASE_WORK", "/tmp/demo"))
 # What a showcase run may contain besides clean steps: a slip the run corrected itself — a
 # command the sandbox refused or that exited nonzero, a read that missed. Not a failed edit,
 # not a stuck loop, not an unanswered question.
@@ -34,7 +34,7 @@ NAMES = {
 
 
 def fresh_workspace(key: str) -> Path:
-    target = WORK / "kvist" / NAMES[key]
+    target = WORK / "Documents" / NAMES[key]
     shutil.rmtree(target, ignore_errors=True)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:

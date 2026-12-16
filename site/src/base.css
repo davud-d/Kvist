@@ -1,4 +1,4 @@
-/* base.css — fonts, reset, type, page frame, the aurora. No literal colour lives here. */
+/* base.css — fonts, reset, type, page frame. No literal colour lives here. */
 
 /* Golos Text: one variable file, Latin + Cyrillic, 400–900 (the subset Kvist
    Cloud ships, so the two read as one product). */
@@ -36,11 +36,12 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
+  scroll-padding-top: 72px;
 }
 
 body {
   margin: 0;
-  background: var(--ink);
+  background: var(--bg);
   color: var(--tx);
   font: 400 var(--t-16)/1.6 var(--f-sans);
   -webkit-font-smoothing: antialiased;
@@ -61,7 +62,7 @@ a {
   border-radius: var(--r-1);
 }
 
-::selection { background: var(--acc); color: var(--on-paper); }
+::selection { background: var(--acc-fill); color: var(--on-acc); }
 
 /* A component's display must never beat the hidden attribute. */
 [hidden] { display: none !important; }
@@ -85,10 +86,10 @@ code, kbd, pre { font-family: var(--f-mono); }
   left: -9999px;
   top: 0;
   z-index: 60;
-  background: var(--paper);
-  color: var(--on-paper);
+  background: var(--acc-fill);
+  color: var(--on-acc);
   padding: var(--s-2) var(--s-4);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-1);
   font-size: var(--t-14);
 }
 .skip:focus { left: var(--s-4); top: var(--s-4); }
@@ -102,42 +103,6 @@ code, kbd, pre { font-family: var(--f-mono); }
   white-space: nowrap;
 }
 
-/* -- aurora: four soft glows that drift behind the whole page -------------- */
-/* Decoration only, fixed under everything, pointer-events off. The page stays
-   readable on plain --ink when it is missing (reduced motion freezes it). */
-
-.aurora {
-  position: fixed;
-  inset: -20vmax;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(38vmax 30vmax at 12% 8%, var(--glow-1), transparent 70%),
-    radial-gradient(34vmax 28vmax at 88% 14%, var(--glow-2), transparent 70%),
-    radial-gradient(40vmax 30vmax at 78% 86%, var(--glow-3), transparent 70%),
-    radial-gradient(36vmax 30vmax at 18% 80%, var(--glow-4), transparent 70%);
-  filter: saturate(1.1);
-  animation: aurora 38s ease-in-out infinite alternate;
-}
-
-@keyframes aurora {
-  0%   { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
-  50%  { transform: translate3d(-3vmax, 2vmax, 0) rotate(8deg) scale(1.06); }
-  100% { transform: translate3d(2vmax, -2vmax, 0) rotate(-6deg) scale(1.02); }
-}
-
-/* -- reveal ---------------------------------------------------------------- */
-
-.js .reveal > * {
-  opacity: 0;
-  transform: translateY(18px);
-  transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out);
-  transition-delay: calc(var(--i, 0) * 70ms);
-}
-.js .reveal.seen > * { opacity: 1; transform: none; }
-
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .aurora { animation: none; }
-  .js .reveal > * { opacity: 1; transform: none; transition: none; }
 }

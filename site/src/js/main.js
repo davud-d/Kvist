@@ -1,11 +1,12 @@
 /**
  * main.js — the film, the run viewer, the savings calculator, copy and share
- * buttons, the language bar, reveal and nav state. Everything here is an
- * enhancement: the page is complete before this file runs.
+ * buttons, the theme switch, the language bar and nav state. Everything here
+ * is an enhancement: the page is complete before this file runs.
  */
 import { mountFilm } from "./film.js";
 
 const LANG_KEY = "kvist.lang-bar";
+const THEME_KEY = "kvist.theme";
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const reducedMotion = () => motionQuery.matches;
@@ -43,29 +44,32 @@ function setupLangBar() {
   });
 }
 
-/* -- reveal and nav state ---------------------------------------------------- */
+/* -- theme ------------------------------------------------------------------ */
+/* Dark is the default; BOOT applies a remembered choice before the first paint. */
 
-function setupReveal() {
-  const groups = document.querySelectorAll(".reveal");
-  if (!("IntersectionObserver" in window)) {
-    for (const group of groups) group.classList.add("seen");
-    return;
-  }
-  const watcher = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        entry.target.classList.add("seen");
-        watcher.unobserve(entry.target);
-      }
-    },
-    { rootMargin: "0px 0px -10% 0px", threshold: 0.06 },
-  );
-  for (const group of groups) {
-    [...group.children].forEach((child, index) => child.style.setProperty("--i", String(index)));
-    watcher.observe(group);
-  }
+function setupTheme() {
+  const button = document.querySelector("[data-theme-toggle]");
+  if (!button) return;
+  const root = document.documentElement;
+  const label = () => {
+    const light = root.dataset.theme === "light";
+    button.setAttribute("aria-label", light ? button.dataset.dark : button.dataset.light);
+  };
+  button.hidden = false;
+  label();
+  button.addEventListener("click", () => {
+    const next = root.dataset.theme === "light" ? "dark" : "light";
+    root.dataset.theme = next;
+    label();
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      /* nothing to remember it with; the choice lasts this page */
+    }
+  });
 }
+
+/* -- nav state ---------------------------------------------------------------- */
 
 function setupRail() {
   const links = [...document.querySelectorAll(".rail a[href^='#']")];
@@ -147,7 +151,7 @@ function setupShare() {
 
 function setupRunViewer(film) {
   const dialog = document.querySelector("[data-run]");
-  if (!dialog?.showModal) return null;
+  if (!dialog?.showModal) return;
   const video = dialog.querySelector("[data-run-video]");
   const field = (name) => dialog.querySelector(`[data-run-${name}]`);
   const copy = field("copy");
@@ -188,11 +192,6 @@ function setupRunViewer(film) {
       open(link);
     });
   }
-  /** The film's "watch the whole run" opens the run it is showing. */
-  return (sceneId) => {
-    const source = document.querySelector(`.results [data-run-open][data-scene="${sceneId}"]`);
-    if (source) open(source);
-  };
 }
 
 /* -- savings ---------------------------------------------------------------------- */
@@ -223,8 +222,8 @@ function setupSavings() {
 
 /* -- boot ---------------------------------------------------------------------------- */
 
+setupTheme();
 setupLangBar();
-setupReveal();
 setupRail();
 setupCopy();
 setupShare();
@@ -232,13 +231,10 @@ setupSavings();
 
 const filmRoot = document.querySelector("[data-film]");
 let film = null;
-const openScene = setupRunViewer({ pause: () => film?.pause(), resume: () => film?.resume() });
+setupRunViewer({ pause: () => film?.pause(), resume: () => film?.resume() });
 if (filmRoot) {
   const ids = JSON.parse(filmRoot.querySelector("[data-film-data]").textContent).map((scene) => scene.id);
-  film = mountFilm(filmRoot, {
-    reducedMotion,
-    openRun: (index) => openScene?.(ids[index]),
-  });
+  film = mountFilm(filmRoot, { reducedMotion });
   // The hero's "watch a whole run" follows the scene on screen.
   const heroLink = document.querySelector("[data-run-current]");
   filmRoot.addEventListener("film:scene", ({ detail }) => {

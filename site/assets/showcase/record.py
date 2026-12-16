@@ -12,7 +12,9 @@ from __future__ import annotations
 import glob
 import json
 import os
+import random
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -46,19 +48,52 @@ def xdo(*args: str) -> str:
     return subprocess.run(["xdotool", *args], env=env(), capture_output=True, text=True).stdout.strip()
 
 
-def send(socket: Path, text: str, e: dict[str, str]) -> None:
-    subprocess.run(["kitty", "@", "--to", f"unix:{socket}", "send-text", "--", text], env=e, check=True)
+class Keys:
+    """kitty's remote control spoken on its socket directly: a `kitty @` process per key took
+    about 0.1 s, slower than the typist the film is meant to show."""
+
+    def __init__(self, path: Path) -> None:
+        self.conn = socket.socket(socket.AF_UNIX)
+        self.conn.connect(str(path))
+
+    def send(self, text: str) -> None:
+        message = {"cmd": "send-text", "version": [0, 50, 0], "no_response": True, "payload": {"data": "text:" + text}}
+        self.conn.sendall(b"\x1bP@kitty-cmd" + json.dumps(message).encode() + b"\x1b\\")
 
 
-def type_into(socket: Path, prompt: str, e: dict[str, str]) -> None:
-    """Type through kitty's remote control: the bytes reach the pty as typed, whatever the X keymap.
+def key_gap(previous: str, rng: random.Random) -> float:
+    """Seconds before the next key, as a quick typist's hands go: even inside a word, slower after one."""
+    gap = rng.lognormvariate(-2.95, 0.35)  # about 55 ms
+    if previous == " ":
+        gap += rng.uniform(0.02, 0.09)
+    elif previous in ".,:;—–(":
+        gap += rng.uniform(0.12, 0.3)
+    if rng.random() < 0.02:
+        gap += rng.uniform(0.3, 0.7)  # a look back at what was written
+    return gap
 
-    xdotool remaps a spare keycode for every letter the keymap lacks, and under load it
-    loses Cyrillic letters wholesale; the model then gets a garbled request.
+
+def type_into(keys: Keys, prompt: str) -> None:
+    """Type key by key through kitty's remote control, at a person's pace, with one slip put right.
+
+    Through kitty the bytes reach the pty as typed, whatever the X keymap: xdotool remaps a
+    spare keycode for every letter the keymap lacks, and under load it loses Cyrillic letters
+    wholesale. The film shows this typing as it was, so it has to look like hands.
     """
-    for start in range(0, len(prompt), 4):
-        send(socket, prompt[start:start + 4], e)
-        time.sleep(0.05)  # Glass drops keys that arrive while it is still drawing the last ones
+    rng = random.Random(prompt)
+    words = [i for i, ch in enumerate(prompt) if ch == " " and 20 < i < len(prompt) - 20]
+    slip = rng.choice(words) + 2 if words else -1
+    previous = ""
+    for index, ch in enumerate(prompt):
+        started = time.monotonic()
+        if index == slip and ch.isalpha():
+            keys.send(rng.choice("aeoisntr" if ch.isascii() else "аеоинтср"))
+            time.sleep(rng.uniform(0.18, 0.3))
+            keys.send("\x7f")
+            time.sleep(rng.uniform(0.08, 0.14))
+        keys.send(ch)
+        time.sleep(max(0.0, key_gap(previous, rng) - (time.monotonic() - started)))
+        previous = ch
 
 
 # A turn can end while work it started is still running (generate_image, a job); Kvist is
@@ -114,7 +149,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "rec.pid").write_text(str(os.getpid()))
     key, binary = BIN[frontend]
-    socket = Path(tempfile.gettempdir()) / f"kvrec-{os.getpid()}.sock"
+    sock = Path(tempfile.gettempdir()) / f"kvrec-{os.getpid()}.sock"
     e = env()
     # The interface language without a locale the machine may not have: a missing ru_RU
     # breaks LibreOffice and every tool that calls setlocale.
@@ -125,7 +160,7 @@ def main() -> int:
     kitty = subprocess.Popen(
         [
             "kitty", "--config", "NONE", "--class", "kvrec",
-            "-o", "allow_remote_control=socket-only", "--listen-on", f"unix:{socket}",
+            "-o", "allow_remote_control=socket-only", "--listen-on", f"unix:{sock}",
             "-o", "font_family=JetBrains Mono", "-o", "font_size=15",
             "-o", f"initial_window_width={W}", "-o", f"initial_window_height={H}",
             "-o", "remember_window_size=no", "-o", "window_padding_width=0",
@@ -158,10 +193,11 @@ def main() -> int:
     if win:
         xdo("mousemove", "1599", "999")
     timeline["type_start"] = mark()
-    type_into(socket, prompt, e)
+    keys = Keys(sock)
+    type_into(keys, prompt)
     timeline["type_end"] = mark()
     time.sleep(0.6)
-    send(socket, "\r", e)
+    keys.send("\r")
     timeline["enter"] = mark()
     deadline = time.time() + 1800
     ended = None
