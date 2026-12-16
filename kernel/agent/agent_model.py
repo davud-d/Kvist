@@ -717,7 +717,7 @@ def call_native_action_model(
 
 
 def _request_native_turn(
-    self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, kind: str = "step"
+    self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
 ) -> NativeTurn:
     origin = (self.config.provider, model)
     anthropic = isinstance(self.client, AnthropicCompatibleClient)
@@ -744,7 +744,7 @@ def _request_native_turn(
         turn.thinking_origin = origin
     trajectory.note_call(
         self,
-        kind=kind,
+        kind="step",
         protocol="native",
         model=model,
         messages=safe,

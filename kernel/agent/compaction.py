@@ -16,18 +16,21 @@ conversation untouched, and the caller falls back to size-based trimming.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import shutil
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from kernel.agent import agent_model
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.native_tools import ToolCall, assistant_message, decode_arguments, tool_message
 from kernel.context.context_budget import derived_prompt_budget, env_prompt_budget, learned_budget_for
+from kernel.context.context_meter import ContextLedger
 from kernel.sandbox.redaction import redact_text
 from kernel.session.durable_json import update_private_bytes
 
@@ -42,6 +45,12 @@ MAX_ROUNDS_PER_PART = 40
 PART_WINDOW_SHARE = 0.5
 # Longer than this a note is a retelling, which is not what it is for. Never cut for the surgeon.
 NOTE_MAX_CHARS = 400
+# A line longer than this is shown (and kept) in numbered parts: one minified bundle or one curl
+# answer can be a hundred thousand tokens on a single line, which no page of a read could hold.
+LONG_LINE_CHARS = 2000
+# The surgeon picks lines; it does not reason about the agent's task. A run set to "max" must not
+# pay for max reasoning on dozens of rounds of choosing ranges.
+SURGEON_EFFORT = "low"
 
 _REASONS = {
     "limit": "the conversation reached the context limit",
@@ -60,6 +69,10 @@ class Item:
     number: int  # shown to the surgeon as #N, unique, ascending in conversation order
     kind: str  # "person" | "agent" | "call" | "output"
     label: str  # one line, e.g. "run_shell: pytest kernel/tests"
+    # What the adapter chose to show of the item. For a "call" that is not necessarily its JSON
+    # arguments: the surgeon may trim it (a large write_file is a real share of a conversation),
+    # and the adapter must turn a trimmed call's text back into valid arguments when it applies
+    # the result.
     text: str
     pair: int | None = None  # a call's output item and vice versa: dropping one drops both
     pinned: bool = False  # never touched (e.g. a skill attach result: the only copy of its instructions)
@@ -108,15 +121,27 @@ def _k(tokens: int) -> str:
     return f"{round(tokens / 1000)}k" if tokens >= 1000 else str(tokens)
 
 
-def _split(text: str) -> list[str]:
-    lines = text.split("\n")
-    if len(lines) > 1 and lines[-1] == "":
-        lines.pop()
-    return lines
+def _units(text: str) -> tuple[list[str], list[bool]]:
+    """The text as numbered display units, and for each whether it continues the line before it.
+
+    A line over ``LONG_LINE_CHARS`` becomes several units; joining kept neighbours back without a
+    newline restores it exactly.
+    """
+    rows = text.split("\n")
+    if len(rows) > 1 and rows[-1] == "":
+        rows.pop()
+    pieces: list[str] = []
+    continues: list[bool] = []
+    for row in rows:
+        starts = range(0, max(len(row), 1), LONG_LINE_CHARS)
+        for start in starts:
+            pieces.append(row[start:start + LONG_LINE_CHARS])
+            continues.append(start > 0)
+    return pieces, continues
 
 
-def _span(start: int, end: int) -> str:
-    return f"[line {start}]" if start == end else f"[lines {start}-{end}]"
+def _span(start: int, end: int, word: str) -> str:
+    return f"[{word} {start}]" if start == end else f"[{word}s {start}-{end}]"
 
 
 def _kind_text(item: Item) -> str:
@@ -125,14 +150,10 @@ def _kind_text(item: Item) -> str:
     return item.kind
 
 
-def _numbered(lines: list[str], first: int, width: int) -> str:
-    return "\n".join(f"{first + offset:>{width}}| {line}" for offset, line in enumerate(lines))
-
-
 def compaction_notice(result: CompactionResult, reason: str) -> str:
     """What the main agent is told, once, where the compaction happened."""
     why = _REASONS.get(reason, reason)
-    folder = result.archive_dir or ".kvist/compact/"
+    folder = (result.archive_dir or ".kvist/compact") + "/"
     complete = (
         "the person's own words are complete; long pastes in their messages may be cut."
         if result.person_trimmed
@@ -143,8 +164,10 @@ def compaction_notice(result: CompactionResult, reason: str) -> str:
         f"reason: {why}\n"
         f"before: {_k(result.tokens_before)} tokens · after: {_k(result.tokens_after)} tokens\n"
         "\n"
-        "parts of this conversation were cut. every cut is marked ✂ with a short note\n"
-        f"and the path of the archived original under {folder}/. the notes are\n"
+        "parts of this conversation were cut. a trimmed item is marked ✂ with a short note\n"
+        "and the path of its original. items judged irrelevant were removed whole and may\n"
+        f"have left no mark. the originals of everything cut are in {folder} and\n"
+        f"{folder}index.txt lists every cut item with its note. the notes are\n"
         "a second-hand account; when you need what was there — the exact output, the\n"
         "full file, the page — read the original instead of relying on the note.\n"
         f"{complete}"
@@ -210,7 +233,10 @@ class _Surgery:
     def __init__(self, agent: Any, items: list[Item], *, target_tokens: int, archive_dir: str, page_tokens: int):
         self.count = agent._count_tokens
         self.items = {item.number: item for item in items}
-        self.lines = {item.number: _split(item.text) for item in items}
+        self.lines: dict[int, list[str]] = {}
+        self.continues: dict[int, list[bool]] = {}
+        for item in items:
+            self.lines[item.number], self.continues[item.number] = _units(item.text)
         self.base = {item.number: self.count(item.text) for item in items}
         self.tokens = dict(self.base)
         self.edits: dict[int, _Edit] = {}
@@ -229,15 +255,36 @@ class _Surgery:
     def archive_path(self, number: int) -> str:
         return f"{self.archive_dir}/{number}.txt"
 
+    def segmented(self, number: int) -> bool:
+        return any(self.continues[number])
+
     # rendering for the surgeon
+
+    def numbered(self, number: int, start: int, end: int) -> str:
+        """Units start..end (1-based, inclusive) with their numbers; a continuing part is marked "+"."""
+        width = len(str(len(self.lines[number])))
+        return "\n".join(
+            self._numbered_unit(number, index, width) for index in range(start, end + 1)
+        )
+
+    def _numbered_unit(self, number: int, index: int, width: int) -> str:
+        mark = "+" if self.continues[number][index - 1] else "|"
+        return f"{index:>{width}}{mark} {self.lines[number][index - 1]}"
 
     def header(self, number: int) -> str:
         item = self.items[number]
-        count = len(self.lines[number])
+        units = len(self.lines[number])
+        count = units - sum(self.continues[number])
         parts = [f"#{number} {_kind_text(item)}"]
         if item.label:
             parts.append(item.label)
-        parts += [f"{count} line{'' if count == 1 else 's'}", f"~{_k(self.base[number])} tokens"]
+        parts.append(f"{count} line{'' if count == 1 else 's'}")
+        if self.segmented(number):
+            parts.append(
+                f"lines over {LONG_LINE_CHARS} characters are shown in numbered parts "
+                f"({units} parts; + marks one that continues the line above)"
+            )
+        parts.append(f"~{_k(self.base[number])} tokens")
         line = " · ".join(parts)
         if item.pinned:
             return f"{line} [pinned — cannot be changed]"
@@ -252,25 +299,30 @@ class _Surgery:
         label = f" {item.label}" if item.label else ""
         return f"#{number} {item.kind}{label} ~{_k(self.base[number])}{state}"
 
+    def toc_tokens(self) -> int:
+        return self.count("\n".join(self.toc_line(number) for number in self.items))
+
     def page(self, number: int, start: int, end: int) -> tuple[str, int]:
-        """Lines start..end numbered, as many as fit one page; (text, last line shown). Never cuts a line."""
-        lines = self.lines[number]
-        width = len(str(len(lines)))
+        """Units start..end numbered, as many as fit one page; (text, last unit shown).
+
+        A unit is at most ``LONG_LINE_CHARS`` characters, so one is always shown whole and the
+        page never overshoots by more than that.
+        """
+        width = len(str(len(self.lines[number])))
         used = 0
         last = start - 1
         for index in range(start, end + 1):
-            cost = self.count(f"{index:>{width}}| {lines[index - 1]}")
+            cost = self.count(self._numbered_unit(number, index, width))
             if index > start and used + cost > self.page_tokens:
                 break
             used += cost
             last = index
-        return _numbered(lines[start - 1:last], start, width), last
+        return self.numbered(number, start, last), last
 
     def shown_tokens(self, number: int) -> int:
-        """What the item costs the surgeon in full: its text with the line numbers it is shown with."""
+        """What the item costs the surgeon in full: its text with the numbers it is shown with."""
         if number not in self._shown:
-            lines = self.lines[number]
-            self._shown[number] = self.count(_numbered(lines, 1, len(str(len(lines)))))
+            self._shown[number] = self.count(self.numbered(number, 1, len(self.lines[number])))
         return self._shown[number]
 
     def shown_cost(self, number: int, part_tokens: int) -> int:
@@ -278,13 +330,12 @@ class _Surgery:
         return shown if shown <= part_tokens else self.page_tokens
 
     def render(self, number: int, part_tokens: int) -> str:
-        if self.shown_tokens(number) <= part_tokens:
-            body = _numbered(self.lines[number], 1, len(str(len(self.lines[number]))))
-            return f"{self.header(number)}\n{body}"
         total = len(self.lines[number])
+        if self.shown_tokens(number) <= part_tokens:
+            return f"{self.header(number)}\n{self.numbered(number, 1, total)}"
         text, last = self.page(number, 1, total)
         more = (
-            f"[lines {last + 1}-{total} are not shown here: read(item={number}, lines=[{last + 1}, {total}]) "
+            f"[{last + 1}-{total} are not shown here: read(item={number}, lines=[{last + 1}, {total}]) "
             "shows the next page]"
         )
         return f"{self.header(number)}\n{text}\n{more}"
@@ -303,18 +354,22 @@ class _Surgery:
 
     # tools
 
-    def run(self, call: ToolCall) -> tuple[str, bool]:
-        """(the tool's result text, whether the surgeon finished the part)."""
+    def run(self, call: ToolCall, room: int) -> tuple[str, bool]:
+        """(the tool's result text, whether the surgeon finished the part).
+
+        *room* is what is left of the surgeon's window in this conversation; a read must fit it.
+        """
         try:
             arguments = decode_arguments(call.arguments)
         except json.JSONDecodeError:
             return "error: the arguments are not valid JSON; send the call again.", False
         if not isinstance(arguments, dict):
             return "error: the arguments must be a JSON object.", False
-        handlers = {"trim": self._trim, "drop": self._drop, "read": self._read}
         if call.name == "done":
             return "ok: part finished.", True
-        handler = handlers.get(call.name)
+        if call.name == "read":
+            return self._read(arguments, room), False
+        handler = {"trim": self._trim, "drop": self._drop}.get(call.name)
         if handler is None:
             return f"error: no tool named {call.name!r}; the tools are trim, drop, read, done.", False
         return handler(arguments), False
@@ -350,7 +405,7 @@ class _Surgery:
                 return [], f"error: {entry!r} is not a [start, end] pair of integers."
             start, end = entry
             if not 1 <= start <= end <= count:
-                return [], f"error: range [{start}, {end}] is not inside lines 1..{count} of #{number} (start <= end)."
+                return [], f"error: range [{start}, {end}] is not inside 1..{count} of #{number} (start <= end)."
             pairs.append((start, end))
         merged: list[tuple[int, int]] = []
         for start, end in sorted(pairs):
@@ -384,10 +439,17 @@ class _Surgery:
         count = len(self.lines[number])
         if ranges == [(1, count)]:
             return f"error: keep covers every line of #{number}, so nothing would be cut; keep fewer lines or leave it."
-        self.edits[number] = _Edit("trim", ranges, note)
-        self.tokens[number] = self.count(self.trimmed_text(number))
+        candidate = _Edit("trim", ranges, note)
+        size = self.count(self.trimmed_text(number, candidate))
+        if size >= self.base[number]:
+            return (
+                f"error: trimmed, #{number} would be ~{size} tokens with the note and the marks, "
+                f"not smaller than the original ~{self.base[number]}; leave it as it is."
+            )
+        self.edits[number] = candidate
+        self.tokens[number] = size
         kept = ", ".join(f"{start}-{end}" for start, end in ranges) or "none"
-        return f"ok: #{number} trimmed, kept lines {kept} of {count}. {self.status()}"
+        return f"ok: #{number} trimmed, kept {kept} of {count}. {self.status()}"
 
     def _drop(self, arguments: dict[str, Any]) -> str:
         value = arguments.get("items")
@@ -415,6 +477,13 @@ class _Surgery:
                 return f"error: #{number} is pinned and cannot be dropped; nothing was dropped."
             if item.kind == "person":
                 return f"error: #{number} is the person's message and cannot be dropped; nothing was dropped."
+        gone = [number for number in sorted(group) if number in self.edits and self.edits[number].action == "drop"]
+        if gone:
+            # Dropping again would replace the note that explains the first drop with a new one, or none.
+            return (
+                f"error: {', '.join(f'#{n}' for n in gone)} already dropped, with the note given then; "
+                "nothing was dropped."
+            )
         # The note goes on the first item named, so an adapter places it once.
         first = min(group)
         for number in group:
@@ -423,7 +492,7 @@ class _Surgery:
         said = f" (with its pair: {', '.join(f'#{n}' for n in added)})" if added else ""
         return f"ok: dropped {', '.join(f'#{n}' for n in sorted(group))}{said}. {self.status()}"
 
-    def _read(self, arguments: dict[str, Any]) -> str:
+    def _read(self, arguments: dict[str, Any], room: int) -> str:
         number, error = self._item(arguments.get("item"))
         if number is None:
             return error
@@ -441,8 +510,10 @@ class _Surgery:
         else:
             return f"error: lines must be [start, end] inside 1..{total} of #{number}."
         text, last = self.page(number, start, end)
+        if self.count(text) > room:
+            return "error: no room left for reading in this part; make your cuts and finish."
         more = (
-            f"\n[showing lines {start}-{last} of the {start}-{end} asked; read(item={number}, lines=[{last + 1}, {end}]) continues]"
+            f"\n[showing {start}-{last} of the {start}-{end} asked; read(item={number}, lines=[{last + 1}, {end}]) continues]"
             if last < end
             else ""
         )
@@ -450,13 +521,22 @@ class _Surgery:
 
     # the result
 
-    def trimmed_text(self, number: int) -> str:
-        edit = self.edits[number]
-        lines = self.lines[number]
+    def kept_text(self, number: int, start: int, end: int) -> str:
+        """Units start..end joined back: a continuing part follows its line without a newline."""
+        pieces = []
+        for index in range(start, end + 1):
+            if index > start and not self.continues[number][index - 1]:
+                pieces.append("\n")
+            pieces.append(self.lines[number][index - 1])
+        return "".join(pieces)
+
+    def trimmed_text(self, number: int, edit: _Edit | None = None) -> str:
+        edit = edit or self.edits[number]
+        word = "part" if self.segmented(number) else "line"
         out = [f"✂ {edit.note} [original: {self.archive_path(number)}]"]
         for start, end in edit.ranges:
-            out.append(_span(start, end))
-            out.extend(lines[start - 1:end])
+            out.append(_span(start, end, word))
+            out.append(self.kept_text(number, start, end))
         return "\n".join(out)
 
     def changes(self) -> dict[int, ItemChange]:
@@ -466,6 +546,72 @@ class _Surgery:
             text = self.trimmed_text(number) if edit.action == "trim" else None
             result[number] = ItemChange(edit.action, text, edit.note, self.archive_path(number))
         return result
+
+    def index_text(self) -> str:
+        rows = []
+        for number in sorted(self.edits):
+            edit = self.edits[number]
+            item = self.items[number]
+            note = " ".join(edit.note.split()) or "no note"
+            rows.append(f"#{number} {item.kind} · {item.label} · {'trimmed' if edit.action == 'trim' else 'dropped'} · {note}")
+        return "\n".join(rows) + "\n"
+
+
+# ── the surgeon's own caller ────────────────────────────────────────────────
+
+
+class _QuietUI:
+    """The ``_ui`` the surgeon's calls see: nothing of it reaches the person's screen.
+
+    ``_request_native_turn`` and what it calls push the model's reasoning, its tool calls and its
+    "writing a call" progress to whatever UI they are given. The surgeon's are not the agent's own
+    thoughts or actions, so they have nowhere to go; only errors and debug lines are kept, in the
+    agent's debug log.
+    """
+
+    def __init__(self, report: Callable[[str], None]) -> None:
+        self._report = report
+
+    def debug_print(self, message: str) -> None:
+        self._report(message)
+
+    def print_error(self, message: str) -> None:
+        self._report(message)
+
+    def update_live(self, **_fields: Any) -> None:
+        return None
+
+
+class _SurgeonCaller:
+    """What ``_request_native_turn`` reads as the agent, made for one compaction.
+
+    The agent's client and cancel event are the agent's own, so Esc still stops a surgeon call;
+    the rest that decides what the person sees or what is recorded is the surgeon's:
+
+    - ``_ui`` is quiet and ``_narrator`` is none: no thinking panel, no call cards.
+    - ``_run_id`` is none, so nothing is written to the session's exchange log or trajectories:
+      those are the agent's own steps, and a surgeon request carries the whole conversation again.
+    - ``config`` asks for ``SURGEON_EFFORT``; ``llm_session_id`` is its own, so a provider that
+      keys its prompt cache on it does not mix the surgeon's prompts into the agent's.
+    - the context ledger and ``_last_reasoning_seconds`` are its own: they are the agent's meter.
+
+    Everything else (``_state``, the token counter, the session) is read through from the agent.
+    Usage is still reported through the real agent, as kind "compact".
+    """
+
+    def __init__(self, agent: Any) -> None:
+        self._agent = agent
+        self.config = dataclasses.replace(agent.config, reasoning_effort=SURGEON_EFFORT)
+        self.client = agent.client
+        self._ui = _QuietUI(getattr(agent._ui, "debug_print", lambda _message: None))
+        self._narrator = None
+        self._run_id = None
+        self.llm_session_id = str(uuid.uuid4())
+        self._context_ledger = ContextLedger()
+        self._last_reasoning_seconds = 0.0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._agent, name)
 
 
 # ── the run ─────────────────────────────────────────────────────────────────
@@ -517,7 +663,8 @@ def _first_message(
 
 
 def _run_part(
-    agent: Any, model: str, surgery: _Surgery, user_text: str, tools: list[dict[str, Any]], window: int, spend: _Spend
+    agent: Any, caller: Any, model: str, surgery: _Surgery, user_text: str, tools: list[dict[str, Any]],
+    window: int, spend: _Spend,
 ) -> None:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": load_compact_prompt()},
@@ -525,12 +672,13 @@ def _run_part(
     ]
     for _round in range(MAX_ROUNDS_PER_PART):
         input_estimate = agent_model.native_input_tokens(agent, messages, tools)
-        # Reads grow the conversation; a part that no longer fits ends with its valid edits kept.
+        # The last guard: reads are refused when they do not fit (see below), but a part whose
+        # conversation grew past the window ends with its valid edits kept.
         if _round and input_estimate > window:
             return
         started = time.monotonic()
         try:
-            turn = agent_model._request_native_turn(agent, model, messages, tools, kind="compact")
+            turn = agent_model._request_native_turn(caller, model, messages, tools)
         except RunCancelled:
             raise
         except Exception as error:
@@ -552,12 +700,16 @@ def _run_part(
             spend.priced = False
         else:
             spend.cost += cost
-        messages.append(assistant_message(turn))
+        reply = assistant_message(turn)
+        messages.append(reply)
         if not turn.tool_calls:
             return
+        # What the next request will hold: this one, the reply, and every result so far this round.
+        used = input_estimate + agent._count_tokens(json.dumps(reply, ensure_ascii=False))
         finished = False
         for call in turn.tool_calls:
-            text, done = surgery.run(call)
+            text, done = surgery.run(call, window - used)
+            used += agent._count_tokens(text)
             messages.append(tool_message(call.call_id, text))
             finished = finished or done
         if finished:
@@ -572,6 +724,8 @@ def _write_archives(session_root: Path, session: str, compaction_id: str, surger
             item = surgery.items[number]
             content = f"#{number} {item.kind} · {item.label}\n\n{item.text}".encode("utf-8")
             update_private_bytes(folder / f"{number}.txt", lambda _current, data=content: data, boundary=session_root)
+        index = surgery.index_text().encode("utf-8")
+        update_private_bytes(folder / "index.txt", lambda _current: index, boundary=session_root)
     except (OSError, RuntimeError) as error:
         shutil.rmtree(folder, ignore_errors=True)
         raise CompactionFailed(f"could not archive the originals: {error}") from error
@@ -589,6 +743,27 @@ def _check_items(items: list[Item]) -> None:
             raise ValueError(f"item #{item.number} is paired with unknown #{item.pair}")
 
 
+def _plan_parts(surgery: _Surgery, window: int) -> tuple[list[list[int]], int]:
+    """The parts and what one part's items may take.
+
+    With more than one part every request also carries the table of contents of all items, so
+    it comes out of the part's share; a table that alone fills the window cannot be worked with.
+    """
+    part_tokens = int(window * PART_WINDOW_SHARE)
+    surgery.page_tokens = max(1, part_tokens // 2)
+    parts = surgery.parts(part_tokens)
+    if len(parts) == 1:
+        return parts, part_tokens
+    contents = surgery.toc_tokens()
+    if contents > part_tokens:
+        raise CompactionFailed(
+            f"the table of contents of {len(surgery.items)} items (~{contents} tokens) does not fit the surgeon's window"
+        )
+    part_tokens = max(part_tokens - contents, part_tokens // 4)
+    surgery.page_tokens = max(1, part_tokens // 2)
+    return surgery.parts(part_tokens), part_tokens
+
+
 def compact(
     agent: Any, items: list[Item], *, reason: str, target_tokens: int, session_root: Path, session: str
 ) -> CompactionResult:
@@ -603,22 +778,21 @@ def compact(
         raise CompactionFailed("no model for compaction: neither compact_model nor fast_model is set")
     compaction_id = _next_compaction_id(session_root, session)
     window = surgeon_window(agent, model)
-    part_tokens = int(window * PART_WINDOW_SHARE)
     surgery = _Surgery(
         agent,
         items,
         target_tokens=target_tokens,
         archive_dir=f".kvist/compact/{session}/{compaction_id}",
-        # A read page is about a quarter of the window: two fit beside a part of items.
-        page_tokens=max(1, part_tokens // 2),
+        page_tokens=1,
     )
     tokens_before = surgery.total
     tools = surgeon_tools()
     spend = _Spend()
-    parts = surgery.parts(part_tokens)
+    caller = _SurgeonCaller(agent)
+    parts, part_tokens = _plan_parts(surgery, window)
     for index, part in enumerate(parts):
         text = _first_message(surgery, part, index, parts, reason=reason, part_tokens=part_tokens)
-        _run_part(agent, model, surgery, text, tools, window, spend)
+        _run_part(agent, caller, model, surgery, text, tools, window, spend)
     if surgery.edits:
         _write_archives(session_root, session, compaction_id, surgery)
     changes = surgery.changes()

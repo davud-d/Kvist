@@ -20,6 +20,10 @@ private reasoning is not shown. a long conversation arrives in parts with a
 table of contents of all items; use read to look at any item in full,
 including items from other parts.
 
+a very long line is shown in numbered parts, each marked + after its number;
+keep ranges count parts, and neighbouring kept parts join back into the exact
+line.
+
 after each call you see the current size and the target. the target is a
 direction, not a quota: when what still matters is bigger than the target,
 keep it and stop.

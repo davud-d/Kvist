@@ -29,11 +29,9 @@ class Surgeon:
     def __init__(self, replies):
         self.replies = list(replies)
         self.requests: list[list[dict]] = []
-        self.kinds: list[str] = []
 
-    def __call__(self, _agent, _model, messages, _tools, *, kind="step"):
+    def __call__(self, _agent, _model, messages, _tools, **_ignored):
         self.requests.append(json.loads(json.dumps(messages)))
-        self.kinds.append(kind)
         reply = self.replies.pop(0) if self.replies else [call("done")]
         if isinstance(reply, Exception):
             raise reply
@@ -195,7 +193,7 @@ def test_unknown_item_and_tool_and_bad_json_do_not_raise(agent, tmp_path, surgeo
     assert all(r.startswith("error") for r in fake.results(1))
     assert agent_model._request_native_turn is fake
     surgery = compaction._Surgery(agent, items(), target_tokens=1, archive_dir="a", page_tokens=100)
-    assert surgery.run(ToolCall("c", "trim", "{nope"))[0].startswith("error")
+    assert surgery.run(ToolCall("c", "trim", "{nope"), 10**9)[0].startswith("error")
 
 
 def test_archive_written_on_success_c1_then_c2(agent, tmp_path, surgeon):
@@ -267,17 +265,17 @@ def test_partitioning_toc_and_paging(agent, tmp_path, surgeon, monkeypatch):
     assert "are not shown here: read(item=2, lines=[" in firsts[0] and "row 6000" not in firsts[0]
     # an earlier part's edit shows in a later part's table of contents
     assert "#2 output huge" in firsts[1] and "[trimmed]" in firsts[1].split("items of this part")[0]
-    paged = next(m["content"] for r in fake.requests for m in r if m["role"] == "tool" and "showing lines" in m["content"])
+    paged = next(m["content"] for r in fake.requests for m in r if m["role"] == "tool" and "[showing " in m["content"])
     assert "of the 1-6000 asked" in paged and "continues" in paged
     assert 2 in result.changes
 
 
 def test_read_pages_never_cut_silently(agent):
     surgery = compaction._Surgery(agent, [Item(1, "output", "x", lines(500))], target_tokens=1, archive_dir="a", page_tokens=200)
-    first = surgery.run(ToolCall("c", "read", json.dumps({"item": 1})))[0]
-    shown = int(first.split("[showing lines 1-")[1].split(" ")[0])
+    first = surgery.run(ToolCall("c", "read", json.dumps({"item": 1})), 10**9)[0]
+    shown = int(first.split("[showing 1-")[1].split(" ")[0])
     assert 0 < shown < 500 and f"lines=[{shown + 1}, 500]" in first
-    nxt = surgery.run(ToolCall("c", "read", json.dumps({"item": 1, "lines": [shown + 1, 500]})))[0]
+    nxt = surgery.run(ToolCall("c", "read", json.dumps({"item": 1, "lines": [shown + 1, 500]})), 10**9)[0]
     assert f"\n{shown + 1}| line {shown + 1}\n" in nxt or f"{shown + 1}| line {shown + 1}" in nxt
 
 
@@ -325,29 +323,6 @@ def test_unpriced_call_makes_cost_none(agent, tmp_path, surgeon, monkeypatch):
     assert run(agent, tmp_path).cost_usd is None
 
 
-def test_surgeon_calls_are_not_recorded_as_steps(agent_factory, tmp_path, monkeypatch):
-    monkeypatch.setenv(trajectory.TRAJECTORY_DIR_ENV, str(tmp_path / "traj"))
-    agent = agent_factory(fast_model="m", stream=False)
-    agent._run_id = "run1"
-    done = SimpleNamespace(id="c1", function=SimpleNamespace(name="done", arguments="{}"))
-    agent.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
-        create=lambda **kwargs: SimpleNamespace(choices=[SimpleNamespace(
-            message=SimpleNamespace(content="", reasoning_content=None, tool_calls=[done]),
-            finish_reason="tool_calls",
-        )], usage=None)
-    )))
-    run(agent, tmp_path)
-    path = tmp_path / "traj" / trajectory.session_folder(agent) / "run1.jsonl"
-    kinds = [r["kind"] for r in trajectory.read_trajectory(path) if r["type"] == "call"]
-    assert kinds == ["compact"]
-
-
-def test_the_request_kind_defaults_to_step():
-    import inspect
-
-    assert inspect.signature(agent_model._request_native_turn).parameters["kind"].default == "step"
-
-
 def _result(**kw):
     base = dict(compaction_id="c1", changes={}, tokens_before=742_000, tokens_after=231_000, calls=1,
                 cost_usd=None, archive_dir=".kvist/compact/s1/c1")
@@ -357,7 +332,7 @@ def _result(**kw):
 def test_notice_for_both_reasons():
     command = compaction_notice(_result(), "command")
     assert command.startswith("== context compacted ==\nreason: the person ran /compact\nbefore: 742k tokens · after: 231k tokens\n")
-    assert "under .kvist/compact/s1/c1/. the notes are" in command
+    assert "in .kvist/compact/s1/c1/ and\n.kvist/compact/s1/c1/index.txt lists every cut item" in command
     assert command.endswith("the person's messages are complete.")
     assert "reason: the conversation reached the context limit" in compaction_notice(_result(), "limit")
 
@@ -373,3 +348,230 @@ def test_surgeon_prompt_file_is_loadable_and_named_in_doctor():
 
     assert "compact_prompt.txt" in doctor._PROMPT_FILES
     assert compaction.load_compact_prompt().startswith("you are Kvist — context surgeon.")
+
+
+# ── the surgeon is not the agent ────────────────────────────────────────────
+
+
+class RecordingUI:
+    """A UI with every channel the agent's own calls use; the surgeon must touch none of them."""
+
+    def __init__(self):
+        self.shown: list[str] = []
+        self.usage: list[dict] = []
+        self.debug: list[str] = []
+
+    def set_thinking(self, *_a, **_k):
+        self.shown.append("set_thinking")
+
+    def end_thinking(self, *_a, **_k):
+        self.shown.append("end_thinking")
+
+    def print_call_begin(self, *_a, **_k):
+        self.shown.append("print_call_begin")
+
+    def print_call_stream(self, *_a, **_k):
+        self.shown.append("print_call_stream")
+
+    def update_live(self, *_a, **_k):
+        self.shown.append("update_live")
+
+    def print_usage(self, usage):
+        self.usage.append(usage)
+
+    def debug_print(self, message):
+        self.debug.append(message)
+
+    def print_error(self, message):
+        self.shown.append("print_error")
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return lambda *_a, **_k: None
+
+
+class StreamingClient:
+    """An OpenAI-style client that streams: reasoning first, then each call in two fragments."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.requests: list[dict] = []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        self.requests.append(kwargs)
+        calls = self.replies.pop(0) if self.replies else [call("done")]
+        chunks = [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+            content=None, reasoning_content="the surgeon is thinking about item 3", tool_calls=None))])]
+        for index, (name, arguments) in enumerate(calls):
+            raw = json.dumps(arguments)
+            for first, text in ((True, raw[:5]), (False, raw[5:])):
+                function = SimpleNamespace(name=name if first else None, arguments=text)
+                piece = SimpleNamespace(index=index, id=f"c{index}" if first else None, function=function)
+                chunks.append(SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+                    content=None, reasoning_content=None, tool_calls=[piece]))]))
+        chunks.append(SimpleNamespace(choices=[], usage=SimpleNamespace(prompt_tokens=100, completion_tokens=10)))
+        return chunks
+
+
+class Narrator:
+    def __init__(self):
+        self.heard = []
+
+    def note_reasoning(self, text):
+        self.heard.append(text)
+
+
+def test_surgeon_reaches_neither_the_persons_screen_nor_the_narrator(agent_factory, tmp_path):
+    agent = agent_factory(fast_model="surgeon-m", stream=True, reasoning_effort="max")
+    agent._ui = RecordingUI()
+    agent._narrator = Narrator()
+    agent._last_reasoning_seconds = 7.0
+    agent.client = StreamingClient(
+        [call("trim", item=3, keep=[[1, 2]], note="n"), call("drop", items=[4], note="gone")],
+    )
+    result = run(agent, tmp_path)
+    assert agent.client.requests[0]["stream"] is True and set(result.changes) == {3, 4}
+    assert agent._ui.shown == [] and agent._narrator.heard == []
+    assert agent._last_reasoning_seconds == 7.0
+    # the cost still goes through the agent's own usage channel
+    assert [u["kind"] for u in agent._ui.usage] == ["compact", "compact"][: len(agent._ui.usage)] and agent._ui.usage
+
+
+def test_surgeon_asks_for_low_effort_whatever_the_run_uses(agent_factory, tmp_path):
+    agent = agent_factory(fast_model="surgeon-m", stream=True, reasoning_effort="max")
+    agent.client = StreamingClient([call("done")])
+    run(agent, tmp_path)
+    assert agent.client.requests[0]["reasoning_effort"] == compaction.SURGEON_EFFORT == "low"
+    assert agent.config.reasoning_effort == "max"
+
+
+def test_surgeon_writes_no_trajectory_or_exchange_record(agent_factory, tmp_path, monkeypatch):
+    monkeypatch.setenv(trajectory.TRAJECTORY_DIR_ENV, str(tmp_path / "traj"))
+    agent = agent_factory(fast_model="m", stream=True)
+    agent._run_id = "run1"
+    agent.client = StreamingClient([call("done")])
+    run(agent, tmp_path)
+    assert not (tmp_path / "traj").exists()
+    assert not list((tmp_path / ".kvist").rglob("*.exchanges.jsonl"))
+
+
+def test_esc_still_stops_the_surgeon(agent_factory, tmp_path):
+    agent = agent_factory(fast_model="m", stream=True)
+    agent.client = StreamingClient([call("done")])
+    agent._cancel_event.set()
+    with pytest.raises(RunCancelled):
+        run(agent, tmp_path)
+
+
+# ── one huge line ───────────────────────────────────────────────────────────
+
+
+def test_one_enormous_line_is_shown_in_parts_and_kept_exactly(agent, tmp_path, surgeon, monkeypatch):
+    monkeypatch.setattr(compaction, "surgeon_window", lambda _a, _m: 20000)
+    blob = "".join(f"key{i}=value{i};" for i in range(40000))
+    assert agent._count_tokens(blob) > 100_000
+    its = [Item(1, "person", "ask", "look at it"), Item(2, "output", "curl", blob)]
+    fake = surgeon([call("read", item=2, lines=[1, 389])], [call("trim", item=2, keep=[[3, 4], [9, 9]], note="two pieces")])
+    result = run(agent, tmp_path, its)
+    size = compaction.LONG_LINE_CHARS
+    assert agent._count_tokens(fake.requests[0][1]["content"]) < 20000 * 0.6
+    assert "numbered parts" in fake.requests[0][1]["content"] and "1+ " not in fake.requests[0][1]["content"]
+    assert fake.results(1)[0].startswith("#2 output")
+    kept = result.changes[2].text.split("\n", 1)[1]
+    assert kept == f"[parts 3-4]\n{blob[2 * size:4 * size]}\n[part 9]\n{blob[8 * size:9 * size]}"
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_kept_ranges_are_exact_substrings_of_the_original(agent, seed):
+    import random
+
+    rng = random.Random(seed)
+    size = compaction.LONG_LINE_CHARS
+    rows = [
+        "".join(rng.choice("abc é\t\r") for _ in range(rng.choice([0, 5, size, size + 1, 3 * size + 7])))
+        for _ in range(rng.randint(1, 8))
+    ]
+    text = "\n".join(rows)
+    surgery = compaction._Surgery(agent, [Item(1, "output", "x", text)], target_tokens=1, archive_dir="a", page_tokens=10**6)
+    units = len(surgery.lines[1])
+    assert surgery.kept_text(1, 1, units) == (text[:-1] if text.endswith("\n") else text)
+    for _ in range(10):
+        start = rng.randint(1, units)
+        end = rng.randint(start, units)
+        kept = surgery.kept_text(1, start, end)
+        assert kept in text
+        # a range of whole lines is exactly those lines of the original
+        line_of = []
+        for index, flag in enumerate(surgery.continues[1]):
+            line_of.append((line_of[-1] if line_of else -1) + (0 if flag else 1))
+        whole_end = end == units or not surgery.continues[1][end]
+        if not surgery.continues[1][start - 1] and whole_end:
+            assert kept == "\n".join(text.split("\n")[line_of[start - 1]:line_of[end - 1] + 1])
+
+
+# ── tools ───────────────────────────────────────────────────────────────────
+
+
+def test_a_later_drop_does_not_erase_an_earlier_note(agent, tmp_path, surgeon):
+    its = items()
+    fake = surgeon([call("drop", items=[2], note="tried pytest, needs a db, do not retry")], [call("drop", items=[3])])
+    result = run(agent, tmp_path, its)
+    assert result.changes[2].note == "tried pytest, needs a db, do not retry"
+    assert fake.results(2)[-1].startswith("error") and "#2, #3 already dropped" in fake.results(2)[-1]
+
+
+def test_a_trim_that_would_grow_the_item_is_refused(agent, tmp_path, surgeon):
+    its = [Item(1, "person", "ask", "do it"), Item(2, "output", "tiny", "ok")]
+    fake = surgeon([call("trim", item=2, keep=[], note="nothing here")])
+    result = run(agent, tmp_path, its)
+    assert result.changes == {} and "not smaller" in fake.results(1)[0]
+
+
+def test_reads_beyond_the_room_are_refused_and_the_cuts_still_happen(agent, tmp_path, surgeon, monkeypatch):
+    monkeypatch.setattr(compaction, "surgeon_window", lambda _a, _m: 20000)
+    its = [Item(1, "person", "ask", "go"), Item(2, "output", "big", lines(6000, "row")), Item(3, "agent", "reply", lines(40, "r"))]
+    fake = surgeon(
+        [call("read", item=2, lines=[1, 6000]), call("read", item=2, lines=[2000, 6000]), call("read", item=2, lines=[3000, 6000])],
+        [call("trim", item=3, keep=[[1, 1]], note="n")],
+    )
+    result = run(agent, tmp_path, its)
+    answers = fake.results(1)
+    assert answers[0].startswith("#2") and answers[1].startswith("#2")
+    assert "no room left for reading in this part" in answers[2]
+    assert 3 in result.changes
+
+
+def test_the_table_of_contents_is_part_of_the_parts_budget(agent, tmp_path, surgeon, monkeypatch):
+    monkeypatch.setattr(compaction, "surgeon_window", lambda _a, _m: 20000)
+    its = [Item(n, "output", f"run_shell: some long command line number {n} with its arguments", lines(25, f"o{n}_")) for n in range(1, 301)]
+    fake = surgeon(*[[call("done")]] * 60)
+    run(agent, tmp_path, its)
+    firsts = [r[1]["content"] for r in fake.requests if len(r) == 2]
+    assert len(firsts) > 1
+    assert all(agent._count_tokens(text) <= 20000 * 0.55 for text in firsts)
+
+
+def test_a_table_of_contents_that_fills_the_window_fails_cleanly(agent, tmp_path, surgeon, monkeypatch):
+    monkeypatch.setattr(compaction, "surgeon_window", lambda _a, _m: 4000)
+    its = [Item(n, "output", f"run_shell: some long command line number {n} with its arguments", lines(25, f"o{n}_")) for n in range(1, 301)]
+    surgeon()
+    with pytest.raises(CompactionFailed, match="table of contents"):
+        run(agent, tmp_path, its)
+
+
+def test_index_lists_every_cut_item_even_an_unmarked_drop(agent, tmp_path, surgeon):
+    surgeon([call("trim", item=3, keep=[[1, 1]], note="pytest\nrun"), call("drop", items=[4])])
+    run(agent, tmp_path)
+    index = (archive_dir(tmp_path) / "index.txt").read_text(encoding="utf-8").splitlines()
+    assert index == [
+        "#3 output · run_shell: pytest · trimmed · pytest run",
+        "#4 agent · reply · dropped · no note",
+    ]
+
+
+def test_notice_does_not_claim_every_cut_is_marked():
+    text = compaction_notice(_result(), "limit")
+    assert "every cut is marked" not in text
+    assert "may\nhave left no mark" in text and "index.txt lists every cut item" in text
