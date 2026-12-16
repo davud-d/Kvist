@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import venv
 from types import SimpleNamespace
 
 import pytest
@@ -1062,6 +1063,19 @@ def test_python_inline_code_is_one_argument_and_validates(tmp_path):
 
     executor._validate(["python", "-c", "print(6 * 7)"])
     executor._validate(["python3", "-B", "-c", "import sys; print(sys.version_info[0])"])
+
+
+@requires_posix
+def test_a_project_venv_python_may_be_asked_its_version_and_nothing_more(tmp_path):
+    venv.create(tmp_path / ".venv")
+    executor = TerminalExecutor(tmp_path, timeout=5)
+
+    executor._validate([".venv/bin/python", "-V"])
+    executor._validate([".venv/bin/python", "--version"])
+    with pytest.raises(TerminalError, match="unsupported or clustered"):
+        executor._validate([".venv/bin/python", "-V", "x.py"])
+    with pytest.raises(TerminalError, match="concrete workspace script"):
+        executor._validate([".venv/bin/python"])
 
 
 def test_inline_python_stays_forbidden_for_other_interpreters(tmp_path):

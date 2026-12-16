@@ -172,6 +172,9 @@ def _sed_command_after_addresses(fragment: str) -> str:
 _SAFE_PYTHON_FLAGS: frozenset[str] = frozenset({
     "-B", "-E", "-I", "-O", "-OO", "-P", "-q", "-s", "-S", "-u",
 })
+# Alone, these print the version and exit. A bare `python -V` is an exact version probe;
+# the same question to a project's .venv/bin/python was refused, and cost runs a retry.
+_PYTHON_VERSION_FLAGS: frozenset[str] = frozenset({"-V", "-VV", "--version"})
 
 
 def _interpreter_target(command: list[str], executable: str) -> tuple[str, str | None]:
@@ -198,6 +201,8 @@ def _interpreter_target(command: list[str], executable: str) -> tuple[str, str |
             return "module", args[index + 1]
         if token == "--":
             return ("script", args[index + 1]) if index + 1 < len(args) else ("none", None)
+        if token in _PYTHON_VERSION_FLAGS and index + 1 == len(args):
+            return "version", None
         if token.startswith("-"):
             raise HardDenyError(
                 f"Hard security denial: unsupported or clustered Python option '{token}'"
