@@ -45,7 +45,7 @@
     "done": "Done in {time}",
     "byHand": "By hand",
     "open": "Watch the whole run",
-    "note": "Recorded in Kvist Glass and Kvist Space with DeepSeek V4.1 Flash at max effort. Nothing is staged: the requests, the steps and the files are the runs’ own. The typing is shown as it was; only the work is sped up, and the pointer is drawn on top.",
+    "note": "Recorded in Kvist Glass and Kvist Space with DeepSeek V4.1 Flash at max effort. Nothing is staged: the requests, the steps and the files are the runs’ own. The typing is shown at the speed it was typed (a second take of the same request in the same interface, recorded on a quiet machine); the work is sped up, and the pointer is drawn on top.",
     "promptLabel": "The request, word for word — paste it to get a result like this",
     "modelLabel": "Model",
     "interfaceLabel": "Interface",

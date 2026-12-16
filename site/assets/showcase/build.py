@@ -126,35 +126,41 @@ def tour(tl: dict, moments: list[dict]) -> tuple[list[tuple[float, float, float]
     return parts, beats, clock
 
 
-def segments(tl: dict, work: list[tuple[float, float, float]], hold: float) -> tuple[str, dict]:
-    """ffmpeg filter for pre-roll, typing, the work segments and a hold; where each phase starts."""
-    t0 = max(0.0, tl["type_start"] - PRE)
+def segments(tl: dict, work: list[tuple[float, float, float]], hold: float, typing: dict | None) -> tuple[str, dict]:
+    """ffmpeg filter for pre-roll, typing, the work segments and a hold; where each phase starts.
+
+    Input 0 is the run's recording. With a retaken typing (retype.py) as input 1, the pre-roll
+    and the typing come from it and the run's own recording takes over at Enter.
+    """
+    keys, src = (typing, 1) if typing else (tl, 0)
+    t0 = max(0.0, keys["type_start"] - PRE)
     parts = [
-        (t0, tl["type_start"], 1.0),
-        (tl["type_start"], tl["enter"], 1.0),  # typed at a person's pace, and shown as typed
-        *work,
-        (tl["done"], min(tl["end"], tl["done"] + hold), 1.0),
+        (src, t0, keys["type_start"], 1.0),
+        (src, keys["type_start"], keys["enter"], 1.0),  # typed at a person's pace, and shown as typed
+        *[(0, a, b, speed) for a, b, speed in work],
+        (0, tl["done"], min(tl["end"], tl["done"] + hold), 1.0),
     ]
     chains, labels = [], []
     cover = "" if tl.get("pointer_hidden") else DELOGO
-    for i, (a, b, speed) in enumerate(parts):
-        chains.append(f"[0:v]trim={a:.3f}:{b:.3f},setpts=(PTS-STARTPTS)/{speed:.5f},{cover}scale={CLIP_W}:{CLIP_H}:flags=lanczos,fps=30[p{i}]")
+    for i, (n, a, b, speed) in enumerate(parts):
+        chains.append(f"[{n}:v]trim={a:.3f}:{b:.3f},setpts=(PTS-STARTPTS)/{speed:.5f},{cover}scale={CLIP_W}:{CLIP_H}:flags=lanczos,fps=30[p{i}]")
         labels.append(f"[p{i}]")
     graph = ";".join(chains) + f";{''.join(labels)}concat=n={len(parts)}:v=1:a=0[v]"
-    type_at = tl["type_start"] - t0
-    enter_at = type_at + (tl["enter"] - tl["type_start"])
+    type_at = keys["type_start"] - t0
+    enter_at = type_at + (keys["enter"] - keys["type_start"])
     done_at = enter_at + sum((b - a) / speed for a, b, speed in work)
-    duration = done_at + (parts[-1][1] - parts[-1][0])
+    duration = done_at + (parts[-1][2] - parts[-1][1])
     return graph, {"typeAt": round(type_at, 2), "enterAt": round(enter_at, 2), "doneAt": round(done_at, 2), "duration": round(duration, 2)}
 
 
-def encode(raw: Path, graph: str, out: Path, crf: int) -> None:
+def encode(sources: list[Path], graph: str, out: Path, crf: int) -> None:
     """The clip twice: VP9 in WebM, which every Firefox plays (Waterfox has no H.264 at all and
     froze the film on its first frame), and H.264 in MP4 for Safari and older phones."""
     webm = out.with_suffix(".webm")
-    if webm.is_file() and webm.stat().st_mtime > raw.stat().st_mtime:
-        return  # already cut from this recording; encoding is the slow part
-    ff("-i", str(raw), "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "slow",
+    if webm.is_file() and all(webm.stat().st_mtime > source.stat().st_mtime for source in sources):
+        return  # already cut from these recordings; encoding is the slow part
+    inputs = [arg for source in sources for arg in ("-i", str(source))]
+    ff(*inputs, "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "slow",
        "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(out))
     ff("-i", str(out), "-c:v", "libvpx-vp9", "-crf", str(crf + 14), "-b:v", "0", "-row-mt", "1",
        "-cpu-used", "4", "-deadline", "good", "-an", str(webm))
@@ -255,16 +261,21 @@ def build(lang: str, run: dict) -> dict:
     ws, out = Path(run["ws"]).resolve(), Path(run["out"]).resolve()
     tl = json.loads((out / "timeline.json").read_text())
     key = f"{lang}-{run['id']}"
-    raw = out / "raw.mp4"
+    sources = [out / "raw.mp4"]
+    typing = None
+    if (out / "typing.json").is_file():
+        typing = json.loads((out / "typing.json").read_text())
+        sources.append(out / "typing.mp4")
     evs = events(ws)
     parts, beats, clock = tour(tl, key_moments(evs, tl, ws))
-    graph, timing = segments(tl, parts, HOLD)
-    encode(raw, graph, MEDIA / f"{key}.mp4", 30)
+    graph, timing = segments(tl, parts, HOLD, typing)
+    encode(sources, graph, MEDIA / f"{key}.mp4", 30)
     work = tl["done"] - tl["enter"]
-    full_graph, _ = segments(tl, [(tl["enter"], tl["done"], work / max(12.0, min(40.0, work / 6)))], 7.0)
-    encode(raw, full_graph, MEDIA / f"{key}-full.mp4", 28)
+    full_graph, _ = segments(tl, [(tl["enter"], tl["done"], work / max(12.0, min(40.0, work / 6)))], 7.0, typing)
+    encode(sources, full_graph, MEDIA / f"{key}-full.mp4", 28)
     poster = MEDIA / f"{key}.jpg"
-    ff("-ss", f"{max(0.0, tl['type_start'] - PRE) + 0.3:.2f}", "-i", str(raw), "-frames:v", "1",
+    first = typing or tl
+    ff("-ss", f"{max(0.0, first['type_start'] - PRE) + 0.3:.2f}", "-i", str(sources[-1]), "-frames:v", "1",
        "-vf", f"scale={CLIP_W}:{CLIP_H}", "-q:v", "5", str(poster))
     usage = [e["event"] for e in evs if e["event"]["type"] == "usage" and e["event"].get("kind") == "turn"]
     cost = sum(u.get("cost_usd", 0) for u in usage)

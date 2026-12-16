@@ -143,62 +143,81 @@ def stuck(workspace: Path) -> bool:
     return bool(records) and time.time() - records[-1]["ts"] >= STUCK
 
 
+class Session:
+    """Kvist in kitty on the private display, with ffmpeg recording that screen into `video`."""
+
+    def __init__(self, frontend: str, workspace: Path, out: Path, lang: str, video: str) -> None:
+        out.mkdir(parents=True, exist_ok=True)
+        key, binary = BIN[frontend]
+        self.sock = Path(tempfile.gettempdir()) / f"kvrec-{os.getpid()}.sock"
+        e = env()
+        # The interface language without a locale the machine may not have: a missing ru_RU
+        # breaks LibreOffice and every tool that calls setlocale.
+        e.pop("LC_ALL", None)
+        e["LANG"] = "C.UTF-8"
+        e["KVIST_LANG"] = lang
+        e[key] = str(binary)
+        self.kitty = subprocess.Popen(
+            [
+                "kitty", "--config", "NONE", "--class", "kvrec",
+                "-o", "allow_remote_control=socket-only", "--listen-on", f"unix:{self.sock}",
+                "-o", "font_family=JetBrains Mono", "-o", "font_size=15",
+                "-o", f"initial_window_width={W}", "-o", f"initial_window_height={H}",
+                "-o", "remember_window_size=no", "-o", "window_padding_width=0",
+                "-o", "cursor_blink_interval=0", "-o", "confirm_os_window_close=0",
+                "-o", "background=#0b0b0d", "-o", "foreground=#e8e8ea",
+                "--directory", str(workspace), "--",
+                str(REPO / ".venv/bin/python"), "-m", "kernel", "--workspace", str(workspace),
+                "--frontend", frontend,
+            ],
+            env=e, stdout=open(out / "kitty.log", "w"), stderr=subprocess.STDOUT,
+        )
+        (out / "kitty.pid").write_text(str(self.kitty.pid))
+        time.sleep(2.5)
+        win = xdo("search", "--class", "kvrec").splitlines()
+        if win:
+            xdo("windowmove", win[0], "0", "0")
+            xdo("windowsize", win[0], str(W), str(H))
+            xdo("windowfocus", win[0])
+        self.ffmpeg = subprocess.Popen(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-framerate", "30",
+             "-video_size", f"{W}x{H}", "-i", f"{os.environ.get('REC_DISPLAY', ':97')}+0,0",
+             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-threads", "2", "-pix_fmt", "yuv420p", str(out / video)],
+            env=e, stdin=subprocess.PIPE,
+        )
+        self.t0 = time.time()
+        time.sleep(12)  # the first screen has to be drawn and listening before the first key
+        if win:
+            xdo("mousemove", "1599", "999")
+        self.keys = Keys(self.sock)
+
+    def mark(self) -> float:
+        return round(time.time() - self.t0, 2)
+
+    def stop(self) -> None:
+        self.ffmpeg.stdin.write(b"q")
+        self.ffmpeg.stdin.flush()
+        self.ffmpeg.wait(timeout=30)
+        self.kitty.send_signal(signal.SIGTERM)
+        try:
+            self.kitty.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.kitty.kill()
+
+
 def main() -> int:
     frontend, workspace, prompt, out = sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])
     lang = sys.argv[5] if len(sys.argv) > 5 else "en"
     out.mkdir(parents=True, exist_ok=True)
     (out / "rec.pid").write_text(str(os.getpid()))
-    key, binary = BIN[frontend]
-    sock = Path(tempfile.gettempdir()) / f"kvrec-{os.getpid()}.sock"
-    e = env()
-    # The interface language without a locale the machine may not have: a missing ru_RU
-    # breaks LibreOffice and every tool that calls setlocale.
-    e.pop("LC_ALL", None)
-    e["LANG"] = "C.UTF-8"
-    e["KVIST_LANG"] = lang
-    e[key] = str(binary)
-    kitty = subprocess.Popen(
-        [
-            "kitty", "--config", "NONE", "--class", "kvrec",
-            "-o", "allow_remote_control=socket-only", "--listen-on", f"unix:{sock}",
-            "-o", "font_family=JetBrains Mono", "-o", "font_size=15",
-            "-o", f"initial_window_width={W}", "-o", f"initial_window_height={H}",
-            "-o", "remember_window_size=no", "-o", "window_padding_width=0",
-            "-o", "cursor_blink_interval=0", "-o", "confirm_os_window_close=0",
-            "-o", "background=#0b0b0d", "-o", "foreground=#e8e8ea",
-            "--directory", str(workspace), "--",
-            str(REPO / ".venv/bin/python"), "-m", "kernel", "--workspace", str(workspace),
-            "--frontend", frontend,
-        ],
-        env=e, stdout=open(out / "kitty.log", "w"), stderr=subprocess.STDOUT,
-    )
-    (out / "kitty.pid").write_text(str(kitty.pid))
-    time.sleep(2.5)
-    win = xdo("search", "--class", "kvrec").splitlines()
-    if win:
-        xdo("windowmove", win[0], "0", "0")
-        xdo("windowsize", win[0], str(W), str(H))
-        xdo("windowfocus", win[0])
-    ffmpeg = subprocess.Popen(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-framerate", "30",
-         "-video_size", f"{W}x{H}", "-i", f"{os.environ.get('REC_DISPLAY', ':97')}+0,0",
-         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-threads", "2", "-pix_fmt", "yuv420p", str(out / "raw.mp4")],
-        env=e, stdin=subprocess.PIPE,
-    )
-    t0 = time.time()
-    timeline_t0 = t0
-    mark = lambda: round(time.time() - t0, 2)  # noqa: E731
-    timeline: dict[str, float | str] = {"frontend": frontend, "prompt": prompt, "t0_wall": timeline_t0, "pointer_hidden": True}
-    time.sleep(12)  # the first screen has to be drawn and listening before the first key
-    if win:
-        xdo("mousemove", "1599", "999")
-    timeline["type_start"] = mark()
-    keys = Keys(sock)
-    type_into(keys, prompt)
-    timeline["type_end"] = mark()
+    rec = Session(frontend, workspace, out, lang, "raw.mp4")
+    timeline: dict[str, float | str] = {"frontend": frontend, "prompt": prompt, "t0_wall": rec.t0, "pointer_hidden": True}
+    timeline["type_start"] = rec.mark()
+    type_into(rec.keys, prompt)
+    timeline["type_end"] = rec.mark()
     time.sleep(0.6)
-    keys.send("\r")
-    timeline["enter"] = mark()
+    rec.keys.send("\r")
+    timeline["enter"] = rec.mark()
     deadline = time.time() + 1800
     ended = None
     waiting = False
@@ -210,18 +229,11 @@ def main() -> int:
         ended = last_turn_end(workspace)
         waiting = ended is None and stuck(workspace)
         over = stumbles(workspace) > limit
-    timeline["done"] = round(ended - t0, 2) if ended else mark()
+    timeline["done"] = round(ended - rec.t0, 2) if ended else rec.mark()
     timeline["status"] = "ended" if ended else ("stuck" if waiting else ("over" if over else "timeout"))
     time.sleep(6)
-    timeline["end"] = mark()
-    ffmpeg.stdin.write(b"q")
-    ffmpeg.stdin.flush()
-    ffmpeg.wait(timeout=30)
-    kitty.send_signal(signal.SIGTERM)
-    try:
-        kitty.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        kitty.kill()
+    timeline["end"] = rec.mark()
+    rec.stop()
     (out / "timeline.json").write_text(json.dumps(timeline, ensure_ascii=False, indent=1))
     print(json.dumps(timeline, ensure_ascii=False))
     return 0
