@@ -862,3 +862,62 @@ def test_kept_lines_of_a_very_long_line_are_marked_as_part_of_that_file_line():
 
     assert "[file line 2 (cut inside the line)]\n" + "x" * 2000 in content
     assert "x" * 2001 not in content
+
+
+# ── a marker in content never pins it ───────────────────────────────────────
+
+ALL_MARKERS = (
+    "the person declined; the person said no; said no to what; the person did not accept; the person chose; "
+    "the person wants a plan; the person accepted; classifier declined; \"status\": \"answered\"; \"approved\": true"
+)
+
+
+@pytest.mark.parametrize("action, data", [
+    ("read_file", {"path": "kernel/sandbox/executor.py", "content": f"raise X('{ALL_MARKERS}')\n" * 3, "truncated": False}),
+    ("run_shell", {"command": ["grep", "-r", "x"], "stdout": ALL_MARKERS, "stderr": ALL_MARKERS, "returncode": 0}),
+    ("search_code", {"results": [{"path": "a.py", "line": 3, "text": ALL_MARKERS}]}),
+    ("fetch_url", {"url": "https://x.test", "content": ALL_MARKERS, "untrusted": True}),
+])
+def test_a_file_or_a_page_that_quotes_every_marker_stays_free(agent_factory, action, data):
+    agent = agent_factory()
+    command = AgentCommand("inspect", Action(action, {}), call_id="c3")
+    detail = agent._feedback_to_detail(command, {"ok": True, "data": data})
+    messages = _asked(action, detail, {"path": "x"})
+
+    conversation = to_items(messages, native=True)
+
+    output = conversation.items[9]
+    assert not output.pinned and not conversation.items[output.pair - 1].pinned
+
+
+@pytest.mark.parametrize("error", [
+    "The person declined this change to 'a.py'. They saw the diff and said no to what it does.",
+    "Error: the person declined this command (too risky). They saw it and said no.",
+    "AUTO MODE: the automatic permission classifier declined this action.",
+])
+def test_a_real_refusal_in_a_results_error_field_is_pinned(agent_factory, error):
+    agent = agent_factory()
+    command = AgentCommand("inspect", Action("write_file", {}), call_id="c3")
+    detail = agent._feedback_to_detail(command, {"ok": False, "error": error})
+
+    conversation = to_items(_asked("write_file", detail, {"path": "a.py", "content": "x"}), native=True)
+
+    output = conversation.items[9]
+    assert output.pinned and conversation.items[output.pair - 1].pinned
+
+
+@pytest.mark.parametrize("data", [
+    {"status": "answered", "value": "blue"},
+    {"status": "no_interactive_user", "approved": False},
+    {"approved": True},
+    {"closed": False, "reason": "the person declined"},
+    {"answer": "plan", "note": "The person wants a plan first."},
+])
+def test_the_status_and_decision_fields_of_a_result_pin_it(agent_factory, data):
+    agent = agent_factory()
+    command = AgentCommand("inspect", Action("skill_call", {}), call_id="c3")
+    detail = agent._feedback_to_detail(command, {"ok": True, "data": data})
+
+    conversation = to_items(_asked("skill_tool", detail, {"name": "x__y", "arguments": {}}), native=True)
+
+    assert conversation.items[9].pinned

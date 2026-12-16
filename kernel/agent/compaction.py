@@ -117,6 +117,14 @@ class _Edit:
 
 
 @dataclass(slots=True)
+class _Group:
+    """Items dropped by one call, and the note that goes for all of them (carried by the first still dropped)."""
+
+    items: set[int]
+    note: str
+
+
+@dataclass(slots=True)
 class _Spend:
     calls: int = 0
     cost: float = 0.0
@@ -209,7 +217,8 @@ def surgeon_tools() -> list[dict[str, Any]]:
     return [
         _tool(
             "trim",
-            "Keep these original line ranges of an item word for word and cut the rest. keep=[] leaves only the note.",
+            "Keep these original line ranges of an item word for word and cut the rest. keep=[] leaves only the note. "
+            "Trimming an item you dropped brings it back, whole with its pair, and trims it.",
             {
                 "item": {"type": "integer"},
                 "keep": {"type": "array", "items": _RANGE, "description": "[[start, end], ...] inclusive original lines"},
@@ -219,7 +228,8 @@ def surgeon_tools() -> list[dict[str, Any]]:
         ),
         _tool(
             "drop",
-            "Remove items completely; a call and its output go together.",
+            "Remove items completely; a call and its output go together (the result names the ones added). "
+            "Dropping the whole earlier group again with a new note replaces its note.",
             {
                 "items": {"type": "array", "items": {"type": "integer"}},
                 "note": {"type": "string", "description": f"one note for the whole group, at most {NOTE_MAX_CHARS} characters"},
@@ -249,6 +259,7 @@ class _Surgery:
         self.base = {item.number: self.count(item.text) for item in items}
         self.tokens = dict(self.base)
         self.edits: dict[int, _Edit] = {}
+        self.groups: list[_Group] = []
         self._shown: dict[int, int] = {}
         self.target = target_tokens
         self.archive_dir = archive_dir
@@ -393,7 +404,8 @@ class _Surgery:
             value = ""
         if not isinstance(value, str):
             return "", "error: note must be a string."
-        note = value.strip()
+        # One line: the "✂" mark is a single line everywhere, and the adapters take its header from it.
+        note = " ".join(value.split())
         if required and not note:
             return "", "error: a note is required: say in a line what was cut and what came of it."
         if len(note) > NOTE_MAX_CHARS:
@@ -443,9 +455,6 @@ class _Surgery:
                 f"error: #{number} is the person's message and is too short to trim "
                 f"(only a paste of ~{PASTE_MIN_TOKENS}+ tokens may be); it stays as it is."
             )
-        edit = self.edits.get(number)
-        if edit is not None and edit.action == "drop":
-            return f"error: #{number} is already dropped."
         ranges, error = self._ranges(number, arguments.get("keep"))
         if error:
             return error
@@ -462,10 +471,19 @@ class _Surgery:
                 f"error: trimmed, #{number} would be ~{size} tokens with the note and the marks, "
                 f"not smaller than the original ~{self.base[number]}; leave it as it is."
             )
+        restored = self._restore(number) if self._dropped(number) else []
         self.edits[number] = candidate
         self.tokens[number] = size
         kept = ", ".join(f"{start}-{end}" for start, end in ranges) or "none"
-        return f"ok: #{number} trimmed, kept {kept} of {count}. {self.status()}"
+        back = ""
+        if restored:
+            back = (
+                f" It was dropped and is back; also back with it, whole: "
+                f"{', '.join(self._describe(n) for n in restored if n != number) or 'nothing else'}."
+                if len(restored) > 1
+                else " It was dropped and is back."
+            )
+        return f"ok: #{number} trimmed, kept {kept} of {count}.{back} {self.status()}"
 
     def _drop(self, arguments: dict[str, Any]) -> str:
         value = arguments.get("items")
@@ -493,20 +511,76 @@ class _Surgery:
                 return f"error: #{number} is pinned and cannot be dropped; nothing was dropped."
             if item.kind == "person":
                 return f"error: #{number} is the person's message and cannot be dropped; nothing was dropped."
-        gone = [number for number in sorted(group) if number in self.edits and self.edits[number].action == "drop"]
-        if gone:
-            # Dropping again would replace the note that explains the first drop with a new one, or none.
-            return (
-                f"error: {', '.join(f'#{n}' for n in gone)} already dropped, with the note given then; "
-                "nothing was dropped."
-            )
-        # The note goes on the first item named, so an adapter places it once.
-        first = min(group)
+        touched = [g for g in self.groups if g.items & set(group)]
+        if touched:
+            error = self._refuse_overlap(group, note, touched)
+            if error:
+                return error
+        for earlier in touched:
+            self.groups.remove(earlier)
         for number in group:
-            self.edits[number] = _Edit("drop", [], note if number == first else "")
-            self.tokens[number] = self.count(note) if number == first and note else 0
-        said = f" (with its pair: {', '.join(f'#{n}' for n in added)})" if added else ""
-        return f"ok: dropped {', '.join(f'#{n}' for n in sorted(group))}{said}. {self.status()}"
+            for other in self.groups:
+                other.items.discard(number)
+        self.groups.append(_Group(set(group), note))
+        self._sync_drops()
+        said = ""
+        if added:
+            said = f" Also removed with them: {', '.join(self._describe(n) for n in sorted(added))}."
+        if touched:
+            said += " This replaced the earlier drop and its note."
+        return f"ok: dropped {', '.join(f'#{n}' for n in sorted(group))}.{said} {self.status()}"
+
+    def _dropped(self, number: int) -> bool:
+        edit = self.edits.get(number)
+        return edit is not None and edit.action == "drop"
+
+    def _describe(self, number: int) -> str:
+        item = self.items[number]
+        return f"#{number} ({_kind_text(item)}{' ' + item.label if item.label else ''})"
+
+    def _refuse_overlap(self, group: list[int], note: str, touched: list[_Group]) -> str:
+        """Dropping what is already dropped may only replace whole earlier groups, with a note of its own."""
+        wanted = set(group)
+        for earlier in touched:
+            outside = sorted(earlier.items - wanted)
+            if outside:
+                everything = sorted(earlier.items | wanted)
+                return (
+                    f"error: {', '.join(f'#{n}' for n in sorted(earlier.items & wanted))} already dropped together with "
+                    f"{', '.join(f'#{n}' for n in outside)}, with the note given then; nothing was changed. To correct it, "
+                    f"drop the whole group again with a new note (items {', '.join(str(n) for n in everything)}), or "
+                    "trim an item of it to bring it back."
+                )
+        if not note:
+            return (
+                "error: some of these are already dropped, with a note; a new drop of them replaces it, so it needs a "
+                "note of its own. Nothing was changed."
+            )
+        return ""
+
+    def _restore(self, number: int) -> list[int]:
+        """Bring a dropped item back whole, with its pair; returns the items restored."""
+        back = [number]
+        partner = self.items[number].pair
+        if partner is not None and self._dropped(partner):
+            back.append(partner)
+        for member in back:
+            del self.edits[member]
+            self.tokens[member] = self.base[member]
+            for group in self.groups:
+                group.items.discard(member)
+        self.groups = [group for group in self.groups if group.items]
+        self._sync_drops()
+        return back
+
+    def _sync_drops(self) -> None:
+        """Each group's note sits on its first item that is still dropped, once; a group that is gone takes its note along."""
+        for group in self.groups:
+            first = min(group.items)
+            for number in group.items:
+                carries = number == first and bool(group.note)
+                self.edits[number] = _Edit("drop", [], group.note if carries else "")
+                self.tokens[number] = self.count(group.note) if carries else 0
 
     def _read(self, arguments: dict[str, Any], room: int) -> str:
         number, error = self._item(arguments.get("item"))

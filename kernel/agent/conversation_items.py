@@ -50,10 +50,11 @@ _BLOCK_STRING_CHARS = 200
 # The tools whose result IS the person's answer or decision: a question put to them, a plan they were asked
 # about, the choice of a plan or of best-of. Their answers exist nowhere else in the conversation.
 _PERSON_TOOLS = frozenset({"ask_user", "offer_plan", "propose_plan", "offer_best_of"})
-# What the other results say when the person (or the permission classifier acting for them) decided
-# something: a command, a change, a read or a deletion declined, a skill's question answered or confirmed.
-# Read from the texts the executor, the terminal, the approvals and the skill services write; a result
-# that quotes one of them by chance is pinned too, which costs little.
+# What the runtime's own words say when the person (or the permission classifier acting for them) decided
+# something: a command, a change, a read or a deletion declined (executor, terminal, approvals), a plan or
+# best-of answered. They are looked for ONLY where the runtime speaks: an answer that is not a tool result
+# block, and in a block the error, status and decision fields below. Never in content, stdout, stderr, matches
+# or fetched text: a file that quotes "the person declined" (Kvist's own executor does) must not pin itself.
 _PERSON_MARKERS = (
     "the person declined",
     "the person said no",
@@ -63,10 +64,13 @@ _PERSON_MARKERS = (
     "the person wants a plan",
     "the person accepted",
     "classifier declined",
-    "no_interactive_user",
-    '"status": "answered"',
-    '"approved":',
 )
+# The fields of a result's JSON in which the runtime states an outcome, as feedback_to_detail and the
+# services of plugins/services.py build them: the normalized error, and from the data a status, a decision
+# or an approval, the answer, the reason and the note.
+_SPOKEN_FIELDS = ("normalized_error",)
+_SPOKEN_DATA_FIELDS = ("status", "note", "decision", "answer", "reason", "error")
+_PERSON_STATUSES = ("answered", "no_interactive_user")
 # An argument shown in a call's label; longer ones are what the surgeon trims, not what names the call.
 _LABEL_ARGUMENT_CHARS = 80
 _STAGE = "stage"
@@ -200,22 +204,23 @@ def _render_payload(payload: dict[str, Any]) -> tuple[str, int, str, dict[str, A
     return "\n".join(text), first_block, blocks[0][0] if blocks else "", data
 
 
-def _decode_output(content: str) -> tuple[str, _Wrapper | None, tuple[int, int] | None]:
-    """(the text the surgeon sees, the wrapper to restore, where a read_file's content starts)."""
+def _decode_output(content: str) -> tuple[str, _Wrapper | None, tuple[int, int] | None, bool]:
+    """(the text the surgeon sees, the wrapper to restore, where a read_file's content starts, whether a person spoke)."""
     wrapper, body = _split_wrapper(content)
     if wrapper is None:
-        return content, None, None
+        return content, None, None, _mentions_person(content)
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:
-        return body, wrapper, None
+        return body, wrapper, None, _mentions_person(wrapper.suffix)
     if not isinstance(payload, dict):
-        return body, wrapper, None
+        return body, wrapper, None, _mentions_person(wrapper.suffix)
     text, before_content, first_block, data = _render_payload(payload)
+    person = _mentions_person(wrapper.suffix) or _person_in_fields(payload, data)
     if payload.get("action_type") == "read_file" and first_block == "content":
         start = data.get("start_line", 1)
-        return text, wrapper, (start if type(start) is int else 1, before_content)
-    return text, wrapper, None
+        return text, wrapper, (start if type(start) is int else 1, before_content), person
+    return text, wrapper, None, person
 
 
 # ── tool calls ──────────────────────────────────────────────────────────────
@@ -385,9 +390,8 @@ class _Builder:
         if not isinstance(content, str):
             self.add("output", "tool result", "", _Slot("output", index), pinned=True)
             return
-        text, wrapper, read = _decode_output(content)
+        text, wrapper, read, person = _decode_output(content)
         slot = _Slot("output", index, wrapper=wrapper, read=read, shown=text if read else "")
-        person = _carries_person(content)
         if not self.native:
             name = str(message.get("name") or "tool")
             self.add("output", name, text, slot, pinned=unseen or person or name == "skills" or name in _PERSON_TOOLS)
@@ -403,9 +407,17 @@ class _Builder:
         call.pinned = output.pinned
 
 
-def _carries_person(content: str) -> bool:
-    folded = content.casefold()
+def _mentions_person(text: str) -> bool:
+    folded = text.casefold()
     return any(marker in folded for marker in _PERSON_MARKERS)
+
+
+def _person_in_fields(payload: dict[str, Any], data: dict[str, Any]) -> bool:
+    """Whether the fields in which the runtime reports an outcome tell of an answer or a decision of the person."""
+    if "approved" in data or data.get("status") in _PERSON_STATUSES:
+        return True
+    spoken = [payload.get(name) for name in _SPOKEN_FIELDS] + [data.get(name) for name in _SPOKEN_DATA_FIELDS]
+    return any(isinstance(value, str) and _mentions_person(value) for value in spoken)
 
 
 def to_items(messages: list[dict[str, Any]], *, native: bool) -> Conversation:

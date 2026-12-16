@@ -132,7 +132,7 @@ def test_drop_takes_the_pair_along_and_says_so(agent, tmp_path, surgeon):
     assert set(result.changes) == {2, 3}
     assert all(c.action == "drop" and c.text is None for c in result.changes.values())
     assert result.changes[2].note == "dead end: pytest needs a db" and result.changes[3].note == ""
-    assert "with its pair: #2" in fake.results(1)[0]
+    assert "Also removed with them: #2 (call run_shell: pytest)" in fake.results(1)[0]
 
 
 def test_person_drop_is_refused(agent, tmp_path, surgeon):
@@ -519,7 +519,7 @@ def test_a_later_drop_does_not_erase_an_earlier_note(agent, tmp_path, surgeon):
     fake = surgeon([call("drop", items=[2], note="tried pytest, needs a db, do not retry")], [call("drop", items=[3])])
     result = run(agent, tmp_path, its)
     assert result.changes[2].note == "tried pytest, needs a db, do not retry"
-    assert fake.results(2)[-1].startswith("error") and "#2, #3 already dropped" in fake.results(2)[-1]
+    assert fake.results(2)[-1].startswith("error") and "needs a note of its own" in fake.results(2)[-1]
 
 
 def test_a_trim_that_would_grow_the_item_is_refused(agent, tmp_path, surgeon):
@@ -686,3 +686,141 @@ def test_runtime_items_are_shown_as_such_and_can_be_cut(agent, tmp_path, surgeon
     assert set(result.changes) == {2, 3} and "[person" not in shown.split("#2")[1].split("\n")[0]
     with pytest.raises(ValueError):
         run(agent, tmp_path, [Item(1, "system", "x", "y")])
+
+
+def test_a_note_with_line_breaks_is_one_line_with_its_archive_path(agent, tmp_path, surgeon):
+    surgeon([call("trim", item=3, keep=[[1, 2]], note="first line\n  second   line\n")])
+
+    change = run(agent, tmp_path).changes[3]
+
+    assert change.note == "first line second line"
+    header = change.text.split("\n", 1)[0]
+    assert header == "✂ first line second line [original: .kvist/compact/s1/c1/3.txt]"
+
+
+# ── corrections: a drop can be undone, and no note is lost silently ────────────
+
+
+def correction_items() -> list[Item]:
+    long = lines(30, "x")
+    return [
+        Item(1, "person", "request", "fix it"),
+        Item(2, "call", "replace_in_file path=a.py", "old", pair=3),
+        Item(3, "output", "replace_in_file path=a.py", long, pair=2),
+        Item(4, "agent", "reply", long),
+        Item(5, "call", "run_shell: pytest", "pytest", pair=6),
+        Item(6, "output", "run_shell: pytest", long, pair=5),
+        Item(7, "agent", "reply", long),
+    ]
+
+
+def test_the_real_sequence_the_pairs_are_named_and_a_trim_brings_a_dropped_item_back(agent, tmp_path, surgeon):
+    fake = surgeon(
+        [call("drop", items=[2, 4, 5, 7], note="added the fixtures and the test (content below)")],
+        [call("trim", item=3, keep=[[1, 2]], note="the diff, first lines")],
+        [call("trim", item=6, keep=[[1, 1]], note="pytest run, first line")],
+    )
+
+    result = run(agent, tmp_path, correction_items())
+
+    first, second, third = fake.results(1)[-1], fake.results(2)[-1], fake.results(3)[-1]
+    assert "Also removed with them: #3 (output of #2 replace_in_file path=a.py), #6 (output of #5 run_shell: pytest)" in first
+    assert second.startswith("ok") and "back" in second and "#2 (call replace_in_file path=a.py)" in second
+    assert third.startswith("ok") and "#5" in third
+    # Both pairs are whole again; what stays dropped is the two replies, and the note went to the first of them.
+    assert {n: c.action for n, c in result.changes.items()} == {3: "trim", 4: "drop", 6: "trim", 7: "drop"}
+    assert [c.note for c in result.changes.values() if c.action == "drop"] == ["added the fixtures and the test (content below)", ""]
+    assert result.changes[4].note.startswith("added the fixtures")
+
+
+def test_a_note_whose_items_all_came_back_goes_away(agent, tmp_path, surgeon):
+    surgeon(
+        [call("drop", items=[4], note="a reply that did not matter")],
+        [call("trim", item=4, keep=[[1, 1]], note="the reply, first line")],
+    )
+
+    result = run(agent, tmp_path, correction_items())
+
+    assert set(result.changes) == {4} and result.changes[4].action == "trim"
+    assert "a reply that did not matter" not in json.dumps({n: c.note for n, c in result.changes.items()})
+
+
+def test_the_whole_group_can_be_dropped_again_with_a_corrected_note(agent, tmp_path, surgeon):
+    fake = surgeon(
+        [call("drop", items=[2, 4], note="added the fixtures (content below)")],
+        [call("drop", items=[2, 3, 4], note="replaced a call in a.py and read the reply")],
+    )
+
+    result = run(agent, tmp_path, correction_items())
+
+    assert fake.results(2)[-1].startswith("ok") and "replaced the earlier drop" in fake.results(2)[-1]
+    assert {n: c.note for n, c in result.changes.items()} == {2: "replaced a call in a.py and read the reply", 3: "", 4: ""}
+
+
+def test_a_drop_that_covers_only_part_of_an_earlier_group_is_refused_and_says_how_to_correct(agent, tmp_path, surgeon):
+    fake = surgeon(
+        [call("drop", items=[2, 4], note="first note")],
+        [call("drop", items=[4], note="second note")],
+        [call("drop", items=[4, 2], note="")],
+    )
+
+    result = run(agent, tmp_path, correction_items())
+
+    partial, empty = fake.results(2)[-1], fake.results(3)[-1]
+    assert partial.startswith("error") and "#4 already dropped together with #2, #3" in partial
+    assert "drop the whole group again with a new note (items 2, 3, 4)" in partial and "trim" in partial
+    assert empty.startswith("error") and "needs a note of its own" in empty
+    assert result.changes[2].note == "first note"
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_after_any_sequence_of_cuts_and_corrections_every_note_is_still_there_exactly_once(agent, seed):
+    import random
+
+    rng = random.Random(seed)
+    its = [Item(1, "person", "request", "go")]
+    for k in range(5):
+        its += [Item(2 + k * 3, "call", f"c{k}", "arg", pair=3 + k * 3), Item(3 + k * 3, "output", f"c{k}", lines(30, "o"), pair=2 + k * 3),
+                Item(4 + k * 3, "agent", "reply", lines(30, "r"))]
+    surgery = compaction._Surgery(agent, its, target_tokens=10, archive_dir=".kvist/compact/s/c1", page_tokens=10_000)
+    pairs = {i.number: i.pair for i in its if i.pair}
+    cuttable = [i.number for i in its if i.kind != "person"]
+    model: list[tuple[set[int], str]] = []
+
+    def dropped() -> set[int]:
+        return set().union(*(items for items, _ in model)) if model else set()
+
+    for serial in range(40):
+        if rng.random() < 0.45:
+            number = rng.choice(cuttable)
+            # A call's one-word arguments cannot be made smaller: that trim is refused and changes nothing.
+            reply, _ = surgery.run(ToolCall("t", "trim", json.dumps({"item": number, "keep": [[1, 1]], "note": f"trim {serial}"})), 10_000)
+            if reply.startswith("ok"):
+                back = {number} | ({pairs[number]} if number in pairs and pairs[number] in dropped() else set())
+                model = [(items - back, note) for items, note in model]
+                model = [(items, note) for items, note in model if items]
+        else:
+            chosen = rng.sample(cuttable, rng.randint(1, 4))
+            note = rng.choice(["", f"drop {serial}", f"drop {serial}"])
+            wanted = set(chosen) | {pairs[n] for n in chosen if n in pairs}
+            touched = [(items, n) for items, n in model if items & wanted]
+            allowed = not touched or (bool(note) and all(items <= wanted for items, _ in touched))
+            reply, _ = surgery.run(ToolCall("t", "drop", json.dumps({"items": chosen, "note": note})), 10_000)
+            assert reply.startswith("ok") == allowed, (reply, model, wanted, note)
+            if allowed:
+                model = [g for g in model if g not in touched]
+                model = [(items - wanted, n) for items, n in model]
+                model.append((wanted, note))
+        changes = surgery.changes()
+        expected = sorted(note for _, note in model if note)
+        actual = sorted(c.note for c in changes.values() if c.action == "drop" and c.note)
+        assert actual == expected, (seed, serial)
+        assert {n for n, c in changes.items() if c.action == "drop"} == dropped()
+
+
+def test_the_prompt_does_not_teach_notes_that_point_below():
+    prompt = compaction.load_compact_prompt()
+
+    assert "read again below" not in prompt and "kept below" not in prompt
+    assert "a note must be\ntrue then" in prompt and "put the fact itself in the note" in prompt
+    assert "brings it back" in prompt
