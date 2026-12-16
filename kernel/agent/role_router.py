@@ -11,7 +11,8 @@ Priority (first-match-wins):
   4. LLM router            (fast_model call with the earlier turns; the only
                             step that can choose chat)
   5. keyword fallback      (LLM error → lightweight keyword match)
-  6. default               ("universal")
+  6. default               ("universal"; also when the LLM router gives no
+                            role within _ROUTER_DEADLINE_SECONDS)
 
 No rule picks chat: it has no tools, and whether a message needs none depends
 on the conversation and the folder, which a list of words cannot see.
@@ -28,6 +29,7 @@ Fallback: keyword-based classification if LLM is unavailable.
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -298,6 +300,11 @@ RouteDecision = RoleRouteResult
 # regularly hit the cap and the reply arrived empty, which silently routed
 # every such request to chat — the one role that cannot look at the workspace.
 _ROUTER_MAX_TOKENS = 1024
+
+# The router only saves work when it answers before the person notices it: a reasoning
+# model can think for 15 s about one word, and the whole turn waits. Past this, the
+# turn runs as universal, which has every tool and decides for itself.
+_ROUTER_DEADLINE_SECONDS = 3.0
 
 _DIRECT_READER_PATTERNS: tuple[tuple[str, str], ...] = (
     # "explain"/"tell me about"/"summarize" alone is a chat question, but
@@ -597,7 +604,8 @@ def route_role_decision_with_llm(
     assert isinstance(safe_messages, list)
 
     try:
-        response = client.chat.completions.create(
+        response = _ask_before_deadline(
+            client,
             model=model,
             messages=safe_messages,
             temperature=temperature,
@@ -615,6 +623,10 @@ def route_role_decision_with_llm(
         decision.error = "router reply named no role"
         decision.role = _keyword_route(user_goal)
         decision.source = "keyword_fallback"
+    except TimeoutError:
+        decision.error = f"router gave no role within {_ROUTER_DEADLINE_SECONDS:g} s"
+        decision.role = _DEFAULT_ROLE
+        decision.source = "timeout"
     except Exception as exc:
         # ── Step 5: LLM failed → keyword fallback ─────────────
         decision.error = redact_text(
@@ -633,6 +645,32 @@ def route_role_decision_with_llm(
             decision.source = "default"
 
     return decision
+
+
+def _ask_before_deadline(client: Any, **request: Any) -> Any:
+    """The router's request, or TimeoutError once the deadline passes.
+
+    Clients differ in whether they take a per-request timeout, so the request runs
+    on a daemon thread that is simply abandoned when late: its answer is dropped,
+    and it cannot hold up the exit of the process.
+    """
+    outcome: dict[str, Any] = {}
+    finished = threading.Event()
+
+    def ask() -> None:
+        try:
+            outcome["response"] = client.chat.completions.create(**request)
+        except Exception as error:  # handed to the caller's own handling below
+            outcome["error"] = error
+        finally:
+            finished.set()
+
+    threading.Thread(target=ask, name="role-router", daemon=True).start()
+    if not finished.wait(_ROUTER_DEADLINE_SECONDS):
+        raise TimeoutError
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["response"]
 
 
 def route_role_with_llm(

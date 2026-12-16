@@ -1139,7 +1139,8 @@ class RouteEvent:
     """The role a turn actually runs under, emitted once per turn.
 
     ``source`` says who decided: "explicit" (the caller passed the role),
-    "direct"/"llm"/"keyword_fallback"/"default" (the router), or "resume"
+    "direct"/"llm"/"keyword_fallback"/"default"/"timeout" (the router; "timeout":
+    it named no role within 3 s and the turn runs as universal), or "resume"
     (a bare "continue" inherited the stopped run's role).
     """
 

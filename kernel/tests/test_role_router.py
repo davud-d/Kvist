@@ -1329,3 +1329,40 @@ def test_the_agent_gives_the_router_the_folder_and_the_earlier_turns(agent_facto
     assert given["user_goal"] == "да, давай"
     assert given["context"].startswith("workspace: ")
     assert "могу написать скрипт" in given["context"]
+
+
+# ── Deadline: a slow router does not hold the turn ──────────────
+
+class SlowClient(FakeClient):
+    """Answers only after ``delay`` seconds, like a reasoning model thinking about one word."""
+
+    def __init__(self, delay: float, role_response: str = "coder"):
+        super().__init__(role_response=role_response)
+        self._delay = delay
+
+    def create(self, **kwargs):
+        import time
+        time.sleep(self._delay)
+        return super().create(**kwargs)
+
+
+def test_router_past_deadline_runs_universal(monkeypatch):
+    import time
+    monkeypatch.setattr(role_router, "_ROUTER_DEADLINE_SECONDS", 0.2)
+    started = time.monotonic()
+    decision = route_role_decision_with_llm("how is the weather on the moon", SlowClient(delay=2.0), "m")
+    assert time.monotonic() - started < 1.0
+    assert decision.role == "universal"
+    assert decision.source == "timeout"
+
+
+def test_router_within_deadline_is_used(monkeypatch):
+    monkeypatch.setattr(role_router, "_ROUTER_DEADLINE_SECONDS", 2.0)
+    decision = route_role_decision_with_llm("how is the weather on the moon", SlowClient(delay=0.05, role_response="chat"), "m")
+    assert decision.role == "chat"
+    assert decision.source == "llm"
+
+
+def test_router_error_still_falls_back_to_keywords():
+    decision = route_role_decision_with_llm("deploy the docker container", FakeClient(should_raise=True), "m")
+    assert decision.source in {"direct", "keyword_fallback"}
