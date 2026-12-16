@@ -1,0 +1,575 @@
+# -*- coding: utf-8 -*-
+"""A run's conversation as the items the compaction surgeon cuts, and its result applied back.
+
+``to_items`` reads ``state.native_messages`` (both protocols keep the run's conversation in that
+one list) and returns the numbered items with whatever is needed to apply a result; ``apply``
+returns a NEW message list, so a failure anywhere leaves the run's own list untouched.
+
+What is an item, and what may be cut:
+
+- System messages are not items and are never changed.
+- A user message the runtime wrote (``RUNTIME_KEY``) is "runtime". Any other user message is the
+  person's: that includes every message of a session written before the key existed.
+- A turn prompt (``agent_context.build_runtime_prompt``) mixes the person's request with runtime
+  blocks, so it is split into consecutive items that concatenate back to it exactly: the head
+  (system facts and the history of earlier turns, which holds the person's words), the request, and
+  the tail (runtime state). The headers are found so that a mistake puts MORE text under the
+  person's protection, never less.
+- Assistant text is "agent"; a native call is "call" and its tool message "output", paired.
+- Pinned, never offered for cutting: skill attach results (the only copy of a skill's instructions),
+  everything after the last assistant message (the model has not read it yet), calls whose
+  arguments do not parse, and on the text protocol the assistant messages that contain calls.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from kernel.agent.compaction import (
+    LONG_LINE_CHARS,
+    CompactionResult,
+    Item,
+    ItemChange,
+    compaction_notice,
+)
+from kernel.agent.native_tools import RUNTIME_KEY, decode_arguments, runtime_message
+from kernel.llm.anthropic_wire import THINKING_KEY
+from kernel.protocol.parser import parse_model_response
+from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE
+from kernel.sandbox.redaction import defang_prompt_boundary_tags
+
+_PROMPT_START = "system environment:\n"
+_TASK_HEADER = re.compile(r"^user task:$", re.MULTILINE)
+_STEP_HEADER = re.compile(r"^step: \d+$", re.MULTILINE)
+_BLOCK_OPEN = "<UNTRUSTED_TOOL_OUTPUT "
+_BLOCK_CLOSE = "</UNTRUSTED_TOOL_OUTPUT>"
+# A string this long, or with a line break, is shown to the surgeon as a block of real lines.
+_BLOCK_STRING_CHARS = 200
+# An argument shown in a call's label; longer ones are what the surgeon trims, not what names the call.
+_LABEL_ARGUMENT_CHARS = 80
+_STAGE = "stage"
+
+
+@dataclass(slots=True)
+class _Wrapper:
+    opening: str  # the opening tag line, with its newline
+    notice: str  # the untrusted-content line the runtime adds for untrusted data, with its newline, or ""
+    suffix: str  # what the runtime wrote after the closing tag
+
+
+@dataclass(slots=True)
+class _Slot:
+    """Where an item lives in the conversation."""
+
+    part: str  # "whole" | "head" | "request" | "tail" | "text" | "call" | "output"
+    message: int
+    call: int = -1  # position in the assistant message's tool_calls
+    call_id: str = ""
+    owner: int = -1  # an output's call's message: where a note about the pair belongs
+    path: tuple[str | int, ...] = ()  # where in a call's arguments the item's text is
+    arguments: Any = None  # a call's decoded arguments
+    wrapper: _Wrapper | None = None
+    help: str = ""  # a line appended to a trimmed output (read_file's line numbers)
+
+
+@dataclass(slots=True)
+class Conversation:
+    items: list[Item]
+    native: bool
+    messages: list[dict[str, Any]]
+    slots: dict[int, _Slot] = field(default_factory=dict)
+    # A split turn prompt's three parts, by message index.
+    prompts: dict[int, tuple[str, str, str]] = field(default_factory=dict)
+
+
+# ── turn prompts ────────────────────────────────────────────────────────────
+
+
+def split_turn_prompt(text: str) -> tuple[str, str, str] | None:
+    """(head, request, tail) of a turn prompt, which concatenate back to *text*; None when it is not one.
+
+    The request starts at the FIRST ``user task:`` header and ends at the LAST ``step: <n>`` header after it.
+    The person can type both lines, but the real step header comes after all of the person's words, so a
+    typed one is never the last. When a header is missing or a tool result quotes one, the cut falls
+    later (more text counted as the request), which only protects more.
+    """
+    if not text.startswith(_PROMPT_START):
+        return None
+    task = _TASK_HEADER.search(text)
+    if task is None:
+        return None
+    steps = list(_STEP_HEADER.finditer(text, task.end()))
+    if not steps:
+        return None
+    step = steps[-1]
+    return text[: task.start()], text[task.start() : step.start()], text[step.start() :]
+
+
+# ── tool output, as the surgeon reads it ────────────────────────────────────
+
+
+def _split_wrapper(content: str) -> tuple[_Wrapper | None, str]:
+    """The ``<UNTRUSTED_TOOL_OUTPUT>`` block's parts and its body; (None, content) for an unwrapped answer."""
+    if not content.startswith(_BLOCK_OPEN):
+        return None, content
+    newline = content.find("\n")
+    if newline < 0 or not content[:newline].endswith(">"):
+        return None, content
+    opening = content[: newline + 1]
+    closing = content.rfind(_BLOCK_CLOSE)
+    if closing < newline:
+        body, suffix = content[newline + 1 :], ""
+    else:
+        body, suffix = content[newline + 1 : closing].removesuffix("\n"), content[closing + len(_BLOCK_CLOSE) :]
+    notice = ""
+    if body.startswith(UNTRUSTED_CONTENT_NOTICE + "\n"):
+        notice = UNTRUSTED_CONTENT_NOTICE + "\n"
+        body = body[len(notice) :]
+    return _Wrapper(opening, notice, suffix), body
+
+
+def _is_block(value: str) -> bool:
+    return "\n" in value or len(value) > _BLOCK_STRING_CHARS
+
+
+def _shown(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _flatten(path: str, value: Any, lines: list[str], blocks: list[tuple[str, str]]) -> None:
+    if isinstance(value, dict) and value:
+        for key, inner in value.items():
+            _flatten(f"{path}.{key}" if path else str(key), inner, lines, blocks)
+    elif isinstance(value, list) and any(isinstance(item, (dict, list)) or (isinstance(item, str) and _is_block(item)) for item in value):
+        for index, inner in enumerate(value):
+            _flatten(f"{path}[{index}]", inner, lines, blocks)
+    elif isinstance(value, str) and _is_block(value):
+        blocks.append((path, value))
+    else:
+        lines.append(f"{path}: {_shown(value)}")
+
+
+def _render_payload(payload: dict[str, Any]) -> tuple[str, int, str, dict[str, Any]]:
+    """The executor's result as lines: short fields first, then each long text with its real line breaks.
+
+    Returns the text, how many lines come before the first long text's own lines, that text's name, and the
+    data dict.
+    """
+    lines: list[str] = []
+    blocks: list[tuple[str, str]] = []
+    data: dict[str, Any] = {}
+    for key, value in payload.items():
+        if key == "data" and isinstance(value, dict):
+            data = value
+            for inner_key, inner in value.items():
+                if inner_key == "notice" and inner == UNTRUSTED_CONTENT_NOTICE:
+                    continue  # the wrapper says it already
+                _flatten(str(inner_key), inner, lines, blocks)
+        else:
+            _flatten(str(key), value, lines, blocks)
+    text = list(lines)
+    first_block = len(text) + 1 if blocks else 0
+    for path, value in blocks:
+        text.append(f"{path}:")
+        text.extend(value.split("\n"))
+    return "\n".join(text), first_block, blocks[0][0] if blocks else "", data
+
+
+def _read_file_help(data: dict[str, Any], text: str, before_content: int) -> str:
+    """For a read_file result: how to turn a marked line number of the trimmed output into the file's own.
+
+    The item's lines are the result's fields and then the content, so a marked line N is the file's line
+    N - before_content + start_line - 1. The numbers refer to display parts when a line is very long.
+    """
+    start = data.get("start_line", 1)
+    if type(start) is not int or any(len(row) > LONG_LINE_CHARS for row in text.split("\n")):
+        return ""
+    offset = start - 1 - before_content
+    rule = "equals the marked line" if offset == 0 else f"= the marked line {offset:+d}"
+    return (
+        f"[runtime: in this read_file output of {data.get('path', 'the file')} the marked line numbers count "
+        f"from the first line of the output, not of the file; the file's own line {rule}]"
+    )
+
+
+def _decode_output(content: str) -> tuple[str, _Wrapper | None, str]:
+    """(the text the surgeon sees, the wrapper to restore, the help line for a trimmed read)."""
+    wrapper, body = _split_wrapper(content)
+    if wrapper is None:
+        return content, None, ""
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return body, wrapper, ""
+    if not isinstance(payload, dict):
+        return body, wrapper, ""
+    text, before_content, first_block, data = _render_payload(payload)
+    help_line = ""
+    if payload.get("action_type") == "read_file" and first_block == "content":
+        help_line = _read_file_help(data, text, before_content)
+    return text, wrapper, help_line
+
+
+# ── tool calls ──────────────────────────────────────────────────────────────
+
+
+def _longest_string(value: Any, path: tuple[str | int, ...] = ()) -> tuple[int, tuple[str | int, ...]] | None:
+    if isinstance(value, str):
+        return len(value), path
+    if isinstance(value, dict):
+        children = [(key, inner) for key, inner in value.items()]
+    elif isinstance(value, list):
+        children = list(enumerate(value))
+    else:
+        return None
+    best = None
+    for key, inner in children:
+        found = _longest_string(inner, (*path, key))
+        if found is not None and (best is None or found[0] > best[0]):
+            best = found
+    return best
+
+
+def _at(value: Any, path: tuple[str | int, ...]) -> Any:
+    for key in path:
+        value = value[key]
+    return value
+
+
+def _with_text(arguments: Any, path: tuple[str | int, ...], text: str) -> Any:
+    """A copy of *arguments* with the string at *path* replaced; the shape stays the same."""
+    if not path:
+        return text
+    key, rest = path[0], path[1:]
+    if isinstance(arguments, dict):
+        return {name: (_with_text(inner, rest, text) if name == key else inner) for name, inner in arguments.items()}
+    return [_with_text(inner, rest, text) if index == key else inner for index, inner in enumerate(arguments)]
+
+
+def _call_label(name: str, arguments: Any) -> str:
+    parts = [name]
+    if isinstance(arguments, dict):
+        for key, value in arguments.items():
+            if key == _STAGE:
+                continue
+            shown = _shown(value)
+            if len(shown) <= _LABEL_ARGUMENT_CHARS and "\n" not in shown:
+                parts.append(f"{key}={shown}")
+    return " ".join(parts)
+
+
+# ── building the items ──────────────────────────────────────────────────────
+
+
+class _Builder:
+    def __init__(self, messages: list[dict[str, Any]], native: bool) -> None:
+        self.messages = messages
+        self.native = native
+        self.items: list[Item] = []
+        self.slots: dict[int, _Slot] = {}
+        self.prompts: dict[int, tuple[str, str, str]] = {}
+        self.open_calls: dict[str, Item] = {}
+        self.last_assistant = max(
+            (index for index, message in enumerate(messages) if message.get("role") == "assistant"), default=-1
+        )
+        self.newest_prompt = max(
+            (
+                index
+                for index, message in enumerate(messages)
+                if self._is_turn_prompt(message)
+            ),
+            default=-1,
+        )
+
+    @staticmethod
+    def _is_turn_prompt(message: dict[str, Any]) -> bool:
+        content = message.get("content")
+        return (
+            message.get("role") == "user"
+            and RUNTIME_KEY not in message
+            and isinstance(content, str)
+            and split_turn_prompt(content) is not None
+        )
+
+    def add(self, kind: str, label: str, text: str, slot: _Slot, *, pinned: bool = False) -> Item:
+        item = Item(len(self.items) + 1, kind, label, text, pinned=pinned)
+        self.items.append(item)
+        self.slots[item.number] = slot
+        return item
+
+    def build(self) -> Conversation:
+        for index, message in enumerate(self.messages):
+            role = message.get("role")
+            if role == "user":
+                self.user(index, message)
+            elif role == "assistant":
+                self.assistant(index, message)
+            elif role == "tool":
+                self.tool(index, message)
+        # A call nothing answered is not offered for cutting: dropping it alone would break the pairing.
+        for item in self.open_calls.values():
+            item.pinned = True
+        return Conversation(self.items, self.native, self.messages, self.slots, self.prompts)
+
+    def user(self, index: int, message: dict[str, Any]) -> None:
+        content = message.get("content")
+        unseen = index > self.last_assistant
+        if not isinstance(content, str):
+            parts = content if isinstance(content, list) else []
+            text = "\n".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
+            self.add("person", "the person's message", text, _Slot("whole", index), pinned=True)
+            return
+        if RUNTIME_KEY in message:
+            source = message[RUNTIME_KEY]
+            label = source if isinstance(source, str) else "runtime message"
+            self.add("runtime", label, content, _Slot("whole", index), pinned=unseen)
+            return
+        prompt = split_turn_prompt(content)
+        if prompt is None:
+            self.add("person", "the person's message", content, _Slot("whole", index), pinned=unseen)
+            return
+        self.prompts[index] = prompt
+        head, request, tail = prompt
+        self.add(
+            "person", "earlier turns and system facts, which hold the person's earlier words", head,
+            _Slot("head", index), pinned=unseen,
+        )
+        self.add("person", "the person's request", request, _Slot("request", index), pinned=unseen)
+        self.add(
+            "runtime", "runtime state of this turn: recent results, instructions", tail,
+            _Slot("tail", index), pinned=unseen or index == self.newest_prompt,
+        )
+
+    def assistant(self, index: int, message: dict[str, Any]) -> None:
+        content = message.get("content")
+        calls = message.get("tool_calls") or []
+        if isinstance(content, str) and content:
+            holds_calls = not self.native and bool(parse_model_response(content).calls)
+            label = "reply with tool calls" if holds_calls else "reply"
+            self.add("agent", label, content, _Slot("text", index), pinned=holds_calls)
+        for position, call in enumerate(calls):
+            self.call(index, position, call)
+
+    def call(self, index: int, position: int, call: dict[str, Any]) -> None:
+        function = call["function"]
+        name = function["name"]
+        try:
+            arguments = decode_arguments(function.get("arguments"))
+        except json.JSONDecodeError:
+            arguments = None
+        slot = _Slot("call", index, call=position, call_id=call["id"], arguments=arguments)
+        found = _longest_string(arguments) if isinstance(arguments, dict) else None
+        text = ""
+        if found is not None:
+            slot.path = found[1]
+            text = _at(arguments, found[1])
+        # Arguments that are not a JSON object cannot be rewritten into one of the same shape.
+        attach = name == "skills" and '"attach"' in str(function.get("arguments"))
+        item = self.add(
+            "call", _call_label(name, arguments), text, slot,
+            pinned=not isinstance(arguments, dict) or attach,
+        )
+        self.open_calls[call["id"]] = item
+
+    def tool(self, index: int, message: dict[str, Any]) -> None:
+        content = message.get("content")
+        unseen = index > self.last_assistant
+        if not isinstance(content, str):
+            self.add("output", "tool result", "", _Slot("output", index), pinned=True)
+            return
+        text, wrapper, help_line = _decode_output(content)
+        slot = _Slot("output", index, wrapper=wrapper, help=help_line)
+        if not self.native:
+            name = str(message.get("name") or "tool")
+            self.add("output", name, text, slot, pinned=unseen or name == "skills")
+            return
+        call = self.open_calls.pop(str(message.get("tool_call_id")), None)
+        if call is None:
+            self.add("output", "tool result", text, slot, pinned=unseen)
+            return
+        slot.call_id = self.slots[call.number].call_id
+        slot.owner = self.slots[call.number].message
+        output = self.add("output", call.label, text, slot, pinned=unseen or call.pinned)
+        output.pair, call.pair = call.number, output.number
+        call.pinned = output.pinned
+
+
+def to_items(messages: list[dict[str, Any]], *, native: bool) -> Conversation:
+    """The conversation's items, in order, and the mapping that lets ``apply`` put a result back.
+
+    *native* is how the run's calls travel: as tool calls on the assistant message, or inside its text.
+    """
+    return _Builder(list(messages), native).build()
+
+
+# ── applying a result ───────────────────────────────────────────────────────
+
+
+def _archive_dir(result: CompactionResult, change: ItemChange) -> str:
+    return result.archive_dir or change.archive.rpartition("/")[0]
+
+
+def _stub(change: ItemChange) -> str:
+    return f"✂ {change.note or 'dropped'} [original: {change.archive}]"
+
+
+def _trimmed_output(slot: _Slot, change: ItemChange) -> str:
+    text = change.text or ""
+    if slot.wrapper is None:
+        return text
+    body = defang_prompt_boundary_tags(f"{text}\n{slot.help}" if slot.help else text)
+    return f"{slot.wrapper.opening}{slot.wrapper.notice}{body}\n{_BLOCK_CLOSE}{slot.wrapper.suffix}"
+
+
+def _without_thinking(message: dict[str, Any]) -> dict[str, Any]:
+    # A signed block binds to everything before it: after any change none can be replayed.
+    return {key: value for key, value in message.items() if key != THINKING_KEY} if THINKING_KEY in message else message
+
+
+class _Applier:
+    def __init__(self, conversation: Conversation, result: CompactionResult) -> None:
+        self.conversation = conversation
+        self.result = result
+        self.messages = conversation.messages
+        self.by_message: dict[int, list[tuple[_Slot, ItemChange]]] = {}
+        self.removed_calls: set[str] = set()
+        # Dropped items that carry the group's note, by the message they belong to.
+        self.notes: dict[int, list[str]] = {}
+        for number, change in sorted(result.changes.items()):
+            slot = conversation.slots.get(number)
+            if slot is None:
+                continue
+            self.by_message.setdefault(slot.message, []).append((slot, change))
+            if change.action == "drop" and slot.call_id and slot.part in ("call", "output"):
+                self.removed_calls.add(slot.call_id)
+            if change.action == "drop" and change.note and not self._carries_its_note(slot):
+                self.notes.setdefault(slot.owner if slot.owner >= 0 else slot.message, []).append(
+                    f"✂ {change.note} [originals: {_archive_dir(result, change)}/]"
+                )
+
+    def _carries_its_note(self, slot: _Slot) -> bool:
+        """A dropped text-protocol output stays as a stub that holds its note; nothing else does."""
+        return slot.part == "output" and not self.conversation.native
+
+    def rebuild(self, index: int) -> dict[str, Any] | None:
+        """The message as it is after the result, or None when it goes away."""
+        message = self.messages[index]
+        edits = self.by_message.get(index, [])
+        role = message.get("role")
+        if role == "user":
+            return self._user(index, message, edits)
+        if role == "assistant":
+            return self._assistant(message, edits)
+        if role == "tool":
+            return self._tool(message, edits)
+        return message
+
+    def _user(self, index: int, message: dict[str, Any], edits: list[tuple[_Slot, ItemChange]]) -> dict[str, Any] | None:
+        if not edits:
+            return message
+        parts = self.conversation.prompts.get(index)
+        if parts is None:
+            slot, change = edits[0]
+            if change.action == "drop":
+                return None
+            return {**message, "content": change.text}
+        by_part = {slot.part: change for slot, change in edits}
+        pieces = []
+        for name, original in zip(("head", "request", "tail"), parts):
+            change = by_part.get(name)
+            if change is None:
+                pieces.append(original)
+            elif change.action == "trim":
+                pieces.append(change.text or "")
+        content = "".join(pieces)
+        return {**message, "content": content} if content else None
+
+    def _assistant(self, message: dict[str, Any], edits: list[tuple[_Slot, ItemChange]]) -> dict[str, Any] | None:
+        if not edits and not self.removed_calls:
+            return message
+        content = message.get("content")
+        changed = False
+        for slot, change in edits:
+            if slot.part == "text":
+                content = "" if change.action == "drop" else change.text
+                changed = True
+        calls = message.get("tool_calls")
+        if calls:
+            kept = [self._call(call, edits) for call in calls if call["id"] not in self.removed_calls]
+            changed = changed or len(kept) != len(calls) or any(new is not old for new, old in zip(kept, calls))
+            calls = kept
+        if not changed:
+            return message
+        if not content and not calls:
+            return None
+        rebuilt = dict(message)
+        rebuilt["content"] = content
+        if calls:
+            rebuilt["tool_calls"] = calls
+        else:
+            rebuilt.pop("tool_calls", None)
+        return rebuilt
+
+    def _call(self, call: dict[str, Any], edits: list[tuple[_Slot, ItemChange]]) -> dict[str, Any]:
+        for slot, change in edits:
+            if slot.part != "call" or slot.call_id != call["id"] or change.action != "trim":
+                continue
+            arguments = _with_text(slot.arguments, slot.path, change.text or "")
+            return {**call, "function": {**call["function"], "arguments": json.dumps(arguments, ensure_ascii=False)}}
+        return call
+
+    def _tool(self, message: dict[str, Any], edits: list[tuple[_Slot, ItemChange]]) -> dict[str, Any] | None:
+        native = self.conversation.native
+        if native and message.get("tool_call_id") in self.removed_calls:
+            return None
+        for slot, change in edits:
+            if change.action == "trim":
+                return {**message, "content": _trimmed_output(slot, change)}
+            if not native:
+                return {**message, "content": _stub(change)}
+            return None
+        return message
+
+    def run_end(self, index: int) -> int:
+        end = index
+        while end + 1 < len(self.messages) and self.messages[end + 1].get("role") == "tool":
+            end += 1
+        return end
+
+    def applied(self, reason: str) -> list[dict[str, Any]]:
+        rebuilt = [self.rebuild(index) for index in range(len(self.messages))]
+        here: dict[int, list[str]] = {}  # notes of messages that are gone, where they were
+        after: dict[int, list[str]] = {}  # notes of messages that stay, after their results
+        for index, notes in self.notes.items():
+            target = here if rebuilt[index] is None else after
+            target.setdefault(index if rebuilt[index] is None else self.run_end(index), []).extend(notes)
+        out: list[dict[str, Any]] = []
+        pending: list[str] = []
+
+        def flush() -> None:
+            if pending:
+                out.append(runtime_message("\n".join(pending), "cut"))
+                pending.clear()
+
+        for index, message in enumerate(rebuilt):
+            if message is None:
+                pending.extend(here.get(index, ()))
+            else:
+                flush()
+                out.append(message)
+            pending.extend(after.get(index, ()))
+        flush()
+        out.append(runtime_message(compaction_notice(self.result, reason), "compaction"))
+        return [_without_thinking(message) for message in out]
+
+
+def apply(conversation: Conversation, result: CompactionResult, *, reason: str) -> list[dict[str, Any]]:
+    """The conversation with *result* applied, as a new list; the input's messages are not touched.
+
+    A result with no changes returns the messages as they were, with no notice.
+    """
+    if not result.changes:
+        return list(conversation.messages)
+    return _Applier(conversation, result).applied(reason)

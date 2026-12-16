@@ -236,6 +236,10 @@ class RunState:
     # Fixed at the run's first native step; later only skill tools are appended (agent_runtime._native_tool_defs).
     native_tool_defs: list[dict[str, Any]] = field(default_factory=list)
     native_note_sent: str = ""
+    # The size (provider tokens) the request must reach before compaction is tried again: set after
+    # every attempt, successful or not, so a run never pays for the surgeon on every step
+    # (agent/compaction_run.py).
+    compaction_next_at: int = 0
     # Legacy inspection-nudge counter, no longer used to direct the workflow.
     inspection_note_streak: int = 0
     # (provider, model) pairs already warned about this run for a dropped

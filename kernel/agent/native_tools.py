@@ -808,6 +808,19 @@ def tool_message(call_id: str, content: str) -> dict[str, Any]:
     return {"role": "tool", "tool_call_id": call_id, "content": content}
 
 
+# A user message the runtime wrote (an extra instruction, a background job's news, a compaction note) is
+# marked with this key; its value says which. Role "user" alone cannot tell it from the person's words, and
+# compaction must never treat the person's words as something it may cut. The key is private like
+# THINKING_KEY: it is stored with the conversation and never sent (``request_messages``). A message
+# without it, including every one of an older session, is the person's: the safe reading.
+RUNTIME_KEY = "kvist_runtime"
+_PRIVATE_KEYS = (THINKING_KEY, RUNTIME_KEY)
+
+
+def runtime_message(content: str, source: str) -> dict[str, Any]:
+    return {"role": "user", "content": content, RUNTIME_KEY: source}
+
+
 def drop_thinking_blocks(messages: list[dict[str, Any]]) -> int:
     """Forget every stored thinking block; returns how many turns held some.
 
@@ -853,9 +866,9 @@ def request_messages(
     A block is the provider's own answer and goes back byte for byte, so it
     skips redaction. It is sent only by an Anthropic client and only to the
     (provider, model) that wrote it; every other request loses the key here,
-    in the one place all of them pass.
+    in the one place all of them pass. ``RUNTIME_KEY`` never goes out at all.
     """
-    safe = redact_value([{key: value for key, value in message.items() if key != THINKING_KEY} for message in messages])
+    safe = redact_value([{key: value for key, value in message.items() if key not in _PRIVATE_KEYS} for message in messages])
     for index, message in enumerate(messages):
         held = message.get(THINKING_KEY)
         if send_blocks and held is not None and (held["provider"], held["model"]) == origin:

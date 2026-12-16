@@ -502,7 +502,12 @@ or `--session-op` answer (`protocol_version` stays 1, nothing is added to the
 payloads). It goes with its session: `delete` and `reset` remove it, and
 `create` removes one left under the same name, exactly as for the journal. It
 is redacted like the rest of the session and capped at 8 MiB, the oldest whole
-exchanges being cut out after the first two messages.
+exchanges being cut out after the first two messages. When the run compacts its
+conversation (a cheap model cuts what is no longer needed, the originals go to
+`.kvist/compact/`), the file is written again whole from the compacted
+conversation. A user message the runtime itself wrote (an extra instruction, a
+job's news, a compaction note) carries the private key `kvist_runtime`; it is
+never sent to a provider, and a message without it is the person's.
 
 **Child sessions (`service`).** A session that another agent opened for its own
 work carries a `service` object in its `status`/`list` item. It always has

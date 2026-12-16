@@ -76,6 +76,7 @@ from kernel.agent.native_tools import (
     close_open_calls,
     decode_arguments,
     opening_note,
+    runtime_message,
     tool_definition,
     tool_message,
     announce_tools,
@@ -771,6 +772,7 @@ def _call_native_turn(self, user_goal: str, step: int) -> NativeTurn:
     state = self._state
     state.native_tool_defs = _native_tool_defs(self, state.current_agent_role)
     _grow_conversation(self, user_goal, step)
+    _compact_if_due(self)
     _note_run_context(self, action="calling tools")
     return call_native_action_model(self, state.native_messages, state.native_tool_defs)
 
@@ -779,6 +781,7 @@ def _call_text_turn(self, user_goal: str, step: int) -> tuple[ModelResponse, Nat
     """One step on the text protocol: the response, and the turn the conversation keeps of it."""
     self._state.native_tool_defs = []
     _grow_conversation(self, user_goal, step)
+    _compact_if_due(self)
     _note_run_context(self, action="waiting for the model")
     content = self._call_action_model(self._state.native_messages)
     response = parse_model_response(content)
@@ -805,14 +808,33 @@ def _grow_conversation(self, user_goal: str, step: int) -> None:
     ):
         # Repeated when it is the only answer to the last response: a request cannot end on the model's own words.
         state.native_messages.append(
-            {"role": "user", "content": f"Additional instruction:\n{state.pending_instruction}"}
+            runtime_message(f"Additional instruction:\n{state.pending_instruction}", "instruction")
         )
         state.native_note_sent = state.pending_instruction
     if state.job_note and state.job_note != state.job_note_sent:
-        state.native_messages.append({"role": "user", "content": state.job_note})
+        state.native_messages.append(runtime_message(state.job_note, "jobs"))
         state.job_note_sent = state.job_note
     if state.native_tools:
         announce_tools(state.native_messages, self.skills.tool_definitions())
+    _persist_native_conversation(self)
+
+
+def _compact_if_due(self) -> None:
+    """Before a request: cut the conversation when it has come close to the context limit.
+
+    The compacted conversation replaces the run's own, and the session file is written again from its
+    start, so /resume and the next turn's replay open what the model is now working from.
+    """
+    from kernel.agent import compaction_run
+
+    state = self._state
+    smaller = compaction_run.compact_if_due(self, state.native_messages)
+    if smaller is None:
+        return
+    state.native_messages = smaller
+    log = getattr(self, "_native_log", None)
+    if log is not None:
+        log.saved = 0  # the whole file again: what it holds is the conversation from before the cut
     _persist_native_conversation(self)
 
 
@@ -868,6 +890,7 @@ _INTERRUPTED_CALL = (
 
 
 def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, Any]]:
+    from kernel.agent import compaction_run
     from kernel.agent.agent_model import context_token_limit, native_input_tokens
     from kernel.agent.system_prompt import build_role_system_prompt
 
@@ -880,9 +903,15 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     if prior:
         prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
         messages = [*prior, {"role": "user", "content": prompt}]
-        size = native_input_tokens(self, messages, state.native_tool_defs)
-        if self._context_ledger.scaled(size) <= context_token_limit(self):
+        size = self._context_ledger.scaled(native_input_tokens(self, messages, state.native_tool_defs))
+        limit = context_token_limit(self)
+        if size <= limit:
             return messages
+        # The earlier turns' conversation is worth more than a rebuilt prompt: cut it before giving it up.
+        if compaction_run.may_try(self, size):
+            smaller = compaction_run.compacted(self, messages)
+            if smaller is not None and compaction_run.request_size(self, smaller) <= limit:
+                return smaller
 
     prompt = self._build_runtime_prompt(user_goal, step)
     overhead = system + note + json.dumps(state.native_tool_defs, ensure_ascii=False)
