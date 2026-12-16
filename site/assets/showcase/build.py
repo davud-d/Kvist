@@ -38,9 +38,11 @@ DELOGO = "delogo=x=794:y=874:w=22:h=32,"
 
 # Where the pointer goes, as fractions of the recorded screen, per interface: the field,
 # the newest line of the transcript (where a step appears), the panel of changed files.
+# `field` is the input box as [centre x, centre y, width]: the camera keeps all of it in view
+# while the request is typed.
 POINTS = {
-    "glass": {"input": [0.42, 0.5], "work": [0.6, 0.45], "latest": [0.36, 0.77], "answer": [0.12, 0.075]},
-    "space": {"input": [0.30, 0.607], "work": [0.36, 0.5], "latest": [0.14, 0.84], "answer": [0.76, 0.446]},
+    "glass": {"input": [0.42, 0.5], "field": [0.50, 0.47, 0.44], "work": [0.6, 0.45], "latest": [0.36, 0.77], "answer": [0.12, 0.075]},
+    "space": {"input": [0.30, 0.607], "field": [0.50, 0.605, 0.57], "work": [0.36, 0.5], "latest": [0.14, 0.84], "answer": [0.76, 0.446]},
 }
 # What makes a step a key moment, by action type; the first look at the files always is one.
 WEIGHT = {"write_file": 3, "run_shell": 2, "read_multiple_files": 2, "generate_image": 3,
