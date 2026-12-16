@@ -40,6 +40,7 @@ from kernel.llm.llm_clients import (
     KIMI_PROVIDER,
     OMNIROUTE_PROVIDER,
     OPENAI_PROVIDER,
+    OPENCODE_GO_PROVIDER,
     OPENROUTER_PROVIDER,
     is_custom_provider,
     normalize_provider,
@@ -325,6 +326,15 @@ def reasoning_request_kwargs(
         }
 
     if normalized_level == "false" and is_ollama_provider(normalized_provider):
+        return {"reasoning_effort": "none"}
+
+    # OpenCode Go serves many vendors' models. Its DeepSeek ones keep thinking on "minimal" and stop on
+    # "none" (seen live on deepseek-v4.1-flash, both APIs); the others are not known to accept "none".
+    if (
+        normalized_level == "false"
+        and normalized_provider == OPENCODE_GO_PROVIDER
+        and model.casefold().startswith("deepseek")
+    ):
         return {"reasoning_effort": "none"}
 
     # openai, omniroute, and custom OpenAI-protocol providers.

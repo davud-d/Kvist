@@ -628,3 +628,15 @@ def test_false_turns_thinking_off_on_ollama(monkeypatch, base_url, expected):
     )
     assert reasoning_request_kwargs("custom:local", "false") == {"reasoning_effort": expected}
     assert reasoning_request_kwargs("custom:local", "low") == {"reasoning_effort": "low"}
+
+
+@pytest.mark.parametrize(
+    ("model", "level", "expected"),
+    [
+        ("deepseek-v4.1-flash", "false", "none"),
+        ("deepseek-v4.1-flash", "low", "low"),
+        ("glm-5", "false", "minimal"),
+    ],
+)
+def test_false_turns_thinking_off_for_deepseek_on_opencode_go(model, level, expected):
+    assert reasoning_request_kwargs("opencode-go", level, model) == {"reasoning_effort": expected}
