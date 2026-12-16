@@ -13,6 +13,7 @@ import { build as esbuild, transform } from "esbuild";
 import { gzipSync } from "node:zlib";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -60,6 +61,49 @@ function gate(name, script) {
   }
 }
 
+/* -- the clips' WebM twins ------------------------------------------------- */
+
+/**
+ * Every clip is committed once, as H.264 in MP4. The Firefox family needs VP9
+ * (Waterfox has no H.264 at all), so the build encodes a WebM next to each MP4
+ * that has none or an older one: git keeps the source, any machine with ffmpeg
+ * makes the rest. The first build after a clone takes some minutes for this.
+ * 14 CRF above the MP4's keeps terminal text readable at two thirds the size.
+ */
+const MEDIA = resolve(here, "assets/showcase/media");
+
+function webmTwins() {
+  for (const name of readdirSync(MEDIA).filter((file) => file.endsWith(".mp4")).sort()) {
+    const mp4 = join(MEDIA, name);
+    const webm = mp4.replace(/\.mp4$/, ".webm");
+    if (existsSync(webm) && statSync(webm).mtimeMs >= statSync(mp4).mtimeMs) continue;
+    const crf = name.endsWith("-full.mp4") ? "42" : "44";
+    console.log(`  webm: ${name}`);
+    try {
+      execFileSync("ffmpeg", [
+        "-v", "error", "-y", "-i", mp4, "-c:v", "libvpx-vp9", "-crf", crf, "-b:v", "0",
+        "-row-mt", "1", "-cpu-used", "4", "-deadline", "good", "-an", webm,
+      ], { stdio: "inherit" });
+    } catch (error) {
+      rmSync(webm, { force: true });
+      console.log(`  webm: no ffmpeg or it failed (${error.code ?? error.status}); the page offers MP4 only`);
+      return;
+    }
+  }
+}
+
+/** A scene names its WebM only if there is one; otherwise the page offers the MP4 alone. */
+function withoutMissingWebm(recorded) {
+  const exists = (path) => path && existsSync(join(MEDIA, path.split("/").pop()));
+  for (const scenes of Object.values(recorded)) {
+    for (const scene of scenes) {
+      if (!exists(scene.clip.webm)) delete scene.clip.webm;
+      if (!exists(scene.full.webm)) delete scene.full.webm;
+    }
+  }
+  return recorded;
+}
+
 /* -- build ----------------------------------------------------------------- */
 
 async function main() {
@@ -74,7 +118,9 @@ async function main() {
 
   // The showcase: real recorded runs per locale (assets/showcase/build.py). A task with
   // no clean run in a locale borrows the other locale's run, marked as such on the page.
-  const recorded = JSON.parse(readFileSync(resolve(here, "src/showcase.json"), "utf8"));
+  // A clip's WebM twin is made here from its MP4 and is not kept in git.
+  webmTwins();
+  const recorded = withoutMissingWebm(JSON.parse(readFileSync(resolve(here, "src/showcase.json"), "utf8")));
   const ORDER = ["deck", "report", "papers", "landing"];
   const showcase = Object.fromEntries(
     ["en", "ru"].map((locale) => {

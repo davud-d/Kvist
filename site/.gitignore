@@ -2,3 +2,5 @@ node_modules/
 dist/
 deploy/
 .shots/
+# Made by build.mjs from the committed MP4s.
+assets/showcase/media/*.webm
