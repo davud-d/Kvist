@@ -48,9 +48,10 @@ NOTE_MAX_CHARS = 400
 # A line longer than this is shown (and kept) in numbered parts: one minified bundle or one curl
 # answer can be a hundred thousand tokens on a single line, which no page of a read could hold.
 LONG_LINE_CHARS = 2000
-# The surgeon picks lines; it does not reason about the agent's task. A run set to "max" must not
-# pay for max reasoning on dozens of rounds of choosing ranges.
-SURGEON_EFFORT = "low"
+# The surgeon picks lines; it does not reason about the agent's task. On the same real session a run
+# without reasoning cut as well as one on "low" (its notes held up against the originals) at a seventh
+# of the price, so whatever effort the agent runs on, the surgeon asks for none.
+SURGEON_EFFORT = "false"
 
 _REASONS = {
     "limit": "the conversation reached the context limit",
@@ -500,11 +501,26 @@ class _Surgery:
         if error:
             return error
         added: list[int] = []
+        staying: list[int] = []
         for number in list(group):
             partner = self.items[number].pair
-            if partner is not None and partner in self.items and partner not in group:
-                group.append(partner)
-                added.append(partner)
+            if partner is None or partner not in self.items or partner in group:
+                continue
+            edit = self.edits.get(partner)
+            if edit is not None and edit.action == "trim":
+                # Lines of the partner were chosen to stay, and a pair cannot be split: a drop that does not
+                # name the partner must not undo that choice (a live run lost three trims of eight this way).
+                group.remove(number)
+                staying.append(number)
+                continue
+            group.append(partner)
+            added.append(partner)
+        stays = ""
+        if staying:
+            pairs = ", ".join(f"#{n} with #{self.items[n].pair}" for n in staying)
+            stays = f" These stay, because the second of each pair is trimmed and kept: {pairs}; name both to drop both."
+        if not group:
+            return f"error: nothing was dropped.{stays}"
         for number in group:
             item = self.items[number]
             if item.pinned:
@@ -528,6 +544,7 @@ class _Surgery:
             said = f" Also removed with them: {', '.join(self._describe(n) for n in sorted(added))}."
         if touched:
             said += " This replaced the earlier drop and its note."
+        said += stays
         return f"ok: dropped {', '.join(f'#{n}' for n in sorted(group))}.{said} {self.status()}"
 
     def _dropped(self, number: int) -> bool:

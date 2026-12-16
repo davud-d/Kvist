@@ -17,6 +17,7 @@ from kernel.agent.compaction import (
     compaction_notice,
 )
 from kernel.agent.native_tools import NativeTurn, ToolCall
+from kernel.llm.reasoning_effort import reasoning_request_kwargs
 
 
 def call(name: str, **arguments) -> tuple[str, dict]:
@@ -439,11 +440,13 @@ def test_surgeon_reaches_neither_the_persons_screen_nor_the_narrator(agent_facto
     assert [u["kind"] for u in agent._ui.usage] == ["compact", "compact"][: len(agent._ui.usage)] and agent._ui.usage
 
 
-def test_surgeon_asks_for_low_effort_whatever_the_run_uses(agent_factory, tmp_path):
+def test_surgeon_asks_for_no_reasoning_whatever_the_run_uses(agent_factory, tmp_path):
     agent = agent_factory(fast_model="surgeon-m", stream=True, reasoning_effort="max")
     agent.client = StreamingClient([call("done")])
     run(agent, tmp_path)
-    assert agent.client.requests[0]["reasoning_effort"] == compaction.SURGEON_EFFORT == "low"
+    expected = reasoning_request_kwargs(agent.config.provider, "false", "surgeon-m")
+    assert compaction.SURGEON_EFFORT == "false"
+    assert agent.client.requests[0]["reasoning_effort"] == expected["reasoning_effort"]
     assert agent.config.reasoning_effort == "max"
 
 
@@ -786,6 +789,7 @@ def test_after_any_sequence_of_cuts_and_corrections_every_note_is_still_there_ex
     pairs = {i.number: i.pair for i in its if i.pair}
     cuttable = [i.number for i in its if i.kind != "person"]
     model: list[tuple[set[int], str]] = []
+    trimmed: set[int] = set()
 
     def dropped() -> set[int]:
         return set().union(*(items for items, _ in model)) if model else set()
@@ -799,23 +803,28 @@ def test_after_any_sequence_of_cuts_and_corrections_every_note_is_still_there_ex
                 back = {number} | ({pairs[number]} if number in pairs and pairs[number] in dropped() else set())
                 model = [(items - back, note) for items, note in model]
                 model = [(items, note) for items, note in model if items]
+                trimmed.add(number)
         else:
             chosen = rng.sample(cuttable, rng.randint(1, 4))
             note = rng.choice(["", f"drop {serial}", f"drop {serial}"])
-            wanted = set(chosen) | {pairs[n] for n in chosen if n in pairs}
+            # A pair whose other half is trimmed and was not named stays whole.
+            going = [n for n in chosen if not (pairs.get(n) in trimmed and pairs[n] not in chosen)]
+            wanted = set(going) | {pairs[n] for n in going if n in pairs}
             touched = [(items, n) for items, n in model if items & wanted]
-            allowed = not touched or (bool(note) and all(items <= wanted for items, _ in touched))
+            allowed = bool(wanted) and (not touched or (bool(note) and all(items <= wanted for items, _ in touched)))
             reply, _ = surgery.run(ToolCall("t", "drop", json.dumps({"items": chosen, "note": note})), 10_000)
             assert reply.startswith("ok") == allowed, (reply, model, wanted, note)
             if allowed:
                 model = [g for g in model if g not in touched]
                 model = [(items - wanted, n) for items, n in model]
                 model.append((wanted, note))
+                trimmed -= wanted
         changes = surgery.changes()
         expected = sorted(note for _, note in model if note)
         actual = sorted(c.note for c in changes.values() if c.action == "drop" and c.note)
         assert actual == expected, (seed, serial)
         assert {n for n, c in changes.items() if c.action == "drop"} == dropped()
+        assert {n for n, c in changes.items() if c.action == "trim"} == trimmed
 
 
 def test_the_prompt_does_not_teach_notes_that_point_below():
@@ -824,3 +833,35 @@ def test_the_prompt_does_not_teach_notes_that_point_below():
     assert "read again below" not in prompt and "kept below" not in prompt
     assert "a note must be\ntrue then" in prompt and "put the fact itself in the note" in prompt
     assert "brings it back" in prompt
+
+
+def _surgery_of(its):
+    agent = SimpleNamespace(_count_tokens=lambda text: len(text) // 4)
+    return compaction._Surgery(agent, its, target_tokens=1, archive_dir=".kvist/compact/s/c1", page_tokens=1000)
+
+
+def _use(surgery, name, **arguments):
+    return surgery.run(ToolCall("x", name, json.dumps(arguments)), 10_000)[0]
+
+
+def test_dropping_a_call_does_not_take_its_trimmed_output_along():
+    long = "\n".join(f"line {n} " + "x" * 40 for n in range(60))
+    surgery = _surgery_of([
+        Item(1, "agent", "reply", long),
+        Item(2, "call", "read_file a.py", "a.py", pair=3),
+        Item(3, "output", "read_file a.py", long, pair=2),
+    ])
+    _use(surgery, "trim", item=3, keep=[[5, 9]], note="kept the function that is being fixed")
+
+    text = _use(surgery, "drop", items=[1, 2], note="looked around")
+    assert "#2" in text and "#3" in text and "stay" in text
+    assert surgery.edits[3].ranges == [(5, 9)] and 2 not in surgery.edits
+    assert surgery.edits[1].note == "looked around"
+
+    # Nothing else in the group: an error, and the trim is still there.
+    assert _use(surgery, "drop", items=[2]).startswith("error")
+    assert surgery.edits[3].action == "trim"
+
+    # Both named: that is a decision about the output too.
+    assert _use(surgery, "drop", items=[2, 3], note="superseded").startswith("ok")
+    assert surgery.edits[3].action == "drop"

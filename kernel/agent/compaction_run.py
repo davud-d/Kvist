@@ -26,8 +26,10 @@ from kernel.agent.native_tools import text_protocol_messages
 # provider that counts a little differently from us (the ledger's scale is only learned from replies)
 # is still short of its real limit, and the old trimming has not yet begun (it acts above 100%).
 TRIGGER_SHARE = 0.9
-# What the whole request should come to afterwards. Low enough that compaction does not come back
-# after a few steps, high enough that what the run still needs is not cut for the sake of the number.
+# What the conversation should come to afterwards: a share of the room that the system prompt and the tool
+# schemas leave it. Those take tens of thousands of tokens, so on a small window a share of the whole
+# limit would leave the conversation nothing. Low enough that compaction does not come back after a few
+# steps, high enough that what the run still needs is not cut for the sake of the number.
 TARGET_SHARE = 0.3
 # After an attempt (it failed, or cut too little) the next one waits until the request has grown by
 # this much: the same conversation would meet the same surgeon and the same result.
@@ -134,7 +136,7 @@ def compacted(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str, Any]
                          else "для этого не задана модель: ни compact_model, ни fast_model")
         return None
     scale = agent._context_ledger.scale or 1.0
-    target = max(1, int(limit * TARGET_SHARE / scale) - _fixed_tokens(agent, messages))
+    target = max(1, int((limit / scale - _fixed_tokens(agent, messages)) * TARGET_SHARE))
     _say_start(agent, before, limit)
     try:
         conversation = to_items(messages, native=bool(state.native_tools))

@@ -38,9 +38,10 @@ trim(item, keep, note) — keep these line ranges word for word, cut the rest.
   dropped brings it back (with its call or output, whole) and trims it.
 drop(items, note?) — remove items completely; a call and its output go
   together, and the result names the ones that went with yours: check that
-  they were not content you meant to keep. one note for the whole group, or
-  none. to correct a drop, drop the whole group again with a new note (it
-  replaces the old one), or trim an item of it to bring it back.
+  they were not content you meant to keep. a call whose output you trimmed
+  stays with it unless you name both. one note for the whole group, or none.
+  to correct a drop, drop the whole group again with a new note (it replaces
+  the old one), or trim an item of it to bring it back.
 read(item, lines?) — see an item's original lines.
 done() — finish this part.
 
@@ -83,7 +84,7 @@ and you will not cut it; something you dropped or trimmed may be gone by the
 time the note is read. the one pointer that is always true is "kept" on a trim:
 the lines you kept follow the note, so "two failures, kept" is right there. the agent does not see the numbers
 #N, they exist only here, so a note never cites one: name the thing instead
-("the later read of kernel/x.py", "the diff after the edit"). if you are unsure what an output
+("kernel/x.py", "the failing pytest run"). if you are unsure what an output
 meant, keep it rather than describe it. notes are in english.
 
 == never ==

@@ -182,7 +182,7 @@ def test_it_starts_at_ninety_percent_of_the_limit_and_not_below(make_agent, mode
     assert agent._state.native_messages[-1][RUNTIME_KEY] == "compaction"
 
 
-def test_the_target_is_thirty_percent_of_the_limit_for_the_whole_request(make_agent, model, monkeypatch):
+def test_the_target_is_thirty_percent_of_the_room_the_system_prompt_leaves(make_agent, model, monkeypatch):
     agent = make_agent()
     messages = agent._state.native_messages = conversation(agent)
     sized(agent, messages, 0.95)
@@ -201,7 +201,7 @@ def test_the_target_is_thirty_percent_of_the_limit_for_the_whole_request(make_ag
     compaction_run.compacted(agent, messages)
 
     assert seen["reason"] == "limit"
-    assert seen["target_tokens"] == int(limit * 0.3 / 1.25) - fixed
+    assert seen["target_tokens"] == int((limit / 1.25 - fixed) * 0.3)
 
 
 def test_the_steps_after_a_compaction_are_not_charged_for_it_until_the_limit_is_near_again(make_agent, model):
