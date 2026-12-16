@@ -242,9 +242,18 @@ def result_site(ws: Path, key: str, tmp: Path) -> dict:
 import {{ chromium }} from "{SITE}/node_modules/playwright/index.mjs";
 const b = await chromium.launch({{ executablePath: "/usr/bin/google-chrome-stable" }});
 for (const [name, vp, mobile] of [["desk", {{width: 1440, height: 900}}, false], ["phone", {{width: 390, height: 844}}, true]]) {{
-  const p = await b.newPage({{ viewport: vp, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile }});
+  const p = await b.newPage({{ viewport: vp, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, reducedMotion: "reduce" }});
   await p.goto("file://{page}", {{ waitUntil: "networkidle" }});
-  await p.waitForTimeout(800);
+  // Sections that fade in as they scroll into view stay blank in a full-page shot taken
+  // from the top: scroll down through the page first, as a reader would, then back up.
+  await p.evaluate(async () => {{
+    for (let y = 0; y < document.body.scrollHeight; y += 300) {{
+      window.scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 120));
+    }}
+    window.scrollTo(0, 0);
+  }});
+  await p.waitForTimeout(1200);
   await p.screenshot({{ path: "{tmp}/" + name + ".png", fullPage: true }});
 }}
 await b.close();
