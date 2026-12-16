@@ -717,7 +717,7 @@ def call_native_action_model(
 
 
 def _request_native_turn(
-    self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, kind: str = "step"
 ) -> NativeTurn:
     origin = (self.config.provider, model)
     anthropic = isinstance(self.client, AnthropicCompatibleClient)
@@ -744,7 +744,7 @@ def _request_native_turn(
         turn.thinking_origin = origin
     trajectory.note_call(
         self,
-        kind="step",
+        kind=kind,
         protocol="native",
         model=model,
         messages=safe,
@@ -1225,7 +1225,7 @@ def _emit_usage(
     cache_read_tokens: int | None = None,
     cache_write_tokens: int | None = None,
     usage_source: UsageSource = "estimated",
-) -> None:
+) -> float | None:
     """Report one model call's token usage to UIs exposing ``print_usage``.
 
     Optional capability (like the streaming reasoning channel): probed with
@@ -1246,7 +1246,8 @@ def _emit_usage(
     say understates its accuracy instead of claiming a provider count it lacks.
     ``cache_*_tokens`` are parts of ``input_tokens`` (None: not reported).
     ``cost_usd`` is priced per call here, where the model and provider are known;
-    it is left out when the model has no price (see ``pricing.call_cost``).
+    it is left out when the model has no price (see ``pricing.call_cost``), and is
+    returned, so a caller adding up a job's calls can tell a priced job from an unpriced one.
     """
     normalized_input = max(0, int(input_tokens))
     if kind in _CONTEXT_USAGE_KINDS:
@@ -1275,7 +1276,7 @@ def _emit_usage(
         )
     callback = getattr(getattr(self, "_ui", None), "print_usage", None)
     if callback is None:
-        return
+        return cost
     context = context_usage(self)
     callback(
         {
@@ -1294,6 +1295,7 @@ def _emit_usage(
             "duration_seconds": max(0.0, float(duration_seconds)),
         }
     )
+    return cost
 
 
 def fit_conversation(self, conversation: list[dict[str, Any]]) -> list[dict[str, str]]:

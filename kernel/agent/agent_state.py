@@ -28,6 +28,10 @@ class AgentConfig:
     # model for the active provider, so it is the default rather than a
     # fourth model id the user has to set explicitly.
     title_model: str = ""
+    # Model that cuts the conversation down when it nears the context limit
+    # (compaction.py). Empty means "derive": the fast tier, for the same reason
+    # as ``title_model`` — cheap, and the job is reading, not reasoning.
+    compact_model: str = ""
     vision_model: str = ""
     max_steps: int = DEFAULT_MAX_STEPS
     stagnation_limit: int = 6

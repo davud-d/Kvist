@@ -61,6 +61,7 @@ _PROMPT_FILES = (
     "plan_mode.txt",
     "shared_run_shell.txt",
     "shared_grounding.txt",
+    "compact_prompt.txt",
 )
 _PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts" / "system"
 # The Ink app is written for Node 22 (CLAUDE.md, "Ink terminal frontend").
