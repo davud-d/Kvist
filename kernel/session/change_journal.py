@@ -344,24 +344,34 @@ class _SafeChild:
     lexical check fails the open — validation and use refer to the same objects.
     """
 
-    __slots__ = ("workspace", "relative_path", "dir_fd", "name", "_parent_path")
+    __slots__ = ("workspace", "relative_path", "dir_fd", "name", "_parent_path", "_create_parents")
 
-    def __init__(self, workspace: Path, relative_path: str) -> None:
+    def __init__(self, workspace: Path, relative_path: str, *, create_parents: bool = False) -> None:
+        """``create_parents`` makes missing directories on the way, one component at a time:
+        a file deleted together with its folder can only be restored into a folder that exists."""
         self.workspace = workspace
         self.relative_path = relative_path
         self.dir_fd: int | None = None
+        self._create_parents = create_parents
         parts = Path(relative_path).parts
         self.name = parts[-1]
         self._parent_path = workspace.joinpath(*parts[:-1]) if len(parts) > 1 else workspace
 
     def __enter__(self) -> _SafeChild:
         if not _HAS_DIR_FD:
+            if self._create_parents:
+                self._parent_path.mkdir(parents=True, exist_ok=True)
             return self
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         root = os.open(self.workspace, flags)
         fd = root
         try:
             for part in Path(self.relative_path).parts[:-1]:
+                if self._create_parents:
+                    try:
+                        os.mkdir(part, mode=0o755, dir_fd=fd)
+                    except FileExistsError:
+                        pass
                 nxt = os.open(part, flags, dir_fd=fd)
                 os.close(fd)
                 fd = nxt
@@ -688,21 +698,35 @@ def _restore(workspace: Path, relative_path: str, state: dict[str, Any]) -> Reve
     if violation is not None:
         return RevertedFile(relative_path, "skipped", violation)
     try:
-        with _SafeChild(workspace, relative_path) as child:
-            if child._final_info() is not None and not child.is_regular_file():
-                return RevertedFile(relative_path, "skipped", "target is not a regular file")
-            outcome = _plan_revert(state, child.read_bytes())
-            if outcome == "noop":
-                return None
-            if outcome.startswith("skip:"):
-                return RevertedFile(relative_path, "skipped", outcome[len("skip:"):])
-            if outcome == "restore":
-                child.atomic_write_text(state.get("content") or "")
-                return RevertedFile(relative_path, "restored")
-            child.unlink()
-            return RevertedFile(relative_path, "deleted")
+        return _restore_child(workspace, relative_path, state, create_parents=False)
+    except JournalPathBindingError as error:
+        # The folder went away with the file (delete_file on a folder): only a file that is
+        # to come back gets its folders made again, never a file that is to stay deleted.
+        if _plan_revert(state, None) != "restore":
+            return RevertedFile(relative_path, "skipped", error.reason)
+    try:
+        return _restore_child(workspace, relative_path, state, create_parents=True)
     except JournalPathBindingError as error:
         return RevertedFile(relative_path, "skipped", error.reason)
+
+
+def _restore_child(
+    workspace: Path, relative_path: str, state: dict[str, Any], *, create_parents: bool
+) -> RevertedFile | None:
+    """One restore attempt; JournalPathBindingError when a folder on the way is missing or unsafe."""
+    with _SafeChild(workspace, relative_path, create_parents=create_parents) as child:
+        if child._final_info() is not None and not child.is_regular_file():
+            return RevertedFile(relative_path, "skipped", "target is not a regular file")
+        outcome = _plan_revert(state, child.read_bytes())
+        if outcome == "noop":
+            return None
+        if outcome.startswith("skip:"):
+            return RevertedFile(relative_path, "skipped", outcome[len("skip:"):])
+        if outcome == "restore":
+            child.atomic_write_text(state.get("content") or "")
+            return RevertedFile(relative_path, "restored")
+        child.unlink()
+        return RevertedFile(relative_path, "deleted")
 
 
 def _plan_revert(entry: dict[str, Any], current_bytes: bytes | None) -> str:

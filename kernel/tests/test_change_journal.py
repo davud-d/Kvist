@@ -485,7 +485,6 @@ def test_a_file_the_agent_made_and_deleted_leaves_nothing_to_revert(agent_factor
     "setup, path, message",
     [
         (lambda ws: (ws / "pic.png").write_bytes(b"\x89PNG\xff\xfe"), "pic.png", "not UTF-8"),
-        (lambda ws: (ws / "folder").mkdir(), "folder", "Not a file"),
         (lambda ws: None, "missing.py", "File not found"),
         (lambda ws: (ws / ".env").write_text("A=1\n"), ".env", "env"),
     ],

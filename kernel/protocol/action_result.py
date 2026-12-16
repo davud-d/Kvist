@@ -84,7 +84,8 @@ def _ok_summary(action_type: str, args: dict[str, Any], data: dict[str, Any]) ->
     if action_type == "replace_in_file":
         return f"Replaced {_plural(int(data.get('occurrences_replaced', 0)), 'occurrence')}"
     if action_type == "delete_file":
-        return f"Deleted {data.get('path', args.get('path', ''))}"
+        deleted = f"Deleted {data.get('path', args.get('path', ''))}"
+        return f"{deleted} ({_plural(int(data['files']), 'file')})" if data.get("folder") else deleted
     if action_type == "list_dir":
         return _plural(len(data.get("items", [])), "entry", "entries")
     if action_type == "list_tree":

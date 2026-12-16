@@ -228,7 +228,7 @@ class ArgumentValidationMixin:
             is_exact_version_probe(command) and trusted_probe
         ):
             # The denial names the way that is open, or the next try deletes from a script instead.
-            instead = "; delete a workspace file with delete_file" if executable in {"rm", "rmdir", "del"} else ""
+            instead = "; delete a workspace file or folder with delete_file" if executable in {"rm", "rmdir", "del"} else ""
             if executable in COMMAND_WRAPPERS:
                 instead = ' in the sandbox; run the command without it, or use sandbox="host"'
             raise HardDenyError(

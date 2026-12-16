@@ -2191,9 +2191,13 @@ class SafeExecutor:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
             self._check_env_file(scratch_target)
-            if not scratch_target.is_file():
-                raise ExecutorError(f"Not a file: {path}")
-            scratch_target.unlink()
+            # The scratchpad is throwaway and not journaled: a folder there goes like a file.
+            if scratch_target.is_dir() and not scratch_target.is_symlink():
+                shutil.rmtree(scratch_target)
+            elif scratch_target.is_file():
+                scratch_target.unlink()
+            else:
+                raise ExecutorError(f"Not a file or folder: {path}")
             return ExecutionResult(ok=True, action_type="delete_file", data={"path": path})
         try:
             with exclusive_storage_lock(
@@ -2211,8 +2215,10 @@ class SafeExecutor:
         target = self._guard_env_file_access(path)
         if not target.exists():
             raise ExecutorError(f"File not found: {path}")
+        if target.is_dir():
+            return self._delete_folder_locked(path, target)
         if not target.is_file():
-            raise ExecutorError(f"Not a file: {path}; delete_file removes one file at a time, never a folder")
+            raise ExecutorError(f"Not a file or folder: {path}")
         expected_identity = self._file_write_identity(target)
         try:
             old_text = self._restorable_text(path, target)
@@ -2284,6 +2290,127 @@ class SafeExecutor:
             data={"path": path, "restorable": False,
                   "note": "deleted for good: the change journal kept no copy, /revert cannot restore it"},
         )
+
+    def _delete_folder_locked(self, path: str, target: Path) -> ExecutionResult:
+        """Delete a folder the way delete_file deletes a file, so nothing needs rm or a script.
+
+        Every text file goes through the change journal (/revert brings it back, folders
+        included); what the journal cannot keep (binary, too large, a link) makes the whole
+        folder wait for the person's own request and yes, as one file of that kind would.
+        Everything is checked before the first file goes, so a refusal deletes nothing.
+        """
+        self._check_deletable_folder(path, target)
+        restorable, final = self._sort_folder_contents(target)
+        if final:
+            self._confirm_final_folder_delete(path, final)
+        else:
+            listing = "\n".join(self.journal_key(file) for file, _text, _identity in restorable)
+            self._confirm_delete(path, listing)
+        lines_removed = 0
+        for file, text, identity in restorable:
+            self._require_unchanged_file(file, identity)
+            self._record_change_baseline(file, True, text, None)
+            try:
+                with _SafeChild(self.workspace, self.journal_key(file)) as child:
+                    child.unlink()
+            except (OSError, JournalPathBindingError) as error:
+                raise ExecutorError(f"Cannot delete {self.journal_key(file)} safely: {error}") from error
+            self._promote_change_baseline(file, None)
+            lines_removed += len(text.splitlines())
+        for entry in final:
+            self._unlink_final(entry)
+        self._remove_empty_folders(path, target)
+        return ExecutionResult(
+            ok=True,
+            action_type="delete_file",
+            data={"path": path, "folder": True, "files": len(restorable) + len(final),
+                  "restorable": len(restorable), "lines_removed": lines_removed,
+                  "not_restorable": [self.journal_key(entry) for entry in final]},
+        )
+
+    def _check_deletable_folder(self, path: str, target: Path) -> None:
+        if not target.is_relative_to(self.workspace) or target == self.workspace:
+            raise ExecutorError(
+                f"{path}: delete_file removes a folder inside the workspace, never the workspace itself "
+                "or a folder outside it."
+            )
+        protected = {".git", ".kvist"}
+        if protected & set(target.relative_to(self.workspace).parts):
+            raise ExecutorError(f"{path} is inside .git or .kvist, which file tools never delete.")
+        for folder, subfolders, _files in os.walk(target):
+            if protected & set(subfolders):
+                raise ExecutorError(
+                    f"{path} holds a .git or .kvist folder ({Path(folder).relative_to(self.workspace)}): "
+                    "a repository or Kvist's own state is not deleted with delete_file. Ask the person."
+                )
+
+    def _sort_folder_contents(self, target: Path) -> tuple[list[tuple[Path, str, Any]], list[Path]]:
+        """Files the journal can restore (with their text) and entries whose deletion is final."""
+        restorable: list[tuple[Path, str, Any]] = []
+        final: list[Path] = []
+        for folder, subfolders, files in os.walk(target):
+            base = Path(folder)
+            # os.walk does not enter a linked folder; the link itself still has to go.
+            entries = [base / name for name in files] + [base / name for name in subfolders if (base / name).is_symlink()]
+            for entry in entries:
+                self._check_env_file(entry)
+                if entry.is_symlink() or not entry.is_file():
+                    final.append(entry)
+                    continue
+                identity = self._file_write_identity(entry)
+                try:
+                    restorable.append((entry, self._restorable_text(self.journal_key(entry), entry), identity))
+                except UnrestorableFile:
+                    final.append(entry)
+        return restorable, final
+
+    def _confirm_final_folder_delete(self, path: str, final: list[Path]) -> None:
+        """The person's own request and yes, as for one file the journal cannot keep."""
+        names = [self.journal_key(entry) for entry in final]
+        if not asks_to_delete(self.person_request):
+            raise ExecutorError(
+                f"{path} holds {len(names)} file(s) the change journal cannot keep (binary, very large or links), "
+                f"so deleting it could not be fully undone: {', '.join(names[:10])}"
+                f"{' …' if len(names) > 10 else ''}. Kvist deletes such files only when the person's own message "
+                "asks for a deletion, and their latest message does not (or also says not to delete). Nothing was "
+                "deleted. If the folder should go, ask them in your reply."
+            )
+        shown = "\n".join(names[:30]) + (f"\n… and {len(names) - 30} more" if len(names) > 30 else "")
+        approved = person_confirms(
+            self._approvals,
+            title="Folder deletion that cannot be fully undone",
+            body=f"The agent wants to delete the folder {path}. /revert can bring back its text files, "
+                 f"but not these:\n\n{shown}",
+            question=f"Delete '{path}' with these files for good?",
+        )
+        if not approved:
+            raise ExecutorError(
+                f"{path} was not deleted: some of its files cannot be restored, so it needs the person's own yes, "
+                "and it was not given. Do not remove it another way; tell them what you wanted to delete and why."
+            )
+
+    def _unlink_final(self, entry: Path) -> None:
+        try:
+            if entry.is_symlink():
+                # Removes the link, never what it points at.
+                entry.unlink()
+                return
+            with _SafeChild(self.workspace, self.journal_key(entry)) as child:
+                child.unlink()
+        except (OSError, JournalPathBindingError) as error:
+            raise ExecutorError(f"Cannot delete {self.journal_key(entry)} safely: {error}") from error
+
+    def _remove_empty_folders(self, path: str, target: Path) -> None:
+        folders = sorted((Path(folder) for folder, _subs, _files in os.walk(target)), key=lambda p: len(p.parts),
+                         reverse=True)
+        for folder in folders:
+            try:
+                folder.rmdir()
+            except OSError as error:
+                raise ExecutorError(
+                    f"The files of {path} were deleted, but {self.journal_key(folder)} is not empty: something "
+                    f"was written there meanwhile ({error.strerror})."
+                ) from error
 
     def _confirm_delete(self, path: str, old_text: str) -> None:
         """The same gate as an overwrite: asked when edits are manual."""
