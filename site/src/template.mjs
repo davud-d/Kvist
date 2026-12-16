@@ -287,6 +287,7 @@ function filmData(t, scenes) {
     manual: t.scenes[scene.id].manual,
     manualHours: t.scenes[scene.id].manualHours,
     kind: scene.result.kind,
+    prompt: scene.prompt,
     file: scene.result.file,
   }));
 }

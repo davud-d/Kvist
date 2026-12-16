@@ -346,6 +346,56 @@ export function mountFilm(root, { reducedMotion }) {
     await sleep(mine, 2200);
   }
 
+  /* -- following the typing ---------------------------------------------------- */
+
+  /** Where each character of the request lands in the field: word-wrapped at the field's
+      columns, as the interfaces wrap it. [line, column] per typed character. */
+  function layout(text, columns) {
+    const spots = [];
+    let line = 0;
+    let column = 0;
+    for (const word of text.split(/(?<= )/)) {
+      if (column && column + word.trimEnd().length > columns) {
+        line += 1;
+        column = 0;
+      }
+      for (let i = 0; i < word.length; i += 1) spots.push([line, column + i]);
+      column += word.length;
+    }
+    return spots;
+  }
+
+  /** The camera rides along the line being typed at the zoom it has, keeping the caret in
+      view; the share of the typing time stands for the share of the request typed. */
+  function followCaret(mine, scene) {
+    const { typeAt, enterAt, text } = scene.clip;
+    if (!text || !scene.prompt) return;
+    const [left, top, charW, lineH, columns] = text;
+    const spots = layout(scene.prompt, columns);
+    const lineWidth = columns * charW * SCREEN.w;
+    // As close as the typing zoom goes, and on a narrow phone as close as a whole line allows.
+    cam.tz = Math.max(cam.tz, Math.min(1.85, viewW / (base * (lineWidth + 60))));
+    const tick = () => {
+      if (mine !== token || video.currentTime >= enterAt) {
+        waiters.delete(tick);
+        return;
+      }
+      const k = clamp((video.currentTime - typeAt) / (enterAt - typeAt), 0, 1);
+      const [line, column] = spots[Math.min(spots.length - 1, Math.floor(k * spots.length))] ?? [0, 0];
+      const caret = onScreen([left + column * charW, top + line * lineH]);
+      const half = viewW / (2 * base * cam.tz);
+      const start = onScreen([left, 0]).x;
+      // A line that fits the view is centred whole; a longer one is followed, the caret a
+      // little right of centre and the line's start in view while it can be.
+      cam.tx = lineWidth + 60 <= 2 * half
+        ? start + lineWidth / 2
+        : Math.max(caret.x - half * 0.3, start + half - 30);
+      cam.ty = caret.y;
+      cam.rate = 2.4;
+    };
+    waiters.add(tick);
+  }
+
   /* -- one scene -------------------------------------------------------------- */
 
   let current = 0;
@@ -441,6 +491,7 @@ export function mountFilm(root, { reducedMotion }) {
     await at(mine, Math.max(0, typeAt - 0.2));
     await click(mine);
     caption(mine, say.sayTyping, "", (t) => (t - typeAt) / (enterAt - typeAt));
+    followCaret(mine, scene);
     await move(mine, input.x + 260, input.y + 70, 900);
 
     // Enter: the run starts. The film is a tour of its key moments, each shown slowly,
