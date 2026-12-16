@@ -105,7 +105,7 @@ Xvfb :97 -screen 0 1920x1200x24 -nolisten tcp &
 # писать, пока не выйдет чисто (свежая папка и .venv на каждую попытку, не больше 4)
 cd assets/showcase
 env KVIST_CONFIG_DIR=/tmp/kvist-rec-config SHOWCASE_WORK=/tmp/demo \
-    python3 retry.py 97 glass petal-q3 en-deck en
+    python3 retry.py 97 glass petal-q3 en-deck
 
 # проверить вручную: все действия, ответ, стоимость
 python3 review.py /tmp/demo/Documents/petal-q3

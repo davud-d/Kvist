@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Record one real Kvist run in Glass or Space on a private X server.
 
-    REC_DISPLAY=:97 KVIST_CONFIG_DIR=<dir> python3 record.py <space|glass> <workspace> <prompt> <out-dir> [en|ru]
+    REC_DISPLAY=:97 KVIST_CONFIG_DIR=<dir> python3 record.py <space|glass> <workspace> <prompt> <out-dir>
 
 Writes <out-dir>/raw.mp4 and <out-dir>/timeline.json (seconds from the start of
 the video). KVIST_CONFIG_DIR must be a config made for recording: a model key
@@ -146,16 +146,17 @@ def stuck(workspace: Path) -> bool:
 class Session:
     """Kvist in kitty on the private display, with ffmpeg recording that screen into `video`."""
 
-    def __init__(self, frontend: str, workspace: Path, out: Path, lang: str, video: str) -> None:
+    def __init__(self, frontend: str, workspace: Path, out: Path, video: str) -> None:
         out.mkdir(parents=True, exist_ok=True)
         key, binary = BIN[frontend]
         self.sock = Path(tempfile.gettempdir()) / f"kvrec-{os.getpid()}.sock"
         e = env()
-        # The interface language without a locale the machine may not have: a missing ru_RU
-        # breaks LibreOffice and every tool that calls setlocale.
+        # The interfaces are shown in English, as they are made; what the core and the model
+        # say follows the request's own language. No ru_RU locale either: one the machine
+        # lacks breaks LibreOffice and every tool that calls setlocale.
         e.pop("LC_ALL", None)
+        e.pop("KVIST_LANG", None)
         e["LANG"] = "C.UTF-8"
-        e["KVIST_LANG"] = lang
         e[key] = str(binary)
         self.kitty = subprocess.Popen(
             [
@@ -207,10 +208,9 @@ class Session:
 
 def main() -> int:
     frontend, workspace, prompt, out = sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])
-    lang = sys.argv[5] if len(sys.argv) > 5 else "en"
     out.mkdir(parents=True, exist_ok=True)
     (out / "rec.pid").write_text(str(os.getpid()))
-    rec = Session(frontend, workspace, out, lang, "raw.mp4")
+    rec = Session(frontend, workspace, out, "raw.mp4")
     timeline: dict[str, float | str] = {"frontend": frontend, "prompt": prompt, "t0_wall": rec.t0, "pointer_hidden": True}
     timeline["type_start"] = rec.mark()
     type_into(rec.keys, prompt)

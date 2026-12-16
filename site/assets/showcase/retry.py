@@ -2,7 +2,7 @@
 """Re-record a job until a run is clean: the turn ended, the request arrived intact, at most two
 slips the run corrected itself (see BENIGN), and nothing worse.
 
-    SHOWCASE_WORK=/tmp/demo python3 retry.py <display> <frontend> <workspace-name> <prompt-key> <lang> [attempts]
+    SHOWCASE_WORK=/tmp/demo python3 retry.py <display> <frontend> <workspace-name> <prompt-key> [attempts]
 
 Each attempt starts from a fresh workspace (fixtures.py plus a project .venv with
 the office libraries). Workspaces go under $SHOWCASE_WORK/Documents/ — the parents'
@@ -73,15 +73,15 @@ def clean(ws: Path, out: Path, prompt: str) -> tuple[bool, str]:
 
 
 def main() -> int:
-    display, frontend, name, key, lang = sys.argv[1:6]
-    attempts = int(sys.argv[6]) if len(sys.argv) > 6 else 4
+    display, frontend, name, key = sys.argv[1:5]
+    attempts = int(sys.argv[5]) if len(sys.argv) > 5 else 4
     prompt = json.loads((HERE / "prompts.json").read_text(encoding="utf-8"))[key]
     for attempt in range(1, attempts + 1):
         ws = fresh_workspace(key)
         out = WORK / "out" / name
         shutil.rmtree(out, ignore_errors=True)
         env = dict(os.environ, REC_DISPLAY=f":{display}", REC_MAX_STUMBLES=str(MAX_STUMBLES))
-        subprocess.run([sys.executable, str(HERE / "record.py"), frontend, str(ws), prompt, str(out), lang], env=env)
+        subprocess.run([sys.executable, str(HERE / "record.py"), frontend, str(ws), prompt, str(out)], env=env)
         ok, report = clean(ws, out, prompt)
         print(f"{name} attempt {attempt}: {'CLEAN' if ok else 'not clean'}", flush=True)
         if ok:

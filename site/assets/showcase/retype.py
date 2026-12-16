@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Retake a clean run's typing on a quiet machine, to stand in for the recording's own.
 
-    REC_DISPLAY=:97 KVIST_CONFIG_DIR=<dir> python3 retype.py <frontend> <workspace> <out-dir> <prompt-key> [en|ru]
+    REC_DISPLAY=:97 KVIST_CONFIG_DIR=<dir> python3 retype.py <frontend> <workspace> <out-dir> <prompt-key>
 
 Kitty draws in software on a private X server. With other recordings running beside it,
 the interface redrew every few hundred milliseconds and the request appeared in chunks of
@@ -38,7 +38,6 @@ def typed_request(workspace: Path) -> str:
 
 def main() -> int:
     frontend, workspace, out, key = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]), sys.argv[4]
-    lang = sys.argv[5] if len(sys.argv) > 5 else "en"
     prompt = typed_request(workspace)
     aside = workspace.with_name(workspace.name + ".run")
     workspace.rename(aside)
@@ -46,7 +45,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, str(HERE / "fixtures.py"), tmp], check=True)
             shutil.move(str(Path(tmp) / key), str(workspace))
-        rec = record.Session(frontend, workspace, out, lang, "typing.mp4")
+        rec = record.Session(frontend, workspace, out, "typing.mp4")
         marks = {"type_start": rec.mark()}
         record.type_into(rec.keys, prompt)
         marks["type_end"] = rec.mark()
