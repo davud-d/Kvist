@@ -461,6 +461,25 @@ pub fn delete_private_file(path: &Path, boundary: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Durably remove a private folder with everything in it; `false` when there was none. The folder is
+/// validated like a storage path, and links inside it are removed as links, never followed.
+pub fn delete_private_tree(path: &Path, boundary: &Path) -> Result<bool> {
+    let target = validate_storage_directory(path, boundary)?;
+    let name = name_of(&target);
+    // Looked up first, like a journal: nothing is created for a session that never had one.
+    if fs::symlink_metadata(&target).is_err() {
+        return Ok(false);
+    }
+    match fs::remove_dir_all(&target) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(OpError::Storage(format!("Cannot remove storage folder {name}"))),
+    }
+    sys::sync_directory(target.parent().unwrap_or(&target))
+        .map_err(|_| OpError::Storage(format!("Cannot sync deletion of storage folder {name}")))?;
+    Ok(true)
+}
+
 // --- Listing ------------------------------------------------------------------
 
 /// One `*.json` file of a storage directory.

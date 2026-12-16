@@ -6,6 +6,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import stat
 import tempfile
 import threading
@@ -445,6 +446,29 @@ def delete_private_file(path: Path, *, boundary: Path) -> bool:
                 f"Cannot sync deletion of storage file {target.name!r}"
             ) from error
         return True
+
+
+def delete_private_tree(path: Path, *, boundary: Path) -> bool:
+    """Durably remove a private folder with everything in it; False when there was none.
+
+    The folder is validated like a storage path, so a link anywhere on the way to it is refused.
+    Links inside it are removed as links: what they point at is never followed or touched.
+    """
+    target = validate_storage_directory(path, boundary)
+    # Looked up first, like a journal: nothing is created for a session that never had one.
+    if not os.path.lexists(target):
+        return False
+    try:
+        shutil.rmtree(target)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise JsonStorageError(f"Cannot remove storage folder {target.name!r}") from error
+    try:
+        _fsync_directory(target.parent)
+    except OSError as error:
+        raise JsonStorageError(f"Cannot sync deletion of storage folder {target.name!r}") from error
+    return True
 
 
 def _validate_existing_components(

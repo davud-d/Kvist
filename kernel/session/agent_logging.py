@@ -11,6 +11,7 @@ from kernel.session.durable_json import (
     JsonStorageError,
     create_json_object,
     delete_json_object,
+    delete_private_tree,
     exclusive_storage_lock,
     list_json_object_entries,
     read_json_object,
@@ -104,6 +105,21 @@ def get_exchange_path(self, session_name: str) -> Path:
     if not is_valid_session_name(session_name):
         raise ValueError(f"Invalid session name: {session_name!r}")
     return session_root(self) / ".kvist" / "sessions" / f"{session_name}.exchanges.jsonl"
+
+
+def get_compaction_path(self, session_name: str) -> Path:
+    """The folder the originals of the session's compactions are archived in; its lifecycle is the session's own."""
+    if not is_valid_session_name(session_name):
+        raise ValueError(f"Invalid session name: {session_name!r}")
+    return validate_storage_directory(
+        session_root(self) / ".kvist" / "compact" / session_name,
+        session_root(self),
+    )
+
+
+def _delete_compaction_archives(self, session: str) -> None:
+    """Cut pieces of a conversation are part of it: they go when it goes."""
+    delete_private_tree(get_compaction_path(self, session), boundary=session_root(self))
 
 
 def _delete_conversations(self, session: str) -> None:
@@ -369,6 +385,7 @@ def create_session(self, session: str, fields: dict[str, Any] | None = None) -> 
         # replayed into this one, nor a conversation continued.
         delete_journal(get_journal_path(self, session), session_root(self))
         _delete_conversations(self, session)
+        _delete_compaction_archives(self, session)
     return created
 
 
@@ -476,6 +493,9 @@ def delete_session(self, name: str) -> bool:
     if name == getattr(self, "current_session", "default"):
         raise ValueError(f"Cannot delete the active session {name!r}")
     path = get_state_path(self, name)
+    # First: an archive that cannot be removed is an error with the session still listed, so the
+    # person can try again; once the document is gone nothing names the session any more.
+    _delete_compaction_archives(self, name)
     removed = delete_json_object(path, boundary=session_root(self))
     delete_journal(get_journal_path(self, name), session_root(self))
     _delete_conversations(self, name)
@@ -530,6 +550,7 @@ def reset_session(self) -> None:
     # without its display log, never a reset session that still shows its old feed.
     delete_journal(get_journal_path(self, session), session_root(self))
     _delete_conversations(self, session)
+    _delete_compaction_archives(self, session)
     _delete_session_attachments(self, session)
     _write_json_object(
         get_state_path(self, session),

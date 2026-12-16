@@ -504,8 +504,12 @@ payloads). It goes with its session: `delete` and `reset` remove it, and
 is redacted like the rest of the session and capped at 8 MiB, the oldest whole
 exchanges being cut out after the first two messages. When the run compacts its
 conversation (a cheap model cuts what is no longer needed, the originals go to
-`.kvist/compact/`), the file is written again whole from the compacted
-conversation. A user message the runtime itself wrote (an extra instruction, a
+`.kvist/compact/<name>/`), the file is written again whole from the compacted
+conversation. That folder is part of the session too: `delete` and `reset`
+remove it with everything in it (links inside are removed as links, never
+followed), and `create` removes one left under the same name. A folder that
+cannot be removed is an error and the session stays listed, so the call can be
+repeated. A user message the runtime itself wrote (an extra instruction, a
 job's news, a compaction note) carries the private key `kvist_runtime`; it is
 never sent to a provider, and a message without it is the person's.
 

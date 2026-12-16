@@ -224,6 +224,20 @@ def seed_workspace(workspace: Path) -> None:
     for name in ("goal-first", "interrupted", "titled", "ghost"):
         (sessions / f"{name}.native.jsonl").write_text(conversation, encoding="utf-8")
         (sessions / f"{name}.exchanges.jsonl").write_text(conversation, encoding="utf-8")
+    # The originals a compaction cut out of a conversation: they go with their session, nested files and links included.
+    # A link inside an archive must be removed as a link: what it points at is not the archive's.
+    kept = workspace / ".kvist" / "keep"
+    (kept / "folder").mkdir(parents=True)
+    (kept / "file.txt").write_text("not an archive", encoding="utf-8")
+    (kept / "folder" / "inside.txt").write_text("not an archive", encoding="utf-8")
+    for name in ("goal-first", "interrupted", "titled", "ghost"):
+        archive = workspace / ".kvist" / "compact" / name / "c1"
+        (archive / "nested").mkdir(parents=True)
+        (archive / "1.txt").write_text("#1 output\n\ncut text", encoding="utf-8")
+        (archive / "index.txt").write_text("1: cut", encoding="utf-8")
+        (archive / "nested" / "2.txt").write_text("deeper", encoding="utf-8")
+        (archive / "to-file").symlink_to(kept / "file.txt")
+        (archive / "nested" / "to-folder").symlink_to(kept / "folder", target_is_directory=True)
     _write_json(workspace / ".kvist" / "active_session.json", {"session": "titled", "updated_at": 5.0})
 
     attachments = workspace / ".kvist" / "attachments"
@@ -381,6 +395,12 @@ def test_a_workspace_with_every_kind_of_session_is_changed_identically(tmp_path,
             assert not (kvist / "sessions" / f"{gone}.exchanges.jsonl").exists(), gone
         assert (kvist / "sessions" / "titled.native.jsonl").exists()
         assert (kvist / "sessions" / "titled.exchanges.jsonl").exists()
+        # The same for the originals cut out of it; what a link inside pointed at stays.
+        for gone in ("goal-first", "ghost", "interrupted"):
+            assert not (kvist / "compact" / gone).exists(), gone
+        assert (kvist / "compact" / "titled" / "c1" / "nested" / "2.txt").is_file()
+        assert (kvist / "keep" / "file.txt").read_text(encoding="utf-8") == "not an archive"
+        assert (kvist / "keep" / "folder" / "inside.txt").read_text(encoding="utf-8") == "not an archive"
 
 
 def test_a_new_session_does_not_continue_the_conversation_left_under_its_name(tmp_path, binary):
@@ -389,6 +409,10 @@ def test_a_new_session_does_not_continue_the_conversation_left_under_its_name(tm
         sessions.mkdir(parents=True)
         (sessions / "alpha.native.jsonl").write_text('{"i":0}\n', encoding="utf-8")
         (sessions / "beta.native.jsonl").write_text('{"i":0}\n', encoding="utf-8")
+        for name in ("alpha", "beta"):
+            archive = workspace / ".kvist" / "compact" / name / "c1"
+            archive.mkdir(parents=True)
+            (archive / "1.txt").write_text("cut", encoding="utf-8")
 
     def script(workspace: Path, op: SessionOp) -> list:
         return [op(workspace, "create", "alpha"), op(workspace, "status")]
@@ -399,6 +423,9 @@ def test_a_new_session_does_not_continue_the_conversation_left_under_its_name(tm
         sessions = tmp_path / label / "work" / ".kvist" / "sessions"
         assert not (sessions / "alpha.native.jsonl").exists()
         assert (sessions / "beta.native.jsonl").exists()
+        # An archive left under the name is not the new session's either.
+        assert not (sessions.parent / "compact" / "alpha").exists()
+        assert (sessions.parent / "compact" / "beta" / "c1" / "1.txt").exists()
 
 
 @pytest.mark.parametrize("marker", ["{broken", {"session": "gone"}, {"session": 7}, []])

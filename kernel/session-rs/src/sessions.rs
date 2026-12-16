@@ -62,6 +62,20 @@ fn native_path(workspace: &Path, name: &str) -> Result<PathBuf> {
     durable::validate_storage_path(&sessions_folder(workspace).join(format!("{name}{NATIVE_SUFFIX}")), workspace)
 }
 
+/// The folder the originals of the session's compactions are archived in; its lifecycle is the session's own.
+fn compaction_path(workspace: &Path, name: &str) -> Result<PathBuf> {
+    if !is_valid_name(name) {
+        return Err(invalid_name(name));
+    }
+    durable::validate_storage_directory(&workspace.join(".kvist").join("compact").join(name), workspace)
+}
+
+/// Cut pieces of a conversation are part of it: they go when it goes.
+fn delete_compaction_archives(workspace: &Path, session: &str) -> Result<()> {
+    durable::delete_private_tree(&compaction_path(workspace, session)?, workspace)?;
+    Ok(())
+}
+
 fn delete_conversations(workspace: &Path, session: &str) -> Result<()> {
     journal::delete_native_conversation(&native_path(workspace, session)?, workspace)?;
     journal::delete_journal(&state_path(workspace, session)?.with_extension("exchanges.jsonl"), workspace)?;
@@ -275,6 +289,7 @@ pub fn create(workspace: &Path, session: &str) -> Result<bool> {
         // replayed into this one, nor a conversation continued.
         journal::delete_journal(&journal_path(workspace, session)?, workspace)?;
         delete_conversations(workspace, session)?;
+        delete_compaction_archives(workspace, session)?;
     }
     Ok(created)
 }
@@ -284,6 +299,9 @@ pub fn delete(workspace: &Path, name: &str, current: &str) -> Result<bool> {
     if name == current {
         return Err(OpError::Invalid(format!("Cannot delete the active session {}", pytext::repr(name))));
     }
+    // First: an archive that cannot be removed is an error with the session still listed, so the
+    // person can try again; once the document is gone nothing names the session any more.
+    delete_compaction_archives(workspace, name)?;
     let removed = durable::delete_json_object(&state_path(workspace, name)?, workspace)?;
     journal::delete_journal(&journal_path(workspace, name)?, workspace)?;
     delete_conversations(workspace, name)?;
@@ -310,6 +328,7 @@ pub fn reset(workspace: &Path, session: &str) -> Result<()> {
     // without its display log, never a reset session that still shows its old feed.
     journal::delete_journal(&journal_path(workspace, session)?, workspace)?;
     delete_conversations(workspace, session)?;
+    delete_compaction_archives(workspace, session)?;
     attachments::delete_session(workspace, session)?;
     durable::write_json_object(&state_path(workspace, session)?, &empty_document(session)?, workspace)?;
     save_active(workspace, session)
@@ -356,6 +375,8 @@ pub fn discard_if_empty(workspace: &Path, session: &str, current: &str) -> Resul
 mod tests {
     use super::*;
     use crate::json;
+    #[cfg(unix)]
+    use std::fs;
 
     fn object(text: &str) -> Object {
         match json::parse(text) {
@@ -379,6 +400,34 @@ mod tests {
         assert!(native_path(workspace, "a.native").is_err());
         assert_eq!(NATIVE_SUFFIX, ".native.jsonl");
         assert_ne!(NATIVE_SUFFIX, JOURNAL_SUFFIX);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_archive_goes_with_nested_files_and_links_are_not_followed() {
+        let base = std::env::temp_dir().join(format!("kvist-archive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let workspace = base.join("work");
+        let archive = workspace.join(".kvist/compact/alpha/c1/deeper");
+        fs::create_dir_all(&archive).unwrap();
+        fs::write(archive.join("1.txt"), "cut").unwrap();
+        let outside = base.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), "mine").unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join(".kvist/compact/alpha/c1/link")).unwrap();
+
+        delete_compaction_archives(&workspace, "alpha").unwrap();
+        assert!(!workspace.join(".kvist/compact/alpha").exists());
+        assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "mine");
+        // Nothing there: quiet.
+        delete_compaction_archives(&workspace, "alpha").unwrap();
+        assert!(delete_compaction_archives(&workspace, "Bad Name").is_err());
+
+        // A session folder that is itself a link is refused, and its target is left alone.
+        std::os::unix::fs::symlink(&outside, workspace.join(".kvist/compact/beta")).unwrap();
+        assert!(matches!(delete_compaction_archives(&workspace, "beta"), Err(OpError::Security(_))));
+        assert!(outside.join("keep.txt").exists());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
