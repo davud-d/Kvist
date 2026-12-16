@@ -612,7 +612,7 @@ function header({ t, home, rail, label = t.meta.title }) {
       <a class="lang" href="${esc(t.other.dir)}" lang="${esc(t.other.lang)}"
          hreflang="${esc(t.other.lang)}" aria-label="${esc(t.other.name)}">${esc(t.other.label)}</a>
       <a class="icon-btn" href="${REPO}" aria-label="${esc(t.nav.repo)}">${GITHUB}</a>
-      <a class="btn btn-sm not-phone" href="${esc(t.dir)}#install">${esc(t.nav.cta)}</a>
+      <a class="btn btn-quiet btn-sm not-phone" href="${esc(t.dir)}#install">${esc(t.nav.cta)}</a>
     </div>
   </div>
 </header>`;
