@@ -311,8 +311,9 @@ def build_role_system_prompt(
         base = f"{base}\n\n{tag_sections(_load_extensions_section())}"
         if _works_persistently(self.config):
             base = f"{base}\n\n{tag_sections(_load_persistent_section())}"
+    from kernel.vision.media import media_instruction
     from kernel.vision.vision import vision_instruction
-    base = f"{base}\n\n{tagged('vision', vision_instruction(self))}"
+    base = f"{base}\n\n{tagged('vision', vision_instruction(self))}\n\n{tagged('media', media_instruction(self))}"
     # Read from the session root, not the executor's workspace: a best-of executor
     # works in a git worktree that has no instruction file, and every executor
     # has to carry the same text.

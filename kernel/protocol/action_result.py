@@ -68,6 +68,10 @@ def _summary(
 
 def _ok_summary(action_type: str, args: dict[str, Any], data: dict[str, Any]) -> str:
     if action_type == "read_file":
+        if data.get("audio"):
+            return "Listened to audio"
+        if data.get("video"):
+            return "Watched video"
         suffix = " (truncated)" if data.get("truncated") else ""
         if "total_lines" in data:
             return f"Read lines {data['start_line']}-{data['end_line']} of {data['total_lines']}{suffix}"

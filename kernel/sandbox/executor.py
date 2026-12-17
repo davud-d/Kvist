@@ -1378,10 +1378,18 @@ class SafeExecutor:
             raise ExecutorError(f"Not a file: {path}")
 
         version = self._read_version(target)
+        from kernel.vision.media import AUDIO_SUFFIXES, VIDEO_SUFFIXES
         from kernel.vision.vision import IMAGE_SUFFIXES
-        if target.suffix.lower() in IMAGE_SUFFIXES:
+        suffix = target.suffix.lower()
+        if suffix in IMAGE_SUFFIXES:
             content, truncated = self._safe_read_image(target), False
             read_data = {"content": content, "truncated": truncated, "image": True}
+        elif suffix in AUDIO_SUFFIXES:
+            content, truncated = self._safe_read_audio(target), False
+            read_data = {"content": content, "truncated": truncated, "audio": True}
+        elif suffix in VIDEO_SUFFIXES:
+            content, truncated = self._safe_read_video(target), False
+            read_data = {"content": content, "truncated": truncated, "video": True}
         elif start_line is None and end_line is None:
             content, truncated = self._safe_read_text(target, archive=archive is not None)
             read_data: dict[str, Any] = {"content": content, "truncated": truncated}
@@ -1403,6 +1411,7 @@ class SafeExecutor:
         )
 
     def _read_multiple_files(self, paths: list[str]) -> ExecutionResult:
+        from kernel.vision.media import AUDIO_SUFFIXES, VIDEO_SUFFIXES
         files: list[dict[str, Any]] = []
         for path in paths:
             # Policy violations still raise: they fail the whole call, a missing file does not.
@@ -1414,7 +1423,22 @@ class SafeExecutor:
                 files.append({"path": path, "error": "File not found"})
                 continue
             version = self._read_version(target)
-            content, truncated = self._safe_read_text(target)
+            suffix = target.suffix.lower()
+            if suffix in AUDIO_SUFFIXES or suffix in VIDEO_SUFFIXES:
+                # Symlink escapes still raise as policy violations; model/media failures stay per-file.
+                canonical = self._canonical_read_target(target)
+                try:
+                    content = (
+                        self._safe_read_audio(canonical)
+                        if suffix in AUDIO_SUFFIXES
+                        else self._safe_read_video(canonical)
+                    )
+                except ExecutorError as error:
+                    files.append({"path": path, "error": str(error)})
+                    continue
+                truncated = False
+            else:
+                content, truncated = self._safe_read_text(target)
             self._finish_read(path, target, version)
             files.append(
                 {
@@ -1425,7 +1449,9 @@ class SafeExecutor:
             )
 
         if files and all("error" in item for item in files):
-            raise ExecutorError("File not found: " + ", ".join(paths))
+            if all(item["error"] == "File not found" for item in files):
+                raise ExecutorError("File not found: " + ", ".join(paths))
+            raise ExecutorError("; ".join(f"{item['path']}: {item['error']}" for item in files))
 
         return ExecutionResult(
             ok=True,
@@ -4105,10 +4131,44 @@ class SafeExecutor:
             raise ExecutorError(f"Cannot read image: {target.name}: {error}") from error
         return reader([image])
 
+    def _safe_read_audio(self, target: Path) -> str:
+        from kernel.vision.media import MediaReadError
+        target = self._canonical_read_target(target)
+        reader = getattr(self, "audio_reader", None)
+        if reader is None:
+            raise ExecutorError(
+                "Audio input is unavailable in this environment / Восприятие звука недоступно. "
+                "Audio files cannot be read as text."
+            )
+        try:
+            return reader(target)
+        except (MediaReadError, OSError, ValueError) as error:
+            raise ExecutorError(str(error)) from error
+
+    def _safe_read_video(self, target: Path) -> str:
+        from kernel.vision.media import MediaReadError
+        target = self._canonical_read_target(target)
+        reader = getattr(self, "video_reader", None)
+        if reader is None:
+            raise ExecutorError(
+                "Video input is unavailable in this environment / Восприятие видео недоступно. "
+                "Video files cannot be read as text."
+            )
+        try:
+            return reader(target)
+        except (MediaReadError, OSError, ValueError) as error:
+            raise ExecutorError(str(error)) from error
+
     def _safe_read_text(self, target: Path, *, archive: bool = False) -> tuple[str, bool]:
+        from kernel.vision.media import AUDIO_SUFFIXES, VIDEO_SUFFIXES
         from kernel.vision.vision import IMAGE_SUFFIXES
-        if target.suffix.lower() in IMAGE_SUFFIXES:
+        suffix = target.suffix.lower()
+        if suffix in IMAGE_SUFFIXES:
             return self._safe_read_image(target), False
+        if suffix in AUDIO_SUFFIXES:
+            return self._safe_read_audio(target), False
+        if suffix in VIDEO_SUFFIXES:
+            return self._safe_read_video(target), False
         target = self._canonical_read_target(target, archive=archive)
         size = target.stat().st_size
         try:

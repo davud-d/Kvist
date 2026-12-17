@@ -24,6 +24,8 @@ DEEPSEEK_PRO = {"id": "deepseek-v4-pro", "object": "model", "context_window": 10
 OPENROUTER = {"id": "qwen/qwen3.6-27b", "context_length": 262144,
               "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
               "top_provider": {"context_length": 131072, "max_completion_tokens": 32768}}
+OPENROUTER_AV = {"id": "google/gemini-3.8-flash", "context_length": 1048576,
+                 "architecture": {"input_modalities": ["text", "image", "audio", "video"], "output_modalities": ["text"]}}
 ANTHROPIC = {"id": "claude-opus-5-5", "type": "model", "max_input_tokens": 1000000, "max_tokens": 128000,
              "capabilities": {"image_input": {"supported": True}, "pdf_input": {"supported": True}}}
 VLLM = {"id": "local/coder", "object": "model", "max_model_len": 65536}
@@ -31,9 +33,10 @@ BARE = {"id": "gpt-6.2-sol", "object": "model", "owned_by": "openai"}
 
 
 @pytest.mark.parametrize(("entry", "expected"), [
-    (DEEPSEEK, ModelFacts(context_window=1048576, sees_images=True)),
-    (DEEPSEEK_PRO, ModelFacts(context_window=1048576, sees_images=False)),
-    (OPENROUTER, ModelFacts(context_window=262144, sees_images=True)),
+    (DEEPSEEK, ModelFacts(context_window=1048576, sees_images=True, hears_audio=False, sees_video=False)),
+    (DEEPSEEK_PRO, ModelFacts(context_window=1048576, sees_images=False, hears_audio=False, sees_video=False)),
+    (OPENROUTER, ModelFacts(context_window=262144, sees_images=True, hears_audio=False, sees_video=False)),
+    (OPENROUTER_AV, ModelFacts(context_window=1048576, sees_images=True, hears_audio=True, sees_video=True)),
     (ANTHROPIC, ModelFacts(context_window=1000000, sees_images=True)),
     (VLLM, ModelFacts(context_window=65536, sees_images=None)),
     (BARE, ModelFacts()),
@@ -52,7 +55,10 @@ def test_sdk_objects_keep_the_extra_fields():
 
     # The SDK builds list items unvalidated, so DeepSeek's entry without "created" still arrives.
     item = Model.construct(**DEEPSEEK)
-    assert parse_entry(item) == ("deepseek-flash", ModelFacts(context_window=1048576, sees_images=True))
+    assert parse_entry(item) == (
+        "deepseek-flash",
+        ModelFacts(context_window=1048576, sees_images=True, hears_audio=False, sees_video=False),
+    )
 
 
 def test_discovery_records_facts_per_provider(monkeypatch):

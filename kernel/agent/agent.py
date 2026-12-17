@@ -282,8 +282,11 @@ class LocalAgent:
         # Counts every model call of the session; restore_session_document replaces it per session.
         self._usage_totals = UsageTotals()
         self.config = config or AgentConfig()
+        from kernel.vision.media import describe_audio, describe_video
         from kernel.vision.vision import describe_images
         self.executor.image_reader = lambda images: describe_images(self, images, self._state.user_goal)
+        self.executor.audio_reader = lambda path: describe_audio(self, path, self._state.user_goal)
+        self.executor.video_reader = lambda path: describe_video(self, path, self._state.user_goal)
         self._cache: dict[str, str] = {}
         self._state = RunState()
         # Set from any thread (e.g. a transport reader) to stop the current

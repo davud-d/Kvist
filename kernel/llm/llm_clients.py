@@ -39,7 +39,7 @@ from kernel.sandbox.redaction import redact_text
 _SDK_IMPORT_LOCK = threading.Lock()
 # Each SDK with the resource modules its client imports on first use, so no client import races the preload.
 _SDK_MODULES: dict[str, tuple[str, ...]] = {
-    "openai": ("openai", "openai.resources.chat", "openai.resources.models", "openai.resources.responses"),
+    "openai": ("openai", "openai.resources.chat", "openai.resources.files", "openai.resources.models", "openai.resources.responses"),
     "anthropic": ("anthropic", "anthropic.resources.messages", "anthropic.resources.models"),
 }
 

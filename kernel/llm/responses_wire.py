@@ -54,12 +54,38 @@ def _call_item(call: dict, namespace: str | None) -> dict:
             "name": name, "arguments": call["function"]["arguments"]}
 
 
+_AUDIO_FORMAT_MIME: dict[str, str] = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "m4a": "audio/mp4",
+    "ogg": "audio/ogg",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
+    "opus": "audio/opus",
+    "aiff": "audio/aiff",
+    "aif": "audio/aiff",
+    "webm": "audio/webm",
+    "wma": "audio/x-ms-wma",
+}
+
+
 def _content_part(part: dict, role: str) -> dict:
-    if part.get("type") == "text":
+    kind = part.get("type")
+    if kind == "text":
         return {"type": "output_text" if role == "assistant" else "input_text", "text": part["text"]}
-    if part.get("type") == "image_url":
+    if kind == "image_url":
         image = part["image_url"]
         return {"type": "input_image", "image_url": image["url"], "detail": image.get("detail", "auto")}
+    if kind == "input_audio":
+        if part.get("audio_url"):
+            return {"type": "input_audio", "audio_url": part["audio_url"]}
+        if part.get("file_id"):
+            return {"type": "input_audio", "file_id": part["file_id"]}
+        audio = part.get("input_audio")
+        if isinstance(audio, dict) and audio.get("data") and audio.get("format"):
+            fmt = str(audio["format"]).lower()
+            mime = _AUDIO_FORMAT_MIME.get(fmt, f"audio/{fmt}")
+            return {"type": "input_audio", "audio_url": f"data:{mime};base64,{audio['data']}"}
     raise ValueError("The Responses API does not support this message content type")
 
 
@@ -165,8 +191,9 @@ def _request(kwargs: dict) -> dict:
         request["reasoning"] = {"effort": kwargs["reasoning_effort"], "summary": "auto"}
     if kwargs.get("response_format"):
         request["text"] = {"format": kwargs["response_format"]}
-    if kwargs.get("max_tokens"):
-        request["max_output_tokens"] = kwargs["max_tokens"]
+    max_output = kwargs.get("max_tokens") or kwargs.get("max_completion_tokens")
+    if max_output:
+        request["max_output_tokens"] = max_output
     if kwargs.get("tools"):
         request["tools"] = [{"type": "function", "strict": False, **tool["function"]} for tool in kwargs["tools"]]
     choice = kwargs.get("tool_choice")

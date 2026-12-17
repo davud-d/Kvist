@@ -29,6 +29,8 @@ from typing import Any
 class ModelFacts:
     context_window: int | None = None
     sees_images: bool | None = None
+    hears_audio: bool | None = None
+    sees_video: bool | None = None
 
 
 _FACTS: dict[tuple[str, str], ModelFacts] = {}
@@ -63,17 +65,17 @@ def _window(entry: dict[str, Any]) -> int | None:
     return None
 
 
-def _sees_images(entry: dict[str, Any]) -> bool | None:
+def _has_modality(entry: dict[str, Any], modality: str, capability_key: str) -> bool | None:
     capabilities = entry.get("capabilities")
-    if isinstance(capabilities, dict) and isinstance(capabilities.get("image_input"), dict):
-        supported = capabilities["image_input"].get("supported")
+    if isinstance(capabilities, dict) and isinstance(capabilities.get(capability_key), dict):
+        supported = capabilities[capability_key].get("supported")
         if isinstance(supported, bool):
             return supported
     architecture = entry.get("architecture")
     for modalities in (entry.get("input_modalities"),
                        architecture.get("input_modalities") if isinstance(architecture, dict) else None):
         if isinstance(modalities, list):
-            return "image" in modalities
+            return modality in modalities
     return None
 
 
@@ -83,7 +85,12 @@ def parse_entry(item: Any) -> tuple[str, ModelFacts] | None:
     model_id = str(entry.get("id") or getattr(item, "id", "") or "").strip()
     if not model_id:
         return None
-    return model_id, ModelFacts(context_window=_window(entry), sees_images=_sees_images(entry))
+    return model_id, ModelFacts(
+        context_window=_window(entry),
+        sees_images=_has_modality(entry, "image", "image_input"),
+        hears_audio=_has_modality(entry, "audio", "audio_input"),
+        sees_video=_has_modality(entry, "video", "video_input"),
+    )
 
 
 def remember(provider: str, items: Any) -> None:
@@ -100,16 +107,31 @@ def remember(provider: str, items: Any) -> None:
 def snapshot(provider: str, models: list[str]) -> dict[str, dict[str, Any]]:
     """The recorded facts of ``models``, as JSON for ``restore``."""
     found = {model: _FACTS.get((provider, model)) for model in models}
-    return {model: {"context_window": fact.context_window, "sees_images": fact.sees_images} for model, fact in found.items() if fact}
+    return {
+        model: {
+            "context_window": fact.context_window,
+            "sees_images": fact.sees_images,
+            "hears_audio": fact.hears_audio,
+            "sees_video": fact.sees_video,
+        }
+        for model, fact in found.items()
+        if fact
+    }
+
+
+def _optional_bool(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def restore(provider: str, stored: Any) -> None:
     """Record the facts a ``snapshot`` kept."""
     for model, entry in _as_dict(stored).items():
-        sees = _as_dict(entry).get("sees_images")
+        data = _as_dict(entry)
         _FACTS[(provider, model)] = ModelFacts(
-            context_window=_positive_int(_as_dict(entry).get("context_window")),
-            sees_images=sees if isinstance(sees, bool) else None,
+            context_window=_positive_int(data.get("context_window")),
+            sees_images=_optional_bool(data.get("sees_images")),
+            hears_audio=_optional_bool(data.get("hears_audio")),
+            sees_video=_optional_bool(data.get("sees_video")),
         )
 
 
