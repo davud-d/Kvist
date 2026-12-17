@@ -277,7 +277,7 @@ fn kind_word(kind: &str) -> &str {
 }
 
 fn row(line: Line<'static>, target: Option<usize>) -> Row {
-    Row { line, x: 0, fill: None, target, spin: false, context: false }
+    Row { line, x: 0, fill: None, target, spin: false, context: false, block: None }
 }
 
 /// A line under a mark, wrapped with its continuation lines under the text.
@@ -322,7 +322,7 @@ fn running(rows: &mut Vec<Row>, index: usize, block: &Compaction, width: u16, pa
     let room = usize::from(width).saturating_sub("⠋ ".width() + clock.width());
     let title = fit(&format!("{}{}", block.running_title(), g.ellipsis), room.max(1), false);
     let line = Line::from(vec![Span::styled("⠋ ", white), Span::styled(title, white), Span::styled(clock, Style::default().fg(palette.gray))]);
-    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: true, context: false });
+    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: true, context: false, block: None });
     let detail = Style::default().fg(palette.gray);
     marked(rows, &format!("  {} ", g.nested), &[(block.running_detail(), detail)], width, None);
 }
@@ -341,7 +341,7 @@ fn finished(rows: &mut Vec<Row>, index: usize, block: &Compaction, width: u16, p
     if reads_context {
         let open = [(format!("{} ", g.pointer), Style::default().fg(palette.white)), (strings().compact_read_context.to_string(), gray)];
         for line in wrap(&open, usize::from(width), &[("  ".to_string(), gray)], &[("    ".to_string(), gray)]) {
-            rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: true });
+            rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: true, block: None });
         }
     }
     items(rows, block, width, palette);
@@ -479,7 +479,7 @@ mod tests {
     }
 
     fn layout(session: &Session, width: u16) -> Vec<Row> {
-        crate::chat::layout(session, width, &Palette::new(Depth::True))
+        crate::chat::layout(session, width, &Palette::new(Depth::True), Instant::now())
     }
 
     fn feed(session: &mut Session, events: &[Value]) {

@@ -161,12 +161,14 @@ pub struct App {
     pub last_key: Instant,
     pub mouse: Option<(u16, u16)>,
     pub hits: Vec<(Rect, Hit)>,
+    /// The streaming code blocks as drawn, so the wheel over one scrolls it and not the conversation.
+    pub block_hits: Vec<(Rect, usize)>,
     /// The input's right-click menu: the point it was opened at, while it is open.
     pub context: Option<(u16, u16)>,
     /// Where the input was last drawn, so a click can be told to land on it.
     pub input_area: Option<Rect>,
     pub rows: Vec<Row>,
-    pub layout_key: (u64, u16),
+    pub layout_key: (u64, u16, u64),
     pub typewriter: Typewriter,
     /// Rows from the bottom of the conversation.
     pub scroll: usize,
@@ -238,10 +240,11 @@ impl App {
             last_key: now,
             mouse: None,
             hits: Vec::new(),
+            block_hits: Vec::new(),
             context: None,
             input_area: None,
             rows: Vec::new(),
-            layout_key: (u64::MAX, 0),
+            layout_key: (u64::MAX, 0, 0),
             typewriter: Typewriter::default(),
             scroll: 0,
             sidebar_scroll: crate::sidebar::Scroll::default(),
@@ -402,6 +405,7 @@ impl App {
             let log = self.core.as_ref().map(|c| c.log.display().to_string()).unwrap_or_default();
             self.core = None;
             self.session.busy = false;
+            self.session.finish_streams(now);
             self.session.abandon_compaction(strings().core_gone);
             let text = format!("{}: {why} ({log})", strings().core_gone);
             self.session.items.push(Item::Note { text: text.clone(), tone: crate::state::Tone::Error });
@@ -422,7 +426,7 @@ impl App {
                         self.viewer = None;
                     }
                     self.sidebar_scroll = Default::default();
-                    self.layout_key = (u64::MAX, 0);
+                    self.layout_key = (u64::MAX, 0, 0);
                     self.scroll = 0;
                     self.history = self.core.as_ref().map(|core| core.history(&name));
                 }
@@ -822,6 +826,16 @@ impl App {
             return;
         }
         if self.context.is_none() && self.session.asks.is_empty() && self.sidebar_scroll.wheel(x, y, up) {
+            return;
+        }
+        if let Some(&(_, index)) = self.block_hits.iter().find(|(rect, _)| rect.contains(Position { x, y })) {
+            let moved = match self.session.items.get_mut(index) {
+                Some(Item::Tool(tool)) => tool.stream.as_mut().is_some_and(|block| block.scroll(up)),
+                _ => false,
+            };
+            if moved {
+                self.session.revision += 1;
+            }
             return;
         }
         self.scroll = step(self.scroll);
@@ -1578,15 +1592,21 @@ fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>
     let mut next_frame = Instant::now();
     while !app.quit {
         let now = Instant::now();
+        app.session.tick(now);
         let answered = app.poll_core(now);
         app.prepare_dialog();
         if answered || now >= next_frame {
             draw_frame(terminal, app)?;
             app.flush_title()?;
             let drawn_at = Instant::now();
-            next_frame = app.winter.next_frame(drawn_at).unwrap_or_else(|| {
+            let mut next = app.winter.next_frame(drawn_at).unwrap_or_else(|| {
                 now + if app.focused { FRAME } else { Duration::from_millis(250) }
             });
+            // A streaming block opening or folding moves at a smoother beat than the backdrop.
+            if app.focused && app.session.streaming_moves(drawn_at) {
+                next = next.min(drawn_at + Duration::from_millis(33));
+            }
+            next_frame = next;
         }
         let wait = next_frame.saturating_duration_since(Instant::now()).min(CORE_POLL);
         if event::poll(wait)? {
@@ -2140,7 +2160,7 @@ mod tests {
     fn a_drag_in_the_conversation_selects_text_as_it_reads() {
         let mut app = app();
         app.session.apply(&json!({"type": "message", "markdown": "first line\n\nsecond line"}), Instant::now(), false);
-        app.rows = crate::chat::layout(&app.session, 40, &app.palette);
+        app.rows = crate::chat::layout(&app.session, 40, &app.palette, Instant::now());
         app.chat_area = Some(Rect::new(10, 2, 40, 20));
         let now = Instant::now();
         app.mouse_down(16, 2, now);
@@ -2158,7 +2178,7 @@ mod tests {
     fn two_clicks_select_a_word() {
         let mut app = app();
         app.session.apply(&json!({"type": "message", "markdown": "open src/main.rs now"}), Instant::now(), false);
-        app.rows = crate::chat::layout(&app.session, 40, &app.palette);
+        app.rows = crate::chat::layout(&app.session, 40, &app.palette, Instant::now());
         app.chat_area = Some(Rect::new(0, 0, 40, 10));
         let now = Instant::now();
         app.mouse_down(8, 0, now);
@@ -2232,6 +2252,24 @@ mod tests {
         assert_eq!(app.menu().first().map(|c| c.name.as_str()), Some("/new"));
         app.on_key(key(KeyCode::Up), Instant::now());
         assert_eq!(app.chosen(), app.menu().len() - 1, "up from the first row goes round to the last");
+    }
+
+    #[test]
+    fn the_wheel_over_a_streamed_write_scrolls_the_block_and_not_the_conversation() {
+        let mut app = app();
+        let past = Instant::now() - Duration::from_secs(1);
+        let code: String = (1..=40).map(|n| format!("v{n} = {n}\n")).collect();
+        app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": code}), past);
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let (rect, index) = app.block_hits.first().copied().expect("the block is on screen");
+        assert_eq!(index, 0);
+        app.wheel(rect.x + 2, rect.y, true);
+        let Some(Item::Tool(tool)) = app.session.items.get(0) else { panic!("the call row") };
+        assert_eq!(tool.stream.as_ref().map(|b| b.up), Some(3));
+        assert_eq!(app.scroll, 0, "the conversation did not move");
+        app.wheel(0, 0, true);
+        assert_eq!(app.scroll, 3, "the wheel outside the block scrolls the conversation");
     }
 
     /// Whatever the core sends and however small the window, a frame is drawn without a panic: a

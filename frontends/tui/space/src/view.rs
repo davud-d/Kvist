@@ -216,6 +216,7 @@ impl App {
         let now = Instant::now();
         let screen = frame.area();
         self.hits.clear();
+        self.block_hits.clear();
         self.dialog_area = None;
         // A menu over a field that is not there (a dialog came, the session closed) has nothing to act on.
         if !self.context_ready() {
@@ -393,9 +394,9 @@ impl App {
 
     fn conversation(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
         let session = helpers::shown(&self.session, &self.helpers);
-        let key = (session.revision, area.width);
+        let key = (session.revision, area.width, session.stream_frame(now));
         if self.layout_key != key {
-            self.rows = chat::layout(session, area.width, &self.palette);
+            self.rows = chat::layout(session, area.width, &self.palette, now);
             self.layout_key = key;
         }
         let total = self.rows.len();
@@ -431,6 +432,11 @@ impl App {
             if let Some(target) = row.target {
                 let hit = if row.context { Hit::Context(target) } else { Hit::Item(target) };
                 self.hits.push((Rect::new(area.x, y, area.width, 1), hit));
+            }
+            if let Some(index) = row.block
+                && self.helpers.as_ref().and_then(|h| h.child.as_ref()).is_none()
+            {
+                self.block_hits.push((Rect::new(area.x, y, area.width, 1), index));
             }
         }
         self.paint_selection(buf, area, start, end);

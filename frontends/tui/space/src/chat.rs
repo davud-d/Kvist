@@ -4,6 +4,8 @@
 // row (an icon and what it does), a helper is a Task row with its current
 // call under it, and anything with more to show opens with a click.
 
+use std::time::Instant;
+
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -29,11 +31,13 @@ pub struct Row {
     pub spin: bool,
     /// A click on this row opens the text the context holds (a compaction's), not the item itself.
     pub context: bool,
+    /// The item whose streaming write or edit this row belongs to, for the wheel.
+    pub block: Option<usize>,
 }
 
 impl Row {
     fn plain(line: Line<'static>) -> Row {
-        Row { line, x: 0, fill: None, target: None, spin: false, context: false }
+        Row { line, x: 0, fill: None, target: None, spin: false, context: false, block: None }
     }
 
     fn blank() -> Row {
@@ -60,7 +64,7 @@ fn icon_of(action: &str) -> &'static str {
     }
 }
 
-pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
+pub fn layout(session: &Session, width: u16, palette: &Palette, now: Instant) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut previous: Option<&Item> = None;
     for (index, item) in session.items.iter().enumerate() {
@@ -77,7 +81,7 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
             Item::Said { text, tone, .. } => said(&mut rows, text, *tone, width, palette),
             Item::Thought { text, seconds, open } => thought(&mut rows, index, text, *seconds, *open, width, palette),
             Item::Tool(tool) if tool.typed => typed_rows(&mut rows, index, tool, width, palette),
-            Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette),
+            Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette, now),
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
             Item::Ended { role, task, state, .. } => ended_row(&mut rows, index, role, task, *state, width, palette),
             Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
@@ -100,13 +104,13 @@ fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette, ground
     let outer = (inner + 4) as u16;
     let x = width.saturating_sub(outer);
     let edge = Style::default().fg(ground);
-    rows.push(Row { line: Line::from(Span::styled("▄".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false, context: false });
+    rows.push(Row { line: Line::from(Span::styled("▄".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false, context: false, block: None });
     for line in lines {
         let mut spans = vec![Span::styled("  ", style)];
         spans.extend(line.spans);
-        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, ground)), target: None, spin: false, context: false });
+        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, ground)), target: None, spin: false, context: false, block: None });
     }
-    rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false, context: false });
+    rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false, context: false, block: None });
 }
 
 /// A command the person typed after "!": a terminal's line rather than a bubble, across the column on a raised
@@ -116,7 +120,7 @@ fn shell_line(rows: &mut Vec<Row>, command: &str, width: u16, palette: &Palette)
     let mark = (" ! ".to_string(), ground.fg(palette.shell).add_modifier(Modifier::BOLD));
     let text = (command.trim().to_string(), ground.fg(palette.white));
     for line in wrap(&[text], usize::from(width.saturating_sub(1)), &[mark], &[("   ".into(), ground)]) {
-        rows.push(Row { line, x: 0, fill: Some((width, palette.raised)), target: None, spin: false, context: false });
+        rows.push(Row { line, x: 0, fill: Some((width, palette.raised)), target: None, spin: false, context: false, block: None });
     }
 }
 
@@ -149,7 +153,7 @@ fn typed_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palett
         let lead = if first { hook.clone() } else { pad.clone() };
         first = false;
         for (n, line) in wrap(&[(markdown::keep_indent(&text), style)], usize::from(width), &[lead], std::slice::from_ref(&pad)).into_iter().enumerate() {
-            rows.push(Row { line, x: 0, fill: None, target: if n == 0 { target } else { None }, spin: false, context: false });
+            rows.push(Row { line, x: 0, fill: None, target: if n == 0 { target } else { None }, spin: false, context: false, block: None });
         }
     };
     if earlier > 0 {
@@ -166,7 +170,7 @@ fn typed_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palett
     if running {
         // The spinner stands where the next line will come, so a command that prints nothing still shows it works.
         let x = if first { 2 } else { 4 };
-        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinners[0][0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true, context: false });
+        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinners[0][0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true, context: false, block: None });
         return;
     }
     if lines.is_empty() && tool.run == Run::Done {
@@ -208,7 +212,7 @@ fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, 
     let bar = (format!("{} ", glyphs().thought), Style::default().fg(palette.faint));
     let head = match seconds {
         None => {
-            rows.push(Row { line: Line::from(vec![Span::styled("⠋ ", muted), Span::styled(s.thinking, muted)]), x: 0, fill: None, target: Some(index), spin: true, context: false });
+            rows.push(Row { line: Line::from(vec![Span::styled("⠋ ", muted), Span::styled(s.thinking, muted)]), x: 0, fill: None, target: Some(index), spin: true, context: false, block: None });
             // The last few lines of the thought as it is written.
             // The headings are shown on the line above, one at a time.
             let body: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && heading(l).is_none()).collect();
@@ -224,7 +228,7 @@ fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, 
     };
     let marker = if text.trim().is_empty() { String::new() } else { format!(" {}", if open { glyphs().opened } else { glyphs().closed }) };
     let target = (!text.trim().is_empty()).then_some(index);
-    rows.push(Row { line: Line::from(vec![Span::styled(bar.0.clone(), bar.1), Span::styled(format!("{head}{marker}"), muted)]), x: 0, fill: None, target, spin: false, context: false });
+    rows.push(Row { line: Line::from(vec![Span::styled(bar.0.clone(), bar.1), Span::styled(format!("{head}{marker}"), muted)]), x: 0, fill: None, target, spin: false, context: false, block: None });
     if !open {
         return;
     }
@@ -245,7 +249,7 @@ pub fn duration(seconds: f64) -> String {
     }
 }
 
-fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette: &Palette) {
+fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette: &Palette, now: Instant) {
     let g = glyphs();
     let running = tool.run == Run::Running;
     let text_style = Style::default().fg(if running { palette.white } else { palette.gray });
@@ -273,7 +277,7 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette
     let flat: Vec<(String, Style)> = first.spans.iter().skip(1).map(|s| (s.content.to_string(), s.style)).collect();
     let lines = wrap(&flat, usize::from(width), &[(format!("{icon} "), text_style)], &[("  ".into(), text_style)]);
     for (n, line) in lines.into_iter().enumerate() {
-        rows.push(Row { line, x: 0, fill: None, target: has_more.then_some(index), spin: n == 0 && running, context: false });
+        rows.push(Row { line, x: 0, fill: None, target: has_more.then_some(index), spin: n == 0 && running, context: false, block: None });
     }
     // A running command shows its last lines as they come.
     if running && !tool.output.trim().is_empty() && !tool.open {
@@ -282,20 +286,28 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette
             block_line(rows, line, Style::default().fg(palette.faint), width, palette);
         }
     }
-    if !tool.open {
-        return;
-    }
-    if !tool.input.is_empty() && tool.action == "run_shell" {
-        block_line(rows, &format!("$ {}", tool.input), Style::default().fg(palette.white), width, palette);
-    }
-    if let Some(patch) = &tool.patch {
-        for line in patch.lines() {
-            block_line(rows, line, patch_style(line, palette), width, palette);
+    if tool.open {
+        if !tool.input.is_empty() && tool.action == "run_shell" {
+            block_line(rows, &format!("$ {}", tool.input), Style::default().fg(palette.white), width, palette);
         }
-        return;
+        if let Some(patch) = &tool.patch {
+            for line in patch.lines() {
+                block_line(rows, line, patch_style(line, palette), width, palette);
+            }
+        } else {
+            for line in tool.output.lines() {
+                block_line(rows, line, Style::default().fg(palette.gray), width, palette);
+            }
+        }
     }
-    for line in tool.output.lines() {
-        block_line(rows, line, Style::default().fg(palette.gray), width, palette);
+    stream_rows(rows, index, tool, width, palette, now);
+}
+
+/// The code of a write or edit still being typed, under its call row.
+fn stream_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette: &Palette, now: Instant) {
+    let Some(block) = &tool.stream else { return };
+    for line in block.lines(width, now, palette) {
+        rows.push(Row { line, x: 0, fill: None, target: None, spin: false, context: false, block: Some(index) });
     }
 }
 
@@ -338,13 +350,13 @@ fn agent_rows(rows: &mut Vec<Row>, index: usize, agent: &Agent, width: u16, pale
     let title = format!("{} {} {} {}", titlecase(&agent.role), s.task, g.dash, agent.task.lines().next().unwrap_or(""));
     let lines = wrap(&[(title, main)], usize::from(width), &[(format!("{icon} "), main)], &[("  ".into(), main)]);
     for (n, line) in lines.into_iter().enumerate() {
-        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: n == 0 && running, context: false });
+        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: n == 0 && running, context: false, block: None });
     }
     let detail = Style::default().fg(palette.gray);
     let prefix = format!("  {} ", g.nested);
     let pad = " ".repeat(prefix.width());
     for line in wrap(&[(under_task(agent), detail)], usize::from(width), &[(prefix, detail)], &[(pad, detail)]) {
-        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: false });
+        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: false, block: None });
     }
 }
 
@@ -383,7 +395,7 @@ fn ended_row(rows: &mut Vec<Row>, index: usize, role: &str, task: &str, state: H
     let room = usize::from(width).saturating_sub(head.width());
     let rest = fit(&format!(" · {}", task.lines().next().unwrap_or("")), room, false);
     let line = Line::from(vec![Span::styled(head, Style::default().fg(color)), Span::styled(rest, Style::default().fg(palette.gray))]);
-    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: false });
+    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: false, block: None });
 }
 
 #[cfg(test)]
@@ -405,7 +417,7 @@ mod tests {
         session.apply(&json!({"type": "user", "text": "!seq 12"}), now, false);
         session.apply(&json!({"type": "step", "step": 0, "call_id": "shell-1", "action_type": "run_shell", "action_args": {"command": "seq 12"}, "user_message": ""}), now, false);
         session.apply(&json!({"type": "action_output", "step": 0, "call_id": "shell-1", "output": "1\n2"}), now, false);
-        let running = layout(&session, 40, &palette);
+        let running = layout(&session, 40, &palette, now);
         assert_eq!(running[0].x, 0);
         assert_eq!(running[0].fill, Some((40, palette.raised)));
         assert_eq!(text(&running)[..3], [" ! seq 12".to_string(), format!("  {} 1", glyphs().hook), "    2".to_string()]);
@@ -413,7 +425,7 @@ mod tests {
 
         let output: String = (1..=12).map(|n| format!("{n}\n")).collect();
         session.apply(&json!({"type": "action_result", "step": 0, "call_id": "shell-1", "action_type": "run_shell", "ok": true, "summary": "", "output": output, "exit_code": 0}), now, false);
-        let done = text(&layout(&session, 40, &palette));
+        let done = text(&layout(&session, 40, &palette, now));
         assert_eq!(done.len(), 1 + 10 + 1, "the command, ten lines, and the rest folded");
         assert!(done.last().is_some_and(|row| row.contains("+2")));
     }
@@ -425,7 +437,7 @@ mod tests {
         let now = Instant::now();
         session.apply(&json!({"type": "user", "text": "hello there"}), now, false);
         session.apply(&json!({"type": "message", "markdown": "Hi!"}), now, false);
-        let rows = layout(&session, 60, &palette);
+        let rows = layout(&session, 60, &palette, now);
         assert_eq!(rows[1].x, 60 - 15, "the bubble ends at the right edge");
         assert_eq!(rows[1].fill, Some((15, palette.blue)));
         assert_eq!(text(&rows).last().map(String::as_str), Some("Hi!"));
@@ -440,7 +452,7 @@ mod tests {
             let now = Instant::now();
             session.apply(&json!({"type": "user", "text": "`огонь` **как есть** `"}), now, false);
             session.apply(&json!({"type": "message", "markdown": "`огонь`"}), now, false);
-            let rows = layout(&session, 60, &palette);
+            let rows = layout(&session, 60, &palette, now);
             assert_eq!(text(&rows)[1], "  огонь **как есть** `");
             assert_eq!(text(&rows).last().unwrap(), "огонь");
             for row in [&rows[1], rows.last().unwrap()] {
@@ -455,8 +467,9 @@ mod tests {
     fn an_aside_ends_with_a_grey_summary_mark() {
         let palette = Palette::new(Depth::True);
         let mut session = Session::new();
-        session.apply(&json!({"type": "aside", "aside_id": "a", "text": "checking the tests next", "done": true}), Instant::now(), false);
-        let rows = layout(&session, 60, &palette);
+        let now = Instant::now();
+        session.apply(&json!({"type": "aside", "aside_id": "a", "text": "checking the tests next", "done": true}), now, false);
+        let rows = layout(&session, 60, &palette, now);
         assert_eq!(text(&rows), ["checking the tests next · summary"]);
         assert_eq!(rows[0].line.spans.last().map(|s| s.style.fg), Some(Some(palette.gray)));
     }
@@ -468,13 +481,28 @@ mod tests {
         let now = Instant::now();
         session.apply(&json!({"type": "aside", "aside_id": "a", "text": "opening `src/", "done": false}), now, false);
         session.apply(&json!({"type": "aside", "aside_id": "a", "text": "lib.rs`", "done": false}), now, false);
-        let rows = layout(&session, 24, &palette);
+        let rows = layout(&session, 24, &palette, now);
         assert_eq!(text(&rows), ["opening src/lib.rs", "· summary"]);
         assert!(rows[0].line.spans.iter().any(|span| span.content == "src/lib.rs" && span.style.fg == Some(palette.inline_code)));
         session.apply(&json!({"type": "aside", "aside_id": "a", "text": "### Output\n\n```\nready\n```", "done": true}), now, false);
-        let rows = layout(&session, 24, &palette);
+        let rows = layout(&session, 24, &palette, now);
         assert_eq!(text(&rows), ["Output", "", &format!("{} ready", glyphs().thought), "· summary"]);
         assert!(rows.last().unwrap().line.spans.iter().all(|span| span.style.fg == Some(palette.gray)));
+    }
+
+    #[test]
+    fn a_streamed_write_shows_its_rows_under_the_call() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        let now = Instant::now();
+        let past = now - std::time::Duration::from_secs(1);
+        session.apply(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "app/main.py", "field": "content", "line": 0, "text": "import os\nx = 1\n", "done": false}), past, false);
+        let rows = layout(&session, 60, &palette, now);
+        let texts = text(&rows);
+        assert!(texts[0].contains("Writes app/main.py"), "{texts:?}");
+        assert!(texts[1].contains("app/main.py") && rows[1].block == Some(0), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("import os")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("x = 1")), "{texts:?}");
     }
 
     #[test]
@@ -485,12 +513,12 @@ mod tests {
         session.apply(&json!({"type": "step", "call_id": "h", "action_type": "helper", "action_args": {"op": "start", "role": "reader"}}), now, false);
         session.apply(&json!({"type": "helper", "agent_id": "h1", "state": "running", "task": "map the parser"}), now, false);
         session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "1", "action_type": "read_file", "label": "reads parser.rs"}), now, false);
-        let rows = text(&layout(&session, 60, &palette));
+        let rows = text(&layout(&session, 60, &palette, now));
         assert!(rows[0].ends_with("Reader Task — map the parser"), "{rows:?}");
         assert!(rows[1].contains("↳ Reads parser.rs"), "{rows:?}");
         session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "1", "ok": true}), now, false);
         session.apply(&json!({"type": "helper", "agent_id": "h1", "state": "done"}), now + std::time::Duration::from_secs(12), false);
-        let rows = text(&layout(&session, 60, &palette));
+        let rows = text(&layout(&session, 60, &palette, now));
         assert!(rows[0].starts_with('✓'));
         assert!(rows[1].ends_with("1 toolcall · 12s"), "{rows:?}");
         assert_eq!(rows.last().map(String::as_str), Some("↳ Reader finished · map the parser"), "{rows:?}");

@@ -65,6 +65,12 @@ editing the text or pressing Esc takes that Enter back.
   orange code (bright yellow on 16-colour terminals), bold headings, and grey
   quotes and footnotes. Tables wrap inside each column and become labelled
   records if the columns cannot fit. A grey `· summary` marks the summary.
+- **Writes on the fly**: while the model writes a `write_file` or `append_file`
+  call, or edits with `replace_in_file`, a code block grows under the call's row
+  (old lines with `−` and new ones with `+` for an edit). Two seconds after the
+  call's result it folds away from the bottom up; the wheel over the block scrolls
+  it. It is ordinary text cells and the same colours as the rest of Space, with
+  console fallbacks for every mark.
 - **Helpers**, as OpenCode shows its subagents:
   - each is a Task in the conversation, `Reader Task — what it does`, with `↳`
     the call it makes now under it, then `↳ 3 toolcalls · 12s`; when it ends, a

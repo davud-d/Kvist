@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::code::CodeBlock;
 pub use crate::compaction::Compaction;
 
 /// Steps that end a turn rather than work; their words come with `final`.
@@ -43,6 +44,8 @@ pub struct Tool {
     pub open: bool,
     /// A command the person typed after "!" (the core names its call `shell-…`): it shows as their own line's output.
     pub typed: bool,
+    /// A write or edit still being typed (`call_stream`), drawn under the call row until it folds.
+    pub stream: Option<CodeBlock>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,16 +323,22 @@ impl Session {
             "step" => self.step(event),
             "call_begin" if !ENDINGS.contains(&text("tool").as_str()) && text("tool") != "helper" => {
                 let call = text("call_id");
-                if self.tool_mut(&call).is_none() {
-                    self.items.push(Item::Tool(new_tool(call, text("tool"), label_of(event, &text("tool")), String::new())));
+                let tool = text("tool");
+                let label = label_of(event, &tool);
+                match self.tool_mut(&call) {
+                    // A streaming write already made the row; the core's own words replace the stand-in.
+                    Some(entry) if label != tool => entry.label = label,
+                    Some(_) => {}
+                    None => self.items.push(Item::Tool(new_tool(call, tool, label, String::new()))),
                 }
             }
+            "call_stream" => self.call_stream(event, now, russian),
             "action_output" => {
                 if let Some(tool) = self.tool_mut(&call_id(event)) {
                     tool.output = text("output");
                 }
             }
-            "action_result" => self.result(event),
+            "action_result" => self.result(event, now),
             "helper" => self.helper(event, now),
             "helper_activity" => self.helper_activity(event),
             "helper_reasoning" => self.helper_reasoning(event),
@@ -345,7 +354,7 @@ impl Session {
                 self.items.push(Item::Note { text: note, tone: Tone::Plain });
             }
             "job_notice" => return vec![Effect::Toast(text("text"), false)],
-            "turn_end" => self.end_turn(),
+            "turn_end" => self.end_turn(now),
             "session" => return self.session(event),
             "session_title" if text("session") == self.name || self.name.is_empty() => self.title = text("title"),
             "session_ended" => self.closed = Some(text("closed_notice")),
@@ -369,7 +378,7 @@ impl Session {
         match event.get("type").and_then(Value::as_str).unwrap_or("") {
             "stream_chunk" if !text_of(event, "text").is_empty() => self.talking = true,
             "aside" => self.talking = !done,
-            "stream_commit" | "reasoning_start" | "step" | "call_begin" | "action_result" | "helper" | "final" | "turn_end"
+            "stream_commit" | "reasoning_start" | "step" | "call_begin" | "call_stream" | "action_result" | "helper" | "final" | "turn_end"
             | "input_request" => self.talking = false,
             _ => {}
         }
@@ -400,7 +409,7 @@ impl Session {
         self.busy_since = Some(now);
     }
 
-    fn end_turn(&mut self) {
+    fn end_turn(&mut self, now: Instant) {
         self.busy = false;
         self.busy_since = None;
         self.neighbors = (0, 0);
@@ -412,11 +421,80 @@ impl Session {
                 tool.run = Run::Failed;
             }
         }
+        self.finish_streams(now);
         for item in &mut self.items {
             if let Item::Said { stream, .. } = item {
                 *stream = None;
             }
         }
+    }
+
+    /// A call that never got its result (a stopped turn, a core that went away):
+    /// its streaming block starts its countdown to folding now.
+    pub fn finish_streams(&mut self, now: Instant) {
+        for item in &mut self.items {
+            if let Item::Tool(tool) = item
+                && let Some(block) = &mut tool.stream
+            {
+                block.finish(now);
+            }
+        }
+    }
+
+    /// Drops blocks that have finished folding, and says whether anything moved.
+    pub fn tick(&mut self, now: Instant) {
+        let mut dropped = false;
+        for item in &mut self.items {
+            if let Item::Tool(tool) = item
+                && tool.stream.as_ref().is_some_and(|block| block.gone(now))
+            {
+                tool.stream = None;
+                dropped = true;
+            }
+        }
+        if dropped {
+            self.revision += 1;
+        }
+    }
+
+    /// A signature of what the streaming blocks look like right now, so the
+    /// conversation is laid out again while one grows or folds.
+    pub fn stream_frame(&self, now: Instant) -> u64 {
+        let mut sig = 0u64;
+        for item in &self.items {
+            if let Item::Tool(tool) = item
+                && let Some(block) = &tool.stream
+            {
+                let open = (block.open(now) * 1000.0).round() as u64;
+                sig = sig.wrapping_mul(31).wrapping_add(open.wrapping_add((block.up as u64) << 20));
+            }
+        }
+        sig
+    }
+
+    /// A block is opening or folding: draw at a faster beat so the motion is smooth.
+    pub fn streaming_moves(&self, now: Instant) -> bool {
+        self.items.iter().any(|item| matches!(item, Item::Tool(Tool { stream: Some(block), .. }) if block.moving(now)))
+    }
+
+    /// Text of a native call still being written: the row appears with the first
+    /// words, named the way the core will name it, and grows under it.
+    fn call_stream(&mut self, event: &Value, now: Instant, russian: bool) {
+        let call = text_of(event, "call_id");
+        if call.is_empty() {
+            return;
+        }
+        let tool = text_of(event, "tool");
+        let path = text_of(event, "path");
+        if self.tool_mut(&call).is_none() {
+            let label = stream_label(&tool, &path, russian);
+            self.items.push(Item::Tool(new_tool(call.clone(), tool.clone(), label, String::new())));
+        }
+        let Some(entry) = self.tool_mut(&call) else { return };
+        let block = entry.stream.get_or_insert_with(|| CodeBlock::new(&tool, &path, now));
+        let field = text_of(event, "field");
+        let line = count(event, "line").unwrap_or(0) as u32;
+        block.feed(&field, line, &text_of(event, "text"));
     }
 
     fn last_thought(&mut self) -> Option<&mut Item> {
@@ -554,7 +632,7 @@ impl Session {
         }
     }
 
-    fn result(&mut self, event: &Value) {
+    fn result(&mut self, event: &Value, now: Instant) {
         let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
         let lines = match (count(event, "lines_added"), count(event, "lines_removed")) {
             (Some(a), Some(r)) if ok => Some((a as u32, r as u32)),
@@ -567,6 +645,9 @@ impl Session {
             tool.output = text_of(event, "output");
             tool.lines = lines;
             tool.patch = patch.clone();
+            if let Some(block) = &mut tool.stream {
+                block.finish(now);
+            }
         }
         let path = text_of(event, "path");
         if let (Some((added, removed)), false) = (lines, path.is_empty()) {
@@ -877,9 +958,22 @@ impl Session {
     }
 }
 
+/// What a streaming call is called before the core sends its own label, in the
+/// core's words (`kernel/agent/call_labels.py`).
+fn stream_label(tool: &str, path: &str, russian: bool) -> String {
+    let (ru, en) = match tool {
+        "write_file" => ("пишет", "writes"),
+        "append_file" => ("дописывает", "appends to"),
+        "replace_in_file" => ("правит", "edits"),
+        _ => return if path.is_empty() { tool.to_string() } else { format!("{tool} {path}") },
+    };
+    let word = if russian { ru } else { en };
+    if path.is_empty() { word.to_string() } else { format!("{word} {path}") }
+}
+
 fn new_tool(call: String, action: String, label: String, input: String) -> Tool {
     let typed = call.starts_with("shell-");
-    Tool { call, action, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false, typed }
+    Tool { call, action, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false, typed, stream: None }
 }
 
 /// What an approval is about: the command and its reason, or the file of an overwrite and its diff.
@@ -1181,6 +1275,42 @@ mod tests {
         ]);
         assert_eq!(s.items.len(), 1);
         assert!(matches!(&s.items[0], Item::Aside { text, .. } if text == "looking around the parser"));
+    }
+
+    #[test]
+    fn a_write_streams_into_its_call_and_folds_after_its_result() {
+        let start = Instant::now();
+        let mut s = Session::new();
+        s.apply(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": "x = 1\n", "done": false}), start, true);
+        assert_eq!(s.items.len(), 1, "the row appears with the first words");
+        let Item::Tool(tool) = &s.items[0] else { panic!("a call row") };
+        assert_eq!((tool.label.as_str(), tool.stream.as_ref().map(|b| b.open(start + Duration::from_secs(1)))), ("пишет a.py", Some(1.0)));
+        s.apply(&json!({"type": "call_begin", "call_id": "w1", "tool": "write_file", "path": "a.py", "description": "writes a.py"}), start, false);
+        assert_eq!(s.items.len(), 1, "the core's call_begin completes the same row");
+        assert_eq!(s.tool_mut("w1").unwrap().label, "writes a.py");
+        let result = start + Duration::from_secs(1);
+        s.apply(&json!({"type": "action_result", "call_id": "w1", "ok": true, "summary": "Wrote 1 line", "path": "a.py", "lines_added": 1, "lines_removed": 0}), result, false);
+        let tool = s.tool_mut("w1").unwrap();
+        assert_eq!(tool.run, Run::Done);
+        assert_eq!(tool.stream.as_ref().and_then(|b| b.finished), Some(result));
+        s.tick(result + Duration::from_millis(2500));
+        assert!(s.tool_mut("w1").unwrap().stream.is_none(), "the folded block leaves the row alone");
+        assert_eq!(s.items.len(), 1);
+    }
+
+    #[test]
+    fn an_edit_streams_both_sides_and_a_stopped_turn_finishes_it() {
+        let start = Instant::now();
+        let mut s = Session::new();
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "old_text", "line": 0, "text": "old\n"}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "new_text", "line": 0, "text": "new\n"}), start, false);
+        let tool = s.tool_mut("e1").unwrap();
+        assert_eq!(tool.label, "edits b.rs");
+        assert!(tool.stream.is_some());
+        s.apply(&json!({"type": "turn_end"}), start + Duration::from_secs(1), false);
+        let tool = s.tool_mut("e1").unwrap();
+        assert_eq!(tool.run, Run::Failed, "a call without a result fails with its turn");
+        assert_eq!(tool.stream.as_ref().and_then(|b| b.finished), Some(start + Duration::from_secs(1)));
     }
 
     #[test]
