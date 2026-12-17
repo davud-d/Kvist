@@ -1871,8 +1871,10 @@ def _execute_action(
             feedback = self._build_error_feedback(
                 command.action.type,
                 f"Another active Kvist session (\"{neighbor['title']}\", run {neighbor['run'][:8]}) recently changed this "
-                "file. Read it before editing and preserve its changes. / "
-                "Другая активная сессия Kvist недавно меняла этот файл. Перечитай его и сохрани чужие правки.",
+                "file. Read it before editing and preserve its changes. The file is not reserved: once you have read it, "
+                "you can edit it, with nothing to wait for. / "
+                "Другая активная сессия Kvist недавно меняла этот файл. Перечитай его и сохрани чужие правки. "
+                "Файл никем не занят: после чтения его можно править, ждать нечего.",
             )
             return _finish_action(self, step, command, feedback)
         # Bind the executor's journal transaction to the SAME identity
