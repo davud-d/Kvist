@@ -6368,14 +6368,6 @@ def main() -> None:
                                         border_style="bright_cyan" if ok else "red"))
                 continue
 
-            if user_goal.lower() == "/context":
-                from kernel.context.context_meter import context_usage, describe
-
-                console.print(Panel(
-                    Text(describe(context_usage(agent))),
-                    title="/context",
-                    border_style="bright_cyan",
-                ))
             if user_goal.lower() == "/compact" or user_goal.lower().startswith("/compact "):
                 from compaction_view import context_text, items_text
                 from kernel.agent.compaction_command import compact_between_turns
@@ -6413,6 +6405,14 @@ def main() -> None:
                     console.print(Panel(Text(text), title=f"/compact context {wanted}", border_style="bright_cyan" if shown else "red"))
                 continue
 
+            if user_goal.lower() == "/context":
+                from kernel.context.context_meter import context_usage, describe
+
+                console.print(Panel(
+                    Text(describe(context_usage(agent))),
+                    title="/context",
+                    border_style="bright_cyan",
+                ))
                 continue
 
             if user_goal.lower() == "/diff":
@@ -6935,6 +6935,7 @@ Support:
             if interactive_screen is not None:
                 interactive_screen.set_language(turn_language)
                 interactive_screen.pause_handler = agent.request_pause
+                interactive_screen.compact_handler = agent.request_compaction
             try:
                 result = agent.run(user_goal, routed_role=detected_role)
             except KeyboardInterrupt:
@@ -6950,7 +6951,6 @@ Support:
                 console.print(
                     Text(
                         "Task failed safely: "
-                interactive_screen.compact_handler = agent.request_compaction
                         f"{safe_error}. You can retry or switch provider.",
                         style="red",
                     )
