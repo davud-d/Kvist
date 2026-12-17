@@ -902,7 +902,9 @@ from kernel.config.user_config import (
     get_saved_reasoning_effort,
     save_edit_mode,
     save_reasoning_effort,
+    get_saved_compact_model,
     get_saved_title_model,
+    save_compact_model,
     save_title_model,
     get_saved_style,
     get_style_options,
@@ -2346,6 +2348,7 @@ def build_agent(
         verbose=verbose,
         reasoning_effort=resolve_reasoning_effort(),
         title_model=get_saved_title_model() or "",
+        compact_model=get_saved_compact_model() or "",
         end_session_enabled=end_session,
         # The frontends that offer end_session have a person answering dialogs.
         interactive=end_session,

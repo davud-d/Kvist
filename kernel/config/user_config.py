@@ -41,6 +41,7 @@ REASONING_EFFORT_ENV = "KVIST_REASONING_EFFORT"
 EDIT_MODE_KEY = "edit_mode"
 EDIT_MODES = ("manual", "accept_edits")
 TITLE_MODEL_KEY = "title_model"
+COMPACT_MODEL_KEY = "compact_model"
 API_SETTINGS_KEY = "api_settings"
 DEFAULT_LLM_PROVIDER = OPENAI_PROVIDER
 FALLBACK_LLM_PROVIDER = FREEFLOW_PROVIDER
@@ -631,6 +632,29 @@ def save_title_model(model: str, config_path: Path | None = None) -> None:
             payload[TITLE_MODEL_KEY] = normalized
         else:
             payload.pop(TITLE_MODEL_KEY, None)
+        return payload
+
+    _update_user_config(save_model, config_path)
+
+
+def get_saved_compact_model(config_path: Path | None = None) -> str | None:
+    """The model id saved for conversation compaction, or None (the fast model does it)."""
+    payload = load_user_config(config_path)
+    value = payload.get(COMPACT_MODEL_KEY)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def save_compact_model(model: str, config_path: Path | None = None) -> None:
+    """Persist the compaction model, or clear it back to "the fast model" on empty."""
+    normalized = str(model).strip()
+
+    def save_model(payload: dict[str, object]) -> dict[str, object]:
+        if normalized:
+            payload[COMPACT_MODEL_KEY] = normalized
+        else:
+            payload.pop(COMPACT_MODEL_KEY, None)
         return payload
 
     _update_user_config(save_model, config_path)
