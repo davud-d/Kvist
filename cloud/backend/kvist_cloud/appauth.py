@@ -5,7 +5,8 @@ GitHub's page (and Google's behind "sign in with Google") will not run inside an
 the system browser's own sign-in session (ASWebAuthenticationSession on iOS, a Custom Tab on Android). That browser has
 its own cookies: it finishes the usual GitHub sign-in there, and the app's web view still knows nothing. The handover:
 
-1. the app opens ``/auth/app/start?nonce=N`` in the system browser (N is random, made by the app);
+1. the app opens ``/auth/app/start?nonce=N`` in the system browser (N is random, made by the app), with
+   ``&provider=google`` or ``github`` when the person has picked one;
 2. not signed in yet: on to GitHub and back to this same address; signed in: a short-lived signed code, bound to N, is
    handed to the app by redirecting to ``kvistcloud://signed-in?code=C``;
 3. the app loads ``/auth/app/exchange?code=C&nonce=N`` in its own web view: the code must be valid, fresh and made for
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
@@ -55,7 +57,7 @@ def _port(raw: str) -> int | None:
 
 
 @router.get("/auth/app/start")
-def start(request: Request, nonce: str = "", port: str = "",
+def start(request: Request, nonce: str = "", port: str = "", provider: Literal["", "google", "github"] = "",
           user: User | None = Depends(optional_user)) -> RedirectResponse:
     settings: Settings = request.app.state.settings
     nonce = _nonce(nonce)
@@ -63,7 +65,10 @@ def start(request: Request, nonce: str = "", port: str = "",
     if user is None or ban_active(user):
         query = {"nonce": nonce, **({"port": listener} if listener else {})}
         back = f"/auth/app/start?{urlencode(query)}"
-        login = "choose" if settings.google_client_id and settings.google_client_secret else "github/login"
+        google = bool(settings.google_client_id and settings.google_client_secret)
+        # The page's own button already said which; an app that does not send it asks the person here.
+        login = f"{provider}/login" if provider and (google or provider == "github") else \
+            "choose" if google else "github/login"
         return RedirectResponse(f"/auth/{login}?{urlencode({'next': back})}", status_code=302)
     code = _serializer(settings, "appcode").dumps(
         {"u": user.id, "v": user.session_version, "n": nonce, "ide": listener is not None})

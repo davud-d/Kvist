@@ -59,6 +59,8 @@ def main() -> None:
         "PUBLIC_URL": url,
         "AUTH_DEV_LOGIN": "true",
         "ALLOW_LOCAL_ENDPOINTS": "true",
+        "GOOGLE_CLIENT_ID": "test-client",
+        "GOOGLE_CLIENT_SECRET": "test-secret",
         # The runner starts in a clean environment: the path to its package goes in the command itself.
         "RUNNER_COMMAND": json.dumps(["/usr/bin/env", f"PYTHONPATH={CLOUD / 'runner'}", sys.executable, "-m", "kvist_runner"]),
         "KVIST_COMMAND": json.dumps([sys.executable, str(FAKE_KVIST)]),

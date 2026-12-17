@@ -44,6 +44,8 @@ targets:
         KvistCloudURL: $(KVIST_CLOUD_URL)
         KvistStore: $(KVIST_STORE)
         UIUserInterfaceStyle: Dark
+        # iPhones with a 120 Hz screen hold an app's animations at 60 without this.
+        CADisableMinimumFrameDurationOnPhone: true
         # The page's "Camera" (<input capture>): without this the web view stops the app instead of opening the camera.
         NSCameraUsageDescription: Take a photo to send with a message.
         UIViewControllerBasedStatusBarAppearance: true

@@ -14,6 +14,7 @@ import java.security.SecureRandom
 object AppSignIn {
     const val SCHEME = "kvistcloud"
     private const val HOST = "signed-in"
+    private val PROVIDERS = setOf("google", "github")
 
     /** 32 random bytes as hex: made fresh for every attempt. */
     fun makeNonce(random: SecureRandom = SecureRandom()): String =
@@ -21,8 +22,9 @@ object AppSignIn {
 
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
 
-    /** What the Custom Tab opens. */
-    fun startUrl(cloudUrl: String, nonce: String) = "$cloudUrl/auth/app/start?nonce=${encode(nonce)}"
+    /** What the Custom Tab opens; `provider` is the button the person pressed, "google" or "github". */
+    fun startUrl(cloudUrl: String, nonce: String, provider: String = "") =
+        "$cloudUrl/auth/app/start?nonce=${encode(nonce)}" + if (provider in PROVIDERS) "&provider=$provider" else ""
 
     /** The code in the address the browser ends on (kvistcloud://signed-in?code=...), or null for anything else. */
     fun codeFrom(callback: String?): String? {

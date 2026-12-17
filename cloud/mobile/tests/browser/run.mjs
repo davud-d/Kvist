@@ -272,7 +272,9 @@ scenario("in the app, signing in is handed to the app (GitHub's page will not ru
   await page.goto(`${page.base}/m/`);
   await page.getByText("Continue with GitHub").click();
   await page.waitForTimeout(800);
-  assert.equal((await hostCalls(page, "signIn")).length, 1);
+  await page.getByText("Continue with Google").click();
+  await page.waitForTimeout(100);
+  assert.deepEqual((await hostCalls(page, "signIn")).map((c) => c.args.provider), ["github", "google"], "each button names its provider");
   assert.match(page.url(), /\/m\/$/, "the web view itself did not go to GitHub");
   assert.deepEqual(page.problems, []);
 });
@@ -312,6 +314,8 @@ scenario("a photo is shrunk in the browser, sent with the task, and shown in the
   const bytes = Buffer.from(goal.images[0].data_url.split(",")[1], "base64");
   assert.ok(bytes.length < 300_000, `a small JPEG, not ${bytes.length} bytes`);
   assert.equal(bytes[0], 0xff);
+  // The words are hidden while their letter is in the air.
+  await visible(page, ".item-user .user-text");
   assert.match(await page.locator(".item-user").first().innerText(), /what is this/);
   await page.getByText("Done: wrote hello.txt.").waitFor({ timeout: 30000 });
   assert.deepEqual(page.problems, []);
@@ -616,19 +620,42 @@ scenario("a question left unanswered does not block a new session; quick back an
   assert.deepEqual(page.problems, []);
 });
 
-scenario("the first message flies from the box to its place and the real one shows after it lands", async (page) => {
+scenario("a message flies from the box to its place with the press, in one movement, and lies exactly over the real one", async (page) => {
   await signIn(page);
   await startTrial(page);
   await addKeyAndProject(page);
-  await page.locator(".composer-input").fill("a letter");
-  await page.locator(".composer .round").click();
-  await page.waitForSelector(".user-text.flight", { state: "attached" });
-  // The ghost takes no touches, and the real message waits hidden under it.
-  assert.equal(await page.locator(".user-text.flight").evaluate((el) => getComputedStyle(el).pointerEvents), "none");
-  await page.waitForSelector(".user-text.flight", { state: "detached" });
-  assert.equal(await page.locator(".col.flying").count(), 0);
-  assert.match(await page.locator(".item-user .user-text").first().innerText(), /a letter/);
-  assert.equal(await page.locator(".item-user").first().evaluate((el) => getComputedStyle(el).visibility), "visible");
+  // The server takes its time: the letter does not wait for it.
+  await page.route("**/api/tasks", async (route) => {
+    if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 900));
+    await route.continue();
+  });
+  for (const words of ["a letter", "another one"]) {
+    await page.locator(".composer-input").fill(words);
+    await page.locator(".composer .round").click();
+    const letter = page.locator(".user-text.flight");
+    await letter.waitFor({ state: "attached", timeout: 600 });
+    assert.equal(await page.locator(".composer-input").inputValue(), "", "the words have left the box");
+    const flight = await letter.evaluate((el) => {
+      const bubble = [...document.querySelectorAll(".item-user .user-text")].at(-1);
+      const [a, b] = [el.getAnimations()[0], bubble.getBoundingClientRect()];
+      const way = a.effect.getKeyframes().map((k) => /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(k.transform).slice(1).map(Number));
+      a.finish();
+      const landed = el.getBoundingClientRect();
+      return { way, off: [landed.left - b.left, landed.top - b.top, landed.width - b.width, landed.height - b.height], touches: getComputedStyle(el).pointerEvents };
+    });
+    const steps = flight.way.slice(1).map(([x, y], i) => Math.hypot(x - flight.way[i][0], y - flight.way[i][1]));
+    const top = steps.indexOf(Math.max(...steps));
+    // It gathers speed once and loses it once: no stop on the way.
+    assert.ok(steps.slice(1, top + 1).every((step, i) => step >= steps[i] - 0.05) && steps.slice(top + 1).every((step, i) => step <= steps[top + i] + 0.05), `steps: ${steps.map((x) => x.toFixed(1))}`);
+    assert.ok(flight.off.every((d) => Math.abs(d) < 0.6), `the letter lands off by ${flight.off}`);
+    assert.equal(flight.touches, "none");
+    await letter.waitFor({ state: "detached" });
+    assert.equal(await page.locator(".item-user .user-text").last().evaluate((el) => getComputedStyle(el).visibility), "visible");
+    await page.waitForURL(/\/m\/s\//);
+    await page.waitForFunction(async () => (await (await fetch("/api/tasks")).json())[0]?.status === "done");
+    await page.waitForTimeout(300);
+  }
+  assert.deepEqual(await page.locator(".item-user .user-text").allInnerTexts(), ["a letter", "another one"], "each message stands once");
   assert.deepEqual(page.problems, []);
 });
 

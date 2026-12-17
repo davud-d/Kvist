@@ -4,7 +4,8 @@
 import * as bridge from "./bridge.js";
 import { account, api, cannotRun, projectUrl, refreshKey, refreshTasks, sessionUrl, titleOf, workspaceOf } from "./cloud.js";
 import { t } from "./i18n.js";
-import { addNote, beginTurn, clearFeed, createAgent, replayHistory } from "./reducer.js";
+import { addNote, addPending, beginTurn, clearFeed, createAgent, dropPending, replayHistory } from "./reducer.js";
+import { parseImageGoal } from "./views/attachments.js";
 import { askToNotify } from "./notify.js";
 import { addAgent, announce, dispatch, removeAgent, setActive, setMode, setPref, store } from "./store.js";
 import { toast } from "./views/toast.js";
@@ -264,9 +265,14 @@ export async function sendGoal(agent, text) {
     explain(problem);
     return false;
   }
+  const goal = parseImageGoal(line);
+  const item = addPending(agent, goal.text, goal.images);
+  announce({ kind: "agent", id: agent.id });
   try {
     await bridge.sendToAgent(agent.id, { type: "goal", text: line });
   } catch (error) {
+    dropPending(agent, item);
+    announce({ kind: "agent", id: agent.id });
     toast(error.localized ?? String(error), "error");
     if (error.code === "no_key" || error.code === "chatgpt_login") openKeyDialog();
     else if (error.code === "no_hours") location.assign("/dashboard");

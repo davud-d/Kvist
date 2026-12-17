@@ -43,7 +43,7 @@ function paidCards(t, plans) {
   const cards = plans.filter((plan) => plan.id !== "trial").map((plan) => `<div class="card">
 <p class="spread"><span class="h3">${esc(p.planNames[plan.id])}</span><span class="price">${price(t, plan)}</span></p>
 <ul class="facts"><li>${esc(p.paidHours.replace("{h}", plan.hours))}</li><li>${plan.vcpu} vCPU (shared) · ${plan.memory_gb} GB RAM · ${plan.disk_gb} GB</li></ul>
-<p><a class="btn ghost wide" href="/auth/github/login?next=/start">${esc(p.pay)}</a></p>
+<p><a class="btn ghost wide" href="/auth/choose?next=/start">${esc(p.pay)}</a></p>
 </div>`).join("\n");
   return `<h2 class="section-title" id="paid-title">${esc(p.paidTitle)}</h2>
 <div class="stack">
@@ -81,7 +81,7 @@ export function renderPricing(t, catalog, styles) {
 <section class="offer card chosen" aria-labelledby="trial-title">
 <p class="spread"><span class="h3" id="trial-title">${esc(p.trialName)}</span><span class="price">${esc(p.trialPrice)}</span></p>
 <ul class="facts">${p.facts.map((fact) => `<li>${esc(fact)}</li>`).join("")}</ul>
-<p><a class="btn wide" href="/auth/github/login?next=/start">${esc(p.cta)}</a></p>
+<p><a class="btn wide" href="/auth/choose?next=/start">${esc(p.cta)}</a></p>
 <!--google-->
 <p class="terms">${esc(p.terms)}</p>
 <p class="small">${esc(p.github)}</p>

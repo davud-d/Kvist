@@ -84,10 +84,10 @@ export const payDone = (wallet, ok) => (inApp() ? call("payDone", { wallet, ok }
 /**
  * Signs in through the system browser's own session (GitHub's and Google's pages refuse to run in an app's web view).
  * Resolves true when the app took it over (it reloads the page signed in), false when the host cannot: the page
- * then signs in the ordinary way.
+ * then signs in the ordinary way. `provider` is "google" or "github"; an app from before it was sent asks the person itself.
  */
-export async function signIn() {
-  const result = await call("signIn");
+export async function signIn(provider) {
+  const result = await call("signIn", { provider });
   return Boolean(result);
 }
 

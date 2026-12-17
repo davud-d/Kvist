@@ -216,7 +216,7 @@ def pricing(request: Request) -> Response:
     if isinstance(response, FileResponse):
         settings = request.app.state.settings
         html = Path(response.path).read_text("utf-8")
-        # The page is static, so the server picks the one top-right link: sign in, or open the dashboard when already in.
+        # The page is static, so the server picks the one top-right link: sign in, or the dashboard when already in.
         drop = "guest" if signed_in else "member"
         html = re.sub(rf"<!--{drop}-->.*?<!--/{drop}-->", "", html, flags=re.S)
         if settings.google_client_id and settings.google_client_secret:

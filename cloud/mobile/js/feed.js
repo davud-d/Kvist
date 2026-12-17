@@ -151,6 +151,33 @@ function showMade(feed, presentations) {
   feed.made = new Set();
 }
 
+/**
+ * The person's message, in its place the moment it is sent. The server's own copy of it, when it comes, is this item
+ * (the history may have masked a secret in it); one that could not be sent is taken back.
+ */
+export function addPending(feed, text, images = []) {
+  return push(feed, { kind: "user", text, images, pending: true });
+}
+
+export function dropPending(feed, item) {
+  const at = feed.items.indexOf(item);
+  if (at < 0) return;
+  feed.items.splice(at, 1);
+  feed.rev++;
+}
+
+function arrived(feed, goal) {
+  const pending = feed.items.filter((item) => item.pending);
+  const mine = pending.find((item) => item.text.trim() === goal.text.trim()) ?? pending[0];
+  if (!mine) return false;
+  mine.pending = false;
+  if (mine.text.trim() !== goal.text.trim()) {
+    mine.text = goal.text;
+    touch(feed, mine);
+  }
+  return true;
+}
+
 /** Folds one core event into the feed. `replay` marks events loaded from history rather than live ones. */
 export function reduce(feed, ev, { replay = false } = {}) {
   if (!replay && LIFE.has(ev.type)) feed.lastLife = Date.now();
@@ -163,7 +190,8 @@ export function reduce(feed, ev, { replay = false } = {}) {
       feed.askedAt = ev.at ?? (replay ? null : Date.now() / 1000);
       if (!ev.text) return;
       if (!replay) feed.turnStartedAt = feed.lastLife = Date.now();
-      push(feed, { kind: "user", ...parseImageGoal(ev.text) });
+      const goal = parseImageGoal(ev.text);
+      if (!arrived(feed, goal)) push(feed, { kind: "user", ...goal });
       return;
     case "status":
       feed.status = { text: ev.user_message ?? "", step: ev.step ?? 0 };

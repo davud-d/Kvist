@@ -9,6 +9,7 @@ import { t } from "./i18n.js";
 import * as native from "./native.js";
 import { mountAttachments } from "./attachments.js";
 import { joinDrafts, keepDraft, readDraft } from "/workspace/js/drafts.js";
+import { arrive } from "/workspace/js/states.js";
 
 const MAX_ROWS_PX = 160;
 
@@ -25,9 +26,8 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
   const attachments = mountAttachments({ box, field, onChange: () => paint() });
   let mode = "send";
   let busy = false;
-  // Where the words in the box belong (a session's id, or the start screen) and the place whose words are on their way.
+  // Where the words in the box belong: a session's id, or the start screen.
   let place = "";
-  let sendingFrom = null;
   const photos = new Map();
   let starting = false;
   let asked = false;
@@ -49,15 +49,17 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
     field.style.height = `${Math.min(field.scrollHeight, MAX_ROWS_PX)}px`;
   };
 
-  const sending = () => sendingFrom !== null && sendingFrom === place;
-
   const paint = () => {
     const hasText = field.value.trim().length > 0 || attachments.images.length > 0;
-    mode = busy && !hasText ? "stop" : "send";
-    action.replaceChildren(icon(mode === "stop" ? "stop" : "arrow-up", mode === "stop" ? 18 : 20));
+    const next = busy && !hasText ? "stop" : "send";
+    if (next !== mode || !action.firstElementChild) {
+      action.replaceChildren(icon(next === "stop" ? "stop" : "arrow-up", next === "stop" ? 18 : 20));
+      if (next !== mode) arrive(action.firstElementChild, "scale(.6)", 140);
+      mode = next;
+    }
     action.setAttribute("aria-label", mode === "stop" ? t("pause") : t("send"));
     action.classList.toggle("stop", mode === "stop");
-    action.disabled = sending() || (mode === "send" && !hasText);
+    action.disabled = mode === "send" && !hasText;
   };
 
   const write = (text) => {
@@ -116,14 +118,16 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
       photos.set(place, attachments.images);
       place = next;
       attachments.set(photos.get(next) ?? []);
-      field.readOnly = sending();
       write(readDraft(next));
     },
-    /** The words of `from` stay in the box, and cannot be sent twice, until the server has them; null lets go. */
-    hold(from) {
-      sendingFrom = from;
-      field.readOnly = sending();
-      paint();
+    /** What was being written at `from` belongs to `to` from now on: the session has got its address. */
+    move(from, to) {
+      const words = place === from ? field.value : readDraft(from);
+      keepDraft(from, "");
+      keepDraft(to, words);
+      photos.set(to, photos.get(from) ?? []);
+      photos.delete(from);
+      if (place === from) place = to;
     },
     clear,
     /** The words written at `from` were sent; the person may be somewhere else by now. */

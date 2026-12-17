@@ -106,7 +106,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             }
             applePay.pay(request) { replyHandler($0, nil) }
         case "signIn":
-            signIn()
+            signIn(provider: call.args["provider"] as? String ?? "")
             replyHandler(["started": true], nil)
         case "appleSignIn":
             appleSignIn.start(nonce: call.args["nonce"] as? String ?? "") { replyHandler($0, nil) }
@@ -135,9 +135,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// GitHub's page, and Google's behind "sign in with Google", will not run in this web view: the system browser's own
     /// sign-in session does it (it shares Safari's cookies, so a person already signed in to GitHub there is not asked
     /// again), and hands back a code that this web view trades for its session (appauth.py).
-    private func signIn() {
+    private func signIn(provider: String) {
         let nonce = AppSignIn.makeNonce()
-        guard signInSession == nil, let url = AppSignIn.startURL(cloudURL: cloudURL, nonce: nonce) else { return }
+        guard signInSession == nil, let url = AppSignIn.startURL(cloudURL: cloudURL, nonce: nonce, provider: provider) else { return }
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: AppSignIn.scheme) { [weak self] callback, _ in
             guard let self else { return }
             self.signInSession = nil

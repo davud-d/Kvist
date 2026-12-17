@@ -4,6 +4,7 @@
 // context of its own, so several run at once (JOBS, 4 by default).
 //
 //   PLAYWRIGHT_MODULE=<...>  CHROMIUM_EXECUTABLE=<chrome>  PYTHON=<python>  node impatient.mjs
+//   ENGINE=webkit                     the engine of Safari and of every iPhone browser instead of Chromium
 //   ONLY='<regex over probe names>'   runs a subset;   OUT=<dir>   keeps screenshots
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -112,6 +113,23 @@ both("a double press on send on a slow network", async (page, ui) => {
   await page.waitForTimeout(3500);
   const n = (await call(page, "/api/tasks")).length;
   return { bug: n !== 1, saw: `${n} tasks created` };
+});
+
+only("m", "two messages one after another when the server makes no session", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await page.route("**/api/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await new Promise((r) => setTimeout(r, 900));
+    return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+  });
+  for (const text of ["first words", "second words"]) {
+    await page.locator(ui.field).fill(text);
+    await page.locator(ui.send).click();
+    await page.waitForTimeout(100);
+  }
+  await page.waitForTimeout(1800);
+  const now = await page.locator(ui.field).inputValue();
+  return { bug: !now.includes("first words") || !now.includes("second words"), saw: `field holds ${JSON.stringify(now)}` };
 });
 
 both("words typed while the last message is being sent", async (page, ui) => {
@@ -339,6 +357,8 @@ both("an answer picked in the question's card", async (page, ui) => {
   await open(page, ui, task);
   await page.locator(".q-option, .ask-row", { hasText: "nobody can repeat" }).click();
   await page.getByText("I heard: The one nobody can repeat.").waitFor();
+  // The card sinks away in a fifth of a second.
+  await page.waitForTimeout(400);
   return { bug: await page.locator(".q-card, .ask").count() > 0, saw: "answered with one press" };
 });
 
@@ -437,7 +457,8 @@ both("the page is opened in the middle of an answer", async (page, ui) => {
 });
 
 // -- run ------------------------------------------------------------------------------------------------------------
-const browser = await pw.chromium.launch(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {});
+const ENGINE = process.env.ENGINE || "chromium";
+const browser = await pw[ENGINE].launch(ENGINE === "chromium" && process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {});
 const results = [];
 async function run(probe) {
   let server, context;
@@ -445,7 +466,7 @@ async function run(probe) {
   const row = { name: probe.name };
   try {
     server = await startServer();
-    context = await browser.newContext(probe.kind === "m" ? { ...pw.devices["Pixel 7"], locale: "en-US" } : { viewport: { width: 1280, height: 800 }, locale: "en-US" });
+    context = await browser.newContext(probe.kind === "m" ? { ...pw.devices[ENGINE === "webkit" ? "iPhone 14" : "Pixel 7"], locale: "en-US" } : { viewport: { width: 1280, height: 800 }, locale: "en-US" });
     await context.addInitScript(holdSockets);
     const page = await context.newPage();
     const errors = [];

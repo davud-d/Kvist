@@ -14,6 +14,10 @@ final class AppSignInTests: XCTestCase {
     func testTheStartAddressIsTheClouds() throws {
         let url = try XCTUnwrap(AppSignIn.startURL(cloudURL: cloud, nonce: "abc"))
         XCTAssertEqual(url.absoluteString, "https://cloud.kvist.site/auth/app/start?nonce=abc")
+        let google = try XCTUnwrap(AppSignIn.startURL(cloudURL: cloud, nonce: "abc", provider: "google"))
+        XCTAssertEqual(google.absoluteString, "https://cloud.kvist.site/auth/app/start?nonce=abc&provider=google")
+        let other = try XCTUnwrap(AppSignIn.startURL(cloudURL: cloud, nonce: "abc", provider: "x&next=evil"))
+        XCTAssertEqual(other, url)
     }
 
     func testTheCodeIsReadOnlyFromTheAppsOwnAddress() {

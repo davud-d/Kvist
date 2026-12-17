@@ -89,10 +89,6 @@ export function addNote(agent, text, tone = "muted") {
   return push(agent, { kind: "note", text, tone });
 }
 
-export function addUser(agent, text, images = []) {
-  push(agent, { kind: "user", text, images });
-}
-
 export function beginTurn(agent) {
   const now = Date.now();
   agent.turn = { startedAt: now, waitingSince: now, outputAtStart: agent.spend.output };
@@ -255,6 +251,33 @@ function markReport(agent, ev, replay) {
   touch(agent, report);
 }
 
+/**
+ * The person's message, in its place the moment it is sent. The server's own copy of it, when it comes, is this item
+ * (the history may have masked a secret in it); one that could not be sent is taken back.
+ */
+export function addPending(agent, text, images = []) {
+  return push(agent, { kind: "user", text, images, pending: true });
+}
+
+export function dropPending(agent, item) {
+  const at = agent.items.indexOf(item);
+  if (at < 0) return;
+  agent.items.splice(at, 1);
+  agent.rev++;
+}
+
+function arrived(agent, goal) {
+  const pending = agent.items.filter((item) => item.pending);
+  const mine = pending.find((item) => item.text.trim() === goal.text.trim()) ?? pending[0];
+  if (!mine) return false;
+  mine.pending = false;
+  if (mine.text.trim() !== goal.text.trim()) {
+    mine.text = goal.text;
+    touch(agent, mine);
+  }
+  return true;
+}
+
 /** Folds one core event into the agent. `replay` marks journal events. */
 export function reduce(agent, ev, { replay = false } = {}) {
   agent.rev++;
@@ -307,7 +330,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       agent.askedAt = ev.at ?? (replay ? null : Date.now() / 1000);
       if (ev.text) {
         const goal = parseImageGoal(ev.text);
-        push(agent, { kind: "user", text: goal.text, images: goal.images });
+        if (!arrived(agent, goal)) push(agent, { kind: "user", text: goal.text, images: goal.images });
       }
       return;
     case "live_start":

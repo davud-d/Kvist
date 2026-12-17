@@ -12,10 +12,13 @@ public enum AppSignIn {
         return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
     }
 
-    /// What the system browser opens.
-    public static func startURL(cloudURL: String, nonce: String) -> URL? {
+    private static let providers: Set<String> = ["google", "github"]
+
+    /// What the system browser opens; `provider` is the button the person pressed, "google" or "github".
+    public static func startURL(cloudURL: String, nonce: String, provider: String = "") -> URL? {
         var parts = URLComponents(string: cloudURL + "/auth/app/start")
         parts?.queryItems = [URLQueryItem(name: "nonce", value: nonce)]
+        if providers.contains(provider) { parts?.queryItems?.append(URLQueryItem(name: "provider", value: provider)) }
         return parts?.url
     }
 

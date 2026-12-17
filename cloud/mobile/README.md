@@ -12,7 +12,8 @@ pixel density. The phone is a window into it: turning the phone looks around the
 first touch, and the iOS app grants it to the cloud's own page), and the near stars drift slowly past the far ones. Without a
 gyroscope the view turns by itself, very slowly. The pointer (a mouse, or a finger while it touches) reaches in too: the eye
 moves a little after it, so near stars slide against far ones, the stars around it part and brighten, and a click or a tap
-sends a wave through them; under reduced motion the sky stands still; a hidden page draws nothing.
+sends a wave through them; under reduced motion the sky stands still. The graphics chip draws it, so it keeps up with a screen of 120 Hz or 240 Hz; where it is
+not shown it does not run, and on a device too slow for it it stands still.
 
 It runs in any phone browser (and can be added to the home screen), and inside the Android and iOS apps
 ([`frontends/cloud-android`](../../frontends/cloud-android), [`frontends/cloud-ios`](../../frontends/cloud-ios)), which add the
@@ -21,9 +22,10 @@ operating system's own payment sheets.
 ## Screens
 
 * **Start** (`/m/`): what the agent is for, the project it will work in, what is still to set up (plan, model key, project) or four
-  things to ask it. The composer is docked at the bottom, never floating over the conversation. Sending the first message
-  plays one short flight (370 ms, [`js/flight.js`](js/flight.js)): the text folds, flies to its place and unfolds, and the start
-  screen's words drift away; nothing blocks touches, and it is off under reduced motion.
+  things to ask it. The composer is docked at the bottom, never floating over the conversation. A message is in the
+  conversation the moment it is sent, before the server has it, and flies there from the box in one unbroken movement (460 ms,
+  [`js/flight.js`](js/flight.js)); with the first one the start screen's words drift away. Nothing blocks touches, and it is off under
+  reduced motion. A message the server refuses goes back into the box.
   The heading in the middle speaks while the box is empty ([`js/hints.js`](js/hints.js), the same file as the workspace's,
   where it is the field's placeholder; the box at the bottom keeps its own words): its words are erased and a line is typed out letter by
   letter, wrapping to two rows at most (the room for both is kept, so nothing moves), stays (the first one and every line about now for 2–3 minutes, others sometimes only 15–25 s, never three
@@ -59,7 +61,7 @@ The apps give the page `window.KvistHost` ([`js/native.js`](js/native.js) is the
 | `wallets` | | `["google_pay"]` or `["apple_pay"]` or `[]` |
 | `pay` | `{wallet, request, environment}` | `{token}` or `{cancelled: true}` or `{error}` |
 | `payDone` | `{wallet, ok}` | nothing (Apple's sheet waits for it; Google's closes by itself) |
-| `signIn` | | `{started: true}` once the app has taken the sign-in over (the system browser signs in, the app reloads the page signed in); `null`: the page signs in the ordinary way |
+| `signIn` | `{provider}`: `google` or `github` | `{started: true}` once the app has taken the sign-in over (the system browser signs in, the app reloads the page signed in); `null`: the page signs in the ordinary way |
 | `appleSignIn` | `{nonce}` (the server's) | `{identityToken, authorizationCode, name}` or `{cancelled: true}` or `{error}`; iOS only |
 | `open` `copy` `share` `haptic` | `{url}` `{text}` `{text}` `{kind}` | nothing |
 

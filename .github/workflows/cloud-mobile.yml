@@ -147,7 +147,7 @@ jobs:
         env:
           PYTHON: python
           JOBS: "2"
-        run: node tests/browser/impatient.mjs
+        run: node tests/browser/impatient.mjs && ENGINE=webkit node tests/browser/impatient.mjs
 
       - name: Keep the screenshots
         if: always()

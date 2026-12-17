@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
         }
         offline.visibility = View.GONE
         setContentView(root)
+        useFastestScreenMode()
         fitSystemBars()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -150,7 +151,7 @@ class MainActivity : ComponentActivity() {
             "wallets" -> pay.isReady { ready -> answer(JSONArray(if (ready) listOf("google_pay") else emptyList<String>())) }
             "pay" -> pay.pay(call.args) { result -> answer(result) }
             "signIn" -> {
-                signIn()
+                signIn(call.args.optString("provider"))
                 answer(org.json.JSONObject().put("started", true))
             }
             "open" -> {
@@ -173,12 +174,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Many phones keep an app at 60 Hz until it asks: 120, 144, 165 Hz, whatever this screen has at its present size. */
+    private fun useFastestScreenMode() {
+        @Suppress("DEPRECATION")
+        val screen = windowManager.defaultDisplay
+        val now = screen.mode
+        val fastest = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = fastest.modeId }
+    }
+
     /** GitHub's page, and Google's behind "sign in with Google", will not run in this web view: a Custom Tab does it. */
-    private fun signIn() {
+    private fun signIn(provider: String) {
         val nonce = AppSignIn.makeNonce()
         signInNonce = nonce
         try {
-            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(AppSignIn.startUrl(cloudUrl, nonce)))
+            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(AppSignIn.startUrl(cloudUrl, nonce, provider)))
         } catch (error: ActivityNotFoundException) {
             signInNonce = null
             webView.loadUrl("$cloudUrl/auth/github/login?next=%2Fm%2F")

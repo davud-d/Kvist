@@ -5,6 +5,8 @@
 // The pointer (a mouse, or a finger while it touches) reaches into the sky too: the eye moves a little after it, so near
 // stars slide against far ones; around it the stars part and brighten; a click or a tap sends a wave through them.
 // Under reduced motion the sky is drawn once and stays still.
+// The graphics chip does all of it, in one call for all the stars: the page's own thread only says where the view is, so the
+// sky keeps up with a screen of 120 Hz or 240 Hz and leaves the thread to the page. Where it is not shown it does not run.
 
 const NEAR = 3200; // stars in a cube of side 2 around the viewer, which drifts past
 const FAR = 9000; // stars at infinity: they only turn with the view; a third of them crowd into a band, the Milky Way
@@ -95,14 +97,180 @@ function askForMotion() {
 
 // -- the sky ------------------------------------------------------------------------------------------------------------
 
+const MAX_WAVES = 4;
+// A device that draws the sky slower than this, frame after frame, has no graphics chip to speak of: the sky then stands still
+// instead of slowing the page down.
+const SLOW_MS = 45;
+const SLOW_FRAMES = 20;
+
+// A star's place, size and light. `look` is size, alpha, phase and 1 for a star at infinity.
+const STAR_VERTEX = `
+attribute vec3 place; attribute vec4 look; attribute vec3 tint;
+uniform mat3 view; uniform vec2 screen, shift, pointer; uniform vec4 waves[${MAX_WAVES}];
+uniform float drift, focal, dpr, time, hover;
+varying vec3 color; varying float light, radius, halo;
+void main() {
+  vec3 at = place;
+  float size = look.x * 0.5, alpha = look.y;
+  if (look.w < 0.5) {
+    at.y = at.y - drift < -1.0 ? at.y - drift + 2.0 : at.y - drift;
+  }
+  vec3 seen = view * at;
+  if (look.w < 0.5) {
+    // Near stars are larger; each fades in at the far edge of the cube and out as it passes the viewer.
+    seen.xy -= shift;
+    float far = length(seen);
+    alpha *= clamp(min((1.6 - far) * 3.0, far * 6.0), 0.0, 1.0);
+    size *= 0.45 + min(1.0, 0.3 / far) * 1.4;
+  }
+  gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+  color = tint; light = 0.0; radius = 1.0; halo = 0.0;
+  if (seen.z > -0.02) return;
+  vec2 px = screen * 0.5 + vec2(seen.x / -seen.z, seen.y / seen.z) * focal;
+  alpha *= 0.85 + 0.15 * sin(time * 1.7 + look.z);
+  halo = size > 0.9 ? 1.0 : 0.0;
+  float r = size * dpr;
+  // Stars part around the pointer, as if it were a lens, and the ones it passes light up.
+  vec2 away = px - pointer;
+  float d = max(length(away), 1.0), lens = ${LENS}.0 * dpr;
+  if (d < lens) {
+    float k = (1.0 - d / lens) * (1.0 - d / lens) * hover;
+    px += away / d * k * 22.0 * dpr;
+    alpha = min(1.0, alpha * (1.0 + k * 2.5));
+    r *= 1.0 + k * 0.8;
+  }
+  for (int i = 0; i < ${MAX_WAVES}; i++) {
+    float k = max(0.0, 1.0 - abs(length(px - waves[i].xy) - waves[i].z) / (36.0 * dpr)) * waves[i].w;
+    alpha = min(1.0, alpha * (1.0 + k * 3.0));
+    r *= 1.0 + k * 0.9;
+  }
+  if (r < 1.2) { alpha *= max(r, 0.7); r = 0.75; }
+  gl_Position = vec4(px.x / screen.x * 2.0 - 1.0, 1.0 - px.y / screen.y * 2.0, 0.0, 1.0);
+  gl_PointSize = (halo > 0.5 ? r * 3.0 : r) * 2.0 + 2.0;
+  light = alpha; radius = r;
+}`;
+const STAR_FRAGMENT = `
+precision mediump float;
+varying vec3 color; varying float light, radius, halo;
+void main() {
+  float reach = (halo > 0.5 ? radius * 3.0 : radius) + 1.0;
+  float d = length(gl_PointCoord - 0.5) * 2.0 * reach;
+  float a = clamp(radius + 0.5 - d, 0.0, 1.0);
+  // A soft halo around the bright ones.
+  if (halo > 0.5) a = max(a, 0.1 * clamp(radius * 3.0 + 0.5 - d, 0.0, 1.0));
+  gl_FragColor = vec4(color * a * light, a * light);
+}`;
+// The pointer's faint light and the rings of the waves; drawn only while there are any.
+const LIGHT_VERTEX = "attribute vec2 corner; void main() { gl_Position = vec4(corner, 0.0, 1.0); }";
+const LIGHT_FRAGMENT = `
+precision highp float;
+uniform vec2 screen, pointer; uniform vec4 waves[${MAX_WAVES}]; uniform float dpr, hover;
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, screen.y - gl_FragCoord.y);
+  vec3 sum = vec3(0.667, 0.745, 1.0) * 0.07 * hover * max(0.0, 1.0 - length(px - pointer) / (${LENS}.0 * 1.3 * dpr));
+  for (int i = 0; i < ${MAX_WAVES}; i++) {
+    float edge = clamp(0.75 * dpr + 0.5 - abs(length(px - waves[i].xy) - waves[i].z), 0.0, 1.0);
+    sum += vec3(0.745, 0.804, 1.0) * 0.09 * waves[i].w * waves[i].w * edge;
+  }
+  gl_FragColor = vec4(sum, 0.0);
+}`;
+
+function program(gl, vertex, fragment) {
+  const made = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(made, shader);
+  }
+  gl.linkProgram(made);
+  const places = new Map();
+  return { made, at: (name) => {
+    if (!places.has(name)) places.set(name, gl.getUniformLocation(made, name));
+    return places.get(name);
+  } };
+}
+
+/** The stars as numbers, ten each: place, look, tint. They go to the graphics chip once. */
+function starNumbers() {
+  const row = (far) => (s) => [s.x, s.y, s.z, s.size, s.alpha, s.phase, far, ...s.color.map((c) => c / 255)];
+  return new Float32Array([...Array.from({ length: FAR }, farStar).map(row(1)), ...Array.from({ length: NEAR }, star).map(row(0))].flat());
+}
+
+function makeSky(canvas, numbers) {
+  const gl = canvas.getContext("webgl", { alpha: false, antialias: false, depth: false, powerPreference: "low-power" });
+  if (!gl) return null;
+  const stars = program(gl, STAR_VERTEX, STAR_FRAGMENT);
+  const lights = program(gl, LIGHT_VERTEX, LIGHT_FRAGMENT);
+  const starBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, starBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, numbers, gl.STATIC_DRAW);
+  const cornerBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0, 0, 0, 1);
+
+  const attribute = (used, name, size, stride, from) => {
+    const at = gl.getAttribLocation(used.made, name);
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride * 4, from * 4);
+  };
+  const common = (used, f) => {
+    gl.uniform2f(used.at("screen"), canvas.width, canvas.height);
+    gl.uniform2f(used.at("pointer"), ...f.pointer);
+    gl.uniform4fv(used.at("waves"), f.waves);
+    gl.uniform1f(used.at("dpr"), f.dpr);
+    gl.uniform1f(used.at("hover"), f.hover);
+  };
+  return (f) => {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (f.lit) {
+      gl.useProgram(lights.made);
+      gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+      attribute(lights, "corner", 2, 2, 0);
+      common(lights, f);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.useProgram(stars.made);
+    gl.bindBuffer(gl.ARRAY_BUFFER, starBuffer);
+    attribute(stars, "place", 3, 10, 0);
+    attribute(stars, "look", 4, 10, 3);
+    attribute(stars, "tint", 3, 10, 7);
+    common(stars, f);
+    gl.uniformMatrix3fv(stars.at("view"), false, f.view);
+    gl.uniform2f(stars.at("shift"), ...f.shift);
+    gl.uniform1f(stars.at("drift"), f.drift);
+    gl.uniform1f(stars.at("focal"), f.focal);
+    gl.uniform1f(stars.at("time"), f.time);
+    gl.drawArrays(gl.POINTS, 0, numbers.length / 10);
+  };
+}
+
+let wanted = true;
+let resume = () => {};
+
+/** Shows the sky or puts it away; away, it takes no time at all. */
+export function showSky(on) {
+  document.body.classList.toggle("no-sky", !on);
+  if (wanted === on) return;
+  wanted = on;
+  resume();
+}
+
 export function startStars() {
   const canvas = document.createElement("canvas");
   canvas.id = "stars";
   canvas.setAttribute("aria-hidden", "true");
   document.body.prepend(canvas);
-  const ctx = canvas.getContext("2d", { alpha: false });
-  const near = Array.from({ length: NEAR }, star);
-  const far = Array.from({ length: FAR }, farStar);
+  const numbers = starNumbers();
+  let sky = makeSky(canvas, numbers);
+  // Without WebGL the start screen is simply black: nothing on it depends on the sky.
+  if (!sky) return;
 
   let [width, height, dpr, focal] = [0, 0, 1, 1];
   const resize = () => {
@@ -159,7 +327,9 @@ export function startStars() {
   let last = performance.now();
   let frame = 0;
 
+  let slow = 0;
   const draw = (now) => {
+    slow = now - last > SLOW_MS ? slow + 1 : 0;
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (!still.matches) {
@@ -173,108 +343,47 @@ export function startStars() {
       while (waves.length && now / 1000 - waves[0].born > WAVE_LIFE) waves.shift();
     }
     render(now / 1000);
-    if (!still.matches) frame = requestAnimationFrame(draw);
+    if (!still.matches && slow < SLOW_FRAMES) frame = requestAnimationFrame(draw);
   };
 
+  const waveNumbers = new Float32Array(MAX_WAVES * 4);
   const render = (seconds) => {
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
     // The screen's own axes in the device frame: x right, y up, the camera looks along -z (out of the back).
     const m = inverseMatrix(view);
-    const [cx, cy] = [canvas.width / 2, canvas.height / 2];
-    const [mx, my, hover] = [pointer.sx * dpr, pointer.sy * dpr, pointer.hover];
-    const lens = LENS * dpr;
-    // A click lands between frames: its wave can be born after this frame's clock, and a negative radius throws.
-    const age = (w) => Math.max(0, seconds - w.born);
-    const rings = waves.map((w) => ({ x: w.x * dpr, y: w.y * dpr, radius: age(w) * WAVE_SPEED * dpr, fade: 1 - age(w) / WAVE_LIFE }));
-    if (hover > 0.01) {
-      const glow = ctx.createRadialGradient(mx, my, 0, mx, my, lens * 1.3);
-      glow.addColorStop(0, `rgba(170,190,255,${0.07 * hover})`);
-      glow.addColorStop(1, "rgba(170,190,255,0)");
-      ctx.fillStyle = glow;
-      ctx.fillRect(mx - lens * 1.3, my - lens * 1.3, lens * 2.6, lens * 2.6);
-    }
-    for (const ring of rings) {
-      ctx.strokeStyle = `rgba(190,205,255,${0.09 * ring.fade * ring.fade})`;
-      ctx.lineWidth = 1.5 * dpr;
-      ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.radius, 0, 6.2832);
-      ctx.stroke();
-    }
-    const point = (s, x, y, z, a, radius) => {
-      if (z > -0.02) return;
-      let px = cx + (x / -z) * focal;
-      let py = cy + (y / z) * focal;
-      if (px < -8 || py < -8 || px > canvas.width + 8 || py > canvas.height + 8) return;
-      let alpha = a * (0.85 + 0.15 * Math.sin(seconds * 1.7 + s.phase));
-      let r = radius * dpr;
-      if (hover > 0.01) {
-        // Stars part around the pointer, as if it were a lens, and the ones it passes light up.
-        const [dx, dy] = [px - mx, py - my];
-        const d = Math.hypot(dx, dy) || 1;
-        if (d < lens) {
-          const k = (1 - d / lens) ** 2 * hover;
-          px += (dx / d) * k * 22 * dpr;
-          py += (dy / d) * k * 22 * dpr;
-          alpha = Math.min(1, alpha * (1 + k * 2.5));
-          r *= 1 + k * 0.8;
-        }
-      }
-      for (const ring of rings) {
-        const k = Math.max(0, 1 - Math.abs(Math.hypot(px - ring.x, py - ring.y) - ring.radius) / (36 * dpr)) * ring.fade;
-        if (k <= 0) continue;
-        alpha = Math.min(1, alpha * (1 + k * 3));
-        r *= 1 + k * 0.9;
-      }
-      const [red, green, blue] = s.color;
-      if (r < 1.2) {
-        ctx.fillStyle = `rgba(${red},${green},${blue},${alpha * Math.max(r, 0.7)})`;
-        ctx.fillRect(px - 0.75, py - 0.75, 1.5, 1.5);
-        return;
-      }
-      if (radius > 0.9) {
-        // A soft halo around the bright ones, then the point itself.
-        ctx.fillStyle = `rgba(${red},${green},${blue},${alpha * 0.1})`;
-        ctx.beginPath();
-        ctx.arc(px, py, r * 3, 0, 6.2832);
-        ctx.fill();
-      }
-      ctx.fillStyle = `rgba(${red},${green},${blue},${alpha})`;
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, 6.2832);
-      ctx.fill();
-    };
-    for (const s of far) {
-      const x = m[0][0] * s.x + m[0][1] * s.y + m[0][2] * s.z;
-      const y = m[1][0] * s.x + m[1][1] * s.y + m[1][2] * s.z;
-      const z = m[2][0] * s.x + m[2][1] * s.y + m[2][2] * s.z;
-      point(s, x, y, z, s.alpha, s.size * 0.5);
-    }
+    waveNumbers.fill(0);
+    // A click lands between frames: its wave can be born after this frame's clock.
+    waves.slice(-MAX_WAVES).forEach((wave, index) => {
+      const age = Math.max(0, seconds - wave.born);
+      waveNumbers.set([wave.x * dpr, wave.y * dpr, age * WAVE_SPEED * dpr, 1 - age / WAVE_LIFE], index * 4);
+    });
     // The eye moves after the pointer: near stars slide against the far ones, which stay put.
     const half = Math.min(width, height) / 2;
-    const tx = ((pointer.sx - width / 2) / half) * SHIFT * hover;
-    const ty = ((height / 2 - pointer.sy) / half) * SHIFT * hover;
-    for (const s of near) {
-      let wy = s.y - offset;
-      if (wy < -1) wy += 2;
-      const x = m[0][0] * s.x + m[0][1] * wy + m[0][2] * s.z - tx;
-      const y = m[1][0] * s.x + m[1][1] * wy + m[1][2] * s.z - ty;
-      const z = m[2][0] * s.x + m[2][1] * wy + m[2][2] * s.z;
-      // Near stars are larger; each fades in at the far edge of the cube and out as it passes the viewer.
-      const distance = Math.hypot(x, y, z);
-      const edge = Math.min(1, (1.6 - distance) * 3, distance * 6);
-      if (edge <= 0) continue;
-      const close = Math.min(1, 0.3 / distance);
-      point(s, x, y, z, s.alpha * edge, s.size * (0.45 + close * 1.4) * 0.5);
-    }
+    sky({
+      view: [m[0][0], m[1][0], m[2][0], m[0][1], m[1][1], m[2][1], m[0][2], m[1][2], m[2][2]],
+      pointer: [pointer.sx * dpr, pointer.sy * dpr], hover: pointer.hover, waves: waveNumbers, lit: waves.length > 0 || pointer.hover > 0.01,
+      shift: [((pointer.sx - width / 2) / half) * SHIFT * pointer.hover, ((height / 2 - pointer.sy) / half) * SHIFT * pointer.hover],
+      drift: offset, focal, dpr, time: seconds % 10_000,
+    });
   };
 
-  const resume = () => {
+  let lost = false;
+  resume = () => {
     cancelAnimationFrame(frame);
     last = performance.now();
-    if (document.hidden) return;
+    if (document.hidden || !wanted || lost || slow >= SLOW_FRAMES) return;
     frame = requestAnimationFrame(draw);
   };
+  // The phone may take the graphics memory back while the app is away.
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    lost = true;
+    resume();
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    sky = makeSky(canvas, numbers);
+    lost = false;
+    resume();
+  });
   document.addEventListener("visibilitychange", resume);
   still.addEventListener("change", resume);
   window.addEventListener("resize", () => still.matches && render(performance.now() / 1000));

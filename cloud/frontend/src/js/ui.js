@@ -20,7 +20,7 @@ export function errorBox(error, retry) {
     h("p.title", { text: typeof text === "string" && !text.startsWith("errors.") ? text : t("errors.fallback") }),
     error && error.supportCode ? h("p.code", { text: t("common.supportCode", { code: error.supportCode }) }) : null,
     code === "not_signed_in"
-      ? h("p", {}, h("a.btn.ghost", { href: "/auth/github/login?next=" + encodeURIComponent(location.pathname), text: "GitHub" }))
+      ? h("p", {}, h("a.btn.ghost", { href: "/auth/choose?next=" + encodeURIComponent(location.pathname), text: t("pricing.signIn") }))
       : retry ? h("p", {}, h("button.btn.ghost", { type: "button", onclick: retry, text: t("common.retry") })) : null);
 }
 

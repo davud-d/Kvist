@@ -9,7 +9,7 @@ import { createComposer } from "./composer.js";
 import { dialogFor } from "./dialogs.js";
 import { fill, h, icon } from "./dom.js";
 import { createDrawer } from "./drawer.js";
-import { createFeed, working } from "./feed.js";
+import { addPending, createFeed, dropPending, working } from "./feed.js";
 import { flyHomeAway, flyMessage } from "./flight.js";
 import { createStatus } from "./status.js";
 import { providerMark } from "./mark.js";
@@ -32,12 +32,16 @@ import { projectSheet } from "./sheets/project.js";
 import { reloadIfOutdated } from "./update.js";
 import { askRows, noticeDrawer } from "./questions.js";
 import { nextEnd, stillOpen, takesWords, watchLeftQuestions } from "/workspace/js/questions.js";
+import { arrive, rise, sink } from "/workspace/js/states.js";
+import { showSky } from "./stars.js";
 
 // How often the sessions are read again: quickly while one of them works, so the page can say it finished.
 const BUSY_REFRESH_MS = 5000;
 const TASK_REFRESH_MS = 30_000;
 // The start screen's place among the drafts; a session's is its public id.
 const START = "new";
+// A session the server is still making: what is typed into it meanwhile moves to its address.
+const MAKING = "making";
 // In a store app the plans are not on offer, so "pick a plan" would point nowhere.
 const STORE_TEXT = { "banner no plan": "banner no plan store", "banner no hours": "banner no hours store" };
 
@@ -101,6 +105,7 @@ export function startShell(root, { go, onAuth }) {
   // Every opening of a screen takes a number; an answer that arrives after a later opening is for a screen gone.
   let opening = 0;
 
+  let flying = false;
   let shownDialog;
   let endTimer = 0;
 
@@ -108,7 +113,7 @@ export function startShell(root, { go, onAuth }) {
 
   function paintBar() {
     const task = view.task;
-    const projectId = view.kind === "session" ? task?.project_id : view.projectId;
+    const projectId = task ? task.project_id : view.projectId;
     title.textContent = account.projects.find((p) => String(p.id) === String(projectId))?.name || t("no project");
     if (task?.delivery) title.textContent = "→ " + (task.delivery.includes("@") ? task.delivery : "Telegram " + task.delivery);
     // The dot on the menu: another session is waiting for an answer.
@@ -138,13 +143,19 @@ export function startShell(root, { go, onAuth }) {
 
   function paintBanner() {
     const found = banner({ account, task: view.task, link: link() });
-    if (!found) return fill(bannerEl);
+    const appears = found && !bannerEl.firstElementChild;
+    if (!found) {
+      sink(bannerEl.firstElementChild, dock);
+      return fill(bannerEl);
+    }
     // A store app says what is missing and stops there: no plans to open, no hint to buy elsewhere.
     const store = native.storeBuild() && found.action === "plans";
     const action = found.action === "plans" ? (store ? null : plansSheet) : found.action === "key" ? () => keySheet() : null;
     fill(bannerEl, h("div", { class: `banner ${found.level}` },
       h("span", {}, t(store ? STORE_TEXT[found.text] ?? found.text : found.text, found.params.seconds === undefined ? {} : { time: clock(found.params.seconds).replace(/^0:/, "0:") })),
       action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.action === "plans" ? "see plans" : "add key")) : null));
+    if (appears) arrive(bannerEl.firstElementChild, "translateY(8px)");
+    return undefined;
   }
 
   function paintDock() {
@@ -158,20 +169,25 @@ export function startShell(root, { go, onAuth }) {
     const end = feed ? nextEnd(feed.dialogs) : null;
     if (end !== null) endTimer = setTimeout(paintDock, end + 50);
     const dialog = feed?.dialogs[0];
+    const asksAnew = dialog !== shownDialog;
+    const was = asksAnew ? dock.offsetHeight : 0;
+    if (asksAnew) sink(dialogEl.firstElementChild, dock);
     // Kvist's own question may be answered from the box too; an approval takes its place.
     composer.node.hidden = Boolean(dialog) && !takesWords(dialog);
     dock.classList.toggle("asking", Boolean(dialog));
     // The same question keeps its card: the dock is painted on every event, and an answer may be half typed.
-    if (dialog !== shownDialog) {
+    if (asksAnew) {
       shownDialog = dialog;
       fill(dialogEl, !dialog ? null : takesWords(dialog) ? askRows(dialog, (value) => answer(dialog, { value }))
         : dialogFor(dialog, (reply) => answer(dialog, reply)));
+      if (dialog) rise(dock, dock.offsetHeight - was, composer.node.hidden ? null : composer.node);
     }
     status.update(feed);
   }
 
   function paint() {
     document.body.classList.toggle("in-session", view.kind === "session");
+    showSky(view.kind === "new");
     paintBar();
     paintChips();
     paintBanner();
@@ -214,6 +230,7 @@ export function startShell(root, { go, onAuth }) {
     composer.setStarting(false);
     homeEl.replaceChildren(homeView());
     paint();
+    arrive(homeEl);
     lookForQuestions();
   }
 
@@ -258,7 +275,12 @@ export function startShell(root, { go, onAuth }) {
     const stream = openStream(task.id, feed, {
       onChange: (done) => {
         if (!live()) return;
-        done ? chat.renderNow(feed) : chat.render(feed);
+        if (done) {
+          chat.renderNow(feed);
+          // The history stands at once; a first message has its own flight (flight.js).
+          if (!flying) arrive(chat.column);
+          flying = false;
+        } else chat.render(feed);
         paintDock();
       },
       onTask: (next) => {
@@ -304,7 +326,7 @@ export function startShell(root, { go, onAuth }) {
     const blocked = cannotRun(account);
     if (blocked && guide(blocked)) return undefined;
     const text = imageGoal(rawText, images);
-    return view.kind === "new" ? startSession(text, rawText) : sendInto(view, text, rawText, images);
+    return view.kind === "new" ? startSession(text, rawText, images) : sendInto(view, text, rawText, images);
   }
 
   function sendFailed(error) {
@@ -312,44 +334,69 @@ export function startShell(root, { go, onAuth }) {
     else if (!guide(error.code)) toast(error.localized || t("send failed"), "error");
   }
 
-  /** The first message: it stays in the box until the server has made the session, then flies to its place. */
-  async function startSession(text, rawText) {
-    const body = { goal: text, ...(view.projectId ? { project_id: Number(view.projectId) } : {}) };
+  /** The message is in the conversation at once, and flies there from the box. */
+  function place(feed, rawText, images, from) {
+    const item = addPending(feed, rawText, images);
+    chat.renderNow(feed);
+    chat.toEnd();
+    flyMessage(from, chat.column.querySelector(`[data-key="${item.id}"] .user-text`));
+    return item;
+  }
+
+  /** The first message opens the session on screen while the server is still making it. */
+  async function startSession(text, rawText, images) {
+    const { projectId } = view;
     // What the letter and the start screen's words leave from, measured before the page changes under them.
-    const leftFrom = composer.fieldBox();
+    const from = composer.fieldBox();
     const homeWords = homeEl.firstElementChild;
     const homeBox = homeWords?.getBoundingClientRect();
+    stop();
     const mine = opening;
-    composer.hold(START);
+    const feed = createFeed();
+    feed.task = { status: "starting" };
+    const making = post("/api/tasks", { goal: text, ...(projectId ? { project_id: Number(projectId) } : {}) });
+    view = { kind: "session", publicId: "", projectId, feed, task: null, link: "up", making };
+    composer.forget(START);
+    composer.open(MAKING);
+    homeEl.hidden = true;
+    feedEl.hidden = false;
+    paint();
+    flyHomeAway(homeWords, homeBox);
+    place(feed, rawText, images, from);
     let task;
     try {
-      task = await post("/api/tasks", body);
+      task = await making;
     } catch (error) {
+      if (mine === opening) showNew(projectId);
+      composer.giveBack(START, rawText, images);
       return sendFailed(error);
-    } finally {
-      composer.hold(null);
     }
-    composer.forget(START);
+    composer.move(MAKING, task.public_id);
     refresh("tasks", "machines");
     // The person went elsewhere while it was being created: it is in the list, the screen they chose stays.
     if (mine !== opening) return undefined;
     history.replaceState(null, "", `/m/s/${task.public_id}`);
-    attach(task, createFeed());
-    flyHomeAway(homeWords, homeBox);
-    flyMessage({ text: rawText, from: leftFrom, column: chat.column });
+    flying = true;
+    attach(task, feed);
     return undefined;
   }
 
   /** A later message leaves the box at once, so the next one can be typed while it is on its way. */
-  async function sendInto({ publicId, task }, text, rawText, images) {
+  async function sendInto(here, text, rawText, images) {
+    const { publicId, feed } = here;
+    const from = composer.fieldBox();
     composer.clear();
+    // Before the history is in, the message has no place to stand yet: it comes with the history.
+    const item = here.task || here.making ? place(feed, rawText, images, from) : null;
     try {
-      // The session may still be loading: its address is enough to find it.
-      const { id } = task ?? await api(`/api/sessions/${publicId}`);
+      const { id } = here.task ?? await here.making ?? await api(`/api/sessions/${publicId}`);
       await post(`/api/tasks/${id}/messages`, { text });
       refresh("tasks");
     } catch (error) {
-      composer.giveBack(publicId, rawText, images);
+      if (item) dropPending(feed, item);
+      if (view.feed === feed) chat.render(feed);
+      // The session has its address by now, or was never made: then the words go to the start screen, as the first ones did.
+      composer.giveBack(publicId || (view.feed === feed && view.publicId) || START, rawText, images);
       sendFailed(error);
     }
   }
@@ -470,6 +517,6 @@ export function startShell(root, { go, onAuth }) {
     },
     machineState: () => machineState(account.machines),
     /** The address of what is on screen. */
-    path: () => (view.kind === "session" ? `/m/s/${view.publicId}` : view.projectId ? `/m/p/${view.projectId}` : "/m/"),
+    path: () => (view.publicId ? `/m/s/${view.publicId}` : view.projectId ? `/m/p/${view.projectId}` : "/m/"),
   };
 }

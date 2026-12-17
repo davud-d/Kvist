@@ -57,6 +57,18 @@ BUTTON_STYLE = (
 )
 
 
+CHOOSE_STYLE = """
+:root{color-scheme:light dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.4 system-ui,sans-serif;
+background:light-dark(#fff,#000);color:light-dark(#1c1c1e,#f2f2f7)}
+main{box-sizing:border-box;width:100%;max-width:380px;padding:24px}
+img{border-radius:14px}h1{margin:20px 0 28px;font-size:26px;line-height:1.2;letter-spacing:-.02em}
+a{box-sizing:border-box;min-height:50px;margin-top:12px;border-radius:12px;font-weight:500;text-decoration:none}
+.github{display:flex;align-items:center;justify-content:center;background:light-dark(#1c1c1e,#2c2c2e);color:#fff}
+a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+"""
+
+
 def button(query: str, ru: bool, css_class: str = "") -> str:
     label = "Продолжить с Google" if ru else "Continue with Google"
     href = "/auth/google/login?" + query
@@ -103,13 +115,12 @@ def choose(request: Request, next: str = "/start"):
         return RedirectResponse("/auth/github/login?" + query, 302)
     ru = request_locale(request) == "ru"
     title = "Войти в Kvist Cloud" if ru else "Sign in to Kvist Cloud"
+    github = "Продолжить через GitHub" if ru else "Continue with GitHub"
     return HTMLResponse(f"""<!doctype html><html lang="{"ru" if ru else "en"}"><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
-        <style>body{{font:16px system-ui;max-width:22rem;margin:15vh auto;padding:1rem;color:#20221e}}
-        a{{display:block;text-align:center;border:1px solid #858680;border-radius:12px;padding:1rem;
-        color:inherit;margin:1rem 0;text-decoration:none}}a:hover{{background:#eee}}</style>
-        <h1>{title}</h1>{button(query, ru)}
-        <a href="/auth/github/login?{query}">GitHub</a></html>""")
+        <link rel="icon" href="/m/icon.svg" type="image/svg+xml"><style>{CHOOSE_STYLE}</style>
+        <main><img src="/m/icon.svg" width="56" height="56" alt=""><h1>{title}</h1>{button(query, ru)}
+        <a class="github" href="/auth/github/login?{query}">{github}</a></main></html>""")
 
 
 @router.get("/auth/google/login")

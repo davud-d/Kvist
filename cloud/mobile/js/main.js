@@ -11,7 +11,7 @@ import { closeTop, toast } from "./sheet.js";
 import { grantTrial, plansSheet } from "./sheets/billing.js";
 import { keySheet } from "./sheets/key.js";
 import { startShell } from "./shell.js";
-import { startStars } from "./stars.js";
+import { showSky, startStars } from "./stars.js";
 import { watchViewport } from "./viewport.js";
 
 const screen = document.getElementById("screen");
@@ -40,6 +40,8 @@ function route() {
 // -- screens before the app -------------------------------------------------------------------------------------
 
 function centered(...children) {
+  // These screens are read, so the sky is not behind them.
+  showSky(false);
   screen.replaceChildren(h("div", { class: "gate" }, ...children));
 }
 
@@ -107,6 +109,17 @@ function googleMark() {
   return svg;
 }
 
+/** Where a provider's button leads. In the apps the system browser signs in (the providers' pages will not run in a web view)
+ * and the app reloads this page signed in; anywhere else it is the ordinary redirect. */
+function signInWay(provider) {
+  const href = `/auth/${provider}/login?next=${encodeURIComponent("/m/")}`;
+  return { href, onclick: async (event) => {
+    event.preventDefault();
+    if (native.inApp() && (await native.signIn(provider))) return;
+    location.assign(href);
+  } };
+}
+
 async function signIn() {
   const config = await api("/api/auth/config").catch(() => null);
   const way = appleWay(config);
@@ -119,17 +132,9 @@ async function signIn() {
     h("h1", {}, t("gate title")),
     h("p", { class: "lead" }, t("gate lead")),
     apple,
-    config?.google && !native.inApp() ? h("a", { class: "btn google wide", href: "/auth/google/login?next=/m/" },
-      googleMark(), t("continue google")) : null,
-    h("a", { class: "btn primary wide", href: `/auth/github/login?next=${encodeURIComponent("/m/")}`, onclick: async (event) => {
-      event.preventDefault();
-      const href = event.currentTarget.getAttribute("href");
-      // In the apps the system browser signs in (GitHub's page, and Google's behind it, will not run in a web view)
-      // and the app reloads this page signed in; anywhere else it is the ordinary redirect.
-      if (native.inApp() && (await native.signIn())) return;
-      location.assign(href);
-    } }, config?.google && native.inApp() ? "Google / GitHub" : [icon("github", 20), t("continue github")]),
-    config?.google && !native.inApp() ? h("p", { class: "fine" }, t("google note")) : null,
+    config?.google ? h("a", { class: "btn google wide", ...signInWay("google") }, googleMark(), t("continue google")) : null,
+    h("a", { class: `btn wide${config?.google ? "" : " primary"}`, ...signInWay("github") }, icon("github", 20), t("continue github")),
+    config?.google ? h("p", { class: "fine" }, t("google note")) : null,
     h("p", { class: "fine" }, t("gate fine")));
 }
 

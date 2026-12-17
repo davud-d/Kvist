@@ -19,6 +19,8 @@ class AppSignInTest {
     @Test
     fun theStartAddressIsTheClouds() {
         assertEquals("https://cloud.kvist.site/auth/app/start?nonce=abc", AppSignIn.startUrl(cloud, "abc"))
+        assertEquals("https://cloud.kvist.site/auth/app/start?nonce=abc&provider=google", AppSignIn.startUrl(cloud, "abc", "google"))
+        assertEquals("https://cloud.kvist.site/auth/app/start?nonce=abc", AppSignIn.startUrl(cloud, "abc", "x&next=evil"))
     }
 
     @Test

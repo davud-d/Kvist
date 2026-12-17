@@ -8,6 +8,7 @@ import { account, accountLoaded, onAccount, projectName } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { mountHints } from "../hints.js";
+import { arrive } from "../states.js";
 import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { setPref, store, subscribe } from "../store.js";
 import { imageGoal, mountAttachments } from "./attachments.js";
@@ -135,6 +136,7 @@ export function mountHome(root) {
   send.addEventListener("click", submit);
 
   const redraw = frameThrottle(() => {
+    if (root.hidden && store.mode === "home") arrive(root);
     root.hidden = store.mode !== "home";
     if (root.hidden) {
       hints.stop();

@@ -115,3 +115,11 @@ def test_the_framed_page_gets_a_partitioned_cookie_that_the_api_accepts(client_f
     # Signing out ends it too.
     assert frame.post("/auth/logout", headers={"X-Kvist-Client": "1"}).headers.get_list("set-cookie")[1].startswith(
         f'{IDE_SESSION_COOKIE}=""')
+
+
+def test_the_button_pressed_in_the_app_leads_straight_to_its_provider(client_factory):
+    client = client_factory(GOOGLE_CLIENT_ID="id", GOOGLE_CLIENT_SECRET="secret")
+    for asked, page in (("google", "google/login"), ("github", "github/login"), ("", "choose")):
+        response = client.get(f"/auth/app/start?nonce={NONCE}&provider={asked}", follow_redirects=False)
+        assert response.headers["location"].startswith(f"/auth/{page}?next=")
+    assert client.get(f"/auth/app/start?nonce={NONCE}&provider=evil", follow_redirects=False).status_code == 422

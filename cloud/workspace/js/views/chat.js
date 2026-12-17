@@ -11,6 +11,7 @@ import { account, canResume, duration, onAccount, projectName } from "../cloud.j
 import { fill, frameThrottle, h, icon, keyedList } from "../dom.js";
 import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { feedBlocks } from "../feed.js";
+import { arrive, sink } from "../states.js";
 import { lang, t } from "../i18n.js";
 import { enter, popIn } from "../motion.js";
 import { summary } from "../reducer.js";
@@ -190,7 +191,10 @@ export function mountChat(root) {
     // The driver's to answer; whoever takes over is sent the ones still open.
     const request = agent.dialogs[0];
     if (!request) {
-      if (dialogFor) fill(question);
+      if (dialogFor) {
+        sink(question.firstElementChild, dock);
+        fill(question);
+      }
       dialogFor = null;
       return;
     }
@@ -236,10 +240,15 @@ export function mountChat(root) {
   const deepestLast = (el) => (el.lastElementChild && /^(UL|OL|LI|P)$/.test(el.lastElementChild.tagName) ? deepestLast(el.lastElementChild) : el);
 
   const redraw = frameThrottle(() => {
+    const comes = root.hidden && store.mode === "chat";
     root.hidden = store.mode !== "chat";
     const agent = active();
     if (root.hidden || !agent) return;
-    if (agent !== shownAgent) bindFeed(agent);
+    if (comes) arrive(root);
+    if (agent !== shownAgent) {
+      if (!comes) arrive(feed);
+      bindFeed(agent);
+    }
     agent.dialogs = stillOpen(agent.dialogs, agent.cloud?.status);
     clearTimeout(endTimer);
     const end = nextEnd(agent.dialogs);
