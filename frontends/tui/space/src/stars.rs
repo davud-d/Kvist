@@ -101,7 +101,13 @@ impl Field {
     }
 
     /// Paints the whole `area` black with the stars at time `t` (seconds).
+    #[cfg(test)]
     pub fn draw(&mut self, buf: &mut Buffer, area: Rect, t: f32, palette: &Palette) {
+        self.draw_on(buf, area, t, palette, 1.0);
+    }
+
+    /// Paints the whole `area` black with the stars dimmed by `alpha` (0..=1).
+    pub fn draw_on(&mut self, buf: &mut Buffer, area: Rect, t: f32, palette: &Palette, alpha: f32) {
         if self.size != (area.width, area.height) {
             self.scatter(area.width, area.height);
         }
@@ -113,6 +119,10 @@ impl Field {
                 }
             }
         }
+        let alpha = alpha.clamp(0.0, 1.0);
+        if alpha <= 0.0 {
+            return;
+        }
         let width = f32::from(area.width.max(1));
         let height = f32::from(area.height.max(1));
         for star in &self.stars {
@@ -121,14 +131,14 @@ impl Field {
             let y = (star.y + layer.speed * t).rem_euclid(height) as u16;
             let x = (star.x + layer.sway * (t * 0.5 * star.rate + star.phase).sin()).rem_euclid(width) as u16;
             let twinkle = 0.5 + 0.5 * (t * 2.0 * star.rate + star.phase).sin();
-            let level = mix(layer.low, layer.high, 0.3 * star.base + 0.7 * twinkle);
-            put(buf, area.x + x.min(area.width - 1), area.y + y.min(area.height - 1), star.glyph, palette.grey(level), palette);
+            let level = f32::from(mix(layer.low, layer.high, 0.3 * star.base + 0.7 * twinkle)) * alpha;
+            put(buf, area.x + x.min(area.width - 1), area.y + y.min(area.height - 1), star.glyph, palette.grey(level.round() as u8), palette);
         }
-        self.meteor(buf, area, t, palette);
+        self.meteor(buf, area, t, palette, alpha);
     }
 
     /// One falling star every METEOR_EVERY seconds, from a place picked by its number.
-    fn meteor(&self, buf: &mut Buffer, area: Rect, t: f32, palette: &Palette) {
+    fn meteor(&self, buf: &mut Buffer, area: Rect, t: f32, palette: &Palette, alpha: f32) {
         let number = (t / METEOR_EVERY) as u64;
         let progress = (t - number as f32 * METEOR_EVERY) / METEOR_TIME;
         if !(0.0..1.0).contains(&progress) || area.width < 20 || area.height < 8 {
@@ -152,7 +162,8 @@ impl Field {
             }
             let fade = 1.0 - step as f32 / METEOR_TAIL as f32;
             let glyph = if step == 0 { glyphs().meteor } else { glyphs().meteor_tail };
-            put(buf, area.x + x as u16, area.y + y as u16, glyph, palette.grey(mix(60, 250, fade)), palette);
+            let level = (f32::from(mix(60, 250, fade)) * alpha).round() as u8;
+            put(buf, area.x + x as u16, area.y + y as u16, glyph, palette.grey(level), palette);
         }
     }
 }

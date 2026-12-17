@@ -241,13 +241,7 @@ impl App {
         }
         self.was_busy = self.session.busy;
         self.sparks.retain(|sparks| sparks.alive(now));
-        if self.winter.mode == crate::winter::Mode::Stars {
-            self.field.draw(frame.buffer_mut(), screen, t, &palette);
-        } else if !self.winter.native() {
-            // With kitty drawing the picture, the cells stay empty and the
-            // interface writes over it: only its own panels have a ground.
-            self.winter.draw(frame.buffer_mut(), now, palette.black, self.focused);
-        }
+        self.winter.draw_backdrop(frame.buffer_mut(), screen, now, &palette, &mut self.field, t, self.focused);
         if home {
             self.winter.unshade();
             self.chat_area = None;
@@ -376,7 +370,7 @@ impl App {
         let top = area.y;
         let width = logo::width(size);
         let x = area.x + area.width.saturating_sub(width) / 2;
-        let landscape = self.winter.has_landscape();
+        let landscape = self.winter.shows_landscape();
         if !landscape {
             fill(buf, Rect::new(x, top, width.min(area.width), size.rows()), Style::default().bg(p.black));
         }
@@ -557,7 +551,7 @@ impl App {
                 None if compacting => s.placeholder_compacting.to_string(),
                 None => s.placeholder.to_string(),
             };
-            let hint_color = if self.winter.has_landscape() { p.gray } else { p.faint };
+            let hint_color = if self.winter.shows_landscape() { p.gray } else { p.faint };
             put(buf, inner.x, inner.y, &fit(&hint, usize::from(inner.width), false), usize::from(inner.width), Style::default().fg(hint_color));
             return Some(Position::new(inner.x, inner.y));
         }

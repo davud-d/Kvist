@@ -28,6 +28,10 @@ const SHADE_FULL: f64 = 0.5;
 const SHADE_FADE: f64 = 5.0;
 /// It comes in over this long when the conversation opens.
 const SHADE_IN: Duration = Duration::from_millis(1600);
+/// How long the backdrop takes to cross-fade when Shift+Tab switches it.
+pub const SWITCH_FADE: Duration = Duration::from_millis(600);
+/// A frame every thirty milliseconds while switching: about twenty over the fade.
+const SWITCH_STEP: Duration = Duration::from_millis(30);
 /// Pixels of the shade's own image per cell; the terminal smooths between them.
 const SHADE_PIXELS: (u16, u16) = (2, 4);
 
@@ -103,6 +107,10 @@ impl Animation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode { Stars, Animated, Static, Off }
+
+fn is_landscape(mode: Mode) -> bool {
+    matches!(mode, Mode::Animated | Mode::Static)
+}
 
 impl Mode {
     fn pick(choice: Option<&str>, winter: bool, term: &str) -> Self {
@@ -237,8 +245,15 @@ struct Native {
     /// The window this set of frames was made for: cells, and the cell's shape.
     key: Option<(u16, u16, u64)>,
     placed: Option<usize>,
-    /// The shade on screen, and the window it was made for.
-    shade: Option<(Shade, (u16, u16, u64))>,
+    /// The shade on screen, the window it was made for, and the veil over the picture.
+    shade: Option<(Shade, u8, (u16, u16, u64))>,
+}
+
+/// A switch between two backdrops, cross-fading over SWITCH_FADE.
+#[derive(Clone, Copy)]
+struct Fade {
+    from: Mode,
+    start: Option<Instant>,
 }
 
 pub struct Winter {
@@ -258,6 +273,10 @@ pub struct Winter {
     // Time is counted only while the scene is running, including any late draws.
     elapsed: Duration,
     running_since: Option<Instant>,
+    /// The backdrop being left while the switch into `mode` is fading.
+    fade: Option<Fade>,
+    /// This frame's fade: the mode left and the eased progress 0..1.
+    switching: Option<(Mode, f32)>,
 }
 
 impl Winter {
@@ -285,32 +304,144 @@ impl Winter {
             source: animation.map_or_else(Vec::new, |a| a.first.clone()), frame: 0,
             projection: None, native: native.then(Native::default), native_ok,
             shaded: None, shaded_since: None,
-            elapsed: Duration::ZERO, running_since: None }
+            elapsed: Duration::ZERO, running_since: None,
+            fade: None, switching: None }
     }
 
     /// Switches the backdrop while running: stars or off instead of the picture,
-    /// or the picture back as it was.
+    /// or the picture back as it was, cross-fading over SWITCH_FADE.
+    #[cfg(test)]
     pub fn set_mode(&mut self, mode: Mode) {
+        self.set_mode_at(mode, None);
+    }
+
+    /// Like `set_mode`, with the moment the key was pressed. A press that
+    /// reverses a fade in progress continues from the point it had reached.
+    pub fn set_mode_at(&mut self, mode: Mode, at: Option<Instant>) {
         if self.mode == mode { return; }
+        let old = self.mode;
+        let mut start = at;
+        if let Some(fade) = self.fade
+            && fade.from == mode
+            && let (Some(from_start), Some(now)) = (fade.start, at)
+        {
+            let remaining = SWITCH_FADE.saturating_sub(now.saturating_duration_since(from_start));
+            start = Some(now.checked_sub(remaining).unwrap_or(now));
+        }
         self.mode = mode;
-        let animation = matches!(mode, Mode::Animated | Mode::Static).then(Animation::embedded);
-        self.animation = animation;
-        self.colors = animation.map(|a| Colors::new(a, self.look));
-        self.source = animation.map_or_else(Vec::new, |a| a.first.clone());
-        self.frame = 0;
-        self.projection = None;
-        self.shaded = None;
-        self.shaded_since = None;
-        self.elapsed = Duration::ZERO;
-        self.running_since = None;
-        // Leaving the picture keeps the native state for one frame so paint_native
-        // can remove what kitty still shows; coming back after that starts fresh.
-        if animation.is_some() && self.native.is_none() && self.native_ok {
-            self.native = Some(Native::default());
+        self.fade = Some(Fade { from: old, start });
+        self.switching = None;
+        let (was, now_landscape) = (is_landscape(old), is_landscape(mode));
+        // A reverse mid-fade still has the picture, so only a fresh start (from
+        // stars or a finished fade) initialises it; the frame keeps playing.
+        if !was && now_landscape && self.animation.is_none() {
+            // Coming in from the stars: the picture starts at its first frame.
+            let animation = Animation::embedded();
+            self.animation = Some(animation);
+            self.colors = Some(Colors::new(animation, self.look));
+            self.source = animation.first.clone();
+            self.frame = 0;
+            self.projection = None;
+            self.shaded = None;
+            self.shaded_since = None;
+            self.elapsed = Duration::ZERO;
+            self.running_since = None;
+            // Kitty draws the picture during the fade too, dark under the veil.
+            if self.native.is_none() && self.native_ok {
+                self.native = Some(Native::default());
+            }
+        }
+        // Leaving the picture keeps its state (and kitty's) until the fade has
+        // dimmed it out, so the animation keeps running while it goes.
+    }
+
+    /// Advances the switch, if any, for the frame at `now`.
+    fn step(&mut self, now: Instant) {
+        let Some(fade) = self.fade else {
+            self.switching = None;
+            return;
+        };
+        let start = match fade.start {
+            Some(start) => start,
+            None => {
+                self.fade = Some(Fade { start: Some(now), ..fade });
+                now
+            }
+        };
+        let elapsed = now.saturating_duration_since(start);
+        if elapsed >= SWITCH_FADE {
+            self.fade = None;
+            self.switching = None;
+            self.finish_switch();
+            return;
+        }
+        let progress = smooth(elapsed.as_secs_f64() / SWITCH_FADE.as_secs_f64()) as f32;
+        self.switching = Some((fade.from, progress));
+    }
+
+    fn finish_switch(&mut self) {
+        if !is_landscape(self.mode) && self.animation.is_some() {
+            // The picture has faded out. `native` stays for one paint so kitty
+            // removes what it still shows, as before.
+            self.animation = None;
+            self.colors = None;
+            self.source = Vec::new();
+            self.frame = 0;
+            self.projection = None;
+            self.shaded = None;
+            self.shaded_since = None;
+            self.elapsed = Duration::ZERO;
+            self.running_since = None;
+        }
+    }
+
+    /// How much of the landscape and of the stars this frame shows (0..=1).
+    /// A switch fades through black: first the old backdrop dims out, then the
+    /// new one brightens in, so neither is drawn as dark glyphs over the other.
+    fn weights(&self) -> (f32, f32) {
+        let Some((from, progress)) = self.switching else {
+            let landscape = f32::from(is_landscape(self.mode));
+            let stars = f32::from(self.mode == Mode::Stars);
+            return (landscape, stars);
+        };
+        if progress < 0.5 {
+            let alpha = 1.0 - 2.0 * progress;
+            let landscape = if is_landscape(from) { alpha } else { 0.0 };
+            let stars = if from == Mode::Stars { alpha } else { 0.0 };
+            (landscape, stars)
+        } else {
+            let alpha = 2.0 * progress - 1.0;
+            let landscape = if is_landscape(self.mode) { alpha } else { 0.0 };
+            let stars = if self.mode == Mode::Stars { alpha } else { 0.0 };
+            (landscape, stars)
+        }
+    }
+
+    /// The landscape mode in play, including one that is fading out.
+    fn landscape_mode(&self) -> Option<Mode> {
+        if is_landscape(self.mode) {
+            Some(self.mode)
+        } else {
+            self.fade.and_then(|fade| is_landscape(fade.from).then_some(fade.from))
+        }
+    }
+
+    /// How black the veil over the terminal-drawn picture is this frame.
+    fn veil(&self) -> f32 {
+        if self.animation.is_some() {
+            (1.0 - self.weights().0).clamp(0.0, 1.0)
+        } else {
+            0.0
         }
     }
 
     pub fn has_landscape(&self) -> bool { self.animation.is_some() }
+
+    /// True when the landscape is actually visible this frame: not in the stars
+    /// half of a switch, where only the stars are coming in.
+    pub fn shows_landscape(&self) -> bool {
+        self.has_landscape() && self.weights().0 > 0.0
+    }
 
     /// True when kitty draws the picture and the screen keeps its own background empty.
     pub fn native(&self) -> bool { self.native.is_some() && self.animation.is_some() }
@@ -325,6 +456,9 @@ impl Winter {
     }
 
     pub fn next_frame(&self, now: Instant) -> Option<Instant> {
+        if self.fade.is_some() {
+            return Some(now + SWITCH_STEP);
+        }
         self.running_since.map(|_| {
             let phase = self.play_time(now).as_nanos() % (TICK_MS * 1_000_000);
             now + Duration::from_nanos((TICK_MS * 1_000_000 - phase) as u64)
@@ -340,7 +474,48 @@ impl Winter {
         true
     }
 
+    #[cfg(test)]
     pub fn draw(&mut self, buf: &mut Buffer, now: Instant, black: Color, focused: bool) {
+        self.step(now);
+        self.draw_landscape(buf, now, black, focused, 1.0);
+    }
+
+    /// Paints the whole backdrop for this frame: the landscape, the stars, or
+    /// the switch between them fading through black. `t` is the star field's clock.
+    pub fn draw_backdrop(
+        &mut self,
+        buf: &mut Buffer,
+        area: Rect,
+        now: Instant,
+        palette: &Palette,
+        field: &mut crate::stars::Field,
+        t: f32,
+        focused: bool,
+    ) {
+        self.step(now);
+        let (landscape, stars) = self.weights();
+        if self.native() {
+            // Kitty draws the picture itself under the cells (with the veil while
+            // it fades); the cells only hold the stars, on their own black sky.
+            if stars > 0.0 {
+                field.draw_on(buf, area, t, palette, stars);
+            }
+            return;
+        }
+        let landscape = if self.animation.is_some() { landscape } else { 0.0 };
+        if landscape > 0.0 {
+            self.draw_landscape(buf, now, palette.black, focused, landscape);
+        } else if stars > 0.0 {
+            field.draw_on(buf, area, t, palette, stars);
+        } else {
+            for cell in &mut buf.content {
+                cell.reset();
+                cell.set_bg(palette.black);
+            }
+        }
+    }
+
+    fn draw_landscape(&mut self, buf: &mut Buffer, now: Instant, black: Color, focused: bool, dim: f32) {
         if self.native.is_some() {
             return;
         }
@@ -350,7 +525,7 @@ impl Winter {
         };
         let size = (usize::from(buf.area.width), usize::from(buf.area.height));
         let mut changed = false;
-        if focused && self.mode == Mode::Animated && size.0 >= 20 && size.1 >= 8 {
+        if focused && self.landscape_mode() == Some(Mode::Animated) && size.0 >= 20 && size.1 >= 8 {
             self.running_since.get_or_insert(now);
             let target = ((self.play_time(now).as_millis() / TICK_MS) % animation.deltas.len() as u128) as usize;
             changed = self.seek(animation, target);
@@ -362,8 +537,9 @@ impl Winter {
             self.projection = Some(Projection::new(size, animation, cell_aspect(), black));
         }
         let projection = self.projection.as_mut().unwrap();
-        if new_size || changed {
-            projection.refresh(&self.source, self.colors.as_ref().unwrap(), self.look);
+        if new_size || changed || projection.dim != dim {
+            projection.dim = dim;
+            projection.refresh(&self.source, self.colors.as_ref().unwrap(), self.look, dim);
         }
         buf.content.clone_from_slice(&projection.cells);
     }
@@ -378,12 +554,13 @@ impl Winter {
     /// Call before the text is written: cells are darkened here, a native
     /// picture in `paint_native`.
     pub fn shade(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
-        if !self.has_landscape() {
+        if !self.has_landscape() || self.weights().0 <= 0.0 {
+            self.shaded = None;
             return;
         }
         let since = *self.shaded_since.get_or_insert(now);
         // A still picture has no frames to come in over.
-        let come = if self.mode == Mode::Animated {
+        let come = if self.landscape_mode() == Some(Mode::Animated) {
             (now.saturating_duration_since(since).as_secs_f64() / SHADE_IN.as_secs_f64()).min(1.0)
         } else {
             1.0
@@ -409,6 +586,7 @@ impl Winter {
                             cell.fg = darken(cell.fg, top);
                             cell.bg = darken(cell.bg, bottom);
                         } else {
+                            cell.fg = darken(cell.fg, middle);
                             cell.bg = darken(cell.bg, middle);
                         }
                     }
@@ -427,7 +605,7 @@ impl Winter {
     /// Run after the interface is drawn: wherever it painted its black, the
     /// picture shows instead, so no panel or popup is a dark hole in the scene.
     pub fn show_through(&self, buf: &mut Buffer, black: Color) {
-        if !self.has_landscape() {
+        if !self.has_landscape() || self.weights().0 <= 0.0 {
             return;
         }
         // No projection means the terminal draws the picture under default-coloured cells.
@@ -447,10 +625,12 @@ impl Winter {
     /// After a frame is drawn: hands kitty the picture for this moment, under
     /// everything the interface painted. Nothing at all happens in other terminals.
     pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
+        self.step(now);
         let Some(mut native) = self.native.take() else { return Ok(()) };
+        let veil = (self.veil() * 255.0).round() as u8;
         let result = if self.animation.is_some() {
             self.paint_image(&mut native, out, area, now, focused)
-                .and_then(|()| paint_shade(&mut native, self.shaded, out, area))
+                .and_then(|()| paint_shade(&mut native, self.shaded, veil, out, area))
         } else {
             // Stars or a plain background: take what kitty still shows off the screen.
             for (index, sent) in native.sent.iter().enumerate() {
@@ -471,7 +651,7 @@ impl Winter {
 
     fn paint_image(&mut self, native: &mut Native, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
         let Some(animation) = self.animation else { return Ok(()) };
-        let running = focused && self.mode == Mode::Animated && area.width >= 20 && area.height >= 8;
+        let running = focused && self.landscape_mode() == Some(Mode::Animated) && area.width >= 20 && area.height >= 8;
         if running {
             self.running_since.get_or_insert(now);
         } else {
@@ -553,6 +733,11 @@ fn smooth(v: f64) -> f64 {
     v * v * (3.0 - 2.0 * v)
 }
 
+fn xterm_table() -> &'static [(u8, u8, u8)] {
+    static TABLE: OnceLock<Vec<(u8, u8, u8)>> = OnceLock::new();
+    TABLE.get_or_init(|| (17..=255).map(xterm_color).collect())
+}
+
 fn darken(color: Color, shade: f64) -> Color {
     let dim = |v: u8| (f64::from(v) * (1.0 - shade)) as u8;
     match color {
@@ -561,27 +746,61 @@ fn darken(color: Color, shade: f64) -> Color {
         Color::Indexed(i) if i >= 16 => {
             let (r, g, b) = xterm_color(i);
             let rgb = (dim(r), dim(g), dim(b));
-            let xterm: Vec<_> = (17..=255).map(xterm_color).collect();
-            Color::Indexed(17 + nearest(rgb, &xterm) as u8)
+            Color::Indexed(17 + nearest(rgb, xterm_table()) as u8)
         }
         other => other,
     }
 }
 
+/// Scales a colour towards black for the cross-fade.
+fn fade_color(color: Color, dim: f32) -> Color {
+    let dim = dim.clamp(0.0, 1.0);
+    if dim >= 1.0 { return color; }
+    let scale = |v: u8| (f32::from(v) * dim).round() as u8;
+    match color {
+        Color::Rgb(r, g, b) => Color::Rgb(scale(r), scale(g), scale(b)),
+        Color::Indexed(i) if i >= 16 => {
+            let (r, g, b) = xterm_color(i);
+            let rgb = (scale(r), scale(g), scale(b));
+            Color::Indexed(17 + nearest(rgb, xterm_table()) as u8)
+        }
+        other => other,
+    }
+}
+
+/// Dims one landscape cell for the cross-fade. Palettes too small to blend
+/// switch to black once the fade passes its middle.
+fn fade_cell(cell: &mut Cell, dim: f32, look: Look) {
+    if dim >= 1.0 { return; }
+    match look {
+        Look::True | Look::Indexed => {
+            cell.fg = fade_color(cell.fg, dim);
+            cell.bg = fade_color(cell.bg, dim);
+        }
+        Look::Basic | Look::Legacy if dim < 0.5 => {
+            cell.set_symbol(" ").set_bg(Color::Indexed(0));
+        }
+        Look::Mono if dim < 0.5 => { cell.set_symbol(" "); }
+        _ => {}
+    }
+}
+
 /// The shade as a see-through picture between the scene and the text, sent
-/// again only when it or the window changes.
-fn paint_shade(native: &mut Native, shade: Option<Shade>, out: &mut impl Write, area: Rect) -> io::Result<()> {
+/// again only when it, the veil over the picture, or the window changes.
+fn paint_shade(native: &mut Native, shade: Option<Shade>, veil: u8, out: &mut impl Write, area: Rect) -> io::Result<()> {
     let aspect = cell_aspect();
     let key = (area.width, area.height, aspect.to_bits());
-    let wanted = shade.filter(|_| !area.is_empty()).map(|shade| (shade, key));
+    // While switching, the veil covers the whole screen even with no conversation.
+    let shade = shade.or((veil > 0).then(|| Shade { area: Rect::new(0, 0, 0, 0), peak: 0 }));
+    let wanted = shade.filter(|_| !area.is_empty()).map(|shade| (shade, veil, key));
     if native.shade == wanted {
         return Ok(());
     }
     if native.shade.is_some() {
         write!(out, "\x1b_Ga=d,d=I,i={SHADE_ID},q=2\x1b\\")?;
     }
-    if let Some((shade, _)) = wanted {
-        transmit(out, SHADE_ID, &encode_shade(shade, area, aspect)?)?;
+    if let Some((shade, veil, _)) = wanted {
+        transmit(out, SHADE_ID, &encode_shade(shade, veil, area, aspect)?)?;
         write!(out, "\x1b7\x1b[H\x1b_Ga=p,i={SHADE_ID},p={PLACEMENT},c={},r={},z={UNDER_CELLS},q=2,C=1\x1b\\\x1b8", area.width, area.height)?;
     }
     out.flush()?;
@@ -589,15 +808,18 @@ fn paint_shade(native: &mut Native, shade: Option<Shade>, out: &mut impl Write, 
     Ok(())
 }
 
-fn encode_shade(shade: Shade, area: Rect, aspect: f64) -> io::Result<String> {
+fn encode_shade(shade: Shade, veil: u8, area: Rect, aspect: f64) -> io::Result<String> {
     let (per_x, per_y) = SHADE_PIXELS;
     let width = u32::from(area.width) * u32::from(per_x);
     let height = u32::from(area.height) * u32::from(per_y);
     let mut rgba = vec![0u8; (width * height * 4) as usize];
+    let veil = f64::from(veil) / 255.0;
     for (n, pixel) in rgba.chunks_exact_mut(4).enumerate() {
         let x = ((n as u32 % width) as f64 + 0.5) / f64::from(per_x);
         let y = ((n as u32 / width) as f64 + 0.5) / f64::from(per_y);
-        pixel[3] = (shade.at(x, y, aspect) * 255.0) as u8;
+        let covered = shade.at(x, y, aspect);
+        // The conversation's shade and the veil are two black layers over the picture.
+        pixel[3] = ((1.0 - (1.0 - covered) * (1.0 - veil)) * 255.0) as u8;
     }
     let mut png = Vec::new();
     PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::Sub)
@@ -701,6 +923,8 @@ struct Projection {
     cells: Vec<Cell>,
     samples: Vec<Sample>,
     aspect: f64,
+    /// Brightness the cells were last made for (1 while no switch is fading).
+    dim: f32,
 }
 
 impl Projection {
@@ -734,12 +958,13 @@ impl Projection {
         }
         let mut blank = Cell::EMPTY;
         blank.set_bg(black);
-        Self { size, cells: vec![blank; width * height], samples, aspect }
+        Self { size, cells: vec![blank; width * height], samples, aspect, dim: 1.0 }
     }
 
-    fn refresh(&mut self, source: &[u8], colors: &Colors, look: Look) {
+    fn refresh(&mut self, source: &[u8], colors: &Colors, look: Look, dim: f32) {
         for (cell, sample) in self.cells.iter_mut().zip(&self.samples) {
             *cell = colors.cell(look, source[sample.top], source[sample.bottom], sample.tone);
+            fade_cell(cell, dim, look);
         }
         // No glyph in the physical corner, so terminals which wrap there at once
         // do not scroll; the cell keeps the picture's colour.
@@ -900,19 +1125,95 @@ mod tests {
         let mut out = Vec::new();
         winter.paint_native(&mut out, area, now, true).expect("a frame");
         assert!(!out.is_empty());
-        winter.set_mode(Mode::Stars);
+        winter.set_mode_at(Mode::Stars, Some(now));
         assert_eq!(winter.mode, Mode::Stars);
-        assert!(!winter.has_landscape() && !winter.native());
+        // Mid-fade the picture is still there, under a partly black veil.
         let mut out = Vec::new();
-        winter.paint_native(&mut out, area, now, true).expect("cleared");
+        winter.paint_native(&mut out, area, now + Duration::from_millis(150), true).expect("fading");
+        assert!(winter.has_landscape() && winter.native());
+        assert!(!String::from_utf8_lossy(&out).contains("a=d,d=I"), "not cleared before the fade ends");
+        let veil = winter.native.as_ref().and_then(|native| native.shade).map(|(_, veil, _)| veil).unwrap_or(0);
+        assert!(veil > 1 && veil < 254, "the veil is mid-way: {veil}");
+        let later = now + SWITCH_FADE;
+        let mut out = Vec::new();
+        winter.paint_native(&mut out, area, later, true).expect("cleared");
+        assert!(!winter.has_landscape() && !winter.native());
         assert!(String::from_utf8_lossy(&out).contains("a=d,d=I"), "kitty keeps no old picture");
         assert!(winter.native.is_none(), "nothing left to clear");
-        winter.set_mode(Mode::Animated);
+        winter.set_mode_at(Mode::Animated, Some(later));
         assert_eq!(winter.mode, Mode::Animated);
         assert!(winter.has_landscape() && winter.native());
         let mut out = Vec::new();
-        winter.paint_native(&mut out, area, now, true).expect("back");
+        winter.paint_native(&mut out, area, later + Duration::from_millis(1), true).expect("back");
         assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn shift_tab_cross_fades_the_backdrops_over_six_hundred_milliseconds() {
+        let palette = Palette::new(Depth::True);
+        let area = Rect::new(0, 0, 80, 24);
+        let mut winter = Winter::new(Mode::Animated, Look::True);
+        let mut field = crate::stars::Field::new(7);
+        let mut screen = Buffer::empty(area);
+        let now = Instant::now();
+        let light = |buf: &Buffer| -> u32 {
+            let sum = |colour: Color| match colour {
+                Color::Rgb(r, g, b) => u32::from(r) + u32::from(g) + u32::from(b),
+                _ => 0,
+            };
+            buf.content.iter().map(|cell| sum(cell.fg) + sum(cell.bg)).sum()
+        };
+        winter.draw_backdrop(&mut screen, area, now, &palette, &mut field, 0.0, true);
+        let full = light(&screen);
+        winter.set_mode_at(Mode::Stars, Some(now));
+        assert_eq!(winter.next_frame(now), Some(now + SWITCH_STEP));
+        // At the start of the fade it is still the winter scene.
+        winter.draw_backdrop(&mut screen, area, now, &palette, &mut field, 0.0, true);
+        assert_eq!(light(&screen), full);
+        // The first half fades the landscape down; no stars yet.
+        winter.draw_backdrop(&mut screen, area, now + Duration::from_millis(150), &palette, &mut field, 0.0, true);
+        let dimming = light(&screen);
+        assert!(dimming > 0 && dimming < full, "{dimming} vs {full}");
+        assert!(screen.content.iter().all(|cell| cell.symbol() == " " || cell.symbol() == "▀"));
+        // Halfway the screen is black, and then the stars fade in.
+        winter.draw_backdrop(&mut screen, area, now + Duration::from_millis(300), &palette, &mut field, 0.0, true);
+        assert_eq!(light(&screen), 0);
+        winter.draw_backdrop(&mut screen, area, now + Duration::from_millis(450), &palette, &mut field, 0.0, true);
+        let appearing = light(&screen);
+        assert!(appearing > 0 && appearing < full, "{appearing} vs {full}");
+        assert!(winter.has_landscape());
+        assert!(screen.content.iter().any(|cell| cell.symbol() != " " && cell.symbol() != "▀"), "stars are visible");
+        screen[(0, 0)].set_symbol(" ").set_bg(palette.black);
+        winter.show_through(&mut screen, palette.black);
+        assert_eq!(screen[(0, 0)].bg, palette.black, "the faded landscape does not leak behind panels");
+        // After six hundred milliseconds only the stars remain.
+        winter.draw_backdrop(&mut screen, area, now + SWITCH_FADE, &palette, &mut field, 0.0, true);
+        assert_eq!(winter.mode, Mode::Stars);
+        assert!(!winter.has_landscape());
+        assert!(light(&screen) < full);
+        assert!(winter.next_frame(now + SWITCH_FADE).is_none(), "the fade has ended");
+    }
+
+    #[test]
+    fn pressing_shift_tab_again_mid_fade_reverses_from_the_same_frame() {
+        let palette = Palette::new(Depth::True);
+        let area = Rect::new(0, 0, 80, 24);
+        let mut winter = Winter::new(Mode::Animated, Look::True);
+        let mut field = crate::stars::Field::new(7);
+        let mut screen = Buffer::empty(area);
+        let now = Instant::now();
+        winter.draw_backdrop(&mut screen, area, now, &palette, &mut field, 0.0, true);
+        winter.set_mode_at(Mode::Stars, Some(now));
+        let turn = now + Duration::from_millis(150);
+        winter.draw_backdrop(&mut screen, area, turn, &palette, &mut field, 0.0, true);
+        let before = screen.clone();
+        winter.set_mode_at(Mode::Animated, Some(turn));
+        assert_eq!(winter.mode, Mode::Animated);
+        winter.draw_backdrop(&mut screen, area, turn, &palette, &mut field, 0.0, true);
+        assert_eq!(before.diff(&screen).len(), 0, "reversing continues from the same mix");
+        winter.draw_backdrop(&mut screen, area, now + SWITCH_FADE, &palette, &mut field, 0.0, true);
+        assert!(winter.has_landscape());
+        assert!(winter.fade.is_none(), "the reversed fade ended one fade length after the first press");
     }
 
     #[test]

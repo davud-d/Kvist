@@ -953,7 +953,7 @@ impl App {
             return;
         }
         if !ctrl && !alt && (key.code == KeyCode::BackTab || (shift && key.code == KeyCode::Tab)) {
-            return self.toggle_background();
+            return self.toggle_background(now);
         }
         if shift && !ctrl && !alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
             return self.step_effort(key.code == KeyCode::Up, now);
@@ -1071,8 +1071,9 @@ impl App {
         }
     }
 
-    /// Shift+Tab: the original stars instead of the winter scene, and back again.
-    fn toggle_background(&mut self) {
+    /// Shift+Tab: the original stars instead of the winter scene, and back again,
+    /// cross-fading over six hundred milliseconds.
+    fn toggle_background(&mut self, now: Instant) {
         use crate::winter::Mode;
         let next = if self.winter.mode == Mode::Stars {
             self.background_restore.take().unwrap_or(Mode::Animated)
@@ -1080,7 +1081,7 @@ impl App {
             self.background_restore = Some(self.winter.mode);
             Mode::Stars
         };
-        self.winter.set_mode(next);
+        self.winter.set_mode_at(next, Some(now));
     }
 
     /// Shift+↑ / Shift+↓: one reasoning-effort level up or down (the core's `effort` command). The new
