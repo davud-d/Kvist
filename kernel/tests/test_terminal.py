@@ -1019,9 +1019,10 @@ def test_a_heavy_command_runs_without_the_cpu_file_and_memory_caps(tmp_path):
     capped = _shell_limits(executor, heavy=False).split()
     lifted = _shell_limits(executor, heavy=True).split()
 
-    # "unlimited", or the most the system itself allows (the BSDs cap a process's memory).
+    # "unlimited", or the most the system itself allows: the BSDs cap a process's memory, and macOS takes no cap on it.
     size = [float("inf") if value == "unlimited" else int(value) for value in (*capped[:3], *lifted[:3])]
-    assert all(high > low for low, high in zip(size[:3], size[3:], strict=True))
+    steps = list(zip(size[:3], size[3:], strict=True))
+    assert all(high > low for low, high in steps[:2]) and steps[2][1] >= steps[2][0]
     # The fork brake stays, and the flag does not outlive its own run.
     assert lifted[3] == capped[3] != "unlimited"
     assert _shell_limits(executor, heavy=False).split() == capped
