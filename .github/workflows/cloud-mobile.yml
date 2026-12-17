@@ -142,7 +142,9 @@ jobs:
           SHOTS: ${{ runner.temp }}/shots
         run: node tests/browser/run.mjs
 
+      # On its own, so that a failure above does not hide what this one says.
       - name: An impatient person on a bad network (the phone page and the web workspace)
+        if: ${{ !cancelled() }}
         working-directory: cloud/mobile
         env:
           PYTHON: python

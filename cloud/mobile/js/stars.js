@@ -98,7 +98,7 @@ function askForMotion() {
 // -- the sky ------------------------------------------------------------------------------------------------------------
 
 const MAX_WAVES = 4;
-// A device that draws the sky slower than this, frame after frame, has no graphics chip to speak of: the sky then stands still
+// A device that mostly draws the sky slower than this has no graphics chip to speak of: the sky then stands still
 // instead of slowing the page down.
 const SLOW_MS = 45;
 const SLOW_FRAMES = 20;
@@ -329,7 +329,8 @@ export function startStars() {
 
   let slow = 0;
   const draw = (now) => {
-    slow = now - last > SLOW_MS ? slow + 1 : 0;
+    // A quick frame now and then does not clear the count: it only takes one back.
+    slow = Math.max(0, slow + (now - last > SLOW_MS ? 1 : -1));
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (!still.matches) {
