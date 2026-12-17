@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +58,28 @@ def _writes(entry: dict, prefix: Path, width: int) -> list[_Write]:
         if before != after:
             result.append(_Write(when, str(prefix / session), run, before, after))
     return result
+
+
+def _parent_session(root: Path, name: str) -> str:
+    path = root / ".kvist" / "sessions" / f"{name}.json"
+    if not is_valid_session_name(name) or not path.exists():
+        return ""
+    service = json.loads(read_private_bytes(path, boundary=root) or b"{}").get("service")
+    parent = service.get("parent_session") if isinstance(service, dict) else None
+    return parent if isinstance(parent, str) else ""
+
+
+def _works_for(root: Path, name: str, session: str, cache: dict) -> bool:
+    """A helper's edits belong to the session that started it, at any depth."""
+    key = ("works for", name)
+    if key not in cache:
+        seen = {name}
+        parent = _parent_session(root, name)
+        while parent and parent != session and parent not in seen:
+            seen.add(parent)
+            parent = _parent_session(root, parent)
+        cache[key] = parent == session
+    return cache[key]
 
 
 def _history(root: Path, path: Path, width: int, cache: dict) -> tuple[list[_Write], bool]:
@@ -161,6 +183,8 @@ def _classify(root: Path, path: Path, fields: list[str], session: str, run: str 
     if len(xy) != 2 or sub != "N..." or len(head) not in (40, 64) or len(index) != len(head):
         return {"state": "unknown"}
     writes, pending = _history(root, path, len(head), cache)
+    writes = [replace(write, session=session) if write.session != session
+              and _works_for(root, write.session, session, cache) else write for write in writes]
     if pending:
         return {"state": "pending"}
     if not writes:
@@ -188,7 +212,7 @@ def _classify(root: Path, path: Path, fields: list[str], session: str, run: str 
     return result
 
 
-def classify_status(root: Path, status: str, session: str, run: str | None) -> dict:
+def classify_status(root: Path, status: str, session: str, run: str | None, *, prefix: Path = Path()) -> dict:
     """Parse NUL-separated porcelain v2 with rename detection off. Never infer a clean tree from clipped output."""
     cache = {}
     files = {}
@@ -205,12 +229,13 @@ def classify_status(root: Path, status: str, session: str, run: str | None) -> d
         else:
             complete = False
             continue
-        path = Path(name)
+        path = prefix / name
         if path.anchor or "\ufffd" in name or ".." in path.parts:
             complete = False
             continue
-        if journal_path_violation(root, name):
+        if journal_path_violation(root, str(path)):
             continue
+        name = path.as_posix()
         if name in files:
             # A staged deletion and a replacement at the same path can be
             # separate records. Neither row alone describes that file.

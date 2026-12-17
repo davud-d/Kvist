@@ -49,6 +49,14 @@ Kvist is for the case where you want to choose the model yourself.
   If it changed, the agent must read it again. This check survives `/resume`.
   Waiting for approval leaves other tasks free to write. Shell commands and
   external editors run outside these locks.
+- **Other people's work in Git.** Before the agent's `git add` and `git commit`,
+  Kvist checks whose edits they would take. Edits of the same session and its
+  helpers pass. Files changed by you or by another tool must be named, so
+  `git add .` cannot sweep them in. Edits of another Kvist session need your
+  yes each time, even under an `allow` rule or in auto mode, and so do
+  `stash`, `reset`, `restore`, `checkout`, `switch`, `clean` and `rm` when they
+  would discard or hide such edits. Commands you run yourself, scripts that
+  call Git, and a workspace below the repository's root are not checked.
 - **Undo.** Agent edits and deletions are journaled. `/changes` lists them and
   `/revert` restores the files: those of the last request, or all of them.
 - **Tasks survive interruptions.** Sessions are named and saved. After a crash
@@ -246,9 +254,9 @@ Type `/` to see the list. The common ones:
 | `/provider`, `/change-api`, `/models` | Provider, its key, the fast and smart models |
 | `/role`, `/effort`, `/style` | Role, reasoning effort (`false` to `max`), agent style |
 | `/session`, `/new`, `/resume` | Named sessions and continuing an interrupted run |
-| `/neighbors` | Show active Kvist tasks in the same folder or a direct ancestor or descendant, at any depth. Sibling folders stay separate. The local snapshot shows session titles, actions and up to eight recent changed paths. It neither reserves files nor protects Git commits. |
+| `/neighbors` | Show active Kvist tasks in the same folder or a direct ancestor or descendant, at any depth. Sibling folders stay separate. The local snapshot shows session titles, actions and up to eight recent changed paths. |
 | `/changes`, `/diff`, `/revert` | What the agent changed, and undoing it |
-| `/changes ownership` | At a Git workspace root, compare uncommitted files and the index with confirmed Kvist writes, including finished sessions and trusted nested workspaces. Mixed or unverifiable edits are flagged. An explicit `git_status` tool call can warn the agent about other tasks’ changes. This check does not block commits. |
+| `/changes ownership` | At a Git workspace root, compare uncommitted files and the index with confirmed Kvist writes, including finished sessions and trusted nested workspaces. Mixed or unverifiable edits are flagged. An explicit `git_status` tool call can warn the agent about other sessions’ changes. |
 | `/context`, `/status` | Context usage, state |
 | `/permissions` | Rules for commands (`allow`, `host` = outside the sandbox, `ask`, `deny`) and auto mode, where a second model answers approval questions (**not safe**); see [configuration](docs/configuration.md) |
 | `/update` | Installs the newest build of an installed `kvist-core` (checked against the published SHA-256); restart Kvist afterwards. Kvist itself only tells you a new version exists and never downloads it unasked (`auto_update: false` or `KVIST_AUTO_UPDATE=0` silences the notice) |

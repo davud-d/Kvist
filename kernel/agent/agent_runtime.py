@@ -1930,8 +1930,9 @@ def execute_command(self, command: AgentCommand) -> dict[str, Any]:
             from kernel.session.change_ownership import caution
 
             # Only explicit tool feedback gets a warning. Startup context and cached turns stay unchanged.
+            # The session's earlier messages count as its own: that is what "now commit it" refers to.
             if any(line and not line.startswith("##") for line in result.data["stdout"].splitlines()):
-                warning = caution(self.executor.change_ownership(getattr(self, "_run_id", None)))
+                warning = caution(self.executor.change_ownership())
                 if warning:
                     # Keep the warning visible even if a very long status is truncated.
                     result.data = {"ownership_warning": warning, **result.data}

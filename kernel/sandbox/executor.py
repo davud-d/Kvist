@@ -64,6 +64,7 @@ from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApp
 from kernel.sandbox.delete_intent import asks_to_delete
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.git_guard import GitGuard
+from kernel.sandbox.git_ownership import review_git_write, writes_git
 from kernel.sandbox.terminal_rules import strip_stderr_redirects
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
@@ -160,6 +161,7 @@ _PATCH_CONTEXT = 3
 # The git block rides along with every request, so it is a glance, not a dump.
 _GIT_CONTEXT_FILES = 10
 _GIT_CONTEXT_COMMITS = 5
+_GIT_REVIEW_CHARS = 4_000_000
 _GIT_CONTEXT_LINE_CHARS = 200
 
 
@@ -394,6 +396,9 @@ class SafeExecutor:
         self._declined_reads: dict[Path, str] = {}
         # The person declined a change this turn: from then on a new file is asked about too.
         self._change_declined = False
+        self._git_reader: TerminalExecutor | None = None
+        # Files already named or confirmed in a git add, so the commit after it does not ask again.
+        self._git_accepted: dict[tuple[str, Path], tuple[str, ...]] = {}
         self._terminal_args = {
             "workspace": self.workspace,
             "timeout": terminal_timeout,
@@ -402,6 +407,7 @@ class SafeExecutor:
             "scratch": self.scratchpad,
             "workspace_inside_kvist": workspace_inside_kvist,
             "mentioned": lambda: self.mention_grants.paths(self._active_session),
+            "git_review": self._review_git_write,
         }
         self._terminal = TerminalExecutor(approvals=self._approvals, **self._terminal_args)
         # A TerminalExecutor keeps one run's state on itself and serializes its runs under a lock, so
@@ -601,6 +607,8 @@ class SafeExecutor:
         if command.action.type != "run_shell":
             return False
         if args.get("background") or args.get("network") or args.get("sandbox", "default") != "default":
+            return False
+        if writes_git(args.get("command") or []):
             return False
         return self.explain_shell_command(args.get("command"), role=self.active_role).get("verdict") == "allow"
 
@@ -1581,21 +1589,34 @@ class SafeExecutor:
 
     @contextmanager
     def _source_commit(self, path: str, target: Path, entries: tuple[Path, ...] = ()):
+        targets = {target, target.parent, *entries}
+        # A new file in a nested workspace was absent from the outer git add
+        # snapshot. Share its repository slot even then. Only test for a marker,
+        # never open a parent repository or its journal.
+        for parent in target.parents:
+            if os.path.lexists(parent / ".git"):
+                targets.add(parent / ".git" / "index")
+                break
+        with self._source_locks(targets):
+            if self._guard_env_file_access(path) != target:
+                raise self._stale_file(path)
+            yield
+
+    @contextmanager
+    def _source_locks(self, targets: set[Path]):
         # A parent and a nested workspace have distinct journals and workspace locks.
         # A bounded set of shared locks covers canonical names across both. A folder
         # takes its members' locks in the same order as every other folder.
         folder, boundary = config_sibling("source-locks-v1")
         slots = {
             hashlib.sha256(os.fsencode(os.path.normcase(item))).digest()[0] % 64
-            for item in (target, target.parent, *entries)
+            for item in targets
         }
         try:
             with ExitStack() as stack:
                 stack.enter_context(exclusive_storage_lock(self._source_write_lock, boundary=self.workspace))
                 for slot in sorted(slots):
                     stack.enter_context(exclusive_storage_lock(folder / str(slot), boundary=boundary))
-                if self._guard_env_file_access(path) != target:
-                    raise self._stale_file(path)
                 yield
         except JsonStorageError as error:
             raise ExecutorError("Cannot acquire the source-file write lock safely") from error
@@ -2940,6 +2961,16 @@ class SafeExecutor:
         if result.returncode != 0:
             return []
         return [line for line in result.stdout.splitlines() if line.strip()]
+
+    def _review_git_write(self, command: list[str], work_dir: Path):
+        # A nested run on the caller's terminal would reset the approved capabilities,
+        # stream internal porcelain records and rotate the command's private HOME.
+        if self._git_reader is None:
+            self._git_reader = TerminalExecutor(approvals=DenyApprovalGate(), **self._terminal_args)
+            # Never shown to the model: a first commit or a large refactoring lists thousands of files.
+            self._git_reader.max_output_chars = _GIT_REVIEW_CHARS
+        return review_git_write(self.workspace, work_dir, command, self._git_reader,
+                                self._active_session, self._source_locks, self._git_accepted)
 
     def change_ownership(self, run_id: str | None = None) -> dict[str, Any]:
         """Keep the same sandbox and approval policy as the ordinary Git read."""

@@ -1075,7 +1075,15 @@ def _assess_with_subcommand(
     return RiskLevel.MODERATE
 
 
+# A single index-only query. Git status hides staged gitlinks with the
+# sandbox's mandatory --ignore-submodules=all.
+GIT_INDEX_QUERY = ("diff-index", "--cached", "--no-ext-diff", "--no-textconv",
+                   "--no-renames", "--no-abbrev", "--raw", "-z", "HEAD", "--")
+
+
 def _git_read_only_form(command: list[str]) -> bool:
+    if tuple(command[1:]) == GIT_INDEX_QUERY:
+        return True
     if (
         len(command) >= 4
         and command[1].casefold() == "diff"

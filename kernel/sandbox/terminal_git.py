@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from kernel.sandbox.command_policy import (
+    GIT_INDEX_QUERY,
     _git_has_external_helper_option,
     _git_has_remerge_diff_option,
     _git_ref_filter_has_signature_atom,
@@ -141,7 +142,8 @@ class GitValidationMixin:
             raise HardDenyError(
                 "Hard security denial: Git global options before the subcommand are forbidden"
             )
-        if len(command) > 1 and command[1].casefold() not in _KNOWN_GIT_SUBCOMMANDS:
+        if (len(command) > 1 and command[1].casefold() not in _KNOWN_GIT_SUBCOMMANDS
+                and tuple(command[1:]) != GIT_INDEX_QUERY):
             raise HardDenyError(
                 "Hard security denial: unknown Git subcommands/aliases are forbidden"
             )

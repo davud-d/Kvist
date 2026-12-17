@@ -33,7 +33,8 @@ from kernel.sandbox.command_policy import (
     is_exact_version_probe,
     unwrap_command,
 )
-from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate, nobody_answers
+from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate, nobody_answers, person_confirms
+from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
 from kernel.sandbox.permission_policy import append_allow_rule, load_policy
@@ -129,6 +130,11 @@ from kernel.sandbox.terminal_validation import ArgumentValidationMixin
 # when many TerminalExecutor instances are created (tests, delegation).
 _sandbox_note_shown = False
 
+_GIT_DECLINED = (
+    "Not run: it would include or discard changes made outside this task, and the person did not approve that. "
+    "Do not retry or work around it. Continue with this task's own files, or tell the person what is in the way. / "
+    "Не выполнено: команда затронула бы чужие правки, и человек этого не разрешил."
+)
 _HOME_WORKSPACE_REASON = (
     "Kvist works in your home directory, so every command runs outside the sandbox / "
     "Kvist работает в домашнем каталоге, поэтому каждая команда запускается вне песочницы"
@@ -180,7 +186,9 @@ class TerminalExecutor(
         scratch: Scratchpad | None = None,
         workspace_inside_kvist: bool = False,
         mentioned: Callable[[], frozenset[Path]] = frozenset,
+        git_review: Callable[[list[str], Path], GitReview | None] | None = None,
     ) -> None:
+        self._git_review = git_review
         # Paths the person named with @file:, bound into every run without a question.
         self._mentioned = mentioned
         self._approvals = approvals or TerminalApprovalGate()
@@ -588,6 +596,14 @@ class TerminalExecutor(
 
         fallback_approval = self._fallback_requires_approval(command, bindings)
         origin_approval = self._requires_executable_origin_approval(command, bindings)
+        review = None
+        if self._git_review and writes_git(command):
+            if self._run_background is not None:
+                raise TerminalError("Run Git writes in the foreground. / Запусти запись Git на переднем плане.")
+            review = self._git_review(command, work_dir)
+            if review and review.holds_lock:
+                # Moved to the background, the command would outlive the lock.
+                self._run_handoff = None
         authorization_token = object()
 
         def execute_authorized(
@@ -599,19 +615,32 @@ class TerminalExecutor(
             with self._authorization_lock:
                 self._authorized_context_ids.add(token_id)
             try:
-                return self._execute_validated(
-                    command,
-                    cwd,
-                    env_overrides,
-                    timeout,
-                    role,
-                    expected_context=expected_context,
-                    authorization_token=authorization_token,
-                    secret_targets=secret_targets,
-                )
+                with review.checked() if review else contextlib.nullcontext():
+                    return self._execute_validated(
+                        command,
+                        cwd,
+                        env_overrides,
+                        timeout,
+                        role,
+                        expected_context=expected_context,
+                        authorization_token=authorization_token,
+                        secret_targets=secret_targets,
+                    )
             finally:
                 with self._authorization_lock:
                     self._authorized_context_ids.discard(token_id)
+
+        if review and review.initial.warnings:
+            # An allow rule or a classifier can authorize the command, never
+            # what it does to somebody else's edits. No persistent exception.
+            body = sanitize_display_text(json.dumps(command, ensure_ascii=False)) + "\n" + "\n".join(review.initial.warnings)
+            if not self._ask_user or not person_confirms(
+                self._approvals, "Git — changes outside this task / Git — правки вне задачи", body,
+                "Run it on these changes too, this time? / Выполнить и для этих правок, один раз?",
+            ):
+                return TerminalResult(command, -1, "", _GIT_DECLINED, denied=True)
+            if not (fallback_approval or origin_approval or allowlist_error or assessment.risk is RiskLevel.DANGEROUS):
+                return execute_authorized(initial_context)
 
         # Intrinsic DANGEROUS always wins over ask/allow and is never
         # persistable as a repository allow rule.

@@ -137,9 +137,12 @@ def test_explicit_tool_only(repo, monkeypatch):
     owner = SimpleNamespace(executor=agent, _run_id="a")
     command = make_command("git_status", {})
     assert "ownership_warning" not in execute_command(owner, command)["data"]
+    # "Now commit it" is a new run of the same session: still its own work.
     owner._run_id = "b"
+    assert "ownership_warning" not in execute_command(owner, command)["data"]
+    agent.set_active_session("beta")
     warning = execute_command(owner, command)["data"]["ownership_warning"]
-    assert "earlier task" in warning and "base" in warning
+    assert "other session" in warning and "base" in warning
     monkeypatch.setattr(agent, "change_ownership", lambda *args: pytest.fail("startup must not inspect ownership"))
     agent.git_context()
 
