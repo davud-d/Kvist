@@ -71,6 +71,8 @@ boundary: read the diff and the command output before you accept them.
 
 ## Install
 
+See [CLI packages](docs/packages.md) for npm, APT, DNF, Pacman and AUR.
+
 The quickest way is the release script. It installs the `kvist` command and the
 Node.js that its terminal interface needs. It can also install the JetBrains
 plugin and the VS Code extension if those editors are present. It needs no

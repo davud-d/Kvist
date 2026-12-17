@@ -1,0 +1,28 @@
+pkgname=kvist-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Terminal coding agent'
+arch=('x86_64' 'aarch64')
+url='https://github.com/davud-d/Kvist'
+license=('MIT')
+depends=('glibc>=2.35' 'zlib')
+optdepends=('bubblewrap: isolate shell commands')
+provides=("kvist=$pkgver")
+conflicts=('kvist')
+options=('!strip' '!debug')
+_base="$url/releases/download/packages-$pkgver"
+source=("LICENSE")
+sha256sums=('@LICENSE@')
+source_x86_64=("kvist-$pkgver-x64::$_base/kvist-linux-x64")
+source_aarch64=("kvist-$pkgver-arm64::$_base/kvist-linux-arm64")
+sha256sums_x86_64=('@X64@')
+sha256sums_aarch64=('@ARM64@')
+
+package() {
+    local cpu=x64
+    if [[ $CARCH == aarch64 ]]; then
+        cpu=arm64
+    fi
+    install -Dm755 "$srcdir/kvist-$pkgver-$cpu" "$pkgdir/usr/bin/kvist"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

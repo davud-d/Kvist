@@ -1,0 +1,53 @@
+# Kvist CLI packages
+
+Look for a `packages-…` tag in [Releases](https://github.com/davud-d/Kvist/releases).
+Until the first package release, use the [installer](../README.md#install) or the
+`cli-packages` artifact of a successful Release Binary run.
+
+Download **one** package and its release's `SHA256SUMS` into an empty directory.
+On Linux run `sha256sum --ignore-missing -c SHA256SUMS` and check that the file
+you chose says OK. Linux needs glibc 2.35 or newer. Install Bubblewrap for shell isolation.
+
+| Manager | x64 / ARM64 filename marker | Command in the download directory |
+| --- | --- | --- |
+| APT | amd64 / arm64 | `sudo apt install ./kvist_*.deb` |
+| DNF | x86_64 / aarch64 | `sudo dnf install ./kvist-*.rpm` |
+| Zypper | x86_64 / aarch64 | `sudo zypper install ./kvist-*.rpm` |
+| Pacman | x86_64 / aarch64 | `sudo pacman -U ./kvist-bin-*.pkg.tar.zst` |
+| npm | linux-x64 / linux-arm64 | `npm install -g ./davud-d-kvist-linux-*.tgz` |
+
+For npm on macOS choose `darwin-x64` or `darwin-arm64`, on Windows `win32-x64`,
+on Termux `android-arm64`. Pass the exact local path to `npm install -g`.
+The small platform-independent archive needs the platform packages on npm.
+The platform archives include the executable and need Node.js for the launcher.
+
+Run `kvist --version` and start `kvist` in your project. Check `type -a kvist`
+on Linux if an older installation takes precedence. For updates install a newer
+file the same way. These unsigned local packages do not add repositories.
+Remove with `sudo apt remove kvist`, `sudo dnf remove kvist`, `sudo pacman -R kvist-bin`
+or `npm uninstall -g @davud-d/kvist-linux-x64` (adjust the platform).
+
+## For maintainers
+
+Release Binary builds packages numbered `0.<run number>.<attempt>` independently
+of the application version printed by Kvist. To create permanent download URLs,
+run it manually on main with `package_release` enabled. Keep these tags and assets
+unchanged. The workflow does not publish to registries.
+
+- **AUR** — extract `kvist-bin-aur.tar.gz` from the versioned release, review
+  `PKGBUILD`, `.SRCINFO` and `LICENSE`, and test with `makepkg -si` as a regular
+  user on Arch. Submit those three files to AUR under `kvist-bin`. Once listed,
+  users can run `yay -S kvist-bin`.
+- **npm** — verify ownership of the `@davud-d` scope. Publish each of the six
+  platform archives with `npm publish ./filename.tgz --access public`, then
+  the small `davud-d-kvist-<version>.tgz` last. After publication users can run
+  `npm install -g @davud-d/kvist` with optional dependencies enabled.
+
+To reproduce on Linux, use the tools in the workflow's packages job. Place the
+six binaries under their release names in `assets/`, then run from the checkout
+with a new output directory as a regular x64 user.
+
+```sh
+bash scripts/release/packages/build.sh 0.0.1 assets packages
+bash scripts/release/packages/smoke.sh packages
+```

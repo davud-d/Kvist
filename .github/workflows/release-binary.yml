@@ -10,6 +10,11 @@ name: Release Binary
 on:
   push:
   workflow_dispatch:
+    inputs:
+      package_release:
+        description: Create a versioned GitHub package release from main for AUR and npm maintainers
+        type: boolean
+        default: false
 
 concurrency:
   group: release-binary-${{ github.ref }}
@@ -146,6 +151,39 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  packages:
+    name: Package and verify the CLI
+    needs: [build, termux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: binary-*
+          path: binaries
+      - name: Build and test packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm rpm2cpio cpio makepkg fakeroot libarchive-tools zstd
+          mkdir assets
+          for folder in binaries/binary-*; do
+            cp "$folder"/kvist* "assets/${folder#binaries/binary-}"
+          done
+          bash scripts/release/packages/build.sh "0.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" assets packages
+          cp assets/kvist-linux-* packages/
+          (cd packages && sha256sum kvist-linux-* >> SHA256SUMS)
+          bash scripts/release/packages/smoke.sh packages
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-packages
+          path: packages/
+          compression-level: 0
+          retention-days: 3
+
   # Published only when every system built: a release that lacks one platform would send that
   # platform's installer to a 404.
   publish:
@@ -225,3 +263,28 @@ jobs:
             release/install.sh
             release/install.ps1
             release/SHA256SUMS
+
+  # AUR must pin a permanent URL, never the rolling release.
+  publish-packages:
+    needs: packages
+    if: github.ref == 'refs/heads/main' && inputs.package_release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: cli-packages
+          path: packages
+
+      - name: Create versioned package release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(dpkg-deb -f packages/*amd64.deb Version)
+          version=${version%-1}
+          (cd packages && sha256sum -c SHA256SUMS)
+          gh release create "packages-$version" packages/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Kvist CLI packages $version" \
+            --notes "Install with npm, APT, DNF or Pacman. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/packages.md"
