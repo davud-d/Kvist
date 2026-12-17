@@ -44,6 +44,11 @@ Kvist is for the case where you want to choose the model yourself.
   hidden from them, and `.env` files are never read by the agent. Windows (and
   Linux without Bubblewrap) has nothing that can cut a command off the network;
   Kvist says so at start and in every approval.
+- **Concurrent edits.** Within a task, Kvist's file tools check the version seen
+  by `read_file` or `read_multiple_files` before editing or deleting a file.
+  If it changed, the agent must read it again. This check survives `/resume`.
+  Waiting for approval leaves other tasks free to write. Shell commands and
+  external editors run outside these locks.
 - **Undo.** Agent edits and deletions are journaled. `/changes` lists them and
   `/revert` restores the files: those of the last request, or all of them.
 - **Tasks survive interruptions.** Sessions are named and saved. After a crash

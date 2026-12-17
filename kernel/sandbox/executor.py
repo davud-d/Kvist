@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import hashlib
 import ipaddress
 import json
 import os
@@ -17,7 +18,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from html import unescape
@@ -68,7 +69,7 @@ from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_n
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
-from kernel.config.user_config import get_saved_edit_mode, get_web_search_settings
+from kernel.config.user_config import config_sibling, get_saved_edit_mode, get_web_search_settings
 from kernel.context.system_context import AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE, SHARED_INSTRUCTIONS_FILE
 from kernel.sandbox.terminal import TerminalExecutor, TerminalError, _is_trusted_system_executable, is_hitl_active
 from kernel.sandbox.terminal_handoff import FOREGROUND_HANDOFF_SECONDS
@@ -100,6 +101,14 @@ UNTRUSTED_CONTENT_NOTICE = (
 )
 
 FileWriteIdentity = tuple[int, int, int, int, int, int]
+
+
+def _file_identity(info: os.stat_result) -> FileWriteIdentity:
+    return (
+        info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+        stat.S_IMODE(info.st_mode),
+    )
+
 
 class _HTMLTextExtractor(HTMLParser):
     def __init__(self) -> None:
@@ -324,6 +333,8 @@ class SafeExecutor:
         self._source_write_lock = (
             self.workspace / self.internal_agent_dirname / "source-writes"
         )
+        self.file_versions: dict[str, list[int] | None] = {}
+        self._write_preview: dict[str, Any] | None = None
         self.active_role = "coder"
         self._active_session = "default"
         self.mention_grants = mention_grants or MentionGrants()
@@ -571,6 +582,8 @@ class SafeExecutor:
     def set_active_session(self, session: str) -> None:
         """Record the active named session for change-journal attribution."""
         normalized = (session or "").strip()
+        if self._active_session != (normalized or "default"):
+            self.file_versions = {}
         self._active_session = normalized or "default"
 
     def explain_shell_command(self, command: list[str], role: str = "coder") -> dict:
@@ -625,12 +638,16 @@ class SafeExecutor:
         self._job_purpose = purpose
         self._job_call_id = call_id
 
-    def begin_action_transaction(self, run_id: str | None, action_id: str | None) -> None:
+    def begin_action_transaction(
+        self, run_id: str | None, action_id: str | None, *, preview: dict[str, Any] | None = None,
+    ) -> None:
         """Bind the write-ahead journal for the action about to execute."""
         self._txn_run_id = run_id
         self._txn_action_id = action_id
+        self._write_preview = preview
 
     def end_action_transaction(self) -> None:
+        self._write_preview = None
         self._txn_run_id = None
         self._txn_action_id = None
 
@@ -1346,11 +1363,13 @@ class SafeExecutor:
         self._refuse_declined_read(path, target)
 
         if not target.exists():
+            self._remember_version(path, target, None)
             raise ExecutorError(f"File not found: {path}")
 
         if not target.is_file():
             raise ExecutorError(f"Not a file: {path}")
 
+        version = self._read_version(target)
         from kernel.vision.vision import IMAGE_SUFFIXES
         if target.suffix.lower() in IMAGE_SUFFIXES:
             content, truncated = self._safe_read_image(target), False
@@ -1363,6 +1382,7 @@ class SafeExecutor:
                 target, path, start_line or 1, end_line, archive=archive is not None
             )
 
+        self._finish_read(path, target, version)
         return ExecutionResult(
             ok=True,
             action_type="read_file",
@@ -1380,10 +1400,14 @@ class SafeExecutor:
             # Policy violations still raise: they fail the whole call, a missing file does not.
             target = self._guard_env_file_access(path, read_only=True)
             self._refuse_declined_read(path, target)
-            if not target.exists() or not target.is_file():
+            if not target.is_file():
+                if not target.exists():
+                    self._remember_version(path, target, None)
                 files.append({"path": path, "error": "File not found"})
                 continue
+            version = self._read_version(target)
             content, truncated = self._safe_read_text(target)
+            self._finish_read(path, target, version)
             files.append(
                 {
                     "path": path,
@@ -1505,6 +1529,88 @@ class SafeExecutor:
                 f"Cannot safely read existing file before overwrite: {target.name}"
             ) from error
 
+    def _read_version(self, target: Path) -> FileWriteIdentity | None:
+        # Read-only roots, archives and scratch files must not acquire write restrictions.
+        if not target.is_relative_to(self.workspace):
+            return None
+        if self.internal_agent_dirname in target.relative_to(self.workspace).parts:
+            return None
+        # The read sink already enforces the inode policy. Do not repeat its
+        # workspace walk for every hard-linked file just to capture a stamp.
+        try:
+            return _file_identity(target.lstat())
+        except OSError as error:
+            raise ExecutorError(f"Cannot verify read version: {target.name}") from error
+
+    def _finish_read(self, path: str, target: Path, version: FileWriteIdentity | None) -> None:
+        if version is not None:
+            self._remember_version(path, target, version)
+            if self._read_version(target) != version:
+                raise self._stale_file(path)
+
+    def _version_keys(self, path: str, target: Path) -> set[str]:
+        # Keep the spelling as well as the resolved path: a link may be retargeted after a read.
+        return {os.path.normcase(self.journal_key(item)) for item in (target, self.workspace / path)}
+
+    def _remember_version(self, path: str, target: Path, version: FileWriteIdentity | None) -> None:
+        if not target.is_relative_to(self.workspace):
+            return
+        for key in self._version_keys(path, target):
+            self.file_versions[key] = list(version) if version else None
+
+    def _check_version(self, path: str, target: Path, version: FileWriteIdentity | None) -> None:
+        current = list(version) if version else None
+        for key in self._version_keys(path, target):
+            if key in self.file_versions and self.file_versions[key] != current:
+                raise self._stale_file(path)
+
+    @staticmethod
+    def _stale_file(path: str) -> ExecutorError:
+        return ExecutorError(
+            f"{path} changed since the last read or preview. Read it again and adapt the edit. / "
+            f"{path} изменился после чтения или предпросмотра. Перечитай файл и обнови правку."
+        )
+
+    def _check_preview(self, target: Path, text: str | None) -> None:
+        preview = self._write_preview
+        if not preview or "pre_digest" not in preview:
+            return
+        digest = content_digest(text) if text is not None else None
+        if preview["path"] != self.journal_key(target) or preview["pre_digest"] != digest:
+            raise self._stale_file(self.journal_key(target))
+
+    @contextmanager
+    def _source_commit(self, path: str, target: Path, entries: tuple[Path, ...] = ()):
+        # A parent and a nested workspace have distinct journals and workspace locks.
+        # A bounded set of shared locks covers canonical names across both. A folder
+        # takes its members' locks in the same order as every other folder.
+        folder, boundary = config_sibling("source-locks-v1")
+        slots = {
+            hashlib.sha256(os.fsencode(os.path.normcase(item))).digest()[0] % 64
+            for item in (target, target.parent, *entries)
+        }
+        try:
+            with ExitStack() as stack:
+                stack.enter_context(exclusive_storage_lock(self._source_write_lock, boundary=self.workspace))
+                for slot in sorted(slots):
+                    stack.enter_context(exclusive_storage_lock(folder / str(slot), boundary=boundary))
+                if self._guard_env_file_access(path) != target:
+                    raise self._stale_file(path)
+                yield
+        except JsonStorageError as error:
+            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
+
+    def _store_text(
+        self, target: Path, expected: FileWriteIdentity | None, old: str | None, new: str,
+    ) -> str | None:
+        """Commit under _source_commit only after the approval and checkpoint still match."""
+        self._require_unchanged_file(target, expected)
+        self._check_preview(target, old)
+        baseline = self._record_change_baseline(target, expected is not None, old, new)
+        self._atomic_replace_text(target, new, expected)
+        self._promote_change_baseline(target, new)
+        return baseline
+
     def _file_write_identity(self, target: Path) -> FileWriteIdentity | None:
         try:
             info = target.lstat()
@@ -1526,14 +1632,7 @@ class SafeExecutor:
                 f"Cannot atomically replace non-regular source target: {name}"
             )
         self._require_workspace_contained_inode(info, name)
-        return (
-            info.st_dev,
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-            stat.S_IMODE(info.st_mode),
-        )
+        return _file_identity(info)
 
     def _require_unchanged_file(
         self,
@@ -1542,7 +1641,8 @@ class SafeExecutor:
     ) -> None:
         if self._file_write_identity(target) != expected:
             raise ExecutorError(
-                f"Source file changed concurrently before replacement: {target.name}"
+                f"Source file changed concurrently before replacement: {target.name}. Read it again. / "
+                "Файл изменился перед записью. Перечитай его."
             )
 
     def _open_source_parent(self, target: Path) -> int:
@@ -1891,14 +1991,11 @@ class SafeExecutor:
         target = self._guard_env_file_access(path)
         if len(data) > self.max_binary_file_bytes:
             raise ExecutorError(f"File size ({len(data)} bytes) exceeds limit ({self.max_binary_file_bytes} bytes)")
-        try:
-            with exclusive_storage_lock(self._source_write_lock, boundary=self.workspace):
-                if os.name == "nt":
-                    self._create_new_file_by_path(target, data)
-                else:
-                    self._create_new_file(target, data)
-        except JsonStorageError as error:
-            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
+        with self._source_commit(path, target):
+            if os.name == "nt":
+                self._create_new_file_by_path(target, data)
+            else:
+                self._create_new_file(target, data)
         return self._relative_path(target)
 
     def _create_new_file_by_path(self, target: Path, data: bytes) -> None:
@@ -2045,16 +2142,6 @@ class SafeExecutor:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
             return self._write_scratch("write_file", path, scratch_target, content)
-        try:
-            with exclusive_storage_lock(
-                self._source_write_lock,
-                boundary=self.workspace,
-            ):
-                return self._write_file_locked(path, content)
-        except JsonStorageError as error:
-            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
-
-    def _write_file_locked(self, path: str, content: str) -> ExecutionResult:
         target = self._guard_env_file_access(path)
         content_bytes = content.encode("utf-8")
         if len(content_bytes) > self.max_file_size_bytes:
@@ -2063,7 +2150,8 @@ class SafeExecutor:
                 f"({self.max_file_size_bytes} bytes)"
             )
         expected_identity = self._file_write_identity(target)
-        existed = target.is_file()
+        self._check_version(path, target, expected_identity)
+        existed = expected_identity is not None
         old_text = None
         if existed:
             old_text = self._read_existing_text_for_diff(target)
@@ -2071,9 +2159,9 @@ class SafeExecutor:
             self._confirm_overwrite(path, old_text, content, target)
         else:
             self._confirm_new_file_after_decline(path, content, target)
-        baseline = self._record_change_baseline(target, existed, old_text, content)
-        self._atomic_replace_text(target, content, expected_identity)
-        self._promote_change_baseline(target, content)
+        with self._source_commit(path, target):
+            baseline = self._store_text(target, expected_identity, old_text, content)
+            self._remember_version(path, target, self._file_write_identity(target))
         added, removed = line_changes(old_text or "", content)
 
         return ExecutionResult(
@@ -2090,42 +2178,41 @@ class SafeExecutor:
             patch=unified_patch(path, old_text, content),
         )
 
+    def _check_append_size(self, text: str) -> None:
+        size = len(text.encode("utf-8"))
+        if size > self.max_writable_file_bytes:
+            raise ExecutorError(
+                f"File is too large for the append operation ({size} bytes, limit {self.max_writable_file_bytes})"
+            )
+
     def _append_file(self, path: str, content: str) -> ExecutionResult:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
             return self._write_scratch("append_file", path, scratch_target, content)
-        try:
-            with exclusive_storage_lock(
-                self._source_write_lock,
-                boundary=self.workspace,
-            ):
-                return self._append_file_locked(path, content)
-        except JsonStorageError as error:
-            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
-
-    def _append_file_locked(self, path: str, content: str) -> ExecutionResult:
         target = self._guard_env_file_access(path)
-        expected_identity = self._file_write_identity(target)
-        existed = target.is_file()
-        old_text = ""
-        if existed:
-            old_text = self._read_existing_text_for_diff(target)
-            self._require_unchanged_file(target, expected_identity)
-        updated_text = old_text + content
-        updated_bytes = updated_text.encode("utf-8")
-        if len(updated_bytes) > self.max_writable_file_bytes:
-            raise ExecutorError(
-                f"File is too large for the append operation "
-                f"({len(updated_bytes)} bytes, limit "
-                f"{self.max_writable_file_bytes})"
-            )
-        if existed and content:
-            self._confirm_overwrite(path, old_text, old_text + content, target)
-        baseline = self._record_change_baseline(
-            target, existed, old_text if existed else None, updated_text
-        )
-        self._atomic_replace_text(target, updated_text, expected_identity)
-        self._promote_change_baseline(target, updated_text)
+        # Unattended appends compose with other appends. A displayed diff, however,
+        # applies only to the version the person saw.
+        previewed = self.write_approval_enabled and bool(content)
+        if previewed:
+            shown = self._file_write_identity(target)
+            self._check_version(path, target, shown)
+            if shown is not None:
+                old = self._read_existing_text_for_diff(target)
+                self._require_unchanged_file(target, shown)
+                self._check_append_size(old + content)
+                self._confirm_overwrite(path, old, old + content, target)
+        with self._source_commit(path, target):
+            expected = self._file_write_identity(target)
+            if previewed and expected != shown:
+                raise self._stale_file(path)
+            self._check_version(path, target, expected)
+            existed = expected is not None
+            old_text = self._read_existing_text_for_diff(target) if existed else ""
+            updated_text = old_text + content
+            self._check_append_size(updated_text)
+            baseline = self._store_text(target, expected, old_text if existed else None, updated_text)
+            if any(key in self.file_versions for key in self._version_keys(path, target)):
+                self._remember_version(path, target, self._file_write_identity(target))
 
         return ExecutionResult(
             ok=True,
@@ -2155,19 +2242,55 @@ class SafeExecutor:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
             return self._replace_in_scratch(path, scratch_target, old_text, new_text, count)
-        try:
-            with exclusive_storage_lock(
-                self._source_write_lock,
-                boundary=self.workspace,
-            ):
-                return self._replace_in_file_locked(
-                    path,
-                    old_text,
-                    new_text,
-                    count,
-                )
-        except JsonStorageError as error:
-            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
+        if not old_text:
+            raise ExecutorError("old_text parameter cannot be empty")
+
+        target = self._guard_env_file_access(path)
+
+        if not target.exists():
+            raise ExecutorError(f"File not found: {path}")
+
+        if not target.is_file():
+            raise ExecutorError(f"Not a file: {path}")
+
+        expected_identity = self._file_write_identity(target)
+        self._check_version(path, target, expected_identity)
+        original_text = self._read_full_text(target)
+        self._require_unchanged_file(target, expected_identity)
+        occurrences_found = original_text.count(old_text)
+        if occurrences_found == 0:
+            raise ExecutorError("old_text fragment not found in file")
+
+        occurrences_replaced = min(occurrences_found, count)
+        updated_text = original_text.replace(old_text, new_text, count)
+        updated_size = len(updated_text.encode("utf-8"))
+        if updated_size > self.max_writable_file_bytes:
+            raise ExecutorError(
+                f"File is too large for the replace operation "
+                f"({updated_size} bytes, limit {self.max_writable_file_bytes})"
+            )
+        self._confirm_overwrite(path, original_text, updated_text, target)
+        with self._source_commit(path, target):
+            baseline = self._store_text(target, expected_identity, original_text, updated_text)
+            self._remember_version(path, target, self._file_write_identity(target))
+        # Only the replaced fragments differ, so diffing them is the whole diff.
+        added, removed = line_changes(old_text, new_text)
+
+        return ExecutionResult(
+            ok=True,
+            action_type="replace_in_file",
+            data={
+                "path": path,
+                "occurrences_found": occurrences_found,
+                "occurrences_replaced": occurrences_replaced,
+                "bytes_written": updated_size,
+                "file_delta": _file_delta(baseline, updated_text),
+                "first_line": original_text.count("\n", 0, original_text.find(old_text)) + 1,
+                "lines_added": added * occurrences_replaced,
+                "lines_removed": removed * occurrences_replaced,
+            },
+            patch=unified_patch(path, original_text, updated_text),
+        )
 
     def _replace_in_scratch(
         self, path: str, target: Path, old_text: str, new_text: str, count: int
@@ -2203,62 +2326,6 @@ class SafeExecutor:
             },
         )
 
-    def _replace_in_file_locked(
-        self,
-        path: str,
-        old_text: str,
-        new_text: str,
-        count: int,
-    ) -> ExecutionResult:
-        if not old_text:
-            raise ExecutorError("old_text parameter cannot be empty")
-
-        target = self._guard_env_file_access(path)
-
-        if not target.exists():
-            raise ExecutorError(f"File not found: {path}")
-
-        if not target.is_file():
-            raise ExecutorError(f"Not a file: {path}")
-
-        expected_identity = self._file_write_identity(target)
-        original_text = self._read_full_text(target)
-        self._require_unchanged_file(target, expected_identity)
-        occurrences_found = original_text.count(old_text)
-        if occurrences_found == 0:
-            raise ExecutorError("old_text fragment not found in file")
-
-        occurrences_replaced = min(occurrences_found, count)
-        updated_text = original_text.replace(old_text, new_text, count)
-        updated_size = len(updated_text.encode("utf-8"))
-        if updated_size > self.max_writable_file_bytes:
-            raise ExecutorError(
-                f"File is too large for the replace operation "
-                f"({updated_size} bytes, limit {self.max_writable_file_bytes})"
-            )
-        self._confirm_overwrite(path, original_text, updated_text, target)
-        baseline = self._record_change_baseline(target, True, original_text, updated_text)
-        self._atomic_replace_text(target, updated_text, expected_identity)
-        self._promote_change_baseline(target, updated_text)
-        # Only the replaced fragments differ, so diffing them is the whole diff.
-        added, removed = line_changes(old_text, new_text)
-
-        return ExecutionResult(
-            ok=True,
-            action_type="replace_in_file",
-            data={
-                "path": path,
-                "occurrences_found": occurrences_found,
-                "occurrences_replaced": occurrences_replaced,
-                "bytes_written": updated_size,
-                "file_delta": _file_delta(baseline, updated_text),
-                "first_line": original_text.count("\n", 0, original_text.find(old_text)) + 1,
-                "lines_added": added * occurrences_replaced,
-                "lines_removed": removed * occurrences_replaced,
-            },
-            patch=unified_patch(path, original_text, updated_text),
-        )
-
     def _delete_file(self, path: str) -> ExecutionResult:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
@@ -2271,16 +2338,6 @@ class SafeExecutor:
             else:
                 raise ExecutorError(f"Not a file or folder: {path}")
             return ExecutionResult(ok=True, action_type="delete_file", data={"path": path})
-        try:
-            with exclusive_storage_lock(
-                self._source_write_lock,
-                boundary=self.workspace,
-            ):
-                return self._delete_file_locked(path)
-        except JsonStorageError as error:
-            raise ExecutorError("Cannot acquire the source-file write lock safely") from error
-
-    def _delete_file_locked(self, path: str) -> ExecutionResult:
         # Resolving a link would delete the file it points at instead of the link.
         if (self.workspace / self._normalize_user_path(path)).is_symlink():
             raise ExecutorError(f"{path} is a symbolic link; delete_file removes regular files only")
@@ -2288,24 +2345,24 @@ class SafeExecutor:
         if not target.exists():
             raise ExecutorError(f"File not found: {path}")
         if target.is_dir():
-            return self._delete_folder_locked(path, target)
+            if self._write_preview and "pre_digest" in self._write_preview:
+                raise self._stale_file(path)
+            return self._delete_folder(path, target)
         if not target.is_file():
             raise ExecutorError(f"Not a file or folder: {path}")
         expected_identity = self._file_write_identity(target)
+        self._check_version(path, target, expected_identity)
         try:
             old_text = self._restorable_text(path, target)
         except UnrestorableFile as unrestorable:
             return self._delete_unrestorable(path, target, expected_identity, str(unrestorable))
         self._require_unchanged_file(target, expected_identity)
         self._confirm_delete(path, old_text)
-        self._require_unchanged_file(target, expected_identity)
-        baseline = self._record_change_baseline(target, True, old_text, None)
-        try:
-            with _SafeChild(self.workspace, self.journal_key(target)) as child:
-                child.unlink()
-        except (OSError, JournalPathBindingError) as error:
-            raise ExecutorError(f"Cannot delete {path} safely: {error}") from error
-        self._promote_change_baseline(target, None)
+        with self._source_commit(path, target):
+            self._require_unchanged_file(target, expected_identity)
+            self._check_preview(target, old_text)
+            baseline = self._unlink_text(target, old_text, expected_identity)
+            self._remember_version(path, target, None)
         return ExecutionResult(
             ok=True,
             action_type="delete_file",
@@ -2313,6 +2370,13 @@ class SafeExecutor:
                   "file_delta": _file_delta(baseline, None)},
             patch=unified_patch(path, old_text, None),
         )
+
+    def _unlink_text(self, target: Path, text: str, expected: FileWriteIdentity | None) -> str | None:
+        baseline = self._record_change_baseline(target, True, text, None)
+        self._require_unchanged_file(target, expected)
+        self._unlink_regular(target)
+        self._promote_change_baseline(target, None)
+        return baseline
 
     def _restorable_text(self, path: str, target: Path) -> str:
         """The file's content, if the change journal can put it back byte for byte."""
@@ -2350,12 +2414,10 @@ class SafeExecutor:
                 f"{path} was not deleted: deleting a file that cannot be restored needs the person's own yes, "
                 "and it was not given. Do not try to remove it another way; tell them what you wanted to delete and why."
             )
-        self._require_unchanged_file(target, identity)
-        try:
-            with _SafeChild(self.workspace, self.journal_key(target)) as child:
-                child.unlink()
-        except (OSError, JournalPathBindingError) as error:
-            raise ExecutorError(f"Cannot delete {path} safely: {error}") from error
+        with self._source_commit(path, target):
+            self._require_unchanged_file(target, identity)
+            self._unlink_regular(target)
+            self._remember_version(path, target, None)
         return ExecutionResult(
             ok=True,
             action_type="delete_file",
@@ -2363,7 +2425,7 @@ class SafeExecutor:
                   "note": "deleted for good: the change journal kept no copy, /revert cannot restore it"},
         )
 
-    def _delete_folder_locked(self, path: str, target: Path) -> ExecutionResult:
+    def _delete_folder(self, path: str, target: Path) -> ExecutionResult:
         """Delete a folder the way delete_file deletes a file, so nothing needs rm or a script.
 
         Every text file goes through the change journal (/revert brings it back, folders
@@ -2372,26 +2434,26 @@ class SafeExecutor:
         Everything is checked before the first file goes, so a refusal deletes nothing.
         """
         self._check_deletable_folder(path, target)
+        before = self._folder_versions(target)
         restorable, final = self._sort_folder_contents(target)
         if final:
             self._confirm_final_folder_delete(path, final)
         else:
             listing = "\n".join(self.journal_key(file) for file, _text, _identity in restorable)
             self._confirm_delete(path, listing)
-        lines_removed = 0
-        for file, text, identity in restorable:
-            self._require_unchanged_file(file, identity)
-            self._record_change_baseline(file, True, text, None)
-            try:
-                with _SafeChild(self.workspace, self.journal_key(file)) as child:
-                    child.unlink()
-            except (OSError, JournalPathBindingError) as error:
-                raise ExecutorError(f"Cannot delete {self.journal_key(file)} safely: {error}") from error
-            self._promote_change_baseline(file, None)
-            lines_removed += len(text.splitlines())
-        for entry in final:
-            self._unlink_final(entry)
-        self._remove_empty_folders(path, target)
+        with self._source_commit(path, target, tuple(before)):
+            if self._folder_versions(target) != before:
+                raise self._stale_file(path)
+            lines_removed = 0
+            for file, text, identity in restorable:
+                self._require_unchanged_file(file, identity)
+                self._unlink_text(file, text, identity)
+                if os.path.normcase(self.journal_key(file)) in self.file_versions:
+                    self._remember_version(self.journal_key(file), file, None)
+                lines_removed += len(text.splitlines())
+            for entry in final:
+                self._unlink_final(entry, before[entry])
+            self._remove_empty_folders(path, target)
         return ExecutionResult(
             ok=True,
             action_type="delete_file",
@@ -2399,6 +2461,22 @@ class SafeExecutor:
                   "restorable": len(restorable), "lines_removed": lines_removed,
                   "not_restorable": [self.journal_key(entry) for entry in final]},
         )
+
+    def _folder_versions(self, target: Path) -> dict[Path, FileWriteIdentity]:
+        def failed(error: OSError) -> None:
+            raise error
+
+        versions = {}
+        try:
+            for folder, dirs, files in os.walk(target, onerror=failed):
+                for name in [".", *dirs, *files]:
+                    entry = Path(folder) / name
+                    versions[entry] = _file_identity(entry.lstat())
+        except OSError as error:
+            raise ExecutorError(f"Cannot verify folder before deletion: {target.name}") from error
+        for entry, version in versions.items():
+            self._check_version(self.journal_key(entry), entry, version)
+        return versions
 
     def _check_deletable_folder(self, path: str, target: Path) -> None:
         if not target.is_relative_to(self.workspace) or target == self.workspace:
@@ -2461,12 +2539,20 @@ class SafeExecutor:
                 "and it was not given. Do not remove it another way; tell them what you wanted to delete and why."
             )
 
-    def _unlink_final(self, entry: Path) -> None:
+    def _unlink_final(self, entry: Path, expected: FileWriteIdentity) -> None:
         try:
-            if entry.is_symlink():
-                # Removes the link, never what it points at.
+            info = entry.lstat()
+            if _file_identity(info) != expected:
+                raise self._stale_file(self.journal_key(entry))
+            if stat.S_ISLNK(info.st_mode):
                 entry.unlink()
                 return
+            self._unlink_regular(entry)
+        except OSError as error:
+            raise ExecutorError(f"Cannot delete {self.journal_key(entry)} safely: {error}") from error
+
+    def _unlink_regular(self, entry: Path) -> None:
+        try:
             with _SafeChild(self.workspace, self.journal_key(entry)) as child:
                 child.unlink()
         except (OSError, JournalPathBindingError) as error:

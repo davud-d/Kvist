@@ -172,6 +172,7 @@ class RunState:
     summary: str = ""
     files_read: list[str] = field(default_factory=list)
     files_changed: list[str] = field(default_factory=list)
+    file_versions: dict[str, list[int] | None] = field(default_factory=dict)
     pending_verification_paths: list[str] = field(default_factory=list)
     security_policy_violations: list[str] = field(default_factory=list)
     # Legacy completion-gate fields retained in persisted state for old clients.

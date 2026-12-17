@@ -888,6 +888,7 @@ def save_checkpoint(
         "progress": self._state.progress,
         "summary": self._state.summary,
         "files_read": self._state.files_read,
+        "file_versions": self._state.file_versions,
         "files_changed": self._state.files_changed,
         "required_artifacts": self._state.required_artifacts,
         "missing_artifacts": self._state.missing_artifacts,
@@ -988,6 +989,8 @@ def load_checkpoint(self) -> tuple[str, int] | None:
     self._state.summary = data.get("summary", "")
     self._state.files_read = data.get("files_read", [])
     self._state.files_changed = data.get("files_changed", [])
+    versions = data.get("file_versions")
+    self._state.file_versions = versions if isinstance(versions, dict) else {}
     self._state.required_artifacts = []
     self._state.missing_artifacts = []
     self._state.verification_evidence = data.get("verification_evidence", [])

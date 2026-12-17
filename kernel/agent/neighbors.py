@@ -217,6 +217,20 @@ def active(agent: Any) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: (row["workspace"], row["title"], row["run"]))
 
 
+def unread_overlap(agent: Any, preview: dict[str, Any]) -> bool:
+    """A live peer's recent edit is a reason to read first, never proof of ownership."""
+    if preview.get("action_kind") != "file" or not preview.get("existed"):
+        return False
+    path = Path(preview["path"])
+    if path.is_absolute() or os.path.normcase(path) in agent._state.file_versions:
+        return False
+    try:
+        return any(path == Path(item) for row in active(agent) for item in row["files"])
+    except _STORAGE_ERRORS as error:
+        _LOG.debug("Cannot check recent Kvist edits: %s", error)
+        return False
+
+
 def snapshot(agent: Any, limit: int) -> dict[str, Any]:
     from kernel.session.session_search import SessionSearchError
 

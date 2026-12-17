@@ -337,6 +337,7 @@ _BLOCKED = _ActionOutcome()
 
 
 def run_loop(self, user_goal: str, start_step: int) -> str:
+    self.executor.file_versions = self._state.file_versions
     with neighbors.registered(self):
         return _run_registered(self, user_goal, start_step)
 
@@ -1860,13 +1861,20 @@ def _execute_action(
     # them as ambiguous. The post-step checkpoint clears the record.
     pending_action = _build_pending_action(self, command, step)
     if pending_action is not None:
+        if neighbors.unread_overlap(self, pending_action):
+            feedback = self._build_error_feedback(
+                command.action.type,
+                "Another active Kvist task recently changed this file. Read it before editing and preserve its changes. / "
+                "Другая активная задача Kvist недавно меняла этот файл. Перечитай его и сохрани чужие правки.",
+            )
+            return _finish_action(self, step, command, feedback)
         # Bind the executor's journal transaction to the SAME identity
         # recorded in the checkpoint, so a pending journal write can only
         # be promoted by this exact action.
-        self.executor.begin_action_transaction(
-            pending_action.get("run_id"), pending_action["action_id"]
-        )
         self._save_checkpoint(user_goal, step, pending_action=pending_action)
+        self.executor.begin_action_transaction(
+            pending_action.get("run_id"), pending_action["action_id"], preview=pending_action
+        )
     watch_output = getattr(self._ui, "print_action_output", None)
     if watch_output is not None and command.action.type == "run_shell":
         self.executor.set_output_sink(functools.partial(watch_output, step, call_id=command.call_id))
@@ -2177,6 +2185,8 @@ def mark_file_write_applied(self, path: str) -> None:
         return
     self._push_unique(self._state.files_changed, path)
     self._push_unique(self._state.pending_verification_paths, path)
+    if self._state.presence:
+        self._state.presence.publish(self, "file_changed")
 
 
 def _empty_data_cells(path: str, content: str) -> list[str]:
