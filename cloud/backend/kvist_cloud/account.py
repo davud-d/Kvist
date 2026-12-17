@@ -122,7 +122,7 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
                .values(status=TaskStatus.CANCELLED, finished_at=utcnow()))
     db.execute(update(Task).where(Task.user_id == user_id).values(
         goal="", title="", repo_url="", final_message="", pending_text="", start_envelope="",
-        pending_command=False, resume_requested=False))
+        pending_command=False, resume_requested=False, held_messages=[]))
     for export_id in db.scalars(select(Export.id).where(Export.user_id == user_id)):
         archive_path(app, export_id).unlink(missing_ok=True)
     for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey):

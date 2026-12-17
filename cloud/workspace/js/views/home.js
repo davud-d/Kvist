@@ -93,8 +93,13 @@ export function mountHome(root) {
     if (store.mode === "home") queueMicrotask(picks.openModel);
   });
 
+  let waiting = false;
   const submit = async () => {
+    // Pressed again while the account is loading: the first press sends, once it has.
+    if (waiting) return;
+    waiting = true;
     await accountLoaded;
+    waiting = false;
     const text = input.value.trim();
     const images = photos.images;
     if (!text && !images.length) return;

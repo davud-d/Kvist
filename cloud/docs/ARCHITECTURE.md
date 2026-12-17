@@ -89,7 +89,8 @@ browser POST /api/tasks/{id}/messages {text}
 * A late `task_exit` of the previous run does not end the new one (`pending_text` set while `starting`/`queued`),
   and a message that reaches a run that has just ended comes back as `message_undelivered` and starts the next run.
 * Every message needs hours, a key and a subscription, like a first goal (`can_run`); one that arrives while the task
-  is `queued`/`starting` is refused with `not_ready` (409).
+  is `queued`/`starting` waits in `Task.held_messages` and goes to Kvist, in order, once its turn has begun
+  (`task_state: running`; `send_held`). Twenty may wait, the next is refused with `not_ready` (409); cancelling drops them.
 
 #### Kvist's slash commands
 

@@ -8,6 +8,7 @@ from conftest import dev_login, eventually, make_subscription, settle
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
+from kvist_cloud import tasks
 from kvist_cloud.db import make_session_factory, session_scope, utcnow
 from kvist_cloud.models import FunnelEvent, Task, TaskStatus, User
 
@@ -291,9 +292,11 @@ def test_a_message_during_a_turn_goes_to_the_running_agent(client_factory, engin
         ws.send_json({"type": "hello", "tasks": []})
         task_id = client.post("/api/tasks", json={"goal": "go"}).json()["id"]
         ws.receive_json()
-        assert client.post(f"/api/tasks/{task_id}/messages", json={"text": "too early"}).status_code == 409
+        assert client.post(f"/api/tasks/{task_id}/messages", json={"text": "early"}).status_code == 200
         relay(ws, task_id, {"type": "hello", "protocol_version": 1})
         eventually(lambda: status(engine, task_id) == TaskStatus.RUNNING)
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        assert ws.receive_json() == {"type": "message", "task_id": task_id, "text": "early"}
         assert client.post(f"/api/tasks/{task_id}/messages", json={"text": "also this"}).status_code == 200
         assert ws.receive_json() == {"type": "message", "task_id": task_id, "text": "also this"}
         # The run ended a moment before the message reached it: the message starts the next run instead.
@@ -434,3 +437,42 @@ def test_title_migration_recovers_only_unnamed_sessions(database_url, db):
     command.upgrade(config, "head")
     assert list(db.scalars(select(Task.title).order_by(Task.id))) == ["Generated", "Mine"]
     assert list(db.scalars(select(Task.title_manual).order_by(Task.id))) == [False, True]
+
+
+def test_messages_written_while_the_agent_starts_wait_and_go_to_it_in_order(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    task_id = client.post("/api/tasks", json={"goal": "first"}).json()["id"]
+    for text in ("second", "third"):
+        assert client.post(f"/api/tasks/{task_id}/messages", json={"text": text}).status_code == 200
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        start = next(message for message in iter(ws.receive_json, None) if message["type"] == "start_task")
+        assert start["goal"] == "first"
+        relay(ws, task_id, {"type": "hello", "session": "s1"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.RUNNING)
+        # One written between the agent's hello and its turn stands behind the two that already wait.
+        client.post(f"/api/tasks/{task_id}/messages", json={"text": "between"})
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        assert [ws.receive_json()["text"] for _ in range(3)] == ["second", "third", "between"]
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        client.post(f"/api/tasks/{task_id}/messages", json={"text": "fourth"})
+        assert ws.receive_json()["text"] == "fourth", "each goes once"
+    shown = [e["event"]["text"] for e in client.get(f"/api/tasks/{task_id}/events").json()["events"]
+             if e["event"]["type"] == "user"]
+    assert shown == ["first", "second", "third", "between", "fourth"]
+
+
+def test_only_the_tasks_own_machine_gets_what_waits_and_a_stopped_task_forgets_it(client_factory, engine):
+    client = signed_in(client_factory, engine)
+    task_id = client.post("/api/tasks", json={"goal": "first"}).json()["id"]
+    for _ in range(20):
+        assert client.post(f"/api/tasks/{task_id}/messages", json={"text": "more"}).status_code == 200
+    assert client.post(f"/api/tasks/{task_id}/messages", json={"text": "more"}).json()["error"]["code"] == "not_ready"
+    with session_scope(make_session_factory(engine)) as db:
+        machine_id = db.get(Task, task_id).machine_id
+    client.portal.call(tasks.send_held, client.app, machine_id + 1, task_id)
+    with session_scope(make_session_factory(engine)) as db:
+        assert len(db.get(Task, task_id).held_messages) == 20
+    client.post(f"/api/tasks/{task_id}/cancel")
+    with session_scope(make_session_factory(engine)) as db:
+        assert db.get(Task, task_id).held_messages == []

@@ -443,6 +443,9 @@ async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
     elif kind == "event":
         if _event(app, machine_id, message):
             await limits.admit_queued(app, machine_id)
+        event = message.get("event")
+        if isinstance(event, dict) and event.get("type") == "task_state" and event.get("state") == "running":
+            await tasks.send_held(app, machine_id, int(message.get("task_id") or 0))
     elif kind == "screen_frame":
         _screen_frame(app, machine_id, message)
     elif kind == "message_undelivered":

@@ -283,6 +283,8 @@ class Task(Base):
     start_envelope: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The pending text is a slash command for Kvist (`/memory`), run in the task's session, not a message.
     pending_command: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Written while the agent was still starting: [{"text", "command"}], oldest first (tasks.send_held).
+    held_messages: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     next_seq: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

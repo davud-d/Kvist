@@ -327,6 +327,7 @@ only("w", "sending before the account has loaded", async (page, ui) => {
   await page.goto(page.base + ui.home);
   await page.locator(ui.homeField).fill("quick");
   await page.locator(ui.homeSend).click();
+  await page.locator(ui.homeSend).click();
   await page.waitForTimeout(4000);
   const n = (await call(page, "/api/tasks")).length;
   return { bug: n !== 1, saw: `${n} tasks created, at ${new URL(page.url()).pathname}` };

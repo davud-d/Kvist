@@ -29,6 +29,8 @@ router = APIRouter()
 GOAL_LIMIT = 20_000
 HISTORY_PAGE = 500
 MAX_TITLE = 120
+# Messages kept for an agent that is still starting; past that the person is asked to wait.
+MAX_HELD = 20
 
 # Kept in task_events for the history; everything else (snapshots, deltas) is live only,
 # the same split Kvist's own session journal makes.
@@ -59,6 +61,9 @@ def _finish(task: Task, status: str, reason: str = "") -> None:
         task.status_reason = reason
     if status in TaskStatus.FINISHED:
         task.finished_at = utcnow()
+    if status == TaskStatus.CANCELLED:
+        # What waited for the work goes with the work the person stopped.
+        task.held_messages = []
 
 
 def apply_event(task: Task, event: dict) -> None:
@@ -623,17 +628,51 @@ async def post_command(
     return await deliver(request.app, db, user, task, prepare_text(line), command=True)
 
 
+async def send_held(app: FastAPI, machine_id: int, task_id: int) -> None:
+    """The agent has begun its turn: what was written while it was starting goes to it, in order, and Kvist queues it.
+
+    Not at its hello: until the turn has begun the runner may still be switching it back into the conversation, and
+    a message sent then would overtake the one the run was started for.
+    """
+    with session_scope(app.state.session_factory) as db:
+        task = db.get(Task, task_id)
+        if task is None or task.machine_id != machine_id or not task.held_messages:
+            return
+        held, task.held_messages = list(task.held_messages), []
+    for index, message in enumerate(held):
+        sent = {"type": "message", "task_id": task_id, "text": message["text"]}
+        if message.get("command"):
+            sent["command"] = True
+        if await app.state.gateway.send(machine_id, sent):
+            continue
+        # The machine went away: the rest waits for the next run.
+        with session_scope(app.state.session_factory) as db:
+            task = db.get(Task, task_id)
+            if task is not None:
+                task.held_messages = [*held[index:], *task.held_messages]
+        return
+
+
 async def deliver(
     app: FastAPI, db: Session, user: User, task: Task, prepared: images.Prepared, command: bool = False
 ) -> dict[str, object]:
     """Gives the running Kvist the message (or command), or starts it again in the conversation to take it."""
     can_run(db, user)
-    if task.status in (TaskStatus.QUEUED, TaskStatus.STARTING):
-        raise ApiError(
-            409,
-            "not_ready",
-            "The agent is still starting. Write again in a moment. / Агент ещё запускается: напишите через мгновение.",
-        )
+    # While older ones wait, a new one waits behind them.
+    if task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) or (
+        task.held_messages and task.status == TaskStatus.RUNNING
+    ):
+        if len(task.held_messages) >= MAX_HELD:
+            raise ApiError(
+                409,
+                "not_ready",
+                "The agent is still starting, and many messages already wait for it. "
+                "/ Агент ещё запускается, и его уже ждёт много сообщений.",
+            )
+        task.held_messages = [*task.held_messages, {"text": prepared.forward, "command": command}]
+        record_user(app, db, task, prepared.stored)
+        db.commit()
+        return task_payload(db, task)
     if task.status in (TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER):
         # Kvist queues a goal that arrives during a turn and takes it when the turn ends.
         db.commit()
