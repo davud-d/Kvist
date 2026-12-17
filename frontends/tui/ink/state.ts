@@ -177,6 +177,8 @@ export interface State {
   taskState: string
   // The agent's own screen while a skill shows one: its title, state and local viewer link.
   screen: { title: string; state: string; url: string; stream: string } | null
+  // Other Kvist runs in this workspace, while a turn runs.
+  neighbors: { count: number; overlap: number }
   // True right after a reasoning_commit, until the very next event. The step that
   // immediately follows already narrated its thinking on that stream, so it must not
   // print its own short `thought` field as a second, near-duplicate card.
@@ -243,6 +245,7 @@ export function initialState(effort = "", banner = false): State {
     justReasoned: false,
     taskState: "idle",
     screen: null,
+    neighbors: { count: 0, overlap: 0 },
   }
 }
 
@@ -754,6 +757,10 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       return onJobFinished(state, event, now)
     case "job_notice":
       return append(state, (id) => ({ id, kind: "job_notice", text: event.text, jobIds: event.job_ids ?? [], russian: requestIsRussian(state) }))
+    case "neighbors":
+      return { ...state, neighbors: { count: event.count, overlap: event.overlap } }
+    case "neighbor_note":
+      return push(state, (id) => ({ id, kind: "note", tone: "info", text: neighborNote(event, requestIsRussian(state)) }))
     case "task_state":
       return { ...state, taskState: event.state }
     case "screen":
@@ -773,7 +780,7 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       // the input box disabled forever.
       // Jobs keep their state: a stopped one already reported job_finished, and one still
       // running was left running by an answered turn and reports its end later.
-      return { ...settle(state), exploreSteps: [], queued: [], batch: null, running: false, live: null, aside: null, status: null, pending: null, startedAt: null, waitingSince: null, interrupted: false, thought: null, command: null, turnCommand: null, screen: state.taskState === "paused" ? state.screen : null }
+      return { ...settle(state), exploreSteps: [], queued: [], batch: null, running: false, live: null, aside: null, status: null, pending: null, startedAt: null, waitingSince: null, interrupted: false, thought: null, command: null, turnCommand: null, screen: state.taskState === "paused" ? state.screen : null, neighbors: { count: 0, overlap: 0 } }
     default:
       return state
   }
@@ -782,6 +789,18 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
 function skillNote(event: Extract<CoreEvent, { type: "skill" }>, russian: boolean): string {
   if (russian) return `Скилл «${event.name}» ${event.version} ${event.state === "attached" ? "подключён" : "отключён"}`
   return `Skill "${event.name}" ${event.version} ${event.state}`
+}
+
+function neighborNote(event: Extract<CoreEvent, { type: "neighbor_note" }>, russian: boolean): string {
+  const late = event.late ? (russian ? " (пришла, когда задача уже закончилась)" : " (came after the task had ended)") : ""
+  return russian ? `Записка от соседней сессии «${event.title}»${late}: ${event.text}` : `Note from the neighboring session "${event.title}"${late}: ${event.text}`
+}
+
+// For the line that shows a running turn; empty when nobody else works here.
+export function neighborsLabel({ count, overlap }: State["neighbors"], russian: boolean): string {
+  if (count === 0) return ""
+  if (russian) return `рядом: ${count}${overlap ? `, в тех же файлах: ${overlap}` : ""}`
+  return `${count} nearby${overlap ? `, ${overlap} in the same files` : ""}`
 }
 
 function helperNote(event: Extract<CoreEvent, { type: "helper" }>, russian: boolean): string {

@@ -500,6 +500,10 @@ impl App {
             let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
             format!("{} {}{}  {}", fx::spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since))
         };
+        let nearby = strings::nearby(self.session.neighbors.0, self.session.neighbors.1);
+        if !text.is_empty() && !nearby.is_empty() {
+            text.push_str(&format!("  ·  {nearby}"));
+        }
         if !self.queued.is_empty() {
             if !text.is_empty() {
                 text.push_str("  ·  ");

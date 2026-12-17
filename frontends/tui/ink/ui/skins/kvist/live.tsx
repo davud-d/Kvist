@@ -3,7 +3,7 @@ import { useWindowSize } from "../../window-size.js"
 import { useEffect, useState } from "react"
 
 import { clip, formatSeconds, lastLines } from "../../../format.js"
-import { actionTarget, exploreSummary, lastInflight, type State } from "../../../state.js"
+import { actionTarget, exploreSummary, lastInflight, neighborsLabel, requestIsRussian, type State } from "../../../state.js"
 import { Markdown, renderInline } from "../../markdown.js"
 import { BAR, color, planStepColor, SPINNER } from "../../theme.js"
 import { TypedShellRunning } from "../../tools.js"
@@ -78,6 +78,7 @@ export function Live({ state }: { state: State }) {
 
   // The person's own command: its output is all there is to show until it ends.
   if (state.shell) return <TypedShellRunning output={state.shell.output} spinner={spinner} />
+  const nearby = neighborsLabel(state.neighbors, requestIsRussian(state))
 
   return (
     <Box flexDirection="column">
@@ -99,6 +100,7 @@ export function Live({ state }: { state: State }) {
           {status?.planStep ? <Text color={planStepColor[status.planStep] ?? color.dim}> · {status.planStep}</Text> : null}
           {status?.step ? <Text color={color.dim}> · step {status.step}</Text> : null}
           <Text color={color.faint}> · {elapsed}</Text>
+          {nearby ? <Text color={state.neighbors.overlap ? color.warn : color.faint}> · {nearby}</Text> : null}
         </Text>
       )}
     </Box>

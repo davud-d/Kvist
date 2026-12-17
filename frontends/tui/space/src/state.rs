@@ -175,6 +175,8 @@ pub struct Session {
     pub items: Vec<Item>,
     pub spend: Spend,
     pub context: (u64, u64),
+    /// Other Kvist sessions in this workspace, and how many of them changed the same files.
+    pub neighbors: (u64, u64),
     pub sources: Vec<Source>,
     pub files: Vec<FileStat>,
     pub asks: VecDeque<Ask>,
@@ -336,6 +338,12 @@ impl Session {
                 self.context = (count(event, "context_tokens").unwrap_or(0), count(event, "context_limit").unwrap_or(self.context.1));
             }
             "error" => self.items.push(Item::Note { text: text("message"), tone: Tone::Error }),
+            "neighbors" => self.neighbors = (count(event, "count").unwrap_or(0), count(event, "overlap").unwrap_or(0)),
+            "neighbor_note" => {
+                let late = event.get("late").and_then(Value::as_bool) == Some(true);
+                let note = crate::strings::neighbor_note(&text("title"), &text("text"), late);
+                self.items.push(Item::Note { text: note, tone: Tone::Plain });
+            }
             "job_notice" => return vec![Effect::Toast(text("text"), false)],
             "turn_end" => self.end_turn(),
             "session" => return self.session(event),
@@ -395,6 +403,7 @@ impl Session {
     fn end_turn(&mut self) {
         self.busy = false;
         self.busy_since = None;
+        self.neighbors = (0, 0);
         // A stopped turn leaves calls that will never get a result.
         for item in &mut self.items {
             if let Item::Tool(tool) = item
@@ -926,6 +935,19 @@ mod tests {
         for event in events {
             session.apply(event, now, false);
         }
+    }
+
+    #[test]
+    fn neighbors_are_counted_until_the_turn_ends_and_their_notes_stay() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type": "neighbors", "count": 3, "overlap": 1}),
+            json!({"type": "neighbor_note", "title": "Auth", "run": "r1", "text": "auth.py is mine", "late": false}),
+        ]);
+        assert_eq!(s.neighbors, (3, 1));
+        assert!(matches!(&s.items[0], Item::Note { text, .. } if text.contains("Auth") && text.contains("auth.py is mine")));
+        feed(&mut s, &[json!({"type": "turn_end"})]);
+        assert!(s.neighbors == (0, 0) && crate::strings::nearby(0, 0).is_empty());
     }
 
     #[test]

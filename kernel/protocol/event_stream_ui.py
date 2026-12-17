@@ -39,6 +39,8 @@ from kernel.protocol.frontend_protocol import (
     FrontendChannel,
     JobFinishedEvent,
     JobNoticeEvent,
+    NeighborNoteEvent,
+    NeighborsEvent,
     JobOutputEvent,
     JobStartedEvent,
     LiveStartEvent,
@@ -366,6 +368,12 @@ class EventStreamUI:
 
     def print_job_notice(self, text: str, job_ids: list[str]) -> None:
         self._channel.emit(JobNoticeEvent(text=redact_text(text), job_ids=list(job_ids)))
+
+    def print_neighbors(self, count: int, overlap: int) -> None:
+        self._channel.emit(NeighborsEvent(count, overlap))
+
+    def print_neighbor_note(self, title: str, run: str, text: str, late: bool) -> None:
+        self._channel.emit(NeighborNoteEvent(redact_text(title), run, redact_text(text), late))
 
     def _flush_output(self) -> None:
         with self._output_lock:

@@ -97,6 +97,8 @@ pub enum CoreEvent {
     Window { tokens: u64, limit: u64, input: u64, cache_read: Option<u64> },
     /// How the model's calls travel: `native` or `text` (`tool_mode`).
     ToolMode(String),
+    /// Other Kvist sessions at work here, and how many of them changed the same files (`neighbors`).
+    Neighbors { count: u64, overlap: u64 },
     BestofStarted(Started),
     BestofStatus(Status),
     /// An executor's call started (`executor_activity`, phase `step`).
@@ -186,6 +188,8 @@ pub struct Session {
     /// The context window as the last call left it; `None` until a call says.
     pub window: Option<Window>,
     pub tool_mode: Option<String>,
+    /// Other Kvist sessions in this workspace, and how many of them changed the same files.
+    pub neighbors: (u64, u64),
     pub busy: bool,
     pub thinking_since: Option<Instant>,
     /// Set once the session is closed: the notice and when it arrived.
@@ -302,6 +306,7 @@ impl Session {
             CoreEvent::Error(text) => self.items.push(Item::Error(text)),
             CoreEvent::TurnEnd => {
                 self.busy = false;
+                self.neighbors = (0, 0);
                 self.early.clear();
                 self.thinking_since = None;
                 // A turn stopped mid-thought never gets its `reasoning_commit`.
@@ -316,6 +321,7 @@ impl Session {
                 self.window = Some(Window { tokens, limit, cached, at: now });
             }
             CoreEvent::ToolMode(mode) => self.tool_mode = Some(mode),
+            CoreEvent::Neighbors { count, overlap } => self.neighbors = (count, overlap),
             other => self.apply_run(other),
         }
     }

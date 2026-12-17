@@ -66,6 +66,11 @@ _EXECUTOR_TEMPLATES: dict[str, tuple[str, str]] = {
     "eliminate": ("убирает вариант {id} из сравнения", "drops variant {id} from the comparison"),
 }
 
+_NEIGHBOR_TEMPLATES = {
+    "active": ("смотрит, кто работает рядом", "looks at who works nearby"),
+    "notify": ("пишет соседней сессии", "leaves a note for a neighboring session"),
+}
+
 _IN = {"ru": " в ", "en": " in "}
 
 
@@ -82,6 +87,8 @@ def call_label(action_type: str, args: dict[str, Any], language: str = "en", pur
     if action_type == "executor":
         return _executor_label(args, language)
     ru, en = _TEMPLATES.get(action_type, ("{target}", "{target}"))
+    if action_type == "sessions" and args.get("op") in _NEIGHBOR_TEMPLATES:
+        ru, en = _NEIGHBOR_TEMPLATES[args["op"]]
     template = ru if language == "ru" else en
     return template.format(target=_target(action_type, args, language)).strip()
 

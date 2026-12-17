@@ -214,6 +214,11 @@ def _strip(state: LivePanelState, room: int) -> str:
     return banner.live_footer_text(banner.live_footer_segments(state, room))
 
 
+def test_neighbors_are_in_the_strip_only_when_there_are_some():
+    assert "nearby" not in _strip(_running(), 80)
+    assert "2 nearby, 1 in the same files" in _strip(_running(neighbors=2, neighbors_overlap=1), 80)
+
+
 def test_strip_shows_plan_position_and_current_step():
     strip = _strip(_running(), 70)
     assert strip.startswith("3/6")

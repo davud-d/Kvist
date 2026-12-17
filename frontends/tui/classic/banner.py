@@ -548,6 +548,9 @@ class LivePanelState:
     blocker: str = ""
     stall: int = 0
     stall_limit: int = 0
+    # Other Kvist runs in this workspace, and how many of them changed the same files.
+    neighbors: int = 0
+    neighbors_overlap: int = 0
     # Step budget for the run. 0 means unbounded, and the row then drops the
     # denominator instead of showing a ceiling that does not exist.
     max_steps: int = 0
@@ -649,7 +652,12 @@ def live_footer_segments(state: LivePanelState, room: int) -> list[tuple[str, st
     if state.running and state.stall > 0 and state.stall_limit > 0:
         warning = f"! stalling {state.stall}/{state.stall_limit}"
 
-    fixed = [item for item in (position, warning) if item]
+    nearby = ""
+    if state.running and state.neighbors > 0:
+        shared = f", {state.neighbors_overlap} in the same files" if state.neighbors_overlap else ""
+        nearby = f"{state.neighbors} nearby{shared}"
+
+    fixed = [item for item in (position, nearby, warning) if item]
     step_room = room - _joined_width(fixed) - len(FOOTER_SEPARATOR) * len(fixed)
     detail = state.plan_current or state.blocker
     step = " ".join(sanitize_display_text(detail).split()) if state.running else ""
@@ -661,6 +669,7 @@ def live_footer_segments(state: LivePanelState, room: int) -> list[tuple[str, st
         for text, color in (
             (position, FOOTER_ACCENT),
             (_truncate_head(step, step_room), MUTED),
+            (nearby, FOOTER_WARN if state.neighbors_overlap else MUTED),
             (warning, FOOTER_WARN),
         )
         if text
@@ -668,7 +677,7 @@ def live_footer_segments(state: LivePanelState, room: int) -> list[tuple[str, st
     if live_footer_width(segments) <= room:
         return segments
 
-    # Only the two fixed segments can still overflow here, and the warning is
+    # Only the fixed segments can still overflow here, and the warning is
     # the one that changes what the user should do, so it outranks position.
     survivor = warning or position
     color = FOOTER_WARN if warning else FOOTER_ACCENT

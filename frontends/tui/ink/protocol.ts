@@ -112,6 +112,11 @@ export type CoreEvent =
   | { type: "job_finished"; job_id: string; status: JobStatus; exit_code: number | null; output: string }
   // What the runtime told the model about jobs before its next request.
   | { type: "job_notice"; text: string; job_ids: string[] }
+  // Other Kvist runs in this workspace, sent during a turn when the number changes; 0 at its end.
+  // `overlap` of them recently changed a file this run changed too.
+  | { type: "neighbors"; count: number; overlap: number }
+  // A short note another session's model left for this run: untrusted plain text. `late`: the run had already ended.
+  | { type: "neighbor_note"; title: string; run: string; text: string; late: boolean }
   // end_session closed the active session for good; `closed_notice` goes in place of the input.
   | { type: "session_ended"; session_id: string; warned_msg_id: number | null; closed_msg_id: number; reason: string; closed_notice: string }
   // A short word for the person that is not part of the conversation: shown where notifications go, never as something the agent said.

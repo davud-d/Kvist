@@ -6,6 +6,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, Show } from "solid-js"
 
 import { contextLabel } from "../../../ink/format"
+import { neighborsLabel } from "../../../ink/state"
 import { Keymap } from "../oc/tui/context/keymap"
 import { useTheme } from "../oc/tui/context/theme"
 import { createColors, createFrames } from "../oc/tui/ui/spinner"
@@ -40,6 +41,7 @@ export function PromptFooter(props: { armed: boolean; stopArmedColor?: boolean }
       colors: createColors({ color, style: "blocks", inactiveFactor: 0.6, minAlpha: 0.3 }),
     }
   })
+  const nearby = () => neighborsLabel(state().neighbors, false)
   const usage = () => contextLabel(state().usage.context, state().usage.limit)
   const hints = () => [
     ["agent.cycle", "roles"],
@@ -68,6 +70,9 @@ export function PromptFooter(props: { armed: boolean; stopArmedColor?: boolean }
           <PromptRunning armed={props.armed} color={roleColor(theme, role())} frames={spinner().frames} colors={spinner().colors} />
         </Show>
       </box>
+      <Show when={nearby() && dimensions().width >= 60}>
+        <text fg={state().neighbors.overlap ? theme.text.feedback.warning.base : theme.text.muted} wrapMode="none" flexShrink={0}>{nearby()}</text>
+      </Show>
       <Show when={layout().usage && usage()}>
         <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>{usage()}</text>
       </Show>

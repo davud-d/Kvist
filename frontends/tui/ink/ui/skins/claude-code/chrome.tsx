@@ -29,12 +29,14 @@ export interface FooterProps {
   running: boolean
   // Running background jobs.
   jobs: number
+  // Other sessions in this workspace, in words; empty when there are none.
+  nearby: string
   // The key of a first Ctrl+C / Ctrl+D that waits for its second press.
   exitWarning: "C" | "D" | null
   russian: boolean
 }
 
-export function ClaudeFooter({ mode, running, jobs, exitWarning, russian }: FooterProps) {
+export function ClaudeFooter({ mode, running, jobs, nearby, exitWarning, russian }: FooterProps) {
   if (exitWarning) return <Text color={cc.dim}>{PREFIX}{russian ? `Нажми Ctrl-${exitWarning} ещё раз, чтобы выйти` : `Press Ctrl-${exitWarning} again to exit`}</Text>
   const label =
     mode === "manual"
@@ -45,6 +47,7 @@ export function ClaudeFooter({ mode, running, jobs, exitWarning, russian }: Foot
   const tail = [
     running ? (russian ? "esc — прервать" : "esc to interrupt") : mode === "manual" ? (russian ? "? — подсказки" : "? for shortcuts") : "",
     jobs > 0 ? (russian ? `фоновых задач: ${jobs}` : `${jobs} ${jobs === 1 ? "job" : "jobs"}`) : "",
+    nearby,
   ].filter(Boolean)
   const cycle = label.cycle ? ` (shift+tab ${russian ? "— режим" : "to cycle"})` : ""
   return (

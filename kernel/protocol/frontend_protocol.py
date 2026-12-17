@@ -1100,6 +1100,40 @@ class JobNoticeEvent:
 
 
 @dataclass(slots=True)
+class NeighborsEvent:
+    """How many other Kvist runs work in this workspace, sent only when that changes during a turn.
+
+    ``overlap`` of them recently changed a file this run changed too. The turn
+    ends with ``0, 0`` when it showed anything else: between turns nothing
+    refreshes the number, so a frontend has none to show.
+    """
+
+    count: int
+    overlap: int
+    type: ClassVar[str] = "neighbors"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "count": self.count, "overlap": self.overlap}
+
+
+@dataclass(slots=True)
+class NeighborNoteEvent:
+    """A short note another session's model left for this run, as untrusted plain text.
+
+    ``late``: it came after the run's last request, so only the person sees it.
+    """
+
+    title: str
+    run: str
+    text: str
+    late: bool = False
+    type: ClassVar[str] = "neighbor_note"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "title": self.title, "run": self.run, "text": self.text, "late": self.late}
+
+
+@dataclass(slots=True)
 class WakeEvent:
     """The core starts a turn nobody typed: helpers or jobs left running ended.
 

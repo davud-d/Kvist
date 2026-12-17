@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { CoreEvent, JournalEvent } from "../protocol.js"
-import { actionTarget, answerFromEnd, exploreSummary, initialState, reduce, type State } from "../state.js"
+import { actionTarget, answerFromEnd, exploreSummary, initialState, neighborsLabel, reduce, type State } from "../state.js"
 
 // Stands in for the translation half of the core's bilingual messages, written
 // with escapes so no Russian text lives in this file.
@@ -584,6 +584,17 @@ test("neighbors keeps all 50 titles including bilingual names", () => {
   const note = next.items.find(item => item.kind === "note")
   assert.ok(note?.kind === "note")
   assert.equal(note.text, report)
+})
+
+test("neighbors are counted while a turn runs and their notes stay in the feed", () => {
+  let next = feed(hello, { type: "neighbors", count: 3, overlap: 1 })
+  assert.equal(neighborsLabel(next.neighbors, false), "3 nearby, 1 in the same files")
+  assert.equal(neighborsLabel(next.neighbors, true), "рядом: 3, в тех же файлах: 1")
+  next = feed(next, { type: "neighbor_note", title: "Auth", run: "r1", text: "auth.py is mine", late: false }, { type: "turn_end" })
+  assert.equal(neighborsLabel(next.neighbors, false), "")
+  const note = next.items.find((item) => item.kind === "note")
+  assert.ok(note?.kind === "note")
+  assert.equal(note.text, 'Note from the neighboring session "Auth": auth.py is mine')
 })
 
 test("a /changes report is shown as it is and cut when long", () => {

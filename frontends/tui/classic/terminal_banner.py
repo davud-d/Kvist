@@ -725,6 +725,16 @@ class TerminalBannerUI:
         self._live_panel.context_tokens = max(0, int(context.get("context_tokens", 0)))
         self._live_panel.context_limit = max(0, int(context.get("context_limit", 0)))
 
+    def print_neighbors(self, count: int, overlap: int) -> None:
+        self._live_panel.neighbors = count
+        self._live_panel.neighbors_overlap = overlap
+        self._publish_live()
+
+    def print_neighbor_note(self, title: str, run: str, text: str, late: bool) -> None:
+        _ = run
+        when = " (came after the task had ended / пришла, когда задача уже закончилась)" if late else ""
+        self.print_result(f"Note from session / Записка от сессии «{title}»{when}: {text}")
+
     def print_usage(self, usage: dict) -> None:
         """Optional token-usage channel. Verbose-only in the terminal; event
         frontends (GUI) surface it as live run metrics instead."""

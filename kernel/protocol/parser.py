@@ -71,7 +71,7 @@ SKILL_CALL = "skill_call"
 _SKILL_OPS = ("list", "attach", "detach", "read", "status", "scaffold", "check", "install")
 _MEMORY_OPS = MEMORY_OPERATIONS
 _MEMORY_BASES = ("observed", "inferred", "person")
-_SESSION_OPS = ("list", "active", "search", "read")
+_SESSION_OPS = ("list", "active", "notify", "search", "read")
 _HELPER_OPS = ("start", "message", "update", "status", "wait", "inspect", "result", "stop")
 _HELPER_ROLES = ("reader", "coder", "devops", "universal")
 _SCHEDULE_OPS = ("add", "list", "update", "cancel", "pause", "resume")
@@ -765,6 +765,13 @@ def _validate_sessions(args: dict[str, Any]) -> None:
     if op in {"list", "active"}:
         require_only_allowed_keys(args, {"op", "limit"})
         _optional_int(args, "limit", 1, 200)
+    elif op == "notify":
+        require_keys(args, {"session", "text"})
+        require_only_allowed_keys(args, {"op", "session", "text"})
+        require_str(args, "session")
+        require_str(args, "text")
+        if len(args["text"]) > 300:
+            raise CommandValidationError("'text' must be at most 300 characters")
     elif op == "search":
         require_keys(args, {"query"})
         require_only_allowed_keys(args, {"op", "query", "limit"})

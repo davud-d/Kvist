@@ -30,7 +30,7 @@ from kernel.memory.schema import KINDS
 
 AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "generate_image", "skill_call"})
 SKILL_OPS = ("list", "attach", "detach", "read", "status")
-SESSION_OPS = ("list", "active", "search", "read")
+SESSION_OPS = ("list", "active", "notify", "search", "read")
 HELPER_OPS = ("start", "message", "update", "status", "wait", "inspect", "result", "stop")
 _SKIP = "__kvist_skip__"
 _OTHER = "__kvist_other__"
@@ -197,6 +197,10 @@ def _sessions(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
         from kernel.agent.neighbors import snapshot
 
         return snapshot(agent, args.get("limit", 10))
+    if op == "notify":
+        from kernel.agent.neighbors import notify
+
+        return notify(agent, str(args["session"]), str(args["text"]))
     if op == "list":
         return {"sessions": list_sessions(workspace)[: int(args.get("limit") or 50)],
                 "active": agent.current_session}

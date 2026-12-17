@@ -147,7 +147,9 @@ export function mountChat(root) {
     const effort = agent.effort && agent.effort !== "false" ? ` ${russian ? "· усилие" : "with"} ${agent.effort}` : "";
     const output = Math.max(0, agent.spend.output - agent.turn.outputAtStart);
     const doing = thinking ? `${russian ? "думаю" : "thinking"}${effort}` : (agent.status.text || "").slice(0, 48);
-    const detail = [formatSeconds(elapsed), output > 0 ? `↓ ${tokenCount(output)} ${t("tokens")}` : "", doing].filter(Boolean).join(" · ");
+    const { count, overlap } = agent.neighbors;
+    const nearby = count === 0 ? "" : russian ? `рядом: ${count}${overlap ? `, в тех же файлах: ${overlap}` : ""}` : `${count} nearby${overlap ? `, ${overlap} in the same files` : ""}`;
+    const detail = [formatSeconds(elapsed), output > 0 ? `↓ ${tokenCount(output)} ${t("tokens")}` : "", nearby, doing].filter(Boolean).join(" · ");
     const letters = [...`${word}…`].map((char, index) => h("span", { style: { color: shimmerColor(shownWait, now, index) } }, char));
     fill(status, h("span", { class: "squirrel small working" }), h("span", { class: "shimmer" }, letters), h("span", { class: "status-detail" }, `(${detail})`));
   }

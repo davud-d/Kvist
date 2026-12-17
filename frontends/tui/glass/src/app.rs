@@ -975,6 +975,10 @@ impl App {
             "error" if !self.session.busy => self.notify(text("message"), true, now),
             // A word for the person that is not part of the conversation.
             "notice" => self.notify(text("text"), text("level") != "info", now),
+            "neighbor_note" => {
+                let late = event.get("late").and_then(Value::as_bool) == Some(true);
+                self.notify(crate::strings::neighbor_note(&text("title"), &text("text"), late), false, now);
+            }
             _ => {
                 for change in protocol::translate(event) {
                     self.on_session(change, now);
@@ -3895,6 +3899,18 @@ mod tests {
         assert_eq!(silent.session.total_spend().label(false).as_deref(), Some("total 16.0k tok"));
         // Nothing reported: nothing shown.
         assert!(view::status_info(&main_app()).is_empty());
+    }
+
+    #[test]
+    fn the_status_line_counts_the_neighbors_of_a_running_turn() {
+        let mut app = main_app();
+        let shown = |app: &App| view::status_info(app).iter().map(|(text, _)| text.as_str()).collect::<String>();
+        feed(&mut app, &[json!({"type": "neighbors", "count": 3, "overlap": 0})]);
+        assert!(shown(&app).contains('3'), "{}", shown(&app));
+        feed(&mut app, &[json!({"type": "neighbor_note", "title": "Auth", "run": "r1", "text": "auth.py is mine", "late": false})]);
+        assert!(app.toast.as_ref().is_some_and(|toast| toast.text.contains("auth.py is mine")));
+        feed(&mut app, &[json!({"type": "turn_end"})]);
+        assert!(shown(&app).is_empty(), "{}", shown(&app));
     }
 
     #[test]

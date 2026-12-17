@@ -163,6 +163,8 @@ pub(crate) struct Chat {
     model_label: String,
     session_name: String,
     session_title: String,
+    /// Other Kvist sessions in this workspace during a turn, in words.
+    nearby: String,
 }
 
 impl Chat {
@@ -186,7 +188,7 @@ impl Chat {
             disable_paste_burst: false,
             scrolls_in_place,
         });
-        bottom_pane.set_status_line(status_line("", &workspace, ""));
+        bottom_pane.set_status_line(status_line("", &workspace, "", ""));
         if pet.is_some() {
             bottom_pane.set_right_reserve(PET_RESERVE);
         }
@@ -211,6 +213,7 @@ impl Chat {
             model_label: String::new(),
             session_name: String::new(),
             session_title: String::new(),
+            nearby: String::new(),
         }
     }
 
@@ -228,7 +231,7 @@ impl Chat {
     }
 
     fn refresh_status_line(&mut self) {
-        let line = status_line(&self.model_label, &self.workspace, &self.session_title);
+        let line = status_line(&self.model_label, &self.workspace, &self.session_title, &self.nearby);
         self.bottom_pane.set_status_line(line);
     }
 
@@ -456,6 +459,14 @@ impl Chat {
             "notice" => self.on_notice(&text("text"), &text("level")),
             "sandbox_notice" => self.add_to_history(history_cell::new_warning_event(text("note"))),
             "helper" => self.on_helper(event),
+            "neighbors" => {
+                let number = |key: &str| event.get(key).and_then(Value::as_u64).unwrap_or(0);
+                self.nearby = crate::strings::nearby(number("count"), number("overlap"));
+                self.refresh_status_line();
+            }
+            "neighbor_note" => {
+                self.add_info(crate::strings::neighbor_note(&text("title"), &text("text"), flag(event, "late")), None);
+            }
             "job_started" => self.on_job_started(event),
             "job_finished" => self.on_job_finished(event),
             "artifact" => self.add_info(strings().saved_file.replace("{name}", &text("name")), Some(text("path"))),
@@ -849,7 +860,7 @@ impl Renderable for Chat {
 
 /// The latest Codex's default status line: the model with its effort, the
 /// folder, the session's title; what is not known yet is left out.
-fn status_line(model: &str, workspace: &std::path::Path, title: &str) -> Option<ratatui::text::Line<'static>> {
+fn status_line(model: &str, workspace: &std::path::Path, title: &str, nearby: &str) -> Option<ratatui::text::Line<'static>> {
     use crate::bottom_pane::status_line_style::{StatusLineAccent, status_line_from_segments};
     let folder = match crate::exec_command::relativize_to_home(workspace) {
         Some(rel) if rel.as_os_str().is_empty() => "~".to_string(),
@@ -860,6 +871,7 @@ fn status_line(model: &str, workspace: &std::path::Path, title: &str) -> Option<
         (StatusLineAccent::Model, model.to_string()),
         (StatusLineAccent::Path, folder),
         (StatusLineAccent::Thread, title.to_string()),
+        (StatusLineAccent::Model, nearby.to_string()),
     ])
 }
 
@@ -894,6 +906,17 @@ mod tests {
         assert_eq!(extract_first_bold("**Reading the parser** then more").as_deref(), Some("Reading the parser"));
         assert_eq!(extract_first_bold("no title yet **half"), None);
         assert_eq!(extract_first_bold("****"), None);
+    }
+
+    #[test]
+    fn the_status_line_ends_with_the_neighbors() {
+        let text = |nearby: &str| -> String {
+            let line = status_line("m", std::path::Path::new("/w"), "title", nearby).unwrap();
+            line.spans.iter().map(|s| s.content.as_ref()).collect()
+        };
+        let nearby = crate::strings::nearby(3, 1);
+        assert!(nearby.contains('3') && text(&nearby).ends_with(&nearby), "{}", text(&nearby));
+        assert!(text(&crate::strings::nearby(0, 0)).ends_with("title"));
     }
 
     #[test]

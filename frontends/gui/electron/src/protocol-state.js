@@ -34,6 +34,8 @@
     "job_output",
     "job_finished",
     "job_notice",
+    "neighbors",
+    "neighbor_note",
     "task_state",
     "screen",
     "skill",

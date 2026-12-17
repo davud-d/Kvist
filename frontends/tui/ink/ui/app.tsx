@@ -10,7 +10,7 @@ import type { Pointer } from "../pointer.js"
 import type { CoreEvent } from "../protocol.js"
 import { contextLabel, englishOnly } from "../format.js"
 import { addInputHistory, inputHistory, sessionHistory } from "../session.js"
-import { answerFromEnd, initialState, reduce, requestIsRussian } from "../state.js"
+import { answerFromEnd, initialState, neighborsLabel, reduce, requestIsRussian } from "../state.js"
 import type { Starters } from "../starters.js"
 import { ClaudePrompt } from "./skins/claude-code/dialogs.js"
 import { ClaudeFooter, NoticeLine, nextMode, modeOf, type Mode } from "./skins/claude-code/chrome.js"
@@ -524,7 +524,7 @@ export function App(props: AppProps) {
   if (claude) {
     const runningJobs = state.jobs.filter((job) => job.status === "running").length
     const mode = wantedMode ?? modeOf(state.info)
-    const footer = <ClaudeFooter mode={mode} running={state.running} jobs={runningJobs} exitWarning={exitWarning} russian={russian} />
+    const footer = <ClaudeFooter mode={mode} running={state.running} jobs={runningJobs} nearby={neighborsLabel(state.neighbors, russian)} exitWarning={exitWarning} russian={russian} />
     const showEffort = !state.items.some((item) => item.kind === "user") || effortChangedAt > 0
     const above = <NoticeLine notice={notice} effort={showEffort ? (wantedEffort ?? state.effort) : ""} usage={state.usage} columns={columns} russian={russian} />
     const claudeInput = state.remote ? (

@@ -16,6 +16,7 @@
     protocolVersion: 1,
     running: false,
     taskState: "idle",
+    neighbors: { count: 0, overlap: 0 },
     startedAt: 0,
     requests: [],
     view: "thread",
@@ -562,7 +563,9 @@
       timeline.setLive({ running: false })
       return
     }
-    const text = TASK_STATE_TEXT[state.taskState]?.() || thread.status.text || "Working…"
+    const { count, overlap } = state.neighbors
+    const nearby = count ? ` · ${count} nearby${overlap ? `, ${overlap} in the same files` : ""}` : ""
+    const text = (TASK_STATE_TEXT[state.taskState]?.() || thread.status.text || "Working…") + nearby
     const seconds = Math.floor((Date.now() - state.startedAt) / 1000)
     timeline.setLive({ running: true, text, elapsed: K.duration(seconds), actions: liveActions })
     timeline.liveNode.classList.toggle("is-waiting", state.taskState === "awaiting_input")
@@ -615,6 +618,13 @@
       case "command_result":
         // A turn's result is its `final`; what is left to say is a command the core refused or a turn that failed.
         if (!event.ok && !event.effects?.stopped) thread.apply({ type: "notice", level: "error", text: String(event.message || "").split(" / ")[0] })
+        return
+      case "neighbors":
+        state.neighbors = { count: event.count, overlap: event.overlap }
+        updateLive()
+        return
+      case "neighbor_note":
+        thread.apply({ type: "notice", level: "info", text: `Note from the neighboring session "${event.title}"${event.late ? " (came after the task had ended)" : ""}: ${event.text}` })
         return
       case "task_state":
         state.taskState = event.state || "idle"

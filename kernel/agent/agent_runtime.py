@@ -411,8 +411,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             _collect_image_note(self)
             _collect_schedule_note(self)
             _drain_inbox(self)
-            if self._state.presence:
-                self._state.presence.publish(self, "model")
+            _collect_neighbor_note(self)
             try:
                 if self._state.native_tools:
                     turn = _call_native_turn(self, user_goal, step)
@@ -592,6 +591,13 @@ def _collect_schedule_note(self) -> None:
     if self.scheduler is None:
         return
     text = self.scheduler.take_note()
+    if text:
+        self._state.job_note = f"{self._state.job_note}\n{text}".strip()
+
+
+def _collect_neighbor_note(self) -> None:
+    """What neighboring sessions wrote joins the end of the next request, like every other notice."""
+    text = neighbors.before_request(self)
     if text:
         self._state.job_note = f"{self._state.job_note}\n{text}".strip()
 
@@ -1861,11 +1867,12 @@ def _execute_action(
     # them as ambiguous. The post-step checkpoint clears the record.
     pending_action = _build_pending_action(self, command, step)
     if pending_action is not None:
-        if neighbors.unread_overlap(self, pending_action):
+        if neighbor := neighbors.unread_overlap(self, pending_action):
             feedback = self._build_error_feedback(
                 command.action.type,
-                "Another active Kvist task recently changed this file. Read it before editing and preserve its changes. / "
-                "Другая активная задача Kvist недавно меняла этот файл. Перечитай его и сохрани чужие правки.",
+                f"Another active Kvist session (\"{neighbor['title']}\", run {neighbor['run'][:8]}) recently changed this "
+                "file. Read it before editing and preserve its changes. / "
+                "Другая активная сессия Kvist недавно меняла этот файл. Перечитай его и сохрани чужие правки.",
             )
             return _finish_action(self, step, command, feedback)
         # Bind the executor's journal transaction to the SAME identity

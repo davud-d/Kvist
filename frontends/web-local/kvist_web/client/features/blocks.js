@@ -52,7 +52,7 @@ export function initialState() {
         meta: {
             usage: { input: 0, output: 0, calls: 0 }, context: null, model: '', hello: null, command: null,
             session: null, session_title: null, route: null, status: null, closed: null, turn_end: null,
-            agent: null, unknown: {}, task_state: null, screen: null,
+            agent: null, unknown: {}, task_state: null, screen: null, neighbors: { count: 0, overlap: 0 },
         },
         lastSeq: -1, nextId: 1,
         index: { streams: {}, calls: {}, batches: {} },
@@ -304,6 +304,10 @@ const HANDLERS = {
     session_ended: (s, e) => meta(notice(s, 'session_ended', 'info', e.closed_notice || '', { reason: e.reason || '' }), { closed: e.closed_notice ?? '' }),
     // frontend_protocol.py TaskStateEvent: "pause_requested" until the core reaches a safe point
     task_state: (s, e) => meta(s, { task_state: e.state || null }),
+    // frontend_protocol.py NeighborsEvent: live only, 0 when the turn ends
+    neighbors: (s, e) => meta(s, { neighbors: { count: Number(e.count) || 0, overlap: Number(e.overlap) || 0 } }),
+    // frontend_protocol.py NeighborNoteEvent: untrusted text of another session's model
+    neighbor_note: (s, e) => notice(s, 'neighbor_note', 'info', `Note from the neighboring session "${e.title || ''}"${e.late ? ' (came after the task had ended)' : ''}: ${e.text || ''}`),
     // frontend_protocol.py ScreenEvent: loopback viewer links of the agent's own screen; empty once closed
     screen: (s, e) => meta(s, { screen: e.state === 'closed' || !e.stream_url ? null : { title: e.title || 'Agent screen', state: e.state || '', url: e.url || '', stream_url: e.stream_url } }),
     // frontend_protocol.py SkillEvent

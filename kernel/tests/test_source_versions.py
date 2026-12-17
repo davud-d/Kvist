@@ -221,7 +221,7 @@ def test_blind_write_over_live_neighbor_requires_read(agent_factory, monkeypatch
         first._mark_file_write_applied("shared")
         command = make_command("write_file", {"path": "shared", "content": "new"})
         assert not _execute_action(second, "edit", 1, command).proceed
-        assert "Another active Kvist task" in second._state.step_logs[-1]["feedback"]["error"]
+        assert "Another active Kvist session" in second._state.step_logs[-1]["feedback"]["error"]
         assert target.read_text() == "peer"
         second.executor._read_file("shared")
         assert _execute_action(second, "edit", 2, command).proceed

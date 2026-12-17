@@ -66,6 +66,7 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
             summary: text("summary"),
         }],
         "helper_activity" => helper_activity(event),
+        "neighbors" => vec![CoreEvent::Neighbors { count: number64(event, "count"), overlap: number64(event, "overlap") }],
         "screen" => match text("state").as_str() {
             "closed" | "unavailable" => vec![CoreEvent::ScreenClosed { screen_id: text("screen_id") }],
             _ if text("frame_url").is_empty() => Vec::new(),

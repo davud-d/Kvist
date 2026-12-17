@@ -370,6 +370,33 @@ pub fn toolcalls(count: usize) -> String {
 }
 
 /// "1 helper", "2 helpers"; Russian picks the form by the number.
+/// Other Kvist sessions in this workspace, for the line of a running turn; empty when there are none.
+pub fn nearby(count: u64, overlap: u64) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    let shared = match (overlap, strings().russian) {
+        (0, _) => String::new(),
+        (n, true) => format!(", в тех же файлах: {n}"),
+        (n, false) => format!(", {n} in the same files"),
+    };
+    if strings().russian { format!("рядом: {count}{shared}") } else { format!("{count} nearby{shared}") }
+}
+
+/// A short note another session's model left for this one.
+pub fn neighbor_note(title: &str, text: &str, late: bool) -> String {
+    let when = match (late, strings().russian) {
+        (false, _) => "",
+        (true, true) => " (пришла, когда задача уже закончилась)",
+        (true, false) => " (came after the task had ended)",
+    };
+    if strings().russian {
+        format!("Записка от соседней сессии «{title}»{when}: {text}")
+    } else {
+        format!("Note from the neighboring session \"{title}\"{when}: {text}")
+    }
+}
+
 pub fn helper_count(count: usize) -> String {
     if !strings().russian {
         return format!("{count} {}", if count == 1 { "helper" } else { "helpers" });

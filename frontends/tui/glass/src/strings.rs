@@ -540,3 +540,30 @@ pub fn strings() -> &'static Strings {
     static CHOSEN: OnceLock<&'static Strings> = OnceLock::new();
     CHOSEN.get_or_init(|| if russian() { &RU } else { &EN })
 }
+
+/// Other Kvist sessions in this workspace, for the line of a running turn; empty when there are none.
+pub(crate) fn nearby(count: u64, overlap: u64) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    let shared = match (overlap, strings().ru) {
+        (0, _) => String::new(),
+        (n, true) => format!(", в тех же файлах: {n}"),
+        (n, false) => format!(", {n} in the same files"),
+    };
+    if strings().ru { format!("рядом: {count}{shared}") } else { format!("{count} nearby{shared}") }
+}
+
+/// A short note another session's model left for this one.
+pub(crate) fn neighbor_note(title: &str, text: &str, late: bool) -> String {
+    let when = match (late, strings().ru) {
+        (false, _) => "",
+        (true, true) => " (пришла, когда задача уже закончилась)",
+        (true, false) => " (came after the task had ended)",
+    };
+    if strings().ru {
+        format!("Записка от соседней сессии «{title}»{when}: {text}")
+    } else {
+        format!("Note from the neighboring session \"{title}\"{when}: {text}")
+    }
+}

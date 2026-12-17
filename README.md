@@ -254,7 +254,7 @@ Type `/` to see the list. The common ones:
 | `/provider`, `/change-api`, `/models` | Provider, its key, the fast and smart models |
 | `/role`, `/effort`, `/style` | Role, reasoning effort (`false` to `max`), agent style |
 | `/session`, `/new`, `/resume` | Named sessions and continuing an interrupted run |
-| `/neighbors` | Show active Kvist tasks in the same folder or a direct ancestor or descendant, at any depth. Sibling folders stay separate. The local snapshot shows session titles, actions and up to eight recent changed paths. |
+| `/neighbors` | Show active Kvist tasks in the same folder or a direct ancestor or descendant, at any depth. Sibling folders stay separate. The local snapshot shows session titles, actions and up to eight recent changed paths. During a task the interface shows how many sessions work nearby, and the agent can leave one of them a note of up to 300 characters (“tell the one doing the mobile app not to touch auth”). The other agent reads it before its next step; a note never starts a model request by itself. |
 | `/changes`, `/diff`, `/revert` | What the agent changed, and undoing it |
 | `/changes ownership` | At a Git workspace root, compare uncommitted files and the index with confirmed Kvist writes, including finished sessions and trusted nested workspaces. Mixed or unverifiable edits are flagged. An explicit `git_status` tool call can warn the agent about other sessions’ changes. |
 | `/context`, `/status` | Context usage, state |

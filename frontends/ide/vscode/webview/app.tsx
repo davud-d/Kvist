@@ -5,7 +5,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks"
 
 import { ALL_COMMANDS, parseSlash, routeOf, sessionArgs, suggest } from "../../../tui/ink/commands"
 import { contextLabel, formatSeconds, formatTokens, outputLines } from "../../../tui/ink/format"
-import { actionTarget, exploreSummary, initialState, lastInflight, reduce, requestIsRussian } from "../../../tui/ink/state"
+import { actionTarget, exploreSummary, initialState, lastInflight, neighborsLabel, reduce, requestIsRussian } from "../../../tui/ink/state"
 import { relaunchOf, remoteNotice } from "../../../tui/ink/remote"
 import { findProvider, type ConfigInfo, type ProviderInfo, type SessionInfo, type ToWebview } from "../src/messages"
 import { Dialog, type Answer } from "./dialog"
@@ -67,6 +67,7 @@ export function App() {
   const callStart = useRef(Date.now())
 
   const busy = state.running || state.command !== null
+  const nearby = neighborsLabel(state.neighbors, requestIsRussian(state))
   const runCommandRef = useRef<(name: string, args?: string[]) => void>(() => {})
 
   function runCommand(name: string, args: string[] = []): void {
@@ -495,6 +496,7 @@ export function App() {
             {state.running ? <span class="shimmer strip-status">{workspacePage && state.status ? plainStatus(state.status.text, requestIsRussian(state)) : state.status?.text ?? "Working"}</span> : null}
             {state.running ? <span>{elapsed}</span> : null}
             {state.running && state.status?.step && !workspacePage ? <span>Step {state.status.step}</span> : null}
+            {nearby ? <span>{nearby}</span> : null}
             {metrics.thinking > 0 ? <span>Thought for {shortSeconds(metrics.thinking)}</span> : null}
             {metrics.tokensPerSecond && !workspacePage ? <span title="Estimated from output tokens and call time">≈{Math.round(metrics.tokensPerSecond)} tokens/s</span> : null}
           </div>

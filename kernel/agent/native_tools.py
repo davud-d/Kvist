@@ -335,12 +335,14 @@ ACTION_TOOLS.update({
         ("op",),
     ),
     "sessions": ToolSpec(
-        "Active: snapshot of neighboring Kvist runs. List, search or read saved workspace conversations "
+        "Active: snapshot of neighboring Kvist runs. Notify: leave one of them (its run id) a short note. "
+        "List, search or read saved workspace conversations "
         "without switching sessions. Search hits name the session and event number.",
         {
-            "op": {"type": "string", "enum": ["list", "active", "search", "read"]},
+            "op": {"type": "string", "enum": ["list", "active", "notify", "search", "read"]},
             "query": _STRING,
             "session": _STRING,
+            "text": {"type": "string", "maxLength": 300},
             "before": {"type": "integer", "minimum": 1, "description": "read: page back from this event number."},
             "limit": _integer(1, 200),
         },

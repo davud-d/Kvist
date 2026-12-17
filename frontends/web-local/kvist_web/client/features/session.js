@@ -16,6 +16,7 @@ const prompt = document.querySelector("#prompt"), sendButton = document.querySel
 const modelLabel = document.querySelector("#model-label");
 const slot = document.querySelector("#composer-slot"), hint = document.querySelector(".composer-hint");
 const title = document.querySelector("#session-title"), path = document.querySelector("#session-path"), server = document.querySelector("#session-server");
+const neighborsLabel = document.querySelector("#neighbors-label");
 const agentState = document.querySelector("#agent-state"), stop = document.querySelector("#stop-agent"), pauseButton = document.querySelector("#pause-agent");
 const screenPreview = document.querySelector("#screen-preview"), screenImage = document.querySelector("#screen-preview-image");
 const screenTitle = document.querySelector("#screen-preview-title"), screenState = document.querySelector("#screen-preview-state"), screenOpen = document.querySelector("#screen-preview-open");
@@ -80,6 +81,7 @@ function paintFeed(live = true) {
     showClosed(feedState.meta.closed !== null, live && feedReady);
     showScreen(feedState.meta.screen);
     showTaskState(feedState.meta.task_state);
+    showNeighbors(feedState.meta.neighbors);
     if (conversation.children.length)
         empty.hidden = true;
 }
@@ -456,6 +458,10 @@ function showScreen(screen) {
     screenPreview.hidden = false;
 }
 // "pause_requested" is shown until the core reports "paused": the agent may still be finishing a step.
+function showNeighbors({ count, overlap }) {
+    neighborsLabel.hidden = count === 0;
+    neighborsLabel.textContent = count === 0 ? '' : `${count} nearby${overlap ? `, ${overlap} in the same files` : ''}`;
+}
 function showTaskState(value) {
     pauseButton.disabled = value === 'pause_requested' || value === 'paused';
     pauseButton.textContent = value === 'pause_requested' ? 'Pausing…' : 'Pause';

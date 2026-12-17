@@ -66,7 +66,7 @@ _TRUNCATION_MARKER = "\n[... {omitted} characters omitted ...]\n"
 
 # Live-only state: a frontend never needs it to redraw a finished conversation.
 _TRANSIENT_EVENTS = frozenset(
-    {"status", "live_start", "live_stop", "debug", "stream_chunk", "action_output", "job_output", "context", "narration", "aside", "image_job", "call_begin"}
+    {"status", "live_start", "live_stop", "debug", "stream_chunk", "action_output", "job_output", "context", "narration", "aside", "image_job", "call_begin", "neighbors"}
 )
 _ANSWER_EVENTS = frozenset({"final", "message", "stream_commit"})
 _ESSENTIAL_EVENTS = _ANSWER_EVENTS | {"error", "journal_notice", "turn_end", "session_ended"}
@@ -930,6 +930,14 @@ class JournalingUI:
     def print_job_notice(self, text: str, job_ids: list[str]) -> None:
         self._events.print_job_notice(text, job_ids)
         self._forward("print_job_notice", text, job_ids)
+
+    def print_neighbors(self, count: int, overlap: int) -> None:
+        self._events.print_neighbors(count, overlap)
+        self._forward("print_neighbors", count, overlap)
+
+    def print_neighbor_note(self, title: str, run: str, text: str, late: bool) -> None:
+        self._events.print_neighbor_note(title, run, text, late)
+        self._forward("print_neighbor_note", title, run, text, late)
 
     def print_usage(self, usage: dict) -> None:
         self._events.print_usage(usage)

@@ -19,6 +19,7 @@ export function createAgent(id, workspace, session = "") {
     // asleep: no core yet (restored tab) · starting · idle · running · paused · gone
     state: "starting",
     taskState: "",
+    neighbors: { count: 0, overlap: 0 },
     role: "",
     routedRole: "",
     provider: "",
@@ -264,6 +265,12 @@ export function reduce(agent, ev, { replay = false } = {}) {
     case "task_state":
       agent.taskState = ev.state;
       return;
+    case "neighbors":
+      agent.neighbors = { count: ev.count, overlap: ev.overlap };
+      return;
+    case "neighbor_note":
+      push(agent, { kind: "note", text: `Note from the neighboring session "${ev.title}"${ev.late ? " (came after the task had ended)" : ""}: ${ev.text}` });
+      return;
     case "step": {
       settleStreams(agent);
       const known = agent.calls.get(ev.call_id || `step-${ev.step}`);
@@ -407,6 +414,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       }
       agent.calls.clear();
       agent.status = { text: "", step: 0 };
+      agent.neighbors = { count: 0, overlap: 0 };
       agent.turn = { startedAt: 0, waitingSince: 0, outputAtStart: 0 };
       if (!replay) agent.state = agent.state === "paused" || agent.taskState === "paused" ? "paused" : "idle";
       return;

@@ -220,6 +220,14 @@ test('meta: usage sums, context replaces, route, title, status, hello and sessio
     assert.equal(fold([env({ type: 'session', session: 's1', has_checkpoint: false })], s).meta.closed, null);
 });
 
+test('neighbors: the count is metadata, a note is a block', () => {
+    const s = fold([env({ type: 'neighbors', count: 2, overlap: 1 }), env({ type: 'neighbor_note', title: 'Auth', run: 'r1', text: 'mine', late: true })]);
+    assert.deepEqual(s.meta.neighbors, { count: 2, overlap: 1 });
+    assert.equal(s.blocks.length, 1);
+    assert.match(s.blocks[0].text, /"Auth" \(came after the task had ended\): mine/);
+    assert.deepEqual(s.meta.unknown, {});
+});
+
 test('order is preserved when steps and messages interleave', () => {
     const s = fold([env(step(1, 'c1', 'read_file')), env(message('a')), env(step(2, 'c2', 'read_file')),
         env(message('b')), env(result(1, 'c1', 'read_file'))]);

@@ -1241,7 +1241,14 @@ fn status_parts(app: &App) -> (Line, Option<usize>) {
     let s = strings();
     let mut info: Line = Vec::new();
     let mut window_at = None;
+    let nearby = crate::strings::nearby(app.session.neighbors.0, app.session.neighbors.1);
+    if !nearby.is_empty() {
+        info.push(span(nearby, MIST));
+    }
     if let Some(mode) = &app.session.tool_mode {
+        if !info.is_empty() {
+            info.push(span("  ", DUSK));
+        }
         let word = match mode.as_str() {
             "native" => s.tools_native,
             "text" => s.tools_text,
