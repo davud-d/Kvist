@@ -250,6 +250,8 @@ pub struct Winter {
     frame: usize,
     projection: Option<Projection>,
     native: Option<Native>,
+    /// Whether this terminal can draw the picture itself, kept when the mode changes.
+    native_ok: bool,
     /// What this frame darkens, and since when the conversation has been open.
     shaded: Option<Shade>,
     shaded_since: Option<Instant>,
@@ -276,20 +278,42 @@ impl Winter {
         Self::with_native(mode, look, false)
     }
 
-    fn with_native(mode: Mode, look: Look, native: bool) -> Self {
+    fn with_native(mode: Mode, look: Look, native_ok: bool) -> Self {
         let animation = matches!(mode, Mode::Animated | Mode::Static).then(Animation::embedded);
-        let native = native && animation.is_some();
+        let native = native_ok && animation.is_some();
         Self { mode, look, animation, colors: animation.map(|a| Colors::new(a, look)),
             source: animation.map_or_else(Vec::new, |a| a.first.clone()), frame: 0,
-            projection: None, native: native.then(Native::default),
+            projection: None, native: native.then(Native::default), native_ok,
             shaded: None, shaded_since: None,
             elapsed: Duration::ZERO, running_since: None }
+    }
+
+    /// Switches the backdrop while running: stars or off instead of the picture,
+    /// or the picture back as it was.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if self.mode == mode { return; }
+        self.mode = mode;
+        let animation = matches!(mode, Mode::Animated | Mode::Static).then(Animation::embedded);
+        self.animation = animation;
+        self.colors = animation.map(|a| Colors::new(a, self.look));
+        self.source = animation.map_or_else(Vec::new, |a| a.first.clone());
+        self.frame = 0;
+        self.projection = None;
+        self.shaded = None;
+        self.shaded_since = None;
+        self.elapsed = Duration::ZERO;
+        self.running_since = None;
+        // Leaving the picture keeps the native state for one frame so paint_native
+        // can remove what kitty still shows; coming back after that starts fresh.
+        if animation.is_some() && self.native.is_none() && self.native_ok {
+            self.native = Some(Native::default());
+        }
     }
 
     pub fn has_landscape(&self) -> bool { self.animation.is_some() }
 
     /// True when kitty draws the picture and the screen keeps its own background empty.
-    pub fn native(&self) -> bool { self.native.is_some() }
+    pub fn native(&self) -> bool { self.native.is_some() && self.animation.is_some() }
 
     fn play_time(&self, now: Instant) -> Duration {
         self.elapsed + self.running_since.map_or(Duration::ZERO, |start| now.saturating_duration_since(start))
@@ -424,9 +448,24 @@ impl Winter {
     /// everything the interface painted. Nothing at all happens in other terminals.
     pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
         let Some(mut native) = self.native.take() else { return Ok(()) };
-        let result = self.paint_image(&mut native, out, area, now, focused)
-            .and_then(|()| paint_shade(&mut native, self.shaded, out, area));
-        self.native = Some(native);
+        let result = if self.animation.is_some() {
+            self.paint_image(&mut native, out, area, now, focused)
+                .and_then(|()| paint_shade(&mut native, self.shaded, out, area))
+        } else {
+            // Stars or a plain background: take what kitty still shows off the screen.
+            for (index, sent) in native.sent.iter().enumerate() {
+                if *sent {
+                    write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", IMAGE_ID_BASE + index as u32)?;
+                }
+            }
+            if native.shade.is_some() {
+                write!(out, "\x1b_Ga=d,d=I,i={SHADE_ID},q=2\x1b\\")?;
+            }
+            out.flush()
+        };
+        if self.animation.is_some() {
+            self.native = Some(native);
+        }
         result
     }
 
@@ -850,6 +889,30 @@ mod tests {
         assert!(!native_enabled(Some("0"), "xterm-kitty", true, false));
         assert!(native_enabled(None, "xterm-ghostty", false, false));
         assert!(native_enabled(Some("1"), "xterm-256color", false, false));
+    }
+
+    #[test]
+    fn switching_to_stars_clears_the_native_picture_and_back_starts_again() {
+        let mut winter = Winter::with_native(Mode::Animated, Look::True, true);
+        let area = Rect::new(0, 0, 80, 24);
+        let now = Instant::now();
+        assert!(winter.native());
+        let mut out = Vec::new();
+        winter.paint_native(&mut out, area, now, true).expect("a frame");
+        assert!(!out.is_empty());
+        winter.set_mode(Mode::Stars);
+        assert_eq!(winter.mode, Mode::Stars);
+        assert!(!winter.has_landscape() && !winter.native());
+        let mut out = Vec::new();
+        winter.paint_native(&mut out, area, now, true).expect("cleared");
+        assert!(String::from_utf8_lossy(&out).contains("a=d,d=I"), "kitty keeps no old picture");
+        assert!(winter.native.is_none(), "nothing left to clear");
+        winter.set_mode(Mode::Animated);
+        assert_eq!(winter.mode, Mode::Animated);
+        assert!(winter.has_landscape() && winter.native());
+        let mut out = Vec::new();
+        winter.paint_native(&mut out, area, now, true).expect("back");
+        assert!(!out.is_empty());
     }
 
     #[test]

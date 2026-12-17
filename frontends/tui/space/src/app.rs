@@ -154,6 +154,8 @@ pub struct App {
     input_history: Option<Receiver<Result<Vec<String>, String>>>,
     pub field: Field,
     pub winter: crate::winter::Winter,
+    /// The backdrop before Shift+Tab switched to the stars.
+    background_restore: Option<crate::winter::Mode>,
     pub(crate) focused: bool,
     pub start: Instant,
     pub last_key: Instant,
@@ -230,6 +232,7 @@ impl App {
             input_history: None,
             field: Field::new(now.elapsed().as_nanos() as u64 ^ u64::from(std::process::id())),
             winter,
+            background_restore: None,
             focused: true,
             start: now,
             last_key: now,
@@ -949,6 +952,9 @@ impl App {
             self.pick = 0;
             return;
         }
+        if !ctrl && !alt && (key.code == KeyCode::BackTab || (shift && key.code == KeyCode::Tab)) {
+            return self.toggle_background();
+        }
         if shift && !ctrl && !alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
             return self.step_effort(key.code == KeyCode::Up, now);
         }
@@ -1063,6 +1069,18 @@ impl App {
             KeyCode::Home if ctrl => self.scroll = usize::MAX / 2,
             _ => {}
         }
+    }
+
+    /// Shift+Tab: the original stars instead of the winter scene, and back again.
+    fn toggle_background(&mut self) {
+        use crate::winter::Mode;
+        let next = if self.winter.mode == Mode::Stars {
+            self.background_restore.take().unwrap_or(Mode::Animated)
+        } else {
+            self.background_restore = Some(self.winter.mode);
+            Mode::Stars
+        };
+        self.winter.set_mode(next);
     }
 
     /// Shift+↑ / Shift+↓: one reasoning-effort level up or down (the core's `effort` command). The new
@@ -2146,6 +2164,31 @@ mod tests {
         app.mouse_up(8, 0, now);
         app.mouse_down(8, 0, now + Duration::from_millis(100));
         assert_eq!(app.selected_text(), "src/main.rs");
+    }
+
+    #[test]
+    fn shift_tab_switches_to_the_stars_and_back() {
+        let mut app = app();
+        app.winter.set_mode(crate::winter::Mode::Animated);
+        let now = Instant::now();
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT), now);
+        assert_eq!(app.winter.mode, crate::winter::Mode::Stars);
+        app.on_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), now);
+        assert_eq!(app.winter.mode, crate::winter::Mode::Animated);
+        assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn shift_tab_with_the_command_list_open_switches_the_background() {
+        let mut app = app();
+        app.winter.set_mode(crate::winter::Mode::Animated);
+        app.input.set("/ne");
+        let now = Instant::now();
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT), now);
+        assert_eq!(app.winter.mode, crate::winter::Mode::Stars);
+        assert_eq!(app.input.text, "/ne", "the command list does not complete it");
+        app.on_key(key(KeyCode::Tab), now);
+        assert_eq!(app.input.text, "/new ", "plain Tab still completes");
     }
 
     #[test]
