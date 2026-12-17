@@ -6,6 +6,8 @@ The goal text picks the script:
   quick        writes hello.txt, answers, done
   slow N       like quick, but works N seconds first
   ask          asks for a confirmation and waits for the answer
+  question     asks its own question with described answers, says what it heard
+  danger N     asks to run a command, gives up after N seconds and goes on without it
   hang         works until paused or cancelled
   stubborn     ignores pause, stops only on cancel
   long-command a shell command that never ends
@@ -218,6 +220,10 @@ def stream_steps(workspace: Path) -> None:
 
 
 def run_turn(goal: str, workspace: Path) -> None:
+    if goal.startswith('{"type":"kvist-approved-goal"'):
+        emit({"type": "task_state", "state": "running", "reason": ""})
+        finish(f"Ran {json.loads(goal)['command']} as allowed.")
+        return
     words = goal.split()
     script = words[0] if words else "quick"
     emit({"type": "task_state", "state": "running", "reason": ""})
@@ -271,6 +277,45 @@ def run_turn(goal: str, workspace: Path) -> None:
         if not (answer or {}).get("approved"):
             finish("You said no, so nothing was removed.")
             return
+    if script == "question":
+        asked = {"question": "Which bug would you fix last?", "options": [
+            {"label": "The one in production", "description": "let the customers test"},
+            {"label": "The one nobody can repeat", "description": "it may go by itself"}]}
+        emit({"type": "step", "step": 1, "action_type": "ask_user", "action_args": asked,
+              "action_description": "asks you", "call_id": "q1", "batch_id": "b1", "user_message": "",
+              "thought": "", "plan_step": "working", "reasoning_seconds": 0})
+        emit({"type": "task_state", "state": "awaiting_input", "reason": ""})
+        options = [{"value": item["label"], **item} for item in asked["options"]]
+        emit({"type": "input_request", "request_id": "q1", "kind": "choice", "purpose": "question",
+              "title": asked["question"], "body": "", "current_value": "", "help_text": "", "options": [
+                  *options, {"value": "__kvist_other__", "label": "Other…"},
+                  {"value": "__kvist_skip__", "label": "Skip"}]})
+        answer = next_message()
+        while answer is not None and answer.get("request_id") != "q1":
+            if answer.get("type") in ("pause", "cancel", "eof"):
+                stopped_by(answer)
+                return
+            answer = next_message()
+        said = (answer or {}).get("value") or ""
+        skipped = said in ("", "__kvist_skip__")
+        emit({"type": "task_state", "state": "running", "reason": ""})
+        emit({"type": "action_result", "step": 1, "action_type": "ask_user", "ok": True, "call_id": "q1",
+              "batch_id": "b1", "summary": "Answer: skipped" if skipped else f"Answer: {said}",
+              "output": "" if skipped else said, "exit_code": None})
+        finish("You skipped it." if skipped else f"I heard: {said}.")
+        return
+    if script == "danger":
+        wait = float(words[1]) if len(words) > 1 else 2.0
+        emit({"type": "task_state", "state": "awaiting_input", "reason": ""})
+        emit({"type": "input_request", "request_id": "d1", "kind": "confirm", "title": "Dangerous command", "body": "",
+              "options": None, "current_value": "", "help_text": "", "timeout_seconds": wait,
+              "subject": {"kind": "command", "command": "rm -rf build", "reason": "it deletes a folder"}})
+        answer = next_message(wait)
+        if answer is None:
+            emit({"type": "input_closed", "request_id": "d1", "reason": "timeout"})
+        emit({"type": "task_state", "state": "running", "reason": ""})
+        finish("Removed build." if (answer or {}).get("approved") else "Went on without removing build.")
+        return
     if script == "screen":
         viewer = start_viewer()
         emit(screen_event(viewer, "running"))

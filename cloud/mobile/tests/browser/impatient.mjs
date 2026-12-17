@@ -314,6 +314,79 @@ only("w", "sending before the account has loaded", async (page, ui) => {
   return { bug: n !== 1, saw: `${n} tasks created, at ${new URL(page.url()).pathname}` };
 });
 
+both("Kvist's own question, answered in the person's words", async (page, ui) => {
+  const task = await make(page, "question", ["waiting_for_user"]);
+  await open(page, ui, task);
+  const card = page.locator(".q-card, .ask");
+  await card.waitFor();
+  const described = await card.locator("small").count();
+  await shot(page, `question-${ui === UI.m ? "mobile" : "web"}.png`);
+  await page.locator(ui.field).fill("none of these");
+  await page.locator(ui.send).click();
+  await page.getByText("I heard: none of these.").waitFor();
+  const kept = async () => (await page.locator(".item-question").innerText()).replace(/\s+/g, " ").trim();
+  const first = await kept();
+  await page.reload();
+  await page.locator(".item-question").waitFor();
+  await page.waitForTimeout(500);
+  await shot(page, `answered-${ui === UI.m ? "mobile" : "web"}.png`);
+  const right = "Which bug would you fix last? none of these";
+  return { bug: described !== 2 || first !== right || await kept() !== right || await card.count() > 0, saw: `${described} descriptions; kept ${JSON.stringify(await kept())}` };
+});
+
+both("an answer picked in the question's card", async (page, ui) => {
+  const task = await make(page, "question", ["waiting_for_user"]);
+  await open(page, ui, task);
+  await page.locator(".q-option, .ask-row", { hasText: "nobody can repeat" }).click();
+  await page.getByText("I heard: The one nobody can repeat.").waitFor();
+  return { bug: await page.locator(".q-card, .ask").count() > 0, saw: "answered with one press" };
+});
+
+both("an approval nobody answered: it leaves the session and waits in a notice", async (page, ui) => {
+  const task = await make(page, "danger 6", ["waiting_for_user"]);
+  // Not open(): that waits for the field, and an approval stands in its place.
+  await page.goto(page.base + ui.session(task.public_id));
+  await page.locator(".dialog").waitFor({ timeout: 4000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const asked = await page.locator(".dialog").count();
+  await shot(page, `approval-${ui === UI.m ? "mobile" : "web"}.png`);
+  await settled(page, task.id);
+  await page.waitForTimeout(400);
+  const stayed = await page.locator(".dialog").count();
+  await page.goto(page.base + ui.home);
+  const notice = page.locator(".left-card, .notice");
+  await notice.waitFor();
+  await page.waitForTimeout(400);
+  await shot(page, `left-${ui === UI.m ? "mobile" : "web"}.png`);
+  // On the phone the notice opens into a sheet with the command and the two answers.
+  if (ui === UI.m) await notice.click();
+  const asks = ui === UI.m ? page.locator(".sheet .approve") : notice;
+  await asks.waitFor();
+  await page.waitForTimeout(400);
+  const words = (await asks.innerText()).replace(/\s+/g, " ");
+  if (ui === UI.m) await shot(page, "sheet-mobile.png");
+  await asks.getByText(ui === UI.m ? "Run" : "Allow", { exact: true }).click();
+  await notice.waitFor({ state: "detached" });
+  await page.goto(page.base + ui.session(task.public_id));
+  await page.getByText("Ran rm -rf build as allowed.").waitFor();
+  const after = await page.locator(".left-card, .notice, .dialog").count();
+  return { bug: asked !== 1 || stayed !== 0 || !/rm -rf build/.test(words) || after !== 0, saw: `asked ${asked}, after its time ${stayed}; the notice says ${JSON.stringify(words)}; then ${after} left` };
+});
+
+both("a session that finishes elsewhere says so", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await page.locator(ui.homeField ?? ui.field).waitFor();
+  const task = await make(page, "slow 4", null);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const notice = page.locator(".left-card, .notice");
+  await notice.waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  await shot(page, `ready-${ui === UI.m ? "mobile" : "web"}.png`);
+  await (ui === UI.m ? notice : notice.locator(".left-title")).click();
+  await page.getByText("Done: wrote hello.txt.").waitFor();
+  return { bug: !page.url().includes(task.public_id) || await notice.count() > 0, saw: `opened ${new URL(page.url()).pathname}` };
+});
+
 only("w", "narrow windows", async (page, ui) => {
   const task = await make(page, "steps");
   await open(page, ui, task);

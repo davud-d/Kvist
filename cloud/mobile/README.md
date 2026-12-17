@@ -3,11 +3,11 @@
 *(Русская версия: [README.ru.md](README.ru.md))*
 
 The phone page of Kvist Cloud: a chat with the agent, built for what the cloud sells (hours, a machine that sleeps and wakes,
-projects, a model key) rather than for a generic assistant. Black and grey, the system typeface (the agent's words in Golos Text), no gradients; colour appears only
-for states (working, done, failed). Plain files, no bundler: `cloud/frontend/build.mjs` copies this folder to `dist/mobile` and
+projects, a model key) rather than for a generic assistant. Black, and surfaces told apart by tone alone, as the phone's own apps are drawn: no
+outlines, no glass, no gradients, the system typeface (the agent's words in Golos Text); colour appears only for states (working, done, failed). Plain files, no bundler: `cloud/frontend/build.mjs` copies this folder to `dist/mobile` and
 the server serves it at `/m`, `/m/s/<session id>` and `/m/p/<project id>` (one page for all of them).
 
-Behind everything is the night sky ([`js/stars.js`](js/stars.js)): stars all around the phone in 3D, drawn at the screen's own
+Behind the start screen, and never under text that is read, is the night sky ([`js/stars.js`](js/stars.js)): stars all around the phone in 3D, drawn at the screen's own
 pixel density. The phone is a window into it: turning the phone looks around the sky (the gyroscope; iOS asks once, on the
 first touch, and the iOS app grants it to the cloud's own page), and the near stars drift slowly past the far ones. Without a
 gyroscope the view turns by itself, very slowly. The pointer (a mouse, or a finger while it touches) reaches in too: the eye
@@ -32,8 +32,10 @@ operating system's own payment sheets.
   visit or a return after a week; three lines to each, each said once a visit. A line that does not fit is skipped. A touch or a key in the field stops it with the whole line standing; a hidden page stops it, and coming
   back types a new line. Under reduced motion lines change whole.
 * **Session** (`/m/s/<id>`): your messages, the agent's answers as flat Markdown, and its work folded into one line per turn
-  ("Worked for 2 min · 6 steps") that opens into the steps. A question from the agent (approve a command, confirm, pick) stands
-  where the composer was. The round button is *send*, and *pause* while the agent works and the box is empty.
+  ("Worked for 2 min · 6 steps") that opens into the steps. What the agent asks ([`js/questions.js`](js/questions.js)) is a
+  sheet grown out of the bottom edge: its own question as rows over the field, which takes an answer in the person's words, an approval
+  in the field's place. Answered, a question stays as two lines of the conversation. What was asked in another session comes as a notice
+  over the bar; an approval opens from it into a sheet with the command and the two answers. The round button is *send*, and *pause* while the agent works and the box is empty.
   The answers are Markdown as GitHub draws it ([`js/web/markdown.js`](js/web/markdown.js), the workspace's renderer): headings,
   nested lists with task boxes, quotes and alerts, tables, code with a copy button, formulas (KaTeX, the workspace's copy,
   loaded only once an answer holds one, [`js/math.js`](js/math.js)). A wide table scrolls sideways in its frame with its first

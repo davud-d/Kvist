@@ -22,7 +22,7 @@ import { homeView } from "./home.js";
 import { lang, t } from "./i18n.js";
 import { mountHints } from "./hints.js";
 import * as native from "./native.js";
-import { banner, cannotRun, machineState } from "./rules.js";
+import { banner, cannotRun, machineState, WORKING } from "./rules.js";
 import { openSheet, toast } from "./sheet.js";
 import { openStream } from "./session.js";
 import { accountSheet } from "./sheets/account.js";
@@ -30,7 +30,11 @@ import { plansSheet } from "./sheets/billing.js";
 import { keySheet } from "./sheets/key.js";
 import { projectSheet } from "./sheets/project.js";
 import { reloadIfOutdated } from "./update.js";
+import { askRows, noticeDrawer } from "./questions.js";
+import { nextEnd, stillOpen, takesWords, watchLeftQuestions } from "/workspace/js/questions.js";
 
+// How often the sessions are read again: quickly while one of them works, so the page can say it finished.
+const BUSY_REFRESH_MS = 5000;
 const TASK_REFRESH_MS = 30_000;
 // The start screen's place among the drafts; a session's is its public id.
 const START = "new";
@@ -98,6 +102,7 @@ export function startShell(root, { go, onAuth }) {
   let opening = 0;
 
   let shownDialog;
+  let endTimer = 0;
 
   const link = () => view.link ?? "up";
 
@@ -147,24 +152,36 @@ export function startShell(root, { go, onAuth }) {
     const state = feed ? working(feed) : "";
     composer.setStarting(view.kind === "new");
     // "Pause" exists once the agent is running: before that (queued, starting) the server has nothing to pause yet.
-    composer.setBusy(feed?.task?.status === "running" || state === "waiting");
+    if (feed) feed.dialogs = stillOpen(feed.dialogs, feed.task?.status);
+    composer.setBusy(feed?.task?.status === "running" || state === "waiting", takesWords(feed?.dialogs[0]));
+    clearTimeout(endTimer);
+    const end = feed ? nextEnd(feed.dialogs) : null;
+    if (end !== null) endTimer = setTimeout(paintDock, end + 50);
     const dialog = feed?.dialogs[0];
-    composer.node.hidden = Boolean(dialog);
+    // Kvist's own question may be answered from the box too; an approval takes its place.
+    composer.node.hidden = Boolean(dialog) && !takesWords(dialog);
+    dock.classList.toggle("asking", Boolean(dialog));
     // The same question keeps its card: the dock is painted on every event, and an answer may be half typed.
     if (dialog !== shownDialog) {
       shownDialog = dialog;
-      fill(dialogEl, dialog ? dialogFor(dialog, (reply) => answer(dialog, reply)) : null);
+      fill(dialogEl, !dialog ? null : takesWords(dialog) ? askRows(dialog, (value) => answer(dialog, { value }))
+        : dialogFor(dialog, (reply) => answer(dialog, reply)));
     }
     status.update(feed);
   }
 
   function paint() {
+    document.body.classList.toggle("in-session", view.kind === "session");
     paintBar();
     paintChips();
     paintBanner();
     paintDock();
   }
   onAccount(paint);
+  const left = watchLeftQuestions({ draw: noticeDrawer(document.getElementById("notice")), api, open: (publicId) => go(`/m/s/${publicId}`),
+    onScreen: () => (view.kind === "session" ? view.publicId : "") });
+  const lookForQuestions = () => account.ready && left.tasksChanged(account.tasks);
+  onAccount(lookForQuestions);
 
   // -- showing -----------------------------------------------------------------------------------------
 
@@ -197,6 +214,7 @@ export function startShell(root, { go, onAuth }) {
     composer.setStarting(false);
     homeEl.replaceChildren(homeView());
     paint();
+    lookForQuestions();
   }
 
   async function showSession(publicId) {
@@ -209,6 +227,7 @@ export function startShell(root, { go, onAuth }) {
     view = { kind: "session", publicId, feed, task: null, link: "up" };
     composer.open(publicId);
     paint();
+    lookForQuestions();
     let task;
     try {
       task = await api(`/api/sessions/${publicId}`);
@@ -277,11 +296,15 @@ export function startShell(root, { go, onAuth }) {
   }
 
   async function send(rawText, images = []) {
+    const asked = view.feed?.dialogs[0];
+    if (takesWords(asked) && !images.length) {
+      composer.clear();
+      return answer(asked, { value: rawText });
+    }
     const blocked = cannotRun(account);
-    if (blocked && guide(blocked)) return;
+    if (blocked && guide(blocked)) return undefined;
     const text = imageGoal(rawText, images);
-    if (view.kind === "new") await startSession(text, rawText);
-    else await sendInto(view, text, rawText, images);
+    return view.kind === "new" ? startSession(text, rawText) : sendInto(view, text, rawText, images);
   }
 
   function sendFailed(error) {
@@ -421,7 +444,13 @@ export function startShell(root, { go, onAuth }) {
     });
   }
 
-  setInterval(() => !document.hidden && refresh("tasks", "sub", "machines").catch(() => {}), TASK_REFRESH_MS);
+  let readAt = Date.now();
+  setInterval(() => {
+    const busy = account.tasks.some((task) => WORKING.has(task.status) || task.status === "waiting_for_user");
+    if (document.hidden || Date.now() - readAt < (busy ? BUSY_REFRESH_MS : TASK_REFRESH_MS)) return;
+    readAt = Date.now();
+    refresh("tasks", "sub", "machines").catch(() => {});
+  }, BUSY_REFRESH_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     refresh("tasks", "sub", "machines").catch(() => {});

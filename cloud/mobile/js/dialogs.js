@@ -1,9 +1,10 @@
 // The agent asks, the person answers (input_request): approve a command or an overwrite, confirm, pick from a
 // list, type a line or a secret. The card stands where the composer was, so the conversation above stays readable.
 
-import { h, icon } from "./dom.js";
+import { h } from "./dom.js";
 import { localized } from "./format.js";
 import { t } from "./i18n.js";
+import { approvalWords } from "./questions.js";
 
 const text = (value) => (value && typeof value === "object" ? localized(value[document.documentElement.lang] ?? value.en ?? "") : localized(value));
 
@@ -19,16 +20,16 @@ function diff(raw) {
 function approval(request, answer) {
   const subject = request.subject;
   const done = (approved, remember = false) => answer({ approved, remember });
-  const body = subject.kind === "command"
-    ? [h("pre", { class: "call-out" }, (subject.command ?? []).join(" ")), subject.reason ? h("p", { class: "dim" }, subject.reason) : null]
-    : [h("div", { class: "dialog-path" }, subject.path), diff(subject.diff)];
-  return h("div", { class: "dialog warn", role: "dialog" },
-    h("div", { class: "dialog-title" }, icon("alert", 18), text(request.title) || (subject.kind === "command" ? t("run command") : t("overwrite file"))),
-    ...body,
+  const words = approvalWords(request);
+  const overwrite = subject.kind !== "command";
+  return h("div", { class: "dialog", role: "dialog" },
+    h("div", { class: "dialog-title" }, overwrite ? t("overwrite file") : words.title),
+    overwrite ? [h("div", { class: "dialog-path" }, subject.path), diff(subject.diff)]
+      : [words.reason ? h("div", {}, words.reason) : null, h("pre", {}, words.detail)],
     buttons(
-      button(t("allow once"), () => done(true), "primary"),
-      request.remember_pattern ? button(`${t("allow always")} · ${request.remember_pattern}`, () => done(true, true)) : null,
-      button(t("deny"), () => done(false))));
+      button(overwrite ? t("overwrite it") : words.yes, () => done(true), "primary"),
+      button(overwrite ? t("do not allow") : words.no, () => done(false)),
+      request.remember_pattern ? button(t("allow always"), () => done(true, true)) : null));
 }
 
 function confirm(request, answer) {

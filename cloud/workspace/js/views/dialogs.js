@@ -31,7 +31,7 @@ function approval(agent, request) {
   const subject = request.subject;
   const done = (approved, remember = false) => answer(agent, request, { approved, remember });
   const body = subject.kind === "command"
-    ? [h("pre", { class: "call-output" }, (subject.command ?? []).join(" ")), subject.reason ? h("p", { class: "dim" }, subject.reason) : null]
+    ? [h("pre", { class: "call-output" }, subject.command), subject.reason ? h("p", { class: "dim" }, subject.reason) : null]
     : [h("div", { class: "dialog-path" }, subject.path), diffRows(subject.diff)];
   const always = request.remember_pattern ? button(`${t("allow always")}: ${request.remember_pattern}`, () => done(true, true)) : null;
   return {

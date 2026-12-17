@@ -5,11 +5,12 @@
 import { activate, goHome, onNeedKey, onNeedProject, openTask, startListening, syncAddress } from "./actions.js";
 import { markSeen } from "./attention.js";
 import { openExternal } from "./bridge.js";
-import { account, keepFresh, loadAccount, onAccount, parseLocation, resolveSession } from "./cloud.js";
+import { account, api, keepFresh, loadAccount, onAccount, parseLocation, resolveSession } from "./cloud.js";
 import { $ } from "./dom.js";
 import { detectLanguage, setLanguage, t } from "./i18n.js";
 import { setMathRenderer } from "./markdown.js";
 import { watchTasks } from "./notify.js";
+import { noticeDrawer, watchLeftQuestions } from "./questions.js";
 import { applyPrefs } from "./theme.js";
 import { active, announce, loadPrefs, setMode, setPref, store, subscribe } from "./store.js";
 import { mountChat } from "./views/chat.js";
@@ -115,6 +116,16 @@ async function boot() {
   sayHowSignInWent();
   keepFresh();
   watchTasks(openTask);
+  const left = watchLeftQuestions({
+    draw: noticeDrawer($("#left-questions")),
+    api,
+    open: async (publicId) => openTask(account.tasks.find((task) => task.public_id === publicId) ?? await resolveSession(publicId)),
+    onScreen: () => (store.mode === "chat" ? active()?.publicId ?? "" : ""),
+  });
+  const lookForQuestions = () => account.ready && left.tasksChanged(account.tasks);
+  onAccount(lookForQuestions);
+  subscribe((change) => ["active", "mode"].includes(change.kind) && lookForQuestions());
+  lookForQuestions();
   await openByAddress();
   const url = new URL(location.href);
   if (url.searchParams.get("settings") === "model") {

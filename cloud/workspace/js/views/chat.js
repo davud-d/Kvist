@@ -4,7 +4,8 @@ import { mountMentions } from "../mentions.js";
 // agent asks something, the question takes the field's place, because answering it is the next thing to do.
 // Details (screen, helpers, background commands, a file's changes) open in the side sheet on request.
 
-import { activate, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
+import { activate, answer, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
+import { nextEnd, questionCard, stillOpen, takesWords } from "../questions.js";
 import { sessionOp } from "../bridge.js";
 import { account, canResume, duration, onAccount, projectName } from "../cloud.js";
 import { fill, frameThrottle, h, icon, keyedList } from "../dom.js";
@@ -69,6 +70,7 @@ export function mountChat(root) {
   let fading = "";
   let faded = "";
   let dialogFor = null;
+  let endTimer = 0;
   let history = [];
   let historyAt = -1;
 
@@ -155,14 +157,16 @@ export function mountChat(root) {
 
   function paintBottom(agent) {
     const words = bannerWords(agent);
-    const asking = agent.dialogs.length > 0;
+    // Kvist's own question may be answered from the field too; an approval takes its place.
+    const question = takesWords(agent.dialogs[0]);
+    const asking = agent.dialogs.length > 0 && !question;
     composer.hidden = words !== null || asking;
     hint.hidden = words !== null || asking;
     banner.hidden = words === null || asking;
     if (words !== null) banner.textContent = words;
     const running = agent.state === "running";
     // A session takes as many messages as you like; while the agent works they queue behind its turn.
-    input.placeholder = running ? t("message running") : agent.session ? t("write a message") : t("write your task");
+    input.placeholder = question ? t("or answer here") : running ? t("message running") : agent.session ? t("write a message") : t("write your task");
     input.disabled = agent.state === "gone";
     // Enter and Shift+Enter need no words; pausing with Esc is not obvious, so it is said while it applies.
     const target = agent.cloud?.delivery;
@@ -192,6 +196,14 @@ export function mountChat(root) {
     }
     if (dialogFor === request.request_id) return;
     dialogFor = request.request_id;
+    if (takesWords(request)) {
+      const card = questionCard(request, (value) => answer(agent, request, { value }));
+      fill(question, card);
+      popIn(card, "50% 100%");
+      // Its letters and arrows work at once, unless the person is in the middle of a message.
+      if (!input.value) queueMicrotask(() => card.focus());
+      return;
+    }
     const dialog = makeDialog(agent);
     fill(question, dialog);
     popIn(dialog.firstChild, "50% 100%");
@@ -228,6 +240,10 @@ export function mountChat(root) {
     const agent = active();
     if (root.hidden || !agent) return;
     if (agent !== shownAgent) bindFeed(agent);
+    agent.dialogs = stillOpen(agent.dialogs, agent.cloud?.status);
+    clearTimeout(endTimer);
+    const end = nextEnd(agent.dialogs);
+    if (end !== null) endTimer = setTimeout(redraw, end + 50);
     const stick = atBottom();
     const blocks = feedBlocks(agent.items);
     const now = performance.now();
@@ -260,6 +276,13 @@ export function mountChat(root) {
   function submit() {
     const agent = active();
     if (!agent || !ready()) return;
+    const asked = agent.dialogs[0];
+    if (takesWords(asked) && input.value.trim() && !photos.images.length) {
+      const value = input.value.trim();
+      write("");
+      answer(agent, asked, { value });
+      return;
+    }
     const text = input.value;
     const images = photos.images;
     photos.set([]);

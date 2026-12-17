@@ -35,6 +35,7 @@ from . import (
     mail,
     notifications,
     projects,
+    questions,
     review,
     screens,
     search,
@@ -152,6 +153,7 @@ def create_app(
     app.include_router(updates.router)
     app.include_router(projects.router)
     app.include_router(tasks.router)
+    app.include_router(questions.router)
     app.include_router(commands.router)
     app.include_router(screens.router)
     app.include_router(billing.router)

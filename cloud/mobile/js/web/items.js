@@ -5,6 +5,7 @@
 import { paintAnswer } from "/workspace/js/preview.js";
 import { copy, platform, share } from "../native.js";
 import { paintFiles } from "../files.js";
+import { paintQuestion } from "../questions.js";
 import { fill, h, icon, keyedList, spinner } from "./dom.js";
 import { workSummary } from "./feed.js";
 import { FOLD_MS, OUT_CUBIC_CSS } from "./folds.js";
@@ -528,4 +529,5 @@ const PAINT = {
   note: paintNote,
   artifact: paintArtifact,
   files: paintFiles,
+  question: paintQuestion,
 };

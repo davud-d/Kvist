@@ -7,7 +7,9 @@ const WORK = new Set(["call", "note"]);
 
 // A thought that ended with no words (the provider hides its thinking) has nothing to show and does not split
 // the work around it.
-const isSilent = (item) => item.kind === "thought" && !item.live && !String(item.text ?? "").trim();
+const isEmptyThought = (item) => item.kind === "thought" && !item.live && !String(item.text ?? "").trim();
+// A question still open stands as a card by the field; it joins the conversation with its answer.
+const isSilent = (item) => isEmptyThought(item) || (item.kind === "question" && item.phase === "run");
 
 const isWork = (item) => WORK.has(item.kind) && !(item.kind === "note" && item.tone === "error");
 
@@ -33,7 +35,7 @@ export function feedBlocks(items) {
 }
 
 // What was made for the person, and what went wrong, stay in sight when a turn folds.
-const staysOut = (block) => block.kind === "artifact" || block.kind === "error" || block.tone === "error";
+const staysOut = (block) => block.kind === "artifact" || block.kind === "question" || block.kind === "error" || block.tone === "error";
 
 /** Once a turn has its final report, what led to it becomes one {kind: "turn", blocks, seconds} block. */
 function foldTurns(blocks) {

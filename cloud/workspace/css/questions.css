@@ -1,0 +1,43 @@
+/* Kvist's questions (js/questions.js) on the web; the phone draws its own (cloud/mobile/css/app.css). The page gives the colours: --q-bg, --q-hover,
+   --q-tile, --q-line, --q-text, --q-dim, --q-strong (a filled button), --q-on-strong, --q-signal. */
+.q-card { position: relative; width: 100%; max-width: 640px; max-height: 60vh; overflow-y: auto; padding: 8px; border: 1px solid var(--q-line); border-radius: 18px; background: var(--q-bg); color: var(--q-text); outline: none; }
+.q-title { padding: 10px 100px 10px 12px; font-weight: 600; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.q-options { display: flex; flex-direction: column; gap: 2px; }
+.q-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.q-option:focus-visible, .q-own-row:focus-within { outline: none; background: var(--q-hover); }
+@media (hover: hover) and (pointer: fine) { .q-option:hover { background: var(--q-hover); } }
+.q-letter { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 8px; background: var(--q-tile); color: var(--q-dim); font-size: 14px; }
+.q-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.q-text b { font-weight: 500; }
+.q-text small { color: var(--q-dim); font-size: .92em; line-height: 1.4; }
+.q-own { flex: 1; min-width: 0; padding: 4px 0; border: 0; outline: none; background: none; color: inherit; font: inherit; font-size: max(16px, 1em); }
+.q-own::placeholder { color: var(--q-dim); }
+.q-own-row { cursor: text; }
+.q-send, .left-yes { flex: none; padding: 7px 14px; border: 0; border-radius: 10px; background: var(--q-strong); color: var(--q-on-strong); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.q-send[hidden] { display: none; }
+.q-skip { position: absolute; top: 12px; right: 12px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--q-dim); font: inherit; font-size: 14px; cursor: pointer; }
+.q-skip:hover, .q-skip:focus-visible { background: var(--q-hover); color: var(--q-text); }
+
+.item-question { padding: 14px 18px; border: 1px solid var(--q-line); border-radius: 16px; overflow-wrap: anywhere; }
+.q-asked { color: var(--q-dim); white-space: pre-wrap; }
+.q-answer { margin-top: 4px; color: var(--q-text); white-space: pre-wrap; }
+.q-answer.none { color: var(--q-dim); font-style: italic; }
+
+#left-questions { position: fixed; z-index: 50; top: calc(16px + env(safe-area-inset-top, 0px)); right: 16px; width: min(380px, calc(100vw - 32px)); }
+.left-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--q-line); border-radius: 18px; background: var(--q-bg); color: var(--q-text); box-shadow: 0 12px 40px rgba(0, 0, 0, .28); animation: left-in .28s cubic-bezier(.22, .75, .22, 1); }
+@keyframes left-in { from { opacity: 0; transform: translateY(-10px); } }
+.left-head { display: flex; align-items: flex-start; gap: 12px; }
+.left-names { flex: 1; display: grid; min-width: 0; }
+.left-why { color: var(--q-dim); font-size: 14px; }
+.left-cross { flex: none; width: 32px; height: 32px; margin: -6px -8px 0 0; border: 0; border-radius: 10px; background: none; color: var(--q-dim); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.left-cross:hover, .left-cross:focus-visible { background: var(--q-hover); color: var(--q-text); }
+.left-title { overflow: hidden; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.left-text { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.left-detail { max-height: 160px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--q-tile); font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.left-problem { color: var(--q-signal); font-size: 13px; }
+.left-problem:empty { display: none; }
+.left-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.left-yes, .left-no { min-height: 38px; }
+.left-no { padding: 7px 14px; border: 1px solid var(--q-line); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.left-buttons button:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .left-card { animation: none; } }

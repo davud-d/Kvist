@@ -121,7 +121,8 @@ function feedStream(call, ev) {
   call.removed = replacing ? lineCount(call.stream.old_text) : 0;
 }
 
-const newCall = (fields) => ({ kind: "call", step: 0, phase: "run", summary: "", output: "", ...fields });
+// What Kvist asked the person and what they said is part of the conversation, not of the work.
+const newCall = (fields) => ({ kind: fields.actionType === "ask_user" ? "question" : "call", step: 0, phase: "run", summary: "", output: "", ...fields });
 
 // The final report closes the turn: everything before it folds into "Worked for ..." (feed.js).
 function markReport(feed, ev, replay) {
@@ -308,7 +309,7 @@ export function reduce(feed, ev, { replay = false } = {}) {
     case "input_request":
       // The core sends a dialog again to a frontend that takes over; it is the same dialog.
       feed.dialogs = feed.dialogs.filter((d) => d.request_id !== ev.request_id);
-      feed.dialogs.push(ev);
+      feed.dialogs.push({ ...ev, since: replay && ev.at ? ev.at * 1000 : Date.now() });
       feed.rev++;
       return;
     case "input_closed":

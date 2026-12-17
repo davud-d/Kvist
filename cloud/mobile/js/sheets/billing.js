@@ -19,7 +19,7 @@ const planName = (id) => t(`plan ${id}`);
 const hoursLabel = (hours) => t("n hours", { n: hours });
 
 function spec(plan) {
-  return [`${plan.vcpu} vCPU`, `${plan.memory_gb} GB`, `${plan.disk_gb} GB`, t("parallel", { n: plan.max_parallel_tasks })].join(" · ");
+  return [`${plan.vcpu} vCPU`, `${plan.memory_gb} GB`, `${plan.disk_gb} GB`, t("parallel", { n: plan.max_parallel_tasks })].join(", ");
 }
 
 /** What a purchase gives, one line, for the pay sheet. */
@@ -27,7 +27,7 @@ function whatYouGet(kind) {
   if (kind === "searches") return t("searches pack gives", { n: account.billing.search_pack.searches });
   if (kind === "hours") return t("hours pack gives", { n: account.billing.hour_pack.hours });
   const plan = account.billing.plans.find((p) => p.id === kind);
-  return `${hoursLabel(plan.hours)} · ${spec(plan)}`;
+  return `${hoursLabel(plan.hours)}, ${spec(plan)}`;
 }
 
 /** The wallet price when the server offers a wallet here, else the card price the other methods charge. */
@@ -194,7 +194,7 @@ export const linkGithubHref = `/auth/github/login?link=1&next=${encodeURICompone
 function trialNeedsGithub(trial) {
   return h("div", { class: "plan-card static" },
     h("div", { class: "plan-top" }, h("strong", {}, t("plan trial")), h("span", { class: "plan-price" }, t("free"))),
-    h("div", { class: "dim" }, `${hoursLabel(trial.hours)} · ${t("days n", { n: trial.trial_days })}`),
+    h("div", { class: "dim" }, `${hoursLabel(trial.hours)}, ${t("days n", { n: trial.trial_days })}`),
     h("p", { class: "fine" }, t(native.inApp() ? "trial needs github app" : "trial needs github")),
     native.inApp() ? null : h("a", { class: "btn small", href: linkGithubHref }, icon("github", 16), t("connect github")));
 }
@@ -220,7 +220,7 @@ export function plansSheet() {
       } else if (sub.status === "none" && trial && (!account.me?.google || account.me.full_trial)) {
         items.push(h("button", { class: "plan-card", type: "button", onclick: () => startTrial(close) },
           h("div", { class: "plan-top" }, h("strong", {}, t("plan trial")), h("span", { class: "plan-price" }, t("free"))),
-          h("div", { class: "dim" }, `${hoursLabel(trial.hours)} · ${t("days n", { n: trial.trial_days })}`),
+          h("div", { class: "dim" }, `${hoursLabel(trial.hours)}, ${t("days n", { n: trial.trial_days })}`),
           h("div", { class: "dim small" }, spec(trial))));
       }
       for (const plan of catalog.filter((p) => p.price_usd > 0)) {
@@ -228,7 +228,7 @@ export function plansSheet() {
         items.push(h("button", { class: `plan-card${current ? " current" : ""}`, type: "button", disabled: !canBuyPlan,
           onclick: () => paySheet(plan.id, close) },
         h("div", { class: "plan-top" }, h("strong", {}, planName(plan.id)), h("span", { class: "plan-price" }, priceOf(plan.id))),
-        h("div", { class: "dim" }, `${hoursLabel(plan.hours)} · ${t("30 days")}`),
+        h("div", { class: "dim" }, `${hoursLabel(plan.hours)}, ${t("30 days")}`),
         h("div", { class: "dim small" }, spec(plan)),
         current ? h("div", { class: "tag" }, t("current")) : null));
       }

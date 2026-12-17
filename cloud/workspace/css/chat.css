@@ -449,3 +449,7 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
   #app.has-screen:has(.deck) #sheet { height: 72dvh; }
   #app.has-screen:has(.deck) #stage { padding-bottom: 72dvh; }
 }
+
+/* -- Kvist's questions (css/questions.css) in this page's colours ---------------------------------------------- */
+:root { --q-bg: var(--surface); --q-hover: var(--select); --q-tile: var(--raise); --q-line: var(--line); --q-text: var(--text); --q-dim: var(--dim); --q-strong: var(--accent); --q-on-strong: var(--accent-ink); --q-signal: var(--asks); }
+.question .q-card { max-width: none; margin-bottom: 8px; }

@@ -30,10 +30,11 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
   let sendingFrom = null;
   const photos = new Map();
   let starting = false;
+  let asked = false;
 
   // The start screen's heading speaks while this box starts a new session; typing here quiets it.
   const placeholder = () => {
-    field.placeholder = busy ? t("composer busy") : t("composer placeholder");
+    field.placeholder = asked ? t("composer asked") : busy ? t("composer busy") : t("composer placeholder");
     if (starting && !busy) speaking.start();
     else speaking.stop();
   };
@@ -96,9 +97,10 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
 
   return {
     node: box,
-    /** The agent works (the round button becomes "pause" while the box is empty). */
-    setBusy(value) {
+    /** The agent works (the round button becomes "pause" while the box is empty); `question`: it waits for an answer. */
+    setBusy(value, question = false) {
       busy = value;
+      asked = question;
       placeholder();
       paint();
     },

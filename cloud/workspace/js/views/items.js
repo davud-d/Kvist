@@ -14,6 +14,7 @@ import { fileKind, isDeck, isPicture } from "../file-kinds.js";
 import { active, setSheet } from "../store.js";
 import { pictureBox } from "./pictures.js";
 import { toast } from "./toast.js";
+import { paintAnswered } from "../questions.js";
 
 // How long a finished write stays open before it folds.
 const FOLD_AFTER_MS = 2000;
@@ -598,4 +599,5 @@ const PAINT = {
   note: paintNote,
   artifact: paintArtifact,
   files: paintFiles,
+  question: paintAnswered,
 };

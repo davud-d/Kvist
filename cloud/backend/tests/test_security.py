@@ -144,6 +144,7 @@ FIELDS = [
     ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "paths"),
     *[("POST", "/api/tasks/1/commands", {"name": "memory"}, k) for k in ("name", "args")],
     *[("POST", "/api/tasks/1/input", {"request_id": "r1"}, k) for k in ("request_id", "value", "approved")],
+    ("POST", "/api/questions/1/{request_id}", {"approved": True}, "approved"),
     *[("POST", "/api/projects", {"name": "safe"}, k) for k in ("name", "repo_url")],
     *[("POST", "/api/disputes", {"message": "please review"}, k) for k in ("task_id", "message")],
     *[("POST", "/api/admin/disputes/1/refund", {"minutes": 1, "note": "refund"}, k) for k in ("minutes", "note")],

@@ -165,6 +165,9 @@ function unshownTail(agent, message) {
 const asNote = (tail) => tail.replace(/^_+|_+$/g, "");
 
 // The answer itself is the last action of a response; the core sends no result for it, so it is no card.
+// What Kvist asked the person and what they said is part of the conversation, not of the work.
+const kindOf = (action) => (action === "ask_user" ? "question" : "call");
+
 const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
 
 const WRITES = new Set(["write_file", "append_file", "replace_in_file"]);
@@ -340,7 +343,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       }
       if (TERMINAL_ACTIONS.has(ev.action_type)) return;
       const call = push(agent, {
-        kind: "call",
+        kind: kindOf(ev.action_type),
         callId: ev.call_id || `step-${ev.step}`,
         step: ev.step,
         actionType: ev.action_type,
@@ -373,14 +376,14 @@ export function reduce(agent, ev, { replay = false } = {}) {
     }
     case "call_begin": {
       if (replay || agent.calls.has(ev.call_id) || TERMINAL_ACTIONS.has(ev.tool)) return;
-      const call = push(agent, { kind: "call", callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.description || ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "" });
+      const call = push(agent, { kind: kindOf(ev.tool), callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.description || ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "" });
       agent.calls.set(ev.call_id, call);
       return;
     }
     case "call_stream": {
       let call = agent.calls.get(ev.call_id);
       if (!call) {
-        call = push(agent, { kind: "call", callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "", stream: {} });
+        call = push(agent, { kind: kindOf(ev.tool), callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "", stream: {} });
         agent.calls.set(ev.call_id, call);
       }
       if (!call.stream || call.phase !== "run") return;
@@ -494,7 +497,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
     case "input_request":
       // The core sends a dialog again to a frontend that takes over; it is the same dialog.
       agent.dialogs = agent.dialogs.filter((d) => d.request_id !== ev.request_id);
-      agent.dialogs.push(ev);
+      agent.dialogs.push({ ...ev, since: replay && ev.at ? ev.at * 1000 : Date.now() });
       agent.attention = true;
       return;
     case "input_closed":
