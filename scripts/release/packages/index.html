@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kvist CLI · Packages / Пакеты</title>
+<style>
+:root{color-scheme:dark;font:17px/1.55 system-ui;background:#061d21;color:#dcebed}
+body{max-width:58rem;margin:auto;padding:2rem 5vw 5rem}
+a{color:#74e6df;text-underline-offset:.24em}
+nav,footer{display:flex;flex-wrap:wrap;gap:1.2rem}
+nav a:first-child{margin-right:auto;font:bold 1.3rem monospace;text-decoration:none}
+h1{font-size:clamp(2.8rem,8vw,5rem);line-height:1;margin:4rem 0 1rem;letter-spacing:-.055em}
+h2{font-size:1.65rem;margin:2.6rem 0 .5rem}
+p{color:#b4cacc;max-width:48rem}
+pre{padding:1.1rem;background:#102f34;border-left:3px solid #74e6df;overflow:auto;line-height:1.7;font-size:.9rem}
+code{overflow-wrap:anywhere}footer{border-top:1px solid #295056;padding-top:1.5rem;margin-top:3rem}
+</style>
+<nav><a href="/">❯_ Kvist</a><a href="#apt">APT</a><a href="#dnf">DNF</a><a href="#arch">Pacman</a><a href="#npm">npm</a></nav>
+<main>
+<h1>Kvist CLI</h1>
+<p>Linux · x86_64 / ARM64 · glibc 2.35+ · <a href="releases/@VERSION@/SHA256SUMS">SHA-256</a></p>
+<p>Choose one method. Verify the signing key fingerprint before trusting it.<br>
+Выбери один способ установки. Перед добавлением ключа проверь его отпечаток.</p>
+<pre>curl -fsSLo kvist.asc https://kvist.site/packages/kvist.asc
+gpg --show-keys --fingerprint kvist.asc
+# @FINGERPRINT@</pre>
+<h2 id="apt">APT</h2>
+<pre>sudo install -Dm644 kvist.asc /etc/apt/keyrings/kvist.asc
+echo 'deb [signed-by=/etc/apt/keyrings/kvist.asc] https://kvist.site/packages/apt/ ./' | sudo tee /etc/apt/sources.list.d/kvist.list
+sudo apt update
+sudo apt install kvist</pre>
+<h2 id="dnf">DNF</h2>
+<pre>sudo rpm --import kvist.asc
+sudo curl -fsSLo /etc/yum.repos.d/kvist.repo https://kvist.site/packages/kvist.repo
+sudo dnf install kvist</pre>
+<h2 id="arch">Pacman</h2>
+<pre>sudo pacman-key --add kvist.asc
+sudo pacman-key --lsign-key @FINGERPRINT@</pre>
+<p>Append once to <code>/etc/pacman.conf</code> · Добавь один раз в <code>/etc/pacman.conf</code></p>
+<pre>[kvist]
+SigLevel = Required
+Server = https://kvist.site/packages/arch/$arch</pre>
+<pre>sudo pacman -Syu kvist-bin</pre>
+<p><a href="releases/@VERSION@/kvist-bin-aur.tar.gz">PKGBUILD · makepkg</a></p>
+<h2 id="npm">npm</h2>
+<p>Linux x64 · <a href="releases/@VERSION@/davud-d-kvist-linux-arm64-@VERSION@.tgz">Linux ARM64</a> ·
+<a href="releases/@VERSION@/davud-d-kvist-darwin-arm64-@VERSION@.tgz">macOS ARM64</a> ·
+<a href="releases/@VERSION@/davud-d-kvist-darwin-x64-@VERSION@.tgz">macOS Intel</a> ·
+<a href="releases/@VERSION@/davud-d-kvist-win32-x64-@VERSION@.tgz">Windows x64</a> ·
+<a href="releases/@VERSION@/davud-d-kvist-android-arm64-@VERSION@.tgz">Termux ARM64</a></p>
+<pre>curl -fLO https://kvist.site/packages/releases/@VERSION@/davud-d-kvist-linux-x64-@VERSION@.tgz
+npm install -g ./davud-d-kvist-linux-x64-@VERSION@.tgz</pre>
+<p>Run in your project · Запусти в папке проекта</p>
+<pre>kvist --version
+kvist</pre>
+</main>
+<footer><a href="/install/">Installation</a><a href="/ru/install/">Установка</a><a href="https://github.com/davud-d/Kvist">GitHub</a></footer>
+</html>

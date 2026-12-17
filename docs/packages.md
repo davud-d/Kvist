@@ -1,8 +1,17 @@
 # Kvist CLI packages
 
-Look for a `packages-…` tag in [Releases](https://github.com/davud-d/Kvist/releases).
-Until the first package release, use the [installer](../README.md#install) or the
-`cli-packages` artifact of a successful Release Binary run.
+[Signed APT, DNF and Pacman repositories are available on kvist.site](https://kvist.site/packages/).
+Check the key fingerprint before importing it.
+
+`6068 0A10 CA9C 2342 2DA5  3D65 3816 84D2 9043 0D4B`
+
+After adding the repository, use `sudo apt install kvist`, `sudo dnf install kvist`
+or `sudo pacman -Syu kvist-bin`. The page also links the PKGBUILD archive for makepkg.
+
+## Install from local files
+
+Look for a `packages-…` tag in [Releases](https://github.com/davud-d/Kvist/releases)
+or use the `cli-packages` artifact of a successful Release Binary run.
 
 Download **one** package and its release's `SHA256SUMS` into an empty directory.
 On Linux run `sha256sum --ignore-missing -c SHA256SUMS` and check that the file
@@ -50,4 +59,13 @@ with a new output directory as a regular x64 user.
 ```sh
 bash scripts/release/packages/build.sh 0.0.1 assets packages
 bash scripts/release/packages/smoke.sh packages
+```
+
+To prepare kvist.site, set GNUPGHOME to the signing key directory. Install
+dpkg-scanpackages, rpmsign, createrepo_c, repo-add and GnuPG. Both input
+directories need SHA256SUMS. Preserve earlier releases directories on deployment
+so existing PKGBUILD links keep working.
+
+```sh
+bash scripts/release/packages/repositories.sh packages assets public-packages 60680A10CA9C23422DA53D65381684D290430D4B
 ```

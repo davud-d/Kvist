@@ -1,8 +1,17 @@
 # Пакеты Kvist CLI
 
-В [релизах](https://github.com/davud-d/Kvist/releases) ищи тег `packages-…`.
-До первого выпуска пакетов используй [установщик](../README.ru.md#установка)
-или артефакт `cli-packages` из успешной сборки Release Binary.
+[На kvist.site доступны подписанные репозитории APT, DNF и Pacman](https://kvist.site/packages/).
+Проверь отпечаток ключа перед его добавлением в систему.
+
+`6068 0A10 CA9C 2342 2DA5  3D65 3816 84D2 9043 0D4B`
+
+После подключения репозитория используй `sudo apt install kvist`, `sudo dnf install kvist`
+или `sudo pacman -Syu kvist-bin`. Для сборки через makepkg на странице есть архив PKGBUILD.
+
+## Установка из файлов
+
+В [релизах](https://github.com/davud-d/Kvist/releases) ищи тег `packages-…`
+или скачай артефакт `cli-packages` из успешного запуска Release Binary.
 
 Скачай **один** пакет и `SHA256SUMS` из того же релиза в пустую папку.
 В Linux выполни `sha256sum --ignore-missing -c SHA256SUMS` и проверь, что
@@ -52,4 +61,13 @@ Release Binary вручную на main с флажком `package_release`. С�
 ```sh
 bash scripts/release/packages/build.sh 0.0.1 assets packages
 bash scripts/release/packages/smoke.sh packages
+```
+
+Для выпуска на kvist.site укажи каталог ключа в GNUPGHOME. Понадобятся
+dpkg-scanpackages, rpmsign, createrepo_c, repo-add и GnuPG. Оба входных
+каталога должны содержать SHA256SUMS. Сохраняй старые каталоги releases
+при обновлении сайта, чтобы ссылки в PKGBUILD оставались рабочими.
+
+```sh
+bash scripts/release/packages/repositories.sh packages assets public-packages 60680A10CA9C23422DA53D65381684D290430D4B
 ```
