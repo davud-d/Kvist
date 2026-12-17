@@ -462,7 +462,7 @@ def test_a_new_task_starts_over_even_when_its_request_reads_the_same():
 
 
 def test_a_failed_call_leaves_the_conversation_as_it_was():
-    answers = iter([verdicts(("allow", "ok")), ClassifierError("down"), verdicts(("allow", "ok"))])
+    answers = iter([verdicts(("allow", "ok")), ClassifierError("down"), ClassifierError("down"), verdicts(("allow", "ok"))])
     calls: list = []
 
     def ask(messages):
@@ -477,8 +477,8 @@ def test_a_failed_call_leaves_the_conversation_as_it_was():
     assert classifier.classify([Question("command", "pwd")])[0].decision == "unsure"
     classifier.classify([Question("command", "cat x")])
 
-    assert [len(messages) for messages in calls] == [2, 4, 4]
-    assert calls[2][:3] == calls[1][:3] and "pwd" not in str(calls[2][-1])
+    assert [len(messages) for messages in calls] == [2, 4, 4, 4]
+    assert calls[3][:3] == calls[1][:3] and "pwd" not in str(calls[3][-1])
 
 
 def test_a_conversation_that_grew_too_large_starts_over(monkeypatch):
@@ -1262,3 +1262,68 @@ def test_the_agent_gives_the_classifier_the_calls_and_decisions_of_the_session(a
 
     user = sent[0][-1]["content"]
     assert "playerctl -l" in user and "spotify" in user and "playerctl stop" in user
+
+
+# -- one more try, the classifier alone, and a command allowed afterwards --------------------------------------
+
+
+@pytest.mark.parametrize("first", [ClassifierError("503"), "not json"])
+def test_a_classifier_that_stumbled_once_is_asked_again_before_the_person(first):
+    def reply(call):
+        if call > 1:
+            return verdicts(("allow", "a plain test run"))
+        if isinstance(first, Exception):
+            raise first
+        return first
+
+    gate, person, calls = gate_with(reply)
+
+    assert gate.confirm_command(["npm", "test"], "moderate") is True
+    assert person.asked == [] and len(calls) == 2
+
+
+def test_what_only_the_classifier_may_answer_never_reaches_the_person():
+    gate, person, _ = gate_with(verdicts(("unsure", "?")))
+
+    assert gate.classifier_allows("Browser asks for access", "Send images to the Vision model") is False
+    assert person.asked == []
+    assert "ask again" in refusal_note(gate)
+
+
+def test_a_command_allowed_afterwards_runs_once_and_only_as_it_was_shown():
+    gate, person, _ = gate_with(verdicts(("unsure", "?")), Person(answer=False))
+    gate.grant_command("sudo systemctl restart web")
+
+    assert gate.confirm_command(["sudo", "systemctl", "restart", "db"], "danger") is False
+    assert gate.confirm_command(["sudo", "systemctl", "restart", "web"], "danger") is True
+    assert gate.confirm_command(["sudo", "systemctl", "restart", "web"], "danger") is False
+
+
+def test_an_approved_goal_is_words_and_a_command_line():
+    from kernel.protocol.approved_goal import unpack_approval
+
+    envelope = json.dumps({"type": "kvist-approved-goal", "text": "I allow it.", "command": "rm -rf build"})
+    assert unpack_approval(envelope) == ("I allow it.", "rm -rf build")
+    assert unpack_approval("{not an envelope") == ("{not an envelope", "")
+    with pytest.raises(ValueError):
+        unpack_approval(json.dumps({"type": "kvist-approved-goal", "text": "x"}))
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_a_skill_may_ask_again_to_show_a_picture_the_classifier_refused(allowed):
+    from types import SimpleNamespace
+
+    from kernel.plugins.services import CoreServices
+
+    agent = _fake_agent(_Asked())
+    agent.allow_seeing = lambda _title, _body: allowed
+    services = CoreServices.__new__(CoreServices)
+    services._agent = agent
+    skill = SimpleNamespace(allows=lambda _name: False, denied_requests=set(), task_grants={}, host=None,
+                            manifest=SimpleNamespace(label=lambda _lang: "Browser"))
+
+    result = services._permissions_request(SimpleNamespace(skill=skill, run_id="r1"),
+                                           {"capability": "images.analyze", "reason": "describe a screenshot"})
+
+    assert result["granted"] is allowed and skill.denied_requests == set()
+

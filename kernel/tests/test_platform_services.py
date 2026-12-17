@@ -243,6 +243,31 @@ def test_ask_user_tells_an_answer_a_skip_a_cancel_and_nobody_apart(agent_factory
         assert agent._state.task_updates[-1].endswith(result["data"]["answer"])
 
 
+class OwnWordsUI(NullUI):
+    """A frontend that takes the person's own words in the question's dialog."""
+
+    def ask_question(self, question, options):
+        self.options = options
+        return "something of my own"
+
+
+def test_a_question_carries_descriptions_and_its_answer_is_kept_whole(agent_factory):
+    from kernel.agent.agent_tools import run_agent_tool
+    from kernel.protocol.action_result import build_action_result
+    from kernel.protocol.protocol import Action, AgentCommand
+
+    agent, ui = agent_factory(interactive=True), OwnWordsUI()
+    object.__setattr__(agent._ui, "_ui", ui)
+    agent._state.response_language = "en"
+    args = {"question": "Which colour?", "options": [{"label": "blue", "description": "calm"}, "red"]}
+
+    feedback = run_agent_tool(agent, AgentCommand("inspect", Action("ask_user", args)))
+
+    assert ui.options[0] == {"value": "blue", "label": "blue", "description": "calm"}
+    assert [option["value"] for option in ui.options[1:]] == ["red", "__kvist_other__", "__kvist_skip__"]
+    assert build_action_result(1, "ask_user", args, feedback)["output"] == "something of my own"
+
+
 # --- resources ---------------------------------------------------------------
 
 

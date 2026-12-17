@@ -42,6 +42,8 @@ TOOLS = [
 
 
 class _Sdk:
+    text = "ok"
+
     """The Anthropic SDK's ``messages`` namespace: records each request, answers with one text block."""
 
     def __init__(self) -> None:
@@ -50,7 +52,7 @@ class _Sdk:
 
     def _create(self, **kwargs: Any) -> Any:
         self.requests.append(kwargs)
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")], stop_reason="end_turn", usage=None)
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=self.text)], stop_reason="end_turn", usage=None)
 
 
 def _agent(tmp_path, *, style: str = "Default", base_url: str | None = None, **config: Any) -> tuple[LocalAgent, _Sdk]:
@@ -346,6 +348,7 @@ def test_the_classifiers_second_call_extends_the_first_so_its_prefix_can_be_read
     from kernel.sandbox.auto_approval import Question
 
     agent, sdk = _agent(tmp_path)
+    sdk.text = json.dumps({"decisions": [{"id": 0, "verdict": "allow", "reason": "a listing"}]})
     classifier = auto_classifier(agent)
 
     classifier.classify([Question("command", "ls -la")])

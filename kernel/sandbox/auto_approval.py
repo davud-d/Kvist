@@ -63,6 +63,8 @@ _PROMPTS = Path(__file__).resolve().parent.parent / "prompts" / "system"
 _PROMPT_PATH = _PROMPTS / "permission_classifier_prompt.txt"
 _PREAPPROVAL_PROMPT_PATH = _PROMPTS / "permission_preapproval_prompt.txt"
 _VERDICTS = ("allow", "deny", "unsure")
+# A model that failed once, or answered in no readable form, is asked once more before the question goes on.
+CLASSIFIER_ATTEMPTS = 2
 
 # Heads a pre-approved pattern may never start with: they run whatever they are given, reach the
 # network, delete, or install.
@@ -180,13 +182,19 @@ class Classifier:
         with self._lock:
             epoch = self._epoch
             messages, pending = self._messages(questions)
-            try:
-                reply = self._ask(messages)
-            except ClassifierError as error:
-                return [Verdict("unsure", f"the classifier did not answer: {error}")] * len(questions)
-            if reply.strip() and epoch == self._epoch:
-                self._conversation = pending(reply)
-        return _parse_verdicts(reply, len(questions))
+            verdicts: list[Verdict] = []
+            for _attempt in range(CLASSIFIER_ATTEMPTS):
+                try:
+                    reply = self._ask(messages)
+                except ClassifierError as error:
+                    verdicts = [Verdict("unsure", f"the classifier did not answer: {error}")] * len(questions)
+                    continue
+                verdicts = _parse_verdicts(reply, len(questions))
+                if any(verdict is not _UNREADABLE for verdict in verdicts):
+                    if epoch == self._epoch:
+                        self._conversation = pending(reply)
+                    break
+        return verdicts
 
     def propose(self, goal: str, facts: str, capabilities: Mapping[str, str] | None = None) -> Proposal:
         """What the model thinks the task will need; empty when it cannot say.
@@ -431,9 +439,12 @@ def workspace_facts(workspace: Path) -> str:
     return "\n".join(lines) or "(nothing notable)"
 
 
+_UNREADABLE = Verdict("unsure", "the classifier's answer could not be read")
+
+
 def _parse_verdicts(reply: str, count: int) -> list[Verdict]:
     """One verdict per question; anything the model left unclear is ``unsure``."""
-    unclear = Verdict("unsure", "the classifier's answer could not be read")
+    unclear = _UNREADABLE
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end < start:
         return [unclear] * count
@@ -470,6 +481,8 @@ class AutoApprovalGate:
         self._chosen: frozenset[str] = frozenset()  # skills, servers, files and hosts chosen for the current task
         self._preapproval: threading.Event | None = None  # set when the patterns are chosen
         self._generation = 0  # a task's patterns land only if no newer task started meanwhile
+        # The command line the person allowed when they came back to a question that had closed; one run of it.
+        self._granted_command = ""
         self._local = threading.local()
 
     def __getattr__(self, name: str):
@@ -583,7 +596,22 @@ class AutoApprovalGate:
 
     # -- the gate protocol ----------------------------------------------------
 
+    def grant_command(self, line: str) -> None:
+        """The person allowed exactly this command line for the run that begins; "" for a run without one."""
+        with self._lock:
+            self._granted_command = line
+
+    def _take_grant(self, command: list[str]) -> bool:
+        with self._lock:
+            if not self._granted_command or self._granted_command != chain_line(command):
+                return False
+            self._granted_command = ""
+        self._note("command", "person_allowed", chain_line(command), "allowed when the person came back to the question")
+        return True
+
     def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+        if self._take_grant(command):
+            return True
         if self.classifier is None:
             return self._inner.confirm_command(command, reason)
         question = command_question(command, reason)
@@ -620,6 +648,13 @@ class AutoApprovalGate:
             Question("confirm", f"{title}\n{body}", target=identity),
             lambda: self._inner.confirm(title, body, "", timeout=USER_DECISION_SECONDS),
         )
+
+    def classifier_allows(self, title: str, body: str) -> bool:
+        """The classifier alone answers; what it cannot decide is refused, and the person is never asked."""
+        outcome = self._screen(Question("confirm", f"{title}\n{body}"), may_allow=True)
+        if outcome == "ask":
+            self._local.refusal = undecided_text()
+        return outcome == "allow"
 
     def _decide(self, question: Question, ask_inner: Callable[[], bool]) -> bool:
         outcome = self._screen(question, may_allow=True)
@@ -795,6 +830,14 @@ def refusal_text(reason: str) -> str:
         "action, say that in your answer, plainly: what you wanted to do, why the task needs it, what you "
         "did instead and what stays undone, and say that the classifier declined it. The person decides "
         "from there. A task left honestly unfinished is worth more than one finished by evading them."
+    )
+
+
+def undecided_text() -> str:
+    """What the model is told when the classifier could not decide a question the person is not troubled with."""
+    return (
+        "AUTO MODE: the automatic classifier could not decide this, so it did not happen. This is not a judgement on "
+        "the action. Go on with what does not need it; when it is needed again, ask again."
     )
 
 

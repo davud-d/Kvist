@@ -1282,8 +1282,14 @@ class CoreServices:
         # One host to open is the same question as fetching a page from it, so a host chosen at the
         # start of an auto-mode task answers both.
         identity = f"web:{domains[0]}" if capability == "network.internet" and len(domains) == 1 else ""
-        if not self._confirm(title, body, identity):
-            call.skill.denied_requests.add(key)
+        if capability == "images.analyze":
+            allowed = bool(self._ask(lambda _ui: self._agent.allow_seeing(title, body)))
+        else:
+            allowed = self._confirm(title, body, identity)
+        if not allowed:
+            # The classifier's "no" to a picture is about that moment: without this the agent stayed blind all task.
+            if capability != "images.analyze" or not self._agent.auto_approval:
+                call.skill.denied_requests.add(key)
             return {"granted": False, "status": "denied", **self._refusal()}
         call.skill.task_grants[capability] = scope
         if call.skill.host is not None and capability in ("network.internet", "network.task_services") \

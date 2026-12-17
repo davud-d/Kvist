@@ -12,6 +12,7 @@ from kernel.protocol.frontend_protocol import (
     ActionOutputEvent,
     CallBeginEvent,
     CallStreamEvent,
+    PURPOSE_QUESTION,
     ActionResultEvent,
     ArtifactEvent,
     BestofDiffEvent,
@@ -712,6 +713,13 @@ class EventStreamUI:
             title,
             [{"value": value, "label": label} for value, label in options],
         )
+
+    def ask_question(self, question: str, options: list[dict[str, str]]) -> str | None:
+        """The model's own question (``ask_user``): marked, so a frontend can let the person answer in their own words.
+
+        Any value that is not one of ``options`` is that answer.
+        """
+        return self._channel.request("choice", question, options=options, purpose=PURPOSE_QUESTION).value
 
     def ask_decision(
         self,

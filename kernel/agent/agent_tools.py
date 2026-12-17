@@ -261,8 +261,8 @@ def _schedule(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
 
 def _ask_user(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
     question = redact_text(str(args["question"]))
-    options = [str(option) for option in args.get("options") or []]
-    allow_text = bool(args.get("allow_text", not options))
+    options = [_question_option(option) for option in args.get("options") or []]
+    allow_text = bool(args.get("allow_text", True))
     if agent.unattended or not getattr(agent.config, "interactive", False):
         return {"status": "no_interactive_user", "answer": None,
                 "note": "Nobody can answer here. Continue with a stated assumption, or end the turn and ask in your answer."}
@@ -270,11 +270,10 @@ def _ask_user(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
     agent.control.awaiting_input(True)
     try:
         if options:
-            pairs = [(option, option) for option in options]
             if allow_text:
-                pairs.append((_OTHER, "Свой ответ…" if ru else "Other…"))
-            pairs.append((_SKIP, "Пропустить" if ru else "Skip"))
-            choice = agent._ui.ask_choice(question, pairs)
+                options.append({"value": _OTHER, "label": "Свой ответ…" if ru else "Other…"})
+            options.append({"value": _SKIP, "label": "Пропустить" if ru else "Skip"})
+            choice = _ask_question(agent._ui, question, options)
             if choice is None:
                 return {"status": "cancelled", "answer": None}
             if choice == _SKIP:
@@ -291,6 +290,24 @@ def _ask_user(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
         return {"status": "skipped", "answer": None}
     _record_answer(agent, question, text)
     return {"status": "answered", "answer": text, "note": "Recorded with the person's follow-ups for this task."}
+
+
+def _question_option(option: Any) -> dict[str, str]:
+    """An option as the model gave it: a label, or a label with a line saying what choosing it means."""
+    label = redact_text(str(option["label"] if isinstance(option, dict) else option))
+    description = redact_text(str(option.get("description") or "")) if isinstance(option, dict) else ""
+    return {"value": label, "label": label, **({"description": description} if description else {})}
+
+
+def _ask_question(ui: Any, question: str, options: list[dict[str, str]]) -> str | None:
+    """The value picked, or the person's own words where the frontend takes them in the same dialog."""
+    ask = getattr(ui, "ask_question", None)
+    if ask is not None:
+        return ask(question, options)
+    # A plain menu has one line per option.
+    return ui.ask_choice(question, [
+        (option["value"], " — ".join(filter(None, (option["label"], option.get("description"))))) for option in options
+    ])
 
 
 def _feedback(agent: Any, args: dict[str, Any]) -> dict[str, Any]:

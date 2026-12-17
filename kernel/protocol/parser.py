@@ -523,7 +523,7 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
         require_keys(args, {"question"})
         require_only_allowed_keys(args, {"question", "options", "allow_text"})
         require_str(args, "question")
-        _optional_str_list(args, "options", limit=8)
+        _optional_question_options(args)
         if not isinstance(args.get("allow_text", False), bool):
             raise CommandValidationError("'allow_text' must be a boolean")
 
@@ -615,6 +615,23 @@ def _optional_int(args: dict[str, Any], key: str, low: int, high: int) -> None:
         return
     if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
         raise CommandValidationError(f"'{key}' must be an integer in {low}..{high}")
+
+
+def _optional_question_options(args: dict[str, Any]) -> None:
+    """Each option is a label, or ``{"label", "description"}``."""
+    options = args.get("options")
+    if options is None:
+        return
+    if not isinstance(options, list) or len(options) > 8:
+        raise CommandValidationError("'options' must be a list of at most 8 options")
+    for option in options:
+        if isinstance(option, dict):
+            require_only_allowed_keys(option, {"label", "description"})
+            require_str(option, "label")
+            if not isinstance(option.get("description", ""), str):
+                raise CommandValidationError("an option's 'description' must be a string")
+        elif not isinstance(option, str) or not option.strip():
+            raise CommandValidationError("an option must be a non-empty string or {label, description}")
 
 
 def _optional_str_list(args: dict[str, Any], key: str, limit: int) -> None:

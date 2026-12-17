@@ -111,7 +111,7 @@ def _ok_summary(action_type: str, args: dict[str, Any], data: dict[str, Any]) ->
     if action_type == "skill_call":
         return f"{data.get('skill', 'skill')}.{data.get('tool', '')}: {data.get('status', 'done')} in {data.get('duration_seconds', 0)} s"
     if action_type == "ask_user":
-        return f"Answer: {data.get('status', '')}"
+        return f"Answer: {data.get('answer') or data.get('status', '')}"
     if action_type == "generate_image":
         return "Drawing in the background" if data.get("status") == "drawing" else f"Saved {data.get('path', 'the picture')}"
     if action_type == "wait" and data.get("wakes_at"):
@@ -190,6 +190,8 @@ def _raw_output(action_type: str, data: dict[str, Any], ok: bool, error: str) ->
         return _delegation_output(data) or ("" if ok else error)
     if action_type in {"job_output", "job_stop"} and ok:
         return str(data.get("output") or "")
+    if action_type == "ask_user" and ok:
+        return str(data.get("answer") or "")
     if action_type == "skill_call" and ok:
         return json.dumps(data.get("result"), ensure_ascii=False, indent=1)[:4000]
     return "" if ok else error

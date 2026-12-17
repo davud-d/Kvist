@@ -804,6 +804,12 @@ class LocalAgent:
             return self.executor.approvals.confirm_capability(identity, title, body)
         return bool(self._ui.confirm(title, body))
 
+    def allow_seeing(self, title: str, body: str) -> bool:
+        """May a skill show the Vision model what it works on? In auto mode the classifier alone says, never the person."""
+        if self.auto_approval and not self.unattended:
+            return self.executor.approvals.classifier_allows(title, body)
+        return self.confirm_action(title, body)
+
     def stop_helper(self, agent_id: str) -> dict[str, Any]:
         """The person stopped one helper; the main agent is told and does not restart it on its own."""
         if self.helpers is None:
@@ -913,7 +919,11 @@ class LocalAgent:
         refusal = self._refuse_closed_session()
         if refusal is not None:
             return refusal
+        from kernel.protocol.approved_goal import unpack_approval
         from kernel.vision.vision import unpack_goal, validate_images
+        user_goal, allowed_command = unpack_approval(user_goal)
+        if self.auto_approval:
+            self.executor.approvals.grant_command(allowed_command)
         user_goal, embedded = unpack_goal(user_goal)
         if images is not None and embedded:
             raise ValueError("Pass images either in the goal envelope or as an argument")

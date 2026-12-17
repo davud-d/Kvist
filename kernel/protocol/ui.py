@@ -92,6 +92,8 @@ class AgentUI(Protocol):
     # ``ask_decision(title, options, *, body="", purpose="", run_id="")`` asks like
     # ``ask_choice`` (``options`` are ``(value, label)`` pairs) and also sends what is
     # being decided; a caller falls back to ``ask_choice`` when it is missing.
+    # ``ask_question(question, options)`` asks the model's own question (``options`` are
+    # ``{"value", "label"[, "description"]}``) and may return the person's own words.
 
     def render_user_markdown(self, message: str, fallback_style: str = "") -> Any:
         """Return a renderable for ``message`` (frontend-specific)."""

@@ -369,12 +369,22 @@ ACTION_TOOLS.update({
         ("op",),
     ),
     "ask_user": ToolSpec(
-        "Ask the person a question and wait for the answer: give options to choose from, free text, or both. "
+        "Ask the person a question and wait for the answer: give options to choose from, each with a short line "
+        "on what choosing it means, or none for an answer in their own words, which they can always give. "
         "The answer says answered, skipped, cancelled or no_interactive_user. Ask only what you cannot settle "
         "yourself.",
         {
             "question": _STRING,
-            "options": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+            "options": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                    "type": "object",
+                    "properties": {"label": _STRING, "description": _STRING},
+                    "required": ["label"],
+                    "additionalProperties": False,
+                },
+            },
             "allow_text": {"type": "boolean"},
         },
         ("question",),

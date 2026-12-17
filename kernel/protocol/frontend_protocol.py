@@ -1385,6 +1385,8 @@ class _Waiter:
 
 # The best-of decision dialog (``input_request.purpose``): the one dialog a Stop closes instead of leaving open.
 PURPOSE_BESTOF_DECISION = "bestof_decision"
+# The model's own question to the person (``ask_user``); the answer may be words that are none of its options.
+PURPOSE_QUESTION = "question"
 
 
 # Put on the out-queue by ``FrontendChannel.wake``; never handed to a consumer.
