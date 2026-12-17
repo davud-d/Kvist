@@ -248,6 +248,7 @@ Type `/` to see the list. The common ones:
 | `/session`, `/new`, `/resume` | Named sessions and continuing an interrupted run |
 | `/neighbors` | Show active Kvist tasks in the same folder or a direct ancestor or descendant, at any depth. Sibling folders stay separate. The local snapshot shows session titles, actions and up to eight recent changed paths. It neither reserves files nor protects Git commits. |
 | `/changes`, `/diff`, `/revert` | What the agent changed, and undoing it |
+| `/changes ownership` | At a Git workspace root, compare uncommitted files and the index with confirmed Kvist writes, including finished sessions and trusted nested workspaces. Mixed or unverifiable edits are flagged. An explicit `git_status` tool call can warn the agent about other tasks’ changes. This check does not block commits. |
 | `/context`, `/status` | Context usage, state |
 | `/permissions` | Rules for commands (`allow`, `host` = outside the sandbox, `ask`, `deny`) and auto mode, where a second model answers approval questions (**not safe**); see [configuration](docs/configuration.md) |
 | `/update` | Installs the newest build of an installed `kvist-core` (checked against the published SHA-256); restart Kvist afterwards. Kvist itself only tells you a new version exists and never downloads it unasked (`auto_update: false` or `KVIST_AUTO_UPDATE=0` silences the notice) |

@@ -4544,6 +4544,12 @@ def _catalog_options(entry: dict) -> list[str]:
 def _stdio_changes(ctx: CommandContext) -> CommandResult:
     from kernel.session.change_journal import JournalUnavailableError, build_diff_report
 
+    if ctx.args == ["ownership"]:
+        from kernel.session.change_ownership import describe
+
+        agent = ctx.session.agent
+        return CommandResult(True, describe(agent.executor.change_ownership(), _speaks_russian(agent)))
+
     try:
         report = build_diff_report(ctx.session.agent.executor.workspace)
     except JournalUnavailableError as error:
@@ -6331,6 +6337,12 @@ def main() -> None:
 
                 updated, update_text = self_update.run_update(_speaks_russian(agent))
                 console.print(_display_text(sanitize_display_text(update_text), "green" if updated else "red"))
+                continue
+
+            if user_goal.lower() == "/changes ownership":
+                from kernel.session.change_ownership import describe
+
+                console.print(Text(describe(agent.executor.change_ownership(), _speaks_russian(agent))))
                 continue
 
             if user_goal.lower() == "/changes":

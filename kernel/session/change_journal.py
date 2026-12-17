@@ -30,6 +30,7 @@ import errno
 import hashlib
 import os
 import stat
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -83,6 +84,14 @@ def journal_path(workspace: Path) -> Path:
 
 def content_digest(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def blob_ids(content: bytes | None) -> list[str]:
+    """Git hashes the object header too. Record both formats without invoking Git at write time."""
+    if content is None:
+        return []
+    data = f"blob {len(content)}\0".encode("ascii") + content
+    return [hashlib.sha1(data, usedforsecurity=False).hexdigest(), hashlib.sha256(data).hexdigest()]
 
 
 # ── Journal document access ──────────────────────────────────────────────────
@@ -164,7 +173,10 @@ def record_baseline(
             # What the path held before this request first wrote it: /revert of the last request.
             turn = entry.get("turn")
             if not isinstance(turn, dict) or turn.get("request") != request:
-                entry["turn"] = {"request": request, "existed": existed, "content": content if existed else None}
+                entry["turn"] = {
+                    "request": request, "existed": existed, "content": content if existed else None,
+                    "history_start": len(entry["session_changes"]) if isinstance(entry.get("session_changes"), list) else 0,
+                }
             # A first-touch baseline cannot attribute later writes by other
             # sessions. Keep each write's patch until its transaction commits.
             entry.pop("pending_session_change", None)
@@ -173,6 +185,9 @@ def record_baseline(
             if new_content is not None or deleted:
                 entry["pending_session_change"] = {
                     "session": session,
+                    "run": run_id,
+                    "before": blob_ids((content or "").encode("utf-8") if existed else None),
+                    "after": blob_ids(None if deleted else new_content.encode("utf-8")),
                     "diff": "".join(difflib.unified_diff(
                         (content or "").splitlines(keepends=True),
                         (new_content or "").splitlines(keepends=True),
@@ -254,6 +269,8 @@ def promote_baseline(
                 if not isinstance(changes, list):
                     changes = []
                     entry["session_history_incomplete"] = True
+                # Nested workspaces have separate journals but serialize their writes to one path.
+                change["written_ns"] = time.time_ns()
                 changes.append(change)
                 entry["session_changes"] = changes
             if entry.pop("pending_session_history_missing", False):
@@ -673,6 +690,11 @@ def revert_last_request(workspace: Path) -> list[RevertedFile]:
         if result is not None and result.action == "skipped":
             continue
         entry["last_digest"] = content_digest(before["content"] or "") if before["existed"] else DELETED_DIGEST
+        start = before.get("history_start")
+        if isinstance(start, int) and isinstance(entry.get("session_changes"), list):
+            for change in entry["session_changes"][start:]:
+                if isinstance(change, dict):
+                    change["reverted"] = True
         if (before["existed"], before["content"]) == (entry.get("existed"), entry.get("content")):
             del baseline[relative_path]
     for entry in baseline.values():

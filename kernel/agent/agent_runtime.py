@@ -1926,6 +1926,15 @@ def execute_command(self, command: AgentCommand) -> dict[str, Any]:
         return redact_value(run_agent_tool(self, command))
     try:
         result = self.executor.execute(command)
+        if result.action_type == "git_status" and result.ok and result.data.get("git_available"):
+            from kernel.session.change_ownership import caution
+
+            # Only explicit tool feedback gets a warning. Startup context and cached turns stay unchanged.
+            if any(line and not line.startswith("##") for line in result.data["stdout"].splitlines()):
+                warning = caution(self.executor.change_ownership(getattr(self, "_run_id", None)))
+                if warning:
+                    # Keep the warning visible even if a very long status is truncated.
+                    result.data = {"ownership_warning": warning, **result.data}
     except ExecutorError as error:
         return self._build_error_feedback(
             command.action.type,

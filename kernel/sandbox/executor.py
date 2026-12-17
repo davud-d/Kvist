@@ -2941,6 +2941,25 @@ class SafeExecutor:
             return []
         return [line for line in result.stdout.splitlines() if line.strip()]
 
+    def change_ownership(self, run_id: str | None = None) -> dict[str, Any]:
+        """Keep the same sandbox and approval policy as the ordinary Git read."""
+        from kernel.session.change_ownership import classify_status
+
+        unavailable = {"complete": False, "files": []}
+        # Porcelain v2 paths are relative to the Git root, even with a pathspec.
+        if not (self.workspace / ".git").exists():
+            return unavailable
+        try:
+            result = self._terminal.run(
+                ["git", "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--", "."],
+                ask_user=False,
+            )
+        except TerminalError:
+            return unavailable
+        if result.returncode:
+            return unavailable
+        return classify_status(self.workspace, result.stdout, self._active_session, run_id)
+
     def _git_status(self, ask_user: bool = True) -> ExecutionResult:
         try:
             result = self._terminal.run(
