@@ -464,3 +464,103 @@ def test_another_sessions_compaction_is_not_served(make_agent):
 def test_a_bad_offset_is_refused(make_agent):
     assert compaction_events.read_context(make_agent(), "c1", -1)["ok"] is False
     assert compaction_events.read_context(make_agent(), "c1", "0")["ok"] is False
+
+
+# ── the event frontends' transport (stdio-multi) ────────────────────────────
+
+
+class _Serving:
+    """A real agent served by ``serve_session_multi`` on in-memory streams."""
+
+    def __init__(self, agent) -> None:
+        import threading
+
+        from kernel import main as kernel_main
+        from kernel.protocol import event_stdio
+        from kernel.protocol.event_session import EventSession
+        from kernel.protocol.event_stream_ui import EventStreamUI
+        from kernel.protocol.frontend_protocol import FrontendChannel
+        from kernel.tests.test_event_stdio_multi import _Collector, _ScriptedReader
+
+        channel = FrontendChannel()
+        ui = EventStreamUI(channel)
+        agent._ui = JournalingUI(ui, agent._journal)
+        self.reader, self.out = _ScriptedReader(), _Collector()
+        self.thread = threading.Thread(
+            target=event_stdio.serve_session_multi,
+            args=(EventSession(channel, agent),),
+            kwargs={"out_stream": self.out, "in_reader": self.reader, "commands": {"compact": kernel_main.STDIO_COMMANDS["compact"]}, "ui": ui},
+            daemon=True,
+        )
+        self.thread.start()
+
+    def send(self, message: dict) -> None:
+        self.reader.push(json.dumps(message) + "\n")
+
+    def close(self) -> None:
+        self.reader.eof()
+        self.thread.join(5)
+
+
+def test_the_command_between_turns_streams_the_event_then_answers(make_agent, model):
+    agent = make_agent()
+    earlier = finished_run(agent)
+    agent.config.max_context_tokens = int(compaction_run.request_size(agent, earlier) / 0.9)
+    model.say(cut_stale_reads(earlier[:-1], count=6))
+    serving = _Serving(agent)
+    try:
+        serving.send({"type": "command", "name": "compact", "args": []})
+        result = serving.out.wait_for(lambda e: e.get("type") == "command_result")
+        events = serving.out.events()
+        states = [e["state"] for e in events if e["type"] == "compaction"]
+        assert states == ["started", "progress", "finished"] and result["ok"] and result["message"].startswith("Conversation compacted")
+        assert events.index(result) > max(i for i, e in enumerate(events) if e["type"] == "compaction")
+        assert [e for e in events if e["type"] in ("result", "error")] == [], "no text beside the event"
+        done = next(e for e in events if e["type"] == "compaction" and e["state"] == "finished")
+
+        serving.send({"type": "compaction_context", "id": done["id"]})
+        page = serving.out.wait_for(lambda e: e.get("type") == "compaction_context")
+        assert page["ok"] and "== context compacted ==" in page["text"] and page["next_offset"] is None
+        serving.send({"type": "compaction_context", "id": "../c1"})
+        refused = serving.out.wait_for(lambda e: e.get("type") == "compaction_context" and e["id"] == "../c1")
+        assert refused["ok"] is False and "text" not in refused
+        manifest = next(e for e in serving.out.events() if e["type"] == "manifest")
+        assert manifest["compaction_context"] is True and any(c["name"] == "compact" and c.get("via") == "core" for c in manifest["slash_commands"])
+    finally:
+        serving.close()
+
+
+def test_the_command_during_a_turn_is_queued_and_done_before_that_turns_next_request(make_agent, model):
+    import threading
+
+    agent = make_agent()
+    messages = agent._state.native_messages = conversation(agent)
+    sized(agent, messages, 0.8)
+    model.say(cut_stale_reads(messages))
+    release, started = threading.Event(), threading.Event()
+
+    def run(goal, routed_role=None):
+        agent.control.begin()
+        started.set()
+        assert release.wait(5)
+        agent_runtime._call_native_turn(agent, goal, 2)
+        agent.control.finish()
+        return "done"
+
+    agent.run = run
+    serving = _Serving(agent)
+    try:
+        serving.send({"type": "goal", "text": "fix the build"})
+        assert started.wait(5)
+        serving.send({"type": "command", "name": "compact", "args": []})
+        answer = serving.out.wait_for(lambda e: e.get("type") == "command_result")
+        assert answer["ok"] and answer["effects"] == {"queued": True}
+        assert model.surgeon_requests == []
+        release.set()
+        serving.out.wait_for(lambda e: e.get("type") == "turn_end")
+        types = [(e["type"], e.get("state")) for e in serving.out.events() if e["type"] in ("compaction", "turn_end")]
+        assert types == [("compaction", "queued"), ("compaction", "started"), ("compaction", "progress"),
+                         ("compaction", "finished"), ("turn_end", None)]
+    finally:
+        release.set()
+        serving.close()

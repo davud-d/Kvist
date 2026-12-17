@@ -4607,6 +4607,13 @@ def _stdio_context(ctx: CommandContext) -> CommandResult:
     )
 
 
+def _stdio_compact(ctx: CommandContext) -> CommandResult:
+    """Between turns, at once; during a turn the transport queues it (``request_compaction``) and never gets here."""
+    from kernel.agent.compaction_command import compact_between_turns
+
+    return CommandResult(True, compact_between_turns(ctx.session.agent))
+
+
 def _stdio_doctor(ctx: CommandContext) -> CommandResult:
     from kernel.config import doctor
 
@@ -5134,6 +5141,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "catalog": _stdio_catalog,
     "changes": _stdio_changes,
     "context": _stdio_context,
+    "compact": _stdio_compact,
     "memory": _stdio_memory,
     "provider": _stdio_provider,
     "change-api": _stdio_change_api,

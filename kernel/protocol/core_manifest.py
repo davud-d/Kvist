@@ -47,6 +47,8 @@ def build_manifest(
         "mentions": choices(agent, workspace),
         # This core answers {"type": "paths"}: folder-by-folder completion after @file:.
         "path_mentions": True,
+        # This core answers {"type": "compaction_context", "id": "c3"}: what the context held after that compaction.
+        "compaction_context": True,
         "roles": _roles(),
         "effort_levels": _effort_levels(),
         "providers": _providers(),

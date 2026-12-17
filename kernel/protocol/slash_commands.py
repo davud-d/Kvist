@@ -75,6 +75,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("verbose", "Enable or disable verbose runtime output"),
     SlashCommand("changes", "Show agent file changes across all sessions"),
     SlashCommand("context", "Show the model's context size and how much of it is used"),
+    SlashCommand("compact", "Cut the conversation down with a cheap model, so every later step costs less"),
     SlashCommand("memory", "Inspect, explain, forget or pause what Kvist remembers between sessions"),
     SlashCommand("diff", "Show agent file changes recorded in this session"),
     SlashCommand("revert", "Undo the agent's file changes: the last request's, or all of them"),

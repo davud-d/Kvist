@@ -34,6 +34,7 @@ from kernel.protocol.mentions import folder_choices
 from kernel.sandbox.executor import SafeExecutor
 from kernel.sandbox import workspace_state
 from kernel.protocol.frontend_protocol import (
+    CompactionContextEvent,
     FrontendChannel,
     HelloEvent,
     InputRequestEvent,
@@ -272,6 +273,14 @@ class PathsEvent:
         return {"type": self.type, "query": self.query, "items": self.items}
 
 
+def _compaction_context_event(session: EventSession, data: dict) -> CompactionContextEvent:
+    """One page of what the context held after a compaction of this session; a bad id or offset is answered, not run."""
+    from kernel.agent.compaction_events import read_context
+
+    page = read_context(session.agent, data.get("id"), data.get("offset", 0))
+    return CompactionContextEvent(id=data["id"] if isinstance(data.get("id"), str) else "", **page)
+
+
 def _paths_event(session: EventSession, folder: str) -> PathsEvent:
     return PathsEvent(folder, folder_choices(Path(session.agent.executor.workspace), folder))
 
@@ -367,6 +376,9 @@ def _read_multi(
             if data is not None and data.get("type") == "paths" and isinstance(data.get("query"), str):
                 _refuse(session, goal_queue, gate, _paths_event(session, data["query"]))
                 continue
+            if data is not None and data.get("type") == "compaction_context":
+                _refuse(session, goal_queue, gate, _compaction_context_event(session, data))
+                continue
             if data is not None and data.get("type") == "takeover":
                 # Meant for the ssh daemon's lease; a local core has no other frontend to take over from.
                 continue
@@ -461,6 +473,12 @@ def _queue_command(
         _refuse(session, goal_queue, gate, _rejected(name, refusal))
         return
     with gate.lock:
+        if gate.busy and name == "compact" and session.agent.request_compaction() == "queued":
+            # Not a second job: the running turn does it before its next request (the queued event says so).
+            session.emit(CommandResultEvent(name, True, "Queued: it runs before the next model request. / "
+                                            "В очереди: это произойдёт перед следующим запросом к модели.",
+                                            {"queued": True}))
+            return
         if gate.busy:
             session.emit(
                 _rejected(
@@ -618,7 +636,7 @@ def _next_item(session: EventSession, goal_queue: queue.Queue, out_stream, wake:
                 out_stream.flush()
 
 
-def _write_event(event: CommandResultEvent, out_stream) -> None:
+def _write_event(event: CommandResultEvent | PathsEvent | CompactionContextEvent, out_stream) -> None:
     out_stream.write(json.dumps(event.to_dict()) + "\n")
     out_stream.flush()
 
@@ -728,7 +746,7 @@ def serve_session_multi(
                     session.agent.wait_for_session_title()
                     _stream_events(session, out_stream)
                 return
-            if isinstance(item, CommandResultEvent):
+            if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent)):
                 _write_event(item, out_stream)
             elif item is _RESUME:
                 _run_resume(session, out_stream)
