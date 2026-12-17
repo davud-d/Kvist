@@ -39,7 +39,7 @@ trim(item, keep, note) — keep these line ranges word for word, cut the rest.
 drop(items, note?) — remove items completely; a call and its output go
   together, and the result names the ones that went with yours: check that
   they were not content you meant to keep. a call whose output you trimmed
-  stays with it unless you name both. one note for the whole group, or none.
+  stays beside it, and that is fine. one note for the whole group, or none.
   to correct a drop, drop the whole group again with a new note (it replaces
   the old one), or trim an item of it to bring it back.
 read(item, lines?) — see an item's original lines.
@@ -66,6 +66,8 @@ never write paths yourself.
 - long outputs where a few lines matter: trim to those lines.
 - sources that turned out irrelevant: drop with no note, or one line saying
   what was looked at and that it did not help.
+- small items (under ~100 tokens): a trim adds a note and a path, so it makes
+  them bigger and is refused. leave them, or drop several as one group.
 - dead ends: drop the attempt, keep one note saying what was tried and why it
   failed, so it is not tried again. a dead end with no note is the most
   expensive cut you can make.

@@ -901,7 +901,7 @@ def test_after_any_sequence_of_cuts_and_corrections_every_note_is_still_there_ex
             touched = [(items, n) for items, n in model if items & wanted]
             allowed = bool(wanted) and (not touched or (bool(note) and all(items <= wanted for items, _ in touched)))
             reply, _ = surgery.run(ToolCall("t", "drop", json.dumps({"items": chosen, "note": note})), 10_000)
-            assert reply.startswith("ok") == allowed, (reply, model, wanted, note)
+            assert reply.startswith("ok: dropped") == allowed, (reply, model, wanted, note)
             if allowed:
                 model = [g for g in model if g not in touched]
                 model = [(items - wanted, n) for items, n in model]
@@ -946,9 +946,10 @@ def test_dropping_a_call_does_not_take_its_trimmed_output_along():
     assert surgery.edits[3].ranges == [(5, 9)] and 2 not in surgery.edits
     assert surgery.edits[1].note == "looked around"
 
-    # Nothing else in the group: an error, and the trim is still there.
-    assert _use(surgery, "drop", items=[2]).startswith("error")
-    assert surgery.edits[3].action == "trim"
+    # Nothing else in the group: nothing happens, and the answer does not talk the surgeon into dropping both.
+    alone = _use(surgery, "drop", items=[2])
+    assert alone.startswith("ok: nothing to drop") and "name both" not in alone
+    assert surgery.edits[3].action == "trim" and 2 not in surgery.edits
 
     # Both named: that is a decision about the output too.
     assert _use(surgery, "drop", items=[2, 3], note="superseded").startswith("ok")

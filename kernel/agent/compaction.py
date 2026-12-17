@@ -557,10 +557,15 @@ class _Surgery:
             added.append(partner)
         stays = ""
         if staying:
-            pairs = ", ".join(f"#{n} with #{self.items[n].pair}" for n in staying)
-            stays = f" These stay, because the second of each pair is trimmed and kept: {pairs}; name both to drop both."
+            # No hint here that naming both would drop both: a live surgeon took it as advice and threw away
+            # the lines it had just kept, under a note that said they were kept.
+            pairs = ", ".join(f"#{n} beside #{self.items[n].pair}" for n in staying)
+            stays = (
+                f" These stay: {pairs}. You kept lines of the second of each pair, and neither half can stand "
+                "alone. That is as it should be; there is nothing more to do about them."
+            )
         if not group:
-            return f"error: nothing was dropped.{stays}"
+            return f"ok: nothing to drop.{stays} {self.status()}"
         for number in group:
             item = self.items[number]
             if item.pinned:
