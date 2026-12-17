@@ -7,6 +7,7 @@
 // rev that rises whenever it changes, so the view redraws only what moved.
 
 import { parseImageGoal } from "./envelope.js";
+import { isDeck } from "./web/file-kinds.js";
 
 // The answer itself is the last action of a response; the core sends no result for it, so it is no card.
 const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
@@ -21,6 +22,8 @@ export function createFeed() {
     nextId: 1,
     streams: new Map(),
     calls: new Map(),
+    // The files this turn made, by path; shown as cards when the turn ends.
+    made: new Set(),
     dialogs: [],
     // The agent's own line while a turn runs: {text, step}.
     status: { text: "", step: 0 },
@@ -132,6 +135,21 @@ function markReport(feed, ev, replay) {
   touch(feed, report);
 }
 
+// A file counts as made by the turn when the core says it did not exist before the turn touched it; a later write
+// that leaves no change (the file deleted again) takes it back.
+function noteMade(feed, call, delta) {
+  if (!call.path) return;
+  if (call.actionType === "delete_file") feed.made.delete(call.path);
+  else if (delta?.created && delta.changed) feed.made.add(call.path);
+  else if (delta) feed.made.delete(call.path);
+}
+
+function showMade(feed, presentations) {
+  for (const path of Array.isArray(presentations) ? presentations : []) if (isDeck(path)) feed.made.add(path);
+  if (feed.made.size) push(feed, { kind: "files", files: [...feed.made], taskId: feed.task?.id });
+  feed.made = new Set();
+}
+
 /** Folds one core event into the feed. `replay` marks events loaded from history rather than live ones. */
 export function reduce(feed, ev, { replay = false } = {}) {
   if (!replay && LIFE.has(ev.type)) feed.lastLife = Date.now();
@@ -202,6 +220,7 @@ export function reduce(feed, ev, { replay = false } = {}) {
         exitCode: ev.exit_code ?? null, path: ev.path ?? call.args?.path ?? null,
         added: ev.lines_added ?? null, removed: ev.lines_removed ?? null, patch: ev.patch ?? null,
       });
+      if (ev.ok) noteMade(feed, call, ev.file_delta);
       touch(feed, call);
       return;
     }
@@ -274,6 +293,7 @@ export function reduce(feed, ev, { replay = false } = {}) {
       return;
     case "turn_end":
       settleStreams(feed);
+      showMade(feed, ev.presentations);
       feed.dialogs = [];
       for (const call of feed.calls.values()) {
         if (call.phase !== "run") continue;

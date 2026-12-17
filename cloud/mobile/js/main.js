@@ -193,7 +193,6 @@ async function boot({ firstRun = false } = {}) {
   }
   screen.replaceChildren();
   shell = startShell(screen, { go, onAuth: signIn });
-  window.addEventListener("popstate", route);
   route();
   sayIfDeletionCancelled();
   if (firstRun) askForSetup();
@@ -219,9 +218,19 @@ async function sayIfDeletionCancelled() {
   toast(t("deletion cancelled"));
 }
 
-// The phone's back key (the app calls this): a sheet closes first, then the drawer, then a session goes home.
+/** Back closes what lies over the page first: a menu, a sheet, the drawer. */
+const closeOverlay = () => closePopover() || closeTop() || Boolean(shell?.back());
+
+// The browser's back has already changed the address when the page hears of it; what is on screen gets its own again.
+window.addEventListener("popstate", () => {
+  if (!shell) return;
+  if (closeOverlay()) history.pushState(null, "", shell.path());
+  else route();
+});
+
+// The phone's back key (the app calls this): what lies over the page closes first, then a session goes home.
 window.kvistBack = () => {
-  if (closePopover() || closeTop() || shell?.back()) return true;
+  if (closeOverlay()) return true;
   if (shell && parsePath(location.pathname).kind !== "new") {
     go("/m/");
     return true;

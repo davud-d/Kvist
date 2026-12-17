@@ -12,6 +12,9 @@ on:
   push:
     paths:
       - "cloud/mobile/**"
+      - "cloud/workspace/**"
+      - "cloud/backend/kvist_cloud/events.py"
+      - "cloud/backend/kvist_cloud/tasks.py"
       - "cloud/frontend/build.mjs"
       - "cloud/backend/kvist_cloud/wallet.py"
       - "cloud/backend/kvist_cloud/billing.py"
@@ -27,6 +30,9 @@ on:
   pull_request:
     paths:
       - "cloud/mobile/**"
+      - "cloud/workspace/**"
+      - "cloud/backend/kvist_cloud/events.py"
+      - "cloud/backend/kvist_cloud/tasks.py"
       - "cloud/frontend/build.mjs"
       - "cloud/backend/kvist_cloud/wallet.py"
       - "cloud/backend/kvist_cloud/billing.py"
@@ -135,6 +141,13 @@ jobs:
           WEBKIT: "1"
           SHOTS: ${{ runner.temp }}/shots
         run: node tests/browser/run.mjs
+
+      - name: An impatient person on a bad network (the phone page and the web workspace)
+        working-directory: cloud/mobile
+        env:
+          PYTHON: python
+          JOBS: "2"
+        run: node tests/browser/impatient.mjs
 
       - name: Keep the screenshots
         if: always()

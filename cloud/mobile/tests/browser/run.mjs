@@ -126,7 +126,7 @@ const shot = async (page, name) => SHOTS && (await page.waitForTimeout(250), pag
 async function dismissSetup(page) {
   await page.locator(".sheet.in:not(.leaving)").waitFor();
   await page.keyboard.press("Escape");
-  await page.locator(".sheet").waitFor({ state: "detached" });
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
 }
 
 /** Sign in as the dev user and accept the terms; leaves the page on the start screen. */

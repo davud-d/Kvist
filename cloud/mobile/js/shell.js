@@ -32,6 +32,8 @@ import { projectSheet } from "./sheets/project.js";
 import { reloadIfOutdated } from "./update.js";
 
 const TASK_REFRESH_MS = 30_000;
+// The start screen's place among the drafts; a session's is its public id.
+const START = "new";
 // In a store app the plans are not on offer, so "pick a plan" would point nowhere.
 const STORE_TEXT = { "banner no plan": "banner no plan store", "banner no hours": "banner no hours store" };
 
@@ -95,6 +97,8 @@ export function startShell(root, { go, onAuth }) {
   // Every opening of a screen takes a number; an answer that arrives after a later opening is for a screen gone.
   let opening = 0;
 
+  let shownDialog;
+
   const link = () => view.link ?? "up";
 
   function paintBar() {
@@ -146,7 +150,11 @@ export function startShell(root, { go, onAuth }) {
     composer.setBusy(feed?.task?.status === "running" || state === "waiting");
     const dialog = feed?.dialogs[0];
     composer.node.hidden = Boolean(dialog);
-    fill(dialogEl, dialog ? dialogFor(dialog, (reply) => answer(dialog, reply)) : null);
+    // The same question keeps its card: the dock is painted on every event, and an answer may be half typed.
+    if (dialog !== shownDialog) {
+      shownDialog = dialog;
+      fill(dialogEl, dialog ? dialogFor(dialog, (reply) => answer(dialog, reply)) : null);
+    }
     status.update(feed);
   }
 
@@ -180,6 +188,7 @@ export function startShell(root, { go, onAuth }) {
     projectId = projectId || rememberedProject();
     if (projectId) localStorage.setItem("kvist.project", String(projectId));
     view = { kind: "new", projectId };
+    composer.open(START);
     drawer.setCurrent("");
     homeEl.hidden = false;
     jump.classList.add("hidden");
@@ -198,6 +207,7 @@ export function startShell(root, { go, onAuth }) {
     const feed = createFeed();
     const mine = opening;
     view = { kind: "session", publicId, feed, task: null, link: "up" };
+    composer.open(publicId);
     paint();
     let task;
     try {
@@ -219,6 +229,7 @@ export function startShell(root, { go, onAuth }) {
     view.stream?.close();
     view = { ...view, kind: "session", publicId: task.public_id, task, feed };
     feed.task = task;
+    composer.open(task.public_id);
     drawer.setCurrent(task.public_id);
     homeEl.hidden = true;
     feedEl.hidden = false;
@@ -266,35 +277,57 @@ export function startShell(root, { go, onAuth }) {
   }
 
   async function send(rawText, images = []) {
-    const text = imageGoal(rawText, images);
     const blocked = cannotRun(account);
     if (blocked && guide(blocked)) return;
+    const text = imageGoal(rawText, images);
+    if (view.kind === "new") await startSession(text, rawText);
+    else await sendInto(view, text, rawText, images);
+  }
+
+  function sendFailed(error) {
+    if (error.status === 401) onAuth();
+    else if (!guide(error.code)) toast(error.localized || t("send failed"), "error");
+  }
+
+  /** The first message: it stays in the box until the server has made the session, then flies to its place. */
+  async function startSession(text, rawText) {
+    const body = { goal: text, ...(view.projectId ? { project_id: Number(view.projectId) } : {}) };
+    // What the letter and the start screen's words leave from, measured before the page changes under them.
+    const leftFrom = composer.fieldBox();
+    const homeWords = homeEl.firstElementChild;
+    const homeBox = homeWords?.getBoundingClientRect();
+    const mine = opening;
+    composer.hold(START);
+    let task;
     try {
-      if (view.kind === "new") {
-        const body = { goal: text, ...(view.projectId ? { project_id: Number(view.projectId) } : {}) };
-        // What the letter and the start screen's words leave from, measured before the page changes under them.
-        const leftFrom = composer.fieldBox();
-        const homeWords = homeEl.firstElementChild;
-        const homeBox = homeWords?.getBoundingClientRect();
-        const mine = opening;
-        const task = await post("/api/tasks", body);
-        composer.clear();
-        refresh("tasks", "machines");
-        // The person went elsewhere while it was being created: it is in the list, the screen they chose stays.
-        if (mine !== opening) return;
-        const feed = createFeed();
-        history.replaceState(null, "", `/m/s/${task.public_id}`);
-        attach(task, feed);
-        flyHomeAway(homeWords, homeBox);
-        flyMessage({ text: rawText, from: leftFrom, column: chat.column });
-        return;
-      }
-      await post(`/api/tasks/${view.task.id}/messages`, { text });
-      composer.clear();
+      task = await post("/api/tasks", body);
+    } catch (error) {
+      return sendFailed(error);
+    } finally {
+      composer.hold(null);
+    }
+    composer.forget(START);
+    refresh("tasks", "machines");
+    // The person went elsewhere while it was being created: it is in the list, the screen they chose stays.
+    if (mine !== opening) return undefined;
+    history.replaceState(null, "", `/m/s/${task.public_id}`);
+    attach(task, createFeed());
+    flyHomeAway(homeWords, homeBox);
+    flyMessage({ text: rawText, from: leftFrom, column: chat.column });
+    return undefined;
+  }
+
+  /** A later message leaves the box at once, so the next one can be typed while it is on its way. */
+  async function sendInto({ publicId, task }, text, rawText, images) {
+    composer.clear();
+    try {
+      // The session may still be loading: its address is enough to find it.
+      const { id } = task ?? await api(`/api/sessions/${publicId}`);
+      await post(`/api/tasks/${id}/messages`, { text });
       refresh("tasks");
     } catch (error) {
-      if (error.status === 401) return onAuth();
-      if (!guide(error.code)) toast(error.localized || t("send failed"), "error");
+      composer.giveBack(publicId, rawText, images);
+      sendFailed(error);
     }
   }
 
@@ -308,11 +341,16 @@ export function startShell(root, { go, onAuth }) {
   }
 
   async function answer(request, reply) {
-    view.feed.dialogs = view.feed.dialogs.filter((d) => d.request_id !== request.request_id);
+    const { feed, task } = view;
+    const others = () => feed.dialogs.filter((d) => d.request_id !== request.request_id);
+    feed.dialogs = others();
     paintDock();
     try {
-      await post(`/api/tasks/${view.task.id}/input`, { request_id: request.request_id, ...reply });
+      await post(`/api/tasks/${task.id}/input`, { request_id: request.request_id, ...reply });
     } catch (error) {
+      // The agent is still waiting for this answer, so the question comes back.
+      if (error.code !== "not_waiting") feed.dialogs = [request, ...others()];
+      paintDock();
       toast(error.localized, "error");
     }
   }
@@ -402,5 +440,7 @@ export function startShell(root, { go, onAuth }) {
       return false;
     },
     machineState: () => machineState(account.machines),
+    /** The address of what is on screen. */
+    path: () => (view.kind === "session" ? `/m/s/${view.publicId}` : view.projectId ? `/m/p/${view.projectId}` : "/m/"),
   };
 }

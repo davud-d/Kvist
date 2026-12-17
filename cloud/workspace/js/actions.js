@@ -181,6 +181,8 @@ export async function startTask(workspace, text) {
   await activate(agent.id);
   const sent = await sendGoal(agent, text);
   if (sent) refreshTasks();
+  // The words go back into the home field, so that is the screen to be on, unless the person has already left.
+  else if (store.activeId === agent.id && !agent.session) setMode("home");
   return sent;
 }
 
@@ -360,7 +362,13 @@ export function stopAll(agent) {
 }
 
 export function answer(agent, request, reply) {
-  agent.dialogs = agent.dialogs.filter((d) => d.request_id !== request.request_id);
+  const others = () => agent.dialogs.filter((d) => d.request_id !== request.request_id);
+  agent.dialogs = others();
   announce({ kind: "agent", id: agent.id });
-  bridge.sendToAgent(agent.id, { request_id: request.request_id, ...reply }).catch((error) => toast(error.localized ?? String(error), "error"));
+  bridge.sendToAgent(agent.id, { request_id: request.request_id, ...reply }).catch((error) => {
+    // The agent is still waiting for this answer, so the question comes back.
+    if (error.code !== "not_waiting") agent.dialogs = [request, ...others()];
+    announce({ kind: "agent", id: agent.id });
+    toast(error.localized ?? String(error), "error");
+  });
 }

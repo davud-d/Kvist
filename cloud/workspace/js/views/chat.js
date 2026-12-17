@@ -8,6 +8,7 @@ import { activate, pause, runCommand, sendGoal, stopAll, wake } from "../actions
 import { sessionOp } from "../bridge.js";
 import { account, canResume, duration, onAccount, projectName } from "../cloud.js";
 import { fill, frameThrottle, h, icon, keyedList } from "../dom.js";
+import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { feedBlocks } from "../feed.js";
 import { lang, t } from "../i18n.js";
 import { enter, popIn } from "../motion.js";
@@ -71,6 +72,20 @@ export function mountChat(root) {
   let history = [];
   let historyAt = -1;
 
+  // What is being written belongs to the task it was written in.
+  const placeOf = (agent) => agent.publicId || agent.id;
+  const photosOf = new Map();
+  const fit = () => {
+    input.style.height = "auto";
+    input.style.height = input.value && input.scrollHeight ? `${Math.min(input.scrollHeight, 240)}px` : "";
+    send.disabled = !ready();
+  };
+  const write = (text) => {
+    input.value = text;
+    if (shownAgent) keepDraft(placeOf(shownAgent), text);
+    fit();
+  };
+
   const atBottom = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight < NEAR_BOTTOM;
   const toBottom = () => { feed.scrollTop = feed.scrollHeight; };
 
@@ -92,7 +107,14 @@ export function mountChat(root) {
       // A turn's line arrives by its own movement (showTurn).
       onEnter: (el, block) => block.kind !== "turn" && shownAgent?.items.length < 400 && enter(el),
     });
+    if (shownAgent) {
+      // A new task has got its id since its words were typed.
+      keepDraft(placeOf(shownAgent), input.value);
+      photosOf.set(shownAgent.id, photos.images);
+    }
     shownAgent = agent;
+    photos.set(photosOf.get(agent.id) ?? []);
+    write(readDraft(placeOf(agent)));
     dialogFor = null;
     sessionOp(agent.workspace, "input-history").then((reply) => { history = reply.entries ?? []; historyAt = history.length; }).catch(() => {});
   }
@@ -144,25 +166,21 @@ export function mountChat(root) {
     input.disabled = agent.state === "gone";
     // Enter and Shift+Enter need no words; pausing with Esc is not obvious, so it is said while it applies.
     const target = agent.cloud?.delivery;
-    hint.hidden = hint.hidden || (!running && !target);
-    fill(hint, target ? h("a", { href: "/connections?chat=" + encodeURIComponent(agent.publicId) },
+    hint.hidden = hint.hidden || (!running && !target && !agent.remote);
+    // The link is down for a moment: the field stays, what is typed into it is not lost.
+    fill(hint, agent.remote ? h("span", { role: "status" }, agent.remote.text) : null, target ? h("a", { href: "/connections?chat=" + encodeURIComponent(agent.publicId) },
       (lang.current === "ru" ? "Автоотправка → " : "Auto-send → ") + (target.includes("@") ? target : "Telegram " + target)) : null,
       running ? h("span", {}, t("composer hint running")) : null);
     send.disabled = !ready();
   }
 
-  // What stands where the composer was: the link to a server that is down, a session another frontend
-  // drives, a session that was closed.
+  // What stands where the composer was once a session is closed.
   function bannerWords(agent) {
-    if (agent.remote) return agent.remote.text;
     return agent.closed !== null ? agent.closed || t("closed hint") : null;
   }
 
-  // What Enter on the banner does; the link that is down offers nothing, a closed session starts a new task.
-  function bannerAction(agent) {
-    if (agent.remote) return () => {};
-    return () => runCommand(agent, "new");
-  }
+  // What Enter on the banner does: a closed session starts a new task.
+  const bannerAction = (agent) => () => runCommand(agent, "new");
 
   function paintQuestion(agent) {
     // The driver's to answer; whoever takes over is sent the ones still open.
@@ -244,36 +262,35 @@ export function mountChat(root) {
     if (!agent || !ready()) return;
     const text = input.value;
     const images = photos.images;
-    input.value = "";
-    input.style.height = "";
     photos.set([]);
-    send.disabled = true;
+    write("");
     if (text.trim()) history.push(text);
     historyAt = history.length;
     // The words and the photos come back if the cloud refuses them (no key, no hours, a bad repository link).
     sendGoal(agent, imageGoal(text, images)).then((sent) => {
-      if (sent || input.value || photos.images.length) return;
-      input.value = text;
-      photos.set(images);
+      if (sent) return;
+      if (agent === shownAgent) {
+        photos.set([...images, ...photos.images]);
+        write(joinDrafts(text, input.value));
+        return;
+      }
+      photosOf.set(agent.id, [...images, ...(photosOf.get(agent.id) ?? [])]);
+      keepDraft(placeOf(agent), joinDrafts(text, readDraft(placeOf(agent))));
     });
     toBottom();
   }
 
-  input.addEventListener("input", () => {
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 240)}px`;
-    send.disabled = !ready();
-  });
+  input.addEventListener("input", () => write(input.value));
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       submit();
     } else if (event.key === "ArrowUp" && !input.value.includes("\n") && input.selectionStart === 0 && historyAt > 0) {
       event.preventDefault();
-      input.value = history[--historyAt];
+      write(history[--historyAt]);
     } else if (event.key === "ArrowDown" && historyAt < history.length && input.selectionEnd === input.value.length) {
       event.preventDefault();
-      input.value = history[++historyAt] ?? "";
+      write(history[++historyAt] ?? "");
     }
   });
   send.addEventListener("click", submit);

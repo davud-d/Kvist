@@ -169,8 +169,9 @@ def test_a_second_upload_with_the_same_token_is_refused_and_the_archive_stays_wh
 def test_script_deck_is_listed_and_preview_never_falls_back_to_original(live_stack):
     stack = live_stack()
     _, task_id = _start_hanging_task(stack, goal="deck")
-    eventually(lambda: _status(stack, task_id) == TaskStatus.DONE, timeout=30)
-    end = next(e for e in _events(stack.app.state.engine, task_id) if e.type == "turn_end")
+    # The answer makes the task done; the end of the turn, with its presentations, comes a moment later.
+    end = eventually(lambda: next((e for e in _events(stack.app.state.engine, task_id) if e.type == "turn_end"), None),
+                     timeout=30)
     assert end.payload["presentations"] == ["Talk.pptx"]
 
     url = f"/api/tasks/{task_id}/export"

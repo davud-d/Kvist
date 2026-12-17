@@ -151,3 +151,20 @@ test("a final the core marks shown is not drawn again, whatever came between", (
   ]);
   assert.equal(feed.items.filter((item) => item.text === "Steam is open.").length, 1);
 });
+
+test("the files a turn made stand under its answer; one deleted again is not among them", () => {
+  const wrote = (id, path, type = "write_file") => [
+    { type: "step", step: id, call_id: `c${id}`, action_type: type, action_args: { path } },
+    { type: "action_result", call_id: `c${id}`, ok: true, path, file_delta: { created: true, changed: type === "write_file" } },
+  ];
+  const feed = run([
+    { type: "user", text: "make them" },
+    ...wrote(1, "a.txt"), ...wrote(2, "b.txt"), ...wrote(3, "b.txt", "delete_file"),
+    { type: "final", message: "Done." },
+    { type: "turn_end", presentations: ["talk.pptx"] },
+  ], { replay: true });
+  assert.equal(feed.items.at(-1).kind, "files");
+  assert.deepEqual(feed.items.at(-1).files, ["a.txt", "talk.pptx"]);
+  reduce(feed, { type: "turn_end" });
+  assert.equal(feed.items.filter((i) => i.kind === "files").length, 1, "the next turn starts with none");
+});

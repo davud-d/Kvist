@@ -8,6 +8,7 @@ import { h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import * as native from "./native.js";
 import { mountAttachments } from "./attachments.js";
+import { joinDrafts, keepDraft, readDraft } from "/workspace/js/drafts.js";
 
 const MAX_ROWS_PX = 160;
 
@@ -24,7 +25,10 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
   const attachments = mountAttachments({ box, field, onChange: () => paint() });
   let mode = "send";
   let busy = false;
-  let locked = false;
+  // Where the words in the box belong (a session's id, or the start screen) and the place whose words are on their way.
+  let place = "";
+  let sendingFrom = null;
+  const photos = new Map();
   let starting = false;
 
   // The start screen's heading speaks while this box starts a new session; typing here quiets it.
@@ -44,16 +48,31 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
     field.style.height = `${Math.min(field.scrollHeight, MAX_ROWS_PX)}px`;
   };
 
+  const sending = () => sendingFrom !== null && sendingFrom === place;
+
   const paint = () => {
     const hasText = field.value.trim().length > 0 || attachments.images.length > 0;
     mode = busy && !hasText ? "stop" : "send";
     action.replaceChildren(icon(mode === "stop" ? "stop" : "arrow-up", mode === "stop" ? 18 : 20));
     action.setAttribute("aria-label", mode === "stop" ? t("pause") : t("send"));
     action.classList.toggle("stop", mode === "stop");
-    action.disabled = locked || (mode === "send" && !hasText);
+    action.disabled = sending() || (mode === "send" && !hasText);
+  };
+
+  const write = (text) => {
+    field.value = text;
+    keepDraft(place, text);
+    grow();
+    paint();
+  };
+
+  const clear = () => {
+    attachments.clear();
+    write("");
   };
 
   field.addEventListener("input", () => {
+    keepDraft(place, field.value);
     grow();
     paint();
   });
@@ -88,23 +107,39 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
       starting = value;
       placeholder();
     },
-    setLocked(value) {
-      locked = value;
-      field.disabled = value;
-      paint();
-    },
     attachments,
-    clear() {
-      attachments.clear();
-      field.value = "";
-      grow();
+    /** The box now belongs to `next`: what was being written there is in it again. */
+    open(next) {
+      if (next === place) return;
+      photos.set(place, attachments.images);
+      place = next;
+      attachments.set(photos.get(next) ?? []);
+      field.readOnly = sending();
+      write(readDraft(next));
+    },
+    /** The words of `from` stay in the box, and cannot be sent twice, until the server has them; null lets go. */
+    hold(from) {
+      sendingFrom = from;
+      field.readOnly = sending();
       paint();
     },
-    set(text) {
-      field.value = text;
-      grow();
-      paint();
-      field.focus();
+    clear,
+    /** The words written at `from` were sent; the person may be somewhere else by now. */
+    forget(from) {
+      if (place === from) return clear();
+      keepDraft(from, "");
+      photos.delete(from);
+      return undefined;
+    },
+    /** A message that could not be sent goes back to where it was written. */
+    giveBack(from, text, images) {
+      if (place === from) {
+        attachments.set([...images, ...attachments.images]);
+        write(joinDrafts(text, field.value));
+        return;
+      }
+      keepDraft(from, joinDrafts(text, readDraft(from)));
+      photos.set(from, [...images, ...(photos.get(from) ?? [])]);
     },
     /** Where the typed words stand: the first message leaves from here (js/flight.js). */
     fieldBox: () => field.getBoundingClientRect(),

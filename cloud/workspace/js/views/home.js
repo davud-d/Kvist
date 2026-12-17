@@ -4,10 +4,11 @@ import { mountMentions } from "../mentions.js";
 // home button on the rail, so the screen itself stays quiet: just the field and any notices.
 
 import { pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
-import { account, onAccount, projectName } from "../cloud.js";
+import { account, accountLoaded, onAccount, projectName } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { mountHints } from "../hints.js";
+import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { setPref, store, subscribe } from "../store.js";
 import { imageGoal, mountAttachments } from "./attachments.js";
 import { attachCommandHint, offeredCommands } from "./commands.js";
@@ -32,6 +33,9 @@ function paintQuestion(title, line) {
   line.textContent = words;
   line.hidden = !words;
 }
+
+// This screen's place among the drafts; a task's is its own id.
+const HOME = "home";
 
 // The project a new task goes to: the person's last choice while it exists, else the newest project.
 function chosenProject() {
@@ -89,28 +93,38 @@ export function mountHome(root) {
   });
 
   const submit = async () => {
+    await accountLoaded;
     const text = input.value.trim();
     const images = photos.images;
     if (!text && !images.length) return;
     // A command about the account does not start a task.
     if (!images.length && await pageCommand(text)) {
-      input.value = "";
-      send.disabled = true;
+      write("");
       return;
     }
-    input.value = "";
+    write("");
     photos.set([]);
     // The words and the photos come back if the task could not start (no key, no hours, no project).
     const sent = await startTask(chosenProject(), imageGoal(text, images));
-    if (!sent && !input.value && !photos.images.length) {
-      input.value = text;
-      photos.set(images);
-    }
+    if (sent) return;
+    photos.set([...images, ...photos.images]);
+    write(joinDrafts(text, input.value));
   };
-  input.addEventListener("input", () => {
+  const fit = () => {
+    // Empty, or not on screen to be measured, it is one line.
     input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 280)}px`;
+    input.style.height = input.value && input.scrollHeight ? `${Math.min(input.scrollHeight, 280)}px` : "";
     send.disabled = !ready();
+  };
+  function write(text) {
+    input.value = text;
+    keepDraft(HOME, text);
+    fit();
+  }
+  write(readDraft(HOME));
+  input.addEventListener("input", () => {
+    keepDraft(HOME, input.value);
+    fit();
   });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -135,7 +149,10 @@ export function mountHome(root) {
   });
   subscribe((change) => {
     redraw();
-    if (change.kind === "mode" && store.mode === "home") queueMicrotask(() => input.focus());
+    if (change.kind === "mode" && store.mode === "home") queueMicrotask(() => {
+      input.focus();
+      fit();
+    });
   });
   onAccount(redraw);
   redraw();

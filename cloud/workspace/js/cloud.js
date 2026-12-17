@@ -188,7 +188,7 @@ export class ApiError extends Error {
 }
 
 /**
- * The server stopped answering, most likely because a new release is being switched in. Say so, wait until it is
+ * The proxy says the server is away, most likely because a new release is being switched in. Say so, wait until it is
  * healthy again and load the page once more, so the person gets the new code without doing anything.
  */
 function markUpdating() {
@@ -217,7 +217,7 @@ export async function api(path, { method = "GET", body } = {}) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    markUpdating();
+    // The person's own link blinked (Wi-Fi, a laptop waking up). A release looks different: the proxy answers for it.
     throw new ApiError(0, "network", "No connection. / Нет связи.");
   }
   // 502/503/504 come from the proxy while the server restarts for a new release.
@@ -315,12 +315,17 @@ export async function refreshKey() {
   changed();
 }
 
+let loaded;
+/** Resolves once the account is known: before that, "no plan" and "no project" only mean "not loaded yet". */
+export const accountLoaded = new Promise((resolve) => (loaded = resolve));
+
 export async function loadAccount() {
   account.me = await api("/api/me");
   const providers = await quietly("/api/model-providers");
   if (providers) account.providers = providers;
   await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands()]);
   account.ready = true;
+  loaded();
   changed();
 }
 

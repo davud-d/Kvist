@@ -18,6 +18,7 @@ from . import images, ledger
 from .auth import ban_active, current_user, session_value, user_from_cookie
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
+from .events import PIECES
 from .funnel import record_step
 from .keys import has_model_access
 from .models import Machine, MachineStatus, Task, TaskEvent, TaskStatus, User
@@ -688,6 +689,14 @@ def _same_origin(socket: WebSocket, public_url: str) -> bool:
     return origin is None or origin.rstrip("/") == public_url
 
 
+def _still_unfinished(texts: list[dict], event: dict) -> list[dict]:
+    """The texts still being written after ``event``."""
+    if event.get("type") == "turn_end":
+        return []
+    return [text for text in texts
+            if (PIECES[text["type"]], text["stream_id"]) != (event.get("type"), event.get("stream_id"))]
+
+
 @router.websocket("/api/tasks/{task_id}/stream")
 async def stream(socket: WebSocket, task_id: RowId, after: Offset = 0) -> None:
     """History after ``after``, then live events, until the browser goes away."""
@@ -708,16 +717,23 @@ async def stream(socket: WebSocket, task_id: RowId, after: Offset = 0) -> None:
     # Subscribe before reading the history, so nothing falls between the two; the browser drops
     # a live event whose seq it already has.
     queue = app.state.hub.subscribe(task_id)
+    unfinished = app.state.hub.unfinished(task_id)
     try:
         with session_scope(app.state.session_factory) as db:
             task = db.get(Task, task_id)
+            # Events stored from here on arrived after `unfinished` was taken, and may have ended one of its texts.
+            joined_at = task.next_seq
             await socket.send_json({"type": "task", "task": task_payload(db, task)})
             rows = db.scalars(
                 select(TaskEvent).where(TaskEvent.task_id == task_id, TaskEvent.seq > after).order_by(TaskEvent.seq)
             )
             for row in rows:
                 await socket.send_json(event_message(row.seq, row.payload, row.created_at))
+                if row.seq >= joined_at:
+                    unfinished = _still_unfinished(unfinished, row.payload)
         await socket.send_json({"type": "history_end"})
+        for event in unfinished:
+            await socket.send_json({"type": "event", "seq": None, "event": event})
         # Screens are live only: a page that joins late is told which are open (owner only, checked above).
         for view in app.state.screens.views(task_id):
             await socket.send_json({"type": "event", "seq": None, "event": view})

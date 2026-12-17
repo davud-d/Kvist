@@ -170,6 +170,10 @@ export function mountAttachments({ box, field, onChange }) {
     },
     pickPhoto: () => library.click(),
     takePhoto: () => camera.click(),
+    set(next) {
+      images = next;
+      paint();
+    },
     clear() {
       images = [];
       paint();

@@ -99,6 +99,10 @@ cd ../mobile && npx playwright install chromium webkit
 PYTHON=<python with cloud/backend and cloud/runner installed> WEBKIT=1 node tests/browser/run.mjs
 ```
 
+`node tests/browser/impatient.mjs` (same variables) drives this page and the web workspace the way a hurried person on a bad
+network does: pressing send twice, typing while a message is on its way, losing the link in the middle of an answer, going back
+with a sheet open. A bug of that kind gets a probe there first, for both pages.
+
 `KVIST_ONLY='<regex>'` runs some scenarios, `SHOTS=<dir>` keeps a screenshot of each. `PLAYWRIGHT_MODULE` and
 `CHROMIUM_EXECUTABLE` point at an installed Playwright and browser. The scenarios drive the first run, a question from the agent,
 pausing, buying a plan with each wallet, a declined card and a closed sheet, a plain browser, Russian, and every phone width from
