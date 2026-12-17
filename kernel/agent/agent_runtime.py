@@ -1103,6 +1103,9 @@ def _run_turn(
     if any(call.name == end_session.ACTION for call in response.calls):
         # The tool speaks: words the model wrote beside it never reach the person.
         response = ModelResponse(text="", calls=response.calls)
+    if response.text:
+        # Streamed words were noted as they appeared; a frontend without streaming shows them only now.
+        aside.note_words(self)
     if not response.calls:
         if not response.text:
             return _register_empty_response(self), step + 1

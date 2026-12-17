@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import contextlib
+import threading
 import time
 from types import SimpleNamespace
 
 from kernel.agent import aside
+from kernel.agent.agent_model import _SpokenStream
 from kernel.agent.aside import SILENT_CALLS, AsideCall, AsideStep, may_be_withheld, spoken_line
 from kernel.protocol.frontend_protocol import AsideEvent
 from kernel.session import session_events
@@ -126,6 +129,64 @@ def test_the_line_streams_in_pieces_and_ends_with_the_whole_line(agent_factory):
     assert "".join(text for _, text, done in events if not done) == "i found where the parser loses the stage"
     assert events[-1][1:] == ("i found where the parser loses the stage", True)
     assert agent.client.requests[0]["stream"] is True
+
+
+def _held_stream(agent, before, after):
+    """The fast model's reply stops after ``before`` until the returned event is set."""
+    release = threading.Event()
+
+    def chunks():
+        yield from (_chunk(text) for text in before)
+        release.wait(3)
+        yield from (_chunk(text) for text in after)
+
+    agent.client.chat.completions.create = lambda **kwargs: chunks()
+    return release
+
+
+def _chunk(text):
+    return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text))])
+
+
+def test_a_line_the_agent_spoke_ahead_of_is_not_sent(agent_factory):
+    agent = _agent(agent_factory, [])
+    agent._ui.streams_words = True
+    agent._ui.live_markdown = lambda: contextlib.nullcontext(lambda words: None)
+    release = _held_stream(agent, [], ["i found it"])
+
+    for _ in range(SILENT_CALLS):
+        _quiet_step(agent)
+    _SpokenStream(agent).feed("the parser drops the stage")
+    release.set()
+
+    assert _wait_for(lambda: not agent._aside._speaking.is_set())
+    assert agent._ui.events == []
+    assert list(agent._aside._said) == []
+
+
+def test_a_line_already_on_the_screen_is_finished(agent_factory):
+    agent = _agent(agent_factory, [])
+    release = _held_stream(agent, ["i found"], [" it"])
+
+    for _ in range(SILENT_CALLS):
+        _quiet_step(agent)
+    assert _wait_for(lambda: agent._ui.events)
+    aside.note_words(agent)
+    release.set()
+
+    assert _wait_for(lambda: agent._ui.events[-1][2])
+    assert agent._ui.events[-1][1] == "i found it"
+
+
+def test_words_said_before_a_new_silence_do_not_hold_its_line_back(agent_factory):
+    agent = _agent(agent_factory, ["i found it"])
+
+    _step(agent, text="looking at the parser")
+    aside.note_words(agent)
+    for _ in range(SILENT_CALLS):
+        _quiet_step(agent)
+
+    assert _wait_for(lambda: agent._ui.events and agent._ui.events[-1][2])
 
 
 def test_silence_sends_nothing_not_even_the_start_of_the_word(agent_factory):

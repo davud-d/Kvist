@@ -56,7 +56,7 @@ from kernel.llm.llm_clients import (
     MANUAL_MODEL_PROVIDERS,
 )
 from kernel.plan import end_session
-from kernel.agent import image_generation, trajectory
+from kernel.agent import aside, image_generation, trajectory
 from kernel.plan import plan_mode
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.cancellable_call import call_cancellable, iterate_cancellable
@@ -1527,6 +1527,7 @@ class _SpokenStream:
     """
 
     def __init__(self, agent: Any) -> None:
+        self._agent = agent
         self._ui = agent._ui
         self._enabled = words_are_streamed(agent)
         self._stack = contextlib.ExitStack()
@@ -1557,6 +1558,7 @@ class _SpokenStream:
 
     def _push(self, words: str) -> None:
         if self._update is None:
+            aside.note_words(self._agent)
             self._update = self._stack.enter_context(self._ui.live_markdown())
         self._last_push = time.monotonic()
         self._shown = words

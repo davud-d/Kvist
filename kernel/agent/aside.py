@@ -8,6 +8,11 @@ responses carried them, a thread asks the fast model for one line in the agent's
 the strong model goes on with its next call: the aside never holds the work up.
 The line streams to the frontend as ``aside`` events marked ``from_model: false``.
 
+The strong model may find its own words while the fast one is still writing. The
+silence is over then, and a line that comes after those words would comment on work
+the person has already heard about, so it stays here. Once the line has begun to
+show it is finished: half a sentence on the screen is worse than a late one.
+
 The fast model is shown the turn's steps whole: the strong model's thinking, its
 words to the person and every call with what came back. The thinking is someone
 else's past reasoning in a small model's prompt, the easiest thing for it to
@@ -89,6 +94,13 @@ def note_turn(agent: Any, step: AsideStep) -> None:
     aside.note_response(step)
 
 
+def note_words(agent: Any) -> None:
+    """Tell the agent's aside that the agent's own words have reached the person."""
+    aside = getattr(agent, "_aside", None)
+    if aside is not None:
+        aside.note_words()
+
+
 def load_aside_prompt() -> str:
     from kernel.agent.system_prompt import _PROMPT_CACHE, _PROMPT_DIR
 
@@ -140,6 +152,11 @@ class Aside:
         self._silent_calls = 0
         self._run_id: str | None = None
         self._speaking = threading.Event()
+        # The agent has spoken for itself since the line now being written was asked for.
+        self._overtaken = threading.Event()
+
+    def note_words(self) -> None:
+        self._overtaken.set()
 
     def note_response(self, step: AsideStep) -> None:
         run_id = getattr(self._agent, "_run_id", None)
@@ -171,6 +188,7 @@ class Aside:
         self._heard.extend(self._new)
         self._new.clear()
         self._speaking.set()
+        self._overtaken.clear()
         threading.Thread(target=self._speak, args=(material,), daemon=True, name="kvist-aside").start()
 
     def _can_speak(self) -> bool:
@@ -248,6 +266,8 @@ class Aside:
             for chunk in stream:
                 if agent._cancel_event.is_set() or end_session.is_closed(agent):
                     break
+                if not sent and self._overtaken.is_set():
+                    return
                 delta = safe_extract_stream_delta(chunk)
                 # Only ``content``: the fast model's own reasoning, if it streams any, is never the line.
                 piece = getattr(delta, "content", None) if delta is not None else None
@@ -268,6 +288,8 @@ class Aside:
                 close()
         line = feminine(spoken_line(raw))
         if not voiced or not line or end_session.is_closed(agent):
+            return
+        if not sent and self._overtaken.is_set():
             return
         self._said.append(line)
         # The whole line, so a frontend that missed or mis-added a piece ends up right.
