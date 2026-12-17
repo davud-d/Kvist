@@ -265,6 +265,10 @@ class _Surgery:
         self.target = target_tokens
         self.archive_dir = archive_dir
         self.page_tokens = page_tokens
+        # What the table of contents was planned to take (set with the parts) and how far the notes
+        # of finished parts may stretch it; past that the table is shown without notes.
+        self.toc_budget = 0
+        self.notes_room = 0
 
     @property
     def total(self) -> int:
@@ -314,15 +318,31 @@ class _Surgery:
             return f"{line} [person — cannot be dropped]"
         return line
 
-    def toc_line(self, number: int) -> str:
+    def _toc_head(self, number: int) -> str:
         item = self.items[number]
-        edit = self.edits.get(number)
-        state = "" if edit is None else " [trimmed]" if edit.action == "trim" else " [dropped]"
         label = f" {item.label}" if item.label else ""
-        return f"#{number} {_kind_text(item)}{label} ~{_k(self.base[number])}{state}"
+        return f"#{number} {_kind_text(item)}{label} ~{_k(self.base[number])}"
+
+    def toc_line(self, number: int, *, notes: bool = True) -> str:
+        """An item as the table of contents shows it; an edited one with its size before and now, so that
+        the surgeon of a later part can see the work is done. A dropped group's note stands once, on its first item."""
+        edit = self.edits.get(number)
+        if edit is None:
+            return self._toc_head(number)
+        verb = "trimmed" if edit.action == "trim" else "dropped"
+        note = f": {edit.note}" if notes and edit.note else ""
+        return f"{self._toc_head(number)} -> ~{_k(self.tokens[number])} [{verb}{note}]"
 
     def toc_tokens(self) -> int:
-        return self.count("\n".join(self.toc_line(number) for number in self.items))
+        """The table's size with every item edited and no notes: what it can grow to without them."""
+        return self.count("\n".join(f"{self._toc_head(number)} -> ~{_k(self.base[number])} [trimmed]" for number in self.items))
+
+    def toc_text(self) -> str:
+        """The table of contents now: with the notes of what was cut while they fit the room planned for them."""
+        with_notes = "\n".join(self.toc_line(number) for number in self.items)
+        if self.count(with_notes) <= self.toc_budget + self.notes_room:
+            return with_notes
+        return "\n".join(self.toc_line(number, notes=False) for number in self.items)
 
     def page(self, number: int, start: int, end: int) -> tuple[str, int]:
         """Units start..end numbered, as many as fit one page; (text, last unit shown).
@@ -363,11 +383,27 @@ class _Surgery:
         return f"{self.header(number)}\n{text}\n{more}"
 
     def parts(self, part_tokens: int) -> list[list[int]]:
+        """The items in parts of at most *part_tokens*, evenly filled: the same number of parts a plain
+        left-to-right fill makes, but its last part is not left with the scraps (a live run ended 45k + 5k).
+        A tiny part costs the surgeon a full request, and a full table of contents, for nearly nothing."""
+        costs = {number: self.shown_cost(number, part_tokens) for number in self.items}
+        count = len(self._packed(costs, part_tokens))
+        low = max(max(costs.values(), default=0), -(-sum(costs.values()) // count))
+        high = part_tokens
+        while low < high:
+            middle = (low + high) // 2
+            if len(self._packed(costs, middle)) == count:
+                high = middle
+            else:
+                low = middle + 1
+        return self._packed(costs, high)
+
+    @staticmethod
+    def _packed(costs: dict[int, int], limit: int) -> list[list[int]]:
         parts: list[list[int]] = [[]]
         used = 0
-        for number in self.items:
-            cost = self.shown_cost(number, part_tokens)
-            if parts[-1] and used + cost > part_tokens:
+        for number, cost in costs.items():
+            if parts[-1] and used + cost > limit:
                 parts.append([])
                 used = 0
             parts[-1].append(number)
@@ -760,6 +796,16 @@ def _next_compaction_id(session_root: Path, session: str) -> str:
     return f"c{highest + 1}"
 
 
+# Without it a later part's surgeon re-reads and re-cuts the finished parts: a live run spent 12 calls and 40 seconds
+# on part 1's items in part 2, and trimmed them the same way again.
+_EARLIER_PARTS_DONE = (
+    "{done} of this conversation are finished. in the table above an item cut there shows its size before and now "
+    "and its note; an item with no mark was looked at and kept. the work now is the items of this part. do not "
+    "go back to the finished ones unless something here changes the picture, for example a file that was read "
+    "there is edited or read again here, so the earlier read has become stale: then cutting it is worth the calls."
+)
+
+
 def _first_message(
     surgery: _Surgery, part: list[int], index: int, parts: list[list[int]], *, reason: str, part_tokens: int
 ) -> str:
@@ -767,8 +813,9 @@ def _first_message(
     lines = [f"why: {_REASONS[reason]}", size]
     if len(parts) > 1:
         lines.append(f"part {index + 1} of {len(parts)}")
-        lines += ["", "table of contents of the whole conversation:"]
-        lines += [surgery.toc_line(number) for number in surgery.items]
+        lines += ["", "table of contents of the whole conversation:", surgery.toc_text()]
+        if index:
+            lines += ["", _EARLIER_PARTS_DONE.format(done=f"part {index}" if index == 1 else f"parts 1-{index}")]
         lines += ["", f"items of this part (#{part[0]}..#{part[-1]}):"]
     lines.append("")
     lines.append("\n\n".join(surgery.render(number, part_tokens) for number in part))
@@ -912,15 +959,22 @@ def _plan_parts(surgery: _Surgery, window: int) -> tuple[list[list[int]], int]:
         raise CompactionFailed(
             f"the table of contents of {len(surgery.items)} items (~{contents} tokens) does not fit the surgeon's window"
         )
+    surgery.toc_budget = contents
+    surgery.notes_room = window // 10
     part_tokens = max(part_tokens - contents, part_tokens // 4)
     surgery.page_tokens = max(1, part_tokens // 2)
     return surgery.parts(part_tokens), part_tokens
 
 
 def compact(
-    agent: Any, items: list[Item], *, reason: str, target_tokens: int, session_root: Path, session: str
+    agent: Any, items: list[Item], *, reason: str, target_tokens: int, session_root: Path, session: str,
+    progress: Callable[[int, int, int, int], None] | None = None,
 ) -> CompactionResult:
-    """Cut *items* down toward *target_tokens*; raises CompactionFailed with nothing written."""
+    """Cut *items* down toward *target_tokens*; raises CompactionFailed with nothing written.
+
+    ``progress(part, parts, tokens, cuts)`` is called at the start of every round of the surgeon's calls: the
+    part it is on, how many there are, what the conversation comes to now and how many items are cut so far.
+    """
     if reason not in _REASONS:
         raise ValueError(f"reason must be one of {sorted(_REASONS)}")
     if not session or Path(session).name != session or session in (".", ".."):

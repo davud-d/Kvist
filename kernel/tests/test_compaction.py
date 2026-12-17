@@ -261,11 +261,11 @@ def test_partitioning_toc_and_paging(agent, tmp_path, surgeon, monkeypatch):
     firsts = [r[1]["content"] for r in fake.requests if len(r) == 2]
     assert len(firsts) == 2 and "part 1 of 2" in firsts[0] and "part 2 of 2" in firsts[1]
     toc = firsts[0].split("table of contents")[1].split("items of this part")[0]
-    assert all(f"#{n} " in toc for n in (1, 2, 3, 4)) and "[trimmed]" not in toc
+    assert all(f"#{n} " in toc for n in (1, 2, 3, 4)) and "[trimmed" not in toc
     # an oversized item is shown as its first page, with the way to the rest
     assert "are not shown here: read(item=2, lines=[" in firsts[0] and "row 6000" not in firsts[0]
     # an earlier part's edit shows in a later part's table of contents
-    assert "#2 output huge" in firsts[1] and "[trimmed]" in firsts[1].split("items of this part")[0]
+    assert "#2 output huge" in firsts[1] and "[trimmed: n]" in firsts[1].split("items of this part")[0]
     paged = next(m["content"] for r in fake.requests for m in r if m["role"] == "tool" and "[showing " in m["content"])
     assert "of the 1-6000 asked" in paged and "continues" in paged
     assert 2 in result.changes
@@ -554,6 +554,94 @@ def test_the_table_of_contents_is_part_of_the_parts_budget(agent, tmp_path, surg
     firsts = [r[1]["content"] for r in fake.requests if len(r) == 2]
     assert len(firsts) > 1
     assert all(agent._count_tokens(text) <= 20000 * 0.55 for text in firsts)
+
+
+def _trim(surgery, number, note="n"):
+    reply = surgery.run(ToolCall("c", "trim", json.dumps({"item": number, "keep": [[1, 1]], "note": note})), 10**9)[0]
+    assert reply.startswith("ok"), reply
+
+
+def test_the_table_shows_size_before_and_now_and_the_note_of_what_was_done(agent):
+    its = [Item(n, "output", f"run_shell: cmd {n}", lines(400, f"o{n}_")) for n in range(1, 5)]
+    surgery = compaction._Surgery(agent, its, target_tokens=1, archive_dir="a", page_tokens=200)
+    _trim(surgery, 1, "the build log, only its first line kept")
+    surgery.run(ToolCall("c", "drop", json.dumps({"items": [2, 3], "note": "two stale listings"})), 10**9)
+    before = f"~{compaction._k(surgery.base[1])}"
+    after = f"~{compaction._k(surgery.tokens[1])}"
+
+    assert surgery.toc_line(1) == f"#1 output run_shell: cmd 1 {before} -> {after} [trimmed: the build log, only its first line kept]"
+    assert surgery.toc_line(2).endswith("[dropped: two stale listings]")
+    # the note of a group stands once, on its first item
+    assert surgery.toc_line(3).endswith("-> ~0 [dropped]")
+    assert surgery.toc_line(4) == f"#4 output run_shell: cmd 4 ~{compaction._k(surgery.base[4])}"
+
+
+def test_a_later_part_is_told_the_earlier_parts_are_finished_and_why(agent, tmp_path, surgeon, monkeypatch):
+    monkeypatch.setattr(compaction, "surgeon_window", lambda _a, _m: 40000)
+    its = [Item(n, "output", f"run_shell: cmd {n}", lines(3000, f"o{n}_")) for n in range(1, 7)]
+    fake = surgeon([call("trim", item=1, keep=[[1, 1]], note="first lines only")], [call("done")], [call("done")], [call("done")],
+                   [call("done")], [call("done")])
+    run(agent, tmp_path, its)
+    firsts = [r[1]["content"] for r in fake.requests if len(r) == 2]
+    assert len(firsts) >= 3
+    assert "are finished" not in firsts[0] and "is finished" not in firsts[0]
+    assert "part 1 of this conversation are finished" in firsts[1] and "parts 1-2 of this conversation are finished" in firsts[2]
+    second = firsts[1]
+    assert "stale" in second and "the work now is the items of this part" in second
+    assert "-> ~" in second.split("items of this part")[0] and "[trimmed: first lines only]" in second
+
+
+def test_the_notes_of_finished_parts_never_push_a_later_part_past_the_window(agent, tmp_path, surgeon, monkeypatch):
+    window = 20000
+    monkeypatch.setattr(compaction, "surgeon_window", lambda _a, _m: window)
+    its = [Item(n, "output", f"run_shell: some long command line number {n} with its arguments", lines(25, f"o{n}_")) for n in range(1, 201)]
+    note = "x" * compaction.NOTE_MAX_CHARS
+    # part 1 trims every item of the conversation with the longest note there can be
+    fake = surgeon([call("trim", item=n, keep=[[1, 1]], note=note) for n in range(1, 201)], *[[call("done")]] * 80)
+    run(agent, tmp_path, its)
+    firsts = [r[1]["content"] for r in fake.requests if len(r) == 2]
+    assert len(firsts) > 1
+    assert any(note in text for text in firsts[1:]) is False
+    assert all(agent._count_tokens(text) <= window * (compaction.PART_WINDOW_SHARE + 0.1) + 200 for text in firsts)
+
+
+def test_a_table_over_its_room_is_shown_without_notes(agent):
+    its = [Item(n, "output", f"run_shell: cmd {n}", lines(30, f"o{n}_")) for n in range(1, 6)]
+    surgery = compaction._Surgery(agent, its, target_tokens=1, archive_dir="a", page_tokens=200)
+    surgery.toc_budget = surgery.toc_tokens()
+    surgery.notes_room = 0
+    for number in surgery.items:
+        _trim(surgery, number, "a long note about what was cut")
+
+    assert "a long note" not in surgery.toc_text() and "-> ~" in surgery.toc_text() and "[trimmed]" in surgery.toc_text()
+    surgery.notes_room = 10000
+    assert "[trimmed: a long note about what was cut]" in surgery.toc_text()
+
+
+def test_the_last_part_is_not_left_with_the_scraps(agent):
+    # 9 items of 5k and one of 5k: a plain fill of 25k makes parts of 25k and 25k; here 5 + 5 + 1 would leave 5k alone
+    its = [Item(n, "output", f"cmd {n}", lines(600, f"o{n}_")) for n in range(1, 8)]
+    surgery = compaction._Surgery(agent, its, target_tokens=1, archive_dir="a", page_tokens=200)
+    cost = surgery.shown_cost(1, 10**9)
+    limit = cost * 5
+    parts = surgery.parts(limit)
+    sizes = [sum(surgery.shown_cost(n, limit) for n in part) for part in parts]
+    assert len(parts) == 2 and max(sizes) <= limit
+    assert [len(part) for part in parts] == [4, 3]
+    assert sorted(n for part in parts for n in part) == list(range(1, 8))
+
+
+def test_balancing_never_makes_more_parts_than_a_plain_fill(agent):
+    sizes = [3, 9, 4, 4, 8, 1, 7, 2, 6]
+    its = [Item(n, "output", f"cmd {n}", lines(size * 100, f"o{n}_")) for n, size in enumerate(sizes, 1)]
+    surgery = compaction._Surgery(agent, its, target_tokens=1, archive_dir="a", page_tokens=200)
+    costs = {n: surgery.shown_cost(n, 10**9) for n in surgery.items}
+    limit = max(costs.values()) * 2
+    plain = surgery._packed(costs, limit)
+    balanced = surgery.parts(limit)
+    assert len(balanced) == len(plain)
+    assert max(sum(costs[n] for n in part) for part in balanced) <= limit
+    assert min(sum(costs[n] for n in part) for part in balanced) >= min(sum(costs[n] for n in part) for part in plain)
 
 
 def test_a_table_of_contents_that_fills_the_window_fails_cleanly(agent, tmp_path, surgeon, monkeypatch):
