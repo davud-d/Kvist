@@ -144,7 +144,7 @@ def command_is_visible(name: str) -> bool:
 def slash_commands_context() -> str:
     """Shared command reference for roles answering questions about Kvist."""
     ink = os.getenv("KVIST_COMMAND_FRONTEND") == "ink"
-    classic_only = {"commands", "status", "diff", "bug"}
+    classic_only = {"commands", "status", "diff", "bug", "compact"}
     rows = []
     for command in SLASH_COMMANDS:
         if not command_is_visible(command.name):
