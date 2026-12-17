@@ -50,7 +50,7 @@ def compact_between_turns(agent: Any) -> str:
         agent._reset_cancel()
         try:
             _compact_last_run(agent)
-        except RunCancelled:
+        except (RunCancelled, KeyboardInterrupt):
             agent.control.request_cancel("user_cancelled")
             agent.control.reached_safe_point()
         else:

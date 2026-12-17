@@ -478,6 +478,8 @@ class InteractiveScreen:
         self._stop_armed_at: float | None = None
         # Set by the REPL to the agent's request_pause: Escape pauses, Ctrl+C stops.
         self.pause_handler: Any = None
+        # Set by the REPL to the agent's request_compaction: "/compact" typed during a turn is for the turn, not the next line.
+        self.compact_handler: Any = None
         self._language = "en"
         # The core's notice while the active session is one end_session closed;
         # it takes the input row's place and Enter opens a new session.
@@ -798,6 +800,10 @@ class InteractiveScreen:
                 ]
             )
             self._append_formatted(fragments)
+        handler = self.compact_handler
+        if value.lower() == "/compact" and handler is not None and not self._awaiting_input.is_set() and handler() == "queued":
+            self.invalidate()
+            return False
         # Wake the synchronous main loop only after validate_and_handle has
         # returned to prompt_toolkit.  That method appends history and resets
         # the buffer *after* this callback; putting immediately would let a

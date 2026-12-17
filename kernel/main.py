@@ -6376,6 +6376,43 @@ def main() -> None:
                     title="/context",
                     border_style="bright_cyan",
                 ))
+            if user_goal.lower() == "/compact" or user_goal.lower().startswith("/compact "):
+                from compaction_view import context_text, items_text
+                from kernel.agent.compaction_command import compact_between_turns
+
+                compact_args = user_goal.split()[1:]
+                if not compact_args:
+                    interactive_screen_pause = interactive_screen.pause_handler if interactive_screen is not None else None
+                    if interactive_screen is not None:
+                        # Esc stops the compaction: the REPL is away running it as it is for a turn.
+                        interactive_screen.pause_handler = agent.request_pause
+                    try:
+                        compact_between_turns(agent)
+                    finally:
+                        if interactive_screen is not None:
+                            interactive_screen.pause_handler = interactive_screen_pause
+                    continue
+                last = getattr(agent._ui, "last_compaction", None)
+                wanted = compact_args[1] if compact_args[0] == "context" and len(compact_args) == 2 else (last or {}).get("id", "")
+                if compact_args not in (["list"], ["context"]) and not (compact_args[0] == "context" and len(compact_args) == 2):
+                    console.print(_display_text(
+                        "Usage: /compact, /compact list, /compact context [id]. / "
+                        "Использование: /compact, /compact list, /compact context [id].",
+                        "yellow",
+                    ))
+                elif compact_args[0] == "list" and last is None or not wanted:
+                    console.print(_display_text(
+                        "Nothing to show: no compaction has finished in this window. / "
+                        "Показать нечего: в этом окне сжатие ещё не завершалось.",
+                        "yellow",
+                    ))
+                elif compact_args[0] == "list":
+                    console.print(Panel(Text(items_text(last)), title=f"/compact list {last['id']}", border_style="bright_cyan"))
+                else:
+                    shown, text = context_text(agent, wanted)
+                    console.print(Panel(Text(text), title=f"/compact context {wanted}", border_style="bright_cyan" if shown else "red"))
+                continue
+
                 continue
 
             if user_goal.lower() == "/diff":
@@ -6913,6 +6950,7 @@ Support:
                 console.print(
                     Text(
                         "Task failed safely: "
+                interactive_screen.compact_handler = agent.request_compaction
                         f"{safe_error}. You can retry or switch provider.",
                         style="red",
                     )

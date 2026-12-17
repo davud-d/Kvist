@@ -180,6 +180,9 @@ class TerminalBannerUI:
         # The model response whose words were already printed: a batch shares
         # one text across its calls and shows it once.
         self._said_batch = ""
+        # The last compaction that finished with changes, for /compact list.
+        self.last_compaction: dict | None = None
+        self._compaction_part = 0
 
     def attach_screen(self, screen: Any | None) -> None:
         """Route transient agent output through a persistent TUI screen.
@@ -700,6 +703,23 @@ class TerminalBannerUI:
     def debug_print(self, message: str) -> None:
         if self.verbose:
             print(sanitize_display_text(message))
+
+    def print_compaction(self, payload: dict) -> None:
+        """One short line per step of a compaction; ``/compact list`` shows what the last one cut.
+
+        The scrollback cannot grow a line in place, so progress is a line only when the surgeon moves on to the
+        next part (a compaction of one part says nothing between "started" and its end).
+        """
+        state = payload["state"]
+        if state == "finished" and payload.get("items"):
+            self.last_compaction = payload
+        if state == "progress":
+            if payload["parts"] < 2 or payload["part"] == self._compaction_part:
+                return
+            self._compaction_part = payload["part"]
+        else:
+            self._compaction_part = 0
+        (self.print_error if state == "failed" else self.print_result)(payload["message"])
 
     def print_context(self, context: dict) -> None:
         self._live_panel.context_tokens = max(0, int(context.get("context_tokens", 0)))

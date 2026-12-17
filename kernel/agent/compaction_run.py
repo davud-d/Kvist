@@ -210,7 +210,7 @@ def compacted(
             progress=life.progress,
         )
         smaller = apply(conversation, result, reason=reason)
-    except RunCancelled:
+    except (RunCancelled, KeyboardInterrupt):
         life.cancelled()
         raise
     except CompactionFailed as error:
