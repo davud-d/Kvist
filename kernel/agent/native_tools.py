@@ -335,10 +335,10 @@ ACTION_TOOLS.update({
         ("op",),
     ),
     "sessions": ToolSpec(
-        "Earlier conversations of this workspace: list them, search their messages (hits name the session and "
-        "event number), or read one in pages. Reading never switches the person's conversation.",
+        "Active: snapshot of neighboring Kvist runs. List, search or read saved workspace conversations "
+        "without switching sessions. Search hits name the session and event number.",
         {
-            "op": {"type": "string", "enum": ["list", "search", "read"]},
+            "op": {"type": "string", "enum": ["list", "active", "search", "read"]},
             "query": _STRING,
             "session": _STRING,
             "before": {"type": "integer", "minimum": 1, "description": "read: page back from this event number."},

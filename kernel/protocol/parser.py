@@ -71,7 +71,7 @@ SKILL_CALL = "skill_call"
 _SKILL_OPS = ("list", "attach", "detach", "read", "status", "scaffold", "check", "install")
 _MEMORY_OPS = MEMORY_OPERATIONS
 _MEMORY_BASES = ("observed", "inferred", "person")
-_SESSION_OPS = ("list", "search", "read")
+_SESSION_OPS = ("list", "active", "search", "read")
 _HELPER_OPS = ("start", "message", "update", "status", "wait", "inspect", "result", "stop")
 _HELPER_ROLES = ("reader", "coder", "devops", "universal")
 _SCHEDULE_OPS = ("add", "list", "update", "cancel", "pause", "resume")
@@ -762,7 +762,7 @@ def _optional_bool(args: dict[str, Any], key: str) -> None:
 
 def _validate_sessions(args: dict[str, Any]) -> None:
     op = _require_op(args, _SESSION_OPS)
-    if op == "list":
+    if op in {"list", "active"}:
         require_only_allowed_keys(args, {"op", "limit"})
         _optional_int(args, "limit", 1, 200)
     elif op == "search":

@@ -241,6 +241,7 @@ Type `/` to see the list. The common ones:
 | `/provider`, `/change-api`, `/models` | Provider, its key, the fast and smart models |
 | `/role`, `/effort`, `/style` | Role, reasoning effort (`false` to `max`), agent style |
 | `/session`, `/new`, `/resume` | Named sessions and continuing an interrupted run |
+| `/neighbors` | Show active Kvist tasks in the same folder or a direct ancestor or descendant, at any depth. Sibling folders stay separate. The local snapshot shows session titles, actions and up to eight recent changed paths. It neither reserves files nor protects Git commits. |
 | `/changes`, `/diff`, `/revert` | What the agent changed, and undoing it |
 | `/context`, `/status` | Context usage, state |
 | `/permissions` | Rules for commands (`allow`, `host` = outside the sandbox, `ask`, `deny`) and auto mode, where a second model answers approval questions (**not safe**); see [configuration](docs/configuration.md) |

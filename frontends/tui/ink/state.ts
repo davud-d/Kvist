@@ -501,7 +501,10 @@ const REPORT_LINES = 40
 
 function commandNotes(state: State, event: Extract<CoreEvent, { type: "command_result" }>): State {
   const effects = record(event.effects)
-  // A /changes report is file names and diffs, not a bilingual sentence.
+  // Preserve slashes and multilingual titles in workspace reports.
+  if (event.name === "neighbors") {
+    return push(state, id => ({ id, kind: "note", tone: "info", text: event.message }))
+  }
   const raw = event.name === "changes" ? event.message : englishOnly(event.message)
   let next = raw.trim() ? push(state, (id) => ({ id, kind: "note", tone: "info", text: clipText(raw, REPORT_LINES) })) : state
   const advisory = englishOnly(asText(effects.advisory)).trim()

@@ -696,7 +696,7 @@ def test_rate_offers_good_or_bad_and_files_the_session(home, agent_factory, monk
 def test_every_registered_command_has_a_handler_with_the_shared_signature():
     assert set(main.STDIO_COMMANDS) == {
         "role", "effort", "mode", "verbose", "style", "session", "export", "new", "rename", "models", "catalog",
-        "changes", "provider", "change-api", "del-provider", "full-reset", "settings-api",
+        "changes", "neighbors", "provider", "change-api", "del-provider", "full-reset", "settings-api",
         "strime", "headers", "revert", "bug", "feedback", "rate", "commit-message", "web-search-provider", "context", "memory", "doctor",
         "permissions", "machines", "remote", "update", "gmail", "telegram",
         "image-model", "name", "compact",

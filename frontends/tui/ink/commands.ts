@@ -20,6 +20,7 @@ export interface SlashCommand {
 export const COMMANDS: readonly SlashCommand[] = [
   { name: "help", route: "local", hint: "Show commands and keys" },
   { name: "new", route: "core", hint: "Start a new session (the current one is kept)" },
+  { name: "neighbors", route: "core", hint: "Show active Kvist tasks in overlapping workspaces" },
   { name: "session", route: "core", hint: "Pick a session, or /session <name> to switch" },
   { name: "export", route: "core", hint: "Import sessions from Claude Code, Codex, OpenCode, Cursor and others" },
   { name: "rename", route: "core", hint: "Set the active session's title by hand", needsArgument: true },

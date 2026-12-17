@@ -61,6 +61,7 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
     args = command.action.args
     return bool(self.skills.tool_readonly(str(args.get("skill")), str(args.get("tool"))))
 
+from kernel.agent import neighbors
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
 from kernel.llm.anthropic_wire import THINKING_KEY
@@ -336,6 +337,11 @@ _BLOCKED = _ActionOutcome()
 
 
 def run_loop(self, user_goal: str, start_step: int) -> str:
+    with neighbors.registered(self):
+        return _run_registered(self, user_goal, start_step)
+
+
+def _run_registered(self, user_goal: str, start_step: int) -> str:
     self._ui.start_live()
     self.executor.jobs.listener = UiJobListener(self._ui, on_finished=self._background_finished)
 
@@ -404,6 +410,8 @@ def run_loop(self, user_goal: str, start_step: int) -> str:
             _collect_image_note(self)
             _collect_schedule_note(self)
             _drain_inbox(self)
+            if self._state.presence:
+                self._state.presence.publish(self, "model")
             try:
                 if self._state.native_tools:
                     turn = _call_native_turn(self, user_goal, step)
@@ -1727,6 +1735,8 @@ def _prepare_action(self, user_goal: str, step: int, command: AgentCommand) -> b
     if _reject_exhausted_web_budget(self, user_goal, step, command):
         return False
 
+    if self._state.presence:
+        self._state.presence.publish(self, command.action.type)
     _note_run_context(
         self,
         action=command.action.description or command.action.type,

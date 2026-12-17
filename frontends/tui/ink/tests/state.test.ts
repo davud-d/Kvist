@@ -578,6 +578,14 @@ test("models and session effects reach the header; warnings become notes", () =>
   assert.deepEqual(notes(feed(hello, cmdResult({ name: "models", message: "Models updated.", effects: { warnings: ["Careful"] } }))), ["info:Models updated.", "warn:Careful"])
 })
 
+test("neighbors keeps all 50 titles including bilingual names", () => {
+  const report = Array.from({ length: 50 }, (_, i) => `Task ${i} / Задача`).join("\n")
+  const next = feed(hello, cmdResult({ name: "neighbors", message: report }))
+  const note = next.items.find(item => item.kind === "note")
+  assert.ok(note?.kind === "note")
+  assert.equal(note.text, report)
+})
+
 test("a /changes report is shown as it is and cut when long", () => {
   const report = Array.from({ length: 60 }, (_, i) => `M file${i}.py / x`).join("\n")
   const next = feed(hello, cmdResult({ name: "changes", message: report }))

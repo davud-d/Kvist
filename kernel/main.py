@@ -4596,6 +4596,13 @@ def _speaks_russian(agent) -> bool:
     return os.environ.get("LANG", "").lower().startswith("ru")
 
 
+def _stdio_neighbors(ctx: CommandContext) -> CommandResult:
+    from kernel.agent.neighbors import describe
+
+    agent = ctx.session.agent
+    return CommandResult(*describe(agent, _speaks_russian(agent)))
+
+
 def _stdio_context(ctx: CommandContext) -> CommandResult:
     from kernel.context.context_meter import context_usage, describe
 
@@ -5140,6 +5147,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "models": _stdio_models,
     "catalog": _stdio_catalog,
     "changes": _stdio_changes,
+    "neighbors": _stdio_neighbors,
     "context": _stdio_context,
     "compact": _stdio_compact,
     "memory": _stdio_memory,
@@ -6425,6 +6433,13 @@ def main() -> None:
                     title=f"Agent changes in this session ({session_name})",
                     border_style="bright_cyan",
                 ))
+                continue
+
+            if user_goal.lower() == "/neighbors":
+                from kernel.agent.neighbors import describe
+
+                ok, report = describe(agent, _speaks_russian(agent))
+                console.print(_display_text(report, "cyan" if ok else "yellow"))
                 continue
 
             if user_goal.lower() == "/status":

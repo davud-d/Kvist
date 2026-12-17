@@ -25,7 +25,7 @@ const fn command(name: &'static str, en: &'static str, ru: &'static str) -> Comm
     Command { name, en, ru, needs_argument: false }
 }
 
-pub const COMMANDS: [Command; 42] = [
+pub const COMMANDS: [Command; 43] = [
     command("help", "Show the commands", "Показать команды"),
     command("new", "Start a new session (the current one is kept)", "Начать новую сессию (текущая сохранится)"),
     command("session", "Pick a session, or /session <name> to switch", "Выбрать сессию или /session <имя>"),
@@ -40,6 +40,7 @@ pub const COMMANDS: [Command; 42] = [
     command("style", "Working style of the agent and the chat", "Стиль работы агента и чата"),
     command("name", "What Kvist calls you: /name, /name <name>, /name clear", "Как Kvist тебя зовёт: /name, /name <имя>, /name clear"),
     command("verbose", "Toggle verbose mode (on | off)", "Подробный режим (on | off)"),
+    command("neighbors", "Active Kvist tasks in overlapping workspaces", "Активные задачи Kvist в пересекающихся рабочих папках"),
     command("changes", "Files the agent changed, across sessions", "Файлы, которые изменил агент"),
     Command {
         needs_argument: true,

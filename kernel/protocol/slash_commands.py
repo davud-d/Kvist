@@ -61,6 +61,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         "Choose the web search provider and enter its API key",
         aliases=("web_search_provider", "websearch"),
     ),
+    SlashCommand("neighbors", "Show active Kvist tasks in this workspace and nested workspaces"),
     SlashCommand("session", "Create, switch or delete saved sessions"),
     SlashCommand("rename", "Set the active session's title by hand"),
     SlashCommand(

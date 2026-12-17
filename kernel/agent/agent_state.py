@@ -111,6 +111,7 @@ PLAN_APPROVED = "approved"
 
 @dataclass(slots=True)
 class RunState:
+    presence: Any = field(default=None, kw_only=True, repr=False, compare=False)
     current_agent_role: str = "coder"
     # Background-job output the model has not seen yet. Kept until a model call
     # succeeds so a retried request still carries it; ``job_note_sent`` is the
