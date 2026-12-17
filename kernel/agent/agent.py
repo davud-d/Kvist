@@ -49,7 +49,7 @@ from kernel.session.agent_logging import (
     save_session,
     store_session_title,
 )
-from kernel.agent import scheduled_report, trajectory
+from kernel.agent import chat_compaction, scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section
 from kernel.agent.permission_journal import PermissionJournal
@@ -93,7 +93,7 @@ from kernel.plan import end_session
 from kernel.session.change_journal import JournalUnavailableError, classify_pending_write, mark_request
 from kernel.session.durable_json import JsonStorageCorruptError, JsonStorageError
 from kernel.config.deps import detect_dependency_versions
-from kernel.agent.agent_state import AgentConfig, RunState
+from kernel.agent.agent_state import AgentConfig, RunCancelled, RunState
 from kernel.agent.agent_web import (
     append_known_version_to_query,
     contains_package_token,
@@ -1570,6 +1570,17 @@ class LocalAgent:
             "sent": self._chat_turn_message(user_goal, offer_tag=use_tag, earlier=self._chat_history),
         }
         self._chat_history.append(user_message)
+
+        # Close to the limit the surgeon cuts the history first (visibly: the compaction event); the trimming
+        # below still runs after it and is all that happens when the surgeon fails.
+        self._chat_answer_chunks = []
+        try:
+            if chat_compaction.compact_if_due(self):
+                # What was cut stays cut even when this turn fails or is stopped.
+                history_before = list(self._chat_history[:-1])
+        except (RunCancelled, KeyboardInterrupt) as error:
+            self._chat_history = history_before + [user_message, {"role": "assistant", "content": self._stopped_chat_reply()}]
+            raise ChatRequestCancelled from error
 
         # Re-trimmed so the runtime facts can't push the request over the hard input limit.
         wire_history = [_wire_message(message) for message in self._chat_history]

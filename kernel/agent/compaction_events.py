@@ -61,10 +61,12 @@ def allocate_id(agent: Any) -> str:
 class Life:
     """The events of one compaction, with the same id and the numbers they share."""
 
-    def __init__(self, agent: Any, compaction_id: str, reason: str) -> None:
+    def __init__(self, agent: Any, compaction_id: str, reason: str, *, chat: bool = False) -> None:
         self.agent = agent
         self.id = compaction_id
         self.reason = reason
+        # A chat reply's compaction: what happens when it fails is not about a run's tool output.
+        self.chat = chat
         self.ru = agent._state.response_language == "ru"
         self.began = time.monotonic()
         self._last_progress = 0.0
@@ -134,12 +136,25 @@ class Life:
         self.agent._ui.debug_print(f"[compaction] failed: {json.dumps(why, ensure_ascii=False)}")
         self._emit(
             "failed",
+            self._failed_text(why),
+            error=why,
+        )
+
+    def _failed_text(self, why: str) -> str:
+        if self.chat:
+            return (
+                f"Не удалось сжать разговор ({why}). Ответ продолжается; когда места не хватит, самые старые "
+                "сообщения будут обрезаны."
+                if self.ru
+                else f"The conversation could not be compacted ({why}). The reply goes on; when room runs out, "
+                "the oldest messages are cut instead."
+            )
+        return (
             f"Не удалось сжать разговор ({why}). Работа продолжается; когда места не хватит, старые выводы "
             "инструментов будут сокращены."
             if self.ru
             else f"The conversation could not be compacted ({why}). The run continues; when room runs out, "
-            "older tool output is shortened instead.",
-            error=why,
+            "older tool output is shortened instead."
         )
 
     def cancelled(self, message: str = "") -> None:

@@ -175,8 +175,12 @@ def _kind_text(item: Item) -> str:
     return "runtime message" if item.kind == "runtime" else item.kind
 
 
-def compaction_notice(result: CompactionResult, reason: str) -> str:
-    """What the main agent is told, once, where the compaction happened."""
+def compaction_notice(result: CompactionResult, reason: str, *, chat: bool = False) -> str:
+    """What the main agent is told, once, where the compaction happened.
+
+    A chat reply has no tools, so it cannot open the archive: *chat* says what the archive is for instead of
+    telling it to read the originals.
+    """
     why = _REASONS.get(reason, reason)
     folder = (result.archive_dir or ".kvist/compact") + "/"
     complete = (
@@ -184,6 +188,20 @@ def compaction_notice(result: CompactionResult, reason: str) -> str:
         if result.person_trimmed
         else "the person's messages are complete."
     )
+    if chat:
+        return (
+            "== context compacted ==\n"
+            f"reason: {why}\n"
+            f"before: {_k(result.tokens_before)} tokens · after: {_k(result.tokens_after)} tokens\n"
+            "\n"
+            "parts of this conversation were cut. a trimmed item is marked ✂ with a short note\n"
+            "and the path of its original. items judged irrelevant were removed whole and may\n"
+            f"have left no mark. the originals are archived on the person's disk in {folder}.\n"
+            "you cannot open files while you chat, so the notes are all you have of what was cut:\n"
+            "do not guess what they stand for. when an answer needs the exact words or output that\n"
+            "was cut, say so, and offer to look it up in a working turn, where the originals can be\n"
+            f"read. {complete}"
+        )
     return (
         "== context compacted ==\n"
         f"reason: {why}\n"

@@ -162,6 +162,7 @@ def compacted(
     tail: tuple[dict[str, Any], ...] = (),
     persist: Callable[[list[dict[str, Any]]], None] | None = None,
     compaction_id: str | None = None,
+    chat: bool = False,
 ) -> list[dict[str, Any]] | None:
     """Compact *messages* now; the new list, or None (failed or nothing to cut), with the person told.
 
@@ -169,6 +170,9 @@ def compacted(
     expects to find last); it is in the sizes, the context and the result, and since an answer follows *messages*
     the model has read all of them. ``persist(result)`` stores the
     result before the person is told it is done; a storage failure it raises is a failed compaction.
+
+    ``chat`` says the conversation is a chat reply's, whose model has no tools: the notice and the failure line
+    are written for that (``chat_compaction`` is the caller).
 
     ``RunCancelled`` is passed on after the person is told: Esc during the surgeon's calls stops the run as it
     does anywhere else, and the conversation is as it was.
@@ -181,7 +185,7 @@ def compacted(
     growth = int(limit * RETRY_GROWTH_SHARE)
     # Set first so that every way out below (a failure included) waits for the conversation to grow.
     state.compaction_next_at = before + growth
-    life = compaction_events.Life(agent, compaction_id or compaction_events.allocate_id(agent), reason)
+    life = compaction_events.Life(agent, compaction_id or compaction_events.allocate_id(agent), reason, chat=chat)
     if not (agent.config.compact_model or agent.config.fast_model):
         # Nothing to run the surgeon on: said once for the automatic kind (not at every attempt for the rest of
         # the run), always for a person who asked.
@@ -225,7 +229,7 @@ def compacted(
             compaction_id=life.id,
             working=not tail,
         )
-        smaller = apply(conversation, result, reason=reason)
+        smaller = apply(conversation, result, reason=reason, chat=chat)
     except (RunCancelled, KeyboardInterrupt):
         life.cancelled()
         raise

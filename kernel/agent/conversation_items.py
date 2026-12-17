@@ -74,6 +74,10 @@ _PERSON_STATUSES = ("answered", "no_interactive_user")
 # An argument shown in a call's label; longer ones are what the surgeon trims, not what names the call.
 _LABEL_ARGUMENT_CHARS = 80
 _STAGE = "stage"
+# A message may carry its own (head, request, tail) split (a chat message, whose request is the person's words
+# between the runtime's facts and the runtime's mentions). It counts only while the three still join back to
+# the content: a message the surgeon has since trimmed no longer matches its split and is read as one piece.
+SPLIT_KEY = "kvist_split"
 
 
 @dataclass(slots=True)
@@ -132,6 +136,13 @@ def split_turn_prompt(text: str) -> tuple[str, str, str] | None:
         return None
     step = steps[-1]
     return text[: task.start()], text[task.start() : step.start()], text[step.start() :]
+
+
+def _declared_split(message: dict[str, Any], content: str) -> tuple[str, str, str] | None:
+    declared = message.get(SPLIT_KEY)
+    if isinstance(declared, tuple) and len(declared) == 3 and "".join(declared) == content:
+        return declared
+    return None
 
 
 # ── tool output, as the surgeon reads it ────────────────────────────────────
@@ -338,7 +349,7 @@ class _Builder:
             label = source if isinstance(source, str) else "runtime message"
             self.add("runtime", label, content, _Slot("whole", index), pinned=unseen)
             return
-        prompt = split_turn_prompt(content)
+        prompt = _declared_split(message, content) or split_turn_prompt(content)
         if prompt is None:
             self.add("person", "the person's message", content, _Slot("whole", index), pinned=unseen)
             return
@@ -617,7 +628,7 @@ class _Applier:
             end += 1
         return end
 
-    def applied(self, reason: str) -> list[dict[str, Any]]:
+    def applied(self, reason: str, chat: bool) -> list[dict[str, Any]]:
         rebuilt = [self.rebuild(index) for index in range(len(self.messages))]
         here: dict[int, list[str]] = {}  # notes of messages that are gone, where they were
         after: dict[int, list[str]] = {}  # notes of messages that stay, after their results
@@ -645,15 +656,16 @@ class _Applier:
         place = len(out)
         while place > 0 and out[place - 1]["role"] == "user":
             place -= 1
-        out.insert(place, runtime_message(compaction_notice(self.result, reason), "compaction"))
+        out.insert(place, runtime_message(compaction_notice(self.result, reason, chat=chat), "compaction"))
         return [_without_thinking(message) for message in out]
 
 
-def apply(conversation: Conversation, result: CompactionResult, *, reason: str) -> list[dict[str, Any]]:
+def apply(conversation: Conversation, result: CompactionResult, *, reason: str, chat: bool = False) -> list[dict[str, Any]]:
     """The conversation with *result* applied, as a new list; the input's messages are not touched.
 
-    A result with no changes returns the messages as they were, with no notice.
+    A result with no changes returns the messages as they were, with no notice. *chat* writes the notice for a
+    model that has no tools (see ``compaction_notice``).
     """
     if not result.changes:
         return list(conversation.messages)
-    return _Applier(conversation, result).applied(reason)
+    return _Applier(conversation, result).applied(reason, chat)

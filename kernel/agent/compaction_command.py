@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """``/compact`` between turns: cut the conversation the next turn will replay.
 
+After a chat reply that is the chat history (``chat_compaction``); after a run it is the run's record, as follows.
+
 The next turn opens with the last run's record in the session's ``.native.jsonl`` (``agent_runtime._previous_native_turn``),
 and gives it up when the record does not end with an assistant message without calls whose text is the stored result.
 So the last answer is never cut and stays last: the compaction works on everything before it, the notice lands
@@ -13,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kernel.agent import compaction_events, compaction_run
+from kernel.agent import chat_compaction, compaction_events, compaction_run
 from kernel.agent.agent_runtime import _written_for_protocol
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.task_control import COMPLETED, PAUSED
@@ -58,6 +60,12 @@ def compact_between_turns(agent: Any, compaction_id: str | None = None) -> str:
 def _compact_last_run(agent: Any, compaction_id: str) -> None:
     history = agent._session_history
     previous = history[-1] if history and isinstance(history[-1], dict) else {}
+    if previous.get("role") == "chat":
+        # The next turn replays what the last one left: for a chat reply that is the chat history, not a run's record.
+        if not chat_compaction.compact_last_reply(agent, compaction_id):
+            _nothing(agent, compaction_id, "Nothing to compact: the last answer has no saved conversation to cut.",
+                     "Сжимать нечего: у последнего ответа нет сохранённого разговора.")
+        return
     run_id = previous.get("native_run_id")
     if not run_id:
         _nothing(agent, compaction_id, "Nothing to compact yet: there is no finished answer in this session.",
