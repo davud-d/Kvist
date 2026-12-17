@@ -241,8 +241,8 @@ def test_opencode_reads_both_schemas_and_skips_child_sessions(home, workspace):
 def test_file_uris_become_this_systems_paths(monkeypatch):
     monkeypatch.setattr(model, "url2pathname", nturl2path.url2pathname)
     assert model.file_uri_path("file:///D:/work/my%20app") == "D:\\work\\my app"
-    # Windows paths ignore case; its own url2pathname writes the drive letter in capitals.
-    assert model.file_uri_path("file:///d%3A/work") == "D:\\work"
+    # Windows paths ignore case; its own url2pathname may write the drive letter in capitals.
+    assert model.file_uri_path("file:///d%3A/work").lower() == "d:\\work"
     assert model.file_uri_path("file://server/share/app") == "\\\\server\\share\\app"
     assert model.file_uri_path("C:\\plain") == "C:\\plain"
 

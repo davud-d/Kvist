@@ -72,7 +72,7 @@ def test_compact_typed_during_a_turn_goes_to_the_turn_and_not_to_the_next_line()
 def test_the_context_is_read_through_the_core_and_a_bad_id_is_said_plainly(tmp_path):
     folder = tmp_path / ".kvist" / "compact" / "default" / "c1"
     folder.mkdir(parents=True)
-    (folder / "context.txt").write_text("── AGENT ──\nhello\n", encoding="utf-8")
+    (folder / "context.txt").write_text("── AGENT ──\nhello\n", encoding="utf-8", newline="\n")
     agent = SimpleNamespace(executor=SimpleNamespace(workspace=tmp_path), current_session="default")
 
     assert compaction_view.context_text(agent, "c1") == (True, "── AGENT ──\nhello\n")

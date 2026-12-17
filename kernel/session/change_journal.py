@@ -378,6 +378,9 @@ class _SafeChild:
         if not _HAS_DIR_FD:
             if self._create_parents:
                 self._parent_path.mkdir(parents=True, exist_ok=True)
+            elif not self._parent_path.is_dir():
+                # As where the folders are opened one by one: the caller decides whether to make them again.
+                raise JournalPathBindingError(self.relative_path)
             return self
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         root = os.open(self.workspace, flags)

@@ -252,7 +252,7 @@ def test_terminal_passes_ordinary_process_commands(tmp_path):
 def test_terminal_reads_its_own_chain(tmp_path):
     executor = TerminalExecutor(tmp_path)
 
-    if self_info._PROC.exists():
+    if (self_info._PROC / "self" / "stat").exists():  # FreeBSD may have a /proc of another kind
         assert executor.host_chain
         assert executor.host_chain[0].pid > 1
 

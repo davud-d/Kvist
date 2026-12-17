@@ -347,7 +347,7 @@ def test_the_suffix_the_runtime_wrote_after_a_block_survives_a_trim():
 
 def test_the_real_renderer_output_is_read_back(agent_factory, tmp_path):
     agent = agent_factory()
-    (tmp_path / "a.py").write_text(file_text(12), encoding="utf-8")
+    (tmp_path / "a.py").write_text(file_text(12), encoding="utf-8", newline="\n")
     data = agent.executor._read_file("a.py", 3, 8).data
     command = AgentCommand("inspect", Action("read_file", {"path": "a.py"}), call_id="c1")
     detail = agent._feedback_to_detail(command, {"ok": True, "data": data})

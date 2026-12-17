@@ -2,6 +2,7 @@
 """Preinstalled skills: installed at startup, upgraded with Kvist, never forced back on a person who removed them."""
 from __future__ import annotations
 
+import sys
 import pytest
 
 from kernel.plugins import skill_ops
@@ -133,6 +134,7 @@ def test_the_model_is_not_shown_skills_this_os_can_never_run(registry, monkeypat
     assert any(row["id"] == "browser" for row in manager.list_page("", 1, "en")["skills"])
 
 
+@pytest.mark.skipif(not sys.platform.startswith(("linux", "darwin", "win32")), reason="design and video are not offered here")
 def test_the_skill_a_request_needs_is_in_the_catalog_even_past_the_limit(registry, monkeypatch):
     from types import SimpleNamespace
 

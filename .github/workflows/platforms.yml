@@ -55,7 +55,8 @@ jobs:
     name: Python tests on ${{ matrix.label }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows takes 27 minutes for the default suite alone, and the slow tests come after it.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

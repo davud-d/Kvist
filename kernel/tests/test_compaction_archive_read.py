@@ -18,8 +18,8 @@ def workspace(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path_factory.mktemp("config")))
     folder = tmp_path / ".kvist" / "compact" / "s1" / "c1"
     folder.mkdir(parents=True)
-    (folder / "3.txt").write_text("#3 output · pytest\n\nline one\nline two\nline three\n", encoding="utf-8")
-    (folder / "index.txt").write_text("#3 output · pytest · trimmed · n\n", encoding="utf-8")
+    (folder / "3.txt").write_text("#3 output · pytest\n\nline one\nline two\nline three\n", encoding="utf-8", newline="\n")
+    (folder / "index.txt").write_text("#3 output · pytest · trimmed · n\n", encoding="utf-8", newline="\n")
     (tmp_path / ".kvist" / "sessions").mkdir()
     (tmp_path / ".kvist" / "sessions" / "s.json").write_text("{}", encoding="utf-8")
     adopt_kvist(tmp_path)

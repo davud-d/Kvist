@@ -1,6 +1,8 @@
 """The executors of a best-of run: staggered start, styles, events, child sessions, approvals, check, stop."""
 from __future__ import annotations
 
+import sys
+import shutil
 import copy
 import json
 import os
@@ -813,7 +815,9 @@ def test_executor_ids_are_e1_to_en():
 READ = ("type",) if os.name == "nt" else ("cat",)
 MISSING = ("findstr", "hello") if os.name == "nt" else ("grep", "hello")
 WHERE = ("pwd",)
-PYTHON = "python" if os.name == "nt" else "python3"
+# The BSDs install python3.12 and no python3.
+PYTHON = "python" if os.name == "nt" else next(
+    name for name in ("python3", f"python3.{sys.version_info.minor}") if shutil.which(name))
 
 
 def _shell(sandbox, command, **args):

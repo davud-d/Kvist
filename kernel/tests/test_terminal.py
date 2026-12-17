@@ -949,7 +949,7 @@ def test_unix_resource_limits_set_nproc(monkeypatch):
     assert calls[resource.RLIMIT_CPU] == (10, 10)
     assert calls[resource.RLIMIT_DATA] == (1024 * 1024 * 1024, 1024 * 1024 * 1024)
     # Capping address space breaks V8's WebAssembly reservations (tsx, fetch).
-    assert resource.RLIMIT_AS not in calls
+    assert getattr(resource, "RLIMIT_AS", None) not in calls  # OpenBSD has no such limit
 
 
 @requires_posix
@@ -1019,7 +1019,9 @@ def test_a_heavy_command_runs_without_the_cpu_file_and_memory_caps(tmp_path):
     capped = _shell_limits(executor, heavy=False).split()
     lifted = _shell_limits(executor, heavy=True).split()
 
-    assert capped[:3] != ["unlimited"] * 3 and lifted[:3] == ["unlimited"] * 3
+    # "unlimited", or the most the system itself allows (the BSDs cap a process's memory).
+    size = [float("inf") if value == "unlimited" else int(value) for value in (*capped[:3], *lifted[:3])]
+    assert all(high > low for low, high in zip(size[:3], size[3:], strict=True))
     # The fork brake stays, and the flag does not outlive its own run.
     assert lifted[3] == capped[3] != "unlimited"
     assert _shell_limits(executor, heavy=False).split() == capped

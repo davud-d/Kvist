@@ -7,6 +7,7 @@ import os
 import pytest
 
 from kernel.sandbox.executor import ExecutorError, SafeExecutor
+from kernel.session import change_journal
 from kernel.session.change_journal import revert_workspace
 
 requires_posix = pytest.mark.skipif(os.name != "posix", reason="symlinks and dir fds")
@@ -39,7 +40,11 @@ def _build_tree(root):
     (root / "keep.py").write_text("print('kept')\n")
 
 
-def test_a_text_only_folder_goes_and_revert_brings_it_back(tmp_path):
+# Without directory handles is how it runs on Windows.
+@pytest.mark.parametrize("dir_fds", [True, False])
+def test_a_text_only_folder_goes_and_revert_brings_it_back(tmp_path, monkeypatch, dir_fds):
+    if not dir_fds:
+        monkeypatch.setattr(change_journal, "_HAS_DIR_FD", False)
     _build_tree(tmp_path)
     executor = _executor(tmp_path, PersonGate(False))
 
@@ -48,7 +53,7 @@ def test_a_text_only_folder_goes_and_revert_brings_it_back(tmp_path):
     assert result.ok and result.data["folder"] and result.data["files"] == 2
     assert result.data["not_restorable"] == []
     assert not (tmp_path / "build").exists() and (tmp_path / "keep.py").exists()
-    restored = {item.path for item in revert_workspace(tmp_path) if item.action == "restored"}
+    restored = {item.path.replace("\\", "/") for item in revert_workspace(tmp_path) if item.action == "restored"}
     assert restored == {"build/lib/pkg/__init__.py", "build/notes.txt"}
     assert (tmp_path / "build" / "lib" / "pkg" / "__init__.py").read_text() == "VERSION = 1\n"
 
@@ -60,9 +65,9 @@ def test_a_binary_file_inside_needs_the_request_and_the_persons_yes(tmp_path):
 
     result = _executor(tmp_path, gate, "please remove the build folder")._delete_file("build")
 
-    assert result.ok and result.data["not_restorable"] == ["build/app.whl"]
+    assert result.ok and result.data["not_restorable"] == [os.path.join("build", "app.whl")]
     assert not (tmp_path / "build").exists()
-    assert gate.asked and "build/app.whl" in gate.asked[0]
+    assert gate.asked and os.path.join("build", "app.whl") in gate.asked[0]
 
 
 def test_without_a_request_nothing_inside_is_deleted(tmp_path):
