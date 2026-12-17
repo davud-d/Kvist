@@ -22,7 +22,7 @@ use crate::mascot;
 use crate::palette::Palette;
 use crate::stars::Field;
 use crate::slash::{self, Enter};
-use crate::state::{Ask, AskKind, Choice, Effect, Item, Session};
+use crate::state::{Ask, AskKind, Choice, Effect, Item, Session, count, text_of};
 use crate::strings::strings;
 use crate::term;
 use crate::typing::Typewriter;
@@ -72,10 +72,71 @@ struct Press {
     dragged: bool,
 }
 
+/// A long text read page by page from the core (`compaction_context`), as far as it has come.
+pub struct Paging {
+    pub id: String,
+    /// Characters of the text received so far: the offset the next page must start at.
+    loaded: usize,
+    /// Where the next page starts; `None` once the whole text is here.
+    next: Option<usize>,
+    /// A page has been asked for and has not come.
+    pub loading: bool,
+}
+
 pub struct Viewer {
     pub title: String,
     pub text: String,
     pub scroll: usize,
+    /// Set for the text a compaction left: loaded in pages, shown as plain text, not as a diff.
+    pub paging: Option<Paging>,
+    /// How many lines the text wrapped into and how many rows were shown, as of the last drawing.
+    pub shape: (usize, usize),
+    /// The text wrapped for a width, kept while neither changes: a long text is not wrapped again every frame.
+    pub wrapped: Option<(u16, usize, Vec<ratatui::text::Line<'static>>)>,
+}
+
+impl Viewer {
+    pub fn new(title: String, text: String) -> Viewer {
+        Viewer { title, text, scroll: 0, paging: None, shape: (0, 0), wrapped: None }
+    }
+
+    /// The text a compaction left, empty until its first page comes.
+    fn of_compaction(id: &str) -> Viewer {
+        let title = strings().compact_context_title.replace("{id}", id);
+        let paging = Paging { id: id.to_string(), loaded: 0, next: Some(0), loading: false };
+        Viewer { paging: Some(paging), ..Viewer::new(title, String::new()) }
+    }
+
+    /// A page (or the refusal) the core sent for this text; anything else is not for it.
+    fn take_page(&mut self, event: &Value) {
+        let Some(paging) = self.paging.as_mut() else { return };
+        if text_of(event, "id") != paging.id {
+            return;
+        }
+        paging.loading = false;
+        if event.get("ok").and_then(Value::as_bool) != Some(true) {
+            paging.next = None;
+            let failed = strings().compact_context_failed.replace("{why}", &crate::compaction::clean(&text_of(event, "error"), false));
+            self.text = if self.text.is_empty() { failed } else { format!("{}\n{failed}", self.text) };
+            return;
+        }
+        // Only the page that follows what is here: a reply to an earlier question is not added twice.
+        if count(event, "offset").map(|at| at as usize) != Some(paging.loaded) {
+            return;
+        }
+        let page = crate::compaction::clean(&text_of(event, "text"), true);
+        paging.loaded += text_of(event, "text").chars().count();
+        paging.next = count(event, "next_offset").map(|at| at as usize);
+        self.text.push_str(&page);
+    }
+
+    /// The offset of the next page when the person has scrolled close to what is loaded.
+    fn wants_page(&self) -> Option<usize> {
+        let paging = self.paging.as_ref()?;
+        let (lines, rows) = self.shape;
+        let near = self.scroll + rows.max(10) * 2 >= lines;
+        paging.next.filter(|_| !paging.loading && near)
+    }
 }
 
 pub struct App {
@@ -332,11 +393,13 @@ impl App {
             self.on_core(&event, now);
         }
         self.send_held(now);
+        self.fetch_page(now);
         self.follow_helper(now);
         if let Some(why) = gone {
             let log = self.core.as_ref().map(|c| c.log.display().to_string()).unwrap_or_default();
             self.core = None;
             self.session.busy = false;
+            self.session.abandon_compaction(strings().core_gone);
             let text = format!("{}: {why} ({log})", strings().core_gone);
             self.session.items.push(Item::Note { text: text.clone(), tone: crate::state::Tone::Error });
             self.session.revision += 1;
@@ -351,13 +414,17 @@ impl App {
             match effect {
                 Effect::Switched(name) => {
                     self.helpers = None;
+                    // The text a compaction left belongs to the session it was asked in.
+                    if self.viewer.as_ref().is_some_and(|viewer| viewer.paging.is_some()) {
+                        self.viewer = None;
+                    }
                     self.sidebar_scroll = Default::default();
                     self.layout_key = (u64::MAX, 0);
                     self.scroll = 0;
                     self.history = self.core.as_ref().map(|core| core.history(&name));
                 }
                 Effect::Toast(text, error) => self.toast(text, error, now),
-                Effect::View(title, text) => self.viewer = Some(Viewer { title, text, scroll: 0 }),
+                Effect::View(title, text) => self.viewer = Some(Viewer::new(title, text)),
             }
         }
         match event.get("type").and_then(Value::as_str) {
@@ -368,12 +435,41 @@ impl App {
             }
             Some("turn_end") => self.send_queued(now),
             Some("paths") => self.paths.answer(event),
+            Some("compaction_context") => {
+                if let Some(viewer) = self.viewer.as_mut() {
+                    viewer.take_page(event);
+                }
+            }
+            // What waited for a compaction between turns goes when it is over; during a turn, the turn's end sends it.
+            Some("compaction") if !self.session.compacting() && !self.session.busy => self.send_queued(now),
             _ => {}
         }
         // A relaunch elsewhere (§8g) is the launcher's to do.
         if let Some(choice) = event.get("effects").and_then(|e| e.get("relaunch")).and_then(Value::as_str) {
             self.write_switch(format!("space\n\n{choice}"), now);
         }
+    }
+
+    /// The next page of the open compaction text, once the person has scrolled near the end of what is here.
+    fn fetch_page(&mut self, now: Instant) {
+        let Some(viewer) = self.viewer.as_mut() else { return };
+        let Some(offset) = viewer.wants_page() else { return };
+        let Some(paging) = viewer.paging.as_mut() else { return };
+        paging.loading = true;
+        let request = json!({"type": "compaction_context", "id": paging.id, "offset": offset});
+        self.send(&request, now);
+    }
+
+    /// A click on "Read what the context holds now": opens the text and asks for its first page.
+    fn open_context(&mut self, index: usize, now: Instant) {
+        // Over a helper's session the block belongs to that helper's own context, which the core does not serve.
+        if !self.session.reads_context || self.helpers.as_ref().is_some_and(|h| h.child.is_some()) {
+            return;
+        }
+        let Some(Item::Compaction(block)) = self.session.items.get(index) else { return };
+        let id = block.id.clone();
+        self.viewer = Some(Viewer::of_compaction(&id));
+        self.fetch_page(now);
     }
 
     /// Shows a session's journal: the events go through the same `apply` as live ones.
@@ -731,6 +827,7 @@ impl App {
     pub(crate) fn click(&mut self, hit: Hit, now: Instant) {
         match hit {
             Hit::Item(index) => self.toggle(index, now),
+            Hit::Context(index) => self.open_context(index, now),
             Hit::Helper(row) => self.open_listed(row, now),
             Hit::Helpers => self.toggle_helpers(),
             Hit::Leave => self.leave_helpers(),
@@ -788,6 +885,10 @@ impl App {
                 *open = !*open;
                 None
             }
+            Some(Item::Compaction(block)) => {
+                block.open = block.foldable() && !block.open;
+                None
+            }
             Some(Item::Agent(agent)) => Some(agent.session.clone()),
             Some(Item::Ended { session, .. }) => Some(session.clone()),
             _ => return,
@@ -805,7 +906,7 @@ impl App {
         } else {
             file.patches.join("\n")
         };
-        self.viewer = Some(Viewer { title: file.path.clone(), text, scroll: 0 });
+        self.viewer = Some(Viewer::new(file.path.clone(), text));
     }
 
     pub(crate) fn on_key(&mut self, key: KeyEvent, now: Instant) {
@@ -968,7 +1069,7 @@ impl App {
     /// level shows at once, so quick presses add up; the core's answer confirms or corrects it.
     fn step_effort(&mut self, up: bool, now: Instant) {
         // The core takes commands between turns only.
-        if self.session.busy {
+        if self.session.busy || self.session.compacting() {
             return self.toast(strings().effort_busy.to_string(), true, now);
         }
         // "persistent" is costly and unattended: chosen with /effort, never reached by stepping.
@@ -1029,7 +1130,8 @@ impl App {
     /// Esc: while a turn runs, the second press stops it; otherwise the second press on a filled
     /// message clears it, so one Esc never loses what was written.
     fn escape(&mut self, now: Instant) {
-        if self.session.busy {
+        // A compaction between turns is stopped like a turn: the core's `cancel` ends it with a `cancelled` event.
+        if self.session.busy || self.session.compacting() {
             self.clear_at = None;
             return self.stop(now);
         }
@@ -1048,7 +1150,7 @@ impl App {
 
     /// Esc once arms the stop; Esc again within a few seconds stops the turn and all it started.
     fn stop(&mut self, now: Instant) {
-        if !self.session.busy {
+        if !self.session.busy && !self.session.compacting() {
             return;
         }
         if self.stop_armed(now) {
@@ -1181,8 +1283,9 @@ impl App {
                 return;
             }
         }
-        // The core runs what it has queued even after a stop, so the message waits here for the turn to end.
-        if self.session.busy {
+        // The core runs what it has queued even after a stop, so the message waits here for the turn to end
+        // (or for the compaction between turns: the core would hold it too, but then the person could not take it back).
+        if self.session.busy || self.session.compacting() {
             self.queued.push(text);
             return;
         }
@@ -1323,16 +1426,25 @@ impl App {
     }
 }
 
+/// The commands the manifest says this core carries out (`via: "core"`), with the description the list shows.
+fn served_commands(manifest: &Value) -> Vec<(String, String)> {
+    let field = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let all = manifest.get("slash_commands").and_then(Value::as_array).cloned().unwrap_or_default();
+    all.iter()
+        .filter(|entry| field(entry, "via") == "core")
+        // The manifest's description is English only; /compact has a plain one in both languages here.
+        .map(|entry| match field(entry, "name") {
+            name if name == "compact" => (name, strings().compact_menu.to_string()),
+            name => (name, field(entry, "description")),
+        })
+        .collect()
+}
+
 /// The core names the commands it carries out (`via: "core"`) and the plugins; the list offers those.
 fn take_manifest(manifest: &Value) {
     let list = |key: &str| manifest.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
     let field = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    let core: Vec<(String, String)> = list("slash_commands")
-        .iter()
-        .filter(|entry| field(entry, "via") == "core")
-        .map(|entry| (field(entry, "name"), field(entry, "description")))
-        .collect();
-    slash::set_core(&core);
+    slash::set_core(&served_commands(manifest));
     let plugins: Vec<(String, String)> = list("plugin_commands").iter().map(|entry| (field(entry, "name"), field(entry, "description"))).collect();
     slash::set_plugins(&plugins);
 }
@@ -1689,6 +1801,142 @@ mod tests {
         assert_eq!(app.scroll, 0);
         app.mouse_down(files.x, files.y, now);
         assert_eq!(app.viewer.as_ref().unwrap().title, "path1");
+    }
+
+    /// A running compaction between turns, as the core's events leave the screen.
+    fn compacting_app() -> App {
+        let mut app = app();
+        app.session.apply(&json!({"type": "compaction", "id": "c1", "state": "started", "tokens_before": 90_000, "limit": 128_000}), Instant::now(), false);
+        app
+    }
+
+    #[test]
+    fn esc_twice_stops_a_compaction_between_turns_too() {
+        let now = Instant::now();
+        let mut app = compacting_app();
+        assert!(!app.session.busy && app.session.compacting());
+        app.on_key(key(KeyCode::Esc), now);
+        assert!(app.stop_armed(now), "the first Esc arms the stop, as during a turn");
+        app.on_key(key(KeyCode::Esc), now);
+        assert!(!app.stop_armed(now), "the second one stops it");
+        assert!(app.live_toasts(now).iter().any(|t| t.text == strings().core_gone), "a `cancel` was sent (there is no core in a test to take it)");
+        let idle = &mut App::new(Palette::new(crate::palette::Depth::True), now);
+        idle.on_key(key(KeyCode::Esc), now);
+        assert!(!idle.stop_armed(now), "nothing runs, nothing to stop");
+    }
+
+    #[test]
+    fn a_message_during_a_compaction_waits_and_goes_when_it_ends() {
+        let now = Instant::now();
+        let mut app = compacting_app();
+        app.input.set("and then run the tests");
+        app.on_key(key(KeyCode::Enter), now);
+        assert_eq!((app.queued.len(), app.session.busy), (1, false), "it waits and does not start a turn");
+        assert!(!app.session.items.iter().any(|item| matches!(item, Item::User(_))));
+        app.on_core(&json!({"type": "compaction", "id": "c1", "state": "progress", "part": 1, "parts": 2, "tokens": 5, "cuts": 0}), now);
+        assert_eq!(app.queued.len(), 1, "a compaction that goes on holds it");
+        app.on_core(&json!({"type": "compaction", "id": "c1", "state": "finished", "message": "m", "tokens_before": 9, "tokens_after": 5, "changed": 1, "cost_usd": null, "seconds": 3.0, "items": []}), now);
+        assert!(app.queued.is_empty() && app.session.busy, "it is sent once the compaction is over");
+        assert!(matches!(app.session.items.last(), Some(Item::User(text)) if text == "and then run the tests"));
+    }
+
+    #[test]
+    fn a_compaction_during_a_turn_leaves_the_queue_to_the_turns_end() {
+        let now = Instant::now();
+        let mut app = app();
+        app.session.apply(&json!({"type": "user", "text": "build it"}), now, false);
+        app.input.set("then test it");
+        app.on_key(key(KeyCode::Enter), now);
+        app.on_core(&json!({"type": "compaction", "id": "c1", "state": "queued"}), now);
+        app.on_core(&json!({"type": "compaction", "id": "c1", "state": "cancelled", "message": "stopped"}), now);
+        assert_eq!(app.queued.len(), 1, "the turn is still running");
+        app.on_core(&json!({"type": "turn_end"}), now);
+        assert!(app.queued.is_empty());
+    }
+
+    #[test]
+    fn a_stopped_compaction_gives_the_waiting_message_back() {
+        let now = Instant::now();
+        let mut app = compacting_app();
+        app.input.set("wait for me");
+        app.on_key(key(KeyCode::Enter), now);
+        app.on_key(key(KeyCode::Esc), now);
+        app.on_key(key(KeyCode::Esc), now);
+        assert_eq!((app.input.text.as_str(), app.queued.len()), ("wait for me", 0));
+        app.on_core(&json!({"type": "compaction", "id": "c1", "state": "cancelled", "message": "stopped"}), now);
+        assert!(!app.session.busy, "a stopped compaction sends nothing by itself");
+    }
+
+    fn finished_app() -> App {
+        let mut app = app();
+        let now = Instant::now();
+        app.on_core(&json!({"type": "manifest", "compaction_context": true}), now);
+        app.on_core(&json!({"type": "compaction", "id": "c3", "state": "finished", "message": "m", "tokens_before": 9000, "tokens_after": 4000, "changed": 1, "cost_usd": 0.01, "seconds": 5.0,
+            "items": [{"number": 1, "kind": "output", "label": "a", "state": "dropped", "tokens_before": 5000, "tokens_after": 0, "note": "n", "archive": "x"}]}), now);
+        app
+    }
+
+    #[test]
+    fn the_context_text_opens_from_the_unfolded_block_and_comes_page_by_page() {
+        let now = Instant::now();
+        let mut app = finished_app();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let head = hit_of(&app, Hit::Item(0)).expect("the folded line is clickable");
+        app.mouse_down(head.x + 1, head.y, now);
+        app.mouse_up(head.x + 1, head.y, now);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let open = hit_of(&app, Hit::Context(0)).expect("the unfolded block offers the text");
+        app.click(Hit::Context(0), now);
+        assert!(app.viewer.as_ref().is_some_and(|v| v.title == "Context after c3" && v.paging.as_ref().is_some_and(|p| p.loading)), "{open:?}");
+        app.on_core(&json!({"type": "compaction_context", "id": "c3", "ok": true, "text": "══ You ══\n- a list item\n", "offset": 0, "next_offset": 24, "total": 60}), now);
+        let viewer = app.viewer.as_mut().unwrap();
+        assert_eq!(viewer.text, "══ You ══\n- a list item\n");
+        assert!(viewer.paging.as_ref().is_some_and(|p| !p.loading));
+        viewer.shape = (30, 20);
+        viewer.scroll = 25;
+        assert_eq!(viewer.wants_page(), Some(24), "scrolled near the end with more to come");
+        viewer.scroll = 0;
+        viewer.shape = (500, 20);
+        assert_eq!(viewer.wants_page(), None, "far from the end nothing is asked");
+        viewer.shape = (30, 20);
+        viewer.take_page(&json!({"type": "compaction_context", "id": "c3", "ok": true, "text": "again", "offset": 0, "next_offset": 5, "total": 5}));
+        assert_eq!(viewer.text, "══ You ══\n- a list item\n", "a page that is not the next one is not added twice");
+        let before = viewer.text.clone();
+        viewer.take_page(&json!({"type": "compaction_context", "id": "other", "ok": true, "text": "x", "offset": 24, "next_offset": null, "total": 25}));
+        assert_eq!(viewer.text, before, "another compaction's page is ignored");
+        viewer.take_page(&json!({"type": "compaction_context", "id": "c3", "ok": true, "text": "last\u{1b}[0m", "offset": 24, "next_offset": null, "total": 28}));
+        assert!(viewer.text.ends_with("last[0m") && viewer.wants_page().is_none(), "{:?}", viewer.text);
+    }
+
+    #[test]
+    fn a_refused_context_text_says_why_and_a_missing_flag_offers_nothing() {
+        let now = Instant::now();
+        let mut app = finished_app();
+        app.click(Hit::Context(0), now);
+        app.on_core(&json!({"type": "compaction_context", "id": "c3", "ok": false, "error": "no such compaction in this session"}), now);
+        assert!(app.viewer.as_ref().is_some_and(|v| v.text == "The text cannot be shown: no such compaction in this session"));
+        app.viewer = None;
+        app.session.reads_context = false;
+        app.click(Hit::Context(0), now);
+        assert!(app.viewer.is_none(), "without the manifest's flag the core is never asked");
+    }
+
+    #[test]
+    fn switching_the_session_closes_the_text_of_the_old_ones_compaction() {
+        let now = Instant::now();
+        let mut app = finished_app();
+        app.click(Hit::Context(0), now);
+        app.on_core(&json!({"type": "session", "session": "other"}), now);
+        assert!(app.viewer.is_none());
+    }
+
+    #[test]
+    fn compact_is_listed_with_a_plain_description_whatever_the_manifest_says() {
+        let manifest = json!({"slash_commands": [
+            {"name": "compact", "description": "Cut the conversation down", "via": "core"},
+            {"name": "diff", "description": "Show"}, {"name": "role", "description": "Role", "via": "core"}]});
+        assert_eq!(served_commands(&manifest), [("compact".to_string(), strings().compact_menu.to_string()), ("role".to_string(), "Role".to_string())]);
     }
 
     fn key(code: KeyCode) -> KeyEvent {

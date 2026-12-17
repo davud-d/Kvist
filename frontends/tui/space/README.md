@@ -82,6 +82,21 @@ editing the text or pressing Esc takes that Enter back.
   A session opened again whose journal names no end for a helper (Kvist was
   killed while it worked, or the journal is from an older Kvist) says `outcome
   not recorded` for it; its own session still shows everything it did.
+- **Compaction** (`/compact`, or on its own when a request reaches 90% of the context
+  limit): one block in the conversation for the whole compaction, updated in place. While
+  it runs it says what is going on, the part and the size so far, and a clock that ticks
+  (the core knows no percentage, so none is shown; it takes 10-40 seconds, up to minutes).
+  When it is over it is one quiet line, `✓ Context compacted 78k → 40k · 9 cut · $0.02 ·
+  36s ▸` (an unknown price is left out; nothing to cut, a failure and a stop are one
+  honest line each). A click unfolds it: every item of the conversation in order, a run of
+  kept ones as `= 12 kept · 3k`, a cut one as `~ trimmed` or `− dropped` with its size
+  before and after and the cheap model's note under it (the marks and words say it as
+  well as the colour, so a console or a monochrome terminal reads it too). `› Read what
+  the context holds now` opens the text the model holds now in the scrollable viewer,
+  loaded page by page as you scroll (only when the core offers it). Esc twice stops a
+  compaction between turns, and a message written meanwhile waits, as during a turn. The
+  side panel's context figure follows the cut, and a reopened session shows the same
+  block, folded.
 - **The side panel** (from 110 columns): the session's title and model; the
   money spent by the whole session so far, every call summed with the cache
   priced at its own rate (`≈` when a call was estimated or had no price), and
@@ -199,7 +214,7 @@ because the console's backgrounds are the 8 dark colours only.
 | ↑ ↓ | rows of the message; on the first / last row to its start / end; pressed again there, earlier / later messages |
 | `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
 | Shift+↑ / Shift+↓ | reasoning effort one level up / down (between turns) |
-| Esc Esc | stop the turn; a message written meanwhile (it waits for the turn to end) comes back into the input, unsent |
+| Esc Esc | stop the turn, or a compaction between turns; a message written meanwhile (it waits for the turn to end) comes back into the input, unsent |
 | ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |

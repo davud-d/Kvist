@@ -27,11 +27,13 @@ pub struct Row {
     pub target: Option<usize>,
     /// The first span is a spinner to turn while drawing.
     pub spin: bool,
+    /// A click on this row opens the text the context holds (a compaction's), not the item itself.
+    pub context: bool,
 }
 
 impl Row {
     fn plain(line: Line<'static>) -> Row {
-        Row { line, x: 0, fill: None, target: None, spin: false }
+        Row { line, x: 0, fill: None, target: None, spin: false, context: false }
     }
 
     fn blank() -> Row {
@@ -79,6 +81,7 @@ pub fn layout(session: &Session, width: u16, palette: &Palette) -> Vec<Row> {
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
             Item::Ended { role, task, state, .. } => ended_row(&mut rows, index, role, task, *state, width, palette),
             Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
+            Item::Compaction(block) => crate::compaction::rows(&mut rows, index, block, width, palette, session.reads_context),
             Item::Aside { text, .. } => aside(&mut rows, text, width, palette),
         }
         previous = Some(item);
@@ -97,13 +100,13 @@ fn bubble(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette, ground
     let outer = (inner + 4) as u16;
     let x = width.saturating_sub(outer);
     let edge = Style::default().fg(ground);
-    rows.push(Row { line: Line::from(Span::styled("▄".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
+    rows.push(Row { line: Line::from(Span::styled("▄".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false, context: false });
     for line in lines {
         let mut spans = vec![Span::styled("  ", style)];
         spans.extend(line.spans);
-        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, ground)), target: None, spin: false });
+        rows.push(Row { line: Line::from(spans), x, fill: Some((outer, ground)), target: None, spin: false, context: false });
     }
-    rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false });
+    rows.push(Row { line: Line::from(Span::styled("▀".repeat(usize::from(outer)), edge)), x, fill: None, target: None, spin: false, context: false });
 }
 
 /// A command the person typed after "!": a terminal's line rather than a bubble, across the column on a raised
@@ -113,7 +116,7 @@ fn shell_line(rows: &mut Vec<Row>, command: &str, width: u16, palette: &Palette)
     let mark = (" ! ".to_string(), ground.fg(palette.shell).add_modifier(Modifier::BOLD));
     let text = (command.trim().to_string(), ground.fg(palette.white));
     for line in wrap(&[text], usize::from(width.saturating_sub(1)), &[mark], &[("   ".into(), ground)]) {
-        rows.push(Row { line, x: 0, fill: Some((width, palette.raised)), target: None, spin: false });
+        rows.push(Row { line, x: 0, fill: Some((width, palette.raised)), target: None, spin: false, context: false });
     }
 }
 
@@ -146,7 +149,7 @@ fn typed_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palett
         let lead = if first { hook.clone() } else { pad.clone() };
         first = false;
         for (n, line) in wrap(&[(markdown::keep_indent(&text), style)], usize::from(width), &[lead], std::slice::from_ref(&pad)).into_iter().enumerate() {
-            rows.push(Row { line, x: 0, fill: None, target: if n == 0 { target } else { None }, spin: false });
+            rows.push(Row { line, x: 0, fill: None, target: if n == 0 { target } else { None }, spin: false, context: false });
         }
     };
     if earlier > 0 {
@@ -163,7 +166,7 @@ fn typed_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palett
     if running {
         // The spinner stands where the next line will come, so a command that prints nothing still shows it works.
         let x = if first { 2 } else { 4 };
-        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinners[0][0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true });
+        rows.push(Row { line: Line::from(Span::styled(format!("{} ", g.spinners[0][0]), Style::default().fg(palette.shell))), x, fill: None, target: None, spin: true, context: false });
         return;
     }
     if lines.is_empty() && tool.run == Run::Done {
@@ -189,7 +192,7 @@ fn aside(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette) {
     rows.extend(markdown::render_with_label(text, width, palette, base, Some("· summary")).into_iter().map(Row::plain));
 }
 
-fn note(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palette) {
+pub(crate) fn note(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, palette: &Palette) {
     let (prefix, style) = match tone {
         Tone::Error => (format!("{} ", glyphs().error), Style::default().fg(palette.white).add_modifier(Modifier::BOLD)),
         _ => (String::new(), Style::default().fg(palette.gray)),
@@ -205,7 +208,7 @@ fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, 
     let bar = (format!("{} ", glyphs().thought), Style::default().fg(palette.faint));
     let head = match seconds {
         None => {
-            rows.push(Row { line: Line::from(vec![Span::styled("⠋ ", muted), Span::styled(s.thinking, muted)]), x: 0, fill: None, target: Some(index), spin: true });
+            rows.push(Row { line: Line::from(vec![Span::styled("⠋ ", muted), Span::styled(s.thinking, muted)]), x: 0, fill: None, target: Some(index), spin: true, context: false });
             // The last few lines of the thought as it is written.
             // The headings are shown on the line above, one at a time.
             let body: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && heading(l).is_none()).collect();
@@ -221,7 +224,7 @@ fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, 
     };
     let marker = if text.trim().is_empty() { String::new() } else { format!(" {}", if open { glyphs().opened } else { glyphs().closed }) };
     let target = (!text.trim().is_empty()).then_some(index);
-    rows.push(Row { line: Line::from(vec![Span::styled(bar.0.clone(), bar.1), Span::styled(format!("{head}{marker}"), muted)]), x: 0, fill: None, target, spin: false });
+    rows.push(Row { line: Line::from(vec![Span::styled(bar.0.clone(), bar.1), Span::styled(format!("{head}{marker}"), muted)]), x: 0, fill: None, target, spin: false, context: false });
     if !open {
         return;
     }
@@ -270,7 +273,7 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette
     let flat: Vec<(String, Style)> = first.spans.iter().skip(1).map(|s| (s.content.to_string(), s.style)).collect();
     let lines = wrap(&flat, usize::from(width), &[(format!("{icon} "), text_style)], &[("  ".into(), text_style)]);
     for (n, line) in lines.into_iter().enumerate() {
-        rows.push(Row { line, x: 0, fill: None, target: has_more.then_some(index), spin: n == 0 && running });
+        rows.push(Row { line, x: 0, fill: None, target: has_more.then_some(index), spin: n == 0 && running, context: false });
     }
     // A running command shows its last lines as they come.
     if running && !tool.output.trim().is_empty() && !tool.open {
@@ -335,13 +338,13 @@ fn agent_rows(rows: &mut Vec<Row>, index: usize, agent: &Agent, width: u16, pale
     let title = format!("{} {} {} {}", titlecase(&agent.role), s.task, g.dash, agent.task.lines().next().unwrap_or(""));
     let lines = wrap(&[(title, main)], usize::from(width), &[(format!("{icon} "), main)], &[("  ".into(), main)]);
     for (n, line) in lines.into_iter().enumerate() {
-        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: n == 0 && running });
+        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: n == 0 && running, context: false });
     }
     let detail = Style::default().fg(palette.gray);
     let prefix = format!("  {} ", g.nested);
     let pad = " ".repeat(prefix.width());
     for line in wrap(&[(under_task(agent), detail)], usize::from(width), &[(prefix, detail)], &[(pad, detail)]) {
-        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false });
+        rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: false });
     }
 }
 
@@ -380,7 +383,7 @@ fn ended_row(rows: &mut Vec<Row>, index: usize, role: &str, task: &str, state: H
     let room = usize::from(width).saturating_sub(head.width());
     let rest = fit(&format!(" · {}", task.lines().next().unwrap_or("")), room, false);
     let line = Line::from(vec![Span::styled(head, Style::default().fg(color)), Span::styled(rest, Style::default().fg(palette.gray))]);
-    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false });
+    rows.push(Row { line, x: 0, fill: None, target: Some(index), spin: false, context: false });
 }
 
 #[cfg(test)]

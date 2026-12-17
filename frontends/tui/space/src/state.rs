@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+pub use crate::compaction::Compaction;
+
 /// Steps that end a turn rather than work; their words come with `final`.
 const ENDINGS: [&str; 4] = ["final_answer", "report_to_user", "refuse", "end_session"];
 
@@ -93,6 +95,8 @@ pub enum Item {
     /// OpenCode's notice that a background subagent is over, where the conversation stood then.
     Ended { session: String, role: String, task: String, state: HelperState },
     Note { text: String, tone: Tone },
+    /// A compaction of the context, one block for its whole life (`compaction` events of one id).
+    Compaction(Compaction),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -189,6 +193,8 @@ pub struct Session {
     pub commands: Vec<String>,
     pub closed: Option<String>,
     pub ready: bool,
+    /// The core's manifest says it serves `compaction_context`: the text the context holds can be opened.
+    pub reads_context: bool,
     /// The early `hello` of a foreign `.kvist` had no session: the first `session` event only names it, and what the
     /// person typed while the question was open stays on the screen.
     state_pending: bool,
@@ -212,11 +218,11 @@ pub enum Effect {
 /// What a notice can show: four lines of forty cells.
 const TOAST_CHARS: usize = 160;
 
-fn text_of(value: &Value, key: &str) -> String {
+pub(crate) fn text_of(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn count(value: &Value, key: &str) -> Option<u64> {
+pub(crate) fn count(value: &Value, key: &str) -> Option<u64> {
     value.get(key).and_then(Value::as_u64)
 }
 
@@ -284,7 +290,8 @@ impl Session {
         self.note_talking(event);
         match event.get("type").and_then(Value::as_str).unwrap_or("") {
             "hello" => self.hello(event),
-            "manifest" => {}
+            "manifest" => self.reads_context = event.get("compaction_context").and_then(Value::as_bool) == Some(true),
+            "compaction" => self.compaction(event, now),
             "user" if !text("text").is_empty() => {
                 self.items.push(Item::User(text("text")));
                 self.start_turn(now);
@@ -804,6 +811,11 @@ impl Session {
             self.title = title.to_string();
         }
         let message = crate::core::localized(&text_of(event, "message"), russian).trim().to_string();
+        // A compaction tells its own story as a block; the result line repeats it. A refusal is not repeated anywhere.
+        let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        if ok && text_of(event, "name") == "compact" {
+            return Vec::new();
+        }
         if effects.get("cancelled").and_then(Value::as_bool) == Some(true) || message.is_empty() {
             return Vec::new();
         }
@@ -811,8 +823,43 @@ impl Session {
         if message.contains('\n') || message.chars().count() > TOAST_CHARS {
             return vec![Effect::View(format!("/{}", text_of(event, "name")), message)];
         }
-        let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
         vec![Effect::Toast(message, !ok)]
+    }
+
+    /// A compaction is under way (asked for or running): the person can stop it, and a message waits for it.
+    pub fn compacting(&self) -> bool {
+        self.items.iter().rev().any(|item| matches!(item, Item::Compaction(block) if block.running()))
+    }
+
+    /// The `compaction` events of one id keep one block, which they update in place.
+    fn compaction(&mut self, event: &Value, now: Instant) {
+        let id = text_of(event, "id");
+        if id.is_empty() {
+            return;
+        }
+        let at = match self.items.iter().rposition(|item| matches!(item, Item::Compaction(block) if block.id == id)) {
+            Some(at) => at,
+            None => {
+                self.items.push(Item::Compaction(Compaction::new(id)));
+                self.items.len() - 1
+            }
+        };
+        let Item::Compaction(block) = &mut self.items[at] else { return };
+        block.apply(event, now);
+        // The core sends no `context` after a cut: until the next request the figure is what the cut left.
+        if block.cut() {
+            self.context = (block.tokens_after, if block.limit > 0 { block.limit } else { self.context.1 });
+        }
+    }
+
+    /// The core is gone: a compaction it was running will never end.
+    pub fn abandon_compaction(&mut self, why: &str) {
+        for item in &mut self.items {
+            if let Item::Compaction(block) = item {
+                block.abandon(why);
+            }
+        }
+        self.revision += 1;
     }
 
     /// `/name args` for the core, when it serves that command.

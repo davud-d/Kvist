@@ -34,6 +34,8 @@ pub enum Hit {
     Item(usize),
     /// Show a file's changes.
     File(usize),
+    /// Open the text the context holds after the compaction at this conversation item.
+    Context(usize),
     /// A dialog's choice.
     Choice(usize),
     Yes,
@@ -197,6 +199,15 @@ fn retype(writer: &mut Typewriter, session: &Session, palette: &Palette, target:
     label.content = shown.to_string().into();
     if bright {
         label.style = Style::default().fg(palette.white).add_modifier(Modifier::BOLD);
+    }
+}
+
+/// The clock of a compaction still running, put in the last span of its title while drawing.
+fn tick(session: &Session, target: Option<usize>, line: &mut Line, now: Instant) {
+    let Some(Item::Compaction(block)) = target.and_then(|index| session.items.get(index)) else { return };
+    let Some(since) = block.since.filter(|_| block.running()) else { return };
+    if let Some(clock) = line.spans.last_mut() {
+        clock.content = format!("  {}", chat::duration(now.saturating_duration_since(since).as_secs_f64())).into();
     }
 }
 
@@ -416,6 +427,7 @@ impl App {
             {
                 first.content = format!("{spin} ").into();
                 retype(&mut self.typewriter, helpers::shown(&self.session, &self.helpers), &self.palette, row.target, &mut line, now);
+                tick(helpers::shown(&self.session, &self.helpers), row.target, &mut line, now);
             }
             // The backdrop is the ground of plain words: no plate of their own.
             if let Some((w, color)) = row.fill {
@@ -423,7 +435,8 @@ impl App {
             }
             put_line(buf, x, y, &line, area.width.saturating_sub(row.x));
             if let Some(target) = row.target {
-                self.hits.push((Rect::new(area.x, y, area.width, 1), crate::view::Hit::Item(target)));
+                let hit = if row.context { Hit::Context(target) } else { Hit::Item(target) };
+                self.hits.push((Rect::new(area.x, y, area.width, 1), hit));
             }
         }
         self.paint_selection(buf, area, start, end);
@@ -476,10 +489,12 @@ impl App {
         if self.session.closed.is_some() {
             return;
         }
-        if !self.session.busy {
+        let compacting = self.session.compacting();
+        if !self.session.busy && !compacting {
             return;
         }
-        let mut text = if self.session.talking {
+        // A compaction between turns shows its own life in the conversation: here only how to stop it.
+        let mut text = if self.session.talking || !self.session.busy {
             String::new()
         } else {
             let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
@@ -530,10 +545,12 @@ impl App {
         }
         if self.input.is_empty() {
             let s = strings();
+            let compacting = !self.session.busy && self.session.compacting();
             let hint = match self.queued.first() {
                 None if self.input.shell => s.shell_placeholder.to_string(),
-                Some(next) => format!("{}: {}", s.queued, next.replace('\n', " ")),
+                Some(next) => format!("{}: {}", if compacting { s.queued_for_compaction } else { s.queued }, next.replace('\n', " ")),
                 None if self.session.busy => s.placeholder_busy.to_string(),
+                None if compacting => s.placeholder_compacting.to_string(),
                 None => s.placeholder.to_string(),
             };
             let hint_color = if self.winter.has_landscape() { p.gray } else { p.faint };
@@ -867,12 +884,23 @@ impl App {
         frame_box(buf, area, Style::default().fg(p.white).bg(p.black));
         let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(3));
         put(buf, inner.x, area.y, &format!(" {} ", viewer.title), usize::from(inner.width), Style::default().fg(p.white).bg(p.black).add_modifier(Modifier::BOLD));
-        let lines = viewer_lines(viewer, inner.width, &p);
-        let most = lines.len().saturating_sub(usize::from(inner.height));
-        viewer.scroll = viewer.scroll.min(most);
+        let key = (inner.width, viewer.text.len());
+        let lines = match viewer.wrapped.take() {
+            Some((width, len, lines)) if (width, len) == key => lines,
+            _ => viewer_lines(viewer, inner.width, &p),
+        };
+        let loading = viewer.paging.as_ref().is_some_and(|paging| paging.loading);
+        let total = lines.len() + usize::from(loading);
+        viewer.shape = (total, usize::from(inner.height));
+        viewer.scroll = viewer.scroll.min(total.saturating_sub(usize::from(inner.height)));
         for (n, line) in lines.iter().skip(viewer.scroll).take(usize::from(inner.height)).enumerate() {
             put_line(buf, inner.x, inner.y + n as u16, line, inner.width);
         }
+        if loading && lines.len() >= viewer.scroll && lines.len() - viewer.scroll < usize::from(inner.height) {
+            let row = inner.y + (lines.len() - viewer.scroll) as u16;
+            put(buf, inner.x, row, strings().compact_context_loading, usize::from(inner.width), Style::default().fg(p.faint));
+        }
+        viewer.wrapped = Some((key.0, key.1, lines));
         put(buf, inner.x, area.bottom() - 2, strings().viewer_keys, usize::from(inner.width), Style::default().fg(p.faint));
     }
 }
@@ -891,7 +919,13 @@ fn list_place(count: usize, input: Rect, main: Rect, home: bool) -> (bool, usize
 }
 
 fn viewer_lines(viewer: &Viewer, width: u16, palette: &Palette) -> Vec<Line<'static>> {
-    viewer.text.lines().flat_map(|line| wrap(&[(keep_indent(line), chat::patch_style(line, palette))], usize::from(width), &[], &[])).collect()
+    // What a compaction left is conversation text, in which a line that starts with "-" is no removed line.
+    let style = |line: &str| match viewer.paging {
+        Some(_) if line.starts_with("══") => Style::default().fg(palette.white).add_modifier(Modifier::BOLD),
+        Some(_) => Style::default().fg(palette.gray),
+        None => chat::patch_style(line, palette),
+    };
+    viewer.text.lines().flat_map(|line| wrap(&[(keep_indent(line), style(line))], usize::from(width), &[], &[])).collect()
 }
 
 fn looks_like_patch(text: &str) -> bool {

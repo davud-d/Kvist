@@ -21,6 +21,7 @@ mod app;
 mod attach;
 mod chat;
 mod clipboard;
+mod compaction;
 mod fx;
 mod glyphs;
 mod helpers;
