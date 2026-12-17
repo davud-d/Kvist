@@ -8,6 +8,7 @@
 //   ONLY='<regex over probe names>'   runs a subset;   OUT=<dir>   keeps screenshots
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,11 +19,17 @@ const OUT = process.env.OUT;
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 if (OUT) mkdirSync(OUT, { recursive: true });
 const shot = (page, name) => OUT && page.screenshot({ path: join(OUT, name) });
-let nextPort = 41000 + Math.floor(Math.random() * 5000);
+/** A port nobody holds right now, as the system gives it. */
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+    const { port } = probe.address();
+    probe.close(() => resolve(port));
+  });
+});
 
 async function startServer() {
   const data = mkdtempSync(join(tmpdir(), "kvist-probe-"));
-  const port = nextPort++;
+  const port = await freePort();
   const child = spawn(process.env.PYTHON || "python3", ["-u", SERVER, "--port", String(port), "--data", data], { stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   child.stderr.on("data", (c) => (log += c));
