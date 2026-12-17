@@ -575,7 +575,7 @@ def test_after_a_failure_the_surgeon_comes_back_when_the_size_has_fallen_and_gro
     messages = agent._state.native_messages = conversation(agent)
     agent.config.max_context_tokens = 1000
     size = [0]
-    monkeypatch.setattr(compaction_run, "request_size", lambda _agent, _messages: size[0])
+    monkeypatch.setattr(compaction_run, "request_size", lambda _agent, _messages, _native=None: size[0])
     model.say(*[RuntimeError("the model does not exist")] * 4)
 
     called = []

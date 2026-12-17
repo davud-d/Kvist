@@ -737,6 +737,43 @@ class AsideEvent:
 
 
 @dataclass(slots=True)
+class CompactionEvent:
+    """One step in the life of a compaction of the conversation (UI_API.md, ``compaction``).
+
+    ``payload`` holds ``id``, ``state`` (queued, started, progress, finished, failed, cancelled) and the
+    fields of that state; it is built and redacted by the core, so a frontend gets exactly what is documented.
+    """
+
+    payload: dict
+    type: ClassVar[str] = "compaction"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, **self.payload}
+
+
+@dataclass(slots=True)
+class CompactionContextEvent:
+    """The answer to ``{"type": "compaction_context", "id": ..., "offset": ...}``: one page of what the context held after a cut."""
+
+    id: str
+    ok: bool
+    text: str = ""
+    offset: int = 0
+    next_offset: int | None = None
+    total: int = 0
+    error: str = ""
+    type: ClassVar[str] = "compaction_context"
+
+    def to_dict(self) -> dict:
+        payload: dict = {"type": self.type, "id": self.id, "ok": self.ok}
+        if self.ok:
+            payload.update({"text": self.text, "offset": self.offset, "next_offset": self.next_offset, "total": self.total})
+        else:
+            payload["error"] = self.error
+        return payload
+
+
+@dataclass(slots=True)
 class DebugEvent:
     message: str
     type: ClassVar[str] = "debug"

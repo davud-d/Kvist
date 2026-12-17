@@ -293,6 +293,11 @@ class LocalAgent:
         self._cancel_event = threading.Event()
         # Pause, stop-all and their states; shares the interrupt event above.
         self.control = TaskControl(self._cancel_event)
+        # /compact: asked for during a run (carried out before its next request), and the one running between turns.
+        self._compaction_lock = threading.Lock()
+        self._compaction_queued = False
+        self._idle_compaction = threading.Lock()
+        self._last_compaction_message = ""
         self.control.listeners.append(self._announce_task_state)
         self.service_session = service_session
         # Names this agent's conversation to gateways that route by it; a helper is a separate agent, so it gets its own.
@@ -739,6 +744,24 @@ class LocalAgent:
         if summary:
             self._ui.print_result(summary)
 
+    @property
+    def _run_active(self) -> bool:
+        """Whether a run of this agent is going on (not a compaction between turns)."""
+        return self.control.state in ("running", "resuming", "awaiting_input", "pause_requested") and not self._idle_compaction.locked()
+
+    def request_compaction(self) -> str:
+        """The person's /compact from any thread: "queued" (a run is going on: before its next request) or "idle".
+
+        "idle" means nothing is running; the caller runs ``compaction_command.compact_between_turns``. A request
+        already queued answers "queued" again without a second compaction.
+        """
+        from kernel.agent import compaction_run
+
+        if self._run_active:
+            if self._compaction_queued or compaction_run.request(self):
+                return "queued"
+        return "idle"
+
     def request_pause(self) -> bool:
         """Pause the main agent and its helpers at their next safe point, keeping the task's state.
 
@@ -928,8 +951,15 @@ class LocalAgent:
                 return self._resume_turn(user_goal, attachments, language_text)
             return self._run_turn(user_goal, routed_role, attachments, language_text=language_text)
         finally:
+            self._compact_after_turn()
             self._journal.end_turn()
             self._announce_turn_finished()
+
+    def _compact_after_turn(self) -> None:
+        """A /compact the run ended before reaching is carried out now, so the next turn replays the smaller conversation."""
+        from kernel.agent.compaction_command import compact_after_turn
+
+        compact_after_turn(self)
 
     def _mark_change_request(self) -> None:
         try:

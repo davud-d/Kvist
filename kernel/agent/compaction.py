@@ -868,7 +868,7 @@ def _request_turn(agent: Any, caller: Any, model: str, messages: list[dict[str, 
 
 def _run_part(
     agent: Any, caller: Any, model: str, surgery: _Surgery, user_text: str, tools: list[dict[str, Any]],
-    window: int, spend: _Spend,
+    window: int, spend: _Spend, tick: Callable[[], None],
 ) -> None:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": load_compact_prompt()},
@@ -876,6 +876,7 @@ def _run_part(
     ]
     rounds_seen: set[tuple[tuple[str, str], ...]] = set()
     for _round in range(MAX_ROUNDS_PER_PART):
+        tick()
         input_estimate = agent_model.native_input_tokens(agent, messages, tools)
         # The last guard: reads are refused when they do not fit (see below), but a part whose
         # conversation grew past the window ends with its valid edits kept.
@@ -1004,7 +1005,12 @@ def compact(
     parts, part_tokens = _plan_parts(surgery, window)
     for index, part in enumerate(parts):
         text = _first_message(surgery, part, index, parts, reason=reason, part_tokens=part_tokens)
-        _run_part(agent, caller, model, surgery, text, tools, window, spend)
+
+        def tick(index: int = index) -> None:
+            if progress is not None:
+                progress(index + 1, len(parts), surgery.total, len(surgery.edits))
+
+        _run_part(agent, caller, model, surgery, text, tools, window, spend, tick)
     if surgery.edits:
         _write_archives(session_root, session, compaction_id, surgery)
     changes = surgery.changes()

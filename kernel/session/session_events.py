@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from kernel.agent.compaction_events import show_compaction
 from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.session.durable_json import (
     JsonStorageError,
@@ -290,6 +291,18 @@ def _native_role(line: bytes) -> str | None:
         return json.loads(line)["message"]["role"]
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def native_run_identity(path: Path, workspace: Path, run_id: str) -> tuple[str, str, str] | None:
+    """The provider, model and tools digest run ``run_id``'s last message was written for, or None without a record.
+
+    For what works on a finished run's conversation without a run of its own (compacting it between turns).
+    """
+    records, _trimmed = _native_records(read_private_bytes(path, boundary=workspace) or b"", run_id)
+    if not records:
+        return None
+    last = records[-1]
+    return last["provider"], last["model"], last["tools"]
 
 
 def read_native_conversation(
@@ -604,7 +617,7 @@ class SessionJournal:
         payload = event.to_dict()
         kind = payload["type"]
         with self._lock:
-            if kind in _TRANSIENT_EVENTS:
+            if kind in _TRANSIENT_EVENTS or _transient_state(payload):
                 return
             if not self._active:
                 if _outlives_turn(payload):
@@ -745,7 +758,16 @@ class SessionJournal:
 
 def _outlives_turn(payload: dict[str, Any]) -> bool:
     """Whether an event belongs to the conversation even with no turn open: a helper goes on after the answer."""
-    return payload["type"] == "helper" or (payload["type"] == "usage" and "agent_id" in payload)
+    return (
+        payload["type"] == "helper"
+        or (payload["type"] == "usage" and "agent_id" in payload)
+        or payload["type"] == "compaction"
+    )
+
+
+def _transient_state(payload: dict[str, Any]) -> bool:
+    """A compaction's "queued", "started" and "progress" say how it is going; only how it ended is the conversation's."""
+    return payload["type"] == "compaction" and payload.get("state") in ("queued", "started", "progress")
 
 
 # --- The UI the agent talks to --------------------------------------------------
@@ -917,6 +939,11 @@ class JournalingUI:
         # Live only: the narrator's lines are for the person's ears in the moment.
         self._events.print_narration(text)
         self._forward("print_narration", text)
+
+    def print_compaction(self, payload: dict) -> None:
+        # Recorded (the journal drops its queued and progress states), so a reopened session shows what was cut.
+        self._events.print_compaction(payload)
+        show_compaction(self._ui, payload)
 
     def print_aside(self, aside_id: str, text: str, done: bool) -> None:
         # Live only, like the narration: never journaled, never in a model request.

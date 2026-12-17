@@ -45,6 +45,7 @@ from kernel.protocol.frontend_protocol import (
     LiveStopEvent,
     MessageEvent,
     AsideEvent,
+    CompactionEvent,
     NarrationEvent,
     PlanEvent,
     ReasoningChunkEvent,
@@ -243,6 +244,12 @@ class EventStreamUI:
     def print_aside(self, aside_id: str, text: str, done: bool) -> None:
         # The core redacted the line as a whole before cutting it into pieces.
         self._channel.emit(AsideEvent(aside_id, text, done))
+
+    def print_compaction(self, payload: dict) -> None:
+        # Labels, notes and reasons come from the conversation: redacted like every other event's text.
+        redacted = redact_value(payload)
+        assert isinstance(redacted, dict)
+        self._channel.emit(CompactionEvent(redacted))
 
     def debug_print(self, message: str) -> None:
         self._channel.emit(DebugEvent(redact_text(message)))

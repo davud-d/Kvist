@@ -7,20 +7,29 @@ the context limit the surgeon (``compaction``) cuts the conversation, and the ru
 result. A failure leaves everything as it was: the size-based trimming of old tool output
 (``native_tools.compact_history``) is still there as the fallback.
 
-The person is told when it starts and when it ends through ``print_result``, the channel that every
-frontend renders in the transcript (``print_notice`` is a toast that some screens do not have); a failure
-goes through ``print_error``, as the other "the run goes on in a poorer way" lines do.
+The person is told through the ``compaction`` event (``compaction_events``); a UI that does not draw it gets
+the same facts as ``print_result`` lines (a failure through ``print_error``, as the other "the run goes on in a
+poorer way" lines do).
+
+The person can also ask for a compaction (``/compact``), at any size: ``request`` queues it for the next safe point,
+before the next model request, and ``compact_if_due`` carries it out; ``compacted(reason="command")`` is what both
+that and the conversation between turns (``compaction_command``) use.
 """
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
-from kernel.agent import compaction
+from kernel.agent import compaction, compaction_events
 from kernel.agent.agent_model import context_token_limit, native_input_tokens
+from kernel.agent.agent_state import RunCancelled
 from kernel.agent.compaction import CompactionFailed
 from kernel.agent.conversation_items import apply, to_items
 from kernel.agent.native_tools import text_protocol_messages
+from kernel.sandbox.redaction import redact_text
+from kernel.session.durable_json import JsonStorageError
 
 # Compaction costs a minute or more and a paid call per round, so it is not started early: at 90% a
 # provider that counts a little differently from us (the ledger's scale is only learned from replies)
@@ -45,10 +54,13 @@ ESTIMATE_TRUSTED_BELOW = 0.8
 _MALFORMED = (ValueError, KeyError, TypeError, IndexError)
 
 
-def request_size(agent: Any, messages: list[dict[str, Any]]) -> int:
-    """The request these messages make, in the provider's tokens (as the model call measures it)."""
+def request_size(agent: Any, messages: list[dict[str, Any]], native: bool | None = None) -> int:
+    """The request these messages make, in the provider's tokens (as the model call measures it).
+
+    ``native`` says which protocol the messages are written for; between turns the state does not know.
+    """
     state = agent._state
-    if state.native_tools:
+    if state.native_tools if native is None else native:
         tokens = native_input_tokens(agent, messages, state.native_tool_defs)
     else:
         tokens = sum(agent._count_tokens(message["content"]) for message in text_protocol_messages(messages))
@@ -77,11 +89,11 @@ def estimated_size(agent: Any, messages: list[dict[str, Any]]) -> int | None:
     return sent[2] + agent._context_ledger.scaled(added)
 
 
-def _fixed_tokens(agent: Any, messages: list[dict[str, Any]]) -> int:
+def _fixed_tokens(agent: Any, messages: list[dict[str, Any]], native: bool) -> int:
     """What every request carries whatever is cut (local tokens): the system messages and the tool schemas."""
     state = agent._state
     system = [message for message in messages if message.get("role") == "system"]
-    if state.native_tools:
+    if native:
         return native_input_tokens(agent, system, state.native_tool_defs)
     return sum(agent._count_tokens(str(message.get("content") or "")) for message in system)
 
@@ -110,103 +122,122 @@ def due(agent: Any, messages: list[dict[str, Any]]) -> bool:
     return allowed and size >= limit * TRIGGER_SHARE
 
 
+def request(agent: Any) -> bool:
+    """The person asked for a compaction while a run goes on: it is carried out before the run's next request.
+
+    False when no run is going on, or one is already queued (the person is told either way by the caller).
+    """
+    with agent._compaction_lock:
+        if not agent._run_active or agent._compaction_queued:
+            return False
+        agent._compaction_queued = True
+    compaction_events.Life(agent, compaction._next_compaction_id(Path(agent.executor.workspace), agent.current_session),
+                           "command").queued()
+    return True
+
+
 def compact_if_due(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     """The conversation after a compaction, or None when none was due or it did not cut anything."""
-    if not messages or not due(agent, messages):
+    if not messages:
+        return None
+    with agent._compaction_lock:
+        asked, agent._compaction_queued = agent._compaction_queued, False
+    if asked:
+        return compacted(agent, messages, reason="command")
+    if not due(agent, messages):
         return None
     return compacted(agent, messages)
 
 
-def compacted(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+def compacted(
+    agent: Any,
+    messages: list[dict[str, Any]],
+    *,
+    reason: str = "limit",
+    native: bool | None = None,
+    tail: tuple[dict[str, Any], ...] = (),
+    persist: Callable[[list[dict[str, Any]]], None] | None = None,
+) -> list[dict[str, Any]] | None:
     """Compact *messages* now; the new list, or None (failed or nothing to cut), with the person told.
 
-    ``RunCancelled`` is not caught: Esc during the surgeon's calls stops the run as it does anywhere else.
+    ``tail`` is what comes after *messages* and is not cut (a finished run's last answer, which the next turn
+    expects to find last); it is in the sizes, the context and the result. ``persist(result)`` stores the
+    result before the person is told it is done; a storage failure it raises is a failed compaction.
+
+    ``RunCancelled`` is passed on after the person is told: Esc during the surgeon's calls stops the run as it
+    does anywhere else, and the conversation is as it was.
     """
     state = agent._state
+    native = bool(state.native_tools) if native is None else native
+    asked = reason == "command"
     limit = context_token_limit(agent)
-    before = request_size(agent, messages)
+    before = request_size(agent, [*messages, *tail], native)
     growth = int(limit * RETRY_GROWTH_SHARE)
     # Set first so that every way out below (a failure included) waits for the conversation to grow.
     state.compaction_next_at = before + growth
+    root = Path(agent.executor.workspace)
+    life = compaction_events.Life(agent, compaction._next_compaction_id(root, agent.current_session), reason)
     if not (agent.config.compact_model or agent.config.fast_model):
-        # Nothing to run the surgeon on: say so once, not at every attempt for the rest of the run.
-        if not state.compaction_unavailable_told:
+        # Nothing to run the surgeon on: said once for the automatic kind (not at every attempt for the rest of
+        # the run), always for a person who asked.
+        if asked or not state.compaction_unavailable_told:
             state.compaction_unavailable_told = True
-            _say_failure(agent, "no model is set for it: neither compact_model nor fast_model" if not _russian(agent)
-                         else "для этого не задана модель: ни compact_model, ни fast_model")
+            life.failed("no model is set for it: neither compact_model nor fast_model" if not life.ru
+                        else "для этого не задана модель: ни compact_model, ни fast_model")
         return None
     scale = agent._context_ledger.scale or 1.0
-    target = max(1, int((limit / scale - _fixed_tokens(agent, messages)) * TARGET_SHARE))
-    _say_start(agent, before, limit)
+    target = max(1, int((limit / scale - _fixed_tokens(agent, messages, native)) * TARGET_SHARE))
     try:
-        conversation = to_items(messages, native=bool(state.native_tools))
+        conversation = to_items(messages, native=native)
+    except _MALFORMED as error:
+        life.failed(f"{type(error).__name__}: {error}")
+        return None
+    if asked and sum(agent._count_tokens(item.text) for item in conversation.items) <= target:
+        life.nothing_to_cut(before, conversation.items, "Nothing to compact: the conversation is already small."
+                            if not life.ru else "Сжимать нечего: разговор и так небольшой.")
+        return None
+    life.started(before, limit)
+    try:
         result = compaction.compact(
             agent,
             conversation.items,
-            reason="limit",
+            reason=reason,
             target_tokens=target,
             # Where the agent's read_file finds ".kvist/compact/...": its own workspace, which for a best-of
             # executor is its worktree, not the folder its sessions are kept in.
             session_root=agent.executor.workspace,
-            session=getattr(agent, "current_session", "default"),
+            session=agent.current_session,
+            progress=life.progress,
         )
-        smaller = apply(conversation, result, reason="limit")
+        smaller = apply(conversation, result, reason=reason)
+    except RunCancelled:
+        life.cancelled()
+        raise
     except CompactionFailed as error:
-        _say_failure(agent, str(error))
+        life.failed(str(error))
         return None
     except _MALFORMED as error:
-        _say_failure(agent, f"{type(error).__name__}: {error}")
+        life.failed(f"{type(error).__name__}: {error}")
         return None
     if not result.changes:
-        _say_failure(agent, "nothing in it could be cut" if state.response_language != "ru" else "резать там нечего")
+        if asked:
+            life.nothing_to_cut(before, conversation.items, "Nothing to compact: the surgeon found nothing to cut."
+                                if not life.ru else "Сжимать нечего: резать там нечего.")
+        else:
+            life.failed("nothing in it could be cut" if not life.ru else "резать там нечего")
         return None
-    after = request_size(agent, smaller)
+    smaller = [*smaller, *tail]
+    after = request_size(agent, smaller, native)
     state.compaction_next_at = after + growth
     state.compaction_sent = None
-    _say_end(agent, before, after, result)
+    if persist is not None:
+        try:
+            persist(smaller)
+        except (JsonStorageError, OSError) as error:
+            life.failed(f"could not store it: {redact_text(str(error))}")
+            return None
+    compaction_events.write_context(agent, result.compaction_id, smaller)
+    life.finished(before, after, conversation.items, result)
     return smaller
 
 
-# ── what the person is told ─────────────────────────────────────────────────
-
-
-def _thousands(tokens: int) -> str:
-    return f"{round(tokens / 1000)}k" if tokens >= 1000 else str(tokens)
-
-
-def _russian(agent: Any) -> bool:
-    return agent._state.response_language == "ru"
-
-
-def _say_start(agent: Any, before: int, limit: int) -> None:
-    sizes = f"~{_thousands(before)} / {_thousands(limit)}"
-    agent._ui.print_result(
-        f"Сжимаю разговор: занято {sizes} токенов. Дешёвая модель вырежет то, что уже не нужно; оригиналы "
-        "останутся в .kvist/compact. Это займёт минуту или больше."
-        if _russian(agent)
-        else f"Compacting the conversation: {sizes} tokens used. A cheap model cuts what is no longer needed; "
-        "the originals stay in .kvist/compact. This takes a minute or more."
-    )
-
-
-def _say_end(agent: Any, before: int, after: int, result: compaction.CompactionResult) -> None:
-    cut = len(result.changes)
-    ru = _russian(agent)
-    price = "" if result.cost_usd is None else (f", стоимость ${result.cost_usd:.4f}" if ru else f", cost ${result.cost_usd:.4f}")
-    agent._ui.print_result(
-        f"Разговор сжат: ~{_thousands(before)} → ~{_thousands(after)} токенов, изменено фрагментов: {cut}{price}."
-        if ru
-        else f"Conversation compacted: ~{_thousands(before)} → ~{_thousands(after)} tokens, {cut} "
-        f"item{'' if cut == 1 else 's'} changed{price}."
-    )
-
-
-def _say_failure(agent: Any, why: str) -> None:
-    agent._ui.print_error(
-        f"Не удалось сжать разговор ({why}). Работа продолжается; когда места не хватит, старые выводы "
-        "инструментов будут сокращены."
-        if _russian(agent)
-        else f"The conversation could not be compacted ({why}). The run continues; when room runs out, "
-        "older tool output is shortened instead."
-    )
-    agent._ui.debug_print(f"[compaction] failed: {json.dumps(why, ensure_ascii=False)}")
