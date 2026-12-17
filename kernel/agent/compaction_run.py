@@ -223,6 +223,7 @@ def compacted(
             session=agent.current_session,
             progress=life.progress,
             compaction_id=life.id,
+            working=not tail,
         )
         smaller = apply(conversation, result, reason=reason)
     except (RunCancelled, KeyboardInterrupt):
@@ -237,7 +238,7 @@ def compacted(
     if not result.changes:
         if asked:
             life.nothing_to_cut(before, conversation.items, "Nothing to compact: the surgeon found nothing to cut."
-                                if not life.ru else "Сжимать нечего: резать там нечего.")
+                                if not life.ru else "Сжимать нечего: резать там нечего.", cost_usd=result.cost_usd)
         else:
             life.failed("nothing in it could be cut" if not life.ru else "резать там нечего")
         return None

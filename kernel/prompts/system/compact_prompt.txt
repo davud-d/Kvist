@@ -64,8 +64,8 @@ never write paths yourself.
   drop them, note "superseded by a later read of the same file" or "edited
   later, read again before use".
 - long outputs where a few lines matter: trim to those lines.
-- sources that turned out irrelevant: drop with no note, or one line saying
-  what was looked at and that it did not help.
+- sources that turned out irrelevant: drop, with one line saying what was
+  looked at and that it did not help; a small one needs no note.
 - small items (under ~100 tokens): a trim adds a note and a path, so it makes
   them bigger and is refused. leave them, or drop several as one group.
 - dead ends: drop the attempt, keep one note saying what was tried and why it
@@ -76,7 +76,9 @@ never write paths yourself.
 
 a note says what was here and what came of it, in one or two plain lines:
 "pytest run, 418 lines: two failures" — not a retelling. a note never claims
-more than the item showed.
+more than the item showed. the note of a group speaks for everything in it: a
+file that goes under a note about something else is lost without a trace, so
+drop unrelated things as separate groups.
 
 the agent reads your notes after all your cuts are done, so a note must be
 true then. put the fact itself in the note: the error message, the decision,

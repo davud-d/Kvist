@@ -122,10 +122,11 @@ class Life:
             seconds=round(time.monotonic() - self.began, 1), items=item_rows(self.agent, items, result),
         )
 
-    def nothing_to_cut(self, before: int, items: list[Item], why: str) -> None:
-        """A compaction the person asked for that found nothing to do: an answer, not an error."""
+    def nothing_to_cut(self, before: int, items: list[Item], why: str, *, cost_usd: float | None = None) -> None:
+        """A compaction the person asked for that found nothing to do: an answer, not an error. What the surgeon
+        cost while looking is still said."""
         self._emit(
-            "finished", why, tokens_before=before, tokens_after=before, changed=0, cost_usd=None,
+            "finished", why, tokens_before=before, tokens_after=before, changed=0, cost_usd=cost_usd,
             seconds=round(time.monotonic() - self.began, 1), items=item_rows(self.agent, items, None),
         )
 

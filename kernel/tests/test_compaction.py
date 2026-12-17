@@ -173,13 +173,13 @@ def test_person_trim_needs_a_paste(agent, tmp_path, surgeon):
 
 def test_long_note_is_an_error_and_never_cut(agent, tmp_path, surgeon):
     fake = surgeon([
-        call("trim", item=3, keep=[[1, 2]], note="n" * 401),
-        call("drop", items=[4], note="n" * 401),
+        call("trim", item=3, keep=[[1, 2]], note="n" * (compaction.NOTE_MAX_CHARS + 1)),
+        call("drop", items=[4], note="n" * (compaction.NOTE_MAX_CHARS + 1)),
     ])
     assert run(agent, tmp_path).changes == {}
     assert all("shorten" in r for r in fake.results(1))
-    surgeon([call("trim", item=3, keep=[[1, 2]], note="n" * 400)])
-    assert 3 in run(agent, tmp_path).changes
+    surgeon([call("trim", item=1, keep=[[1, 2]], note="n" * compaction.NOTE_MAX_CHARS)])
+    assert 1 in run(agent, tmp_path, [Item(1, "output", "big", lines(2000, "row"))]).changes
 
 
 def test_trim_needs_a_note(agent, tmp_path, surgeon):
@@ -541,7 +541,7 @@ def test_reads_beyond_the_room_are_refused_and_the_cuts_still_happen(agent, tmp_
     )
     result = run(agent, tmp_path, its)
     answers = fake.results(1)
-    assert answers[0].startswith("#2") and answers[1].startswith("#2")
+    assert answers[0].startswith("#2")
     assert "no room left for reading in this part" in answers[2]
     assert 3 in result.changes
 
@@ -971,3 +971,33 @@ def test_a_surgeon_that_repeats_itself_ends_the_part_with_its_cuts(agent, tmp_pa
 
 def test_the_prompt_says_whose_line_numbers_these_are():
     assert "not the file's" in compaction.load_compact_prompt()
+
+
+def test_a_factual_note_of_several_hundred_characters_is_taken():
+    surgery = _surgery_of([Item(1, "output", "read_file a.py", "some line of code\n" * 900)])
+    reply = _use(surgery, "trim", item=1, keep=[[1, 5]], note="what the module holds and what was cut. " * 24)
+    assert reply.startswith("ok"), reply
+
+
+def test_a_large_item_is_not_dropped_without_a_word_about_it():
+    surgery = _surgery_of([
+        Item(1, "call", "read_file a.py", "a.py", pair=2),
+        Item(2, "output", "read_file a.py", "some line of code\n" * 900, pair=1),
+        Item(3, "agent", "reply", "fine"),
+    ])
+    silent = _use(surgery, "drop", items=[1, 3])
+    assert silent.startswith("error") and "read_file a.py" in silent and not surgery.edits
+
+    said = _use(surgery, "drop", items=[1, 3], note="a.py defines the parser")
+    assert said.startswith("ok: dropped") and "read_file a.py" in said and "~4k" in said
+
+
+@pytest.mark.parametrize(("working", "said", "not_said"), [
+    (True, "in the middle of the person's latest request", "is answered"),
+    (False, "is answered", "in the middle of"),
+])
+def test_the_surgeon_is_told_whether_the_request_is_still_being_worked_on(agent, tmp_path, surgeon, working, said, not_said):
+    fake = surgeon([call("done")])
+    run(agent, tmp_path, working=working)
+    message = fake.requests[0][1]["content"]
+    assert said in message and not_said not in message

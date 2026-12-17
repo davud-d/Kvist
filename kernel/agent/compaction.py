@@ -43,8 +43,15 @@ MAX_ROUNDS_PER_PART = 40
 # A part's items take at most this share of the surgeon's window: the rest holds the system
 # prompt, the table of contents, tool results and the surgeon's replies within one conversation.
 PART_WINDOW_SHARE = 0.5
-# Longer than this a note is a retelling, which is not what it is for. Never cut for the surgeon.
-NOTE_MAX_CHARS = 400
+# Reads may not fill the surgeon's window to the brim: it still has to write its cuts after them.
+REPLY_WINDOW_SHARE = 0.1
+# Longer than this a note is a retelling, which is not what it is for. Never cut for the surgeon. The prompt asks
+# for a line or two; the limit is far above that because a model cannot count characters: at 400 it sent good
+# notes of 450-1000 again and again, every one was refused, and a whole compaction ended with nothing cut.
+NOTE_MAX_CHARS = 1200
+# An item this large is not dropped without a word: in a live run a group note about something else was all that
+# was left of two files the agent still needed.
+LARGE_ITEM_TOKENS = 1000
 # A line longer than this is shown (and kept) in numbered parts: one minified bundle or one curl
 # answer can be a hundred thousand tokens on a single line, which no page of a read could hold.
 LONG_LINE_CHARS = 2000
@@ -572,6 +579,10 @@ class _Surgery:
                 return f"error: #{number} is pinned and cannot be dropped; nothing was dropped."
             if item.kind == "person":
                 return f"error: #{number} is the person's message and cannot be dropped; nothing was dropped."
+        large = [n for n in sorted(group) if self.base[n] >= LARGE_ITEM_TOKENS]
+        held = ", ".join(f"{self.items[n].label or self.items[n].kind} (~{_k(self.base[n])})" for n in large)
+        if large and not note:
+            return f"error: nothing was dropped. This would remove {held} without a word: say in a note what it held."
         touched = [g for g in self.groups if g.items & set(group)]
         if touched:
             error = self._refuse_overlap(group, note, touched)
@@ -589,6 +600,11 @@ class _Surgery:
             said = f" Also removed with them: {', '.join(self._describe(n) for n in sorted(added))}."
         if touched:
             said += " This replaced the earlier drop and its note."
+        if large:
+            said += (
+                f" Gone with it: {held}. If the note does not say what that held, or the agent still needs it, "
+                "correct it: trim it instead, or drop the group again with a fuller note."
+            )
         said += stays
         return f"ok: dropped {', '.join(f'#{n}' for n in sorted(group))}.{said} {self.status()}"
 
@@ -662,7 +678,7 @@ class _Surgery:
         else:
             return f"error: lines must be [start, end] inside 1..{total} of #{number}."
         text, last = self.page(number, start, end)
-        if self.count(text) > room:
+        if self.count(json.dumps(text, ensure_ascii=False)) > room:
             return "error: no room left for reading in this part; make your cuts and finish."
         more = (
             f"\n[showing {start}-{last} of the {start}-{end} asked; read(item={number}, lines=[{last + 1}, {end}]) continues]"
@@ -811,11 +827,25 @@ _EARLIER_PARTS_DONE = (
 )
 
 
+# What may go depends on it: a live surgeon dropped two files in the middle of the request that was about them,
+# and the agent read both again, so the compaction saved nothing.
+_WORKING = (
+    "the agent is in the middle of the person's latest request and goes on right after you. what it read and ran for "
+    "that request is its working material: trim it to the parts the request still needs rather than drop it, or the "
+    "agent will read it all again and nothing is saved. earlier, finished requests can be cut harder."
+)
+_ANSWERED = (
+    "the person's latest request is answered and the next one is not known. keep what a later question may build on: "
+    "decisions, results, what was changed and why. a file that was only read can be cut hard, it can be read again."
+)
+
+
 def _first_message(
-    surgery: _Surgery, part: list[int], index: int, parts: list[list[int]], *, reason: str, part_tokens: int
+    surgery: _Surgery, part: list[int], index: int, parts: list[list[int]], *, reason: str, part_tokens: int,
+    working: bool,
 ) -> str:
     size = f"size now: ~{_k(surgery.total)} tokens, target: ~{_k(surgery.target)} tokens"
-    lines = [f"why: {_REASONS[reason]}", size]
+    lines = [f"why: {_REASONS[reason]}", size, _WORKING if working else _ANSWERED]
     if len(parts) > 1:
         lines.append(f"part {index + 1} of {len(parts)}")
         lines += ["", "table of contents of the whole conversation:", surgery.toc_text()]
@@ -909,9 +939,11 @@ def _run_part(
         used = input_estimate + agent._count_tokens(json.dumps(reply, ensure_ascii=False))
         finished = False
         for call in turn.tool_calls:
-            text, done = surgery.run(call, window - used)
-            used += agent._count_tokens(text)
-            messages.append(tool_message(call.call_id, text))
+            text, done = surgery.run(call, window - used - int(window * REPLY_WINDOW_SHARE))
+            answer = tool_message(call.call_id, text)
+            # Measured as the next request is (native_input_tokens): escaped, so line breaks count.
+            used += agent._count_tokens(json.dumps(answer, ensure_ascii=False))
+            messages.append(answer)
             finished = finished or done
         # The same calls again get the same answers: the surgeon is going round in circles (a live run sent
         # one pair of trims some thirty times, until the round limit). What it cut so far is valid.
@@ -976,12 +1008,14 @@ def compact(
     agent: Any, items: list[Item], *, reason: str, target_tokens: int, session_root: Path, session: str,
     progress: Callable[[int, int, int, int], None] | None = None,
     compaction_id: str | None = None,
+    working: bool = True,
 ) -> CompactionResult:
     """Cut *items* down toward *target_tokens*; raises CompactionFailed with nothing written.
 
     ``progress(part, parts, tokens, cuts)`` is called at the start of every round of the surgeon's calls: the
     part it is on, how many there are, what the conversation comes to now and how many items are cut so far.
-    ``compaction_id`` is the id the person was already told (the next free one when omitted).
+    ``compaction_id`` is the id the person was already told (the next free one when omitted). ``working`` says
+    whether the agent is still at the person's latest request, which the surgeon is told: it decides what may go.
     """
     if reason not in _REASONS:
         raise ValueError(f"reason must be one of {sorted(_REASONS)}")
@@ -1006,7 +1040,7 @@ def compact(
     caller = _SurgeonCaller(agent)
     parts, part_tokens = _plan_parts(surgery, window)
     for index, part in enumerate(parts):
-        text = _first_message(surgery, part, index, parts, reason=reason, part_tokens=part_tokens)
+        text = _first_message(surgery, part, index, parts, reason=reason, part_tokens=part_tokens, working=working)
 
         def tick(index: int = index) -> None:
             if progress is not None:
