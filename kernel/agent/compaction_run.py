@@ -18,7 +18,6 @@ that and the conversation between turns (``compaction_command``) use.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
@@ -40,6 +39,12 @@ TRIGGER_SHARE = 0.9
 # limit would leave the conversation nothing. Low enough that compaction does not come back after a few
 # steps, high enough that what the run still needs is not cut for the sake of the number.
 TARGET_SHARE = 0.3
+# A compaction the person asked for is refused below this much conversation (of items, local tokens): the surgeon
+# itself costs a cent or more and half a minute, and cutting a few thousand tokens does not pay it back.
+COMMAND_MIN_TOKENS = 5000
+# What a requested compaction aims at: this share of the conversation's own items, so that it saves money on a
+# window far larger than the conversation too (the limit-based target is 30% of the whole room).
+COMMAND_TARGET_SHARE = 0.3
 # After an attempt (it failed, or cut too little) the next one waits until the request has grown by
 # this much: the same conversation would meet the same surgeon and the same result.
 RETRY_GROWTH_SHARE = 0.1
@@ -130,9 +135,8 @@ def request(agent: Any) -> bool:
     with agent._compaction_lock:
         if not agent._run_active or agent._compaction_queued:
             return False
-        agent._compaction_queued = True
-    compaction_events.Life(agent, compaction._next_compaction_id(Path(agent.executor.workspace), agent.current_session),
-                           "command").queued()
+        queued = agent._compaction_queued = compaction_events.allocate_id(agent)
+    compaction_events.Life(agent, queued, "command").queued()
     return True
 
 
@@ -141,9 +145,9 @@ def compact_if_due(agent: Any, messages: list[dict[str, Any]]) -> list[dict[str,
     if not messages:
         return None
     with agent._compaction_lock:
-        asked, agent._compaction_queued = agent._compaction_queued, False
+        asked, agent._compaction_queued = agent._compaction_queued, ""
     if asked:
-        return compacted(agent, messages, reason="command")
+        return compacted(agent, messages, reason="command", compaction_id=asked)
     if not due(agent, messages):
         return None
     return compacted(agent, messages)
@@ -157,11 +161,13 @@ def compacted(
     native: bool | None = None,
     tail: tuple[dict[str, Any], ...] = (),
     persist: Callable[[list[dict[str, Any]]], None] | None = None,
+    compaction_id: str | None = None,
 ) -> list[dict[str, Any]] | None:
     """Compact *messages* now; the new list, or None (failed or nothing to cut), with the person told.
 
     ``tail`` is what comes after *messages* and is not cut (a finished run's last answer, which the next turn
-    expects to find last); it is in the sizes, the context and the result. ``persist(result)`` stores the
+    expects to find last); it is in the sizes, the context and the result, and since an answer follows *messages*
+    the model has read all of them. ``persist(result)`` stores the
     result before the person is told it is done; a storage failure it raises is a failed compaction.
 
     ``RunCancelled`` is passed on after the person is told: Esc during the surgeon's calls stops the run as it
@@ -175,8 +181,7 @@ def compacted(
     growth = int(limit * RETRY_GROWTH_SHARE)
     # Set first so that every way out below (a failure included) waits for the conversation to grow.
     state.compaction_next_at = before + growth
-    root = Path(agent.executor.workspace)
-    life = compaction_events.Life(agent, compaction._next_compaction_id(root, agent.current_session), reason)
+    life = compaction_events.Life(agent, compaction_id or compaction_events.allocate_id(agent), reason)
     if not (agent.config.compact_model or agent.config.fast_model):
         # Nothing to run the surgeon on: said once for the automatic kind (not at every attempt for the rest of
         # the run), always for a person who asked.
@@ -188,14 +193,23 @@ def compacted(
     scale = agent._context_ledger.scale or 1.0
     target = max(1, int((limit / scale - _fixed_tokens(agent, messages, native)) * TARGET_SHARE))
     try:
-        conversation = to_items(messages, native=native)
+        conversation = to_items(messages, native=native, answered=bool(tail))
     except _MALFORMED as error:
         life.failed(f"{type(error).__name__}: {error}")
         return None
-    if asked and sum(agent._count_tokens(item.text) for item in conversation.items) <= target:
-        life.nothing_to_cut(before, conversation.items, "Nothing to compact: the conversation is already small."
-                            if not life.ru else "Сжимать нечего: разговор и так небольшой.")
-        return None
+    if asked:
+        items_tokens = sum(agent._count_tokens(item.text) for item in conversation.items)
+        if items_tokens < COMMAND_MIN_TOKENS:
+            life.nothing_to_cut(
+                before, conversation.items,
+                f"Nothing to compact: the conversation is only ~{compaction_events.thousands(items_tokens)} tokens, and a compaction "
+                f"(a cent or more, half a minute) pays off from ~{compaction_events.thousands(COMMAND_MIN_TOKENS)}."
+                if not life.ru else
+                f"Сжимать нечего: в разговоре всего ~{compaction_events.thousands(items_tokens)} токенов, а сжатие (цент и больше, "
+                f"полминуты) окупается от ~{compaction_events.thousands(COMMAND_MIN_TOKENS)}.",
+            )
+            return None
+        target = max(1, min(target, int(items_tokens * COMMAND_TARGET_SHARE)))
     life.started(before, limit)
     try:
         result = compaction.compact(
@@ -208,6 +222,7 @@ def compacted(
             session_root=agent.executor.workspace,
             session=agent.current_session,
             progress=life.progress,
+            compaction_id=life.id,
         )
         smaller = apply(conversation, result, reason=reason)
     except (RunCancelled, KeyboardInterrupt):
@@ -236,7 +251,7 @@ def compacted(
         except (JsonStorageError, OSError) as error:
             life.failed(f"could not store it: {redact_text(str(error))}")
             return None
-    compaction_events.write_context(agent, result.compaction_id, smaller)
+    compaction_events.write_context(agent, result.compaction_id, smaller, native=native)
     life.finished(before, after, conversation.items, result)
     return smaller
 

@@ -294,8 +294,11 @@ class LocalAgent:
         # Pause, stop-all and their states; shares the interrupt event above.
         self.control = TaskControl(self._cancel_event)
         # /compact: asked for during a run (carried out before its next request), and the one running between turns.
-        self._compaction_lock = threading.Lock()
-        self._compaction_queued = False
+        self._compaction_lock = threading.RLock()
+        # The id of the compaction the person asked for during a run ("" when none is queued).
+        self._compaction_queued = ""
+        # The highest compaction number an attempt of this process used (see compaction_events.allocate_id).
+        self._compaction_floor = 0
         self._idle_compaction = threading.Lock()
         self._last_compaction_message = ""
         self.control.listeners.append(self._announce_task_state)
@@ -882,6 +885,7 @@ class LocalAgent:
             goal = SCHEDULE_WAKE_GOAL if self.scheduler is not None and self.scheduler.has_due() else WAKE_GOAL
             return self._run_turn(goal, self._background_role or None, woken=True)
         finally:
+            self._compact_after_turn()
             self._journal.end_turn()
             self._announce_turn_finished()
 
@@ -1178,6 +1182,7 @@ class LocalAgent:
         try:
             return self._resume_turn()
         finally:
+            self._compact_after_turn()
             self._journal.end_turn()
             self._announce_turn_finished()
 

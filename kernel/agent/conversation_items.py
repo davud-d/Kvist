@@ -275,14 +275,15 @@ def _call_label(name: str, arguments: Any) -> str:
 
 
 class _Builder:
-    def __init__(self, messages: list[dict[str, Any]], native: bool) -> None:
+    def __init__(self, messages: list[dict[str, Any]], native: bool, answered: bool) -> None:
         self.messages = messages
         self.native = native
         self.items: list[Item] = []
         self.slots: dict[int, _Slot] = {}
         self.prompts: dict[int, tuple[str, str, str]] = {}
         self.open_calls: dict[str, Item] = {}
-        self.last_assistant = max(
+        # With an answer after the last message, the model has read all of it.
+        self.last_assistant = len(messages) if answered else max(
             (index for index, message in enumerate(messages) if message.get("role") == "assistant"), default=-1
         )
         self.newest_prompt = max(
@@ -420,12 +421,14 @@ def _person_in_fields(payload: dict[str, Any], data: dict[str, Any]) -> bool:
     return any(isinstance(value, str) and _mentions_person(value) for value in spoken)
 
 
-def to_items(messages: list[dict[str, Any]], *, native: bool) -> Conversation:
+def to_items(messages: list[dict[str, Any]], *, native: bool, answered: bool = False) -> Conversation:
     """The conversation's items, in order, and the mapping that lets ``apply`` put a result back.
 
     *native* is how the run's calls travel: as tool calls on the assistant message, or inside its text.
+    *answered* says that an answer of the model follows *messages* (a finished run's last answer, kept apart
+    so that it stays last): everything in them has been read, so nothing is pinned for being new.
     """
-    return _Builder(list(messages), native).build()
+    return _Builder(list(messages), native, answered).build()
 
 
 # ── applying a result ───────────────────────────────────────────────────────

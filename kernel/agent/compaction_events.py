@@ -41,8 +41,21 @@ def show_compaction(ui: Any, payload: dict[str, Any]) -> None:
     (ui.print_error if payload["state"] == "failed" else ui.print_result)(payload["message"])
 
 
-def _thousands(tokens: int) -> str:
+def thousands(tokens: int) -> str:
     return f"{round(tokens / 1000)}k" if tokens >= 1000 else str(tokens)
+
+
+def allocate_id(agent: Any) -> str:
+    """The id of a compaction about to be attempted: the next free folder name, and never one an earlier attempt of
+    this process used. An attempt that ends without cutting leaves no folder, and its id must not come back for the
+    next one: a frontend that keys by id would show one over the other."""
+    from kernel.agent.compaction import _next_compaction_id
+
+    number = int(_next_compaction_id(Path(agent.executor.workspace), agent.current_session)[1:])
+    with agent._compaction_lock:
+        number = max(number, agent._compaction_floor + 1)
+        agent._compaction_floor = number
+    return f"c{number}"
 
 
 class Life:
@@ -68,7 +81,7 @@ class Life:
                    else "Compaction queued: it runs before the next model request.")
 
     def started(self, before: int, limit: int) -> None:
-        sizes = f"~{_thousands(before)} / {_thousands(limit)}"
+        sizes = f"~{thousands(before)} / {thousands(limit)}"
         self.began = time.monotonic()
         self._emit(
             "started",
@@ -88,9 +101,9 @@ class Life:
         self._last_part, self._last_progress = part, now
         self._emit(
             "progress",
-            f"Сжатие: часть {part} из {parts}, сейчас ~{_thousands(tokens)} токенов, вырезано фрагментов: {cuts}."
+            f"Сжатие: часть {part} из {parts}, сейчас ~{thousands(tokens)} токенов, вырезано фрагментов: {cuts}."
             if self.ru
-            else f"Compacting: part {part} of {parts}, ~{_thousands(tokens)} tokens now, {cuts} cut so far.",
+            else f"Compacting: part {part} of {parts}, ~{thousands(tokens)} tokens now, {cuts} cut so far.",
             part=part, parts=parts, tokens=tokens, cuts=cuts,
         )
 
@@ -101,9 +114,9 @@ class Life:
             price = f", стоимость ${result.cost_usd:.4f}" if self.ru else f", cost ${result.cost_usd:.4f}"
         self._emit(
             "finished",
-            f"Разговор сжат: ~{_thousands(before)} → ~{_thousands(after)} токенов, изменено фрагментов: {cut}{price}."
+            f"Разговор сжат: ~{thousands(before)} → ~{thousands(after)} токенов, изменено фрагментов: {cut}{price}."
             if self.ru
-            else f"Conversation compacted: ~{_thousands(before)} → ~{_thousands(after)} tokens, {cut} "
+            else f"Conversation compacted: ~{thousands(before)} → ~{thousands(after)} tokens, {cut} "
             f"item{'' if cut == 1 else 's'} changed{price}.",
             tokens_before=before, tokens_after=after, changed=cut, cost_usd=result.cost_usd,
             seconds=round(time.monotonic() - self.began, 1), items=item_rows(self.agent, items, result),
@@ -128,9 +141,9 @@ class Life:
             error=why,
         )
 
-    def cancelled(self) -> None:
-        self._emit("cancelled", "Сжатие остановлено, разговор остался как был." if self.ru
-                   else "Compaction stopped; the conversation is as it was.")
+    def cancelled(self, message: str = "") -> None:
+        self._emit("cancelled", message or ("Сжатие остановлено, разговор остался как был." if self.ru
+                                              else "Compaction stopped; the conversation is as it was."))
 
 
 def item_rows(agent: Any, items: list[Item], result: CompactionResult | None) -> list[dict[str, Any]]:
@@ -154,32 +167,37 @@ def item_rows(agent: Any, items: list[Item], result: CompactionResult | None) ->
 # ── the context a compaction left ───────────────────────────────────────────
 
 
-def render_context(messages: list[dict[str, Any]]) -> str:
-    """The conversation as a person reads it: who said what, the calls and what came back; no system prompt."""
-    blocks = []
-    for message in messages:
-        role = message.get("role")
-        if role == "system":
-            continue
-        content = message.get("content")
-        text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-        calls = [
-            f"  call {call.get('function', {}).get('name', '?')}: {call.get('function', {}).get('arguments', '')}"
-            for call in message.get("tool_calls") or []
-        ]
-        heading = {"user": "PERSON OR RUNTIME", "assistant": "AGENT", "tool": "RESULT"}.get(str(role), str(role).upper())
-        blocks.append("\n".join([f"── {heading} ──", text.strip(), *calls]).strip())
+def render_context(messages: list[dict[str, Any]], *, native: bool, russian: bool) -> str:
+    """The conversation as a person reads it, from the items the surgeon works with (outputs already decoded
+    into real lines): who said what, the calls and what came back; no system prompt. What the runtime wrote
+    (marked ``RUNTIME_KEY``) is told apart from what the person said."""
+    from kernel.agent.conversation_items import to_items
+
+    def heading(item: Any) -> str:
+        if item.kind == "person":
+            if item.label.startswith("earlier turns"):
+                return "Earlier turns and system facts" if not russian else "Прошлые ходы и сведения о системе"
+            return "You" if not russian else "Ты"
+        if item.kind == "agent":
+            return "Kvist" if not russian else "Kvist"
+        if item.kind == "call":
+            return f"Kvist ran: {item.label}" if not russian else f"Kvist запустила: {item.label}"
+        if item.kind == "output":
+            return f"Result: {item.label}" if not russian else f"Результат: {item.label}"
+        return f"Note from Kvist, not from you: {item.label}" if not russian else f"Заметка от Kvist, не от тебя: {item.label}"
+
+    blocks = [f"══ {heading(item)} ══\n{item.text.strip()}" for item in to_items(messages, native=native).items]
     return redact_text("\n\n".join(blocks)) + "\n"
 
 
-def write_context(agent: Any, compaction_id: str, messages: list[dict[str, Any]]) -> None:
+def write_context(agent: Any, compaction_id: str, messages: list[dict[str, Any]], *, native: bool) -> None:
     """Keep the conversation after the cut beside the originals. Failing to is reported to the log, never to the run."""
     root = Path(agent.executor.workspace)
     path = root / ".kvist" / "compact" / agent.current_session / compaction_id / CONTEXT_FILE
-    data = render_context(messages).encode("utf-8")
     try:
+        data = render_context(messages, native=native, russian=agent._state.response_language == "ru").encode("utf-8")
         update_private_bytes(path, lambda _current: data, boundary=root)
-    except (JsonStorageError, OSError, RuntimeError) as error:
+    except (JsonStorageError, OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
         agent._ui.debug_print(f"[compaction] {CONTEXT_FILE} not written: {redact_text(str(error))}")
 
 

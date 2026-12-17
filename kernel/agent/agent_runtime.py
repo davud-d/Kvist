@@ -63,12 +63,14 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
 
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
+from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.agent.agent_state import PLAN_PLANNING, RunCancelled, RunState
 from kernel.sandbox.auto_approval import command_question
 from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError
 from kernel.agent.call_labels import call_label
 from kernel.agent.native_tools import (
     READONLY_TOOLS,
+    RUNTIME_KEY,
     NativeToolsRejected,
     NativeTurn,
     assistant_message,
@@ -108,7 +110,12 @@ from kernel.plugins.resources import CleanupReport, Owner, StopOutcome
 from kernel.agent.task_control import PAUSED
 from kernel.session.agent_logging import get_native_path, mark_checkpoint_paused, session_root
 from kernel.session.durable_json import JsonStorageError
-from kernel.session.session_events import digest_of, read_native_conversation, write_native_messages
+from kernel.session.session_events import (
+    digest_of,
+    native_run_identity,
+    read_native_conversation,
+    write_native_messages,
+)
 
 _READ_ONLY_ACTIONS = {
     "read_file", "read_multiple_files", "list_dir",
@@ -937,12 +944,59 @@ def _previous_native_turn(self, system: dict[str, str]) -> list[dict[str, Any]] 
     if not run_id or run_id == self._run_id:
         return None
     messages = _read_native_run(self, run_id, require_intact_prefix=True)
-    if not messages or messages[0] != system:
-        return None
+    if messages and messages[0] == system:
+        return messages if _ends_on_answer(messages, previous) else None
+    return _carried_compacted_turn(self, system, previous, run_id)
+
+
+def _ends_on_answer(messages: list[dict[str, Any]], previous: dict[str, Any]) -> bool:
+    """Whether a stored run's conversation ends on the answer the session history holds."""
     last = messages[-1]
-    if last.get("role") != "assistant" or last.get("tool_calls"):
+    return (
+        last.get("role") == "assistant" and not last.get("tool_calls")
+        and str(last.get("content", "")).strip() == previous.get("result")
+    )
+
+
+def _carried_compacted_turn(
+    self, system: dict[str, str], previous: dict[str, Any], run_id: str
+) -> list[dict[str, Any]] | None:
+    """A compacted conversation under a system prompt, tool list, model or provider other than the one it was written for.
+
+    The router moves between roles and the person changes models, and each of those makes the stored conversation
+    "not this run's", so it would be given up for the rebuilt prompt, which holds the FULL outputs the compaction cut.
+    A compacted conversation is the truth about what the earlier turns hold, so it is carried over: this run's system
+    message, then the rest as it was. What was bound to the old identity goes: signed thinking blocks (a signature
+    covers the system prompt and the tools) and, on another model or provider, ``reasoning_content`` (another
+    provider may refuse the field). A conversation that was never compacted keeps today's rule: rebuilt.
+
+    Not carried (the rebuilt prompt is used): a conversation written for the other protocol, since text and native
+    results are stored differently, and one whose first message is not a system message.
+    The tool names its calls used need not exist in this run's list: providers do not check history against it, which
+    is assumed here, not verified against every provider.
+    """
+    path, root = get_native_path(self, getattr(self, "current_session", "default")), session_root(self)
+    try:
+        identity = native_run_identity(path, root, run_id)
+        messages = None if identity is None else read_native_conversation(
+            path, root, run_id=run_id, provider=identity[0], model=identity[1], tools=identity[2],
+            require_intact_prefix=True,
+        )
+    except (JsonStorageError, OSError) as error:
+        self._ui.debug_print(f"[native conversation] unreadable, rebuilding it: {redact_text(str(error))}")
         return None
-    return messages if str(last.get("content", "")).strip() == previous.get("result") else None
+    if not messages or messages[0].get("role") != "system" or not _ends_on_answer(messages, previous):
+        return None
+    if not any(message.get(RUNTIME_KEY) == "compaction" for message in messages):
+        return None
+    if not _written_for_protocol(messages, native=bool(self._state.native_tools)):
+        return None
+    same_model = identity[:2] == (self.config.provider, self._state.selected_action_model)
+    carried = [
+        {key: value for key, value in message.items() if key != THINKING_KEY and (same_model or key != "reasoning_content")}
+        for message in messages[1:]
+    ]
+    return [system, *carried]
 
 
 def _read_native_run(self, run_id: str, *, require_intact_prefix: bool) -> list[dict[str, Any]] | None:

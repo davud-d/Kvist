@@ -975,11 +975,13 @@ def _plan_parts(surgery: _Surgery, window: int) -> tuple[list[list[int]], int]:
 def compact(
     agent: Any, items: list[Item], *, reason: str, target_tokens: int, session_root: Path, session: str,
     progress: Callable[[int, int, int, int], None] | None = None,
+    compaction_id: str | None = None,
 ) -> CompactionResult:
     """Cut *items* down toward *target_tokens*; raises CompactionFailed with nothing written.
 
     ``progress(part, parts, tokens, cuts)`` is called at the start of every round of the surgeon's calls: the
     part it is on, how many there are, what the conversation comes to now and how many items are cut so far.
+    ``compaction_id`` is the id the person was already told (the next free one when omitted).
     """
     if reason not in _REASONS:
         raise ValueError(f"reason must be one of {sorted(_REASONS)}")
@@ -989,7 +991,7 @@ def compact(
     model = agent.config.compact_model or agent.config.fast_model
     if not model:
         raise CompactionFailed("no model for compaction: neither compact_model nor fast_model is set")
-    compaction_id = _next_compaction_id(session_root, session)
+    compaction_id = compaction_id or _next_compaction_id(session_root, session)
     window = surgeon_window(agent, model)
     surgery = _Surgery(
         agent,

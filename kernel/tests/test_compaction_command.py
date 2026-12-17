@@ -24,8 +24,14 @@ from kernel.tests.test_compaction_run import (  # noqa: F401 - fixtures
     exchange,
     make_agent,
     model,
+    reads,
     sized,
+    tool_results,
 )
+
+
+# Big enough for a compaction the person asked for (it is refused below ~5k tokens of items).
+ROWS = 800
 
 
 class EventScreen(Screen):
@@ -48,12 +54,12 @@ def with_events(agent) -> EventScreen:
     return screen
 
 
-def finished_run(agent, *, exchanges: int = 6) -> list[dict[str, Any]]:
+def finished_run(agent, *, exchanges: int = 6, rows: int = ROWS) -> list[dict[str, Any]]:
     """A run that ended on its answer: its record is on disk and the session history points at it."""
     system = {"role": "system", "content": build_role_system_prompt(agent, "coder", native_tools=True)}
     messages = [system, {"role": "user", "content": agent._build_runtime_prompt("first task", 1)}]
     for serial in range(1, exchanges + 1):
-        messages += exchange(True, serial, 150)
+        messages += exchange(True, serial, rows)
     messages.append(assistant("all done"))
     agent._state.native_messages = messages
     agent_runtime._persist_native_conversation(agent)
@@ -69,7 +75,7 @@ def finished_run(agent, *, exchanges: int = 6) -> list[dict[str, Any]]:
 def test_one_id_through_started_progress_and_finished_and_no_text_beside_it(make_agent, model):
     agent = make_agent()
     screen = with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.95)
     cuts = cut_stale_reads(messages)
     model.say(cuts[:1], cuts[1:])
@@ -99,7 +105,7 @@ def test_a_ui_that_does_not_draw_the_event_gets_the_text_lines_and_nothing_else(
     agent = make_agent()
     plain = Screen()
     agent._ui = JournalingUI(plain, agent._journal)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.95)
     model.say(cut_stale_reads(messages))
 
@@ -112,7 +118,7 @@ def test_the_event_is_in_russian_for_a_russian_run(make_agent, model):
     agent = make_agent()
     agent._state.response_language = "ru"
     screen = with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.95)
     model.say(cut_stale_reads(messages))
 
@@ -124,7 +130,7 @@ def test_the_event_is_in_russian_for_a_russian_run(make_agent, model):
 def test_a_failure_is_one_failed_event_and_the_conversation_is_as_it_was(make_agent, model):
     agent = make_agent()
     screen = with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     before = json.loads(json.dumps(messages))
     sized(agent, messages, 0.95)
     model.say(RuntimeError("the surgeon's model does not exist"))
@@ -139,7 +145,7 @@ def test_a_failure_is_one_failed_event_and_the_conversation_is_as_it_was(make_ag
 def test_cancelled_by_esc_in_a_run_leaves_the_conversation_and_stops_the_run(make_agent, model):
     agent = make_agent()
     screen = with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     before = json.loads(json.dumps(messages))
     sized(agent, messages, 0.95)
     model.say(RunCancelled())
@@ -170,7 +176,7 @@ def test_labels_and_notes_of_the_event_are_redacted(make_agent):
 def test_asked_during_a_run_it_waits_for_the_next_request_whatever_the_size(make_agent, model):
     agent = make_agent()
     screen = with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.8)  # far below the trigger
     agent.control.begin()
     model.say(cut_stale_reads(messages))
@@ -210,14 +216,14 @@ def test_a_small_conversation_is_not_compacted_and_the_person_is_told_so(make_ag
 
     assert model.surgeon_requests == []
     done = screen.events[-1]
-    assert done["state"] == "finished" and done["changed"] == 0 and "already small" in done["message"]
+    assert done["state"] == "finished" and done["changed"] == 0 and "only ~" in done["message"]
     assert all(row["state"] == "kept" for row in done["items"]) and agent._state.native_messages[:len(messages)] == messages
 
 
 def test_a_surgeon_that_finds_nothing_is_an_answer_for_the_person_not_an_error(make_agent, model):
     agent = make_agent()
     screen = with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.8)
     agent.control.begin()
     agent.request_compaction()
@@ -315,12 +321,12 @@ def test_nothing_to_compact_without_a_usable_record_is_said_in_one_line(make_age
 def test_a_small_conversation_between_turns_is_left_alone(make_agent, model):
     agent = make_agent()
     screen = with_events(agent)
-    earlier = finished_run(agent, exchanges=1)
+    earlier = finished_run(agent, exchanges=1, rows=5)
     agent.config.max_context_tokens = 10_000_000
 
     line = compaction_command.compact_between_turns(agent)
 
-    assert "already small" in line and model.surgeon_requests == []
+    assert "only ~" in line and model.surgeon_requests == []
     path = get_native_path(agent, agent.current_session)
     assert screen.events[-1]["changed"] == 0 and path.read_text(encoding="utf-8").count("\n") == len(earlier)
 
@@ -380,7 +386,7 @@ def events_of(agent) -> list[dict]:
 def test_the_journal_replays_finished_and_keeps_queued_started_and_progress_out(make_agent, model):
     agent = make_agent()
     with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.95)
     model.say(cut_stale_reads(messages))
     agent._journal.begin_turn("fix the build")
@@ -417,7 +423,7 @@ def test_a_compaction_between_turns_is_journaled_too(make_agent, model):
 def test_context_txt_holds_the_conversation_after_the_cut_without_the_system_prompt(make_agent, model):
     agent = make_agent()
     with_events(agent)
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.95)
     model.say(cut_stale_reads(messages))
     agent_runtime._compact_if_due(agent)
@@ -425,7 +431,7 @@ def test_context_txt_holds_the_conversation_after_the_cut_without_the_system_pro
     page = compaction_events.read_context(agent, "c1")
 
     assert page["ok"] and page["offset"] == 0 and page["next_offset"] is None
-    assert "== context compacted ==" in page["text"] and "── PERSON OR RUNTIME ──" in page["text"]
+    assert "== context compacted ==" in page["text"] and "══ You ══" in page["text"] and "══ Kvist ran: read_file" in page["text"]
     assert "You are" not in page["text"] and "system environment" not in page["text"].split("fix the build")[0][:5]
     assert "stale reads" in page["text"]
 
@@ -534,7 +540,7 @@ def test_the_command_during_a_turn_is_queued_and_done_before_that_turns_next_req
     import threading
 
     agent = make_agent()
-    messages = agent._state.native_messages = conversation(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
     sized(agent, messages, 0.8)
     model.say(cut_stale_reads(messages))
     release, started = threading.Event(), threading.Event()
@@ -564,3 +570,231 @@ def test_the_command_during_a_turn_is_queued_and_done_before_that_turns_next_req
     finally:
         release.set()
         serving.close()
+
+
+# ── the review's points ─────────────────────────────────────────────────────
+
+OTHER_TOOLS = [{"type": "function", "function": {"name": "grep", "description": "g", "parameters": {"type": "object", "properties": {}}}}]
+
+
+def compacted_run(agent, model, *, reasoning: bool = False):
+    """A finished run that /compact has cut, as the next turn finds it."""
+    earlier = finished_run_with(agent, reasoning=reasoning)
+    agent.config.max_context_tokens = int(compaction_run.request_size(agent, earlier) / 0.9)
+    model.say(cut_stale_reads(earlier[:-1], count=6))
+    assert compaction_command.compact_between_turns(agent).startswith("Conversation compacted")
+    return earlier
+
+
+def finished_run_with(agent, *, reasoning: bool):
+    """finished_run, with a reasoning_content on the final answer when asked."""
+    from kernel.agent import agent_runtime as runtime
+
+    original = runtime._persist_native_conversation
+    if not reasoning:
+        return finished_run(agent)
+
+    def persist(target):
+        target._state.native_messages[-1]["reasoning_content"] = "thinking about f1"
+        original(target)
+
+    runtime._persist_native_conversation = persist
+    try:
+        return finished_run(agent)
+    finally:
+        runtime._persist_native_conversation = original
+
+
+def opened_after(agent, **changes):
+    state = agent._state
+    state.current_agent_role = changes.get("role", "coder")
+    state.native_tool_defs = changes.get("tools", state.native_tool_defs)
+    state.selected_action_model = changes.get("model", state.selected_action_model)
+    agent.config.provider = changes.get("provider", agent.config.provider)
+    state.native_tools = changes.get("native", True)
+    return replayed(agent)
+
+
+@pytest.mark.parametrize("change", [
+    {"role": "reader", "tools": OTHER_TOOLS},
+    {"model": "other-m"},
+    {"provider": "another"},
+    {"role": "reader", "tools": OTHER_TOOLS, "model": "other-m", "provider": "another"},
+], ids=["role", "model", "provider", "all three"])
+def test_a_compacted_conversation_is_carried_over_a_change_of_role_model_or_provider(make_agent, model, change):
+    agent = make_agent()
+    compacted_run(agent, model, reasoning=True)
+
+    opened = opened_after(agent, **change)
+
+    system = {"role": "system", "content": build_role_system_prompt(agent, change.get("role", "coder"), native_tools=True)}
+    assert opened[0] == system
+    assert any(m.get(RUNTIME_KEY) == "compaction" for m in opened) and len(opened) > 4, "rebuilt from the full history instead"
+    assert opened[-2]["content"] == "all done" and "second task" in opened[-1]["content"]
+    assert not any("anthropic_thinking" in m for m in opened)
+    carried_reasoning = any("reasoning_content" in m for m in opened)
+    assert carried_reasoning is ("model" not in change and "provider" not in change), "another model must not get the old reasoning_content"
+
+
+def test_a_conversation_that_was_never_compacted_is_still_rebuilt_when_the_role_changes(make_agent):
+    agent = make_agent()
+    finished_run(agent)
+
+    opened = opened_after(agent, role="reader", tools=OTHER_TOOLS)
+
+    assert [m["role"] for m in opened] == ["system", "user"]
+
+
+def test_a_conversation_written_for_the_other_protocol_is_not_carried_over(make_agent, model):
+    agent = make_agent()
+    compacted_run(agent, model)
+
+    opened = opened_after(agent, native=False)
+
+    assert [m["role"] for m in opened] == ["system", "user"]
+
+
+def test_the_last_answer_must_still_be_the_one_in_the_history_to_carry_a_conversation_over(make_agent, model):
+    agent = make_agent()
+    compacted_run(agent, model)
+    agent._session_history[-1]["result"] = "something else"
+
+    assert [m["role"] for m in opened_after(agent, role="reader", tools=OTHER_TOOLS)] == ["system", "user"]
+
+
+def test_after_a_carried_conversation_the_next_turn_carries_it_again(make_agent, model):
+    agent = make_agent()
+    compacted_run(agent, model)
+    first = opened_after(agent, role="reader", tools=OTHER_TOOLS)
+    agent._state.native_messages = [*first, assistant("another answer")]
+    agent._run_id = "run-3"
+    agent_runtime._persist_native_conversation(agent)
+    agent._session_history.append({"goal": "second task", "result": "another answer", "native_run_id": "run-3"})
+    agent._run_id = "run-4"
+    agent._state.native_messages = []
+
+    again = opened_after(agent, role="universal", tools=TOOLS_THIRD)
+
+    assert any(m.get(RUNTIME_KEY) == "compaction" for m in again) and again[-2]["content"] == "another answer"
+
+
+TOOLS_THIRD = [{"type": "function", "function": {"name": "web", "description": "w", "parameters": {"type": "object", "properties": {}}}}]
+
+
+def test_compact_cuts_a_conversation_on_a_window_far_larger_than_it(make_agent, model, monkeypatch):
+    from kernel.agent import compaction
+
+    agent = make_agent()
+    screen = with_events(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
+    agent.config.max_context_tokens = 5_000_000  # 30% of this is a target the conversation is already under
+    targets = []
+    real = compaction.compact
+    monkeypatch.setattr(compaction, "compact", lambda *a, **k: targets.append(k["target_tokens"]) or real(*a, **k))
+    model.say(cut_stale_reads(messages))
+    agent.control.begin()
+    agent.request_compaction()
+
+    agent_runtime._call_native_turn(agent, "fix the build", 2)
+
+    items_tokens = sum(agent._count_tokens(item.text) for item in to_items(messages, native=True).items)
+    assert screen.events[-1]["state"] == "finished" and screen.events[-1]["changed"] == 6
+    assert targets == [int(items_tokens * 0.3)]
+
+
+def test_the_last_batch_of_results_before_the_answer_can_be_cut_between_turns(make_agent, model):
+    agent = make_agent()
+    screen = with_events(agent)
+    earlier = finished_run(agent)
+    agent.config.max_context_tokens = int(compaction_run.request_size(agent, earlier) / 0.9)
+    seen = to_items(earlier[:-1], native=True, answered=True)
+    last_reads = reads(seen)[-2:]
+    model.say([("drop", {"items": last_reads, "note": "the newest reads"}), ("done", {})])
+
+    compaction_command.compact_between_turns(agent)
+
+    done = screen.events[-1]
+    assert done["state"] == "finished" and done["changed"] == 4, "two reads, each with its call"
+    assert set(last_reads) <= {row["number"] for row in done["items"] if row["state"] == "dropped"}
+    assert not any("pinned" in r for r in tool_results(model.surgeon_requests[-1]))
+
+
+def test_a_queued_request_is_carried_out_after_resume_and_after_a_wake_up_too(make_agent, model, monkeypatch):
+    for name, entry in (("resume", lambda agent: agent.resume()), ("wake", lambda agent: agent._wake_conversation())):
+        agent = make_agent()
+        screen = with_events(agent)
+        earlier = finished_run(agent)
+        agent.config.max_context_tokens = int(compaction_run.request_size(agent, earlier) / 0.9)
+        model.say(cut_stale_reads(earlier[:-1], count=6))
+
+        def turn(*_args, **_kwargs):
+            agent.control.begin()
+            assert agent.request_compaction() == "queued"
+            agent.control.finish()
+            return "x"
+
+        monkeypatch.setattr(type(agent), "_resume_turn" if name == "resume" else "_run_turn", turn)
+        entry(agent)
+
+        assert screen.states() == ["queued", "started", "progress", "finished"], name
+
+
+@pytest.mark.parametrize("how", ["stopped", "paused"])
+def test_a_turn_the_person_stopped_does_not_start_a_paid_compaction(make_agent, model, monkeypatch, how):
+    agent = make_agent()
+    screen = with_events(agent)
+    finished_run(agent)
+
+    def turn(*_args, **_kwargs):
+        agent.control.begin()
+        assert agent.request_compaction() == "queued"
+        agent.control.request_cancel("user_cancelled") if how == "stopped" else agent.control.request_pause()
+        agent.control.reached_safe_point()
+        return "x"
+
+    monkeypatch.setattr(type(agent), "_run_turn", turn)
+    agent.run("whatever")
+
+    assert screen.states() == ["queued", "cancelled"] and model.surgeon_requests == []
+    assert screen.events[0]["id"] == screen.events[1]["id"] and "dropped" in screen.events[1]["message"]
+    assert not agent._compaction_queued
+
+
+def test_the_context_file_reads_as_lines_and_tells_the_person_from_the_runtime(make_agent, model):
+    agent = make_agent()
+    with_events(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
+    sized(agent, messages, 0.95)
+    model.say(cut_stale_reads(messages))
+    agent_runtime._compact_if_due(agent)
+
+    text = compaction_events.read_context(agent, "c1")["text"]
+
+    assert "\\n" not in text and "{" not in text.split("══ Result: read_file path=f4.py")[1].split("══")[0][:40]
+    assert "f4 1\nf4 2\nf4 3" in text, "a result is shown as its real lines"
+    assert "══ You ══\nuser task:\nfix the build" in text
+    assert "══ Note from Kvist, not from you:" in text and "== context compacted ==" in text
+    assert text.count("\n") > 500
+
+
+def test_an_attempt_that_cut_nothing_does_not_take_the_id_of_the_next_real_compaction(make_agent, model):
+    agent = make_agent()
+    screen = with_events(agent)
+    messages = agent._state.native_messages = conversation(agent, rows=ROWS)
+    sized(agent, messages, 0.8)
+    for outcome in ([("done", {})], RuntimeError("the surgeon's model does not exist"), cut_stale_reads(messages)):
+        model.say(outcome)
+        agent.control.begin()
+        agent.request_compaction()
+        agent_runtime._call_native_turn(agent, "fix the build", 2)
+        agent.control.finish()
+
+    ends = [e for e in screen.events if e["state"] in ("finished", "failed")]
+    ids = [e["id"] for e in ends]
+    assert [e["state"] for e in ends] == ["finished", "failed", "finished"] and len(set(ids)) == 3
+    assert ends[0]["changed"] == 0 and ends[2]["changed"] > 0
+    assert compaction_events.read_context(agent, ends[2]["id"])["ok"] and not compaction_events.read_context(agent, ids[0])["ok"]
+    for first in ids[:2]:
+        assert not (agent.executor.workspace / ".kvist" / "compact" / agent.current_session / first).exists()
+    for _id in {e["id"] for e in screen.events}:
+        assert len([e for e in screen.events if e["id"] == _id and e["state"] == "queued"]) == 1
