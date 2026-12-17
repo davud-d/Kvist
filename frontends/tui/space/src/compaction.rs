@@ -36,7 +36,7 @@ pub enum Fate {
     Dropped,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Cut {
     pub kind: String,
     pub label: String,
@@ -220,12 +220,20 @@ impl Compaction {
             .replace("{cuts}", &self.cuts.to_string())
     }
 
+    /// What the list shows as cut: a call and its output are one action, so the number is not the core's count of items.
+    fn cuts_listed(&self) -> u64 {
+        if self.items.is_empty() {
+            return self.changed;
+        }
+        units(&self.items).iter().filter(|unit| unit.fate != Fate::Kept).count() as u64
+    }
+
     /// "Context compacted 78k → 40k · 9 cut · $0.02 · 36s"; an unknown price is left out.
     fn summary(&self) -> String {
         let s = strings();
         let mut parts = vec![
             s.compact_done.replace("{before}", &size(self.tokens_before)).replace("{after}", &size(self.tokens_after)),
-            s.compact_cut.replace("{n}", &self.changed.to_string()),
+            s.compact_cut.replace("{n}", &self.cuts_listed().to_string()),
         ];
         if let Some(cost) = self.cost {
             parts.push(money(cost));
@@ -339,22 +347,92 @@ fn finished(rows: &mut Vec<Row>, index: usize, block: &Compaction, width: u16, p
     items(rows, block, width, palette);
 }
 
-/// Every item in order. A run of kept ones is one line, so a conversation of thousands stays short to read.
+/// What a person sees as one action: a call and its output, which the core lists as two items. They are merged
+/// when they are in one group (calls, then their outputs: call, call, output, output) and a label names exactly one
+/// of each; anything less sure stays as it is. The merged row has no kind, the sizes add up, the state is the
+/// stronger cut of the two and the note is whichever there is.
+pub fn units(items: &[Cut]) -> Vec<Cut> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut at = 0;
+    while at < items.len() {
+        if items[at].kind != "call" {
+            out.push(items[at].clone());
+            at += 1;
+            continue;
+        }
+        let calls = items[at..].iter().take_while(|item| item.kind == "call").count();
+        let outputs = items[at + calls..].iter().take_while(|item| item.kind == "output").count();
+        let (group_calls, group_outputs) = (&items[at..at + calls], &items[at + calls..at + calls + outputs]);
+        let mut taken = vec![false; outputs];
+        for call in group_calls {
+            let only = |all: &[Cut]| all.iter().filter(|item| item.label == call.label).count() == 1;
+            let found = group_outputs.iter().position(|output| output.label == call.label);
+            match found {
+                Some(n) if only(group_calls) && only(group_outputs) => {
+                    taken[n] = true;
+                    out.push(join(call, &group_outputs[n]));
+                }
+                _ => out.push(call.clone()),
+            }
+        }
+        out.extend(group_outputs.iter().zip(&taken).filter(|(_, done)| !**done).map(|(output, _)| output.clone()));
+        at += calls + outputs;
+    }
+    out
+}
+
+fn join(call: &Cut, output: &Cut) -> Cut {
+    let rank = |fate: Fate| match fate {
+        Fate::Kept => 0,
+        Fate::Trimmed => 1,
+        Fate::Dropped => 2,
+    };
+    let fate = if rank(output.fate) > rank(call.fate) { output.fate } else { call.fate };
+    let note = match (call.note.trim(), output.note.trim()) {
+        (a, b) if a.is_empty() || a == b => b.to_string(),
+        (a, b) if b.is_empty() => a.to_string(),
+        (a, b) => format!("{a} {b}"),
+    };
+    Cut { kind: String::new(), label: call.label.clone(), fate, before: call.before + output.before, after: call.after + output.after, note }
+}
+
+/// Every action in order. A run of kept ones is one line, so a conversation of thousands stays short to read.
 fn items(rows: &mut Vec<Row>, block: &Compaction, width: u16, palette: &Palette) {
     let s = strings();
     let word_width = s.compact_word_trimmed.width().max(s.compact_word_dropped.width());
+    let all = units(&block.items);
     let mut at = 0;
-    while at < block.items.len() {
-        let item = &block.items[at];
+    while at < all.len() {
+        let item = &all[at];
         if item.fate == Fate::Kept {
-            let run = block.items[at..].iter().take_while(|next| next.fate == Fate::Kept).count();
-            let tokens: u64 = block.items[at..at + run].iter().map(|kept| kept.before).sum();
+            let run = all[at..].iter().take_while(|next| next.fate == Fate::Kept).count();
+            let tokens: u64 = all[at..at + run].iter().map(|kept| kept.before).sum();
             kept_run(rows, run, tokens, width, palette);
             at += run;
             continue;
         }
-        cut_item(rows, item, word_width, width, palette);
-        at += 1;
+        // A note that covers several dropped rows stands after the last of them, under a hook.
+        let followers = if item.fate == Fate::Dropped && !item.note.trim().is_empty() {
+            all[at + 1..].iter().take_while(|next| next.fate == Fate::Dropped && next.note.trim().is_empty()).count()
+        } else {
+            0
+        };
+        if followers == 0 {
+            cut_item(rows, item, word_width, width, palette, true);
+            at += 1;
+            continue;
+        }
+        cut_item(rows, item, word_width, width, palette, false);
+        for follower in &all[at + 1..=at + followers] {
+            cut_item(rows, follower, word_width, width, palette, false);
+        }
+        let lead = format!("  {} ", glyphs().hook);
+        let gray = Style::default().fg(palette.gray);
+        let pad = " ".repeat(lead.width());
+        for line in wrap(&[(item.note.trim().to_string(), gray)], usize::from(width), &[(lead, gray)], &[(pad, gray)]) {
+            rows.push(row(line, None));
+        }
+        at += 1 + followers;
     }
 }
 
@@ -366,7 +444,7 @@ fn kept_run(rows: &mut Vec<Row>, run: usize, tokens: u64, width: u16, palette: &
 
 /// A trimmed or dropped item: its mark and word say what happened (the colour only adds to them), then
 /// what it was and its size before and after, and the surgeon's note under it.
-fn cut_item(rows: &mut Vec<Row>, item: &Cut, word_width: usize, width: u16, palette: &Palette) {
+fn cut_item(rows: &mut Vec<Row>, item: &Cut, word_width: usize, width: u16, palette: &Palette, with_note: bool) {
     let s = strings();
     let (mark, word, color) = match item.fate {
         Fate::Dropped => (glyphs().minus, s.compact_word_dropped, palette.red),
@@ -375,12 +453,12 @@ fn cut_item(rows: &mut Vec<Row>, item: &Cut, word_width: usize, width: u16, pale
     let lead = format!("  {mark} {word}{} ", " ".repeat(word_width.saturating_sub(word.width())));
     let strong = Style::default().fg(color).add_modifier(Modifier::BOLD);
     let sizes = format!("  {} → {}", size(item.before), size(item.after));
-    let spans = [(format!("{} · {}", kind_word(&item.kind), item.label), Style::default().fg(palette.white)), (sizes, Style::default().fg(palette.gray))];
+    let spans = [(if item.kind.is_empty() { item.label.clone() } else { format!("{} · {}", kind_word(&item.kind), item.label) }, Style::default().fg(palette.white)), (sizes, Style::default().fg(palette.gray))];
     let pad = " ".repeat(lead.width());
     for line in wrap(&spans, usize::from(width), &[(lead, strong)], &[(pad.clone(), strong)]) {
         rows.push(row(line, None));
     }
-    if item.note.trim().is_empty() {
+    if !with_note || item.note.trim().is_empty() {
         return;
     }
     let gray = Style::default().fg(palette.gray);
@@ -631,5 +709,72 @@ mod tests {
     fn sizes_read_short() {
         let sizes = [0, 950, 1000, 4200, 9949, 9999, 10_000, 78_400, 999_499, 1_200_000].map(size);
         assert_eq!(sizes, ["0", "950", "1k", "4.2k", "9.9k", "10k", "10k", "78k", "999k", "1.2M"]);
+    }
+
+    fn kinded(kind: &str, state: &str, label: &str, before: u64, after: u64, note: &str) -> Value {
+        json!({"number": 1, "kind": kind, "label": label, "state": state, "tokens_before": before, "tokens_after": after, "note": note, "archive": ""})
+    }
+
+    fn open_lines(items: Vec<Value>, changed: u64, width: u16) -> Vec<String> {
+        let mut s = Session::new();
+        feed(&mut s, &[finished(items, changed, Value::Null)]);
+        if let Item::Compaction(block) = &mut s.items[0] {
+            block.open = true;
+        }
+        text(&layout(&s, width))
+    }
+
+    #[test]
+    fn a_call_and_its_output_are_one_row_and_the_numbers_follow_the_list() {
+        let lines = open_lines(vec![
+            kinded("call", "dropped", "read_file path=src/compaction.py", 5, 0, "stale read"),
+            kinded("output", "dropped", "read_file path=src/compaction.py", 10_000, 0, ""),
+            kinded("call", "kept", "write_file x", 40, 40, ""),
+            kinded("output", "kept", "write_file x", 60, 60, ""),
+            kinded("call", "kept", "run_shell: ls", 10, 10, ""),
+            kinded("output", "trimmed", "run_shell: ls", 3000, 200, "short enough"),
+        ], 4, 100);
+        assert_eq!(lines[0], "✓ Context compacted 78k → 40k · 2 cut · 36s ▾");
+        assert_eq!(lines[1], "  − dropped read_file path=src/compaction.py  10k → 0");
+        assert_eq!(lines[2], "            stale read");
+        assert_eq!(lines[3], "  = 1 kept · 100");
+        assert_eq!(lines[4], "  ~ trimmed run_shell: ls  3k → 210");
+        assert_eq!(lines.len(), 6, "{lines:?}");
+    }
+
+    #[test]
+    fn parallel_calls_match_by_label_and_doubtful_ones_stay_apart() {
+        let items = vec![
+            kinded("call", "dropped", "read_file a", 5, 0, "n"),
+            kinded("call", "dropped", "read_file b", 5, 0, ""),
+            kinded("output", "dropped", "read_file b", 200, 0, ""),
+            kinded("output", "dropped", "read_file a", 100, 0, ""),
+            kinded("call", "dropped", "same", 1, 0, ""),
+            kinded("call", "dropped", "same", 1, 0, ""),
+            kinded("output", "dropped", "same", 2, 0, ""),
+        ];
+        let cuts: Vec<(String, String, u64)> = units(&items.iter().map(|v| Cut {
+            kind: v["kind"].as_str().unwrap().into(), label: v["label"].as_str().unwrap().into(), fate: Fate::Dropped,
+            before: v["tokens_before"].as_u64().unwrap(), after: 0, note: v["note"].as_str().unwrap().into(),
+        }).collect::<Vec<_>>()).into_iter().map(|u| (u.kind, u.label, u.before)).collect();
+        assert_eq!(cuts[0], (String::new(), "read_file a".into(), 105));
+        assert_eq!(cuts[1], (String::new(), "read_file b".into(), 205));
+        assert_eq!(cuts.len(), 2 + 3, "two calls with one label and one output are not guessed at: {cuts:?}");
+    }
+
+    #[test]
+    fn a_note_for_a_run_of_dropped_rows_stands_after_the_last_of_them() {
+        let lines = open_lines(vec![
+            kinded("output", "dropped", "read a.rs", 1000, 0, "old reads, none needed"),
+            kinded("output", "dropped", "read b.rs", 1000, 0, ""),
+            kinded("output", "dropped", "read c.rs", 1000, 0, ""),
+            kinded("output", "dropped", "read d.rs", 1000, 0, "this one has its own"),
+        ], 4, 60);
+        assert_eq!(lines[1], "  − dropped output · read a.rs  1k → 0");
+        assert_eq!(lines[2], "  − dropped output · read b.rs  1k → 0");
+        assert_eq!(lines[3], "  − dropped output · read c.rs  1k → 0");
+        assert_eq!(lines[4], format!("  {} old reads, none needed", glyphs().hook));
+        assert_eq!(lines[5], "  − dropped output · read d.rs  1k → 0");
+        assert_eq!(lines[6], "            this one has its own");
     }
 }
