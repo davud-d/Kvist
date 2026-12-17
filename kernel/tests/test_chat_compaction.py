@@ -94,6 +94,8 @@ def trim_replies(items):
 def _setup(monkeypatch):
     monkeypatch.delenv("AGENT_MAX_CONTEXT_TOKENS", raising=False)
     monkeypatch.setenv("AGENT_NATIVE_TOOLS", "0")
+    # These windows are a few thousand tokens: the real note alone would be a tenth of one, the retry growth.
+    monkeypatch.setattr("kernel.agent.system_prompt.message_ethics", lambda: "(ethics note)")
 
 
 @pytest.fixture

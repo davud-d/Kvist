@@ -126,7 +126,11 @@ def split_turn_prompt(text: str) -> tuple[str, str, str] | None:
     typed one is never the last. When a header is missing or a tool result quotes one, the cut falls
     later (more text counted as the request), which only protects more.
     """
-    if not text.startswith(_PROMPT_START):
+    from kernel.agent.system_prompt import message_ethics
+
+    # Prompts written before the ethics note open straight with the environment.
+    opening = text.removeprefix(message_ethics() + "\n\n")
+    if not opening.startswith(_PROMPT_START):
         return None
     task = _TASK_HEADER.search(text)
     if task is None:

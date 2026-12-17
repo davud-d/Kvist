@@ -298,6 +298,8 @@ def auto_approval_fact(enabled: bool) -> str:
 
 
 def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bool = True) -> str:
+    from kernel.agent.system_prompt import message_ethics
+
     if self._state.task_updates:
         user_goal += "\n\nuser follow-ups for this active task (in order; later instructions take precedence):\n"
         user_goal += "\n\n".join(self._state.task_updates)
@@ -432,7 +434,11 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
         self.config.reasoning_effort,
     )
     environment_header = "system environment:\n"
-    prefix = f"{environment_header}- identity: {identity}\n{cached_prefix[len(environment_header):]}"
+    # The note first, as text that never changes: the message's prefix stays cacheable and the person's words stay
+    # far from it, after the facts.
+    prefix = (
+        f"{message_ethics()}\n\n{environment_header}- identity: {identity}\n{cached_prefix[len(environment_header):]}"
+    )
     # Next to the clock, outside the cache: the person can flip auto mode between turns.
     return prefix + dynamic + cached_suffix + f"{auto_approval_fact(self.auto_approval)}\n"
 

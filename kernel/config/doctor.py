@@ -51,6 +51,7 @@ _CORE_MODULES = (
 _THIRD_PARTY = ("openai", "anthropic", "tiktoken", "rich", "prompt_toolkit")
 _PROMPT_FILES = (
     "constitution.txt",
+    "message_ethics.txt",
     "chat_prompt.txt",
     "coder_prompt.txt",
     "reader_prompt.txt",

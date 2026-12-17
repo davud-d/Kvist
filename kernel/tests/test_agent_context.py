@@ -17,6 +17,20 @@ def test_build_runtime_prompt_includes_state_sections(agent_factory, monkeypatch
     assert "read files: ui.py" in prompt
 
 
+def test_the_ethics_note_follows_the_persons_message_to_the_model_only(agent_factory):
+    from kernel.agent.system_prompt import message_ethics
+
+    agent = agent_factory()
+    note = message_ethics()
+    assert note.startswith("<ethical_principles>") and note.endswith("</ethical_independence>")
+
+    prompt = agent._build_runtime_prompt("make a meme", 1)
+    assert prompt.startswith(note + "\n\nsystem environment:")
+
+    chat = agent._chat_turn_message("tell a joke", offer_tag=False, earlier=[])
+    assert chat.startswith(note + "\n\n") and chat.endswith("tell a joke")
+
+
 def test_the_prompt_tells_the_model_whether_auto_mode_is_on(agent_factory):
     # Without this the model trusts an old denial in the chat and tells the person
     # auto mode is still on after they turned it off.

@@ -1661,6 +1661,8 @@ class LocalAgent:
 
     def _chat_turn_message(self, user_goal: str, *, offer_tag: bool, earlier: list) -> str:
         """The person's message as the model gets it: this turn's runtime facts, the session, the text."""
+        from kernel.agent.system_prompt import message_ethics
+
         # Who the model is and which model serves this turn are two facts: given
         # only the second, the model named itself after its vendor or another product.
         model_note = (
@@ -1697,7 +1699,9 @@ class LocalAgent:
             f"({auto_approval_fact(self.auto_approval)})\n\n"
         )
         return (
-            model_note + host_note + cloud_note + workspace_note + message_note + memory_note + self._chat_session_context(earlier)
+            # First, as text that never changes: the person's words stay last, and the message's prefix stays cacheable.
+            message_ethics() + "\n\n"
+            + model_note + host_note + cloud_note + workspace_note + message_note + memory_note + self._chat_session_context(earlier)
             + time_note + _REPLY_END_NOTE + user_goal + self._state.mention_context
         )
 

@@ -187,7 +187,7 @@ def test_the_same_run_on_the_same_model_continues_with_its_blocks(tmp_path):
 def test_the_first_messages_come_back_not_a_new_runtime_prompt(tmp_path):
     _interrupted_run(tmp_path)
     first_task = _records(tmp_path)[1]["message"]["content"]
-    _file(tmp_path).write_text(_file(tmp_path).read_text(encoding="utf-8").replace(json.dumps(first_task)[1:-1], "THE FIRST TASK"), encoding="utf-8")
+    _file(tmp_path).write_text(_file(tmp_path).read_text(encoding="utf-8").replace(json.dumps(first_task, ensure_ascii=False)[1:-1], "THE FIRST TASK"), encoding="utf-8")
 
     agent, _request = _resumed(tmp_path)
 

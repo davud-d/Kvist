@@ -225,6 +225,21 @@ def _load_constitution() -> str:
     return text
 
 
+_MESSAGE_ETHICS_KEY = "\x00message_ethics"
+
+
+def message_ethics() -> str:
+    """The note that goes beside each of the person's messages, to the model only; no screen shows it.
+
+    Beside the message rather than in the system prompt so it stays close to the words it is about.
+    """
+    if _MESSAGE_ETHICS_KEY in _PROMPT_CACHE:
+        return _PROMPT_CACHE[_MESSAGE_ETHICS_KEY]
+    text = (_PROMPT_DIR / "message_ethics.txt").read_text(encoding="utf-8").strip()
+    _PROMPT_CACHE[_MESSAGE_ETHICS_KEY] = text
+    return text
+
+
 _RU_EXAMPLE = re.compile(r"<ru>(.*?)</ru>", re.DOTALL)
 _OTHER_EXAMPLE = re.compile(r"<other>(.*?)</other>", re.DOTALL)
 
