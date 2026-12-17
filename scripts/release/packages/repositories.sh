@@ -6,10 +6,31 @@ packages=$(realpath "$1")
 assets=$(realpath "$2")
 root=$(realpath -m "$3")
 key=${4:?signing fingerprint required}
+if [[ ! -f "$packages/SOURCE" ]]; then
+    echo 'Missing SOURCE. Use cli-packages from main. Нужен архив cli-packages из main.' >&2
+    exit 1
+fi
+read -r ref commit digest < "$packages/SOURCE"
+if [[ $ref != refs/heads/main || ! $commit =~ ^[0-9a-f]{40}$ ]] ||
+    [[ $digest != "$(sha256sum "$packages/SHA256SUMS" | cut -d' ' -f1)" ]] ||
+    ! git -C "$scripts" merge-base --is-ancestor "$commit" refs/heads/main; then
+    echo 'Expected verified main packages. Проверь пакеты и локальную ветку main.' >&2
+    exit 1
+fi
+(
+    cd "$packages"
+    sha256sum -c SHA256SUMS
+    for file in *.deb *.rpm *.pkg.tar.zst *.tgz kvist-bin-aur.tar.gz kvist-linux-*; do
+        [[ -f $file ]]
+        cut -c67- SHA256SUMS | sed 's|^\./||' | grep -Fx -- "$file" >/dev/null
+    done
+    for binary in kvist-linux-x64 kvist-linux-arm64; do
+        cmp "$binary" "$assets/$binary"
+    done
+)
 version=$(dpkg-deb -f "$packages"/*amd64.deb Version)
 version=${version%-1}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $key =~ ^[0-9A-F]{40}$ ]]
-(cd "$packages" && sha256sum -c SHA256SUMS)
 (cd "$assets" && sha256sum -c SHA256SUMS)
 
 mkdir "$root"
@@ -65,7 +86,7 @@ for arch in x86_64 aarch64; do
 done
 (
     cd "releases/$version"
-    cp "$assets"/kvist-linux-* "$packages"/*.tgz .
+    cp "$packages"/kvist-linux-{x64,arm64} "$packages"/*.tgz .
     mkdir aur
     tar -xzf "$packages/kvist-bin-aur.tar.gz" -C aur
     # shellcheck disable=SC2016

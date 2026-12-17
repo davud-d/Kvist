@@ -18,6 +18,11 @@ code{overflow-wrap:anywhere}footer{border-top:1px solid #295056;padding-top:1.5r
 <nav><a href="/">❯_ Kvist</a><a href="#apt">APT</a><a href="#dnf">DNF</a><a href="#arch">Pacman</a><a href="#npm">npm</a></nav>
 <main>
 <h1>Kvist CLI</h1>
+<h2 id="npx">Run with npm · Запуск через npm</h2>
+<p>Run in your project with Node.js and npm. No global install or sudo needed.<br>
+Если есть Node.js и npm, запускай из папки проекта без глобальной установки и sudo.</p>
+<pre>npx --yes @davud-d/kvist</pre>
+<h2>Install permanently · Постоянная установка</h2>
 <p>Linux · x86_64 / ARM64 · glibc 2.35+ · <a href="releases/@VERSION@/SHA256SUMS">SHA-256</a></p>
 <p>Choose one method. Verify the signing key fingerprint before trusting it.<br>
 Выбери один способ установки. Перед добавлением ключа проверь его отпечаток.</p>
@@ -42,7 +47,7 @@ SigLevel = Required
 Server = https://kvist.site/packages/arch/$arch</pre>
 <pre>sudo pacman -Syu kvist-bin</pre>
 <p><a href="releases/@VERSION@/kvist-bin-aur.tar.gz">PKGBUILD · makepkg</a></p>
-<h2 id="npm">npm</h2>
+<h2 id="npm">npm archives · Архивы npm</h2>
 <p>Linux x64 · <a href="releases/@VERSION@/davud-d-kvist-linux-arm64-@VERSION@.tgz">Linux ARM64</a> ·
 <a href="releases/@VERSION@/davud-d-kvist-darwin-arm64-@VERSION@.tgz">macOS ARM64</a> ·
 <a href="releases/@VERSION@/davud-d-kvist-darwin-x64-@VERSION@.tgz">macOS Intel</a> ·

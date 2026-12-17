@@ -71,6 +71,15 @@ boundary: read the diff and the command output before you accept them.
 
 ## Install
 
+With Node.js and npm, run Kvist from your project directory:
+
+```sh
+npx --yes @davud-d/kvist
+```
+
+Use the same command next time. It leaves your global npm settings and any existing
+`kvist` command alone. For a permanent installation, choose one method below.
+
 See [CLI packages](docs/packages.md) for npm, APT, DNF, Pacman and AUR.
 
 The quickest way is the release script. It installs the `kvist` command and the

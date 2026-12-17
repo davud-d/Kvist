@@ -1,5 +1,10 @@
 # Kvist CLI packages
 
+With Node.js and npm, run `npx --yes @davud-d/kvist` in your project directory.
+Repeat it for each launch. No global installation, sudo or PATH changes are needed.
+
+## System packages
+
 [Signed APT, DNF and Pacman repositories are available on kvist.site](https://kvist.site/packages/).
 Check the key fingerprint before importing it.
 
@@ -11,7 +16,9 @@ or `sudo pacman -Syu kvist-bin`. The page also links the PKGBUILD archive for ma
 ## Install from local files
 
 Look for a `packages-…` tag in [Releases](https://github.com/davud-d/Kvist/releases)
-or use the `cli-packages` artifact of a successful Release Binary run.
+or use the `cli-packages` artifact of a successful Release Binary run on `main`.
+Only `main` supplies stable packages and updates. For experimental builds
+explicitly select the separate `experimental` branch.
 
 Download **one** package and its release's `SHA256SUMS` into an empty directory.
 On Linux run `sha256sum --ignore-missing -c SHA256SUMS` and check that the file
@@ -61,11 +68,14 @@ bash scripts/release/packages/build.sh 0.0.1 assets packages
 bash scripts/release/packages/smoke.sh packages
 ```
 
-To prepare kvist.site, set GNUPGHOME to the signing key directory. Install
+To prepare kvist.site, use the complete trusted `cli-packages` artifact from
+`main` as both inputs (including SOURCE and SHA256SUMS). Update your local
+`main` first. The source check prevents accidental mixing of builds and
+does not authenticate the artifact. Set GNUPGHOME to the signing key directory. Install
 dpkg-scanpackages, rpmsign, createrepo_c, repo-add and GnuPG. Both input
 directories need SHA256SUMS. Preserve earlier releases directories on deployment
 so existing PKGBUILD links keep working.
 
 ```sh
-bash scripts/release/packages/repositories.sh packages assets public-packages 60680A10CA9C23422DA53D65381684D290430D4B
+bash scripts/release/packages/repositories.sh packages packages public-packages 60680A10CA9C23422DA53D65381684D290430D4B
 ```

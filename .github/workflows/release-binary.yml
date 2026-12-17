@@ -177,7 +177,13 @@ jobs:
           cp assets/kvist-linux-* packages/
           (cd packages && sha256sum kvist-linux-* >> SHA256SUMS)
           bash scripts/release/packages/smoke.sh packages
+      - name: Record stable package source
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cd packages
+          printf '%s %s %s\n' "$GITHUB_REF" "$GITHUB_SHA" "$(sha256sum SHA256SUMS | cut -d' ' -f1)" > SOURCE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: github.ref == 'refs/heads/main'
         with:
           name: cli-packages
           path: packages/

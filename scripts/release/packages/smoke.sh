@@ -20,3 +20,5 @@ done
 npm install --prefix "$work" --offline --ignore-scripts --no-audit --no-fund \
     "$packages"/davud-d-kvist-[0-9]*.tgz "$packages"/*linux-x64-*.tgz
 node node_modules/@davud-d/kvist/cli.cjs --version
+# Exercise the local npm shim with a system prefix and no registry access.
+npm_config_prefix=/usr npm_config_cache="$work/cache" npx --offline --yes @davud-d/kvist --version

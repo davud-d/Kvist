@@ -1,5 +1,10 @@
 # Пакеты Kvist CLI
 
+Если есть Node.js и npm, запускай `npx --yes @davud-d/kvist` из папки проекта.
+Глобальная установка, sudo и настройка PATH не нужны.
+
+## Системные пакеты
+
 [На kvist.site доступны подписанные репозитории APT, DNF и Pacman](https://kvist.site/packages/).
 Проверь отпечаток ключа перед его добавлением в систему.
 
@@ -11,7 +16,9 @@
 ## Установка из файлов
 
 В [релизах](https://github.com/davud-d/Kvist/releases) ищи тег `packages-…`
-или скачай артефакт `cli-packages` из успешного запуска Release Binary.
+или скачай артефакт `cli-packages` из успешного запуска Release Binary на `main`.
+Обычные пакеты и обновления собираются только из `main`. Для экспериментальной
+сборки явно выбери отдельную ветку `experimental`.
 
 Скачай **один** пакет и `SHA256SUMS` из того же релиза в пустую папку.
 В Linux выполни `sha256sum --ignore-missing -c SHA256SUMS` и проверь, что
@@ -63,11 +70,14 @@ bash scripts/release/packages/build.sh 0.0.1 assets packages
 bash scripts/release/packages/smoke.sh packages
 ```
 
-Для выпуска на kvist.site укажи каталог ключа в GNUPGHOME. Понадобятся
+Для выпуска на kvist.site обнови локальную ветку `main`. Для обоих входных
+каталогов используй один доверенный архив `cli-packages` из `main` целиком,
+включая SOURCE и SHA256SUMS. Проверка защищает от случайного смешения сборок,
+но не подтверждает подлинность архива. Укажи каталог ключа в GNUPGHOME. Понадобятся
 dpkg-scanpackages, rpmsign, createrepo_c, repo-add и GnuPG. Оба входных
 каталога должны содержать SHA256SUMS. Сохраняй старые каталоги releases
 при обновлении сайта, чтобы ссылки в PKGBUILD оставались рабочими.
 
 ```sh
-bash scripts/release/packages/repositories.sh packages assets public-packages 60680A10CA9C23422DA53D65381684D290430D4B
+bash scripts/release/packages/repositories.sh packages packages public-packages 60680A10CA9C23422DA53D65381684D290430D4B
 ```
