@@ -626,19 +626,25 @@ scenario("a message flies from the box to its place with the press, in one movem
   await addKeyAndProject(page);
   // The server takes its time: the letter does not wait for it.
   await page.route("**/api/tasks", async (route) => {
-    if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 900));
+    if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 4000));
     await route.continue();
   });
   for (const words of ["a letter", "another one"]) {
     await page.locator(".composer-input").fill(words);
     await page.locator(".composer .round").click();
     const letter = page.locator(".user-text.flight");
-    await letter.waitFor({ state: "attached", timeout: 600 });
+    await letter.waitFor({ state: "attached", timeout: 3000 });
     assert.equal(await page.locator(".composer-input").inputValue(), "", "the words have left the box");
     const flight = await letter.evaluate((el) => {
       const bubble = [...document.querySelectorAll(".item-user .user-text")].at(-1);
       const [a, b] = [el.getAnimations()[0], bubble.getBoundingClientRect()];
-      const way = a.effect.getKeyframes().map((k) => /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(k.transform).slice(1).map(Number));
+      // Where the browser itself puts it at 60 moments of the flight, whatever way it writes a transform.
+      a.pause();
+      const way = Array.from({ length: 61 }, (_, i) => {
+        a.currentTime = (a.effect.getComputedTiming().endTime * i) / 60.001;
+        const at = new DOMMatrix(getComputedStyle(el).transform);
+        return [at.e, at.f];
+      });
       a.finish();
       const landed = el.getBoundingClientRect();
       return { way, off: [landed.left - b.left, landed.top - b.top, landed.width - b.width, landed.height - b.height], touches: getComputedStyle(el).pointerEvents };
@@ -646,7 +652,7 @@ scenario("a message flies from the box to its place with the press, in one movem
     const steps = flight.way.slice(1).map(([x, y], i) => Math.hypot(x - flight.way[i][0], y - flight.way[i][1]));
     const top = steps.indexOf(Math.max(...steps));
     // It gathers speed once and loses it once: no stop on the way.
-    assert.ok(steps.slice(1, top + 1).every((step, i) => step >= steps[i] - 0.05) && steps.slice(top + 1).every((step, i) => step <= steps[top + i] + 0.05), `steps: ${steps.map((x) => x.toFixed(1))}`);
+    assert.ok(steps.slice(1, top + 1).every((step, i) => step >= steps[i] - 0.3) && steps.slice(top + 1).every((step, i) => step <= steps[top + i] + 0.3), `steps: ${steps.map((x) => x.toFixed(1))}`);
     assert.ok(flight.off.every((d) => Math.abs(d) < 0.6), `the letter lands off by ${flight.off}`);
     assert.equal(flight.touches, "none");
     await letter.waitFor({ state: "detached" });

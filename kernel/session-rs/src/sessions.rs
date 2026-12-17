@@ -405,7 +405,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_archive_goes_with_nested_files_and_links_are_not_followed() {
-        let base = std::env::temp_dir().join(format!("kvist-archive-{}", std::process::id()));
+        // macOS keeps its temporary folder behind a link; callers hand over a resolved workspace.
+        let base = fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("kvist-archive-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let workspace = base.join("work");
         let archive = workspace.join(".kvist/compact/alpha/c1/deeper");
