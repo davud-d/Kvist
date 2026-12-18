@@ -1,0 +1,549 @@
+# -*- coding: utf-8 -*-
+"""Local voice and keyboard control of one explicitly selected X11 window."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from dataclasses import dataclass
+from pathlib import Path
+from time import monotonic
+
+from PIL import Image, ImageGrab, ImageTk
+from Xlib import display, error as xerror
+
+RU = os.environ.get("LANG", "").startswith("ru")
+
+
+def tr(en, ru):
+    return ru if RU else en
+
+
+def x(*args):
+    return subprocess.check_output(
+        ["xdotool", *map(str, args)], text=True, timeout=6
+    ).strip()
+
+
+@dataclass(frozen=True, slots=True)
+class Box:
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def cell(self, number):
+        row, col = divmod(number - 1, 3)
+        left, top = self.w * col // 3, self.h * row // 3
+        return Box(
+            self.x + left,
+            self.y + top,
+            self.w * (col + 1) // 3 - left,
+            self.h * (row + 1) // 3 - top,
+        )
+
+    def center(self):
+        return self.x + self.w // 2, self.y + self.h // 2
+
+
+def geometry(window):
+    data = dict(
+        line.split("=", 1)
+        for line in x("getwindowgeometry", "--shell", window).splitlines()
+    )
+    return Box(*(int(data[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")))
+
+
+def capture(box):
+    return ImageGrab.grab((box.x, box.y, box.x + box.w, box.y + box.h), xdisplay="")
+
+
+def check_target(window, point):
+    # A popup can cover the client even while it remains the active window.
+    connection = display.Display()
+    try:
+        root = connection.screen().root
+        node = root
+        while node and node.id != int(window):
+            node = node.translate_coords(root, *point).child
+        if not node or x("getactivewindow") != window:
+            raise ValueError(
+                tr("Target obscured or inactive", "Окно перекрыто или неактивно")
+            )
+    finally:
+        connection.close()
+
+
+def normalize(text):
+    return " ".join(re.findall(r"\w+", text.casefold().replace("ё", "е")))
+
+
+def locate(tsv, label):
+    lines = {}
+    for row in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
+        if row["level"] != "5" or not normalize(row["text"]):
+            continue
+        key = tuple(row[k] for k in ("block_num", "par_num", "line_num"))
+        box = Box(*(int(row[k]) for k in ("left", "top", "width", "height")))
+        lines.setdefault(key, []).append((normalize(row["text"]), box))
+    matches = []
+    for words in lines.values():
+        for i, (_, first) in enumerate(words):
+            phrase = ""
+            for word, last in words[i:]:
+                phrase = (phrase + " " + word).strip()
+                if phrase == normalize(label):
+                    matches.append(
+                        ((first.x + last.x + last.w) // 2, first.center()[1])
+                    )
+                if len(phrase) >= len(normalize(label)):
+                    break
+    if len(matches) != 1:
+        raise ValueError(
+            tr(
+                "No unique match. Use the grid.",
+                "Нет точного совпадения или их несколько. Используй сетку.",
+            )
+        )
+    return matches[0]
+
+
+def recognize(image, label):
+    stream = io.BytesIO()
+    image.save(stream, "PNG")
+    lang = "rus+eng" if re.search("[а-яё]", label.lower()) else "eng"
+    result = subprocess.run(
+        ["tesseract", "stdin", "stdout", "-l", lang, "--psm", "11", "tsv"],
+        input=stream.getvalue(),
+        capture_output=True,
+        timeout=8,
+        check=True,
+    )
+    return locate(result.stdout.decode(), label)
+
+
+DIGITS = "one two three four five six seven eight nine".split()
+RUS = "один два три четыре пять шесть семь восемь девять".split()
+KEYS = {
+    "next tab": "ctrl+Tab",
+    "следующая вкладка": "ctrl+Tab",
+    "previous tab": "ctrl+shift+Tab",
+    "предыдущая вкладка": "ctrl+shift+Tab",
+    "undo": "ctrl+z",
+    "отмени ввод": "ctrl+z",
+    "tab": "Tab",
+    "таб": "Tab",
+}
+
+
+def parse(raw):
+    phrase = normalize(raw)
+    for prefix in ("type ", "введи ", "напечатай "):
+        if raw.lower().startswith(prefix):
+            value = raw[len(prefix) :]
+            if not value.isprintable() or len(value) > 500:
+                raise ValueError(
+                    tr(
+                        "Use one line up to 500 characters",
+                        "Введи одну строку до 500 символов",
+                    )
+                )
+            return "type", value
+    if phrase in KEYS:
+        return "key", KEYS[phrase]
+    for action, names in [
+        ("stop", ("stop", "стоп")),
+        ("cancel", ("cancel", "отмена")),
+        ("reset", ("grid", "сетка")),
+        ("click", ("click", "нажми", "клик")),
+        ("up", ("scroll up", "вверх")),
+        ("down", ("scroll down", "вниз")),
+    ]:
+        if phrase in names:
+            return action, None
+    head, _, tail = phrase.partition(" ")
+    if head in ("click", "нажми", "найди", "find") and tail:
+        return "label", tail
+    number = tail if head in ("zoom", "приблизь", "ячейка", "cell") else phrase
+    numbers = {
+        word: i
+        for words in (DIGITS, RUS, "123456789")
+        for i, word in enumerate(words, 1)
+    }
+    path = number.split()
+    if 1 <= len(path) <= 5 and all(word in numbers for word in path):
+        return "zoom", [numbers[word] for word in path]
+    raise ValueError(tr("Unknown command", "Неизвестная команда"))
+
+
+class Dive:
+    def __init__(self, root):
+        self.root = root
+        self.window = self.pending = self.ears = None
+        self.events = queue.Queue()
+        self.generation = 0
+        root.title("Kvist Dive")
+        root.configure(bg="#151921", padx=14, pady=12)
+        bar = tk.Frame(root, bg="#151921")
+        bar.pack(fill="x")
+        for title, callback in [
+            (tr("Pin in 3s", "Выбрать через 3 с"), self.arm),
+            (tr("Mic", "Микрофон"), self.microphone),
+            (tr("Stop", "Стоп"), self.stop),
+        ]:
+            tk.Button(
+                bar,
+                text=title,
+                command=callback,
+                bg="#304154",
+                fg="white",
+                relief="flat",
+                padx=10,
+            ).pack(side="left", padx=2)
+        self.mic = tk.Label(bar, text="○", bg="#151921", fg="#72edcd")
+        self.mic.pack(side="right")
+        self.status = tk.Label(
+            root,
+            bg="#151921",
+            fg="#72edcd",
+            wraplength=390,
+            text=tr("Pin a window to begin", "Выбери окно для начала"),
+        )
+        self.status.pack(pady=8)
+        self.canvas = tk.Canvas(
+            root, width=400, height=245, highlightthickness=0, bg="#090d12"
+        )
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", self.point)
+        tk.Label(
+            root,
+            bg="#151921",
+            fg="#d5dbea",
+            text=tr(
+                "1–9 · grid · click Save · click · type …\nscroll up/down · next tab · undo · cancel",
+                "1–9 · сетка · нажми Сохранить · нажми · введи …\nвверх · вниз · следующая вкладка · отмени ввод · отмена",
+            ),
+        ).pack(pady=8)
+        self.entry = tk.Entry(root, bg="#252e3a", fg="white", insertbackground="white")
+        self.entry.pack(fill="x", ipady=6)
+        self.entry.bind("<Return>", self.submit)
+        self.confirm = tk.Button(
+            root,
+            text=tr("Confirm", "Подтвердить"),
+            command=self.execute,
+            bg="#72edcd",
+            relief="flat",
+            state="disabled",
+        )
+        self.confirm.pack(fill="x", pady=(8, 0))
+        root.bind("<Escape>", lambda _: self.stop())
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.poll()
+
+    def message(self, text):
+        self.status.configure(text=text)
+
+    def clear(self):
+        self.generation += 1
+        self.pending = None
+        self.confirm.configure(state="disabled", text=tr("Confirm", "Подтвердить"))
+        self.canvas.delete("mark")
+
+    def stop(self):
+        self.root.title("Kvist Dive")
+        self.clear()
+        self.window = self.photo = self.frame = None
+        self.canvas.delete("all")
+        if self.ears:
+            self.ears.terminate()
+            self.ears = None
+        self.mic.configure(text="○")
+        self.message(tr("Stopped", "Остановлено"))
+
+    def close(self):
+        self.stop()
+        self.root.destroy()
+
+    def arm(self):
+        self.root.title("Kvist Dive")
+        self.clear()
+        self.window = self.photo = self.frame = None
+        self.canvas.delete("all")
+        self.message(
+            tr("Switch to the target window now", "Переключись на нужное окно")
+        )
+        token = self.generation
+        self.root.after(
+            3000, lambda: self.guarded(self.pin) if token == self.generation else None
+        )
+
+    def guarded(self, fn, *args):
+        try:
+            fn(*args)
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            ValueError,
+            xerror.XError,
+            xerror.DisplayError,
+        ) as error:
+            self.clear()
+            self.message(
+                str(error)
+                if isinstance(error, ValueError)
+                else tr(
+                    "Check X11, xdotool and OCR languages",
+                    "Проверь X11, xdotool и языки OCR",
+                )
+            )
+
+    def pin(self):
+        window = x("getactivewindow")
+        if self.root.focus_displayof() is not None:
+            raise ValueError(tr("Choose another window", "Выбери другое окно"))
+        bounds = geometry(window)
+        if min(bounds.w, bounds.h) < 9:
+            raise ValueError(tr("Window too small", "Окно слишком маленькое"))
+        self.target = x("getwindowname", window)[:45]
+        self.window, self.bounds = window, bounds
+        self.root.title("Kvist Dive · " + self.target)
+        self.region = bounds
+        self.refresh()
+        self.message(tr("Pinned · ", "Выбрано · ") + self.target)
+
+    def refresh(self):
+        if geometry(self.window) != self.bounds:
+            self.stop()
+            raise ValueError(
+                tr("Window moved. Pin again.", "Окно переместилось. Выбери его снова.")
+            )
+        if x("getactivewindow") != self.window and self.root.focus_displayof() is None:
+            raise ValueError(
+                tr("Focus the pinned window", "Верни фокус выбранному окну")
+            )
+        self.frame = capture(self.region)
+        self.scale = min(400 / self.region.w, 245 / self.region.h)
+        size = (round(self.region.w * self.scale), round(self.region.h * self.scale))
+        self.photo = ImageTk.PhotoImage(
+            self.frame.resize(tuple(max(1, n) for n in size))
+        )
+        c = self.canvas
+        c.delete("all")
+        c.create_image(0, 0, image=self.photo, anchor="nw")
+        for i in range(1, 10):
+            b = Box(0, 0, *size).cell(i)
+            c.create_rectangle(b.x, b.y, b.x + b.w, b.y + b.h, outline="#60bfae")
+            c.create_rectangle(b.x, b.y, b.x + 17, b.y + 18, fill="#152e35", outline="")
+            c.create_text(b.x + 8, b.y + 9, text=i, fill="white")
+
+    def point(self, event):
+        if (
+            not self.window
+            or not self.photo
+            or event.x >= self.photo.width()
+            or event.y >= self.photo.height()
+        ):
+            return
+        self.clear()
+        self.stage(
+            "click",
+            (
+                event.x * self.region.w // self.photo.width(),
+                event.y * self.region.h // self.photo.height(),
+            ),
+        )
+
+    def stage(self, action, value):
+        if action == "click":
+            a, b = value
+            px, py = a * self.scale, b * self.scale
+            self.canvas.create_oval(
+                px - 9, py - 9, px + 9, py + 9, outline="#ff775e", width=3, tags="mark"
+            )
+            value = self.region.x + a, self.region.y + b
+        if action in ("up", "down"):
+            value = (
+                tr("Scroll up", "Вверх")
+                if action == "up"
+                else tr("Scroll down", "Вниз")
+            )
+        self.pending = (action, value, monotonic() + 15)
+        name = {
+            "click": tr("Click", "Клик"),
+            "type": tr("Type", "Ввод"),
+            "key": tr("Key", "Клавиши"),
+        }.get(action, tr("Scroll", "Прокрутка"))
+        self.confirm.configure(
+            state="normal", text=tr("Confirm", "Подтвердить") + " · " + name
+        )
+        self.message(
+            tr("Review and confirm within 15s", "Проверь и подтверди за 15 с")
+            + f" · {value}"
+        )
+
+    def submit(self, event):
+        raw = self.entry.get().strip()
+        self.entry.delete(0, "end")
+        self.guarded(self.command, raw)
+
+    def command(self, raw):
+        self.clear()
+        action, value = parse(raw)
+        if action == "stop":
+            return self.stop()
+        if not self.window:
+            raise ValueError(tr("Pin a window first", "Сначала выбери окно"))
+        if action == "cancel":
+            return self.message(tr("Cancelled", "Отменено"))
+        if action == "reset":
+            self.region = self.bounds
+        if action == "zoom":
+            for number in value:
+                if min(self.region.w, self.region.h) < 9:
+                    break
+                self.region = self.region.cell(number)
+        self.refresh()
+        if action in ("reset", "zoom"):
+            return self.message(tr("Ready", "Готово"))
+        if action == "label":
+            self.message(tr("Reading labels…", "Ищу надпись…"))
+            threading.Thread(
+                target=self.ocr, args=(self.generation, self.frame, value), daemon=True
+            ).start()
+            return
+        if action == "click":
+            value = self.region.w // 2, self.region.h // 2
+        self.stage(action, value)
+
+    def ocr(self, token, image, label):
+        try:
+            result = recognize(image, label)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            result = error
+        self.events.put((token, result))
+
+    def execute(self):
+        if self.pending:
+            pending = self.pending
+            self.clear()
+            self.guarded(self.apply, *pending)
+
+    def apply(self, action, value, deadline):
+        if monotonic() > deadline:
+            raise ValueError(tr("Expired", "Время вышло"))
+        x("windowactivate", "--sync", self.window)
+        if (
+            monotonic() > deadline
+            or geometry(self.window) != self.bounds
+            or x("getactivewindow") != self.window
+        ):
+            raise ValueError(
+                tr("Target changed or expired", "Цель изменилась или время вышло")
+            )
+        if action in ("click", "up", "down"):
+            point = value if action == "click" else self.region.center()
+            check_target(self.window, point)
+            if action == "click":
+                self.verify_click(point)
+            x("mousemove", *point)
+            check_target(self.window, point)
+            x("click", {"click": 1, "up": 4, "down": 5}[action])
+        elif action == "type":
+            x("type", "--delay", 2, "--", value)
+        else:
+            x("key", value)
+        self.message(tr("Sent", "Выполнено"))
+        self.region = self.bounds
+        token = self.generation
+        self.root.after(
+            200,
+            lambda: self.guarded(self.refresh) if token == self.generation else None,
+        )
+
+    def verify_click(self, point):
+        a, b = point[0] - self.region.x, point[1] - self.region.y
+        patch = (
+            max(0, a - 16),
+            max(0, b - 16),
+            min(self.region.w, a + 17),
+            min(self.region.h, b + 17),
+        )
+        if (
+            self.frame.crop(patch).tobytes()
+            != capture(self.region).crop(patch).tobytes()
+        ):
+            self.refresh()
+            raise ValueError(
+                tr(
+                    "View changed. Select again.",
+                    "Изображение изменилось. Выбери снова.",
+                )
+            )
+
+    def microphone(self):
+        if self.ears:
+            self.ears.terminate()
+            self.ears = None
+            self.mic.configure(text="○")
+            return
+        self.ears = subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("main.py"))],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.mic.configure(text="…")
+        threading.Thread(target=self.listen, args=(self.ears,), daemon=True).start()
+
+    def listen(self, process):
+        for line in process.stdout:
+            self.events.put((process, json.loads(line)))
+        process.wait()
+        self.events.put((process, {"event": "gone"}))
+
+    def poll(self):
+        while not self.events.empty():
+            source, result = self.events.get()
+            if source == self.generation:
+                self.finish_ocr(result)
+            elif source is self.ears:
+                self.speech(result)
+        if self.pending and monotonic() > self.pending[2]:
+            self.clear()
+            self.message(tr("Expired", "Время вышло"))
+        self.root.after(80, self.poll)
+
+    def finish_ocr(self, result):
+        if isinstance(result, ValueError):
+            self.message(str(result))
+        elif isinstance(result, Exception):
+            self.message(
+                tr("Check Tesseract and languages", "Проверь Tesseract и языки")
+            )
+        else:
+            self.stage("click", result)
+
+    def speech(self, event):
+        if event["event"] == "text":
+            self.guarded(self.command, event["text"].strip())
+        elif event["event"] == "state":
+            self.mic.configure(text="●" if event["state"] == "idle" else "…")
+        elif event["event"] == "gone":
+            self.ears = None
+            self.mic.configure(text="○")
+            self.message(tr("Microphone unavailable", "Микрофон недоступен"))
+
+
+if __name__ == "__main__":
+    if not os.getenv("DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland":
+        sys.exit(tr("Dive requires X11", "Для Dive нужен X11"))
+    app = tk.Tk()
+    Dive(app)
+    app.mainloop()

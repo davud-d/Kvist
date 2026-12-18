@@ -12,6 +12,15 @@ Start everything with `frontends/voice/kvist-voice` (see "Run the voice screen")
 
 [Русская версия](README.ru.md)
 
+## Dive on Linux/X11 (experimental)
+
+Run `frontends/voice/kvist-voice --dive` from the checkout. This opens a separate local control panel. It needs Tk, xdotool and the packages in `requirements-dive.txt` installed for the STT Python above or system Python 3. For label search install Tesseract with English and Russian data. For speech also install `requirements.txt`. The grid and typed commands work without OCR, Whisper, a model API or the Rust screen.
+
+1. Place the panel beside the target. Press **Pin in 3s** and switch to the target window. Keep it visible. The preview captures the screen rectangle including anything covering it, locally in memory, on each command.
+2. Type a command and press Enter, or enable **Mic** and say “Kvist, click Save”. Only a unique OCR match is marked. Alternatively click the preview or say “Kvist, zoom three two” to zoom into cell 3 and then 2, followed by “Kvist, click” for its center. “Grid” resets the view.
+3. Check the marker and press **Confirm** within 15 seconds. A new command replaces the preview. Try `type Hello`, `scroll down`, `scroll up`, `tab`, `next tab`, `previous tab` or `undo` (Ctrl+Z). Check the focused field before typing and avoid secrets. X11 sends keys to the current focus, which can change during input.
+4. “Cancel” drops a pending action. “Stop” or Esc in the panel releases the window and stops the microphone. It cannot retract input already sent.
+
 ## How it works
 
 1. The microphone is read continuously and cut into phrases by an energy gate: a phrase starts at the first loud block (half a second of audio before it is kept) and ends after a pause that grows with what was said (see "A long request" below).
