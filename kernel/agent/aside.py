@@ -30,6 +30,7 @@ person, and a closed conversation takes no more words.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import uuid
 from collections import deque
@@ -44,6 +45,8 @@ from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, r
 from kernel.session.session_events import truncate_middle
 
 SILENCE = "SILENCE"
+ENV = "KVIST_ASIDE"
+_DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
 # More than three calls without a word. Responses are not counted: two of them
 # with a call each are not yet a silence worth filling.
 SILENT_CALLS = 4
@@ -86,8 +89,15 @@ def aside_calls(planned: Iterable[Any], answers: list[str]) -> list[AsideCall]:
     return calls
 
 
+def enabled() -> bool:
+    """Whether the aside is enabled; on by default, off when ``KVIST_ASIDE`` is ``0``/``false``/``no``/``off``."""
+    return os.environ.get(ENV, "").strip().lower() not in _DISABLED_VALUES
+
+
 def note_turn(agent: Any, step: AsideStep) -> None:
     """Tell the agent's aside that a response ran."""
+    if not enabled():
+        return
     aside = getattr(agent, "_aside", None)
     if aside is None:
         aside = agent._aside = Aside(agent)
@@ -196,7 +206,8 @@ class Aside:
         config = agent.config
         # Voice has its own narrator; a helper or headless run has nobody to answer.
         return (
-            config.interactive
+            enabled()
+            and config.interactive
             and not config.voice_mode
             and getattr(agent._ui, "print_aside", None) is not None
             and not self._speaking.is_set()

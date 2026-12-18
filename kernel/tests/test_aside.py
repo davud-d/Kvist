@@ -397,3 +397,29 @@ def test_calls_pair_with_answers_and_every_call_keeps_its_output():
 
     assert calls[0] == AsideCall("reads a.py", "read_file", {"path": "a.py"}, "file text")
     assert calls[1] == AsideCall("run_shell", "run_shell", {"command": ["ls"]}, "a.py")
+
+
+def test_env_disables_the_aside(agent_factory, monkeypatch):
+    for value in ("0", "false", "no", "off", " OFF "):
+        monkeypatch.setenv(aside.ENV, value)
+        agent = _agent(agent_factory, ["i found it"])
+
+        for _ in range(SILENT_CALLS):
+            _quiet_step(agent)
+        time.sleep(0.05)
+
+        assert agent.client.requests == []
+        assert agent._ui.events == []
+
+
+def test_env_disables_an_already_created_aside(agent_factory, monkeypatch):
+    agent = _agent(agent_factory, ["i found it"])
+    for _ in range(SILENT_CALLS - 1):
+        _quiet_step(agent)
+
+    monkeypatch.setenv(aside.ENV, "0")
+    _quiet_step(agent)
+    time.sleep(0.05)
+
+    assert agent.client.requests == []
+    assert agent._ui.events == []
