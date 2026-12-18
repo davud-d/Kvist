@@ -697,6 +697,10 @@ impl App {
         if let Some(hit) = hit.filter(|h| !matches!(h, Hit::Item(_))) {
             return self.click(hit, now);
         }
+        // A dialog is modal: a click off its buttons neither selects nor opens anything behind it.
+        if self.session.asks.front().is_some() {
+            return;
+        }
         let Some(point) = self.chat_point(x, y, false) else {
             self.selection = None;
             return;
@@ -1785,6 +1789,40 @@ mod tests {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y)].bg, app.palette.hover);
         assert_ne!(terminal.backend().buffer()[(row.x + 1, row.y + 1)].bg, app.palette.hover, "only the item under the pointer");
+    }
+
+    #[test]
+    fn a_confirmation_dialog_holds_the_pointer_and_leaves_nothing_behind_it_live() {
+        use crate::state::{FileStat, Source, SourceKind};
+        let now = Instant::now();
+        let mut app = app();
+        app.session.items.push(Item::User("hi".into()));
+        for n in 0..10 {
+            app.session.sources.push(Source { kind: SourceKind::Search, text: format!("source{n}") });
+            app.session.files.push(FileStat { path: format!("path{n}"), created: true, added: 147, removed: 0, patches: vec![] });
+        }
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let file = hit_of(&app, Hit::File(0)).expect("the side panel is clickable without a dialog");
+        let chat = app.chat_area.expect("the conversation is drawn");
+        app.on_core(&json!({"type":"input_request","kind":"confirm","request_id":"q","title":"Sure?","body":""}), now);
+        app.prepare_dialog();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(hit_of(&app, Hit::File(0)).is_none(), "the dialog takes every hit behind it");
+        app.on_mouse(MouseEvent { kind: MouseEventKind::Moved, column: file.x + 1, row: file.y, modifiers: KeyModifiers::NONE }, now);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert_ne!(terminal.backend().buffer()[(file.x + 1, file.y)].bg, app.palette.hover, "nothing behind the dialog lights up");
+        app.mouse_down(file.x + 1, file.y, now);
+        app.mouse_up(file.x + 1, file.y, now);
+        assert!(app.viewer.is_none(), "a click behind the dialog opens nothing");
+        app.mouse_down(chat.x, chat.y, now);
+        assert!(app.press.is_none(), "a click in the conversation behind the dialog starts no selection");
+        let no = hit_of(&app, Hit::No).expect("the dialog's own buttons stay clickable");
+        app.on_mouse(MouseEvent { kind: MouseEventKind::Moved, column: no.x + 1, row: no.y, modifiers: KeyModifiers::NONE }, now);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(no.x + 1, no.y)].bg, app.palette.hover, "the dialog's own button lights up");
+        app.mouse_down(no.x + 1, no.y, now);
+        assert!(app.session.asks.is_empty(), "clicking the button answers the dialog");
     }
 
     #[test]

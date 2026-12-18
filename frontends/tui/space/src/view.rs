@@ -281,6 +281,9 @@ impl App {
         }
         let mut cursor = cursor;
         if self.session.asks.front().is_some() {
+            // The dialog is modal: nothing behind it takes the pointer, neither the grey nor a click.
+            self.hits.clear();
+            self.block_hits.clear();
             self.input_area = None;
             cursor = self.dialog(frame.buffer_mut(), areas.main);
         } else if self.viewer.is_some() {
