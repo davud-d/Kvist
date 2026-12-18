@@ -52,9 +52,9 @@ REQUEST = {"model": "gpt-6.3-astra", "messages": [{"role": "user", "content": "g
 @pytest.mark.parametrize("provider,model,long_run,sent", [
     ("openai", "gpt-6.3-astra", True, "persistent"),
     ("openai", "gpt-6.3-astra", False, "max"),
-    ("openai", "gpt-6.3-astra-mini", True, "xhigh"),
+    ("openai", "gpt-6.3-astra-mini", True, "max"),
     ("openai", "gpt-6-astra", True, "max"),
-    ("openai", "gpt-5.6-sol", True, "xhigh"),
+    ("openai", "gpt-5.6-sol", True, "max"),
     ("chatgpt", "gpt-6.3-astra", True, "persistent"),
     ("chatgpt", "gpt-6.3-astra", False, "max"),
     ("chatgpt", "gpt-6.2-astra", True, "max"),

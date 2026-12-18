@@ -1821,6 +1821,22 @@ def _retry_other_thinking_style(self, request_kwargs: dict[str, Any], key: tuple
     return response
 
 
+def _retry_with_xhigh(self, request_kwargs: dict[str, Any], key: tuple[str, str]):
+    """Resend a refused ``max`` as ``xhigh``; ``None`` when ``xhigh`` is refused too.
+
+    A rejection that is not about reasoning propagates: it is not this step's
+    business, and the caller's own error handling must see it.
+    """
+    self._ui.debug_print("[reasoning] retrying with 'xhigh' instead of 'max'")
+    try:
+        return _send_completion(self, {**request_kwargs, "reasoning_effort": "xhigh"})
+    except Exception as error:
+        if not is_reasoning_error(error):
+            raise
+        _record_reasoning_rejection(self, error, key)
+        return None
+
+
 def _retry_with_demanded_header(self, request_kwargs: dict[str, Any], error: Exception):
     """Resend once with the conversation-id header a gateway says is missing, and remember it for this provider.
 
@@ -1855,10 +1871,12 @@ def _create_completion_with_reasoning_fallback(self, request_kwargs: dict[str, A
     """Create a completion; on a reasoning-control rejection, warn and retry
     once without any reasoning kwargs. Other errors propagate unchanged.
 
-    Anthropic gets one more step first: the other form of thinking (adaptive
-    instead of a token budget or the reverse), because the form is guessed from
-    the model name and a new model is a guess that can be wrong. Effort is only
-    dropped when both forms are refused.
+    A request asking for "max" is retried with "xhigh" when the model rejects
+    it, before the effort is dropped, because not every model accepts "max".
+    Anthropic instead gets one more step with the other form of thinking
+    (adaptive instead of a token budget or the reverse), because the form is
+    guessed from the model name and a new model is a guess that can be wrong.
+    Effort is only dropped when the fallbacks are refused too.
     """
     headers = request_session_headers(self.config.provider, self.llm_session_id)
     if headers and "extra_headers" not in request_kwargs:
@@ -1882,6 +1900,10 @@ def _create_completion_with_reasoning_fallback(self, request_kwargs: dict[str, A
         _record_reasoning_rejection(self, error, key)
         if anthropic and THINKING_STYLE_KEY not in request_kwargs:
             response = _retry_other_thinking_style(self, request_kwargs, key)
+            if response is not None:
+                return response
+        elif not anthropic and request_kwargs.get("reasoning_effort") == "max":
+            response = _retry_with_xhigh(self, request_kwargs, key)
             if response is not None:
                 return response
         _REASONING_UNSUPPORTED.add(key)

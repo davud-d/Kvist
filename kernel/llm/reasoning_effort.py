@@ -66,7 +66,7 @@ PERSISTENT = "persistent"
 
 # Exactly the models OpenAI documents it for; -mini/-nano siblings are not them.
 _PERSISTENT_MODEL_RE = re.compile(r"gpt-6\.3-astra(?!-(?:mini|nano))", re.IGNORECASE)
-# Astra takes "max" natively and rejects "minimal" and "none".
+# Astra rejects "minimal" and "none", so "false" maps to "low".
 _ASTRA_RE = re.compile(r"gpt-6(?:\.\d+)?-astra(?!-(?:mini|nano))", re.IGNORECASE)
 
 
@@ -79,14 +79,15 @@ def supports_persistent(provider: str, model: str) -> bool:
 
 # OpenAI Chat Completions: none|minimal|low|medium|high|xhigh|max, subset per
 # model. "none" is rejected by several models, so "false" maps to the always-safe
-# "minimal"; OpenAI has no "max", so it folds into "xhigh".
+# "minimal". "max" is sent as-is; a model that rejects it is retried with "xhigh"
+# by the caller.
 _OPENAI_SCALE: dict[str, str] = {
     "false": "minimal",
     "low": "low",
     "medium": "medium",
     "high": "high",
     "xhigh": "xhigh",
-    "max": "xhigh",
+    "max": "max",
 }
 
 # OpenRouter's unified `reasoning.effort`: near 1:1 with the Kvist scale.
@@ -338,8 +339,8 @@ def reasoning_request_kwargs(
         return {"reasoning_effort": "none"}
 
     # openai, omniroute, and custom OpenAI-protocol providers.
-    if _ASTRA_RE.match(model.rsplit("/", 1)[-1]) and normalized_level in ("false", "max"):
-        return {"reasoning_effort": "low" if normalized_level == "false" else "max"}
+    if _ASTRA_RE.match(model.rsplit("/", 1)[-1]) and normalized_level == "false":
+        return {"reasoning_effort": "low"}
     if normalized_provider in (OPENAI_PROVIDER, OMNIROUTE_PROVIDER) or is_custom_provider(
         normalized_provider
     ):
@@ -543,7 +544,7 @@ def effort_advisory(provider: str, level: str) -> str | None:
 
     # OpenAI / OmniRoute.
     if normalized_level == "max":
-        return "OpenAI: 'max' is sent as 'xhigh', except on GPT-6 Astra models, which take 'max'."
+        return "OpenAI: 'max' is sent as-is; if the model rejects it, Kvist retries with 'xhigh'."
     if normalized_level == "false":
         return (
             "OpenAI: 'false' maps to 'minimal' (a few models reject a true "

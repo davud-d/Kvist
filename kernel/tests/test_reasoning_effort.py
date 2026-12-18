@@ -48,8 +48,8 @@ def test_normalize_effort_rejects_unknown_but_trims_known(bad):
 # ── per-provider mapping ────────────────────────────────────────────────────
 
 
-def test_openai_folds_max_into_xhigh_and_false_into_minimal():
-    assert reasoning_request_kwargs("openai", "max") == {"reasoning_effort": "xhigh"}
+def test_openai_sends_max_and_false_as_minimal():
+    assert reasoning_request_kwargs("openai", "max") == {"reasoning_effort": "max"}
     assert reasoning_request_kwargs("openai", "false") == {"reasoning_effort": "minimal"}
     assert reasoning_request_kwargs("openai", "high") == {"reasoning_effort": "high"}
 
@@ -165,8 +165,9 @@ def test_is_reasoning_error_false_otherwise(message):
 # ── advisories ──────────────────────────────────────────────────────────────
 
 
-def test_advisory_flags_openai_max_and_deepseek_collapse():
-    assert "xhigh" in effort_advisory("openai", "max")
+def test_advisory_flags_openai_max_fallback_and_deepseek_collapse():
+    advisory = effort_advisory("openai", "max")
+    assert "'xhigh'" in advisory and "retries" in advisory
     assert "high" in effort_advisory("deepseek", "medium")
 
 
@@ -488,6 +489,61 @@ def test_reasoning_rejection_retries_without_it_and_keeps_warning(agent_factory)
     assert out == '{"thought":"ok"}'
     assert len(agent.client.requests) == 2
     assert "reasoning_effort" not in agent.client.requests[1]
+    assert notices and "Модель не приняла" in notices[0]
+
+
+def test_openai_max_is_retried_as_xhigh(agent_factory, monkeypatch):
+    from kernel.agent import agent_model
+
+    monkeypatch.setattr(agent_model, "_REASONING_UNSUPPORTED", set())
+
+    class MaxRejecting(FakeLLMClient):
+        def create(self, **kwargs):
+            self.requests.append(kwargs)
+            if kwargs.get("reasoning_effort") == "max":
+                raise RuntimeError(
+                    "Error code: 400 - {'error': {'message': \"Unsupported value: "
+                    "'reasoning_effort' does not support 'max' with this model.\", "
+                    "'param': 'reasoning_effort', 'code': 'unsupported_value'}}"
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"thought":"ok"}'))]
+            )
+
+    agent = agent_factory(stream=False, reasoning_effort="max", cache_enabled=False)
+    agent.client = MaxRejecting()
+    notices: list[str] = []
+    agent._ui.print_notice = lambda message, level="info": notices.append(message)
+
+    assert agent._call_model("gpt-test", _conversation("system", "user")) == '{"thought":"ok"}'
+    assert [r.get("reasoning_effort") for r in agent.client.requests] == ["max", "xhigh"]
+
+    assert agent._call_model("gpt-test", _conversation("system", "user")) == '{"thought":"ok"}'
+    assert [r.get("reasoning_effort") for r in agent.client.requests] == ["max", "xhigh", "max", "xhigh"]
+    assert notices == []
+
+
+def test_openai_max_drops_reasoning_when_xhigh_is_rejected_too(agent_factory, monkeypatch):
+    from kernel.agent import agent_model
+
+    monkeypatch.setattr(agent_model, "_REASONING_UNSUPPORTED", set())
+
+    class Rejecting(FakeLLMClient):
+        def create(self, **kwargs):
+            self.requests.append(kwargs)
+            if "reasoning_effort" in kwargs:
+                raise RuntimeError("400: Unsupported parameter: 'reasoning_effort'")
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"thought":"ok"}'))]
+            )
+
+    agent = agent_factory(stream=False, reasoning_effort="max", cache_enabled=False)
+    agent.client = Rejecting()
+    notices: list[str] = []
+    agent._ui.print_notice = lambda message, level="info": notices.append(message)
+
+    assert agent._call_model("gpt-test", _conversation("system", "user")) == '{"thought":"ok"}'
+    assert [r.get("reasoning_effort") for r in agent.client.requests] == ["max", "xhigh", None]
     assert notices and "Модель не приняла" in notices[0]
 
 

@@ -159,7 +159,8 @@ model fallbacks. Only values that differ from the defaults are stored.
 `xhigh`, `max` or `persistent`, and Kvist translates it for each provider. DeepSeek maps
 `medium` and `xhigh` to `high`; `/effort false` turns thinking off. A higher
 level does not guarantee fewer tool calls or a better result. If a provider
-rejects the setting, Kvist retries without it and warns. `AGENT_REASONING_EFFORT`
+rejects the setting, Kvist retries without it and warns; an OpenAI model that
+rejects `max` is first retried with `xhigh`. `AGENT_REASONING_EFFORT`
 overrides the saved level for one launch.
 
 **Persistent reasoning.** `/effort persistent` is for long work with nobody
