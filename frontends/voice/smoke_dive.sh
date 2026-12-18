@@ -57,6 +57,13 @@ try:
     pump(.2)
     assert root.winfo_height()==60
     assert root.overrideredirect()
+    x("type","text")
+    pump(.12)
+    assert panel.entry.get()=="text"
+    x("mousemove", root.winfo_rootx()+53,root.winfo_rooty()+28, "click",1)
+    pump(.1)
+    assert panel.entry.index("insert")==0,panel.entry.index("insert")
+    panel.entry.delete(0,"end")
     panel.palette.sheet.event_generate("<Button-1>", x=28, y=30)
     pump(.2)
     assert panel.palette.bar.winfo_viewable()

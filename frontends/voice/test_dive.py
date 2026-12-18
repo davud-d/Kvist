@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import dive
+from dive_palette import frosted
 
 
 class DiveTest(unittest.TestCase):
@@ -41,6 +42,19 @@ class DiveTest(unittest.TestCase):
         self.assertEqual(panel.reply, "abc")
         dive.Dive.on_reply(panel, "stream_commit", dict(type="stream_commit", text=""))
         panel.palette.set_status.assert_called_with("")
+
+    def test_glass_keeps_color_and_softens_edges(self):
+        source = dive.Image.new("RGB", (200, 60), "red")
+        source.paste("blue", (100, 0, 200, 60))
+        result = frosted(source)
+        self.assertEqual(result.size, source.size)
+        red = result.getpixel((20, 30))
+        blue = result.getpixel((180, 30))
+        edge = result.getpixel((100, 30))
+        self.assertGreater(red[0], red[2] + 60)
+        self.assertGreater(blue[2], blue[0] + 60)
+        self.assertTrue(blue[0] < edge[0] < red[0])
+        self.assertTrue(red[2] < edge[2] < blue[2])
 
     def test_commands(self):
         self.assertEqual(dive.parse("Приблизь три два!"), ("zoom", [3, 2]))

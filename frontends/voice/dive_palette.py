@@ -16,8 +16,16 @@ from Xlib.ext import shape
 
 BG = "#1b1a19"
 INK = "#faf7f1"
-DIM = "#bdb8b1"
+DIM = "#ddd9d4"
 ACCENT = "#f2ede4"
+
+
+def frosted(image):
+    # Keep hue and broad edges. Compress highlights so light text stays legible.
+    small = image.reduce(4).filter(ImageFilter.GaussianBlur(2.5))
+    glass = Image.blend(Image.new("RGB", small.size, "#393837"), small, 0.6)
+    tones = [i if i <= 82 else round(82 + (i - 82) * 0.32) for i in range(256)]
+    return glass.point(tones * 3).resize(image.size, Image.Resampling.BILINEAR)
 
 
 def rounded(conn, widget, radius, size=None):
@@ -116,7 +124,9 @@ class Palette:
         app.vision = self.button(bar, "Vision", app.toggle_live)
         self.button(bar, "?", self.hints)
         self.button(bar, tr("Quit Dive", "Выйти из Dive"), app.close, side="right")
-        app.mic = tk.Label(root, text="", fg=ACCENT, bg=BG, font=("Sans", -12), bd=0)
+        self.mic = self.sheet.create_text(
+            0, 30, anchor="e", fill=ACCENT, font=("Sans", -12)
+        )
         app.entry = tk.Entry(
             root,
             font=("Sans", -19),
@@ -142,6 +152,23 @@ class Palette:
         app.entry.configure(textvariable=self.input)
         self.input.trace_add("write", self.placeholder)
         app.entry.bind("<Return>", app.submit)
+        # Tk entries have opaque backgrounds. Keep native editing and let
+        # pointer events pass through a painted copy of the field.
+        self.field = None
+        if self.conn.has_extension("SHAPE"):
+            self.field = tk.Canvas(app.entry, highlightthickness=0, bd=0)
+            self.field.place(x=0, y=0, relwidth=1, relheight=1)
+            self.field.bind("<Map>", self.pass_input)
+            for sequence in (
+                "<KeyRelease>",
+                "<ButtonPress-1>",
+                "<B1-Motion>",
+                "<ButtonRelease-1>",
+                "<Configure>",
+                "<<Selection>>",
+            ):
+                app.entry.bind(sequence, self.redraw_entry, add="+")
+            app.entry.configure(xscrollcommand=self.redraw_entry)
         app.canvas = tk.Canvas(root, width=400, height=245, bg=BG, highlightthickness=0)
         app.canvas.bind("<Button-1>", app.point)
         self.status_text = ""
@@ -276,13 +303,53 @@ class Palette:
         button.bind("<Leave>", lambda _: button.configure(fg=fg))
         return button
 
+    def set_mic(self, text):
+        self.sheet.itemconfigure(self.mic, text=text)
+
+    def pass_input(self, event):
+        layer = self.conn.create_resource_object("window", event.widget.winfo_id())
+        layer.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+        self.conn.flush()
+
+    def redraw_entry(self, *_):
+        if self.field and self.surface:
+            self.root.after_idle(self.paint_entry)
+
+    def paint_entry(self):
+        if not self.field or not self.surface:
+            return
+        entry = self.app.entry
+        field = self.field
+        field.delete("all")
+        field.create_image(-52, -15, image=self.surface, anchor="nw")
+        first = entry.index("@0")
+        last = entry.index(f"@{entry.winfo_width()}") + 1
+        value = entry.get()[first:last]
+
+        def offset(index):
+            count = max(0, entry.index(index) - first)
+            return self.input_font.measure(value[:count])
+
+        if entry.selection_present():
+            field.create_rectangle(
+                offset("sel.first"),
+                2,
+                offset("sel.last"),
+                28,
+                fill="#696f80",
+                outline="",
+            )
+        field.create_text(0, 15, anchor="w", text=value, font=self.input_font, fill=INK)
+        cursor = offset("insert")
+        field.create_line(cursor, 4, cursor, 26, width=2, fill=INK)
+
     def placeholder(self, *_):
+        self.redraw_entry()
         empty = not self.input.get()
         if empty != self.empty:
             self.empty = empty
             if self.surface:
                 self.place_entry()
-                self.resize(self.height)
 
     def prompt_text(self):
         if self.app.question or not self.app.busy:
@@ -434,15 +501,12 @@ class Palette:
             )
             if raw.depth in (24, 32) and len(raw.data) == w * mh * 4:
                 image = Image.frombytes("RGB", size, raw.data, "raw", "BGRX")
-                small = image.reduce(4).convert("L").filter(ImageFilter.GaussianBlur(5))
-                self.backdrop = Image.blend(
-                    base, small.resize(size).convert("RGB"), 0.26
-                )
+                self.backdrop = frosted(image)
         except error.BadMatch:
             self.backdrop = base
-        self.tint = "#%02x%02x%02x" % self.backdrop.resize((1, 1)).getpixel((0, 0))
-        for widget in (self.app.entry, self.app.mic):
-            widget.configure(bg=self.tint)
+        if not self.field:
+            color = self.backdrop.resize((1, 1)).getpixel((0, 0))
+            self.app.entry.configure(bg="#%02x%02x%02x" % color)
 
     def animate(self, start, initial, opening=False):
         t = min(1, (monotonic() - start) / 0.15)
@@ -466,12 +530,6 @@ class Palette:
         self.root.geometry(f"{w}x{h}+{self.x}+{my + y}")
         radius = 30 if h == 60 else 23
         img = self.backdrop.crop((0, y, w, y + h))
-        if not self.empty:
-            mask = Image.new("L", (w, 60))
-            ImageDraw.Draw(mask).rectangle((24, 6, w - 24, 54), fill=255)
-            mask = mask.filter(ImageFilter.GaussianBlur(6))
-            ImageDraw.Draw(mask).rectangle((50, 14, w - 50, 46), fill=255)
-            img.paste(self.tint, (0, 0, w, 60), mask)
         draw = ImageDraw.Draw(img, "RGBA")
         draw.rounded_rectangle(
             (0, 0, w - 1, h - 1), radius, outline=(255, 255, 255, 95)
@@ -479,6 +537,7 @@ class Palette:
         if h > 60:
             draw.line((19, 59, w - 19, 59), fill=(255, 255, 255, 47))
         self.surface = ImageTk.PhotoImage(img)
+        self.paint_entry()
         self.content.delete("glass")
         self.content.create_image(
             -5, -self.content_y, image=self.surface, anchor="nw", tags="glass"
@@ -562,7 +621,7 @@ class Palette:
         app = self.app
         w = self.width
         self.place_entry()
-        app.mic.place(x=w - 55, y=30, anchor="e")
+        self.sheet.coords(self.mic, w - 55, 30)
         self.sheet.delete("icons")
         self.sheet.create_image(29, 30, image=self.search, tags="icons")
         self.sheet.create_image(

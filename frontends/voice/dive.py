@@ -283,7 +283,7 @@ class Dive:
         if self.ears:
             self.ears.terminate()
             self.ears = None
-        self.mic.configure(text="")
+        self.palette.set_mic("")
         self.entry.delete(0, "end")
         self.palette.set_status("")
         self.palette.layout()
@@ -832,7 +832,7 @@ class Dive:
         if self.ears:
             self.ears.terminate()
             self.ears = None
-            self.mic.configure(text="")
+            self.palette.set_mic("")
             if self.overlay:
                 self.overlay.title.configure(text="  Kvist")
             return
@@ -842,7 +842,7 @@ class Dive:
             stdin=subprocess.DEVNULL,
             text=True,
         )
-        self.mic.configure(text="…")
+        self.palette.set_mic("…")
         threading.Thread(target=self.listen, args=(self.ears,), daemon=True).start()
 
     def listen(self, process):
@@ -943,7 +943,7 @@ class Dive:
         if event["event"] == "text":
             self.guarded(self.route, event["text"].strip())
         elif event["event"] == "state":
-            self.mic.configure(text="●" if event["state"] == "idle" else "…")
+            self.palette.set_mic("●" if event["state"] == "idle" else "…")
             if self.overlay:
                 self.overlay.title.configure(
                     text=tr("Listening", "Слушаю")
@@ -952,7 +952,7 @@ class Dive:
                 )
         elif event["event"] == "gone":
             self.ears = None
-            self.mic.configure(text="")
+            self.palette.set_mic("")
             self.palette.show()
             self.message(tr("Microphone unavailable", "Микрофон недоступен"))
 
