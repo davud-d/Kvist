@@ -25,8 +25,12 @@ def _prompt(language: str) -> str:
     return localized_examples(_PROMPT_CACHE[key], language)
 
 
+ENV = "KVIST_EXPERIMENTAL_REASONING_STATUS"
+_ENABLED_VALUES = frozenset({"1", "on", "true", "yes"})
+
+
 def enabled() -> bool:
-    return os.getenv("KVIST_REASONING_STATUS", "").strip().lower() not in {"0", "off", "false", "no"}
+    return os.getenv(ENV, "").strip().lower() in _ENABLED_VALUES
 
 
 def _pair(reply: str) -> tuple[str, str] | None:

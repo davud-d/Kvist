@@ -15,16 +15,27 @@ PAIR = '{"active":"Проверяю гипотезу…","completed":"Прове
 
 @pytest.fixture(autouse=True)
 def default_status(monkeypatch):
-    monkeypatch.delenv("KVIST_REASONING_STATUS", raising=False)
+    monkeypatch.setenv(status.ENV, "1")
 
 
-def test_disabled_streams_immediately(monkeypatch):
-    monkeypatch.setenv("KVIST_REASONING_STATUS", "0")
+@pytest.mark.parametrize("value", [None, "", "0", "false", "no", "off"])
+def test_disabled_by_default_streams_immediately(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv(status.ENV, raising=False)
+    else:
+        monkeypatch.setenv(status.ENV, value)
+    monkeypatch.setattr(status, "_ask", lambda *_: pytest.fail("unexpected request"))
     ui, channel = setup_ui()
     ui.set_thinking("a" * 300)
     ui.set_thinking("a" * 300 + "b")
     _, first, second = channel.drain()
     assert first.append and second.append and second.text == "b"
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", " ON "])
+def test_enabled_env_values(monkeypatch, value):
+    monkeypatch.setenv(status.ENV, value)
+    assert status.enabled()
 
 
 def setup_ui(provider="deepseek"):
