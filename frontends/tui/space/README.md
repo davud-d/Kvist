@@ -65,6 +65,13 @@ editing the text or pressing Esc takes that Enter back.
   orange code (bright yellow on 16-colour terminals), bold headings, and grey
   quotes and footnotes. Tables wrap inside each column and become labelled
   records if the columns cannot fit. A grey `· summary` marks the summary.
+- **Reasoning statuses** appear for long, unstructured reasoning streams. Space asks the
+  configured fast model to label up to 512 recent tokens of redacted reasoning after
+  192 tokens, then at least 256 new tokens and six seconds apart. These calls can cost
+  extra. Native headings and ChatGPT/OpenAI streams keep their usual display.
+  Each stage fades into a past-tense line for two seconds before the next one types in.
+  Expand the block for completed stages. The journal retains the original reasoning.
+  Set `KVIST_REASONING_STATUS=0` to disable these calls and restore live raw text.
 - **Writes on the fly**: while the model writes a `write_file` or `append_file`
   call, or edits with `replace_in_file`, a code block grows under the call's row
   (old lines with `−` and new ones with `+` for an edit). Two seconds after the

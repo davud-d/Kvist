@@ -90,7 +90,7 @@ pub enum Item {
     User(String),
     /// The agent's words (Markdown); `stream` names a reply still being written.
     Said { text: String, stream: Option<String>, tone: Tone },
-    Thought { text: String, seconds: Option<f32>, open: bool },
+    Thought { stages: crate::typing::Stages, text: String, seconds: Option<f32>, open: bool },
     /// A line a fast model says about the work in the agent's voice (`aside`): not the agent's own words.
     Aside { id: String, text: String },
     Tool(Tool),
@@ -303,7 +303,26 @@ impl Session {
             }
             "wake" => self.start_turn(now),
             "stream_start" => {}
-            "reasoning_start" => self.items.push(Item::Thought { text: String::new(), seconds: None, open: false }),
+            "reasoning_start" => {
+                let mut stages = crate::typing::Stages::default();
+                stages.stream = text("stream_id");
+                self.items.push(Item::Thought { stages, text: String::new(), seconds: None, open: false });
+            }
+            "reasoning_status" => {
+                if let Some(Item::Thought { stages, text: history, .. }) = self.last_thought()
+                    && stages.stream == text("stream_id")
+                {
+                    let line = text("text");
+                    match text("phase").as_str() {
+                        "active" => stages.active(line, now),
+                        "completed" => {
+                            history.push_str(&format!("**{line}**\n"));
+                            stages.complete(line, now);
+                        }
+                        _ => {}
+                    }
+                }
+            }
             "reasoning_chunk" => self.thinking(&text("text"), event.get("append").and_then(Value::as_bool).unwrap_or(false)),
             "reasoning_commit" => {
                 let seconds = event.get("duration_seconds").and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -503,10 +522,11 @@ impl Session {
 
     fn thinking(&mut self, piece: &str, append: bool) {
         if self.last_thought().is_none() {
-            self.items.push(Item::Thought { text: String::new(), seconds: None, open: false });
+            self.items.push(Item::Thought { stages: Default::default(), text: String::new(), seconds: None, open: false });
         }
-        if let Some(Item::Thought { text, .. }) = self.last_thought() {
+        if let Some(Item::Thought { text, stages, .. }) = self.last_thought() {
             if !append {
+                *stages = Default::default();
                 text.clear();
             }
             text.push_str(piece);
@@ -776,7 +796,7 @@ impl Session {
         }
         self.drop_live_thought();
         if !live.is_empty() {
-            self.items.push(Item::Thought { text: live.to_string(), seconds: None, open: false });
+            self.items.push(Item::Thought { stages: Default::default(), text: live.to_string(), seconds: None, open: false });
         }
         self.revision += 1;
     }
@@ -857,7 +877,9 @@ impl Session {
         if let Some(tokens) = count(event, "context_tokens") {
             self.context = (tokens, count(event, "context_limit").unwrap_or(self.context.1));
         }
-        if let Some(model) = event.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+        if event["kind"] != "reasoning_status"
+            && let Some(model) = event.get("model").and_then(Value::as_str).filter(|m| !m.is_empty())
+        {
             self.model = model.to_string();
         }
     }
@@ -1029,6 +1051,33 @@ mod tests {
         for event in events {
             session.apply(event, now, false);
         }
+    }
+
+    #[test]
+    fn status_usage_counts_without_switching_the_displayed_model() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type":"usage","model":"main"}),
+            json!({"type":"usage","model":"fast","kind":"reasoning_status","input_tokens":200}),
+        ]);
+        assert_eq!(s.model, "main");
+        assert_eq!(s.spend.input, 200);
+    }
+
+    #[test]
+    fn status_survives_commit_and_ignores_other_streams() {
+        let mut s = Session::new();
+        feed(&mut s, &[
+            json!({"type":"reasoning_start","stream_id":"a"}),
+            json!({"type":"reasoning_status","stream_id":"a","phase":"active","text":"Checking…"}),
+            json!({"type":"reasoning_status","stream_id":"b","phase":"completed","text":"Wrong."}),
+            json!({"type":"reasoning_status","stream_id":"a","phase":"completed","text":"Checked."}),
+            json!({"type":"reasoning_commit","stream_id":"a","duration_seconds":4}),
+        ]);
+        let Item::Thought { text, stages, seconds, .. } = &s.items[0] else { panic!() };
+        assert_eq!(text, "**Checked.**\n");
+        assert_eq!(*seconds, Some(4.0));
+        assert_eq!(stages.frame(Instant::now() + Duration::from_secs(1)).unwrap().0, "Checked.");
     }
 
     #[test]

@@ -924,6 +924,8 @@ def launch_multi(
             sys.stdin = original_stdin
         agent.config.interactive = True
         session = EventSession(channel, agent)
+        if os.getenv("KVIST_SPACE_CLIENT") == "1":
+            ui.status_agent = lambda: session.agent
         if on_ready is not None:
             on_ready(session)
 

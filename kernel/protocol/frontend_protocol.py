@@ -688,6 +688,17 @@ class ReasoningChunkEvent:
 
 
 @dataclass(slots=True)
+class ReasoningStatusEvent:
+    stream_id: str
+    phase: str
+    text: str
+    type: ClassVar[str] = "reasoning_status"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "stream_id": self.stream_id, "phase": self.phase, "text": self.text}
+
+
+@dataclass(slots=True)
 class ReasoningCommitEvent:
     stream_id: str
     duration_seconds: float

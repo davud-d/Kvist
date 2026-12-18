@@ -54,6 +54,7 @@ from kernel.protocol.frontend_protocol import (
     ReasoningChunkEvent,
     ReasoningCommitEvent,
     ReasoningStartEvent,
+    ReasoningStatusEvent,
     RouteEvent,
     SandboxNoticeEvent,
     SessionEndedEvent,
@@ -112,6 +113,8 @@ class EventStreamUI:
         # own: one is opened when the first thought arrives and sealed when
         # the model starts writing the action.
         self._loop_reasoning: tuple[str, float] | None = None
+        self.status_agent: Callable[[], Any] | None = None
+        self._loop_status = None
         self._loop_reasoning_sent = ""
         self._loop_reasoning_redaction = GrowingTextRedaction()
         self._loop_reasoning_reported = False
@@ -140,6 +143,26 @@ class EventStreamUI:
         self.end_thinking()
         self._channel.emit(LiveStopEvent())
 
+    def _status(self, stream_id: str, *, chat: bool = False):
+        if self.status_agent is None:
+            return None
+        from kernel.agent.reasoning_status import ReasoningStatus, enabled
+
+        agent = self.status_agent()
+        if not enabled() or agent.config.provider in {"chatgpt", "openai"} or not agent.config.fast_model:
+            return None
+
+        # Responses sends summaries even when the provider uses a custom endpoint.
+        from kernel.agent.agent_model import wire_protocol
+        from kernel.llm.responses_wire import RESPONSES
+
+        model = agent.config.fast_model if chat else agent._state.selected_action_model
+        if model and wire_protocol(agent, model) == RESPONSES:
+            return None
+        return ReasoningStatus(agent, lambda phase, line: self._channel.emit(
+            ReasoningStatusEvent(stream_id, phase, line)
+        ))
+
     def set_thinking(self, text: str) -> None:
         """Cumulative reasoning of the action call in flight ("" = a new call began)."""
         if not text:
@@ -154,10 +177,16 @@ class EventStreamUI:
             started = self._call_started or time.monotonic()
             self._loop_reasoning = (self._open_stream_id(), started)
             self._channel.emit(ReasoningStartEvent(self._loop_reasoning[0]))
+            self._loop_status = self._status(self._loop_reasoning[0])
         redacted = self._loop_reasoning_redaction.redact(text)
         previous = self._loop_reasoning_sent
         append = redacted.startswith(previous)
         self._loop_reasoning_sent = redacted
+        if self._loop_status:
+            if self._loop_status.update(redacted):
+                return
+            self._loop_status = None
+            append = False
         delta = redacted[len(previous) :] if append else redacted
         self._channel.emit(
             ReasoningChunkEvent(self._loop_reasoning[0], delta, append=append)
@@ -172,6 +201,9 @@ class EventStreamUI:
             return
         stream_id, started = self._loop_reasoning
         self._loop_reasoning = None
+        if self._loop_status and self._loop_status.finish():
+            self._channel.emit(ReasoningChunkEvent(stream_id, self._loop_reasoning_sent, append=False))
+        self._loop_status = None
         self._loop_reasoning_sent = ""
         self._loop_reasoning_redaction = GrowingTextRedaction()
         self._loop_reasoning_reported = True
@@ -597,6 +629,7 @@ class EventStreamUI:
         last_reasoning = ""
         reasoning_start: float | None = None
         reasoning_committed = False
+        status = None
 
         def tail(previous: str, current: str) -> str:
             """Return the append-only delta, or the snapshot if text rewound."""
@@ -607,21 +640,29 @@ class EventStreamUI:
             if reasoning_start is None or reasoning_committed:
                 return
             reasoning_committed = True
+            if status and status.finish():
+                self._channel.emit(ReasoningChunkEvent(stream_id, last_reasoning, append=False))
             duration = time.monotonic() - reasoning_start
             self._channel.emit(ReasoningCommitEvent(stream_id, duration))
 
         def reasoning(message: str) -> None:
-            nonlocal reasoning_start, last_reasoning
+            nonlocal reasoning_start, last_reasoning, status
             if reasoning_committed:
                 return
             if reasoning_start is None:
                 reasoning_start = time.monotonic()
                 self._channel.emit(ReasoningStartEvent(stream_id))
+                status = self._status(stream_id, chat=True)
             previous = last_reasoning
             redacted = redact_text(message)
             append = redacted.startswith(previous)
             last_reasoning = redacted
-            self._channel.emit(ReasoningChunkEvent(stream_id, tail(previous, redacted), append=append))
+            if status:
+                if status.update(redacted):
+                    return
+                status = None
+                append = False
+            self._channel.emit(ReasoningChunkEvent(stream_id, tail(previous, redacted) if append else redacted, append=append))
 
         def update(message: str) -> None:
             nonlocal last

@@ -424,6 +424,19 @@ impl App {
                 retype(&mut self.typewriter, helpers::shown(&self.session, &self.helpers), &self.palette, row.target, &mut line, now);
                 tick(helpers::shown(&self.session, &self.helpers), row.target, &mut line, now);
             }
+            // The final stage outlives reasoning_commit, even while the answer streams.
+            if let Some(Item::Thought { stages, open: false, .. }) = row.target.and_then(|i| session.items.get(i))
+                && let Some((shown, shade)) = stages.frame(now)
+                && let Some(label) = line.spans.get_mut(1)
+            {
+                let color = match shade {
+                    typing::Shade::Bright => self.palette.white,
+                    typing::Shade::Gray => self.palette.gray,
+                    typing::Shade::Faint => self.palette.faint,
+                };
+                label.content = shown.into();
+                label.style = Style::default().fg(color).add_modifier(Modifier::BOLD);
+            }
             // The backdrop is the ground of plain words: no plate of their own.
             if let Some((w, color)) = row.fill {
                 fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));

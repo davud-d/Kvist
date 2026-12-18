@@ -79,7 +79,7 @@ pub fn layout(session: &Session, width: u16, palette: &Palette, now: Instant) ->
                 None => bubble(&mut rows, text, width, palette, palette.blue),
             },
             Item::Said { text, tone, .. } => said(&mut rows, text, *tone, width, palette),
-            Item::Thought { text, seconds, open } => thought(&mut rows, index, text, *seconds, *open, width, palette),
+            Item::Thought { text, seconds, open, .. } => thought(&mut rows, index, text, *seconds, *open, width, palette),
             Item::Tool(tool) if tool.typed => typed_rows(&mut rows, index, tool, width, palette),
             Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette, now),
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),

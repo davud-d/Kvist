@@ -99,7 +99,11 @@ impl Core {
         let session_argv = session_command_for(argv);
         prepare_session(&session_argv, workspace)?;
         let log = std::env::temp_dir().join(format!("kvist-glass-core-{}.log", std::process::id()));
-        let mut child = Command::new(&argv[0])
+        let mut command = Command::new(&argv[0]);
+        if env!("CARGO_PKG_NAME") == "kvist-space" {
+            command.env("KVIST_SPACE_CLIENT", "1");
+        }
+        let mut child = command
             .args(&argv[1..])
             // `--wake`: this interface shows turns the core starts by itself, so
             // helpers and background jobs may outlive an answer.

@@ -85,3 +85,92 @@ mod tests {
         assert_eq!(writer.show(0, "Читаю", true, at(5000)), ("Читаю", true));
     }
 }
+
+#[derive(Debug, Default)]
+pub struct Stages {
+    pub stream: String,
+    stages: Vec<Stage>,
+}
+
+#[derive(Debug)]
+struct Stage {
+    start: Instant,
+    active: String,
+    done: Option<(Instant, String, Instant)>,
+}
+
+const FADE: Duration = Duration::from_millis(240);
+const HOLD: Duration = Duration::from_secs(2);
+
+#[derive(Debug, PartialEq)]
+pub enum Shade {
+    Bright,
+    Gray,
+    Faint,
+}
+
+impl Stages {
+    pub fn active(&mut self, line: String, now: Instant) {
+        let start = self.stages.last().and_then(|s| s.done.as_ref()).map_or(now, |d| now.max(d.2));
+        self.stages.retain(|s| s.done.as_ref().is_some_and(|d| d.2 > now));
+        self.stages.push(Stage { start, active: line, done: None });
+    }
+
+    pub fn complete(&mut self, line: String, now: Instant) {
+        let Some(stage) = self.stages.last_mut() else { return };
+        let fade = now.max(stage.start);
+        let end = fade + FADE + HOLD + ERASE * line.chars().count() as u32;
+        stage.done = Some((fade, line, end));
+    }
+
+    pub fn frame(&self, now: Instant) -> Option<(String, Shade)> {
+        let stage = self.stages.iter().rev().find(|s| s.start <= now)?;
+        if let Some((fade, line, end)) = &stage.done
+            && now >= *fade
+        {
+            if now >= *end {
+                return None;
+            }
+            let elapsed = now - *fade;
+            if elapsed < FADE {
+                let shade = if elapsed < FADE / 2 { Shade::Gray } else { Shade::Faint };
+                return Some((stage.active.clone(), shade));
+            }
+            let erased = (elapsed - FADE).saturating_sub(HOLD).as_millis() / ERASE.as_millis();
+            let keep = line.chars().count().saturating_sub(erased as usize);
+            return Some((line.chars().take(keep).collect(), Shade::Bright));
+        }
+        let mut ms = (now - stage.start).as_millis();
+        let mut shown = String::new();
+        for (i, c) in stage.active.chars().enumerate() {
+            let delay = u128::from(KEYS[i % KEYS.len()]);
+            if ms < delay {
+                break;
+            }
+            ms -= delay;
+            shown.push(c);
+        }
+        Some((shown, Shade::Bright))
+    }
+}
+
+#[test]
+fn stages_fade_hold_erase_and_type_after_commit() {
+    let start = Instant::now();
+    let mut stages = Stages::default();
+    stages.active("Ищу…".into(), start);
+    let done = start + Duration::from_secs(1);
+    stages.complete("Искала.".into(), done);
+    stages.active("Читаю…".into(), done);
+    assert_eq!(stages.frame(done), Some(("Ищу…".into(), Shade::Gray)));
+    assert_eq!(stages.frame(done + FADE / 2), Some(("Ищу…".into(), Shade::Faint)));
+    let hold = done + FADE;
+    assert_eq!(stages.frame(hold), Some(("Искала.".into(), Shade::Bright)));
+    assert_eq!(stages.frame(hold + HOLD - Duration::from_millis(1)), stages.frame(hold));
+    assert_eq!(stages.frame(hold + HOLD + ERASE).unwrap().0, "Искала");
+    let next = hold + HOLD + ERASE * 7;
+    assert_eq!(stages.frame(next).unwrap().0, "");
+    assert_eq!(stages.frame(next + Duration::from_millis(40)).unwrap().0, "Ч");
+    stages.complete("Прочитала.".into(), next + Duration::from_secs(1));
+    assert!(stages.frame(next + Duration::from_secs(5)).is_none());
+}
