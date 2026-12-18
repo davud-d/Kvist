@@ -48,12 +48,11 @@ class DiveTest(unittest.TestCase):
             dive.Dive.apply(Mock(), "type", "hello", float("inf"))
         self.assertEqual(x.call_count, 1)
 
-    @patch("dive.capture")
-    def test_changed_preview(self, capture):
+    def test_changed_preview(self):
         panel = Mock(
             region=dive.Box(0, 0, 50, 50), frame=dive.Image.new("RGB", (50, 50))
         )
-        capture.return_value = dive.Image.new("RGB", (50, 50), "white")
+        panel.pointer.patch.return_value = bytes([255]) * 33 * 33 * 3
         with self.assertRaises(ValueError):
             dive.Dive.verify_click(panel, (25, 25))
         panel.refresh.assert_called_once()
@@ -63,3 +62,49 @@ class DiveTest(unittest.TestCase):
         dive.Dive.command(panel, "введи Привет")
         panel.stage.assert_called_once_with("type", "Привет")
         panel.execute.assert_not_called()
+
+    def test_glide_stays_inside_and_lands_exactly(self):
+        panel = Mock(bounds=dive.Box(10, 20, 500, 400), position=(13, 22))
+        callbacks = []
+        root = Mock()
+        root.after.side_effect = lambda _, fn: callbacks.append(fn)
+        dive.Pointer.glide(panel, root, (509, 419), lambda: True)
+        while callbacks:
+            callbacks.pop()()
+        points = [call.args[0] for call in panel.move.call_args_list]
+        self.assertGreater(len(points), 10)
+        self.assertTrue(all(10 <= x < 510 and 20 <= y < 420 for x, y in points))
+        self.assertEqual(points[-1], (509, 419))
+
+    def test_stopped_glide_cannot_move_again(self):
+        panel = Mock(bounds=dive.Box(0, 0, 100, 100), position=(3, 3))
+        root = Mock()
+        valid = Mock(side_effect=[True, False])
+        dive.Pointer.glide(panel, root, (95, 95), valid)
+        root.after.call_args.args[1]()
+        panel.move.assert_called_once()
+
+    @patch("dive_live.subprocess.Popen")
+    @patch("dive_live.threading.Thread")
+    def test_vision_skips_unchanged_and_inflight_frames(self, thread, popen):
+        live = dive.Live(Mock(), "ru")
+        pointer = Mock()
+        pointer.snapshot.return_value = dive.Image.new("RGB", (256, 256))
+        live.sample(pointer)
+        live.next = 0
+        live.sample(pointer)
+        pointer.snapshot.assert_called_once()
+        live.busy = False
+        live.sample(pointer)
+        thread.assert_called_once()
+        live.next = 0
+        pointer.snapshot.return_value = dive.Image.new("RGB", (256, 256), "white")
+        live.sample(pointer)
+        self.assertEqual(thread.call_count, 2)
+
+    def test_hidden_target_stops_before_capture(self):
+        panel = Mock(next_check=0)
+        panel.pointer.visible.return_value = False
+        dive.Dive.watch(panel)
+        panel.stop.assert_called_once()
+        panel.live.sample.assert_not_called()

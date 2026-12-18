@@ -8,17 +8,23 @@ import io
 import json
 import os
 import queue
+import signal
 import re
 import subprocess
 import sys
 import threading
 import tkinter as tk
+from tkinter import messagebox
+
+from dive_pointer import Pointer
+from dive_overlay import Overlay
+from dive_live import Live
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
 from PIL import Image, ImageGrab, ImageTk
-from Xlib import display, error as xerror
+from Xlib import error as xerror
 
 RU = os.environ.get("LANG", "").startswith("ru")
 
@@ -64,22 +70,6 @@ def geometry(window):
 
 def capture(box):
     return ImageGrab.grab((box.x, box.y, box.x + box.w, box.y + box.h), xdisplay="")
-
-
-def check_target(window, point):
-    # A popup can cover the client even while it remains the active window.
-    connection = display.Display()
-    try:
-        root = connection.screen().root
-        node = root
-        while node and node.id != int(window):
-            node = node.translate_coords(root, *point).child
-        if not node or x("getactivewindow") != window:
-            raise ValueError(
-                tr("Target obscured or inactive", "Окно перекрыто или неактивно")
-            )
-    finally:
-        connection.close()
 
 
 def normalize(text):
@@ -189,6 +179,8 @@ class Dive:
         self.root = root
         self.window = self.pending = self.ears = None
         self.events = queue.Queue()
+        self.pointer = self.overlay = self.live = self.typing = None
+        self.next_check = 0
         self.generation = 0
         root.title("Kvist Dive")
         root.configure(bg="#151921", padx=14, pady=12)
@@ -208,6 +200,17 @@ class Dive:
                 relief="flat",
                 padx=10,
             ).pack(side="left", padx=2)
+        self.vision = tk.Button(
+            bar,
+            text="Vision",
+            command=self.toggle_live,
+            bg="#304154",
+            fg="white",
+            relief="flat",
+        )
+        self.vision.pack(side="left", padx=2)
+        self.description = tk.Label(root, wraplength=390, bg="#151921", fg="#93c5fd")
+        self.description.pack()
         self.mic = tk.Label(bar, text="○", bg="#151921", fg="#72edcd")
         self.mic.pack(side="right")
         self.status = tk.Label(
@@ -257,7 +260,50 @@ class Dive:
         self.confirm.configure(state="disabled", text=tr("Confirm", "Подтвердить"))
         self.canvas.delete("mark")
 
+    def end_live(self):
+        if self.live:
+            self.live.close()
+            self.live = None
+        self.vision.configure(bg="#304154")
+        self.description.configure(text="")
+
+    def toggle_live(self):
+        if self.live:
+            return self.end_live()
+        if not self.window:
+            return self.message(tr("Pin a window first", "Сначала выбери окно"))
+        target = self.pointer
+        if not messagebox.askyesno(
+            "Vision",
+            tr(
+                "Send changing frames of the pinned window to the configured Kvist provider? Calls may cost money. Stop with Vision or Stop.",
+                "Отправлять изменившиеся кадры выбранного окна провайдеру Kvist? Запросы могут быть платными. Для отключения нажми Vision или Стоп.",
+            ),
+        ):
+            return
+        if target is self.pointer:
+            self.guarded(self.start_live)
+
+    def start_live(self):
+        self.live = Live(self.events, "ru" if RU else "en")
+        self.vision.configure(bg="#1d4ed8")
+        self.description.configure(text="Vision …")
+
+    def release(self):
+        self.end_live()
+        if self.typing:
+            self.typing.terminate()
+            threading.Thread(target=self.typing.wait, daemon=True).start()
+            self.typing = None
+        if self.overlay:
+            self.overlay.close()
+            self.overlay = None
+        if self.pointer:
+            pointer, self.pointer = self.pointer, None
+            self.guarded(pointer.close)
+
     def stop(self):
+        self.release()
         self.root.title("Kvist Dive")
         self.clear()
         self.window = self.photo = self.frame = None
@@ -273,6 +319,7 @@ class Dive:
         self.root.destroy()
 
     def arm(self):
+        self.release()
         self.root.title("Kvist Dive")
         self.clear()
         self.window = self.photo = self.frame = None
@@ -300,8 +347,8 @@ class Dive:
                 str(error)
                 if isinstance(error, ValueError)
                 else tr(
-                    "Check X11, xdotool and OCR languages",
-                    "Проверь X11, xdotool и языки OCR",
+                    "Check X11, XInput2, XTEST and xdotool",
+                    "Проверь X11, XInput2, XTEST и xdotool",
                 )
             )
 
@@ -313,6 +360,15 @@ class Dive:
         if min(bounds.w, bounds.h) < 9:
             raise ValueError(tr("Window too small", "Окно слишком маленькое"))
         self.target = x("getwindowname", window)[:45]
+        pointer = Pointer()
+        try:
+            pointer.open()
+            pointer.attach(window, bounds)
+        except (OSError, xerror.XError, xerror.DisplayError):
+            pointer.close()
+            raise
+        self.pointer = pointer
+        self.overlay = Overlay(self.root, bounds, self.stop, tr("Stop", "Стоп"))
         self.window, self.bounds = window, bounds
         self.root.title("Kvist Dive · " + self.target)
         self.region = bounds
@@ -375,6 +431,10 @@ class Dive:
                 if action == "up"
                 else tr("Scroll down", "Вниз")
             )
+        if action in ("click", "up", "down"):
+            token = self.generation
+            end = value if action == "click" else self.region.center()
+            self.pointer.glide(self.root, end, lambda: token == self.generation)
         self.pending = (action, value, monotonic() + 15)
         name = {
             "click": tr("Click", "Клик"),
@@ -431,7 +491,7 @@ class Dive:
         self.events.put((token, result))
 
     def execute(self):
-        if self.pending:
+        if self.pending and not self.typing:
             pending = self.pending
             self.clear()
             self.guarded(self.apply, *pending)
@@ -439,7 +499,9 @@ class Dive:
     def apply(self, action, value, deadline):
         if monotonic() > deadline:
             raise ValueError(tr("Expired", "Время вышло"))
-        x("windowactivate", "--sync", self.window)
+        if not self.pointer.visible():
+            return self.stop()
+        x("windowactivate", self.window)
         if (
             monotonic() > deadline
             or geometry(self.window) != self.bounds
@@ -450,14 +512,17 @@ class Dive:
             )
         if action in ("click", "up", "down"):
             point = value if action == "click" else self.region.center()
-            check_target(self.window, point)
+            self.pointer.check_target(point)
             if action == "click":
                 self.verify_click(point)
-            x("mousemove", *point)
-            check_target(self.window, point)
-            x("click", {"click": 1, "up": 4, "down": 5}[action])
+            self.pointer.move(point)
+            self.pointer.check_target(point)
+            self.pointer.click({"click": 1, "up": 4, "down": 5}[action])
         elif action == "type":
-            x("type", "--delay", 2, "--", value)
+            self.typing = subprocess.Popen(
+                ["xdotool", "type", "--delay", "2", "--", value]
+            )
+            return
         else:
             x("key", value)
         self.message(tr("Sent", "Выполнено"))
@@ -476,10 +541,7 @@ class Dive:
             min(self.region.w, a + 17),
             min(self.region.h, b + 17),
         )
-        if (
-            self.frame.crop(patch).tobytes()
-            != capture(self.region).crop(patch).tobytes()
-        ):
+        if self.frame.crop(patch).tobytes() != self.pointer.patch(self.region, patch):
             self.refresh()
             raise ValueError(
                 tr(
@@ -508,11 +570,57 @@ class Dive:
         process.wait()
         self.events.put((process, {"event": "gone"}))
 
+    def watch(self):
+        if not self.pointer or monotonic() < self.next_check:
+            return
+        self.next_check = monotonic() + 0.25
+        try:
+            visible = self.pointer.visible()
+        except (xerror.XError, xerror.DisplayError, OSError):
+            visible = False
+        if not visible:
+            return self.stop()
+        if self.live:
+            try:
+                self.live.sample(self.pointer)
+            except (xerror.XError, xerror.DisplayError, OSError, ValueError):
+                self.vision_error()
+
+    def vision_error(self):
+        self.end_live()
+        self.message(
+            tr(
+                "Check XComposite and Vision configuration",
+                "Проверь XComposite и настройки Vision",
+            )
+        )
+
     def poll(self):
+        self.watch()
+        if self.typing:
+            try:
+                if x("getactivewindow") != self.window:
+                    self.stop()
+            except (OSError, subprocess.SubprocessError):
+                self.stop()
+        if self.typing and self.typing.poll() is not None:
+            failed = self.typing.returncode
+            self.typing = None
+            self.message(
+                tr("Typing failed", "Ошибка ввода")
+                if failed
+                else tr("Sent", "Выполнено")
+            )
         while not self.events.empty():
             source, result = self.events.get()
             if source == self.generation:
                 self.finish_ocr(result)
+            elif source is self.live:
+                if result is None:
+                    self.vision_error()
+                else:
+                    self.live.busy = False
+                    self.description.configure(text=result)
             elif source is self.ears:
                 self.speech(result)
         if self.pending and monotonic() > self.pending[2]:
@@ -545,5 +653,10 @@ if __name__ == "__main__":
     if not os.getenv("DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland":
         sys.exit(tr("Dive requires X11", "Для Dive нужен X11"))
     app = tk.Tk()
-    Dive(app)
-    app.mainloop()
+    panel = Dive(app)
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    try:
+        app.mainloop()
+    finally:
+        if panel.pointer or panel.ears:
+            panel.stop()

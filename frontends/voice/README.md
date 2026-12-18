@@ -21,6 +21,16 @@ Run `frontends/voice/kvist-voice --dive` from the checkout. This opens a separat
 3. Check the marker and press **Confirm** within 15 seconds. A new command replaces the preview. Try `type Hello`, `scroll down`, `scroll up`, `tab`, `next tab`, `previous tab` or `undo` (Ctrl+Z). Check the focused field before typing and avoid secrets. X11 sends keys to the current focus, which can change during input.
 4. “Cancel” drops a pending action. “Stop” or Esc in the panel releases the window and stops the microphone. It cannot retract input already sent.
 
+### i3 and live Vision
+
+Dive creates a second XInput2 master pointer and sends clicks and wheel events via XTEST. It uses the browser MCP motion code while you review a target. Hover can already change an app. The blue frame and **Kvist ■ Stop** button stay above the pinned window without an external compositor. Click Stop with your own mouse to release the pointer, cancel pending actions and stop Vision and speech. Moving, hiding or resizing the window also ends the session. Some apps only handle the primary pointer. Keyboard focus is shared.
+
+**Vision** is off by default. With your consent it uses XComposite to sample the pinned client, including its covered areas, separately from the local grid preview. Changed frames go to the configured Kvist provider at most once per three seconds, one request at a time. These calls may incur charges. The latest description appears in the panel and cannot issue input. Toggle Vision off to stop sampling. Already transmitted frames cannot be recalled.
+
+The Vision worker uses the repository's `.venv/bin/python` or `KVIST_DIVE_PYTHON` with the kernel dependencies. Configure a provider in Kvist first. Set `AGENT_VISION_MODEL` to select a specific image-capable model. Without it Dive uses the first eligible model from Kvist's Vision list.
+
+Smoke test on an isolated Xvfb display with i3 — `bash frontends/voice/smoke_dive.sh`.
+
 ## How it works
 
 1. The microphone is read continuously and cut into phrases by an energy gate: a phrase starts at the first loud block (half a second of audio before it is kept) and ends after a pause that grows with what was said (see "A long request" below).
