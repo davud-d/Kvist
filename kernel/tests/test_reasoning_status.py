@@ -153,11 +153,55 @@ def test_transition_requires_new_tokens_and_time(monkeypatch):
     assert channel.get(1).type == "reasoning_commit"
 
 
-def test_responses_summary_without_heading_bypasses_status(monkeypatch):
-    from kernel.agent import agent_model
-
-    monkeypatch.setattr(agent_model, "wire_protocol", lambda *_: "responses")
+def test_gpt_summary_without_heading_bypasses_status():
     ui, channel = setup_ui("custom")
+    ui.status_agent()._state.selected_action_model = "openai/gpt-5"
     ui.set_thinking("summary" * 100)
     _, chunk = channel.drain()
     assert chunk.text == "summary" * 100
+
+
+@pytest.mark.parametrize("chat", [True, False])
+def test_opencode_go_deepseek_over_responses(agent_factory, monkeypatch, chat):
+    from kernel.agent import agent_model
+    from kernel.llm import responses_wire
+
+    agent = agent_factory(max_steps=1, stream=True)
+    model = "deepseek-v4.1-flash"
+    agent.config.provider = "opencode-go"
+    agent.config.fast_model = agent._state.selected_action_model = model
+    agent._state.response_language = "ru"
+    sent = []
+
+    def create(**request):
+        sent.append(request)
+        part = SimpleNamespace(type="output_text", text=PAIR)
+        return SimpleNamespace(output=[SimpleNamespace(type="message", content=[part])], usage=None)
+
+    agent.client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    monkeypatch.setattr(agent_model, "_PROTOCOLS", {("opencode-go", "", model): "responses"})
+    channel = FrontendChannel()
+    ui = EventStreamUI(channel)
+    ui.status_agent = lambda: agent
+    event = SimpleNamespace(type="response.reasoning_summary_text.delta", delta="checking the order " * 110)
+    chunk, = responses_wire.event_chunks(event, {})
+    text = agent_model.safe_extract_reasoning_delta(chunk.choices[0].delta)
+
+    def check_active():
+        assert channel.get(1).type == "reasoning_start"
+        active = channel.get(2)
+        assert active is not None and active.phase == "active"
+
+    if chat:
+        with ui.live_markdown() as write:
+            assert channel.get(1).type == "stream_start"
+            write.reasoning(text)
+            check_active()
+    else:
+        ui.set_thinking(text)
+        check_active()
+        ui.end_thinking()
+    assert channel.get(1).phase == "completed"
+    assert channel.get(1).type == "reasoning_commit"
+    request, = sent
+    assert request["reasoning"]["effort"] == "none"

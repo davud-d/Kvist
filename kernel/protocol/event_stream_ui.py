@@ -152,12 +152,10 @@ class EventStreamUI:
         if not enabled() or agent.config.provider in {"chatgpt", "openai"} or not agent.config.fast_model:
             return None
 
-        # Responses sends summaries even when the provider uses a custom endpoint.
-        from kernel.agent.agent_model import wire_protocol
-        from kernel.llm.responses_wire import RESPONSES
-
+        # Gateways also carry open reasoning in Responses summary deltas.
         model = agent.config.fast_model if chat else agent._state.selected_action_model
-        if model and wire_protocol(agent, model) == RESPONSES:
+        name = model.rsplit("/", 1)[-1].casefold()
+        if name.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4")) and not name.startswith("gpt-oss"):
             return None
         return ReasoningStatus(agent, lambda phase, line: self._channel.emit(
             ReasoningStatusEvent(stream_id, phase, line)
