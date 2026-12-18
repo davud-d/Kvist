@@ -14,11 +14,11 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import messagebox
 
 from dive_pointer import Pointer
 from dive_overlay import Overlay
 from dive_live import Live
+from dive_palette import Palette, BG
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -182,112 +182,62 @@ class Dive:
         self.pointer = self.overlay = self.live = self.typing = None
         self.next_check = 0
         self.generation = 0
+        self.requesting_live = False
         root.title("Kvist Dive")
-        root.configure(bg="#151921", padx=14, pady=12)
-        bar = tk.Frame(root, bg="#151921")
-        bar.pack(fill="x")
-        for title, callback in [
-            (tr("Pin in 3s", "Выбрать через 3 с"), self.arm),
-            (tr("Mic", "Микрофон"), self.microphone),
-            (tr("Stop", "Стоп"), self.stop),
-        ]:
-            tk.Button(
-                bar,
-                text=title,
-                command=callback,
-                bg="#304154",
-                fg="white",
-                relief="flat",
-                padx=10,
-            ).pack(side="left", padx=2)
-        self.vision = tk.Button(
-            bar,
-            text="Vision",
-            command=self.toggle_live,
-            bg="#304154",
-            fg="white",
-            relief="flat",
-        )
-        self.vision.pack(side="left", padx=2)
-        self.description = tk.Label(root, wraplength=390, bg="#151921", fg="#93c5fd")
-        self.description.pack()
-        self.mic = tk.Label(bar, text="○", bg="#151921", fg="#72edcd")
-        self.mic.pack(side="right")
-        self.status = tk.Label(
-            root,
-            bg="#151921",
-            fg="#72edcd",
-            wraplength=390,
-            text=tr("Pin a window to begin", "Выбери окно для начала"),
-        )
-        self.status.pack(pady=8)
-        self.canvas = tk.Canvas(
-            root, width=400, height=245, highlightthickness=0, bg="#090d12"
-        )
-        self.canvas.pack()
-        self.canvas.bind("<Button-1>", self.point)
-        tk.Label(
-            root,
-            bg="#151921",
-            fg="#d5dbea",
-            text=tr(
-                "1–9 · grid · click Save · click · type …\nscroll up/down · next tab · undo · cancel",
-                "1–9 · сетка · нажми Сохранить · нажми · введи …\nвверх · вниз · следующая вкладка · отмени ввод · отмена",
-            ),
-        ).pack(pady=8)
-        self.entry = tk.Entry(root, bg="#252e3a", fg="white", insertbackground="white")
-        self.entry.pack(fill="x", ipady=6)
-        self.entry.bind("<Return>", self.submit)
-        self.confirm = tk.Button(
-            root,
-            text=tr("Confirm", "Подтвердить"),
-            command=self.execute,
-            bg="#72edcd",
-            relief="flat",
-            state="disabled",
-        )
-        self.confirm.pack(fill="x", pady=(8, 0))
-        root.bind("<Escape>", lambda _: self.stop())
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.palette = Palette(self, tr)
         self.poll()
 
     def message(self, text):
         self.status.configure(text=text)
+        if not self.window or self.pending:
+            self.palette.show()
+        else:
+            self.palette.layout()
 
     def clear(self):
         self.generation += 1
+        self.requesting_live = False
         self.pending = None
         self.confirm.configure(state="disabled", text=tr("Confirm", "Подтвердить"))
         self.canvas.delete("mark")
+        self.palette.layout()
 
     def end_live(self):
         if self.live:
             self.live.close()
             self.live = None
-        self.vision.configure(bg="#304154")
+        self.vision.configure(bg=BG)
         self.description.configure(text="")
+        self.palette.layout()
 
     def toggle_live(self):
         if self.live:
             return self.end_live()
         if not self.window:
-            return self.message(tr("Pin a window first", "Сначала выбери окно"))
-        target = self.pointer
-        if not messagebox.askyesno(
-            "Vision",
+            self.guarded(self.pin)
+            if not self.window:
+                return
+        self.clear()
+        self.requesting_live = True
+        self.message(
             tr(
-                "Send changing frames of the pinned window to the configured Kvist provider? Calls may cost money. Stop with Vision or Stop.",
-                "Отправлять изменившиеся кадры выбранного окна провайдеру Kvist? Запросы могут быть платными. Для отключения нажми Vision или Стоп.",
-            ),
-        ):
+                "Send changed frames of this window to your Kvist provider? Calls may cost money. Esc stops the session.",
+                "Отправлять изменившиеся кадры этого окна провайдеру Kvist? Запросы могут быть платными. Esc завершает сеанс.",
+            )
+        )
+
+    def allow_live(self):
+        if not self.requesting_live or not self.pointer:
             return
-        if target is self.pointer:
-            self.guarded(self.start_live)
+        self.requesting_live = False
+        self.status.configure(text="")
+        self.guarded(self.start_live)
 
     def start_live(self):
         self.live = Live(self.events, "ru" if RU else "en")
-        self.vision.configure(bg="#1d4ed8")
+        self.vision.configure(bg="#65503a")
         self.description.configure(text="Vision …")
+        self.palette.layout()
 
     def release(self):
         self.end_live()
@@ -304,6 +254,7 @@ class Dive:
 
     def stop(self):
         self.release()
+        self.palette.grid = False
         self.root.title("Kvist Dive")
         self.clear()
         self.window = self.photo = self.frame = None
@@ -311,15 +262,22 @@ class Dive:
         if self.ears:
             self.ears.terminate()
             self.ears = None
-        self.mic.configure(text="○")
-        self.message(tr("Stopped", "Остановлено"))
+        self.mic.configure(text="")
+        self.entry.delete(0, "end")
+        self.status.configure(text="")
+        self.palette.layout()
+        self.palette.hide()
+        if not self.palette.resident:
+            self.root.quit()
 
     def close(self):
         self.stop()
+        self.palette.close()
         self.root.destroy()
 
     def arm(self):
         self.release()
+        self.palette.grid = False
         self.root.title("Kvist Dive")
         self.clear()
         self.window = self.photo = self.frame = None
@@ -327,10 +285,15 @@ class Dive:
         self.message(
             tr("Switch to the target window now", "Переключись на нужное окно")
         )
+        self.palette.hide()
         token = self.generation
-        self.root.after(
-            3000, lambda: self.guarded(self.pin) if token == self.generation else None
-        )
+
+        def select():
+            if token == self.generation:
+                self.guarded(self.pin)
+                self.palette.show()
+
+        self.root.after(3000, select)
 
     def guarded(self, fn, *args):
         try:
@@ -343,6 +306,7 @@ class Dive:
             xerror.DisplayError,
         ) as error:
             self.clear()
+            self.palette.show()
             self.message(
                 str(error)
                 if isinstance(error, ValueError)
@@ -354,26 +318,43 @@ class Dive:
 
     def pin(self):
         window = x("getactivewindow")
-        if self.root.focus_displayof() is not None:
-            raise ValueError(tr("Choose another window", "Выбери другое окно"))
+
         bounds = geometry(window)
         if min(bounds.w, bounds.h) < 9:
             raise ValueError(tr("Window too small", "Окно слишком маленькое"))
         self.target = x("getwindowname", window)[:45]
         pointer = Pointer()
         try:
+            pointer.frame_ms = self.palette.frame_ms
             pointer.open()
             pointer.attach(window, bounds)
         except (OSError, xerror.XError, xerror.DisplayError):
             pointer.close()
             raise
         self.pointer = pointer
-        self.overlay = Overlay(self.root, bounds, self.stop, tr("Stop", "Стоп"))
+        self.overlay = Overlay(
+            self.root, bounds, self.stop, tr("Stop", "Стоп"), self.palette
+        )
         self.window, self.bounds = window, bounds
         self.root.title("Kvist Dive · " + self.target)
         self.region = bounds
         self.refresh()
         self.message(tr("Pinned · ", "Выбрано · ") + self.target)
+
+    def snapshot(self):
+        b = self.region
+        if self.pointer.conn.has_extension("Composite"):
+            image = self.pointer.snapshot()
+            left, top = b.x - self.bounds.x, b.y - self.bounds.y
+            return image.crop((left, top, left + b.w, top + b.h))
+        visible = self.root.winfo_viewable()
+        self.palette.hide()
+        self.root.update_idletasks()
+        try:
+            return capture(b)
+        finally:
+            if visible:
+                self.palette.show()
 
     def refresh(self):
         if geometry(self.window) != self.bounds:
@@ -385,8 +366,10 @@ class Dive:
             raise ValueError(
                 tr("Focus the pinned window", "Верни фокус выбранному окну")
             )
-        self.frame = capture(self.region)
-        self.scale = min(400 / self.region.w, 245 / self.region.h)
+        self.frame = self.snapshot()
+        height = min(245, max(90, self.root.winfo_screenheight() - 330))
+        self.canvas.configure(height=height)
+        self.scale = min(400 / self.region.w, height / self.region.h)
         size = (round(self.region.w * self.scale), round(self.region.h * self.scale))
         self.photo = ImageTk.PhotoImage(
             self.frame.resize(tuple(max(1, n) for n in size))
@@ -451,6 +434,15 @@ class Dive:
 
     def submit(self, event):
         raw = self.entry.get().strip()
+        if not raw:
+            if self.pending:
+                return self.execute()
+            return self.message(
+                tr(
+                    "Try “type Hello”, “scroll down” or “grid”",
+                    "Попробуй «введи Привет», «вниз» или «сетка»",
+                )
+            )
         self.entry.delete(0, "end")
         self.guarded(self.command, raw)
 
@@ -460,7 +452,7 @@ class Dive:
         if action == "stop":
             return self.stop()
         if not self.window:
-            raise ValueError(tr("Pin a window first", "Сначала выбери окно"))
+            self.pin()
         if action == "cancel":
             return self.message(tr("Cancelled", "Отменено"))
         if action == "reset":
@@ -472,7 +464,14 @@ class Dive:
                 self.region = self.region.cell(number)
         self.refresh()
         if action in ("reset", "zoom"):
-            return self.message(tr("Ready", "Готово"))
+            self.palette.grid = True
+            self.palette.show()
+            return self.message(
+                tr(
+                    "1–9 to zoom · Click a target",
+                    "1–9 для увеличения · Нажми на нужное место",
+                )
+            )
         if action == "label":
             self.message(tr("Reading labels…", "Ищу надпись…"))
             threading.Thread(
@@ -494,6 +493,9 @@ class Dive:
         if self.pending and not self.typing:
             pending = self.pending
             self.clear()
+            self.palette.grid = False
+            self.palette.hide()
+            self.root.update_idletasks()
             self.guarded(self.apply, *pending)
 
     def apply(self, action, value, deadline):
@@ -502,6 +504,7 @@ class Dive:
         if not self.pointer.visible():
             return self.stop()
         x("windowactivate", self.window)
+        x("windowfocus", self.window)
         if (
             monotonic() > deadline
             or geometry(self.window) != self.bounds
@@ -554,11 +557,18 @@ class Dive:
         if self.ears:
             self.ears.terminate()
             self.ears = None
-            self.mic.configure(text="○")
+            self.mic.configure(text="")
+            if self.overlay:
+                self.overlay.title.configure(text="  Kvist")
             return
+        if not self.window:
+            self.guarded(self.pin)
+            if not self.window:
+                return
         self.ears = subprocess.Popen(
             [sys.executable, str(Path(__file__).with_name("main.py"))],
             stdout=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
             text=True,
         )
         self.mic.configure(text="…")
@@ -621,6 +631,7 @@ class Dive:
                 else:
                     self.live.busy = False
                     self.description.configure(text=result)
+                    self.palette.layout()
             elif source is self.ears:
                 self.speech(result)
         if self.pending and monotonic() > self.pending[2]:
@@ -643,9 +654,16 @@ class Dive:
             self.guarded(self.command, event["text"].strip())
         elif event["event"] == "state":
             self.mic.configure(text="●" if event["state"] == "idle" else "…")
+            if self.overlay:
+                self.overlay.title.configure(
+                    text=tr("Listening", "Слушаю")
+                    if event["state"] == "idle"
+                    else "Kvist …"
+                )
         elif event["event"] == "gone":
             self.ears = None
-            self.mic.configure(text="○")
+            self.mic.configure(text="")
+            self.palette.show()
             self.message(tr("Microphone unavailable", "Микрофон недоступен"))
 
 

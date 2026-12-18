@@ -46,7 +46,7 @@ class DiveTest(unittest.TestCase):
     def test_moved(self, x, geometry):
         with self.assertRaises(ValueError):
             dive.Dive.apply(Mock(), "type", "hello", float("inf"))
-        self.assertEqual(x.call_count, 1)
+        self.assertEqual(x.call_count, 2)
 
     def test_changed_preview(self):
         panel = Mock(
@@ -68,9 +68,12 @@ class DiveTest(unittest.TestCase):
         callbacks = []
         root = Mock()
         root.after.side_effect = lambda _, fn: callbacks.append(fn)
-        dive.Pointer.glide(panel, root, (509, 419), lambda: True)
-        while callbacks:
-            callbacks.pop()()
+        with patch(
+            "dive_pointer.monotonic", side_effect=[i / 240 for i in range(1000)]
+        ):
+            dive.Pointer.glide(panel, root, (509, 419), lambda: True)
+            while callbacks:
+                callbacks.pop()()
         points = [call.args[0] for call in panel.move.call_args_list]
         self.assertGreater(len(points), 10)
         self.assertTrue(all(10 <= x < 510 and 20 <= y < 420 for x, y in points))
@@ -82,7 +85,7 @@ class DiveTest(unittest.TestCase):
         valid = Mock(side_effect=[True, False])
         dive.Pointer.glide(panel, root, (95, 95), valid)
         root.after.call_args.args[1]()
-        panel.move.assert_called_once()
+        panel.move.assert_not_called()
 
     @patch("dive_live.subprocess.Popen")
     @patch("dive_live.threading.Thread")

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import secrets
 import struct
+from time import monotonic
 import sys
 from pathlib import Path
 
@@ -81,12 +82,25 @@ class Pointer:
             raise OSError("XI2")
         self.request(SetPointer, window=0, device=self.device)
 
+    def make_cursor(self):
+        # Keep the hot spot at the tip, with a dark outline for light surfaces.
+        arrow = [(2, 2), (23, 17), (14, 17), (19, 27), (14, 29), (9, 19), (2, 26)]
+        source = self.root.create_pixmap(28, 32, 1)
+        mask = self.root.create_pixmap(28, 32, 1)
+        gc = source.create_gc(foreground=0, line_width=3, join_style=X.JoinRound)
+        for layer in (mask, source):
+            layer.fill_rectangle(gc, 0, 0, 28, 32)
+        gc.change(foreground=1)
+        for layer in (mask, source):
+            layer.fill_poly(gc, X.Complex, X.CoordModeOrigin, arrow)
+        mask.poly_line(gc, X.CoordModeOrigin, arrow + [arrow[0]])
+        return source.create_cursor(
+            mask, (65535, 49920, 33792), (5500, 4800, 4400), 2, 2
+        )
+
     def attach(self, window, bounds):
         self.client = self.conn.create_resource_object("window", int(window))
-        font = self.conn.open_font("cursor")
-        cursor = font.create_glyph_cursor(
-            font, 68, 69, (0x2500, 0x6300, 0xEB00), (65535, 65535, 65535)
-        )
+        cursor = self.make_cursor()
         self.request(
             ChangeCursor, window=int(window), cursor=cursor.id, device=self.device
         )
@@ -104,6 +118,10 @@ class Pointer:
     def patch(self, region, rect):
         left, top, right, bottom = rect
         w, h = right - left, bottom - top
+        if self.composite:
+            x = region.x - self.bounds.x + left
+            y = region.y - self.bounds.y + top
+            return self.snapshot().crop((x, y, x + w, y + h)).tobytes()
         data = self.root.get_image(
             region.x + left, region.y + top, w, h, X.ZPixmap, 0xFFFFFFFF
         )
@@ -145,22 +163,26 @@ class Pointer:
 
     def glide(self, root, end, valid):
         b = self.bounds
-        points = iter(motion.path(self.position, end))
+        points = [self.position, *motion.path(self.position, end)]
+        start = monotonic()
 
         def tick():
             if not valid():
                 return
-            point = next(points, None)
-            if point is None:
+            progress = (monotonic() - start) * 1000 / motion.STEP_MS
+            if progress >= len(points) - 1:
+                self.move(end)
                 return
-            x, y = point
-            self.move(
-                (
-                    max(b.x, min(round(x), b.x + b.w - 1)),
-                    max(b.y, min(round(y), b.y + b.h - 1)),
-                )
+            index = int(progress)
+            fraction = progress - index
+            x, y = (
+                round(a + (z - a) * fraction)
+                for a, z in zip(points[index], points[index + 1])
             )
-            root.after(motion.STEP_MS, tick)
+            point = max(b.x, min(x, b.x + b.w - 1)), max(b.y, min(y, b.y + b.h - 1))
+            if point != self.position:
+                self.move(point)
+            root.after(self.frame_ms, tick)
 
         tick()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from time import monotonic
+from dive_palette import BG, INK, rounded
 
 
 def colour(t):
@@ -29,7 +30,7 @@ def colour(t):
 
 
 class Overlay:
-    def __init__(self, root, box, stop, label):
+    def __init__(self, root, box, stop, label, palette):
         self.windows = []
         self.parts = []
         self.root = root
@@ -50,17 +51,31 @@ class Overlay:
                     j * dx, j * dy, (j + 1) * dx + 3, (j + 1) * dy + 3, outline=""
                 )
                 self.parts.append((c, item))
-        pill = self.window(x + (w - 134) // 2, max(0, y - 28), 134, 28)
+        pill = self.window(max(0, x + (w - 168) // 2), max(6, y - 36), 168, 36)
+        pill.configure(bg=BG)
+        self.title = tk.Label(
+            pill,
+            text="  Kvist",
+            image=palette.logo,
+            compound="left",
+            bg=BG,
+            fg=INK,
+            cursor="hand2",
+            font=("Sans", -13, "bold"),
+        )
+        self.title.pack(side="left", padx=(10, 0))
+        self.title.bind("<ButtonPress-1>", lambda _: palette.toggle())
         button = tk.Label(
             pill,
-            text="Kvist    ■  " + label,
-            bg="#1d4ed8",
-            fg="white",
+            text="■ " + label,
+            bg=BG,
+            fg="#ff9f9e",
             cursor="hand2",
-            font=("sans", 10, "bold"),
+            font=("Sans", -13, "bold"),
         )
-        button.pack(fill="both", expand=True)
+        button.pack(side="right", padx=(0, 12))
         button.bind("<ButtonPress-1>", lambda _: stop())
+        rounded(palette.conn, pill, 18)
         self.paint()
 
     def window(self, x, y, w, h):

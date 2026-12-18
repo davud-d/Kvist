@@ -12,14 +12,21 @@ Start everything with `frontends/voice/kvist-voice` (see "Run the voice screen")
 
 [Русская версия](README.ru.md)
 
-## Dive on Linux/X11 (experimental)
+## Dive on Linux/X11 and i3 (experimental)
 
-Run `frontends/voice/kvist-voice --dive` from the checkout. This opens a separate local control panel. It needs Tk, xdotool and the packages in `requirements-dive.txt` installed for the STT Python above or system Python 3. For label search install Tesseract with English and Russian data. For speech also install `requirements.txt`. The grid and typed commands work without OCR, Whisper, a model API or the Rust screen.
+From the checkout, build the Rust hotkey service and start it in the background.
 
-1. Place the panel beside the target. Press **Pin in 3s** and switch to the target window. Keep it visible. The preview captures the screen rectangle including anything covering it, locally in memory, on each command.
-2. Type a command and press Enter, or enable **Mic** and say “Kvist, click Save”. Only a unique OCR match is marked. Alternatively click the preview or say “Kvist, zoom three two” to zoom into cell 3 and then 2, followed by “Kvist, click” for its center. “Grid” resets the view.
-3. Check the marker and press **Confirm** within 15 seconds. A new command replaces the preview. Try `type Hello`, `scroll down`, `scroll up`, `tab`, `next tab`, `previous tab` or `undo` (Ctrl+Z). Check the focused field before typing and avoid secrets. X11 sends keys to the current focus, which can change during input.
-4. “Cancel” drops a pending action. “Stop” or Esc in the panel releases the window and stops the microphone. It cannot retract input already sent.
+```sh
+cargo build --release --locked --manifest-path frontends/voice/dive-daemon/Cargo.toml
+frontends/voice/kvist-voice --dive-daemon &
+```
+
+The service binds **Super + Space** and keeps the Python interface loaded. A conflicting binding causes a startup error. No i3 config changes are made. For a single invocation run `frontends/voice/kvist-voice --dive`. Both modes require Tk, xdotool, XInput2, XTEST and the packages in `requirements-dive.txt` for the STT Python or system Python 3. For label search install Tesseract with English and Russian data. For speech also install `requirements.txt`.
+
+1. Focus the target app and press **Super + Space**. A 480 × 270 overlay appears on the monitor under the pointer. It bypasses i3 tiling and takes keyboard and mouse input while open. **Esc** ends the session and releases input. **×** also exits the service. To select another target, click **Select window** and switch to it within three seconds.
+2. Type a command and press Enter, or click the microphone and say “Kvist, click Save”. The first command pins the active window. Only a unique OCR match is marked. **Grid** shows the preview. Click a point or say “Kvist, zoom three two”, then “Kvist, click” for its center.
+3. Review the action and confirm within 15 seconds. The overlay releases input for execution. Try `type Hello`, `scroll down`, `scroll up`, `tab`, `next tab`, `previous tab` or `undo` (Ctrl+Z). Check the focused field and avoid secrets. These are local commands. Arbitrary agent goals are not supported.
+4. Open the overlay again with the top indicator or **Super + Space**. “Cancel” drops a pending action. **Stop** releases the window and stops the microphone. It cannot retract input already sent.
 
 ### i3 and live Vision
 
