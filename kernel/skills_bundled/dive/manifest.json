@@ -1,0 +1,239 @@
+{
+  "manifest_version": 1,
+  "id": "dive",
+  "version": "0.1.0",
+  "plugin_api": 1,
+  "kind": "tools",
+  "name": {
+    "en": "Dive",
+    "ru": "Dive"
+  },
+  "summary": {
+    "en": "In the Dive overlay, open, see and operate the person's real applications through the GUI.",
+    "ru": "В оверлее Dive открывать приложения, видеть и использовать их интерфейс на компьютере пользователя."
+  },
+  "instructions": "SKILL.md",
+  "core_group": "host",
+  "platforms": [
+    "linux"
+  ],
+  "source": {
+    "origin": "bundled",
+    "author": "Kvist",
+    "revision": "0.1.0"
+  },
+  "capabilities": {
+    "required": [
+      {
+        "name": "host.open",
+        "reason": "to open web addresses in your own browser, where you are signed in, and to start applications you have installed"
+      },
+      {
+        "name": "host.windows",
+        "reason": "to see your open windows (their titles can show what you are reading), bring one to the front, and close one only after asking you"
+      },
+      {
+        "name": "host.dive",
+        "reason": "to share a reviewed application window with Vision and send individually confirmed pointer and keyboard input"
+      }
+    ]
+  },
+  "limits": {
+    "call_timeout_seconds": 30,
+    "max_result_bytes": 65536,
+    "model_calls_per_task": 0,
+    "model_tokens_per_task": 0
+  },
+  "tools": [
+    {
+      "name": "open_url",
+      "summary": "Open an http(s) address in a new tab of the person's own browser and return at once. This is the way to show the person any page: a site, a search or map page, a document, one exact video; nothing is read back from the page.",
+      "readonly": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "A full http or https address, without a login inside it."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "opened"
+        ],
+        "properties": {
+          "opened": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "open_app",
+      "summary": "Start an installed application by its name (for example \"Telegram\" or \"Firefox\"). Only applications that have a desktop entry can be started; an ambiguous name is answered with the candidates.",
+      "readonly": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "started"
+        ],
+        "properties": {
+          "started": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "windows",
+      "summary": "List the person's open windows: id, application, title, workspace and which one has focus. A browser window's title is its active tab's title.",
+      "readonly": true,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "focus",
+      "summary": "Bring a window to the front, by the id from windows.",
+      "readonly": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "window"
+        ],
+        "properties": {
+          "window": {
+            "type": "string",
+            "maxLength": 40
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "focused"
+        ],
+        "properties": {
+          "focused": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "observe",
+      "summary": "Describe the active window via Vision. Ask for control centers in 0..1000 coordinates.",
+      "readonly": true,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "question"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "interact",
+      "summary": "One reviewed input in the observed window. Click takes x,y. Type takes text.",
+      "readonly": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "window": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "click",
+              "type",
+              "scroll_up",
+              "scroll_down",
+              "next_tab",
+              "previous_tab",
+              "tab",
+              "undo"
+            ]
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "window",
+          "action"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  ]
+}

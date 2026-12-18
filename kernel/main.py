@@ -2354,6 +2354,7 @@ def build_agent(
         interactive=end_session,
         memory_auto_processing=end_session,
         voice_mode=os.getenv("AGENT_VOICE_MODE", "").strip() == "1",
+        dive_mode=os.getenv("KVIST_DIVE_MODE") == "1",
     )
     apply_api_settings(config)
     agent_console = Console()

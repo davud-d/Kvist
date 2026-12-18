@@ -58,7 +58,7 @@ class DiveTest(unittest.TestCase):
         panel.refresh.assert_called_once()
 
     def test_speech_only_previews(self):
-        panel = Mock(window="123")
+        panel = Mock(window="123", busy=False, question=None)
         dive.Dive.command(panel, "введи Привет")
         panel.stage.assert_called_once_with("type", "Привет")
         panel.execute.assert_not_called()
@@ -111,3 +111,31 @@ class DiveTest(unittest.TestCase):
         dive.Dive.watch(panel)
         panel.stop.assert_called_once()
         panel.live.sample.assert_not_called()
+
+    def test_ordinary_text_goes_to_kvist_verbatim(self):
+        for text in ("привет", "введи Привет", "открой Spotify", "click Save", "10"):
+            panel = Mock(busy=False, question=None)
+            dive.Dive.route(panel, text)
+            panel.offer_goal.assert_called_once_with(text)
+            panel.command.assert_not_called()
+            panel.pin.assert_not_called()
+
+    def test_no_implicit_approval_from_a_text_reply(self):
+        panel = Mock(question={"kind": "confirm", "request_id": "a"})
+        dive.Dive.answer_question(panel, "да")
+        panel.guarded.assert_not_called()
+
+    def test_a_new_target_needs_a_new_observation(self):
+        panel = Mock(window="45", observed="42")
+        dive.Dive.gui_request(
+            panel,
+            {"body": '{"tool":"interact","params":{"window":"45","action":"tab"}}'},
+        )
+        panel.stage.assert_not_called()
+        panel.respond.assert_called_once()
+
+    def test_decline_returns_null_to_the_tool(self):
+        panel = Mock(question={"purpose": "dive", "kind": "text"})
+        dive.Dive.deny(panel)
+        panel.respond.assert_called_once_with(None)
+        panel.execute.assert_not_called()

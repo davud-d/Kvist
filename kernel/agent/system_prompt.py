@@ -336,6 +336,9 @@ def build_role_system_prompt(
     # outrank the style rules of the final answer that come before it.
     if role != "chat" and self.config.voice_mode:
         base = f"{base}\n\n{tag_sections(_load_voice_mode_section())}"
+    if getattr(self.config, "dive_mode", False):
+        instructions = (_PROMPT_DIR / "dive_mode.txt").read_text(encoding="utf-8").strip()
+        base = f"{base}\n\n{tagged('dive_mode', instructions)}"
     return base
 
 

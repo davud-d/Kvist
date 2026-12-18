@@ -217,6 +217,8 @@ METHODS: dict[str, tuple[str | None, bool]] = {
     "display.take_back": ("display", False),
     "display.record_start": ("display", True),
     "display.record_stop": ("display", False),
+    "host.observe": ("host.dive", False),
+    "host.interact": ("host.dive", True),
     "host.open_url": ("host.open", True),
     "host.open_app": ("host.open", True),
     "host.windows": ("host.windows", False),
@@ -1366,6 +1368,44 @@ class CoreServices:
             except ServiceError as error:
                 result["open_error"] = error.message
         return result
+
+    def _dive(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        if call.skill.id != "dive" or not getattr(self._agent.config, "dive_mode", False):
+            raise ServiceError("denied", "Dive needs the local overlay")
+        if not callable(getattr(self._agent._ui, "dive_request", None)):
+            raise ServiceError("unavailable", "No Dive interface attached")
+        raw = self._ask(lambda ui: ui.dive_request(call.tool.name, params))
+        if not raw:
+            raise ServiceError("denied", "The person declined or stopped Dive")
+        try:
+            result = json.loads(raw)
+        except (ValueError, TypeError) as exc:
+            raise ServiceError("error", "Invalid Dive response") from exc
+        if not isinstance(result, dict) or result.get("error"):
+            raise ServiceError("error", "The action failed or the target changed. Observe again.")
+        return result
+
+    def _host_observe(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        from kernel.vision.vision import describe_images_with_model, image_from_bytes
+
+        result = self._dive(call, params)
+        try:
+            image = image_from_bytes(base64.b64decode(result["jpeg"], validate=True), "window.jpg")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ServiceError("error", "Invalid Dive frame") from exc
+        question = "Give control center coordinates in 0..1000 from top left. " + params["question"]
+        text, model = describe_images_with_model(self._agent, [image], question)
+        if text.startswith(("Vision unavailable", "Vision failed")):
+            raise ServiceError("unavailable", text)
+        return {"window": result["window"], "text": text, "model": model, "untrusted": True}
+
+    def _host_interact(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        if params["action"] == "click" and not {"x", "y"} <= params.keys():
+            raise _bad("click requires x and y")
+        if params["action"] == "type" and not params.get("text", "").isprintable():
+            raise _bad("type requires printable single-line text")
+        result = self._dive(call, params)
+        return {"sent": result.get("sent") is True, "window": params["window"]}
 
     def _host_open_url(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
         url = _str(params, "url", limit=2000)

@@ -159,23 +159,39 @@ class Palette:
             wraplength=420,
             justify="left",
         )
-        app.status = tk.Label(
+        self.status_text = ""
+        app.status = tk.Text(
             self.extra,
             bg=BG,
             fg=INK,
             font=("Sans", -14),
-            wraplength=420,
-            justify="left",
+            wrap="word",
+            width=1,
+            bd=0,
+            highlightthickness=0,
+            state="disabled",
+            height=2,
+            selectbackground="#695442",
         )
         self.allow = tk.Button(
             self.extra,
-            command=app.allow_live,
-            text=tr("Enable Vision", "Включить Vision"),
             bg=ACCENT,
             fg=BG,
             relief="flat",
             bd=0,
             font=("Sans", -14, "bold"),
+            pady=5,
+            cursor="hand2",
+        )
+        self.deny = tk.Button(
+            self.extra,
+            text=tr("Decline", "Отказать"),
+            command=lambda: app.guarded(app.deny),
+            bg="#45332e",
+            fg=INK,
+            relief="flat",
+            bd=0,
+            font=("Sans", -14),
             pady=5,
             cursor="hand2",
         )
@@ -200,20 +216,22 @@ class Palette:
             self.show()
 
     def hints(self):
+        if self.app.busy:
+            return
         self.app.message(
             self.tr(
-                "Try “type Hello”, “scroll down” or “grid”. Enter to submit, Esc to stop.",
-                "Попробуй «введи Привет», «вниз» или «сетка». Enter отправляет команду, Esc останавливает сеанс.",
+                "Ask Kvist in your own words. Local shortcuts include /type Hello, /scroll down and /grid. Esc stops the session.",
+                "Напиши Квист своими словами. Локальные команды — /введи Привет, /вниз и /сетка. Esc завершает сеанс.",
             )
         )
 
     def dismiss(self):
-        if self.app.window:
+        if self.app.window or self.app.core or self.app.ears:
             self.app.stop()
         elif self.resident:
             self.app.clear()
             self.app.entry.delete(0, "end")
-            self.app.status.configure(text="")
+            self.set_status("")
             self.hide()
         else:
             self.app.close()
@@ -287,6 +305,8 @@ class Palette:
         self.show()
 
     def toggle_grid(self):
+        if self.app.busy:
+            return
         if self.grid:
             self.grid = False
             self.layout()
@@ -361,18 +381,58 @@ class Palette:
             self.root.after(self.frame_ms, self.animate, start) if t < 1 else None
         )
 
+    def set_status(self, text):
+        self.status_text = text
+        box = self.app.status
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        box.insert("1.0", text)
+        rows = sum(1 + len(line) // 44 for line in text.splitlines())
+        available = 3 if self.grid else 8
+        box.configure(state="disabled", height=min(available, max(2, rows + 1)))
+
+    def decision(self):
+        app = self.app
+        if app.requesting_live:
+            return self.tr("Enable Vision", "Включить Vision"), app.allow_live
+        if app.draft and not app.busy:
+            return self.tr("Send to Kvist", "Отправить в Kvist"), lambda: app.guarded(
+                app.connect
+            )
+        if not app.question:
+            return None
+        if app.question.get("purpose") == "dive":
+            if not app.pending and not app.typing:
+                return self.tr("Share frame", "Передать кадр"), lambda: app.guarded(
+                    app.share_frame
+                )
+        elif app.question["kind"] == "confirm":
+            return self.tr("Allow", "Разрешить"), lambda: app.guarded(app.respond, True)
+        return None
+
     def layout(self):
         app = self.app
-        compact = bool(self.grid or app.status["text"] or app.description["text"])
+        decision = self.decision()
+        if decision:
+            self.allow.configure(text=decision[0], command=decision[1])
+        compact = bool(self.grid or self.status_text or app.description["text"])
         self.hero_label.pack_forget()
         if not compact:
             self.hero_label.pack(before=self.line, pady=(9, 17))
         for widget, visible in [
             (app.canvas, self.grid and app.window),
             (app.description, app.description["text"]),
-            (app.status, app.status["text"]),
+            (app.status, self.status_text),
             (app.confirm, app.pending),
-            (self.allow, app.requesting_live),
+            (self.allow, decision),
+            (
+                self.deny,
+                app.question
+                and (
+                    app.question["kind"] == "confirm"
+                    or app.question.get("purpose") == "dive"
+                ),
+            ),
         ]:
             widget.pack_forget()
             if visible:

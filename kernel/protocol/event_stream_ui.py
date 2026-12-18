@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import threading
 import time
 import uuid
@@ -782,6 +783,11 @@ class EventStreamUI:
             options=[{"value": value, "label": label} for value, label in options],
             purpose=purpose,
             run_id=run_id,
+        ).value
+
+    def dive_request(self, action: str, params: dict) -> str | None:
+        return self._channel.request(
+            "text", "Dive", purpose="dive", body=json.dumps({"tool": action, "params": params}),
         ).value
 
     def prompt_text(

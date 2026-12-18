@@ -92,6 +92,7 @@ class AgentConfig:
     # The person hears the answers (a voice frontend): the role prompts get the
     # VOICE MODE section and a fast model narrates while the strong one thinks.
     voice_mode: bool = False
+    dive_mode: bool = False
     # The narrator stays quiet for the first seconds of a model call, since a
     # quick call needs no company, then speaks at most once per interval.
     narrator_delay_seconds: float = 4.0

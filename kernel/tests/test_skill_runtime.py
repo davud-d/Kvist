@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -522,7 +523,11 @@ def test_desktop_tools_are_the_core_methods_they_dispatch_to():
     manifest = load_manifest(BUNDLED_ROOT / "desktop")
 
     assert manifest.core_group == "host" and manifest.entrypoint == ""
-    assert {f"host.{tool.name}" for tool in manifest.tools} == {name for name in METHODS if name.startswith("host.")}
+    dive = load_manifest(BUNDLED_ROOT / "dive")
+    assert dive.core_group == "host" and dive.entrypoint == "" and set(dive.platforms) == {"linux"}
+    assert {f"host.{tool.name}" for tool in (*manifest.tools, *dive.tools)} == {
+        name for name in METHODS if name.startswith("host.")
+    }
     assert set(manifest.platforms) == {"linux", "darwin", "win32"}
 
 
@@ -620,3 +625,41 @@ def test_what_is_missing_reaches_the_model_in_full_so_it_can_tell_the_person(age
     assert failure["ok"] is False
     assert "unavailable" in failure["error"] and "install kdotool" in failure["error"]
     assert any("install kdotool" in prompt for prompt in prompts[2:]), "the next model request carries the hint"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Dive uses X11")
+def test_dive_is_a_tool_of_the_normal_agent_loop(agent_factory, registry, monkeypatch):
+    from kernel.agent.system_prompt import build_role_system_prompt
+    from kernel.plugins.bundled import sync_bundled
+
+    assert not sync_bundled(registry)
+    agent, ui = _agent(agent_factory)
+    assert "- dive (" not in agent.skills.prompt_section("en")
+    assert "<dive_mode>" not in build_role_system_prompt(agent, "universal")
+    agent.config.dive_mode = True
+    assert "Dive overlay" in build_role_system_prompt(agent, "universal")
+    requests = []
+
+    def request(tool, args):
+        requests.append((tool, args))
+        if tool == "observe":
+            return json.dumps({"jpeg": "YWJj", "window": "42"})
+        return json.dumps({"sent": True})
+
+    ui.dive_request = request
+    monkeypatch.setattr("kernel.vision.vision.image_from_bytes", lambda data, name: {"name": name})
+    monkeypatch.setattr("kernel.vision.vision.describe_images_with_model",
+                        lambda *args: ("Save at 400,600", "fake-vision"))
+    click = {"window": "42", "action": "click", "x": 400, "y": 600}
+    _script(agent, [
+        _call("skills", {"op": "attach", "skill": "dive"}),
+        _call("dive__observe", {"question": "Where is Save?"}),
+        _call("dive__interact", click),
+        "Sent the click.",
+    ])
+    agent._run_loop("Click Save", start_step=1)
+    assert requests == [("observe", {"question": "Where is Save?"}), ("interact", click)]
+    observe, interact = [row["feedback"] for row in _feedback(agent, "skill_call")]
+    assert observe["data"]["result"]["text"] == "Save at 400,600"
+    assert "jpeg" not in json.dumps(observe)
+    assert interact["data"]["result"] == {"window": "42", "sent": True}

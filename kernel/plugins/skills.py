@@ -139,7 +139,10 @@ class SkillManager:
         now = time.monotonic()
         if refresh or self._catalog_cache is None or now - self._catalog_cache[0] > 30:
             self._catalog_cache = (now, self.registry.catalog())
-        return self._catalog_cache[1]
+        entries = self._catalog_cache[1]
+        if not getattr(getattr(self._agent, "config", None), "dive_mode", False):
+            return [entry for entry in entries if entry.id != "dive"]
+        return entries
 
     def mention_ids(self) -> tuple[list[str], list[str]]:
         skills = [entry.id for entry in self.catalog() if entry.available and not self.awaits_restart(entry.id)]
