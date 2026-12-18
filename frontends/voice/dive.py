@@ -20,6 +20,7 @@ from dive_pointer import Pointer
 from dive_overlay import Overlay
 from dive_live import Live
 from dive_core import Core
+from dive_activity import Activity
 from dive_palette import Palette, BG
 from dataclasses import dataclass
 from pathlib import Path
@@ -192,10 +193,12 @@ class Dive:
         self.busy = False
         self.observed = None
         self.reply = ""
+        self.activity = Activity()
         self.pointer = self.overlay = self.live = self.typing = None
         self.next_check = 0
         self.generation = 0
         self.requesting_live = False
+        self.description = ""
         root.title("Kvist Dive")
         self.palette = Palette(self, tr)
         self.poll()
@@ -221,7 +224,7 @@ class Dive:
             self.live.close()
             self.live = None
         self.vision.configure(bg=BG)
-        self.description.configure(text="")
+        self.description = ""
         self.palette.layout()
 
     def toggle_live(self):
@@ -252,7 +255,7 @@ class Dive:
     def start_live(self):
         self.live = Live(self.events, "ru" if RU else "en")
         self.vision.configure(bg="#65503a")
-        self.description.configure(text="Vision …")
+        self.description = "Vision …"
         self.palette.layout()
 
     def release(self):
@@ -556,6 +559,8 @@ class Dive:
     def send_goal(self):
         self.busy = True
         self.reply = ""
+        self.activity = Activity(self.draft)
+        self.palette.scroll = 0
         self.core.send(type="goal", text=self.draft)
         self.draft = None
         self.message(tr("Thinking…", "Думаю…"))
@@ -568,6 +573,7 @@ class Dive:
         self.busy = False
         self.observed = None
         self.reply = ""
+        self.activity = Activity()
 
     def on_core(self, event):
         kind = event.get("type")
@@ -614,10 +620,13 @@ class Dive:
             self.on_reply(kind, event)
 
     def on_reply(self, kind, event):
+        if self.activity.update(event):
+            self.palette.schedule()
+            return
         if kind == "stream_start":
             self.reply = ""
         elif kind == "stream_chunk":
-            if not event.get("append", True):
+            if not event.get("append"):
                 self.reply = ""
             self.reply += event["text"]
         elif kind == "stream_commit":
@@ -628,9 +637,8 @@ class Dive:
             self.reply = event.get("message") or self.reply
         else:
             return
-        if self.reply:
-            self.palette.set_status(self.reply)
-            self.palette.layout()
+        self.palette.set_status(self.reply)
+        self.palette.schedule()
 
     def show_question(self, event):
         if event["kind"] == "secret":
@@ -844,9 +852,24 @@ class Dive:
         self.events.put((process, {"event": "gone"}))
 
     def watch(self):
-        if not self.pointer or monotonic() < self.next_check:
+        if monotonic() < self.next_check:
             return
-        self.next_check = monotonic() + 0.25
+        self.next_check = monotonic() + 0.12
+        changed = self.palette.workspace_changed()
+        if not self.pointer:
+            return
+        if changed:
+            self.release()
+            self.window = self.photo = self.frame = None
+            self.root.title("Kvist Dive")
+            self.canvas.delete("all")
+            self.palette.grid = False
+            self.clear()
+            if self.question and self.question.get("purpose") == "dive":
+                self.guarded(self.deny)
+            elif not self.question:
+                self.message(self.reply or tr("Window released", "Окно отключено"))
+            return
         try:
             visible = self.pointer.visible()
         except (xerror.XError, xerror.DisplayError, OSError):
@@ -896,7 +919,7 @@ class Dive:
                     self.vision_error()
                 else:
                     self.live.busy = False
-                    self.description.configure(text=result)
+                    self.description = result
                     self.palette.layout()
             elif source is self.ears:
                 self.speech(result)
@@ -904,7 +927,7 @@ class Dive:
             self.clear()
             self.guarded(self.input_result, True)
             self.message(tr("Expired", "Время вышло"))
-        self.root.after(80, self.poll)
+        self.root.after(25 if self.busy else 80, self.poll)
 
     def finish_ocr(self, result):
         if isinstance(result, ValueError):

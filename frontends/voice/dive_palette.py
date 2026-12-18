@@ -6,10 +6,11 @@ from __future__ import annotations
 import math
 from time import monotonic
 import tkinter as tk
+from tkinter.font import Font
 import os
 import sys
 
-from PIL import Image, ImageTk, ImageDraw
+from PIL import Image, ImageTk, ImageDraw, ImageFilter
 from Xlib import X, display, error
 from Xlib.ext import shape
 
@@ -19,14 +20,14 @@ DIM = "#bdb8b1"
 ACCENT = "#f2ede4"
 
 
-def rounded(conn, widget, radius):
+def rounded(conn, widget, radius, size=None):
     if not conn.has_extension("SHAPE"):
         return
     widget.update_idletasks()
     window = (
         conn.create_resource_object("window", widget.winfo_id()).query_tree().parent
     )
-    w, h = widget.winfo_width(), widget.winfo_height()
+    w, h = size or (widget.winfo_width(), widget.winfo_height())
     rows = [(0, radius, w, h - 2 * radius)] if h > 2 * radius else []
     for y in range(radius):
         dx = round(radius - math.sqrt(radius**2 - (radius - y - 0.5) ** 2))
@@ -57,13 +58,14 @@ def emblem(size):
 
 
 def icon(kind, size=32):
-    scale = 4
-    im = Image.new("RGBA", (size * scale, size * scale))
+    im = Image.new("RGBA", (128, 128))
     draw = ImageDraw.Draw(im)
-    if kind == "send":
-        draw.ellipse((0, 0, 127, 127), fill=ACCENT)
-        draw.line((64, 96, 64, 33), fill=BG, width=9)
-        draw.line((35, 63, 64, 34, 93, 63), fill=BG, width=9, joint="curve")
+    if kind == "stop":
+        draw.ellipse((10, 10, 118, 118), outline=INK, width=7)
+        draw.rounded_rectangle((44, 44, 84, 84), 5, fill=INK)
+    elif kind == "search":
+        draw.ellipse((17, 17, 88, 88), outline=INK, width=10)
+        draw.line((78, 78, 110, 110), fill=INK, width=11)
     else:
         draw.rounded_rectangle((48, 22, 80, 76), 16, outline=INK, width=7)
         draw.arc((33, 32, 95, 94), 0, 180, fill=INK, width=7)
@@ -86,122 +88,95 @@ class Palette:
         if self.resident:
             root.createfilehandler(sys.stdin.fileno(), tk.READABLE, self.key)
         root.overrideredirect(True)
-        root.configure(bg="#57534e", padx=1, pady=1)
-        body = tk.Frame(root, bg=BG, padx=22, pady=16)
-        body.pack(fill="both", expand=True)
-        header = tk.Frame(body, bg=BG)
-        header.pack(fill="x")
-        tk.Label(header, text="Kvist", fg=INK, bg=BG, font=("Sans", -16, "bold")).pack(
-            side="left"
-        )
-        self.button(header, "×", app.close, side="right", size=19)
-        self.short = tk.Label(header, bg=BG, fg=DIM, font=("Sans", -13))
-        self.short.pack(side="right")
+        self.desktop_atoms = [
+            self.conn.intern_atom(k)
+            for k in ("_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES")
+        ]
+        self.desktop = self.workspace()
         self.previous_focus = None
         self.logo = emblem(24)
-        self.hero = emblem(64)
-        self.hero_label = tk.Label(body, image=self.hero, bg=BG, bd=0, cursor="hand2")
-        self.hero_label.bind("<Button-1>", lambda _: app.microphone())
-        self.line = line = tk.Frame(body, bg=BG)
-        line.pack(fill="x", pady=(8, 0))
-        self.send = icon("send")
-        self.audio = icon("mic")
-        self.button(line, "", lambda: app.submit(None), image=self.send, side="right")
-        self.button(line, "", app.microphone, image=self.audio, side="right")
-        app.mic = tk.Label(line, text="", fg=ACCENT, bg=BG, font=("Sans", -12))
-        app.mic.pack(side="right")
+        self.search = icon("search", 28)
+        self.stop_icon = icon("stop", 28)
+        self.audio = icon("mic", 28)
+        self.backdrop = self.surface = None
+        self.height = 60
+        self.scroll = 0
+        self.menu = False
+        self.render = None
+        self.sheet = tk.Canvas(root, bg=BG, highlightthickness=0)
+        self.content = tk.Canvas(root, bg=BG, highlightthickness=0)
+        self.overflow = self.content_y = 0
+        self.sheet.pack(fill="both", expand=True)
+        self.sheet.bind("<Button-1>", self.click)
+        root.bind("<Button-4>", lambda _: self.wheel(56))
+        root.bind("<Button-5>", lambda _: self.wheel(-56))
+        self.bar = bar = tk.Frame(root, bg=BG)
+        self.target = self.button(bar, tr("Select window", "Выбрать окно"), app.arm)
+        self.button(bar, tr("Grid", "Сетка"), self.toggle_grid)
+        app.vision = self.button(bar, "Vision", app.toggle_live)
+        self.button(bar, "?", self.hints)
+        self.button(bar, tr("Quit Dive", "Выйти из Dive"), app.close, side="right")
+        app.mic = tk.Label(root, text="", fg=ACCENT, bg=BG, font=("Sans", -12), bd=0)
         app.entry = tk.Entry(
-            line,
+            root,
             font=("Sans", -19),
             bg=BG,
             fg=INK,
             insertbackground=ACCENT,
             bd=0,
             highlightthickness=0,
-            selectbackground="#695442",
+            selectbackground="#686664",
         )
-        app.entry.pack(fill="x", expand=True, side="left", ipady=6)
-        self.hint = tk.Label(
-            app.entry,
-            text=tr("Type or ask Kvist…", "Напиши или спроси Квист…"),
-            font=("Sans", -18),
-            fg="#a39e97",
-            bg=BG,
-            cursor="xterm",
-            bd=0,
+        self.input_font = Font(family="Sans", size=-19)
+        self.prompt = tr("Ask Kvist anything…", "Попросите Квист о чём-нибудь…")
+        self.hint = self.sheet.create_text(
+            58,
+            30,
+            anchor="w",
+            text=self.prompt,
+            font=self.input_font,
+            fill="#eceae7",
         )
-        self.hint.bind("<Button-1>", lambda _: app.entry.focus_force())
+        self.empty = True
         self.input = tk.StringVar()
         app.entry.configure(textvariable=self.input)
         self.input.trace_add("write", self.placeholder)
-        self.placeholder()
         app.entry.bind("<Return>", app.submit)
-        tk.Frame(body, height=1, bg="#373532").pack(fill="x", pady=(10, 7))
-        bar = tk.Frame(body, bg=BG)
-        bar.pack(fill="x")
-        self.target = self.button(
-            bar, tr("Select window", "Выбрать окно"), app.arm, fg=ACCENT
-        )
-        self.button(bar, tr("Grid", "Сетка"), self.toggle_grid)
-        app.vision = self.button(bar, "Vision", app.toggle_live)
-        self.button(bar, "?", self.hints, side="right", size=16)
-        self.extra = tk.Frame(body, bg=BG)
-        self.extra.pack(fill="x")
-        app.canvas = tk.Canvas(
-            self.extra, width=400, height=245, bg=BG, highlightthickness=0
-        )
+        app.canvas = tk.Canvas(root, width=400, height=245, bg=BG, highlightthickness=0)
         app.canvas.bind("<Button-1>", app.point)
-        app.description = tk.Label(
-            self.extra,
-            bg=BG,
-            fg=ACCENT,
-            font=("Sans", -14),
-            wraplength=420,
-            justify="left",
-        )
         self.status_text = ""
-        app.status = tk.Text(
-            self.extra,
-            bg=BG,
-            fg=INK,
-            font=("Sans", -14),
-            wrap="word",
-            width=1,
-            bd=0,
-            highlightthickness=0,
-            state="disabled",
-            height=2,
-            selectbackground="#695442",
-        )
         self.allow = tk.Button(
-            self.extra,
+            root,
             bg=ACCENT,
             fg=BG,
             relief="flat",
+            highlightthickness=0,
             bd=0,
             font=("Sans", -14, "bold"),
             pady=5,
             cursor="hand2",
         )
         self.deny = tk.Button(
-            self.extra,
+            root,
             text=tr("Decline", "Отказать"),
             command=lambda: app.guarded(app.deny),
-            bg="#45332e",
+            bg="#484746",
             fg=INK,
             relief="flat",
+            highlightthickness=0,
             bd=0,
             font=("Sans", -14),
             pady=5,
             cursor="hand2",
         )
         app.confirm = tk.Button(
-            self.extra,
+            root,
             command=app.execute,
             bg=ACCENT,
-            activebackground="#aceaff",
+            activebackground=DIM,
             fg=BG,
             relief="flat",
+            highlightthickness=0,
             bd=0,
             font=("Sans", -14, "bold"),
             pady=5,
@@ -214,6 +189,48 @@ class Palette:
         root.protocol("WM_DELETE_WINDOW", app.close)
         if not self.resident:
             self.show()
+
+    def click(self, event):
+        if event.y >= 60:
+            return
+        if event.x < 52:
+            self.menu = not self.menu
+            self.layout()
+        elif event.x > self.width - 52:
+            if self.app.busy:
+                self.app.stop()
+            else:
+                self.app.microphone()
+        else:
+            self.app.entry.focus_force()
+
+    def wheel(self, delta):
+        self.scroll = min(self.overflow, max(0, self.scroll + delta))
+        self.position_text()
+
+    def workspace(self):
+        root = self.conn.screen().root
+        props = [
+            root.get_full_property(key, X.AnyPropertyType) for key in self.desktop_atoms
+        ]
+        index, names = [p.value if p else None for p in props]
+        if index is None:
+            return None
+        # i3 renumbers desktops when an empty workspace disappears.
+        labels = names.split(b"\0") if names else []
+        return labels[index[0]] if index[0] < len(labels) else index[0]
+
+    def workspace_changed(self):
+        if not self.app.pointer and not self.root.winfo_viewable():
+            return False
+        current = self.workspace()
+        changed = current != self.desktop
+        self.desktop = current
+        if changed and self.root.winfo_viewable():
+            self.previous_focus = None
+            self.hide()
+            self.show()
+        return changed
 
     def hints(self):
         if self.app.busy:
@@ -260,10 +277,34 @@ class Palette:
         return button
 
     def placeholder(self, *_):
-        if self.input.get():
-            self.hint.place_forget()
-        else:
-            self.hint.place(x=3, rely=0.5, anchor="w")
+        empty = not self.input.get()
+        if empty != self.empty:
+            self.empty = empty
+            if self.surface:
+                self.place_entry()
+                self.resize(self.height)
+
+    def prompt_text(self):
+        if self.app.question or not self.app.busy:
+            return self.prompt
+        value = self.app.activity.goal or self.app.draft or self.prompt
+        value = " ".join(value[:160].split())
+        if self.input_font.measure(value) <= self.width - 134:
+            return value
+        while value and self.input_font.measure(value + "…") > self.width - 134:
+            value = value[:-1]
+        return value + "…"
+
+    def place_entry(self):
+        self.sheet.itemconfigure(self.hint, text=self.prompt_text())
+        self.sheet.itemconfigure(self.hint, state="normal" if self.empty else "hidden")
+        self.app.entry.place(
+            x=52,
+            y=30,
+            anchor="w",
+            width=2 if self.empty else self.width - 124,
+            height=30,
+        )
 
     def key(self, fd, _mask):
         if not os.read(fd, 1):
@@ -283,6 +324,9 @@ class Palette:
                 self.app.stop()
 
     def hide(self):
+        if self.render:
+            self.root.after_cancel(self.render)
+            self.render = None
         if self.animation:
             self.root.after_cancel(self.animation)
             self.animation = None
@@ -298,6 +342,8 @@ class Palette:
             )
             self.conn.sync()
             self.previous_focus = None
+        self.menu = False
+        self.backdrop = self.surface = None
         self.root.withdraw()
         self.root.update_idletasks()
 
@@ -350,7 +396,9 @@ class Palette:
         opening = not self.root.winfo_viewable()
         if opening:
             self.previous_focus = self.conn.get_input_focus().focus
+            self.desktop = self.workspace()
             self.monitor = self.current_monitor()
+            self.frost()
             self.root.attributes("-alpha", 0.4)
         self.layout()
         self.root.deiconify()
@@ -360,7 +408,7 @@ class Palette:
             self.app.overlay.windows[-1].lift()
         self.app.entry.focus_force()
         if opening:
-            self.animate(monotonic())
+            self.animate(monotonic(), self.height, True)
         self.lock()
 
     def lock(self):
@@ -372,24 +420,90 @@ class Palette:
             # The passive shortcut grab is still held until Space is released.
             self.root.after(20, self.lock)
 
-    def animate(self, start):
+    def frost(self):
+        # Cache only a blurred strip locally. Never feed the desktop to Vision.
+        mx, my, mw, mh = self.monitor
+        self.width = w = min(640, mw - 24)
+        self.x = mx + (mw - w) // 2
+        size = (w, mh)
+        base = Image.new("RGB", size, "#302f2e")
+        self.backdrop = base
+        try:
+            raw = self.conn.screen().root.get_image(
+                self.x, my, w, mh, X.ZPixmap, 0xFFFFFFFF
+            )
+            if raw.depth in (24, 32) and len(raw.data) == w * mh * 4:
+                image = Image.frombytes("RGB", size, raw.data, "raw", "BGRX")
+                small = image.reduce(4).convert("L").filter(ImageFilter.GaussianBlur(5))
+                self.backdrop = Image.blend(
+                    base, small.resize(size).convert("RGB"), 0.26
+                )
+        except error.BadMatch:
+            self.backdrop = base
+        self.tint = "#%02x%02x%02x" % self.backdrop.resize((1, 1)).getpixel((0, 0))
+        for widget in (self.app.entry, self.app.mic):
+            widget.configure(bg=self.tint)
+
+    def animate(self, start, initial, opening=False):
         t = min(1, (monotonic() - start) / 0.15)
-        x, y = self.origin
-        self.root.geometry(f"+{x}+{y + round(12 * (1 - t) ** 3)}")
-        self.root.attributes("-alpha", 1 - 0.6 * (1 - t) ** 3)
+        ease = (1 - t) ** 3
+        h = round(self.goal + (initial - self.goal) * ease)
+        if self.height != h:
+            self.resize(h)
+        if opening:
+            self.root.attributes("-alpha", 1 - 0.6 * ease)
         self.animation = (
-            self.root.after(self.frame_ms, self.animate, start) if t < 1 else None
+            self.root.after(self.frame_ms, self.animate, start, initial, opening)
+            if t < 1
+            else None
         )
+
+    def resize(self, h):
+        self.height = h
+        _, my, _, mh = self.monitor
+        y = min((mh - 60) // 2, mh - h - 12)
+        w = self.width
+        self.root.geometry(f"{w}x{h}+{self.x}+{my + y}")
+        radius = 30 if h == 60 else 23
+        img = self.backdrop.crop((0, y, w, y + h))
+        if not self.empty:
+            mask = Image.new("L", (w, 60))
+            ImageDraw.Draw(mask).rectangle((24, 6, w - 24, 54), fill=255)
+            mask = mask.filter(ImageFilter.GaussianBlur(6))
+            ImageDraw.Draw(mask).rectangle((50, 14, w - 50, 46), fill=255)
+            img.paste(self.tint, (0, 0, w, 60), mask)
+        draw = ImageDraw.Draw(img, "RGBA")
+        draw.rounded_rectangle(
+            (0, 0, w - 1, h - 1), radius, outline=(255, 255, 255, 95)
+        )
+        if h > 60:
+            draw.line((19, 59, w - 19, 59), fill=(255, 255, 255, 47))
+        self.surface = ImageTk.PhotoImage(img)
+        self.content.delete("glass")
+        self.content.create_image(
+            -5, -self.content_y, image=self.surface, anchor="nw", tags="glass"
+        )
+        self.content.tag_lower("glass")
+        self.sheet.delete("glass")
+        self.sheet.create_image(0, 0, image=self.surface, anchor="nw", tags="glass")
+        self.sheet.tag_lower("glass")
+        rounded(self.conn, self.root, radius, (w, h))
 
     def set_status(self, text):
         self.status_text = text
-        box = self.app.status
-        box.configure(state="normal")
-        box.delete("1.0", "end")
-        box.insert("1.0", text)
-        rows = sum(1 + len(line) // 44 for line in text.splitlines())
-        available = 3 if self.grid else 8
-        box.configure(state="disabled", height=min(available, max(2, rows + 1)))
+        if not self.app.busy:
+            self.menu = False
+
+    def schedule(self):
+        if self.render is None:
+            self.render = self.root.after_idle(self.flush)
+
+    def flush(self):
+        self.render = None
+        if self.root.winfo_viewable():
+            self.layout()
+        elif not self.app.typing:
+            self.show()
 
     def decision(self):
         app = self.app
@@ -410,55 +524,135 @@ class Palette:
             return self.tr("Allow", "Разрешить"), lambda: app.guarded(app.respond, True)
         return None
 
-    def layout(self):
+    def lines(self):
         app = self.app
-        decision = self.decision()
-        if decision:
-            self.allow.configure(text=decision[0], command=decision[1])
-        compact = bool(self.grid or self.status_text or app.description["text"])
-        self.hero_label.pack_forget()
-        if not compact:
-            self.hero_label.pack(before=self.line, pady=(9, 17))
-        for widget, visible in [
-            (app.canvas, self.grid and app.window),
-            (app.description, app.description["text"]),
-            (app.status, self.status_text),
-            (app.confirm, app.pending),
-            (self.allow, decision),
-            (
-                self.deny,
-                app.question
-                and (
-                    app.question["kind"] == "confirm"
-                    or app.question.get("purpose") == "dive"
-                ),
-            ),
-        ]:
-            widget.pack_forget()
-            if visible:
-                widget.pack(pady=(8, 0), fill="none" if widget is app.canvas else "x")
+        if not (
+            app.question or app.pending or app.draft or self.grid or app.requesting_live
+        ):
+            for row in app.activity.rows:
+                if row.kind == "thought":
+                    label = self.tr("Reasoning", "Рассуждения")
+                    if row.duration is not None:
+                        label += self.tr(
+                            f" · {row.duration:.1f} s", f" · {row.duration:.1f} с"
+                        )
+                    yield label, 13, INK
+                    if row.text:
+                        yield row.text, 14, DIM
+                else:
+                    mark = {"step": "…", "done": "✓", "failed": "×"}[row.kind]
+                    yield (
+                        f"{mark}   {row.text}",
+                        14,
+                        INK if row.kind != "failed" else "#ffd0bf",
+                    )
+        if app.description:
+            yield app.description, 14, DIM
+        if self.status_text:
+            yield self.status_text, 16, INK
+
+    def position_text(self):
+        bounds = self.content.bbox("content")
+        if bounds:
+            self.content.move(
+                "content", 0, 10 - bounds[1] + self.scroll - self.overflow
+            )
+
+    def place_header(self):
+        app = self.app
+        w = self.width
+        self.place_entry()
+        app.mic.place(x=w - 55, y=30, anchor="e")
+        self.sheet.delete("icons")
+        self.sheet.create_image(29, 30, image=self.search, tags="icons")
+        self.sheet.create_image(
+            w - 30, 30, image=self.stop_icon if app.busy else self.audio, tags="icons"
+        )
         self.target.configure(
             text=self.tr("Change window", "Сменить окно")
             if app.window
             else self.tr("Select window", "Выбрать окно")
         )
-        self.short.configure(
-            text=self.tr("Esc to stop", "Esc для остановки")
-            if app.window
-            else ("Super + Space" if self.resident else "Dive")
-        )
-        r = self.root
-        r.update_idletasks()
-        mx, my, mw, mh = self.monitor
-        w = min(480, mw - 24)
-        h = r.winfo_reqheight() if compact else round(w * 9 / 16)
-        x, y = (
-            mx + (mw - w) // 2,
-            my + max(0, (mh - h) // 2),
-        )
-        self.origin = (x, y)
-        r.geometry(f"{w}x{h}+{x}+{y}")
-        rounded(self.conn, r, 19)
+        for widget in (self.bar, app.canvas, app.confirm, self.allow, self.deny):
+            widget.place_forget()
+        y = 60
+        for widget, visible in (
+            (self.bar, self.menu),
+            (app.canvas, self.grid and app.window),
+        ):
+            if visible:
+                widget.place(x=w // 2, y=y + 6, anchor="n")
+                y += widget.winfo_reqheight() + 8
+        return y
+
+    def actions(self):
+        app = self.app
+        decision = self.decision()
+        buttons = []
+        if decision:
+            self.allow.configure(text=decision[0], command=decision[1])
+            buttons.append(self.allow)
+        if app.pending:
+            buttons.append(app.confirm)
+        if app.question and (
+            app.question["kind"] == "confirm" or app.question.get("purpose") == "dive"
+        ):
+            buttons.append(self.deny)
+        return buttons
+
+    def place_content(self, y, space):
+        w = self.width
+        self.content.delete("content")
+        bottom = 0
+        for text, size, color in self.lines():
+            item = self.content.create_text(
+                18,
+                bottom + 10,
+                text=text,
+                font=("Sans", -size),
+                fill=color,
+                width=w - 46,
+                anchor="nw",
+                tags="content",
+            )
+            bottom = self.content.bbox(item)[3]
+        limit = max(32, min(420, self.monitor[3] - y - space - 48))
+        length = bottom
+        previous = self.overflow
+        self.overflow = max(0, length - limit)
+        if self.scroll and self.content_y == y:
+            self.scroll = max(0, self.scroll + self.overflow - previous)
+        self.scroll = min(self.scroll, self.overflow)
+        self.position_text()
+        self.content_y = y
+        if length:
+            self.content.place(x=5, y=y, width=w - 10, height=min(length, limit))
+        else:
+            self.content.place_forget()
+        return y + min(length, limit)
+
+    def layout(self):
+        if self.backdrop is None:
+            return
+        y = self.place_header()
+        buttons = self.actions()
+        space = 46 if buttons else 0
+        y = self.place_content(y, space)
+        for i, button in enumerate(buttons):
+            width = (self.width - 44) // len(buttons)
+            button.place(x=22 + i * width, y=y + 12, width=width - 4, height=34)
+        goal = y + space + (18 if y > 60 else 0)
+        if self.surface and self.goal == goal:
+            return
+        self.goal = goal
+        if self.animation:
+            self.root.after_cancel(self.animation)
+            self.animation = None
+        if self.surface:
+            self.root.attributes("-alpha", 1)
+            self.animate(monotonic(), self.height)
+        else:
+            self.resize(goal)
 
     def close(self):
         self.hide()

@@ -8,6 +8,40 @@ import dive
 
 
 class DiveTest(unittest.TestCase):
+    def test_activity_groups_steps_and_tracks_completion(self):
+        activity = dive.Activity()
+        activity.update(dict(type="call_begin", call_id="a", tool="observe"))
+        activity.update(dict(type="step", call_id="a", action_description="Inspect"))
+        activity.update(dict(type="action_result", call_id="a", ok=False))
+        activity.update(dict(type="step", action_type="final_answer"))
+        self.assertEqual(
+            [(r.kind, r.text) for r in activity.rows], [("failed", "Inspect")]
+        )
+
+    def test_interleaved_reasoning_streams(self):
+        activity = dive.Activity()
+        activity.update(dict(type="reasoning_chunk", stream_id="a", text="old"))
+        activity.update(dict(type="reasoning_chunk", stream_id="b", text="other"))
+        activity.update(dict(type="reasoning_chunk", stream_id="a", text="new"))
+        activity.update(
+            dict(type="reasoning_chunk", stream_id="a", text=" text", append=True)
+        )
+        activity.update(
+            dict(type="reasoning_commit", stream_id="a", duration_seconds=1.4)
+        )
+        self.assertEqual([row.text for row in activity.rows], ["new text", "other"])
+        self.assertEqual(activity.rows[0].duration, 1.4)
+
+    def test_answer_snapshots_and_deltas(self):
+        panel = Mock(reply="old", activity=dive.Activity())
+        for event in [dict(text="a"), dict(text="ab"), dict(text="c", append=True)]:
+            dive.Dive.on_reply(
+                panel, "stream_chunk", dict(type="stream_chunk", **event)
+            )
+        self.assertEqual(panel.reply, "abc")
+        dive.Dive.on_reply(panel, "stream_commit", dict(type="stream_commit", text=""))
+        panel.palette.set_status.assert_called_with("")
+
     def test_commands(self):
         self.assertEqual(dive.parse("Приблизь три два!"), ("zoom", [3, 2]))
         self.assertEqual(dive.parse("click Save As."), ("label", "save as"))
@@ -107,6 +141,7 @@ class DiveTest(unittest.TestCase):
 
     def test_hidden_target_stops_before_capture(self):
         panel = Mock(next_check=0)
+        panel.palette.workspace_changed.return_value = False
         panel.pointer.visible.return_value = False
         dive.Dive.watch(panel)
         panel.stop.assert_called_once()
