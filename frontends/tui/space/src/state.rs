@@ -1392,8 +1392,10 @@ mod tests {
         let start = Instant::now();
         let mut s = Session::new();
         s.workspace = Some(dir.clone());
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "old_text", "line": 0, "text": "four\n", "done": true}), start, false);
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "new_text", "line": 0, "text": "four\nnew\n", "done": true}), start, false);
+        let absolute = dir.join("b.rs");
+        let path = absolute.to_string_lossy();
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": path, "field": "old_text", "line": 0, "text": "four\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": path, "field": "new_text", "line": 0, "text": "four\nnew\n", "done": true}), start, false);
         let palette = crate::palette::Palette::new(crate::palette::Depth::True);
         let tool = s.tool_mut("e1").unwrap();
         let lines = tool.stream.as_ref().unwrap().lines(80, start + Duration::from_millis(500), &palette);

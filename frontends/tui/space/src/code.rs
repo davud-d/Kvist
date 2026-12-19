@@ -372,15 +372,16 @@ fn framed(before: &[String], text: &str, after: &[String]) -> String {
 /// Up to `CONTEXT` complete lines of the file above and below `old_text`.
 /// Paths outside the workspace or naming secret material are not read.
 fn file_context(workspace: &Path, path: &str, old_text: &str) -> Option<(Vec<String>, Vec<String>)> {
-    let relative = Path::new(path);
-    if !relative.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) {
+    let requested = Path::new(path);
+    if requested.components().any(|part| matches!(part, Component::ParentDir | Component::Prefix(_))) {
         return None;
     }
-    if relative.components().any(|part| is_secret_name(&part.as_os_str().to_string_lossy())) {
+    if requested.components().any(|part| matches!(part, Component::Normal(_)) && is_secret_name(&part.as_os_str().to_string_lossy())) {
         return None;
     }
     let root = workspace.canonicalize().ok()?;
-    let target = workspace.join(relative).canonicalize().ok()?;
+    let joined = if requested.is_absolute() { requested.to_path_buf() } else { workspace.join(requested) };
+    let target = joined.canonicalize().ok()?;
     if !target.starts_with(&root) {
         return None;
     }
