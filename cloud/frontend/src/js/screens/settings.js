@@ -9,6 +9,52 @@ import { resetMachineDialog } from "../machinereset.js";
 import { errorBox } from "../ui.js";
 
 const PRICES = { start: 15, pro: 39, max: 99 };
+const INSTALL_WINDOWS = "irm https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.ps1 | iex";
+const INSTALL_UNIX = "curl -fsSL https://github.com/davud-d/Kvist/releases/download/latest-plugin-build/install.sh | bash";
+
+function platformId() {
+  const name = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "";
+  if (/mac|iphone|ipad/i.test(name)) return "macos";
+  if (/win/i.test(name)) return "windows";
+  return "linux";
+}
+
+// After a subscription is cancelled the cloud machine is no longer needed: Kvist itself installs on any computer with one command.
+function installOffer() {
+  const platforms = [
+    { id: "windows", label: "Windows", command: INSTALL_WINDOWS },
+    { id: "linux", label: "Linux", command: INSTALL_UNIX },
+    { id: "macos", label: "macOS", command: INSTALL_UNIX },
+  ];
+  let active = platformId();
+  const current = () => platforms.find((platform) => platform.id === active);
+  const command = h("pre.code");
+  const copy = h("button.btn.ghost", { type: "button", text: t("settings.copy") });
+  const chips = platforms.map((platform) => h("button.chip", {
+    type: "button", "aria-pressed": String(platform.id === active), text: platform.label,
+    onclick: () => { active = platform.id; draw(); },
+  }));
+  const draw = () => {
+    platforms.forEach((platform, index) => chips[index].setAttribute("aria-pressed", String(platform.id === active)));
+    command.textContent = current().command;
+    copy.textContent = t("settings.copy");
+  };
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(current().command);
+      copy.textContent = t("settings.copied");
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+    }
+  });
+  draw();
+  return h("div.install", {},
+    h("h3", { text: t("settings.installTitle") }),
+    h("p.dim", { text: t("settings.installBody") }),
+    h("div.row", { role: "group", "aria-label": t("settings.installTitle") }, chips),
+    command,
+    h("div.row", {}, copy));
+}
 
 function planText(view) {
   const date = shortDate(view.cancel_at_period_end ? view.period_end : view.trial_ends_at || view.period_end, locale());
@@ -60,12 +106,14 @@ export async function settingsScreen(root, { me, navigate }) {
         planBox.append(errorBox(error));
       }
     });
+    const isCancelled = current.cancel_at_period_end || current.status === "cancelled";
     replace(planBox,
       current.can_renew ? h("p", {}, renew) : null,
       current.status === "none"
         ? h("p.dim", {}, t("dashboard.noPlan"))
         : h("p", {}, planText(current)),
-      current.status !== "none" && !current.cancel_at_period_end && current.status !== "cancelled" ? h("p", {}, cancel) : null);
+      current.status !== "none" && !isCancelled ? h("p", {}, cancel) : null,
+      isCancelled ? installOffer() : null);
   };
   drawPlan(view);
 

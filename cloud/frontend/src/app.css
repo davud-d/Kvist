@@ -489,6 +489,17 @@ pre.code {
   user-select: all;
 }
 
+/* -- installing Kvist on your own computer after cancelling a subscription --- */
+
+.install {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-4);
+  display: grid;
+  gap: var(--s-2);
+}
+.install h3 { font-size: var(--t-16); font-weight: 700; }
+.install pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .consent { display: flex; gap: var(--s-2); align-items: flex-start; cursor: pointer; }
 .consent input { margin-top: .3em; flex: none; }
 .consent a { color: var(--tx); text-decoration: underline; }
