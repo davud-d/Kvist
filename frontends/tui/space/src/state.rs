@@ -5,6 +5,7 @@
 // session and a replayed journal end up the same.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -195,6 +196,8 @@ pub struct Session {
     pub role: String,
     pub effort: String,
     pub location: String,
+    /// The folder Space was started in, for an edit's surrounding context lines.
+    pub workspace: Option<PathBuf>,
     pub commands: Vec<String>,
     pub closed: Option<String>,
     pub ready: bool,
@@ -505,6 +508,7 @@ impl Session {
         }
         let tool = text_of(event, "tool");
         let path = text_of(event, "path");
+        let workspace = self.workspace.clone();
         if self.tool_mut(&call).is_none() {
             let label = stream_label(&tool, &path, russian);
             self.items.push(Item::Tool(new_tool(call.clone(), tool.clone(), label, String::new())));
@@ -515,6 +519,9 @@ impl Session {
         let line = count(event, "line").unwrap_or(0) as u32;
         let done = event.get("done").and_then(Value::as_bool).unwrap_or(false);
         block.feed(&field, line, &text_of(event, "text"), done);
+        if let Some(workspace) = &workspace {
+            block.load_context(workspace);
+        }
     }
 
     fn last_thought(&mut self) -> Option<&mut Item> {
@@ -1374,5 +1381,39 @@ mod tests {
         ]);
         assert_eq!(s.items.len(), 1);
         assert!(matches!(&s.items[0], Item::Tool(t) if t.run == Run::Failed));
+    }
+
+    #[test]
+    fn a_streamed_edit_reads_surrounding_lines_from_the_workspace() {
+        let dir = std::env::temp_dir().join(format!("kvist-space-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b.rs"), "one\ntwo\nthree\nfour\nfive\nsix\nseven\n").unwrap();
+        let start = Instant::now();
+        let mut s = Session::new();
+        s.workspace = Some(dir.clone());
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "old_text", "line": 0, "text": "four\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "new_text", "line": 0, "text": "four\nnew\n", "done": true}), start, false);
+        let palette = crate::palette::Palette::new(crate::palette::Depth::True);
+        let tool = s.tool_mut("e1").unwrap();
+        let lines = tool.stream.as_ref().unwrap().lines(80, start + Duration::from_millis(500), &palette);
+        let text: Vec<String> = lines.iter().map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert!(text.iter().any(|line| line.matches("two").count() == 2), "{text:?}");
+        assert!(text.iter().any(|line| line.matches("seven").count() == 2), "{text:?}");
+        assert!(text.iter().any(|line| line.contains("+ new")), "{text:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_block_folds_two_seconds_after_its_result() {
+        let start = Instant::now();
+        let mut s = Session::new();
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "old_text", "line": 0, "text": "old\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "new_text", "line": 0, "text": "new\n", "done": true}), start, false);
+        let done = start + Duration::from_secs(1);
+        s.apply(&json!({"type": "action_result", "call_id": "e1", "ok": true, "summary": "Replaced 1 occurrence", "path": "b.rs", "first_line": 1, "lines_added": 1, "lines_removed": 1}), done, false);
+        assert_eq!(s.tool_mut("e1").unwrap().stream.as_ref().and_then(|b| b.finished), Some(done));
+        s.tick(done + Duration::from_millis(2400));
+        assert!(s.tool_mut("e1").unwrap().stream.is_none(), "the edit block folds away after its linger");
     }
 }

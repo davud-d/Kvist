@@ -1549,6 +1549,7 @@ pub fn run(workspace: &Path) -> io::Result<u8> {
     let argv = core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref()).map_err(io::Error::other)?;
     let now = Instant::now();
     let mut app = App::new(Palette::from_env(), now);
+    app.session.workspace = Some(workspace.to_path_buf());
     let (sender, starting) = mpsc::channel();    let (core_argv, folder) = (argv.clone(), workspace.to_path_buf());
     std::thread::spawn(move || {
         let _ = sender.send(Core::spawn(&core_argv, &folder).map_err(|error| error.to_string()));
@@ -2295,11 +2296,19 @@ mod tests {
     #[test]
     fn the_wheel_over_a_streamed_write_scrolls_the_block_and_not_the_conversation() {
         let mut app = app();
+        app.winter.set_mode_at(crate::winter::Mode::Off, Some(Instant::now() - Duration::from_secs(1)));
         let past = Instant::now() - Duration::from_secs(1);
         let code: String = (1..=40).map(|n| format!("v{n} = {n}\n")).collect();
         app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": code}), past);
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(app.block_hits.len(), crate::code::MAX_BODY + 2, "header, ellipsis and ten code rows");
+        for (rect, index) in &app.block_hits {
+            assert_eq!(*index, 0);
+            for x in rect.x..rect.right() {
+                assert_eq!(terminal.backend().buffer()[(x, rect.y)].bg, app.palette.black, "the block is black across the column at x={x}");
+            }
+        }
         let (rect, index) = app.block_hits.first().copied().expect("the block is on screen");
         assert_eq!(index, 0);
         app.wheel(rect.x + 2, rect.y, true);
