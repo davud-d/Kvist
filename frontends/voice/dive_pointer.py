@@ -17,7 +17,7 @@ from Xlib.ext import composite
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from kernel.browser_mcp import motion  # noqa: E402
 
-from Xlib import X, display, error
+from Xlib import X, Xcursorfont, display, error
 from Xlib.ext import xinput
 from Xlib.protocol import rq
 
@@ -84,7 +84,21 @@ class Pointer:
         if self.device is None:
             raise OSError("XI2")
         self.request(SetPointer, window=0, device=self.device)
-        self.blank = blank_cursor(self.root)
+        if self.sprite and self.sprite.win:
+            self.blank = blank_cursor(self.root)
+        else:
+            # Keep a small native cursor when SHAPE/depth prevents the overlay sprite.
+            font = self.conn.open_font("cursor")
+            try:
+                self.blank = font.create_glyph_cursor(
+                    font,
+                    Xcursorfont.left_ptr,
+                    Xcursorfont.left_ptr + 1,
+                    (0x2525, 0x6363, 0xEBEB),
+                    (0xFFFF, 0xFFFF, 0xFFFF),
+                )
+            finally:
+                font.close()
         self.conn.sync()
         self.silence_cursor(self.root)
 
@@ -101,19 +115,33 @@ class Pointer:
             device=self.device,
         )
 
-    def silence_tree(self, win, depth=3):
-        self.silence_cursor(win)
-        if depth <= 0:
+    def silence_tree(self, win, limit=512):
+        queue = [win]
+        seen = 0
+        while queue and seen < limit:
+            node = queue.pop(0)
+            seen += 1
+            self.silence_cursor(node)
+            try:
+                queue.extend(node.query_tree().children)
+            except error.XError:
+                continue
+
+    def silence_under(self, point):
+        if not self.blank:
             return
-        try:
-            children = win.query_tree().children
-        except error.XError:
-            return
-        for child in children[:48]:
-            self.silence_tree(child, depth - 1)
+        node = self.root
+        while node:
+            self.silence_cursor(node)
+            try:
+                node = node.translate_coords(self.root, *point).child
+            except error.XError:
+                return
 
     def attach(self, window, bounds):
         self.client = self.conn.create_resource_object("window", int(window))
+        if self.sprite:
+            self.sprite.bind(bounds)
         self.silence_tree(self.client)
         self.conn.sync()
         self.bounds = bounds
@@ -126,10 +154,7 @@ class Pointer:
             node = node.translate_coords(self.root, *point).child
         if not node:
             raise ValueError("Target obscured / Окно перекрыто")
-        sub = node
-        while sub:
-            self.silence_cursor(sub)
-            sub = sub.translate_coords(self.root, *point).child
+        self.silence_under(point)
 
     def patch(self, region, rect):
         left, top, right, bottom = rect
@@ -224,6 +249,7 @@ class Pointer:
             for d in self.devices()
         ):
             raise OSError("XI2")
+        self.silence_under(point)
         self.position = point
         self.root.warp_pointer(*point)
         self.conn.sync()

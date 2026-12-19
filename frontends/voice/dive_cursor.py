@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
-from Xlib import X
+from Xlib import X, Xatom
 from Xlib.ext import shape
 
 _CACHE = None
@@ -54,16 +54,17 @@ def artwork():
     return layer.resize((72, 48), Image.Resampling.LANCZOS)
 
 
-def _raster():
+def _raster(byte_order=0):
     global _CACHE
-    if _CACHE is not None:
-        return _CACHE
+    if _CACHE is not None and _CACHE[0] == byte_order:
+        return _CACHE[1:]
     art = artwork()
     w, h = art.size
     bg = Image.new("RGBA", art.size, (37, 99, 235, 255))
     ImageDraw.Draw(bg).rectangle((0, 0, 24, 30), fill=(255, 255, 255, 255))
     bg.alpha_composite(art)
-    bgrx = bg.convert("RGB").tobytes("raw", "BGRX")
+    fmt = "XRGB" if byte_order else "BGRX"
+    pixels = bg.convert("RGB").tobytes("raw", fmt)
     alpha = art.getchannel("A")
     rects = []
     for y in range(h):
@@ -77,8 +78,8 @@ def _raster():
                 rects.append((start, y, x - start, 1))
             else:
                 x += 1
-    _CACHE = (w, h, bgrx, rects)
-    return _CACHE
+    _CACHE = (byte_order, w, h, pixels, rects)
+    return _CACHE[1:]
 
 
 def blank_cursor(root):
@@ -98,29 +99,40 @@ class Sprite:
         self.conn = conn
         self.win = None
         self.pos = None
-        if not conn.has_extension("SHAPE"):
+        self.origin = (0, 0)
+        self.size = (0, 0)
+        depth = conn.screen().root_depth
+        if not conn.has_extension("SHAPE") or depth not in (24, 32):
             return
         root = conn.screen().root
         geo = root.get_geometry()
-        depth = conn.screen().root_depth
-        self.screen_size = (geo.width, geo.height)
-        self.w, self.h, bgrx, self.rects = _raster()
+        byte_order = conn.display.info.image_byte_order
+        self.w, self.h, pixels, self.rects = _raster(byte_order)
+        self.origin = (0, 0)
+        self.size = (min(geo.width, 1), min(geo.height, 1))
         self.pix = root.create_pixmap(self.w, self.h, depth)
         pgc = self.pix.create_gc()
         try:
-            self.pix.put_image(pgc, 0, 0, self.w, self.h, X.ZPixmap, depth, 0, bgrx)
+            self.pix.put_image(pgc, 0, 0, self.w, self.h, X.ZPixmap, depth, 0, pixels)
         finally:
             pgc.free()
         self.win = root.create_window(
             0,
             0,
-            geo.width,
-            geo.height,
+            self.size[0],
+            self.size[1],
             0,
             depth,
             X.InputOutput,
             X.CopyFromParent,
             override_redirect=True,
+        )
+        # Splash type keeps full opacity and skips inactive-dim on user picom configs.
+        self.win.change_property(
+            conn.intern_atom("_NET_WM_WINDOW_TYPE"),
+            Xatom.ATOM,
+            32,
+            [conn.intern_atom("_NET_WM_WINDOW_TYPE_SPLASH")],
         )
         self.win.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
         self.win.shape_rectangles(shape.SO.Set, shape.SK.Bounding, X.Unsorted, 0, 0, [])
@@ -128,15 +140,27 @@ class Sprite:
         self.win.map()
         conn.flush()
 
+    def bind(self, bounds):
+        if not self.win:
+            return
+        # Scope the overlay window to the pinned client to avoid multi-monitor VRAM overhead.
+        origin = (bounds.x - 6, bounds.y - 6)
+        size = (bounds.w + self.w, bounds.h + self.h)
+        if origin != self.origin or size != self.size:
+            self.hide()
+            self.origin = origin
+            self.size = size
+            self.win.configure(
+                x=origin[0], y=origin[1], width=size[0], height=size[1]
+            )
+            self.conn.flush()
+
     def move(self, x, y):
         if not self.win:
             return
-        lx, ly = x - 6, y - 6
+        lx = x - 6 - self.origin[0]
+        ly = y - 6 - self.origin[1]
         if self.pos is None:
-            geo = self.conn.screen().root.get_geometry()
-            if (geo.width, geo.height) != self.screen_size:
-                self.screen_size = (geo.width, geo.height)
-                self.win.configure(width=geo.width, height=geo.height)
             self.win.shape_rectangles(
                 shape.SO.Set, shape.SK.Bounding, X.YXBanded, lx, ly, self.rects
             )

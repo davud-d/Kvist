@@ -19,7 +19,8 @@ use x11rb::{
     protocol::{
         Event,
         xproto::{
-            AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, GrabMode, ModMask,
+            AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, GrabMode, MapState,
+            ModMask,
         },
     },
 };
@@ -52,6 +53,24 @@ fn is_own_window<C: Connection>(
     }
     cache.insert(win, own);
     own
+}
+
+fn needs_restack<C: Connection>(conn: &C, root: u32, own: Option<u32>) -> bool {
+    let Some(target) = own else {
+        return false;
+    };
+    let Some(reply) = conn.query_tree(root).ok().and_then(|c| c.reply().ok()) else {
+        return true;
+    };
+    let Some(idx) = reply.children.iter().position(|&w| w == target) else {
+        return false;
+    };
+    reply.children[idx + 1..].iter().any(|&w| {
+        conn.get_window_attributes(w)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+    })
 }
 
 fn watch_x11(events: Sender<Message>, grab_shortcut: bool) -> Result<(), Box<dyn Error>> {
@@ -100,6 +119,7 @@ fn watch_x11(events: Sender<Message>, grab_shortcut: bool) -> Result<(), Box<dyn
     let my_pid = process::id();
     thread::spawn(move || {
         let mut cache = HashMap::new();
+        let mut dive_xid = None;
         while let Ok(event) = conn.wait_for_event() {
             match event {
                 Event::KeyPress(e) if grab_shortcut && e.detail == space => {
@@ -108,22 +128,34 @@ fn watch_x11(events: Sender<Message>, grab_shortcut: bool) -> Result<(), Box<dyn
                     }
                 }
                 Event::MapNotify(e) => {
-                    if !is_own_window(&conn, &mut cache, e.window, pid_atom, my_pid) {
+                    if is_own_window(&conn, &mut cache, e.window, pid_atom, my_pid) {
+                        dive_xid = Some(e.window);
+                    } else if needs_restack(&conn, root, dive_xid) {
                         let _ = events.try_send(Message::Restack(true));
                     }
                 }
+                Event::UnmapNotify(e) if dive_xid == Some(e.window) => {
+                    dive_xid = None;
+                }
                 Event::ConfigureNotify(e) if e.above_sibling != 0 => {
-                    if !is_own_window(&conn, &mut cache, e.window, pid_atom, my_pid) {
+                    if !is_own_window(&conn, &mut cache, e.window, pid_atom, my_pid)
+                        && needs_restack(&conn, root, dive_xid)
+                    {
                         let _ = events.try_send(Message::Restack(false));
                     }
                 }
                 Event::DestroyNotify(e) => {
                     cache.remove(&e.window);
+                    if dive_xid == Some(e.window) {
+                        dive_xid = None;
+                    }
                 }
                 Event::PropertyNotify(e)
                     if e.atom == active || e.atom == desktop || e.atom == stacking =>
                 {
-                    let _ = events.try_send(Message::Restack(true));
+                    if needs_restack(&conn, root, dive_xid) {
+                        let _ = events.try_send(Message::Restack(true));
+                    }
                 }
                 _ => {}
             }

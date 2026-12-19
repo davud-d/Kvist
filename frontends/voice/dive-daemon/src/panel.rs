@@ -85,6 +85,7 @@ impl Panel {
         if let Some(visual) = screen.system_visual() {
             win.set_visual(Some(&visual));
         }
+        win.set_type_hint(gdk::WindowTypeHint::Splashscreen);
         win.set_keep_above(true);
         win.stick();
         win.add_events(
@@ -453,9 +454,22 @@ impl Panel {
     }
 
     fn position(&self, v: &mut View) {
-        let (_, px, py) = self.seat.pointer().unwrap().position();
+        let (px, py) = self
+            .seat
+            .pointer()
+            .map(|p| {
+                let (_, x, y) = p.position();
+                (x, y)
+            })
+            .unwrap_or((0, 0));
         let display = self.win.display();
-        let mon = display.monitor_at_point(px, py).unwrap();
+        let Some(mon) = display
+            .monitor_at_point(px, py)
+            .or_else(|| display.primary_monitor())
+            .or_else(|| display.monitor(0))
+        else {
+            return;
+        };
         let monitor = mon.geometry();
         let work = mon.workarea();
         let top_inset = (work.y() - monitor.y()).clamp(0, 64);

@@ -37,7 +37,7 @@ class Palette:
             root.get_full_property(key, X.AnyPropertyType) for key in self.desktop_atoms
         ]
         index, names = [p.value if p else None for p in props]
-        if index is None:
+        if not index:
             return None
         # i3 renumbers desktops when an empty workspace disappears.
         labels = names.split(b"\0") if names else []

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from time import monotonic
 
-from Xlib import X
+from Xlib import X, Xatom
 from Xlib.ext import shape
 
 
@@ -16,6 +16,10 @@ class Overlay:
         self.timer = None
         self.windows = []
         root = conn.screen().root
+        self.depth = conn.screen().root_depth
+        self.byte_order = conn.display.info.image_byte_order
+        window_type = conn.intern_atom("_NET_WM_WINDOW_TYPE")
+        dnd_type = [conn.intern_atom("_NET_WM_WINDOW_TYPE_DND")]
         x, y, w, h = box.x, box.y, box.w, box.h
         for left, top, width, height in (
             (x, y, w, 2),
@@ -35,6 +39,7 @@ class Overlay:
                 background_pixel=0x5384DF,
                 override_redirect=True,
             )
+            win.change_property(window_type, Xatom.ATOM, 32, dnd_type)
             if conn.has_extension("SHAPE"):
                 win.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
             win.map()
@@ -42,9 +47,12 @@ class Overlay:
         self.gc = root.create_gc()
         # The browser MCP's two moving highlights, with a single image upload per edge.
         self.perimeter = 2 * (w + h)
-        self.ramp = gradient(self.perimeter) * 2
-        self.reverse = gradient(self.perimeter, reverse=True) * 2
-        self.paint()
+        if self.depth in (24, 32):
+            self.ramp = gradient(self.perimeter, byte_order=self.byte_order) * 2
+            self.reverse = (
+                gradient(self.perimeter, reverse=True, byte_order=self.byte_order) * 2
+            )
+            self.paint()
 
     def paint(self):
         start = int(self.perimeter * (1 - monotonic() / 6.5 % 1))
@@ -73,7 +81,8 @@ class Overlay:
         self.timer = self.loop.call_later(1 / 40, self.paint)
 
     def close(self):
-        self.timer.cancel()
+        if self.timer:
+            self.timer.cancel()
         self.gc.free()
         for win, _, _ in self.windows:
             win.destroy()
@@ -87,7 +96,7 @@ def duplicate_pixels(row):
     return bytes(result)
 
 
-def gradient(size, reverse=False):
+def gradient(size, reverse=False, byte_order=0):
     from PIL import Image, ImageOps
 
     stops = [
@@ -109,4 +118,4 @@ def gradient(size, reverse=False):
         image.paste(ImageOps.colorize(ramp, left, right), (start, 0))
     if reverse:
         image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    return image.tobytes("raw", "BGRX")
+    return image.tobytes("raw", "XRGB" if byte_order else "BGRX")

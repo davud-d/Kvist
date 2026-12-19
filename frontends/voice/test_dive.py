@@ -225,3 +225,41 @@ class DiveTest(unittest.TestCase):
         palette.workspace = Mock(return_value=b"2")
         self.assertTrue(palette.workspace_changed())
         self.assertEqual(palette.revision, 1)
+
+    def test_workspace_handles_empty_desktop_property(self):
+        palette = object.__new__(dive.Palette)
+        palette.desktop_atoms = (1, 2)
+        palette.conn = Mock()
+        palette.conn.screen.return_value.root.get_full_property.side_effect = [
+            Mock(value=[]),
+            Mock(value=b"1\0"),
+        ]
+        self.assertIsNone(dive.Palette.workspace(palette))
+
+    def test_silence_tree_walks_deep_children_bfs(self):
+        nodes = [Mock(id=i) for i in range(60)]
+        for i in range(59):
+            nodes[i].query_tree.return_value.children = [nodes[i + 1]]
+        nodes[59].query_tree.return_value.children = []
+        pointer = Mock(blank=Mock(id=99))
+        visited = []
+        pointer.silence_cursor.side_effect = lambda win: visited.append(win.id)
+        dive.Pointer.silence_tree(pointer, nodes[0], limit=64)
+        self.assertEqual(visited, list(range(60)))
+
+    def test_sprite_bind_scopes_window_to_client_bounds(self):
+        import dive_cursor
+
+        sprite = object.__new__(dive_cursor.Sprite)
+        sprite.win = Mock()
+        sprite.pos = None
+        sprite.origin = (0, 0)
+        sprite.size = (1, 1)
+        sprite.w, sprite.h = 72, 48
+        sprite.conn = Mock()
+        sprite.bind(dive.Box(100, 200, 800, 600))
+        sprite.win.configure.assert_called_once_with(
+            x=94, y=194, width=872, height=648
+        )
+        self.assertEqual(sprite.origin, (94, 194))
+        self.assertEqual(sprite.size, (872, 648))
