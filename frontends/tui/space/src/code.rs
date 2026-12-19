@@ -1,12 +1,13 @@
 // A write or edit the model is still typing: the core streams its text as
 // `call_stream` events while the call is being written. The block is a black
-// panel across the conversation: a write shows the last ten rows of the file,
-// an edit grows as a side-by-side diff, left what goes out and right what
-// comes in, with three grey lines of context from the file above and below
-// the change as OpenCode shows it. It folds itself away two seconds after the
-// call's result, from the bottom up. Colours come from the palette and every
-// mark from `glyphs`, so the console and the oldest terminals get the same
-// thing in their own alphabet.
+// panel across the conversation: a write shows the last ten rows of the file;
+// an append shows the last three grey lines of the file on the left and the
+// appended lines coming in on the right; an edit grows as a side-by-side diff,
+// left what goes out and right what comes in, with three grey lines of context
+// from the file above and below the change as OpenCode shows it. It folds
+// itself away two seconds after the call's result, from the bottom up. Colours
+// come from the palette and every mark from `glyphs`, so the console and the
+// oldest terminals get the same thing in their own alphabet.
 
 use std::cell::Cell;
 use std::path::{Component, Path};
@@ -43,7 +44,8 @@ pub struct CodeBlock {
     pub tool: String,
     pub path: String,
     fields: Vec<Field>,
-    /// Up to three lines of the file above and below the replaced fragment.
+    /// Up to three lines of the file around the change: above and below a
+    /// replacement, the tail before an append.
     before: Vec<String>,
     after: Vec<String>,
     context_loaded: bool,
@@ -113,22 +115,30 @@ impl CodeBlock {
         self.fields.iter().any(|item| item.name == field && item.done)
     }
 
-    /// Reads up to three lines of the file above and below the fragment being
-    /// replaced once `old_text` has arrived. A missing file or fragment leaves
-    /// the edit without context lines rather than failing the block.
+    /// Reads up to three lines of the file for the block's context: above and
+    /// below the fragment being replaced once `old_text` has arrived, or the
+    /// tail an append adds to. A missing file or fragment leaves the block
+    /// without context lines rather than failing it.
     pub fn load_context(&mut self, workspace: &Path) {
-        if self.context_loaded || self.tool != "replace_in_file" || !self.field_done("old_text") {
+        if self.context_loaded {
             return;
         }
-        self.context_loaded = true;
-        let old = self.text_of("old_text");
-        if old.is_empty() {
-            return;
-        }
-        let loaded = file_context(workspace, &self.path, old);
-        if let Some((before, after)) = loaded {
-            self.before = before;
-            self.after = after;
+        if self.tool == "append_file" {
+            self.context_loaded = true;
+            if let Some(before) = file_tail(workspace, &self.path) {
+                self.before = before;
+            }
+        } else if self.tool == "replace_in_file" && self.field_done("old_text") {
+            self.context_loaded = true;
+            let old = self.text_of("old_text");
+            if old.is_empty() {
+                return;
+            }
+            let loaded = file_context(workspace, &self.path, old);
+            if let Some((before, after)) = loaded {
+                self.before = before;
+                self.after = after;
+            }
         }
     }
 
@@ -220,32 +230,40 @@ impl CodeBlock {
 
     fn body(&self, width: u16, palette: &Palette) -> Vec<Line<'static>> {
         let mut rows = Vec::new();
-        if self.tool == "replace_in_file" {
-            self.diff_body(width, palette, &mut rows);
-        } else {
-            self.side(self.text_of("content"), width, palette, None, &mut rows);
+        match self.tool.as_str() {
+            "replace_in_file" | "append_file" => self.diff_body(width, palette, &mut rows),
+            _ => self.side(self.text_of("content"), width, palette, &mut rows),
         }
         rows
     }
 
     /// The edit as OpenCode shows it: what goes out on the left, what comes in
     /// on the right, and three lines of unchanged context from the file around
-    /// each change.
+    /// each change. An append is the same with the file's tail as context and
+    /// only additions on the right.
     /// While the new side is still being written, old lines the new side has
     /// not reached yet stay grey instead of flashing red.
     fn diff_body(&self, width: u16, palette: &Palette, rows_out: &mut Vec<Line<'static>>) {
-        let old = self.text_of("old_text");
-        let new = self.text_of("new_text");
-        if old.is_empty() && new.is_empty() {
-            return;
-        }
-        let old = framed(&self.before, old, &self.after);
-        let new = framed(&self.before, new, &self.after);
+        let (old, new, settled) = if self.tool == "append_file" {
+            let content = self.text_of("content");
+            if content.is_empty() && self.before.is_empty() {
+                return;
+            }
+            let settled = self.field_done("content") || self.finished.is_some();
+            (framed(&self.before, "", &[]), framed(&self.before, content, &[]), settled)
+        } else {
+            let old = self.text_of("old_text");
+            let new = self.text_of("new_text");
+            if old.is_empty() && new.is_empty() {
+                return;
+            }
+            let settled = self.field_done("new_text") || self.finished.is_some();
+            (framed(&self.before, old, &self.after), framed(&self.before, new, &self.after), settled)
+        };
         let rows = diff_lines(&old, &new, 1, CONTEXT);
         if rows.is_empty() {
             return;
         }
-        let settled = self.field_done("new_text") || self.finished.is_some();
         let pairs = pair_rows(&rows);
         let bar_style = Style::default().fg(palette.gray);
         let bar = format!("{} ", glyphs().thought);
@@ -274,31 +292,18 @@ impl CodeBlock {
         }
     }
 
-    /// One side of a write as wrapped rows behind the block's bar; `marker` is
-    /// the change sign and the colour of that side.
-    fn side(&self, text: &str, width: u16, palette: &Palette, marker: Option<(char, ratatui::style::Color)>, rows: &mut Vec<Line<'static>>) {
+    /// One side of a write as wrapped rows behind the block's bar.
+    fn side(&self, text: &str, width: u16, palette: &Palette, rows: &mut Vec<Line<'static>>) {
         if text.is_empty() {
             return;
         }
         let bar_style = Style::default().fg(palette.gray);
         let bar = (format!("{} ", glyphs().thought), bar_style);
         let pad = (" ".repeat(bar.0.width()), bar_style);
+        let style = Style::default().fg(palette.code).bg(palette.black);
         for line in text.lines() {
             let code = keep_indent(&line.replace('\t', "    "));
-            match marker {
-                Some((sign, color)) => {
-                    let lead = format!("{sign} ");
-                    let lead_style = Style::default().fg(color).bg(palette.black).add_modifier(Modifier::BOLD);
-                    let text_style = Style::default().fg(color).bg(palette.black);
-                    let first = vec![bar.clone(), (lead.clone(), lead_style)];
-                    let rest = vec![pad.clone(), (" ".repeat(lead.width()), text_style)];
-                    rows.extend(wrap(&[(code, text_style)], usize::from(width), &first, &rest));
-                }
-                None => {
-                    let style = Style::default().fg(palette.code).bg(palette.black);
-                    rows.extend(wrap(&[(code, style)], usize::from(width), &[bar.clone()], &[pad.clone()]));
-                }
-            }
+            rows.extend(wrap(&[(code, style)], usize::from(width), &[bar.clone()], &[pad.clone()]));
         }
     }
 }
@@ -369,9 +374,9 @@ fn framed(before: &[String], text: &str, after: &[String]) -> String {
     out
 }
 
-/// Up to `CONTEXT` complete lines of the file above and below `old_text`.
-/// Paths outside the workspace or naming secret material are not read.
-fn file_context(workspace: &Path, path: &str, old_text: &str) -> Option<(Vec<String>, Vec<String>)> {
+/// The workspace text file named by `path`; paths outside the workspace or
+/// naming secret material are never read.
+fn read_workspace_file(workspace: &Path, path: &str) -> Option<String> {
     let requested = Path::new(path);
     if requested.components().any(|part| matches!(part, Component::ParentDir | Component::Prefix(_))) {
         return None;
@@ -385,7 +390,21 @@ fn file_context(workspace: &Path, path: &str, old_text: &str) -> Option<(Vec<Str
     if !target.starts_with(&root) {
         return None;
     }
-    let text = std::fs::read_to_string(target).ok()?;
+    std::fs::read_to_string(target).ok()
+}
+
+/// Up to `CONTEXT` lines at the end of the file an append adds to.
+fn file_tail(workspace: &Path, path: &str) -> Option<Vec<String>> {
+    let text = read_workspace_file(workspace, path)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let keep = lines.len().saturating_sub(CONTEXT);
+    lines.drain(..keep);
+    Some(lines)
+}
+
+/// Up to `CONTEXT` complete lines of the file above and below `old_text`.
+fn file_context(workspace: &Path, path: &str, old_text: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let text = read_workspace_file(workspace, path)?;
     let start = text.find(old_text)?;
     let end = start + old_text.len();
     let mut before_end = start;
@@ -576,22 +595,68 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_appends_are_black_blocks_of_the_last_ten_lines() {
+    fn a_write_is_a_black_block_of_the_last_ten_lines() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        for tool in ["write_file", "append_file"] {
-            let mut block = CodeBlock::new(tool, "a.py", now);
-            let code: String = (1..=15).map(|n| format!("line_{n} = {n}\n")).collect();
-            block.feed("content", 0, &code, false);
-            let lines = block.lines(40, now + Duration::from_millis(500), &palette);
-            assert_eq!(lines.len(), MAX_BODY + 2, "{tool}: header, ellipsis and ten rows");
-            assert!(plain(&lines[1]).contains(&glyphs().ellipsis));
-            assert!(plain(&lines[2]).contains("line_6") && plain(&lines[MAX_BODY + 1]).contains("line_15"), "{tool}: the last ten rows are shown");
-            for line in &lines {
-                assert_eq!(line.spans.iter().map(|span| span.content.width()).sum::<usize>(), 40, "{tool}: {:?}", plain(line));
-                assert!(line.spans.iter().all(|span| span.style.bg == Some(palette.black)), "{tool}: {:?}", plain(line));
-            }
+        let mut block = CodeBlock::new("write_file", "a.py", now);
+        let code: String = (1..=15).map(|n| format!("line_{n} = {n}\n")).collect();
+        block.feed("content", 0, &code, false);
+        let lines = block.lines(40, now + Duration::from_millis(500), &palette);
+        assert_eq!(lines.len(), MAX_BODY + 2, "header, ellipsis and ten rows");
+        assert!(plain(&lines[1]).contains(&glyphs().ellipsis));
+        assert!(plain(&lines[2]).contains("line_6") && plain(&lines[MAX_BODY + 1]).contains("line_15"), "the last ten rows are shown");
+        for line in &lines {
+            assert_eq!(line.spans.iter().map(|span| span.content.width()).sum::<usize>(), 40, "{:?}", plain(line));
+            assert!(line.spans.iter().all(|span| span.style.bg == Some(palette.black)), "{:?}", plain(line));
         }
+    }
+
+    #[test]
+    fn an_append_shows_three_grey_lines_of_the_file_tail_and_green_additions_on_the_right() {
+        let dir = std::env::temp_dir().join(format!("kvist-space-append-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.py"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+        let now = Instant::now();
+        let palette = Palette::new(Depth::True);
+        let mut block = CodeBlock::new("append_file", "a.py", now);
+        block.feed("content", 0, "six\nseven\n", true);
+        block.load_context(&dir);
+        let lines = block.lines(90, now + Duration::from_millis(500), &palette);
+        assert_eq!(lines.len(), 6, "header, three grey context rows and two additions: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
+        for (line, expected) in lines[1..4].iter().zip(["three", "four", "five"]) {
+            let text = plain(line);
+            assert_eq!(text.matches(expected).count(), 2, "context sits on both sides: {text:?}");
+            assert!(has_fg(line, palette.gray) && !has_fg(line, palette.red), "context is grey: {:?}", line.spans);
+        }
+        for (line, expected) in lines[4..6].iter().zip(["six", "seven"]) {
+            let text = plain(line);
+            assert!(text.contains(&format!("+ {expected}")), "{text:?}");
+            assert!(!text.contains('−') && has_fg(line, palette.added) && !has_fg(line, palette.red), "{:?}", line.spans);
+        }
+        for line in &lines {
+            assert_eq!(line.spans.iter().map(|span| span.content.width()).sum::<usize>(), 90, "{:?}", plain(line));
+            assert!(line.spans.iter().all(|span| span.style.bg == Some(palette.black)), "{:?}", plain(line));
+            assert!(!has_fg(line, palette.red), "an append has no removals: {:?}", plain(line));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_append_into_a_missing_file_shows_additions_without_context() {
+        let dir = std::env::temp_dir().join(format!("kvist-space-append-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = Instant::now();
+        let palette = Palette::new(Depth::True);
+        let mut block = CodeBlock::new("append_file", "new.py", now);
+        block.feed("content", 0, "first\nsecond\n", true);
+        block.load_context(&dir);
+        let lines = block.lines(60, now + Duration::from_millis(500), &palette);
+        assert_eq!(lines.len(), 3, "the header and two additions: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
+        assert!(plain(&lines[1]).contains("+ first") && has_fg(&lines[1], palette.added));
+        assert!(plain(&lines[2]).contains("+ second") && has_fg(&lines[2], palette.added));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
