@@ -74,11 +74,13 @@ editing the text or pressing Esc takes that Enter back.
   the next one types in. Expand the block for completed stages. The journal retains
   the original reasoning.
 - **Writes on the fly**: while the model writes a `write_file` or `append_file`
-  call, or edits with `replace_in_file`, a code block grows under the call's row
-  (old lines with `−` and new ones with `+` for an edit). Two seconds after the
-  call's result it folds away from the bottom up; the wheel over the block scrolls
-  it. It is ordinary text cells and the same colours as the rest of Space, with
-  console fallbacks for every mark.
+  call, or edits with `replace_in_file`, a code block grows under the call's row.
+  An edit is a side-by-side diff as in OpenCode: what goes out on the left, what
+  comes in on the right, three grey context lines around the change, and the
+  right column filling in as the new side streams. Two seconds after the call's
+  result the block folds away from the bottom up; the wheel over the block
+  scrolls it. It is ordinary text cells and the same colours as the rest of
+  Space, with console fallbacks for every mark.
 - **Helpers**, as OpenCode shows its subagents:
   - each is a Task in the conversation, `Reader Task — what it does`, with `↳`
     the call it makes now under it, then `↳ 3 toolcalls · 12s`; when it ends, a

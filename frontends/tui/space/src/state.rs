@@ -513,7 +513,8 @@ impl Session {
         let block = entry.stream.get_or_insert_with(|| CodeBlock::new(&tool, &path, now));
         let field = text_of(event, "field");
         let line = count(event, "line").unwrap_or(0) as u32;
-        block.feed(&field, line, &text_of(event, "text"));
+        let done = event.get("done").and_then(Value::as_bool).unwrap_or(false);
+        block.feed(&field, line, &text_of(event, "text"), done);
     }
 
     fn last_thought(&mut self) -> Option<&mut Item> {

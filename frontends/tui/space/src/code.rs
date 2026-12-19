@@ -1,9 +1,11 @@
 // A write or edit the model is still typing: the core streams its text as
-// `call_stream` events while the call is being written. The block shows the
-// last rows of the file, or both sides of an edit, in ordinary text cells,
-// and folds itself away two seconds after the call's result, from the bottom
-// up. Colours come from the palette and every mark from `glyphs`, so the
-// console and the oldest terminals get the same thing in their own alphabet.
+// `call_stream` events while the call is being written. An edit grows as a
+// side-by-side diff, left what goes out and right what comes in, with three
+// grey lines of context around the change as OpenCode shows it; a write shows
+// the last rows of the file. The block folds itself away two seconds after
+// the call's result, from the bottom up. Colours come from the palette and
+// every mark from `glyphs`, so the console and the oldest terminals get the
+// same thing in their own alphabet.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -12,6 +14,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use crate::diff::{diff_lines, pair_rows, DiffRow, Kind, CONTEXT};
 use crate::glyphs::glyphs;
 use crate::markdown::{keep_indent, wrap};
 use crate::palette::Palette;
@@ -27,10 +30,17 @@ const FOLD: Duration = Duration::from_millis(360);
 const WHEEL: usize = 3;
 
 #[derive(Debug)]
+struct Field {
+    name: String,
+    text: String,
+    done: bool,
+}
+
+#[derive(Debug)]
 pub struct CodeBlock {
     pub tool: String,
     pub path: String,
-    fields: Vec<(String, String)>,
+    fields: Vec<Field>,
     created: Instant,
     pub finished: Option<Instant>,
     /// Rows scrolled up from the end; 0 follows the writing.
@@ -53,23 +63,31 @@ impl CodeBlock {
     /// on are dropped. Every piece of the first line says line 0, so line 0
     /// starts the field over (the request was retried) only once the text has
     /// gone past the first line.
-    pub fn feed(&mut self, field: &str, line: u32, text: &str) {
-        let index = self.fields.iter().position(|(name, _)| name == field).unwrap_or_else(|| {
-            self.fields.push((field.into(), String::new()));
+    pub fn feed(&mut self, field: &str, line: u32, text: &str, done: bool) {
+        let index = self.fields.iter().position(|item| item.name == field).unwrap_or_else(|| {
+            self.fields.push(Field { name: field.into(), text: String::new(), done: false });
             self.fields.len() - 1
         });
-        let have = &mut self.fields[index].1;
-        if line == 0 && have.contains('\n') {
-            have.clear();
+        let item = &mut self.fields[index];
+        if line == 0 && item.text.contains('\n') {
+            item.text.clear();
+            item.done = false;
         }
-        if line as usize != have.matches('\n').count() {
+        if line as usize != item.text.matches('\n').count() {
             return;
         }
-        have.push_str(text);
+        item.text.push_str(text);
+        if done {
+            item.done = true;
+        }
     }
 
     fn text_of(&self, field: &str) -> &str {
-        self.fields.iter().find(|(name, _)| name == field).map_or("", |(_, text)| text.as_str())
+        self.fields.iter().find(|item| item.name == field).map_or("", |item| item.text.as_str())
+    }
+
+    fn field_done(&self, field: &str) -> bool {
+        self.fields.iter().any(|item| item.name == field && item.done)
     }
 
     pub fn finish(&mut self, now: Instant) {
@@ -155,16 +173,56 @@ impl CodeBlock {
     }
 
     fn body(&self, width: u16, palette: &Palette) -> Vec<Line<'static>> {
-        let g = glyphs();
         let mut rows = Vec::new();
         if self.tool == "replace_in_file" {
-            let old = g.minus.chars().next().unwrap_or('-');
-            self.side(self.text_of("old_text"), width, palette, Some((old, palette.red)), &mut rows);
-            self.side(self.text_of("new_text"), width, palette, Some(('+', palette.added)), &mut rows);
+            self.diff_body(width, palette, &mut rows);
         } else {
             self.side(self.text_of("content"), width, palette, None, &mut rows);
         }
         rows
+    }
+
+    /// The edit as OpenCode shows it: what goes out on the left, what comes in
+    /// on the right, and three lines of unchanged context around the change.
+    /// While the new side is still being written, old lines the new side has
+    /// not reached yet stay grey instead of flashing red.
+    fn diff_body(&self, width: u16, palette: &Palette, rows_out: &mut Vec<Line<'static>>) {
+        let old = self.text_of("old_text");
+        let new = self.text_of("new_text");
+        if old.is_empty() && new.is_empty() {
+            return;
+        }
+        let rows = diff_lines(old, new, 1, CONTEXT);
+        if rows.is_empty() {
+            return;
+        }
+        let settled = self.field_done("new_text") || self.finished.is_some();
+        let pairs = pair_rows(&rows);
+        let bar_style = Style::default().fg(palette.gray);
+        let bar = format!("{} ", glyphs().thought);
+        let bar_width = bar.width();
+        let content_width = usize::from(width).saturating_sub(bar_width);
+        let gap = usize::from(content_width > 0);
+        let usable = content_width.saturating_sub(gap);
+        let left_width = usable / 2;
+        let right_width = usable - left_width;
+        for pair in pairs {
+            let pending = !settled && pair.right.is_none();
+            let left = pair.left.map(|i| diff_side(&rows[i], left_width, palette, pending));
+            let right = pair.right.map(|i| diff_side(&rows[i], right_width, palette, false));
+            let left_lines = left.unwrap_or_default();
+            let right_lines = right.unwrap_or_default();
+            let height = left_lines.len().max(right_lines.len()).max(1);
+            for row in 0..height {
+                let mut spans = vec![Span::styled(bar.clone(), bar_style)];
+                spans.extend(pane_spans(left_lines.get(row), left_width, palette));
+                if gap > 0 {
+                    spans.push(Span::styled(" ", Style::default().bg(palette.raised)));
+                }
+                spans.extend(pane_spans(right_lines.get(row), right_width, palette));
+                rows_out.push(Line::from(spans));
+            }
+        }
     }
 
     /// One side of a write as wrapped rows behind the block's bar; `marker` is
@@ -196,6 +254,55 @@ impl CodeBlock {
     }
 }
 
+/// One cell of an edit's side as wrapped rows, the sign in the gutter. A
+/// removal not yet reached by the streaming new side is grey like context.
+fn diff_side(row: &DiffRow, width: usize, palette: &Palette, pending: bool) -> Vec<Line<'static>> {
+    let pending = row.kind == Kind::Del && pending;
+    let (sign, color) = match row.kind {
+        Kind::Ctx => (' ', palette.gray),
+        Kind::Del if pending => (' ', palette.gray),
+        Kind::Del => (glyphs().minus.chars().next().unwrap_or('-'), palette.red),
+        Kind::Add => ('+', palette.added),
+    };
+    let sign_style = Style::default().fg(color).bg(palette.raised).add_modifier(Modifier::BOLD);
+    let text_style = Style::default().fg(color).bg(palette.raised);
+    let lead = format!("{sign} ");
+    let first = vec![(lead.clone(), sign_style)];
+    let rest = vec![(" ".repeat(lead.width()), text_style)];
+    let code = keep_indent(&row.text.replace('\t', "    "));
+    wrap(&[(code, text_style)], width, &first, &rest)
+}
+
+/// A side's visual line cut or padded to exactly `width` cells, so the two
+/// columns line up.
+fn pane_spans(line: Option<&Line<'static>>, width: usize, palette: &Palette) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut used = 0usize;
+    if let Some(line) = line {
+        for span in &line.spans {
+            if used >= width {
+                break;
+            }
+            let mut text = String::new();
+            for ch in span.content.chars() {
+                let cell = ch.to_string().width();
+                if used + cell > width {
+                    break;
+                }
+                text.push(ch);
+                used += cell;
+            }
+            if !text.is_empty() {
+                spans.push(Span::styled(text, span.style));
+            }
+        }
+    }
+    if used < width {
+        spans.push(Span::styled(" ".repeat(width - used), Style::default().bg(palette.raised)));
+    }
+    spans
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,19 +312,23 @@ mod tests {
         line.spans.iter().map(|span| span.content.as_ref()).collect()
     }
 
+    fn has_fg(line: &Line, color: ratatui::style::Color) -> bool {
+        line.spans.iter().any(|span| span.style.fg == Some(color))
+    }
+
     #[test]
     fn a_write_shows_the_last_rows_and_a_retry_starts_it_over() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
         let mut block = CodeBlock::new("write_file", "app/main.py", now);
-        block.feed("content", 0, "import os\nx = 1\n");
-        block.feed("content", 2, "y = 2\n");
-        block.feed("content", 9, "skipped\n");
+        block.feed("content", 0, "import os\nx = 1\n", false);
+        block.feed("content", 2, "y = 2\n", false);
+        block.feed("content", 9, "skipped\n", false);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
         assert!(plain(&lines[0]).contains("app/main.py"));
         assert!(plain(&lines[1]).contains("import os") && plain(&lines[3]).contains("y = 2"));
         assert!(!plain(&lines[3]).contains("skipped"));
-        block.feed("content", 0, "z\n");
+        block.feed("content", 0, "z\n", false);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
         assert!(plain(&lines[1]).contains("z") && !plain(&lines[1]).contains("import os"));
     }
@@ -227,9 +338,9 @@ mod tests {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
         let mut block = CodeBlock::new("write_file", "notes.md", now);
-        block.feed("content", 0, "# Cloud ");
-        block.feed("content", 0, "notes\n\nFirst ");
-        block.feed("content", 2, "line\n");
+        block.feed("content", 0, "# Cloud ", false);
+        block.feed("content", 0, "notes\n\nFirst ", false);
+        block.feed("content", 2, "line\n", false);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
         assert!(plain(&lines[1]).contains("# Cloud notes"), "{}", plain(&lines[1]));
         assert!(plain(&lines[3]).contains("First line"));
@@ -241,7 +352,7 @@ mod tests {
         let palette = Palette::new(Depth::True);
         let mut block = CodeBlock::new("write_file", "a.py", now);
         let code: String = (1..=40).map(|n| format!("line_{n} = {n}\n")).collect();
-        block.feed("content", 0, &code);
+        block.feed("content", 0, &code, false);
         let later = now + Duration::from_millis(500);
         let lines = block.lines(60, later, &palette);
         assert_eq!(lines.len(), MAX_BODY + 2, "the ellipsis row, the header and the last rows");
@@ -257,17 +368,60 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_marks_what_goes_out_and_what_comes_in() {
+    fn an_edit_puts_what_goes_out_on_the_left_and_what_comes_in_on_the_right() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
         let mut block = CodeBlock::new("replace_in_file", "a.py", now);
-        block.feed("old_text", 0, "x = 1\n");
-        block.feed("new_text", 0, "x = 2\ny = 3\n");
+        block.feed("old_text", 0, "x = 1\n", true);
+        block.feed("new_text", 0, "x = 2\ny = 3\n", true);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
-        assert!(plain(&lines[1]).contains(&format!("{} x = 1", glyphs().minus)));
-        assert!(plain(&lines[2]).contains("+ x = 2") && plain(&lines[3]).contains("+ y = 3"));
-        assert!(lines[1].spans.iter().any(|s| s.style.fg == Some(palette.red)), "{:?}", lines[1].spans);
-        assert!(lines[2].spans.iter().any(|s| s.style.fg == Some(palette.added)), "{:?}", lines[2].spans);
+        let first = plain(&lines[1]);
+        let old_at = first.find("x = 1").unwrap_or_else(|| panic!("the old line is shown: {first:?}"));
+        let new_at = first.find("x = 2").unwrap_or_else(|| panic!("the new line is on the same row: {first:?}"));
+        assert!(old_at < new_at, "old on the left, new on the right: {first:?}");
+        assert!(first.contains("−") && first.contains('+'), "{first:?}");
+        assert!(plain(&lines[2]).contains("y = 3") && !plain(&lines[2]).contains("x = 1"), "{:?}", plain(&lines[2]));
+        assert!(has_fg(&lines[1], palette.red) && has_fg(&lines[1], palette.added), "{:?}", lines[1].spans);
+        assert!(has_fg(&lines[2], palette.added));
+    }
+
+    #[test]
+    fn an_addition_only_edit_shows_three_grey_context_lines_and_no_red() {
+        let now = Instant::now();
+        let palette = Palette::new(Depth::True);
+        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        block.feed("old_text", 0, "one\ntwo\nthree\nfour\nfive\n", true);
+        block.feed("new_text", 0, "one\ntwo\nthree\nfour\nfive\nsix\n", true);
+        let lines = block.lines(90, now + Duration::from_millis(500), &palette);
+        assert_eq!(lines.len(), 5, "the header, three context rows and the addition");
+        for line in &lines[1..4] {
+            assert!(plain(line).contains("three") || plain(line).contains("four") || plain(line).contains("five"), "{:?}", plain(line));
+            assert!(has_fg(line, palette.gray), "context is grey: {:?}", line.spans);
+            assert!(!has_fg(line, palette.red), "no red on an addition-only edit");
+        }
+        assert!(plain(&lines[1]).matches("three").count() == 2, "context sits on both sides: {:?}", plain(&lines[1]));
+        let added = &lines[4];
+        assert!(plain(added).contains("+ six"), "{:?}", plain(added));
+        assert!(has_fg(added, palette.added));
+        assert!(!has_fg(added, palette.red));
+        for line in &lines {
+            assert!(!has_fg(line, palette.red), "no red anywhere in an addition-only edit: {:?}", plain(line));
+        }
+    }
+
+    #[test]
+    fn old_lines_not_yet_reached_by_the_new_side_do_not_flash_red() {
+        let now = Instant::now();
+        let palette = Palette::new(Depth::True);
+        let mut block = CodeBlock::new("replace_in_file", "a.rs", now);
+        block.feed("old_text", 0, "a\nb\nc\n", true);
+        block.feed("new_text", 0, "a\n", false);
+        let streaming = block.lines(60, now + Duration::from_millis(500), &palette);
+        assert!(streaming.iter().all(|line| !has_fg(line, palette.red)), "{:?}", streaming.iter().map(plain).collect::<Vec<_>>());
+        assert!(streaming.iter().any(|line| plain(line).contains('b')), "the old lines are still visible");
+        block.feed("new_text", 1, "c\n", true);
+        let settled = block.lines(60, now + Duration::from_millis(500), &palette);
+        assert!(settled.iter().any(|line| has_fg(line, palette.red) && plain(line).contains('b')), "{:?}", settled.iter().map(plain).collect::<Vec<_>>());
     }
 
     #[test]
@@ -275,7 +429,7 @@ mod tests {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
         let mut block = CodeBlock::new("write_file", "a.py", now);
-        block.feed("content", 0, "a\nb\nc\n");
+        block.feed("content", 0, "a\nb\nc\n", true);
         let done = now + Duration::from_secs(1);
         block.finish(done);
         let full = block.lines(60, done, &palette).len();
@@ -295,8 +449,8 @@ mod tests {
         let now = Instant::now();
         let palette = Palette::new(Depth::Basic);
         let mut block = CodeBlock::new("replace_in_file", "a.py", now);
-        block.feed("old_text", 0, "x = 1\n");
-        block.feed("new_text", 0, "x = 2\n");
+        block.feed("old_text", 0, "x = 1\n", true);
+        block.feed("new_text", 0, "x = 2\n", true);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
         assert!(plain(&lines[0]).contains(&format!("{} a.py", glyphs().write)));
         let colours: Vec<_> = lines.iter().flat_map(|l| l.spans.iter().map(|s| s.style.fg)).collect();
@@ -312,10 +466,26 @@ mod tests {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
         let mut block = CodeBlock::new("write_file", "a.py", now);
-        block.feed("content", 0, "    deep = 1\n");
+        block.feed("content", 0, "    deep = 1\n", true);
         let lines = block.lines(12, now + Duration::from_millis(500), &palette);
         let body = plain(&lines[1]).replace('\u{a0}', " ");
         assert!(body.contains("    de"), "{body:?}");
         assert!(lines.len() > 2, "the rest wrapped onto another row");
+    }
+
+    #[test]
+    fn long_diff_lines_wrap_inside_their_own_column() {
+        let now = Instant::now();
+        let palette = Palette::new(Depth::True);
+        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        block.feed("old_text", 0, "    old_value = compute(1, 2, 3)\n", true);
+        block.feed("new_text", 0, "    new_value = compute(4, 5, 6)\n", true);
+        let lines = block.lines(60, now + Duration::from_millis(500), &palette);
+        for line in &lines {
+            assert!(line.spans.iter().map(|s| s.content.width()).sum::<usize>() <= 60, "{:?}", plain(line));
+        }
+        let body: Vec<String> = lines.iter().map(plain).collect();
+        assert!(body.iter().any(|line| line.contains("old_value")), "{body:?}");
+        assert!(body.iter().any(|line| line.contains("new_value")), "{body:?}");
     }
 }

@@ -23,6 +23,7 @@ mod chat;
 mod clipboard;
 mod code;
 mod compaction;
+mod diff;
 mod fx;
 mod glyphs;
 mod helpers;
