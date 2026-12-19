@@ -19,8 +19,10 @@ const OMNIROUTE: &str = "omniroute";
 const OPENROUTER: &str = "openrouter";
 const ANTHROPIC: &str = "anthropic";
 const DEEPSEEK: &str = "deepseek";
-/// The one manual-tier provider with curated models and defaults.
+/// The manual-tier provider with curated models and defaults; Moonshot and Gemini have curated models without defaults.
 const KIMI: &str = "kimi";
+const MOONSHOT: &str = "moonshot";
+const GEMINI: &str = "gemini";
 
 pub fn model_roles() -> Vec<&'static str> {
     catalog::texts(&["model_roles"])
@@ -208,7 +210,7 @@ pub fn resolve_models(provider: &str, saved: &Object) -> (Object, Vec<String>) {
 
 /// `get_model_options` without a live catalog: the curated hints, or none for typed models.
 pub fn model_options(provider: &str) -> Vec<Value> {
-    if takes_typed_models(provider) {
+    if takes_typed_models(provider) && ![MOONSHOT, GEMINI].contains(&provider) {
         return Vec::new();
     }
     let options = catalog::object(&["model_options"]).get(provider).and_then(Value::as_array);

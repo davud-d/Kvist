@@ -51,8 +51,13 @@ MODEL_INPUT_LIMITS: dict[str, int] = {
     # by a rule, not by entries, so a future "gpt-6-astra-mini" cannot inherit
     # its full-size sibling's limit.
     "gpt-6.1-sol": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
+    "gpt-6.1-terra": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
+    "gpt-6.2-astra": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
+    "gpt-6.2-sol": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
     "gpt-6.3-astra": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
     "gpt-6-astra": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
+    "gpt-6-luna": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
+    "gpt-6-sol": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
     "gpt-5.6-sol": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
     "gpt-5.6-terra": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
     "gpt-5.6-luna": 1_050_000 - _OPENAI_OUTPUT_RESERVE,
@@ -74,17 +79,22 @@ MODEL_INPUT_LIMITS: dict[str, int] = {
     # Anthropic — the input alone must fit the window, so the window *is* the
     # input limit. 1M is the default on these: no beta header, standard pricing.
     # platform.claude.com/docs/en/build-with-claude/context-windows
+    "claude-fable-5-2": 1_000_000,
     "claude-fable-5-1": 1_000_000,
     "claude-fable-5": 1_000_000,
+    "claude-mythos-5-2": 1_000_000,
     "claude-mythos-5-1": 1_000_000,
     "claude-mythos-5": 1_000_000,
+    "claude-opus-5-5": 1_000_000,
     "claude-opus-5": 1_000_000,
     "claude-opus-4-8": 1_000_000,
     "claude-opus-4-7": 1_000_000,
     "claude-opus-4-6": 1_000_000,
+    "claude-sonnet-5-5": 1_000_000,
     "claude-sonnet-5": 1_000_000,
     "claude-sonnet-4-6": 1_000_000,
     "claude-sonnet-4-5": 200_000,
+    "claude-haiku-5-5": 1_000_000,
     "claude-haiku": 200_000,
     # DeepSeek — api-docs.deepseek.com/quick_start/pricing lists the 1M context
     # and the 384k max output as separate limits, like Anthropic.
@@ -93,6 +103,8 @@ MODEL_INPUT_LIMITS: dict[str, int] = {
     "deepseek-chat": 128_000,
     "deepseek-reasoner": 128_000,
     # Google (reachable through OpenRouter / a custom endpoint)
+    "gemini-4": 1_000_000,
+    "gemini-helium": 1_000_000,
     "gemini-3": 1_000_000,
     "gemini-2.5": 1_000_000,
     # Open models commonly served by gateways
@@ -108,6 +120,8 @@ MODEL_INPUT_LIMITS: dict[str, int] = {
     "k3": 1_048_576,
     "kimi-for-coding-highspeed": 262_144,
     "kimi-for-coding": 1_048_576,
+    "kimi-k3.1-pro": 1_048_576,
+    "kimi-k3": 1_048_576,
     "kimi-k2": 256_000,
 }
 

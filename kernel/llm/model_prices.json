@@ -14840,6 +14840,30 @@
 "output": 10.0,
 "provider": "gemini"
 },
+"gemini/gemini-4-carbon": {
+"cache_read": 0.2,
+"cache_write": null,
+"input": 4.0,
+"max_output_tokens": 1048576,
+"output": 20.0,
+"provider": "gemini"
+},
+"gemini/gemini-4-hydrogen": {
+"cache_read": 0.075,
+"cache_write": null,
+"input": 1.5,
+"max_output_tokens": 1048576,
+"output": 7.5,
+"provider": "gemini"
+},
+"gemini/gemini-4-neon": {
+"cache_read": 0.15,
+"cache_write": null,
+"input": 3.0,
+"max_output_tokens": 1048576,
+"output": 15.0,
+"provider": "gemini"
+},
 "gemini/gemini-embedding-001": {
 "cache_read": null,
 "cache_write": null,
@@ -14910,6 +14934,14 @@
 "input": 0.35,
 "max_output_tokens": 8192,
 "output": 1.05,
+"provider": "gemini"
+},
+"gemini/gemini-helium": {
+"cache_read": 0.075,
+"cache_write": null,
+"input": 1.5,
+"max_output_tokens": 1048576,
+"output": 7.5,
 "provider": "gemini"
 },
 "gemini/gemini-live-2.5-flash-preview-native-audio-09-2025": {
@@ -17398,6 +17430,30 @@
 "input": 1.0,
 "max_output_tokens": null,
 "output": 5.0,
+"provider": "openai"
+},
+"gpt-6.2-astra": {
+"cache_read": 0.4,
+"cache_write": 10.0,
+"input": 8.0,
+"max_output_tokens": 128000,
+"output": 40.0,
+"provider": "openai"
+},
+"gpt-6.2-sol": {
+"cache_read": 0.1,
+"cache_write": 2.5,
+"input": 2.0,
+"max_output_tokens": 128000,
+"output": 10.0,
+"provider": "openai"
+},
+"gpt-6.3-astra": {
+"cache_read": 0.4,
+"cache_write": 10.0,
+"input": 8.0,
+"max_output_tokens": 128000,
+"output": 40.0,
 "provider": "openai"
 },
 "gpt-audio": {

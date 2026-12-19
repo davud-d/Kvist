@@ -1049,11 +1049,33 @@ def test_provider_with_no_default_base_url_requires_override():
         assert llm_clients._discovery_endpoints(slug, {api_key_key: "key"}) == []
 
 
-@pytest.mark.parametrize("slug", ["qwen", "moonshot", "zai", "mistral", "groq"])
+@pytest.mark.parametrize("slug", ["qwen", "zai", "mistral", "groq"])
 def test_manual_provider_model_options_and_fallbacks_are_empty(slug):
     assert llm_clients.get_model_options(slug) == []
     assert llm_clients.fallback_models_for_provider(slug) == ()
     assert llm_clients.fallback_candidates_for_model(slug, "some-model", True) == ("some-model",)
+
+
+def test_moonshot_and_gemini_offer_curated_fresh_models():
+    moonshot = {item["value"] for item in llm_clients.get_model_options("moonshot")}
+    assert {"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"} <= moonshot
+    gemini = {item["value"] for item in llm_clients.get_model_options("gemini")}
+    assert {"gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"} <= gemini
+
+
+def test_catalog_offers_the_fresh_model_lineups():
+    openai = {item["value"] for item in llm_clients.get_model_options("openai")}
+    assert {
+        "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol",
+        "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna",
+    } <= openai
+    anthropic = {item["value"] for item in llm_clients.get_model_options("anthropic")}
+    assert {
+        "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5",
+        "claude-sonnet-5-5", "claude-haiku-5-5",
+    } <= anthropic
+    freeflow = {item["value"] for item in llm_clients.get_model_options("freeflow")}
+    assert {"gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"} <= freeflow
 
 
 def test_manual_provider_resolve_models_no_defaults(monkeypatch):

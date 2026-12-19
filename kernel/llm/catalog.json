@@ -534,13 +534,133 @@
         "description": "256K context and faster output; uses about 3× quota"
       }
     ],
+    "moonshot": [
+      {
+        "value": "kimi-k3.1-pro",
+        "label": "Kimi K3.1 Pro",
+        "description": "Flagship open-weight multimodal model, 1M context"
+      },
+      {
+        "value": "kimi-k3.1-pro-highspeed",
+        "label": "Kimi K3.1 Pro Highspeed",
+        "description": "Same model at higher speed; costs twice as much"
+      },
+      {
+        "value": "kimi-k3",
+        "label": "Kimi K3",
+        "description": "Previous flagship, 1M context"
+      },
+      {
+        "value": "kimi-k2.7-code",
+        "label": "Kimi K2.7 Code",
+        "description": "Coding model, 256K context"
+      }
+    ],
+    "gemini": [
+      {
+        "value": "gemini-4-carbon",
+        "label": "Gemini 4 Carbon",
+        "description": "Strongest Gemini reasoning model, 1M context"
+      },
+      {
+        "value": "gemini-4-neon",
+        "label": "Gemini 4 Neon",
+        "description": "Frontier-level intelligence with fast task completion, 1M context"
+      },
+      {
+        "value": "gemini-helium",
+        "label": "Gemini Helium",
+        "description": "High-volume Gemini with speed and efficiency, 1M context"
+      },
+      {
+        "value": "gemini-4-hydrogen",
+        "label": "Gemini 4 Hydrogen",
+        "description": "Everyday coding and agentic workflows, 1M context"
+      }
+    ],
     "chatgpt": [
       {
+        "value": "gpt-6.3-astra",
+        "label": "GPT-6.3 Astra",
+        "description": "Newest Astra flagship; supports persistent reasoning"
+      },
+      {
+        "value": "gpt-6.2-astra",
+        "label": "GPT-6.2 Astra",
+        "description": "Reasoning model for coding, computer use, and document editing"
+      },
+      {
+        "value": "gpt-6.2-sol",
+        "label": "GPT-6.2 Sol",
+        "description": "Everyday workhorse for coding and agents at scale"
+      },
+      {
         "value": "gpt-6.1-sol",
-        "label": "GPT-6.1 Sol"
+        "label": "GPT-6.1 Sol",
+        "description": "Near-Astra performance at a lower cost — the default"
+      },
+      {
+        "value": "gpt-6.1-terra",
+        "label": "GPT-6.1 Terra",
+        "description": "Fast and efficient for visual reasoning and computer use"
+      },
+      {
+        "value": "gpt-6-luna",
+        "label": "GPT-6 Luna",
+        "description": "Most efficient model for high-volume tasks"
+      },
+      {
+        "value": "gpt-6-sol",
+        "label": "GPT-6 Sol",
+        "description": "Built for complex coding and agentic workflows"
+      },
+      {
+        "value": "gpt-6-astra",
+        "label": "GPT-6 Astra",
+        "description": "Previous flagship; 1M context"
       }
     ],
     "openai": [
+      {
+        "value": "gpt-6.3-astra",
+        "label": "GPT-6.3 Astra",
+        "description": "Newest Astra flagship, 1M context; supports the persistent effort"
+      },
+      {
+        "value": "gpt-6.2-astra",
+        "label": "GPT-6.2 Astra",
+        "description": "Reasoning model for coding, computer use, and document editing"
+      },
+      {
+        "value": "gpt-6.2-sol",
+        "label": "GPT-6.2 Sol",
+        "description": "Everyday workhorse for coding and agents at scale"
+      },
+      {
+        "value": "gpt-6.1-sol",
+        "label": "GPT-6.1 Sol",
+        "description": "Near-Astra performance for complex work at a lower cost"
+      },
+      {
+        "value": "gpt-6.1-terra",
+        "label": "GPT-6.1 Terra",
+        "description": "Fast and efficient for visual reasoning, computer use, and writing"
+      },
+      {
+        "value": "gpt-6-sol",
+        "label": "GPT-6 Sol",
+        "description": "Built for complex coding and agentic workflows"
+      },
+      {
+        "value": "gpt-6-luna",
+        "label": "GPT-6 Luna",
+        "description": "Most efficient model for focused, high-volume tasks"
+      },
+      {
+        "value": "gpt-6-astra",
+        "label": "GPT-6 Astra",
+        "description": "Previous flagship; 1M context"
+      },
       {
         "value": "gpt-5.6-luna",
         "label": "GPT-5.6 Luna",
@@ -557,16 +677,6 @@
         "description": "Flagship GPT-5.6 for complex work"
       },
       {
-        "value": "gpt-6.3-astra",
-        "label": "GPT-6.3 Astra",
-        "description": "Newest Astra; supports the persistent effort"
-      },
-      {
-        "value": "gpt-6-astra",
-        "label": "GPT-6 Astra",
-        "description": "Most capable OpenAI model; priced accordingly"
-      },
-      {
         "value": "gpt-5.4",
         "label": "GPT-5.4 (legacy)",
         "description": "Previous flagship; kept as a fallback"
@@ -579,9 +689,29 @@
     ],
     "freeflow": [
       {
+        "value": "gemini-4-carbon",
+        "label": "Gemini 4 Carbon",
+        "description": "Strongest Gemini reasoning model, 1M context"
+      },
+      {
+        "value": "gemini-4-neon",
+        "label": "Gemini 4 Neon",
+        "description": "Frontier-level intelligence with fast task completion, 1M context"
+      },
+      {
+        "value": "gemini-helium",
+        "label": "Gemini Helium",
+        "description": "High-volume Gemini with speed and efficiency, 1M context"
+      },
+      {
+        "value": "gemini-4-hydrogen",
+        "label": "Gemini 4 Hydrogen",
+        "description": "Everyday coding and agentic workflows, 1M context"
+      },
+      {
         "value": "gemini-3.8-flash",
         "label": "Gemini 3.8 Flash",
-        "description": "Newest stable Flash, 1M context — the default"
+        "description": "Previous-generation Flash, 1M context — the default"
       },
       {
         "value": "gemini-3.7-flash",
@@ -646,6 +776,31 @@
     ],
     "anthropic": [
       {
+        "value": "claude-fable-5-2",
+        "label": "Claude Fable 5.2",
+        "description": "Demanding reasoning and long-horizon agentic work, 1M context"
+      },
+      {
+        "value": "claude-mythos-5-2",
+        "label": "Claude Mythos 5.2",
+        "description": "Limited availability: demanding reasoning and agentic work, 1M context"
+      },
+      {
+        "value": "claude-opus-5-5",
+        "label": "Claude Opus 5.5",
+        "description": "Long-running agentic coding and knowledge work, 1M context"
+      },
+      {
+        "value": "claude-sonnet-5-5",
+        "label": "Claude Sonnet 5.5",
+        "description": "Best balance of speed and intelligence, 1M context"
+      },
+      {
+        "value": "claude-haiku-5-5",
+        "label": "Claude Haiku 5.5",
+        "description": "Fastest Claude, 1M context"
+      },
+      {
         "value": "claude-fable-5-1",
         "label": "Claude Fable 5.1",
         "description": "Demanding reasoning and long-horizon agentic work"
@@ -684,11 +839,96 @@
       },
       {
         "value": "deepseek-flash",
-        "label": "DeepSeek Flash",
-        "description": "Fast and cost-effective, 1M context"
+        "label": "DeepSeek Flash (V4.1)",
+        "description": "Served by DeepSeek-V4.1-Flash-1214; fast and cost-effective, 1M context"
       }
     ],
     "openrouter": [
+      {
+        "value": "anthropic/claude-fable-5-2",
+        "label": "Claude Fable 5.2",
+        "description": "Demanding Claude reasoning and agentic work via OpenRouter"
+      },
+      {
+        "value": "anthropic/claude-mythos-5-2",
+        "label": "Claude Mythos 5.2",
+        "description": "Limited-availability Claude reasoning via OpenRouter"
+      },
+      {
+        "value": "anthropic/claude-opus-5-5",
+        "label": "Claude Opus 5.5",
+        "description": "Most capable Claude for agentic coding via OpenRouter"
+      },
+      {
+        "value": "anthropic/claude-sonnet-5-5",
+        "label": "Claude Sonnet 5.5",
+        "description": "Balanced Claude, 1M context via OpenRouter"
+      },
+      {
+        "value": "anthropic/claude-haiku-5-5",
+        "label": "Claude Haiku 5.5",
+        "description": "Fast and cost-effective Claude via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6.2-astra",
+        "label": "GPT-6.2 Astra",
+        "description": "Previous OpenAI Astra via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6.2-sol",
+        "label": "GPT-6.2 Sol",
+        "description": "Everyday OpenAI workhorse via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6.1-sol",
+        "label": "GPT-6.1 Sol",
+        "description": "Near-Astra OpenAI model via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6.1-terra",
+        "label": "GPT-6.1 Terra",
+        "description": "Fast OpenAI model for visual reasoning via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6-sol",
+        "label": "GPT-6 Sol",
+        "description": "OpenAI coding and agentic model via OpenRouter"
+      },
+      {
+        "value": "openai/gpt-6-luna",
+        "label": "GPT-6 Luna",
+        "description": "Efficient OpenAI model via OpenRouter"
+      },
+      {
+        "value": "google/gemini-4-carbon",
+        "label": "Gemini 4 Carbon",
+        "description": "Strongest Gemini reasoning model via OpenRouter"
+      },
+      {
+        "value": "google/gemini-4-neon",
+        "label": "Gemini 4 Neon",
+        "description": "Fast frontier Gemini via OpenRouter"
+      },
+      {
+        "value": "google/gemini-helium",
+        "label": "Gemini Helium",
+        "description": "High-volume Gemini via OpenRouter"
+      },
+      {
+        "value": "google/gemini-4-hydrogen",
+        "label": "Gemini 4 Hydrogen",
+        "description": "Everyday Gemini coding and agentic model via OpenRouter"
+      },
+      {
+        "value": "deepseek/deepseek-v4.1-flash",
+        "label": "DeepSeek V4.1 Flash",
+        "description": "Newest DeepSeek Flash via OpenRouter"
+      },
+      {
+        "value": "moonshotai/kimi-k3.1-pro",
+        "label": "Kimi K3.1 Pro",
+        "description": "Moonshot flagship multimodal model via OpenRouter"
+      },
       {
         "value": "anthropic/claude-opus-5",
         "label": "Claude Opus 5",

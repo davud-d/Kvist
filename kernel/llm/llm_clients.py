@@ -93,6 +93,8 @@ DEEPSEEK_DEFAULT_BASE_URL: str = _CORE["deepseek"]["default_base_url"]
 
 
 MANUAL_MODEL_PROVIDERS: frozenset[str] = frozenset(MANUAL_OPENAI_PROVIDERS)
+# Manual-tier providers with curated static model options; the rest are typed or live-only.
+_CURATED_MANUAL_PROVIDERS: frozenset[str] = frozenset({KIMI_PROVIDER, "moonshot", "gemini"})
 
 SUPPORTED_LLM_PROVIDERS = (
     OPENAI_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER, RELAY_PROVIDER,
@@ -1020,7 +1022,7 @@ def get_model_options(
     normalized_provider = normalize_provider(provider)
     if (
         normalized_provider == OMNIROUTE_PROVIDER
-        or (normalized_provider in MANUAL_MODEL_PROVIDERS and normalized_provider != KIMI_PROVIDER)
+        or (normalized_provider in MANUAL_MODEL_PROVIDERS and normalized_provider not in _CURATED_MANUAL_PROVIDERS)
         or is_custom_provider(normalized_provider)
     ):
         # OmniRoute, most manual-tier and custom providers use manual input.
