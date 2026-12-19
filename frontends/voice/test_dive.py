@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import dive
-from dive_palette import frosted
+from PIL import Image
 
 
 class DiveTest(unittest.TestCase):
@@ -33,6 +33,37 @@ class DiveTest(unittest.TestCase):
         self.assertEqual([row.text for row in activity.rows], ["new text", "other"])
         self.assertEqual(activity.rows[0].duration, 1.4)
 
+    def test_tail_does_not_replay_finished_streams(self):
+        activity = dive.Activity()
+        activity.update(dict(type="reasoning_chunk", stream_id="a", text=" A\n \n B "))
+        self.assertEqual(activity.tail(), "A\nB")
+        activity.update(dict(type="reasoning_chunk", stream_id="b", text="C"))
+        self.assertEqual(activity.tail(), "C")
+        activity.update(dict(type="reasoning_commit", stream_id="b"))
+        self.assertEqual(activity.tail(), "A\nB")
+        activity.update(dict(type="reasoning_commit", stream_id="a"))
+        self.assertEqual(activity.tail(), "")
+        activity.update(dict(type="reasoning_commit", stream_id="a"))
+        self.assertEqual(len(activity.rows), 2)
+
+    def test_state_ignores_late_approval_and_cancelled_release(self):
+        palette = object.__new__(dive.Palette)
+        palette.app = Mock(
+            generation=8, question=dict(kind="confirm", request_id="next")
+        )
+        palette.visible = True
+        palette.event(dict(op="yes", generation=8, request="old"))
+        palette.event(dict(op="yes", generation=7, request="next"))
+        palette.app.respond.assert_not_called()
+        palette.event(dict(op="yes", generation=8, request="next"))
+        palette.app.respond.assert_called_once_with(True)
+        palette.deferred, palette.ticket = Mock(), 4
+        palette.event(dict(op="released", ticket=3))
+        palette.app.guarded.assert_not_called()
+        palette.event(dict(op="released", ticket=4))
+        palette.event(dict(op="released", ticket=4))
+        palette.app.guarded.assert_called_once()
+
     def test_answer_snapshots_and_deltas(self):
         panel = Mock(reply="old", activity=dive.Activity())
         for event in [dict(text="a"), dict(text="ab"), dict(text="c", append=True)]:
@@ -42,19 +73,6 @@ class DiveTest(unittest.TestCase):
         self.assertEqual(panel.reply, "abc")
         dive.Dive.on_reply(panel, "stream_commit", dict(type="stream_commit", text=""))
         panel.palette.set_status.assert_called_with("")
-
-    def test_glass_keeps_color_and_softens_edges(self):
-        source = dive.Image.new("RGB", (200, 60), "red")
-        source.paste("blue", (100, 0, 200, 60))
-        result = frosted(source)
-        self.assertEqual(result.size, source.size)
-        red = result.getpixel((20, 30))
-        blue = result.getpixel((180, 30))
-        edge = result.getpixel((100, 30))
-        self.assertGreater(red[0], red[2] + 60)
-        self.assertGreater(blue[2], blue[0] + 60)
-        self.assertTrue(blue[0] < edge[0] < red[0])
-        self.assertTrue(red[2] < edge[2] < blue[2])
 
     def test_commands(self):
         self.assertEqual(dive.parse("Приблизь три два!"), ("zoom", [3, 2]))
@@ -96,9 +114,7 @@ class DiveTest(unittest.TestCase):
         x.assert_not_called()
 
     def test_changed_preview(self):
-        panel = Mock(
-            region=dive.Box(0, 0, 50, 50), frame=dive.Image.new("RGB", (50, 50))
-        )
+        panel = Mock(region=dive.Box(0, 0, 50, 50), frame=Image.new("RGB", (50, 50)))
         panel.pointer.patch.return_value = bytes([255]) * 33 * 33 * 3
         with self.assertRaises(ValueError):
             dive.Dive.verify_click(panel, (25, 25))
@@ -111,10 +127,10 @@ class DiveTest(unittest.TestCase):
         panel.execute.assert_not_called()
 
     def test_glide_stays_inside_and_lands_exactly(self):
-        panel = Mock(bounds=dive.Box(10, 20, 500, 400), position=(13, 22))
+        panel = Mock(frame_ms=8, bounds=dive.Box(10, 20, 500, 400), position=(13, 22))
         callbacks = []
         root = Mock()
-        root.after.side_effect = lambda _, fn: callbacks.append(fn)
+        root.call_later.side_effect = lambda _, fn: callbacks.append(fn)
         with patch(
             "dive_pointer.monotonic", side_effect=[i / 240 for i in range(1000)]
         ):
@@ -127,11 +143,11 @@ class DiveTest(unittest.TestCase):
         self.assertEqual(points[-1], (509, 419))
 
     def test_stopped_glide_cannot_move_again(self):
-        panel = Mock(bounds=dive.Box(0, 0, 100, 100), position=(3, 3))
+        panel = Mock(frame_ms=8, bounds=dive.Box(0, 0, 100, 100), position=(3, 3))
         root = Mock()
         valid = Mock(side_effect=[True, False])
         dive.Pointer.glide(panel, root, (95, 95), valid)
-        root.after.call_args.args[1]()
+        root.call_later.call_args.args[1]()
         panel.move.assert_not_called()
 
     @patch("dive_live.subprocess.Popen")
@@ -139,7 +155,7 @@ class DiveTest(unittest.TestCase):
     def test_vision_skips_unchanged_and_inflight_frames(self, thread, popen):
         live = dive.Live(Mock(), "ru")
         pointer = Mock()
-        pointer.snapshot.return_value = dive.Image.new("RGB", (256, 256))
+        pointer.snapshot.return_value = Image.new("RGB", (256, 256))
         live.sample(pointer)
         live.next = 0
         live.sample(pointer)
@@ -148,12 +164,12 @@ class DiveTest(unittest.TestCase):
         live.sample(pointer)
         thread.assert_called_once()
         live.next = 0
-        pointer.snapshot.return_value = dive.Image.new("RGB", (256, 256), "white")
+        pointer.snapshot.return_value = Image.new("RGB", (256, 256), "white")
         live.sample(pointer)
         self.assertEqual(thread.call_count, 2)
 
     def test_hidden_target_stops_before_capture(self):
-        panel = Mock(next_check=0,core=None)
+        panel = Mock(next_check=0, core=None)
         panel.palette.workspace_changed.return_value = False
         panel.pointer.visible.return_value = False
         dive.Dive.watch(panel)

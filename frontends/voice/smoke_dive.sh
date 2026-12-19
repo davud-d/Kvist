@@ -1,35 +1,102 @@
 #!/usr/bin/env bash
-# Exercise real XI2 events only inside a disposable display.
+# Real popup, keyboard grab, clipboard, XI2 events and i3, disposable display only.
 set -eu
 cd "$(dirname "$0")"
 cargo build --quiet --release --locked --offline --manifest-path dive-daemon/Cargo.toml
-xvfb-run -a bash -eu <<'INNER'
-unset I3SOCK
+xvfb-run -a -s "-screen 0 1280x800x24 +extension Composite" bash -eu <<'INNER'
+unset I3SOCK SWAYSOCK WAYLAND_DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS
 XDG_RUNTIME_DIR=$(mktemp -d)
-export XDG_RUNTIME_DIR
+export XDG_RUNTIME_DIR GDK_SCALE=1 GDK_DPI_SCALE=1 NO_AT_BRIDGE=1 LANG=C.UTF-8
 i3 -c /dev/null >/dev/null 2>&1 &
+sleep .4
+if command -v picom >/dev/null; then
+    picom --config /dev/null --backend xrender --no-vsync >/dev/null 2>&1 &
+    compositor=$!
+    sleep .3
+    kill -0 "$compositor"
+fi
 python3 - <<'PY'
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import time
-import tkinter as tk
 
-from dive import Dive, x
+from dive import x
 from Xlib import display
-from Xlib.ext import xinput
+from Xlib.ext import shape, xinput
 
-
-def pump(seconds):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        root.update()
-        time.sleep(.008)
+conn = display.Display()
+root = conn.screen().root
+state = Path(os.environ["XDG_RUNTIME_DIR"])
 
 
 def masters():
     return [d.name for d in conn.xinput_query_device(xinput.AllMasterDevices).devices]
+
+
+def wait(check, reason, timeout=4):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        assert daemon.poll() is None, daemon.returncode
+        result = check()
+        if result:
+            return result
+        time.sleep(0.025)
+    raise AssertionError(
+        (reason, (state / "trace").read_text() if (state / "trace").exists() else "")
+    )
+
+
+def visible():
+    data = subprocess.run(
+        ["xdotool", "search", "--onlyvisible", "--name", "^Kvist Dive$"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if data:
+        return conn.create_resource_object("window", int(data))
+
+
+def bounds():
+    region = layer.shape_get_rectangles(shape.SK.Input).rectangles
+    if not region:
+        return (0, 0, 0, 0)
+    pos = root.translate_coords(layer, 0, 0)
+    left, top = min(r.x for r in region), min(r.y for r in region)
+    right, bottom = (
+        max(r.x + r.width for r in region),
+        max(r.y + r.height for r in region),
+    )
+    return (pos.x + left, pos.y + top, right - left, bottom - top)
+
+
+def settled():
+    time.sleep(0.36)
+    return bounds()
+
+
+def opened():
+    x("key", "super+space")
+    layer = wait(visible, "show palette")
+    time.sleep(0.34)
+    assert layer.get_attributes().override_redirect
+    assert layer.query_tree().parent == root
+    return layer
+
+
+def send(text):
+    x("type", "--delay", "1", "--", text)
+    x("key", "Return")
+
+
+def step(name):
+    wait(lambda: (state / name).exists(), name)
+
+
+def proceed(name):
+    (state / name).touch()
 
 
 target = """
@@ -42,211 +109,185 @@ entry.bind("<Button-1>", lambda _: print("click", flush=True))
 entry.bind("<KeyRelease>", lambda _: print(entry.get(), flush=True))
 root.mainloop()
 """
-time.sleep(.4)
-conn = display.Display()
-original = masters()
-root = tk.Tk()
-panel = Dive(root)
-pump(.2)
-child = subprocess.Popen([sys.executable, "-c", target], stdout=subprocess.PIPE, text=True)
-try:
-    pump(.5)
-    assert x("getwindowname", x("getactivewindow")) == "Dive test target"
-    panel.palette.hide()
-    panel.palette.show()
-    pump(.2)
-    assert root.winfo_height()==60
-    assert root.overrideredirect()
-    x("type","text")
-    pump(.12)
-    assert panel.entry.get("1.0","end-1c")=="text"
-    x("mousemove", root.winfo_rootx()+23,root.winfo_rooty()+28, "click",1)
-    pump(.1)
-    assert panel.entry.index("insert")=="1.0",panel.entry.index("insert")
-    panel.entry.delete("1.0","end")
-    panel.palette.sheet.event_generate("<Button-3>", x=28, y=30)
-    pump(.2)
-    assert panel.palette.bar.winfo_viewable()
-    panel.palette.sheet.event_generate("<Button-3>", x=28, y=30)
-    pump(.2)
-    assert root.winfo_height()==60
-    panel.entry.insert("1.0","Long message " * 90)
-    pump(.25)
-    assert panel.palette.header==60+panel.palette.line*5
-    assert panel.entry.yview()[0]>0
-    panel.entry.delete("1.0","end")
-    pump(.2)
-    fake = """
-import json, os, sys
+fake = """
+import json, os, sys, time
+from pathlib import Path
+s=Path(os.environ["XDG_RUNTIME_DIR"])
 def send(**event):
     print(json.dumps(event),flush=True)
 def read():
-    return json.loads(input())
-assert os.getenv("KVIST_DIVE_MODE") == "1"
-assert sys.argv[-4:] == ["--frontend","stdio-multi","--role","universal"]
-send(type="hello")
+    data=json.loads(input())
+    with (s/"trace").open("a") as log:
+        print({k:v for k,v in data.items() if k!="value"},file=log)
+    return data
+def pause(name):
+    (s/name).touch()
+    while not (s/("go-"+name)).exists():
+        time.sleep(.01)
+def request(tool,**params):
+    send(type="input_request",kind="text",request_id=tool,purpose="dive",
+         body=json.dumps({"tool":tool,"params":params}))
+    return json.loads(read()["value"])
+assert os.environ["KVIST_DIVE_MODE"]=="1"
+assert sys.argv[-4:]==["--frontend","stdio-multi","--role","universal"]
 send(type="manifest")
-assert read()["name"] == "new"
+assert read()["name"]=="new"
 send(type="command_result",name="new",ok=True)
 goal=read()
 if goal.get("text")=="Cancel me":
     send(type="stream_chunk",text="Running")
+    (s/"started").touch()
     assert read()["type"]=="cancel"
+    (s/"cancelled").touch()
     sys.exit(0)
-assert goal == {"type":"goal","text":"Открой Spotify"}
-send(type="reasoning_start")
-send(type="reasoning_chunk",text="Проверю, запущено ли приложение.")
-send(type="reasoning_commit", duration_seconds=1.2)
-send(type="step",step=1,action_description="Открыть Spotify")
-send(type="action_result",step=1,ok=True)
-send(type="stream_chunk",text="Spotify ")
-send(type="stream_chunk",text="открыт.",append=True)
-assert read()=={"type":"continue_test"}
-send(type="stream_commit",text="Spotify открыт.")
+assert goal=={"type":"goal","text":"First line\\nSecond line"}
+send(type="reasoning_start",stream_id="r")
+send(type="reasoning_chunk",stream_id="r",text="One short line.")
+pause("short")
+send(type="reasoning_chunk",stream_id="r",text="A sentence that wraps. "*60)
+pause("wrapped")
+send(type="reasoning_chunk",stream_id="r",text=" Even more."*40,append=True)
+pause("rolled")
+send(type="reasoning_commit",stream_id="r",duration_seconds=1.2)
+for i in range(2):
+    send(type="call_begin",call_id=str(i),description="Reading")
+    send(type="step",call_id=str(i),step=i,action_description="Checking the window")
+    send(type="action_result",call_id=str(i),ok=True)
+send(type="stream_chunk",text="Ready")
+pause("folded")
+send(type="stream_commit",text="Ready.")
 send(type="turn_end")
-assert read()["text"]=="Посмотри на окно"
-send(type="input_request",kind="confirm",request_id="grant",title="Dive")
-assert read()=={"request_id":"grant","approved":True}
-send(type="input_request",kind="text",request_id="target",purpose="dive",
-     body=json.dumps({"tool":"target","params":{}}))
-target=json.loads(read()["value"])
-send(type="input_request",kind="text",request_id="frame",purpose="dive",
-     body=json.dumps({"tool":"observe","params":{"target":target,"window":target["window"],"question":"What is here?"}}))
-frame=json.loads(read()["value"])
-assert frame["jpeg"]
-send(type="input_request",kind="text",request_id="click",purpose="dive",
-     body=json.dumps({"tool":"interact","params":{"target":target,"window":frame["window"],"action":"click","x":250,"y":350}}))
-assert json.loads(read()["value"])["sent"]
+assert read()["text"]=="Next"
+send(type="input_request",kind="confirm",request_id="first",title="Allow?",body="Read window")
+assert read()=={"request_id":"first","approved":False}
+send(type="input_request",kind="confirm",request_id="second",title="Allow?",body="Read window")
+assert read()=={"request_id":"second","approved":True}
+target=request("target")
+for params in [dict(action="click",x=250,y=350),dict(action="paste",text="Hello")]:
+    frame=request("observe",target=target,window=target["window"],question="What is here?")
+    assert frame["jpeg"]
+    result=request("interact",target=target,window=frame["window"],**params)
+    assert result["sent"]
+    time.sleep(.2)
 send(type="final",message="Clicked")
 send(type="turn_end")
+(s/"finish").touch()
 assert read()["type"]=="cancel"
+(s/"ended").touch()
 """
-    os.environ["KVIST_CORE_CMD"]=json.dumps([sys.executable,"-c",fake])
-    panel.palette.resident=True
-    panel.entry.insert("1.0","Cancel me")
-    panel.submit(None)
-    for _ in range(100):
-        pump(.02)
-        if panel.reply=="Running":
-            break
-    assert panel.busy and panel.reply=="Running"
-    old=panel.core.process
-    panel.palette.sheet.event_generate("<Button-1>", x=root.winfo_width()-30,y=30)
-    pump(.2)
-    assert old.wait(timeout=3)==0 and not panel.core and not root.winfo_viewable()
-    panel.palette.resident=False
-    panel.palette.show()
-    panel.entry.insert("1.0","Открой Spotify")
-    panel.submit(None)
-    assert panel.draft=="Открой Spotify" and not panel.pointer and panel.core
-    for _ in range(100):
-        pump(.02)
-        if panel.reply=="Spotify открыт.":
-            break
-    pump(.2)
-    assert panel.reply=="Spotify открыт." and panel.busy
-    assert root.winfo_height()>120
-    box=panel.palette.content
-    visible=[box.itemcget(i,"text") for i in box.find_withtag("content")]
-    assert panel.palette.tail[0]=="Проверю, запущено ли приложение."
-    assert panel.entry.get("1.0","end-1c")==""
-    assert "✓   Открыть Spotify" in visible and visible[-1]=="Spotify открыт."
-    panel.on_core(dict(type="reasoning_start"))
-    panel.on_core(dict(type="reasoning_chunk",text="A very long sentence about the open window. "*45))
-    pump(.2)
-    assert panel.palette.thought_base < 0
-    assert panel.palette.thought.winfo_height()==6*panel.palette.thought_line
-    stable=panel.palette.content.winfo_rooty()
-    panel.on_core(dict(type="reasoning_chunk",text=" Last word."*30,append=True))
-    pump(.2)
-    assert panel.palette.content.winfo_rooty()==stable
-    panel.core.send(type="continue_test")
-    pump(.25)
-    assert panel.palette.status_text=="Spotify открыт." and not panel.pointer
-    panel.message("line\n"*60)
-    pump(.25)
-    assert panel.palette.overflow>0 and root.winfo_height()<root.winfo_screenheight()
-    panel.palette.wheel(56)
-    assert panel.palette.scroll==56
-    panel.speech({"event":"text","text":"Посмотри на окно"})
-    pump(.25)
-    assert panel.question["kind"]=="confirm"
-    panel.palette.allow.invoke()
-    pump(1.7)
-    assert panel.reply=="Clicked" and not panel.busy, panel.palette.status_text
-    worker=panel.core.process
-    assert panel.pointer
-    subprocess.run(["i3-msg","workspace","9"],check=True)
-    pump(.4)
-    assert panel.pointer is None and panel.observed is None and not panel.live
-    assert panel.core.process is worker and panel.reply=="Clicked"
-    assert root.winfo_viewable() and root.grab_status()=="global"
-    subprocess.run(["i3-msg","workspace","1"],check=True)
-    pump(.4)
-    panel.pin()
-    panel.disconnect()
-    assert worker.wait(timeout=3)==0
-    del os.environ["KVIST_CORE_CMD"]
-    panel.toggle_live()
-    assert panel.requesting_live and not panel.live
-    panel.clear()
-    panel.allow_live()
-    assert not panel.live
-    panel.palette.hide()
-    pump(.1)
-    assert len(masters()) == len(original)+2
-    assert panel.pointer.snapshot().size == (panel.bounds.w, panel.bounds.h)
-    human = x("getmouselocation")
-    panel.command("zoom 3")
-    panel.command("click")
-    pump(1.6)
-    assert panel.pointer.position == panel.region.center()
-    assert x("getmouselocation").split()[:2] == human.split()[:2]
-    assert root.grab_status() == "global"
-    x("mousemove", 20, 150, "click", 1)
-    pump(.1)
-    assert panel.pending and root.winfo_viewable()
-    panel.execute()
-    panel.command("type Hello")
-    panel.execute()
-    pump(.4)
-    panel.command("zoom 7")
-    panel.command("click")
-    pump(.1)
-    panel.palette.hide()
-    pump(.1)
-    pill = panel.overlay.windows[-1]
-    x("mousemove", pill.winfo_rootx()+133, pill.winfo_rooty()+12, "click", 1)
-    pump(.2)
-    assert panel.pointer is None and panel.pending is None
-    assert masters() == original
-finally:
-    panel.close()
-    child.terminate()
-    output, _ = child.communicate(timeout=3)
+os.environ["KVIST_CORE_CMD"] = json.dumps([sys.executable, "-c", fake])
+original = masters()
+child = subprocess.Popen(
+    [sys.executable, "-c", target], stdout=subprocess.PIPE, text=True
+)
 daemon = subprocess.Popen(["./kvist-voice", "--dive-daemon"])
 try:
-    time.sleep(.5)
-    for i in range(2):
-        x("key","super+space")
-        time.sleep(.2)
-        window=x("search","--onlyvisible","--name","Kvist Dive")
-        layer=conn.create_resource_object("window",int(window))
-        assert layer.get_attributes().override_redirect
-        assert layer.query_tree().parent == conn.screen().root
-        for desktop in ("2","9"):
-            subprocess.run(["i3-msg","workspace",desktop],check=True)
-            time.sleep(.35)
-            assert x("search","--onlyvisible","--name","Kvist Dive")==window
-            assert any(d["focused"] and d["name"]==desktop for d in json.loads(subprocess.check_output(["i3-msg","-t","get_workspaces"])))
-        x("key","Escape")
-        time.sleep(.2)
-        assert subprocess.run(["xdotool","search","--onlyvisible","--name","Kvist Dive"]).returncode == 1
-        assert daemon.poll() is None
+    time.sleep(0.7)
+    assert x("getwindowname", x("getactivewindow")) == "Dive test target"
+    layer = opened()
+    assert bounds() == (320, 368, 640, 64), bounds()
+    x("mousemove", 22, 170, "click", 1)
+    x("key", "ctrl+comma")
+    assert settled()[3] > 64
+    x("key", "ctrl+comma")
+    assert settled()[3] == 64
+    x("type", "--delay", 0, "word " * 150)
+    long = settled()
+    assert 165 < long[3] < 230, long
+    x("type", "--delay", 0, "word " * 30)
+    assert settled() == long
+    x("mousemove", 420, 420, "click", 4, "click", 4)
+    assert bounds() == long
+    x("key", "ctrl+Home", "ctrl+End", "ctrl+a")
+    send("Cancel me")
+    step("started")
+    left, top, width, h = settled()
+    x("mousemove", left + width - 30, top + 28, "click", 1)
+    step("cancelled")
+    wait(lambda: not visible(), "dismissed")
+    layer = opened()
+    x("type", "First line")
+    x("type", "q")
+    x("key", "ctrl+z", "ctrl+shift+z", "ctrl+z")
+    x("key", "shift+Return")
+    send("Second line")
+    step("short")
+    short = settled()
+    assert 80 <= short[3] <= 113, short
+    proceed("go-short")
+    step("wrapped")
+    wrapped = settled()
+    assert 180 < wrapped[3] < 225, wrapped
+    proceed("go-wrapped")
+    step("rolled")
+    assert settled() == wrapped
+    x("type", "--delay", "1", "must not enter the next prompt")
+    proceed("go-rolled")
+    step("folded")
+    folded = settled()
+    assert folded[3] < 155, folded
+    proceed("go-folded")
+    time.sleep(0.4)
+    x("key", "ctrl+z")
+    send("Next")
+    for dx in (223, 90):
+        left, top, width, h = settled()
+        x("key", "Return")
+        x("mousemove", left + width - dx, top + h - 38, "click", 1)
+    step("finish")
+    assert len(masters()) == len(original) + 2
+    for desktop in ("2", "9", "1"):
+        subprocess.run(
+            ["i3-msg", "workspace", desktop], check=True, stdout=subprocess.DEVNULL
+        )
+        time.sleep(0.4)
+        assert visible() == layer
+        assert any(
+            d["focused"] and d["name"] == desktop
+            for d in json.loads(
+                subprocess.check_output(["i3-msg", "-t", "get_workspaces"])
+            )
+        )
+        assert masters() == original
+    x("key", "Escape")
+    step("ended")
+    wait(lambda: not visible(), "dismissed")
+    layer = opened()
+    send("/grid")
+    assert settled()[3] > 280
+    x("mousemove", 602, 475, "click", 1)
+    time.sleep(0.6)
+    human = x("getmouselocation").split()[:2]
+    x("key", "ctrl+Return")
+    wait(lambda: bounds()[2] == 226, "pill")
+    assert x("getmouselocation").split()[:2] == human
+    layer = opened()
+    send("/type World")
+    time.sleep(0.4)
+    x("key", "ctrl+Return")
+    time.sleep(0.5)
+    left, top, width, h = bounds()
+    assert width == 226, (left, top, width, h)
+    x("mousemove", left + width - 24, top + 23, "click", 1)
+    wait(lambda: not visible() and masters() == original, "stop from pill")
+    single = subprocess.Popen(["./kvist-voice", "--dive"])
+    try:
+        layer = wait(visible, "one-shot mode")
+        assert settled() == (320, 368, 640, 64)
+        x("key", "Escape")
+        assert single.wait(timeout=3) == 0
+    finally:
+        if single.poll() is None:
+            single.terminate()
+            single.wait(timeout=3)
 finally:
     daemon.terminate()
     daemon.wait(timeout=3)
-assert output.splitlines().count("click") == 2 and "Hello" in output, output
-print("Dive i3 smoke passed")
+    child.terminate()
+    output, _ = child.communicate(timeout=3)
+assert (
+    output.splitlines().count("click") == 2 and "Hello" in output and "World" in output
+), output
+print("Dive native i3 smoke passed", short, wrapped, folded)
 PY
 INNER

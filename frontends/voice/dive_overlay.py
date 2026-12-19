@@ -1,100 +1,112 @@
 # -*- coding: utf-8 -*-
-"""Browser MCP colours and rotation period on four compositor-free i3 strips."""
+"""Input-transparent X11 strips. The Rust surface owns the single stop control."""
 
 from __future__ import annotations
 
-import tkinter as tk
 from time import monotonic
-from dive_palette import BG, INK, rounded
 
-
-def colour(t):
-    stops = [
-        (0, 0x1D4ED8),
-        (0.10, 0x38BDF8),
-        (0.17, 0x93C5FD),
-        (0.30, 0x1D4ED8),
-        (0.50, 0x1D4ED8),
-        (0.60, 0x22D3EE),
-        (0.68, 0x3B82F6),
-        (0.80, 0x1D4ED8),
-        (1, 0x1D4ED8),
-    ]
-    for (a, left), (b, right) in zip(stops, stops[1:]):
-        if t <= b:
-            f = (t - a) / (b - a)
-            return "#" + "".join(
-                f"{round(((left >> k) & 255) * (1 - f) + ((right >> k) & 255) * f):02x}"
-                for k in (16, 8, 0)
-            )
+from Xlib import X
+from Xlib.ext import shape
 
 
 class Overlay:
-    def __init__(self, root, box, stop, label, palette):
+    def __init__(self, loop, conn, box):
+        self.loop = loop
+        self.conn = conn
+        self.timer = None
         self.windows = []
-        self.parts = []
-        self.root = root
+        root = conn.screen().root
         x, y, w, h = box.x, box.y, box.w, box.h
-        for left, top, width, height, reverse in (
-            (x, y, w, 3, False),
-            (x + w - 3, y, 3, h, False),
-            (x, y + h - 3, w, 3, True),
-            (x, y, 3, h, True),
+        for left, top, width, height in (
+            (x, y, w, 2),
+            (x + w - 2, y, 2, h),
+            (x, y + h - 2, w, 2),
+            (x, y, 2, h),
         ):
-            win = self.window(left, top, width, height)
-            c = tk.Canvas(win, highlightthickness=0, bg="#1d4ed8")
-            c.pack(fill="both", expand=True)
-            for i in range(32):
-                j = 31 - i if reverse else i
-                dx, dy = (width / 32, 0) if width > 3 else (0, height / 32)
-                item = c.create_rectangle(
-                    j * dx, j * dy, (j + 1) * dx + 3, (j + 1) * dy + 3, outline=""
-                )
-                self.parts.append((c, item))
-        pill = self.window(max(0, x + (w - 168) // 2), max(6, y - 36), 168, 36)
-        pill.configure(bg=BG)
-        self.title = tk.Label(
-            pill,
-            text="  Kvist",
-            image=palette.logo,
-            compound="left",
-            bg=BG,
-            fg=INK,
-            cursor="hand2",
-            font=("Sans", -13, "bold"),
-        )
-        self.title.bind("<ButtonPress-1>", lambda _: palette.toggle())
-        button = tk.Label(
-            pill,
-            text="■ " + label,
-            bg=BG,
-            fg="#ff9f9e",
-            cursor="hand2",
-            font=("Sans", -13, "bold"),
-        )
-        button.pack(side="right", padx=(0, 12))
-        self.title.pack(side="left", padx=(10, 0))
-        button.bind("<ButtonPress-1>", lambda _: stop())
-        rounded(palette.conn, pill, 18)
-        if root.winfo_viewable():
-            pill.withdraw()
+            win = root.create_window(
+                left,
+                top,
+                width,
+                height,
+                0,
+                X.CopyFromParent,
+                X.InputOutput,
+                X.CopyFromParent,
+                background_pixel=0x5384DF,
+                override_redirect=True,
+            )
+            if conn.has_extension("SHAPE"):
+                win.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+            win.map()
+            self.windows.append((win, width, height))
+        self.gc = root.create_gc()
+        # The browser MCP's two moving highlights, with a single image upload per edge.
+        self.perimeter = 2 * (w + h)
+        self.ramp = gradient(self.perimeter) * 2
+        self.reverse = gradient(self.perimeter, reverse=True) * 2
         self.paint()
 
-    def window(self, x, y, w, h):
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.geometry(f"{w}x{h}+{x}+{y}")
-        win.lift()
-        self.windows.append(win)
-        return win
-
     def paint(self):
-        phase = monotonic() / 6.5
-        for i, (canvas, item) in enumerate(self.parts):
-            canvas.itemconfigure(item, fill=colour((i / len(self.parts) - phase) % 1))
-        self.timer = self.root.after(55, self.paint)
+        start = int(self.perimeter * (1 - monotonic() / 6.5 % 1))
+        for index, (win, width, height) in enumerate(self.windows):
+            length = max(width, height)
+            offset = start % self.perimeter
+            if index < 2:
+                pixels = self.ramp[4 * offset : 4 * (offset + length)]
+            else:
+                offset = (-offset - length) % self.perimeter
+                pixels = self.reverse[4 * offset : 4 * (offset + length)]
+            data = pixels * 2 if width > 2 else duplicate_pixels(pixels)
+            win.put_image(
+                self.gc,
+                0,
+                0,
+                width,
+                height,
+                X.ZPixmap,
+                self.conn.screen().root_depth,
+                0,
+                data,
+            )
+            start += length
+        self.conn.flush()
+        self.timer = self.loop.call_later(1 / 40, self.paint)
 
     def close(self):
-        self.root.after_cancel(self.timer)
-        for win in self.windows:
+        self.timer.cancel()
+        self.gc.free()
+        for win, _, _ in self.windows:
             win.destroy()
+        self.conn.flush()
+
+
+def duplicate_pixels(row):
+    result = bytearray(2 * len(row))
+    for channel in range(4):
+        result[channel::8] = result[channel + 4 :: 8] = row[channel::4]
+    return bytes(result)
+
+
+def gradient(size, reverse=False):
+    from PIL import Image, ImageOps
+
+    stops = [
+        (0, "#1d4ed8"),
+        (0.10, "#38bdf8"),
+        (0.17, "#93c5fd"),
+        (0.30, "#1d4ed8"),
+        (0.50, "#1d4ed8"),
+        (0.60, "#22d3ee"),
+        (0.68, "#3b82f6"),
+        (0.80, "#1d4ed8"),
+        (1, "#1d4ed8"),
+    ]
+    image = Image.new("RGB", (size, 1))
+    for (a, left), (b, right) in zip(stops, stops[1:]):
+        start, end = round(a * size), round(b * size)
+        ramp = Image.new("L", (end - start, 1))
+        ramp.putdata([round(255 * i / (end - start)) for i in range(end - start)])
+        image.paste(ImageOps.colorize(ramp, left, right), (start, 0))
+    if reverse:
+        image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return image.tobytes("raw", "BGRX")

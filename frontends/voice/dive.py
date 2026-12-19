@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import csv
 import io
@@ -14,19 +15,19 @@ import re
 import subprocess
 import sys
 import threading
-import tkinter as tk
 
 from dive_pointer import Pointer
 from dive_overlay import Overlay
 from dive_live import Live
 from dive_core import Core
 from dive_activity import Activity
-from dive_palette import Palette, BG
+from dive_palette import Palette
+from dive_clipboard import Clipboard
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
-from PIL import Image, ImageGrab, ImageTk
+from PIL import ImageGrab
 from Xlib import X, error as xerror
 
 RU = os.environ.get("LANG", "").startswith("ru")
@@ -185,13 +186,14 @@ def parse(raw):
 
 
 class Dive:
-    def __init__(self, root):
-        self.root = root
-        self.clipboard_owner = None
+    def __init__(self, loop, resident):
+        self.loop = loop
+        self.clipboard = Clipboard(loop)
+        self.mark = None
         self.window = self.pending = self.ears = None
         self.events = queue.Queue()
         self.reader, self.writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-        root.createfilehandler(self.reader, tk.READABLE, self.wake)
+        loop.add_reader(self.reader, self.wake)
         self.timer = None
         self.core = self.question = self.draft = None
         self.busy = False
@@ -203,8 +205,7 @@ class Dive:
         self.generation = 0
         self.requesting_live = False
         self.description = ""
-        root.title("Kvist Dive")
-        self.palette = Palette(self, tr)
+        self.palette = Palette(self, tr, resident)
         self.poll()
 
     def message(self, text):
@@ -212,24 +213,23 @@ class Dive:
         if not self.window or self.pending:
             self.palette.show()
         else:
-            self.palette.layout()
+            self.palette.schedule()
 
     def clear(self):
         self.draft = None
         self.generation += 1
         self.requesting_live = False
         self.pending = None
-        self.confirm.configure(state="disabled", text=tr("Confirm", "Подтвердить"))
-        self.canvas.delete("mark")
-        self.palette.layout()
+        self.mark = None
+        self.palette.deferred = None
+        self.palette.schedule()
 
     def end_live(self):
         if self.live:
             self.live.close()
             self.live = None
-        self.vision.configure(bg=BG)
         self.description = ""
-        self.palette.layout()
+        self.palette.schedule()
 
     def toggle_live(self):
         if self.busy:
@@ -258,9 +258,8 @@ class Dive:
 
     def start_live(self):
         self.live = Live(self.events, "ru" if RU else "en")
-        self.vision.configure(bg="#65503a")
         self.description = "Vision …"
-        self.palette.layout()
+        self.palette.schedule()
 
     def release(self):
         self.observed = None
@@ -280,40 +279,37 @@ class Dive:
         self.disconnect()
         self.release()
         self.palette.grid = False
-        self.root.title("Kvist Dive")
         self.clear()
-        self.window = self.photo = self.frame = None
-        self.canvas.delete("all")
+        self.window = self.palette.preview = self.frame = None
         if self.ears:
             self.ears.terminate()
             self.ears = None
         self.palette.set_mic("")
-        self.entry.delete("1.0", "end")
-        self.entry.edit_reset()
-        self.palette.scroll = 0
+        self.palette.clear_input()
         self.palette.set_status("")
-        self.palette.layout()
+        self.palette.schedule()
         self.palette.hide()
         if not self.palette.resident:
-            self.root.quit()
+            self.loop.stop()
 
     def close(self):
+        self.loop.stop()
+
+    def shutdown(self):
         self.stop()
-        self.root.deletefilehandler(self.reader)
+        self.loop.remove_reader(self.reader)
         os.close(self.reader)
         os.close(self.writer)
         self.palette.close()
-        self.root.destroy()
+        self.clipboard.close()
 
     def arm(self):
         if self.busy:
             return
         self.release()
         self.palette.grid = False
-        self.root.title("Kvist Dive")
         self.clear()
-        self.window = self.photo = self.frame = None
-        self.canvas.delete("all")
+        self.window = self.palette.preview = self.frame = None
         self.message(
             tr("Switch to the target window now", "Переключись на нужное окно")
         )
@@ -325,7 +321,7 @@ class Dive:
                 self.guarded(self.pin)
                 self.palette.show()
 
-        self.root.after(3000, select)
+        self.loop.call_later(3, select)
 
     def guarded(self, fn, *args):
         try:
@@ -380,6 +376,7 @@ class Dive:
         self.target = x("getwindowname", window)[:45]
         pointer = Pointer()
         try:
+            self.palette.update_rate()
             pointer.frame_ms = self.palette.frame_ms
             pointer.open()
             pointer.attach(window, bounds)
@@ -387,11 +384,9 @@ class Dive:
             pointer.close()
             raise
         self.pointer = pointer
-        self.overlay = Overlay(
-            self.root, bounds, self.stop, tr("Stop", "Стоп"), self.palette
-        )
+        self.overlay = Overlay(self.loop, self.palette.conn, bounds)
         self.window, self.bounds = window, bounds
-        self.root.title("Kvist Dive · " + self.target)
+        self.palette.indicator = "Kvist"
         self.region = bounds
         if not preview:
             return
@@ -406,14 +401,11 @@ class Dive:
             if b == self.bounds:
                 return image
             return image.crop((left, top, left + b.w, top + b.h))
-        visible = self.root.winfo_viewable()
-        self.palette.hide()
-        self.root.update_idletasks()
-        try:
-            return capture(b)
-        finally:
-            if visible:
-                self.palette.show()
+        if self.palette.visible:
+            raise ValueError(
+                tr("Preview requires XComposite", "Для просмотра нужен XComposite")
+            )
+        return capture(b)
 
     def refresh(self):
         if not self.pointer.visible():
@@ -421,53 +413,23 @@ class Dive:
             raise ValueError(
                 tr("Window moved. Pin again.", "Окно переместилось. Выбери его снова.")
             )
-        if self.active() != self.window and self.root.focus_displayof() is None:
+        if self.active() != self.window:
             raise ValueError(
                 tr("Focus the pinned window", "Верни фокус выбранному окну")
             )
         self.frame = self.snapshot()
-        height = min(245, max(90, self.root.winfo_screenheight() - 330))
-        self.canvas.configure(height=height)
-        self.scale = min(400 / self.region.w, height / self.region.h)
-        size = (round(self.region.w * self.scale), round(self.region.h * self.scale))
-        self.photo = ImageTk.PhotoImage(
-            self.frame.resize(tuple(max(1, n) for n in size))
-        )
-        c = self.canvas
-        c.delete("all")
-        c.create_image(0, 0, image=self.photo, anchor="nw")
-        for i in range(1, 10):
-            b = Box(0, 0, *size).cell(i)
-            c.create_rectangle(b.x, b.y, b.x + b.w, b.y + b.h, outline="#60bfae")
-            c.create_rectangle(b.x, b.y, b.x + 17, b.y + 18, fill="#152e35", outline="")
-            c.create_text(b.x + 8, b.y + 9, text=i, fill="white")
+        self.palette.set_preview(self.frame)
 
-    def point(self, event):
-        if self.busy:
-            return
-        if (
-            not self.window
-            or not self.photo
-            or event.x >= self.photo.width()
-            or event.y >= self.photo.height()
-        ):
+    def point(self, x, y):
+        if self.busy or not self.window or not (0 <= x < 1 and 0 <= y < 1):
             return
         self.clear()
-        self.stage(
-            "click",
-            (
-                event.x * self.region.w // self.photo.width(),
-                event.y * self.region.h // self.photo.height(),
-            ),
-        )
+        self.stage("click", (int(x * self.region.w), int(y * self.region.h)))
 
     def stage(self, action, value):
         if action == "click":
             a, b = value
-            px, py = a * self.scale, b * self.scale
-            self.canvas.create_oval(
-                px - 9, py - 9, px + 9, py + 9, outline="#ff775e", width=3, tags="mark"
-            )
+            self.mark = (a / self.region.w, b / self.region.h)
             value = self.region.x + a, self.region.y + b
         if action in ("up", "down"):
             value = (
@@ -478,42 +440,24 @@ class Dive:
         if action in ("click", "up", "down"):
             token = self.generation
             end = value if action == "click" else self.region.center()
-            self.pointer.glide(self.root, end, lambda: token == self.generation)
+            self.pointer.glide(self.loop, end, lambda: token == self.generation)
         self.pending = (action, value, monotonic() + 15)
         name = {
             "click": tr("Click", "Клик"),
             "type": tr("Type", "Ввод"),
             "key": tr("Key", "Клавиши"),
         }.get(action, tr("Scroll", "Прокрутка"))
-        self.confirm.configure(
-            state="normal", text=tr("Confirm", "Подтвердить") + " · " + name
-        )
-        self.message(
-            tr("Review and confirm within 15s", "Проверь и подтверди за 15 с")
-            + f" · {value}\n{self.target}"
-        )
+        self.message(f"{self.target}\n{name} · {value}")
 
-    def submit(self, event):
-        raw = self.entry.get("1.0", "end-1c").strip()
+    def submit(self, text):
+        raw = text.strip()
         if self.question:
             return self.answer_question(raw)
-        if self.busy:
+        if self.busy or not raw:
             return
-        if not raw:
-            if self.draft:
-                return self.guarded(self.connect)
-            if self.pending:
-                return self.execute()
-            return self.message(
-                tr(
-                    "Ask Kvist anything, or try /grid",
-                    "Спроси Квист о чём-нибудь или введи /сетка",
-                )
-            )
+        self.route(raw)
         if raw.startswith("/"):
-            self.entry.delete("1.0", "end")
-            self.entry.edit_reset()
-        self.guarded(self.route, raw)
+            self.palette.clear_input()
 
     def route(self, raw):
         if normalize(raw) in ("стоп", "stop"):
@@ -547,7 +491,7 @@ class Dive:
         if action == "goal":
             return self.offer_goal(value)
         if not self.window:
-            self.pin()
+            self.pin(preview=False)
         if action == "reset":
             self.region = self.bounds
         if action == "zoom":
@@ -586,11 +530,8 @@ class Dive:
         self.busy = True
         self.reply = ""
         self.activity = Activity()
-        self.palette.scroll = 0
         self.core.send(type="goal", text=self.draft)
-        if self.entry.get("1.0", "end-1c").strip() == self.draft:
-            self.entry.delete("1.0", "end")
-            self.entry.edit_reset()
+        self.palette.clear_input()
         self.draft = None
         self.message(tr("Thinking…", "Думаю…"))
         self.palette.show()
@@ -617,6 +558,7 @@ class Dive:
             was_busy = self.busy
             self.disconnect()
             if was_busy:
+                self.palette.show()
                 self.message(
                     tr(
                         "Kvist stopped. Check your provider in the TUI.",
@@ -645,7 +587,11 @@ class Dive:
             self.question = None
             self.message(self.reply or tr("Finished", "Готово"))
             self.palette.show()
-        elif not self.question:
+        elif not self.question or kind in (
+            "reasoning_start",
+            "reasoning_chunk",
+            "reasoning_commit",
+        ):
             self.on_reply(kind, event)
 
     def on_reply(self, kind, event):
@@ -679,13 +625,11 @@ class Dive:
                 )
             )
         self.question = event
-        self.palette.scroll = 0
         lines = [event.get(k, "") for k in ("title", "body", "help_text")]
         for i, item in enumerate(event.get("options") or [], 1):
             lines.append(f"{i}. {item['label']} {item.get('description', '')}")
         if event["kind"] != "confirm":
-            self.entry.delete("1.0", "end")
-            self.entry.edit_reset()
+            self.palette.clear_input()
         self.message("\n".join(filter(None, lines)))
         self.palette.show()
 
@@ -711,8 +655,7 @@ class Dive:
         if question.get("purpose") == "dive":
             return
         if question["kind"] != "confirm":
-            self.entry.delete("1.0", "end")
-            self.entry.edit_reset()
+            self.palette.clear_input()
         self.message(tr("Thinking…", "Думаю…"))
 
     def gui_request(self, event):
@@ -743,7 +686,7 @@ class Dive:
             self.frame = self.pointer.snapshot()
             if target != self.target_info() or not self.pointer.visible():
                 return self.respond(json.dumps({"error": "target changed"}))
-            self.overlay.title.configure(text=tr("  Seeing", "  Смотрю"))
+            self.palette.indicator = tr("Inspecting", "Смотрю")
             return self.share_frame()
         if request["tool"] != "interact" or not self.window or self.observed != target:
             return self.respond(json.dumps({"error": "observe first"}))
@@ -770,8 +713,7 @@ class Dive:
             if not value:
                 raise ValueError("Invalid key / Неизвестная клавиша")
             action = "key"
-        self.palette.hide()
-        self.overlay.title.configure(text=tr("  Acting", "  Делаю"))
+        self.palette.indicator = tr("Working", "Действую")
         token = self.generation
         deadline = monotonic() + 15
 
@@ -779,15 +721,18 @@ class Dive:
             if token == self.generation and self.question is event:
                 self.guarded(self.apply, action, value, deadline)
 
-        if action in ("click", "up", "down"):
-            self.pointer.glide(
-                self.root,
-                value or self.bounds.center(),
-                lambda: token == self.generation and self.question is event,
-                perform,
-            )
-        else:
-            perform()
+        def start():
+            if action in ("click", "up", "down"):
+                self.pointer.glide(
+                    self.loop,
+                    value or self.bounds.center(),
+                    lambda: token == self.generation and self.question is event,
+                    perform,
+                )
+            else:
+                perform()
+
+        self.palette.after_release(start)
 
     def encode_frame(self):
         image = self.frame
@@ -814,7 +759,8 @@ class Dive:
     def input_result(self, failed):
         if self.question and self.question.get("purpose") == "dive":
             if self.overlay:
-                self.overlay.title.configure(text=tr("  Thinking", "  Думаю"))
+                self.palette.indicator = tr("Thinking", "Думаю")
+                self.palette.schedule()
             self.respond(json.dumps({"sent": not failed}))
 
     def ocr(self, token, image, label):
@@ -829,9 +775,7 @@ class Dive:
             pending = self.pending
             self.clear()
             self.palette.grid = False
-            self.palette.hide()
-            self.root.update_idletasks()
-            self.guarded(self.apply, *pending)
+            self.palette.after_release(lambda: self.apply(*pending))
 
     def apply(self, action, value, deadline):
         if monotonic() > deadline:
@@ -871,28 +815,22 @@ class Dive:
         self.message(tr("Sent", "Выполнено"))
         self.region = self.bounds
         token = self.generation
-        self.root.after(
-            200,
+        self.loop.call_later(
+            0.2,
             lambda: self.guarded(self.refresh) if token == self.generation else None,
         )
 
     def paste(self, value):
         conn = self.palette.conn
-        atom = conn.intern_atom("CLIPBOARD")
-        owner = conn.get_selection_owner(atom)
-        if owner and owner != self.clipboard_owner:
+        if not self.clipboard.claim(value):
             raise ValueError(
                 tr(
                     "Clipboard in use. Type instead.",
                     "Буфер занят. Используй обычный ввод.",
                 )
             )
-        self.root.clipboard_clear()
-        self.root.clipboard_append(value)
-        self.root.update_idletasks()
-        self.clipboard_owner = conn.get_selection_owner(atom)
         if (
-            not self.clipboard_owner
+            not self.clipboard.owned()
             or self.active() != self.window
             or not self.pointer.focused(conn)
         ):
@@ -922,7 +860,7 @@ class Dive:
             self.ears = None
             self.palette.set_mic("")
             if self.overlay:
-                self.overlay.title.configure(text="  Kvist")
+                self.palette.indicator = "Kvist"
             return
         self.ears = subprocess.Popen(
             [sys.executable, str(Path(__file__).with_name("main.py"))],
@@ -954,9 +892,7 @@ class Dive:
             if not changed and not self.core:
                 return self.stop()
             self.release()
-            self.window = self.photo = self.frame = None
-            self.root.title("Kvist Dive")
-            self.canvas.delete("all")
+            self.window = self.palette.preview = self.frame = None
             self.palette.grid = False
             self.clear()
             if self.question and self.question.get("purpose") == "dive":
@@ -979,10 +915,10 @@ class Dive:
             )
         )
 
-    def wake(self, fd, _mask):
-        os.read(fd, 4096)
+    def wake(self):
+        os.read(self.reader, 4096)
         if self.timer:
-            self.root.after_cancel(self.timer)
+            self.timer.cancel()
         self.poll()
 
     def poll(self):
@@ -1019,7 +955,7 @@ class Dive:
                 else:
                     self.live.busy = False
                     self.description = result
-                    self.palette.layout()
+                    self.palette.schedule()
             elif source is self.ears:
                 self.speech(result)
         if self.pending and monotonic() > self.pending[2]:
@@ -1027,7 +963,9 @@ class Dive:
             self.guarded(self.input_result, True)
             self.message(tr("Expired", "Время вышло"))
         delay = 8 if self.typing else 80
-        self.timer = self.root.after(delay if self.events.empty() else 1, self.poll)
+        self.timer = self.loop.call_later(
+            delay / 1000 if self.events.empty() else 0, self.poll
+        )
 
     def finish_ocr(self, result):
         if isinstance(result, ValueError):
@@ -1045,10 +983,8 @@ class Dive:
         elif event["event"] == "state":
             self.palette.set_mic("●" if event["state"] == "idle" else "…")
             if self.overlay:
-                self.overlay.title.configure(
-                    text=tr("Listening", "Вся во внимании")
-                    if event["state"] == "idle"
-                    else "Kvist …"
+                self.palette.indicator = (
+                    tr("Listening", "Слушаю") if event["state"] == "idle" else "Kvist"
                 )
         elif event["event"] == "gone":
             self.ears = None
@@ -1057,20 +993,32 @@ class Dive:
             self.message(tr("Microphone unavailable", "Микрофон недоступен"))
 
 
-if __name__ == "__main__":
+def run():
     if not os.getenv("DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland":
         sys.exit(tr("Dive requires X11", "Для Dive нужен X11"))
-    app = tk.Tk()
-    panel = Dive(app)
-    signal.signal(signal.SIGTERM, lambda *_: app.quit())
-    try:
-        app.mainloop()
-    # Ctrl+C Exception
-    except KeyboardInterrupt:
-        print("Daemon Dive stopped")
-        panel.stop()
-        sys.exit(0)
+    loop = asyncio.new_event_loop()
+    panel = Dive(loop, "--resident" in sys.argv)
+    buffer = bytearray()
 
+    def receive():
+        data = os.read(sys.stdin.fileno(), 65536)
+        if not data:
+            return panel.close()
+        buffer.extend(data)
+        while b"\n" in buffer:
+            line, _, rest = buffer.partition(b"\n")
+            buffer[:] = rest
+            panel.guarded(panel.palette.event, json.loads(line))
+
+    loop.add_reader(sys.stdin.fileno(), receive)
+    loop.add_signal_handler(signal.SIGTERM, panel.close)
+    loop.add_signal_handler(signal.SIGINT, panel.close)
+    try:
+        loop.run_forever()
     finally:
-        if panel.pointer or panel.ears or panel.core:
-            panel.stop()
+        panel.shutdown()
+        loop.close()
+
+
+if __name__ == "__main__":
+    run()

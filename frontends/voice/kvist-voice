@@ -20,15 +20,11 @@ screen="${KVIST_VOICE_SCREEN:-$here/screen/target/release/kvist-voice-screen}"
 stt_python="${KVIST_VOICE_STT_PYTHON:-$here/.venv/bin/python}"
 tts_python="${KVIST_VOICE_TTS_PYTHON:-$home/venv-tts/bin/python}"
 
-if [ "${1:-}" = --dive-daemon ]; then
+if [ "${1:-}" = --dive-daemon ] || [ "${1:-}" = --dive ]; then
     [ -x "$stt_python" ] || stt_python=python3
     daemon="$here/dive-daemon/target/release/kvist-dive"
     [ -x "$daemon" ] || { echo "Build Dive / Собери Dive: cargo build --release --manifest-path $here/dive-daemon/Cargo.toml" >&2; exit 1; }
-    exec "$daemon" "$stt_python" "$here/dive.py"
-fi
-if [ "${1:-}" = --dive ]; then
-    [ -x "$stt_python" ] || stt_python=python3
-    exec "$stt_python" "$here/dive.py"
+    exec "$daemon" "$stt_python" "$here/dive.py" "$1"
 fi
 [ -x "$screen" ] || { echo "kvist-voice: $screen is missing; build it: cargo build --release in $here/screen" >&2; exit 1; }
 [ -x "$stt_python" ] || stt_python=python3

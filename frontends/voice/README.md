@@ -14,35 +14,35 @@ Start everything with `frontends/voice/kvist-voice` (see "Run the voice screen")
 
 ## Dive on Linux/X11 and i3 (experimental)
 
-From the checkout, build the Rust hotkey service and start it in the background.
+Install Rust, pkg-config and GTK 3 development files. On Arch Linux these are `rust`, `pkgconf` and `gtk3`. Build Dive and start it in the background from the checkout.
 
 ```sh
 cargo build --release --locked --manifest-path frontends/voice/dive-daemon/Cargo.toml
 frontends/voice/kvist-voice --dive-daemon &
 ```
 
-The service binds **Super + Space** and keeps the Python interface loaded. A conflicting binding causes a startup error. No i3 config changes are made. For a single invocation run `frontends/voice/kvist-voice --dive`. Both modes require Tk, libXcursor, xdotool, XInput2, XTEST and the packages in `requirements-dive.txt` for the STT Python or system Python 3. For label search install Tesseract with English and Russian data. For speech also install `requirements.txt`.
+The Rust binary binds **Super + Space** and keeps the GTK surface loaded. A Python controller connects the surface to X11 and the regular Kvist core over local pipes. A conflicting binding causes a startup error. No i3 config changes are made. For a single invocation run `frontends/voice/kvist-voice --dive`. Both modes use the same binary and require libXcursor, xdotool, XInput2, XTEST and the packages in `requirements-dive.txt` for the STT Python or system Python 3. For label search install Tesseract with English and Russian data. For speech also install `requirements.txt`.
 
-1. Press **Super + Space**. A bar appears on the monitor under the pointer, above the i3 layout. It takes keyboard and mouse input while open. **Esc** ends the session and releases input. Use **Ctrl + ,** or right-click for the grid, Vision, **Select window** or **Quit Dive**. After choosing **Select window**, switch to the target within three seconds.
+1. Press **Super + Space**. A bar appears on the monitor under the pointer, above the i3 layout. It takes keyboard and mouse input while open. **Esc** ends the session and releases input. Use **Ctrl + ,** or right-click for the grid, Vision, **Pick window** or **Quit**. After choosing **Pick window**, switch to the target within three seconds.
 2. Ask in plain language by typing or by clicking the microphone and saying “Kvist, …”. **Shift + Enter** inserts a newline. **Enter** submits the request and starts the normal core in the launch directory, with a new session, the universal role and Dive instructions. The overlay uses `KVIST_CORE_CMD` or the checkout's Python and `kernel/__main__.py --frontend stdio-multi`. Configure your provider in Kvist first. Further requests share the session until Esc.
 3. Kvist can attach the bundled `dive` skill to launch apps, focus windows, inspect a reviewed frame via Vision and request GUI input. Frames and input go through Kvist's permission gate. If a manual prompt appears, review the window, action and any text. Enter the option number for a choice. Never dictate secrets. The model sees the description of a shared frame. Live Vision is a separate optional preview.
 4. For direct local input use `/type Hello`, `/scroll down`, `/grid`, `/zoom 3 2` or `/click`. Confirm within 15 seconds. Open the overlay again from the top indicator or **Super + Space**. **Stop** cancels the session and releases the window and microphone. It cannot undo actions already taken.
 
-The bar expands to show reasoning when provided, steps and the streaming reply. Scroll with the mouse wheel. The square on the right stops the session. For the blur effect Dive processes a strip of the screen locally on opening and workspace changes. This background is never sent to Vision.
+During a task the editor disappears and the panel shows activity, steps and the streaming reply. The editor returns for follow-up questions or when the turn ends. Click **Steps** above the result to expand the history. Use the action buttons for permissions. Enter alone never grants approval. Scroll with the mouse wheel. The square on the right stops the session. For the blur effect Dive processes a strip of the screen locally on opening and workspace changes. This background is never sent to Vision.
 
-The input grows to six lines and then scrolls independently. The last six visual lines of reasoning roll within a fixed area. During desktop actions the palette folds into a top indicator. Click its title to reopen the details. For tables and paragraphs, `paste` uses Ctrl + V only when the clipboard is empty or Dive owns it. The pasted text remains on the clipboard.
+The input grows to six lines and then scrolls independently. When the provider supplies reasoning, a muted inset grows to fit up to six wrapped lines. New lines roll older lines out of view. The inset folds away at the end of the stream. During desktop actions the palette folds into a top indicator. Click its title to reopen the details. For tables and paragraphs, `paste` uses Ctrl + V only when the clipboard is empty or Dive owns it. The pasted text remains on the clipboard.
 
 If black patches appear with picom on X11, try `picom --no-use-damage` on the next compositor launch. This increases repaint work. Dive leaves picom settings untouched.
 
 ### i3 and live Vision
 
-Dive creates a second XInput2 master pointer and sends clicks and wheel events via XTEST. It uses the browser MCP motion code while you review a target. Hover can already change an app. The blue frame and **Kvist ■ Stop** button stay above the pinned window without an external compositor. Click Stop with your own mouse to release the pointer, cancel pending actions and stop Vision and speech. On i3 workspace changes the overlay follows the workspace and keeps the conversation. Dive releases the old target, cancels pending input and stops Vision. When a dialog closes the agent keeps the session and must observe again. Losing the target ends a local-only session. Some apps only handle the primary pointer. Keyboard focus is shared.
+Dive creates a second XInput2 master pointer and sends clicks and wheel events via XTEST. It uses the browser MCP motion code while you review a target. Hover can already change an app. The blue frame and top indicator work without an external compositor. Soft shadows and antialiased edges need a compositor such as picom. Click the square on the indicator with your own mouse to release the pointer, cancel pending actions and stop Vision and speech. On i3 workspace changes the overlay follows the workspace and keeps the conversation. Dive releases the old target, cancels pending input and stops Vision. When a dialog closes the agent keeps the session and must observe again. Losing the target ends a local-only session. Some apps only handle the primary pointer. Keyboard focus is shared.
 
 **Vision** is off by default. With your consent it uses XComposite to sample the pinned client, including its covered areas, separately from the local grid preview. Changed frames go to the configured Kvist provider at most once per three seconds, one request at a time. These calls may incur charges. The latest description appears in the panel and cannot issue input. Toggle Vision off to stop sampling. Already transmitted frames cannot be recalled.
 
 The Vision worker uses the repository's `.venv/bin/python` or `KVIST_DIVE_PYTHON` with the kernel dependencies. Configure a provider in Kvist first. Set `AGENT_VISION_MODEL` to select a specific image-capable model. Without it Dive uses the first eligible model from Kvist's Vision list.
 
-Smoke test on an isolated Xvfb display with i3 — `bash frontends/voice/smoke_dive.sh`.
+Run `bash frontends/voice/smoke_dive.sh` on an isolated Xvfb display with i3 and picom when installed. It uses the real Dive binary, a separate Tk test target and a local simulated core stream with no network requests.
 
 ## How it works
 

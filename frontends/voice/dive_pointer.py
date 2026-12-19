@@ -154,7 +154,7 @@ class Pointer:
             geo.height,
         ) == (b.x, b.y, b.w, b.h)
 
-    def glide(self, root, end, valid, done=None):
+    def glide(self, loop, end, valid, done=None):
         b = self.bounds
         points = [self.position, *motion.path(self.position, end)]
         start = monotonic()
@@ -177,7 +177,7 @@ class Pointer:
             point = max(b.x, min(x, b.x + b.w - 1)), max(b.y, min(y, b.y + b.h - 1))
             if point != self.position:
                 self.move(point)
-            root.after(self.frame_ms, tick)
+            loop.call_later(self.frame_ms / 1000, tick)
 
         tick()
 

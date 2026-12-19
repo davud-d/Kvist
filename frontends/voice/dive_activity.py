@@ -20,11 +20,24 @@ class Activity:
         self.calls = {}
         self.thoughts = {}
 
+    def tail(self):
+        row = next(
+            (r for r in reversed(self.thoughts.values()) if r.text.strip()), None
+        )
+        if not row:
+            return ""
+        # Glass skips blank paragraphs. Keep one extra paragraph so Pango
+        # can animate the outgoing line as the next six scroll into view.
+        lines = (line.strip() for line in row.text.splitlines())
+        return "\n".join([line for line in lines if line][-7:])
+
     def update(self, event):
         kind = event.get("type")
         if kind in ("reasoning_start", "reasoning_chunk", "reasoning_commit"):
             key = event.get("stream_id")
             row = self.thoughts.get(key)
+            if kind == "reasoning_commit" and row is None:
+                return True
             if row is None:
                 row = Row("thought")
                 self.thoughts[key] = row
