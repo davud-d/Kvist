@@ -197,3 +197,13 @@ def test_vision_request_carries_the_gateways_session_header(agent_factory):
     assert sent != agent.llm_session_id  # its own cache key, not the main conversation's
     describe_images(agent, [attachment()])
     assert seen["extra_headers"]["x-opencode-session"] == sent  # stable, so repeated vision calls share a cache
+
+
+def test_dive_limits_fast_visual_extraction_to_its_own_frame(agent_factory):
+    agent = agent_factory(provider="deepseek", smart_model="deepseek-flash", fast_model="deepseek-flash")
+    agent.config.dive_mode = True
+    agent.client.content = "Calc"
+    describe_images(agent, [{**attachment(), "name": "window.jpg"}])
+    assert agent.client.requests[-1]["extra_body"]["thinking"]["type"] == "disabled"
+    describe_images(agent, [attachment()])
+    assert "extra_body" not in agent.client.requests[-1]

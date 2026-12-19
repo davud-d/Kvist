@@ -42,7 +42,7 @@ def core_command():
 
 
 class Core:
-    def __init__(self, events):
+    def __init__(self, events, writer):
         self.events = events
         self.process = subprocess.Popen(
             core_command(),
@@ -53,6 +53,7 @@ class Core:
             text=True,
             encoding="utf-8",
         )
+        self.writer = os.dup(writer)
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -64,6 +65,7 @@ class Core:
                 if not isinstance(event, dict):
                     break
                 self.events.put((self, event))
+                self.notify()
         except (OSError, ValueError):
             self.events.put(
                 (
@@ -76,6 +78,14 @@ class Core:
             )
         finally:
             self.events.put((self, {"type": "disconnected"}))
+            self.notify()
+            os.close(self.writer)
+
+    def notify(self):
+        try:
+            os.write(self.writer, b"x")
+        except (BlockingIOError, BrokenPipeError):
+            return
 
     def send(self, **event):
         self.process.stdin.write(json.dumps(event, ensure_ascii=False) + "\n")

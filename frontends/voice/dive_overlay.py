@@ -63,7 +63,6 @@ class Overlay:
             cursor="hand2",
             font=("Sans", -13, "bold"),
         )
-        self.title.pack(side="left", padx=(10, 0))
         self.title.bind("<ButtonPress-1>", lambda _: palette.toggle())
         button = tk.Label(
             pill,
@@ -74,8 +73,11 @@ class Overlay:
             font=("Sans", -13, "bold"),
         )
         button.pack(side="right", padx=(0, 12))
+        self.title.pack(side="left", padx=(10, 0))
         button.bind("<ButtonPress-1>", lambda _: stop())
         rounded(palette.conn, pill, 18)
+        if root.winfo_viewable():
+            pill.withdraw()
         self.paint()
 
     def window(self, x, y, w, h):

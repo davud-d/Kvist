@@ -277,6 +277,7 @@ class CoreServices:
 
     def __init__(self, agent: Any, manager: Any) -> None:
         self._agent = agent
+        self._dive_observation = None
         self._manager = manager
         workspace = Path(agent.executor.workspace)
         self.attachments = AttachmentStore(workspace)
@@ -1374,7 +1375,37 @@ class CoreServices:
             raise ServiceError("denied", "Dive needs the local overlay")
         if not callable(getattr(self._agent._ui, "dive_request", None)):
             raise ServiceError("unavailable", "No Dive interface attached")
-        raw = self._ask(lambda ui: ui.dive_request(call.tool.name, params))
+        if not self._interactive():
+            raise ServiceError("denied", "Dive requires an interactive session")
+        previous, self._dive_observation = self._dive_observation, None
+        if call.tool.name == "interact" and previous != (call.run_id, params["window"]):
+            raise ServiceError("error", "Observe the active window before each input.")
+        target = self._dive_request("target", {})
+        window = target.get("window")
+        if not window or params.get("window", window) != window:
+            raise ServiceError("error", "Active window changed. Observe again.")
+        label = redact_text(str(target.get("title", ""))[:160])
+        action = params.get("action", "")
+        if action == "click":
+            description = ("Нажать" if self._ru() else "Click") + f" ({params['x']}, {params['y']})"
+        elif action:
+            value = params.get("text") or params.get("key", "")
+            description = f"{action}  {value}".strip()
+        else:
+            description = params["question"]
+        details = f"{label}  ·  {window}\n" + redact_text(description)
+        if call.tool.name == "observe":
+            title = "Передать окно в Vision?" if self._ru() else "Share window with Vision?"
+            allowed = self._ask(lambda _ui: self._agent.allow_seeing(title, details))
+        else:
+            title = "Выполнить действие в окне?" if self._ru() else "Send input to window?"
+            allowed = self._confirm(title, details)
+        if not allowed:
+            raise ServiceError("denied", self._refusal().get("note") or "Dive permission denied")
+        return self._dive_request(call.tool.name, {**params, "window": window, "target": target})
+
+    def _dive_request(self, tool: str, params: dict[str, Any]) -> dict[str, Any]:
+        raw = self._ask(lambda ui: ui.dive_request(tool, params))
         if not raw:
             raise ServiceError("denied", "The person declined or stopped Dive")
         try:
@@ -1393,19 +1424,27 @@ class CoreServices:
             image = image_from_bytes(base64.b64decode(result["jpeg"], validate=True), "window.jpg")
         except (ValueError, KeyError, TypeError) as exc:
             raise ServiceError("error", "Invalid Dive frame") from exc
-        question = "Give control center coordinates in 0..1000 from top left. " + params["question"]
+        question = "Briefly answer only the question. Control centers in 0..1000 from top left. " + params["question"]
         text, model = describe_images_with_model(self._agent, [image], question)
         if text.startswith(("Vision unavailable", "Vision failed")):
             raise ServiceError("unavailable", text)
+        self._dive_observation = (call.run_id, result["window"])
         return {"window": result["window"], "text": text, "model": model, "untrusted": True}
 
     def _host_interact(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
+        if params["action"] == "key" and not params.get("key"):
+            raise _bad("key requires a shortcut")
+        if params["action"] == "paste" and (not params.get("text") or any(
+                not ch.isprintable() and ch not in "\n\t" for ch in params["text"])):
+            raise _bad("paste requires text with optional tabs or newlines")
         if params["action"] == "click" and not {"x", "y"} <= params.keys():
             raise _bad("click requires x and y")
         if params["action"] == "type" and not params.get("text", "").isprintable():
             raise _bad("type requires printable single-line text")
         result = self._dive(call, params)
-        return {"sent": result.get("sent") is True, "window": params["window"]}
+        if result.get("sent") is not True:
+            raise ServiceError("error", "Input failed. Observe again.")
+        return {"sent": True, "window": params["window"]}
 
     def _host_open_url(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
         url = _str(params, "url", limit=2000)

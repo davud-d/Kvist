@@ -27,7 +27,7 @@ from pathlib import Path
 from time import monotonic
 
 from PIL import Image, ImageGrab, ImageTk
-from Xlib import error as xerror
+from Xlib import X, error as xerror
 
 RU = os.environ.get("LANG", "").startswith("ru")
 
@@ -187,8 +187,12 @@ def parse(raw):
 class Dive:
     def __init__(self, root):
         self.root = root
+        self.clipboard_owner = None
         self.window = self.pending = self.ears = None
         self.events = queue.Queue()
+        self.reader, self.writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        root.createfilehandler(self.reader, tk.READABLE, self.wake)
+        self.timer = None
         self.core = self.question = self.draft = None
         self.busy = False
         self.observed = None
@@ -284,7 +288,9 @@ class Dive:
             self.ears.terminate()
             self.ears = None
         self.palette.set_mic("")
-        self.entry.delete(0, "end")
+        self.entry.delete("1.0", "end")
+        self.entry.edit_reset()
+        self.palette.scroll = 0
         self.palette.set_status("")
         self.palette.layout()
         self.palette.hide()
@@ -293,6 +299,9 @@ class Dive:
 
     def close(self):
         self.stop()
+        self.root.deletefilehandler(self.reader)
+        os.close(self.reader)
+        os.close(self.writer)
         self.palette.close()
         self.root.destroy()
 
@@ -344,8 +353,26 @@ class Dive:
                 )
             )
 
-    def pin(self):
-        window = x("getactivewindow")
+    def active(self):
+        conn = self.palette.conn
+        prop = conn.screen().root.get_full_property(
+            conn.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType
+        )
+        if not prop or not prop.value[0]:
+            raise ValueError(tr("Focus a window first", "Сначала выбери окно"))
+        return str(prop.value[0])
+
+    def target_info(self):
+        window = self.active()
+        client = self.palette.conn.create_resource_object("window", int(window))
+        title = client.get_full_property(
+            self.palette.conn.intern_atom("_NET_WM_NAME"), X.AnyPropertyType
+        )
+        name = title.value.decode("utf8", "replace") if title else client.get_wm_name()
+        return {"window": window, "title": str(name or "")[:160]}
+
+    def pin(self, preview=True):
+        window = self.active()
 
         bounds = geometry(window)
         if min(bounds.w, bounds.h) < 9:
@@ -366,6 +393,8 @@ class Dive:
         self.window, self.bounds = window, bounds
         self.root.title("Kvist Dive · " + self.target)
         self.region = bounds
+        if not preview:
+            return
         self.refresh()
         self.message(tr("Pinned · ", "Выбрано · ") + self.target)
 
@@ -374,6 +403,8 @@ class Dive:
         if self.pointer.conn.has_extension("Composite"):
             image = self.pointer.snapshot()
             left, top = b.x - self.bounds.x, b.y - self.bounds.y
+            if b == self.bounds:
+                return image
             return image.crop((left, top, left + b.w, top + b.h))
         visible = self.root.winfo_viewable()
         self.palette.hide()
@@ -385,12 +416,12 @@ class Dive:
                 self.palette.show()
 
     def refresh(self):
-        if geometry(self.window) != self.bounds:
+        if not self.pointer.visible():
             self.stop()
             raise ValueError(
                 tr("Window moved. Pin again.", "Окно переместилось. Выбери его снова.")
             )
-        if x("getactivewindow") != self.window and self.root.focus_displayof() is None:
+        if self.active() != self.window and self.root.focus_displayof() is None:
             raise ValueError(
                 tr("Focus the pinned window", "Верни фокус выбранному окну")
             )
@@ -463,7 +494,7 @@ class Dive:
         )
 
     def submit(self, event):
-        raw = self.entry.get().strip()
+        raw = self.entry.get("1.0", "end-1c").strip()
         if self.question:
             return self.answer_question(raw)
         if self.busy:
@@ -479,7 +510,9 @@ class Dive:
                     "Спроси Квист о чём-нибудь или введи /сетка",
                 )
             )
-        self.entry.delete(0, "end")
+        if raw.startswith("/"):
+            self.entry.delete("1.0", "end")
+            self.entry.edit_reset()
         self.guarded(self.route, raw)
 
     def route(self, raw):
@@ -498,14 +531,7 @@ class Dive:
         self.observed = None
         if self.core:
             return self.send_goal()
-        self.message(
-            tr(
-                "Start a new Kvist session here? Requests use your provider, tools and permission settings.",
-                "Начать новую сессию Kvist в этой папке? Действуют твои настройки провайдера, инструментов и разрешений.",
-            )
-            + f"\n{Path.cwd()}\n«{value}»"
-        )
-        self.palette.show()
+        self.connect()
 
     def command(self, raw):
         if self.busy or self.question:
@@ -552,16 +578,19 @@ class Dive:
     def connect(self):
         if not self.draft or self.busy:
             return
-        self.core = Core(self.events)
+        self.core = Core(self.events, self.writer)
         self.busy = True
         self.message(tr("Starting Kvist…", "Запускаю Kvist…"))
 
     def send_goal(self):
         self.busy = True
         self.reply = ""
-        self.activity = Activity(self.draft)
+        self.activity = Activity()
         self.palette.scroll = 0
         self.core.send(type="goal", text=self.draft)
+        if self.entry.get("1.0", "end-1c").strip() == self.draft:
+            self.entry.delete("1.0", "end")
+            self.entry.edit_reset()
         self.draft = None
         self.message(tr("Thinking…", "Думаю…"))
         self.palette.show()
@@ -650,10 +679,13 @@ class Dive:
                 )
             )
         self.question = event
+        self.palette.scroll = 0
         lines = [event.get(k, "") for k in ("title", "body", "help_text")]
         for i, item in enumerate(event.get("options") or [], 1):
             lines.append(f"{i}. {item['label']} {item.get('description', '')}")
-        self.entry.delete(0, "end")
+        if event["kind"] != "confirm":
+            self.entry.delete("1.0", "end")
+            self.entry.edit_reset()
         self.message("\n".join(filter(None, lines)))
         self.palette.show()
 
@@ -672,77 +704,105 @@ class Dive:
     def respond(self, value):
         if not self.question:
             return
+        question = self.question
         key = "approved" if self.question["kind"] == "confirm" else "value"
         self.core.send(request_id=self.question["request_id"], **{key: value})
         self.question = None
-        self.entry.delete(0, "end")
+        if question.get("purpose") == "dive":
+            return
+        if question["kind"] != "confirm":
+            self.entry.delete("1.0", "end")
+            self.entry.edit_reset()
         self.message(tr("Thinking…", "Думаю…"))
 
     def gui_request(self, event):
         self.question = event
         request = json.loads(event["body"])
         params = request["params"]
+        target = self.target_info()
+        if request["tool"] == "target":
+            return self.respond(json.dumps(target))
+        if params.get("target") != target or params.get("window") != target["window"]:
+            self.observed = None
+            return self.respond(json.dumps({"error": "target changed"}))
         if request["tool"] == "observe":
-            if self.window and x("getactivewindow") != self.window:
+            self.palette.hide()
+            self.observed = None
+            if self.window and (
+                target["window"] != self.window or not self.pointer.visible()
+            ):
                 self.release()
                 self.window = None
             if not self.window:
-                self.pin()
+                self.pin(preview=False)
+            if self.window != target["window"] or not self.pointer.conn.has_extension(
+                "Composite"
+            ):
+                return self.respond(json.dumps({"error": "target unavailable"}))
             self.region = self.bounds
-            self.refresh()
-            self.palette.grid = True
-            if not self.pointer.composite:
-                return self.respond(json.dumps({"error": "XComposite unavailable"}))
-            self.message(
-                tr("Share this frame with Vision?", "Передать этот кадр в Vision?")
-                + "\n"
-                + self.target
-            )
-            self.palette.show()
-            return
-        if (
-            request["tool"] != "interact"
-            or not self.window
-            or self.observed != self.window
-            or params.get("window") != self.window
-        ):
-            return self.respond(json.dumps({"error": "target changed"}))
-        self.region = self.bounds
-        self.refresh()
+            self.frame = self.pointer.snapshot()
+            if target != self.target_info() or not self.pointer.visible():
+                return self.respond(json.dumps({"error": "target changed"}))
+            self.overlay.title.configure(text=tr("  Seeing", "  Смотрю"))
+            return self.share_frame()
+        if request["tool"] != "interact" or not self.window or self.observed != target:
+            return self.respond(json.dumps({"error": "observe first"}))
         self.observed = None
+        self.region = self.bounds
         action = params["action"]
-        self.palette.grid = action == "click"
+        value = None
         if action == "click":
-            point = tuple(
-                round(params[key] * (size - 1) / 1000)
-                for key, size in (("x", self.bounds.w), ("y", self.bounds.h))
+            value = tuple(
+                base + round(params[key] * (size - 1) / 1000)
+                for key, base, size in (
+                    ("x", self.bounds.x, self.bounds.w),
+                    ("y", self.bounds.y, self.bounds.h),
+                )
             )
-            return self.stage("click", point)
-        if action == "type":
-            return self.stage("type", params["text"])
-        if action in ("scroll_up", "scroll_down"):
-            return self.stage(action.split("_")[1], None)
-        self.stage("key", KEYS[action.replace("_", " ")])
+        elif action in ("type", "paste"):
+            value = params["text"]
+        elif action in ("scroll_up", "scroll_down"):
+            action = action.split("_")[1]
+        else:
+            value = (
+                params["key"] if action == "key" else KEYS.get(action.replace("_", " "))
+            )
+            if not value:
+                raise ValueError("Invalid key / Неизвестная клавиша")
+            action = "key"
+        self.palette.hide()
+        self.overlay.title.configure(text=tr("  Acting", "  Делаю"))
+        token = self.generation
+        deadline = monotonic() + 15
 
-    def share_frame(self):
-        if not self.question or self.question.get("purpose") != "dive" or self.pending:
-            return
-        if json.loads(self.question["body"])["tool"] != "observe":
-            return
-        image = self.frame.copy()
-        image.thumbnail((1600, 1200))
+        def perform():
+            if token == self.generation and self.question is event:
+                self.guarded(self.apply, action, value, deadline)
+
+        if action in ("click", "up", "down"):
+            self.pointer.glide(
+                self.root,
+                value or self.bounds.center(),
+                lambda: token == self.generation and self.question is event,
+                perform,
+            )
+        else:
+            perform()
+
+    def encode_frame(self):
+        image = self.frame
+        if image.width > 1600 or image.height > 1200:
+            image = image.copy()
+            image.thumbnail((1600, 1200))
         stream = io.BytesIO()
         image.save(stream, "JPEG", quality=90)
+        return base64.b64encode(stream.getvalue()).decode()
+
+    def share_frame(self):
+        target = json.loads(self.question["body"])["params"]["target"]
         self.palette.grid = False
-        self.observed = self.window
-        self.respond(
-            json.dumps(
-                {
-                    "window": self.window,
-                    "jpeg": base64.b64encode(stream.getvalue()).decode(),
-                }
-            )
-        )
+        self.observed = target
+        self.respond(json.dumps({"window": self.window, "jpeg": self.encode_frame()}))
 
     def deny(self):
         if not self.question:
@@ -753,6 +813,8 @@ class Dive:
 
     def input_result(self, failed):
         if self.question and self.question.get("purpose") == "dive":
+            if self.overlay:
+                self.overlay.title.configure(text=tr("  Thinking", "  Думаю"))
             self.respond(json.dumps({"sent": not failed}))
 
     def ocr(self, token, image, label):
@@ -774,18 +836,19 @@ class Dive:
     def apply(self, action, value, deadline):
         if monotonic() > deadline:
             raise ValueError(tr("Expired", "Время вышло"))
-        if not self.pointer.visible():
-            return self.stop()
-        x("windowactivate", self.window)
-        x("windowfocus", self.window)
-        if (
-            monotonic() > deadline
-            or geometry(self.window) != self.bounds
-            or x("getactivewindow") != self.window
-        ):
-            raise ValueError(
-                tr("Target changed or expired", "Цель изменилась или время вышло")
-            )
+        if not self.pointer.visible() or self.active() != self.window:
+            raise ValueError(tr("Target changed", "Цель изменилась"))
+        conn = self.palette.conn
+        if not self.pointer.focused(conn):
+            # i3 can leave focus on its own proxy when the grab ends.
+            conn.set_input_focus(int(self.window), X.RevertToPointerRoot, X.CurrentTime)
+            conn.sync()
+        if self.question and self.question.get("purpose") == "dive":
+            expected = json.loads(self.question["body"])["params"]["target"]
+            if expected != self.target_info():
+                raise ValueError(tr("Target changed", "Цель изменилась"))
+        if self.active() != self.window or not self.pointer.focused(conn):
+            raise ValueError(tr("Target changed", "Цель изменилась"))
         if action in ("click", "up", "down"):
             point = value if action == "click" else self.region.center()
             self.pointer.check_target(point)
@@ -794,22 +857,47 @@ class Dive:
             self.pointer.move(point)
             self.pointer.check_target(point)
             self.pointer.click({"click": 1, "up": 4, "down": 5}[action])
+        elif action == "paste":
+            self.paste(value)
         elif action == "type":
             self.typing = subprocess.Popen(
                 ["xdotool", "type", "--delay", "2", "--", value]
             )
             return
         else:
-            x("key", value)
-        self.message(tr("Sent", "Выполнено"))
+            x("key", "--delay", "0", value)
         if self.question:
             return self.input_result(False)
+        self.message(tr("Sent", "Выполнено"))
         self.region = self.bounds
         token = self.generation
         self.root.after(
             200,
             lambda: self.guarded(self.refresh) if token == self.generation else None,
         )
+
+    def paste(self, value):
+        conn = self.palette.conn
+        atom = conn.intern_atom("CLIPBOARD")
+        owner = conn.get_selection_owner(atom)
+        if owner and owner != self.clipboard_owner:
+            raise ValueError(
+                tr(
+                    "Clipboard in use. Type instead.",
+                    "Буфер занят. Используй обычный ввод.",
+                )
+            )
+        self.root.clipboard_clear()
+        self.root.clipboard_append(value)
+        self.root.update_idletasks()
+        self.clipboard_owner = conn.get_selection_owner(atom)
+        if (
+            not self.clipboard_owner
+            or self.active() != self.window
+            or not self.pointer.focused(conn)
+        ):
+            raise ValueError(tr("Paste cancelled", "Вставка отменена"))
+        x("key", "ctrl+v")
 
     def verify_click(self, point):
         a, b = point[0] - self.region.x, point[1] - self.region.y
@@ -858,7 +946,13 @@ class Dive:
         changed = self.palette.workspace_changed()
         if not self.pointer:
             return
-        if changed:
+        try:
+            visible = not changed and self.pointer.visible()
+        except (xerror.XError, xerror.DisplayError, OSError):
+            visible = False
+        if not visible:
+            if not changed and not self.core:
+                return self.stop()
             self.release()
             self.window = self.photo = self.frame = None
             self.root.title("Kvist Dive")
@@ -867,15 +961,9 @@ class Dive:
             self.clear()
             if self.question and self.question.get("purpose") == "dive":
                 self.guarded(self.deny)
-            elif not self.question:
+            if not self.question:
                 self.message(self.reply or tr("Window released", "Окно отключено"))
             return
-        try:
-            visible = self.pointer.visible()
-        except (xerror.XError, xerror.DisplayError, OSError):
-            visible = False
-        if not visible:
-            return self.stop()
         if self.live:
             try:
                 self.live.sample(self.pointer)
@@ -891,24 +979,35 @@ class Dive:
             )
         )
 
+    def wake(self, fd, _mask):
+        os.read(fd, 4096)
+        if self.timer:
+            self.root.after_cancel(self.timer)
+        self.poll()
+
     def poll(self):
         self.watch()
         if self.typing:
             try:
-                if x("getactivewindow") != self.window:
+                if self.active() != self.window or not self.pointer.focused(
+                    self.palette.conn
+                ):
                     self.stop()
-            except (OSError, subprocess.SubprocessError):
+            except (ValueError, xerror.XError, OSError, subprocess.SubprocessError):
                 self.stop()
         if self.typing and self.typing.poll() is not None:
             failed = self.typing.returncode
             self.typing = None
-            self.guarded(self.input_result, failed)
-            self.message(
-                tr("Typing failed", "Ошибка ввода")
-                if failed
-                else tr("Sent", "Выполнено")
-            )
-        while not self.events.empty():
+            if self.question:
+                self.guarded(self.input_result, failed)
+            else:
+                self.message(
+                    tr("Typing failed", "Ошибка ввода")
+                    if failed
+                    else tr("Sent", "Выполнено")
+                )
+        until = monotonic() + 0.005
+        while not self.events.empty() and monotonic() < until:
             source, result = self.events.get()
             if self.core and source is self.core:
                 self.guarded(self.on_core, result)
@@ -927,7 +1026,8 @@ class Dive:
             self.clear()
             self.guarded(self.input_result, True)
             self.message(tr("Expired", "Время вышло"))
-        self.root.after(25 if self.busy else 80, self.poll)
+        delay = 8 if self.typing else 80
+        self.timer = self.root.after(delay if self.events.empty() else 1, self.poll)
 
     def finish_ocr(self, result):
         if isinstance(result, ValueError):
@@ -946,7 +1046,7 @@ class Dive:
             self.palette.set_mic("●" if event["state"] == "idle" else "…")
             if self.overlay:
                 self.overlay.title.configure(
-                    text=tr("Listening", "Слушаю")
+                    text=tr("Listening", "Вся во внимании")
                     if event["state"] == "idle"
                     else "Kvist …"
                 )
@@ -965,6 +1065,12 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     try:
         app.mainloop()
+    # Ctrl+C Exception
+    except KeyboardInterrupt:
+        print("Daemon Dive stopped")
+        panel.stop()
+        sys.exit(0)
+
     finally:
         if panel.pointer or panel.ears or panel.core:
             panel.stop()

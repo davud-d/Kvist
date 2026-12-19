@@ -59,17 +59,23 @@ try:
     assert root.overrideredirect()
     x("type","text")
     pump(.12)
-    assert panel.entry.get()=="text"
-    x("mousemove", root.winfo_rootx()+53,root.winfo_rooty()+28, "click",1)
+    assert panel.entry.get("1.0","end-1c")=="text"
+    x("mousemove", root.winfo_rootx()+23,root.winfo_rooty()+28, "click",1)
     pump(.1)
-    assert panel.entry.index("insert")==0,panel.entry.index("insert")
-    panel.entry.delete(0,"end")
-    panel.palette.sheet.event_generate("<Button-1>", x=28, y=30)
+    assert panel.entry.index("insert")=="1.0",panel.entry.index("insert")
+    panel.entry.delete("1.0","end")
+    panel.palette.sheet.event_generate("<Button-3>", x=28, y=30)
     pump(.2)
     assert panel.palette.bar.winfo_viewable()
-    panel.palette.sheet.event_generate("<Button-1>", x=28, y=30)
+    panel.palette.sheet.event_generate("<Button-3>", x=28, y=30)
     pump(.2)
     assert root.winfo_height()==60
+    panel.entry.insert("1.0","Long message " * 90)
+    pump(.25)
+    assert panel.palette.header==60+panel.palette.line*5
+    assert panel.entry.yview()[0]>0
+    panel.entry.delete("1.0","end")
+    pump(.2)
     fake = """
 import json, os, sys
 def send(**event):
@@ -82,7 +88,12 @@ send(type="hello")
 send(type="manifest")
 assert read()["name"] == "new"
 send(type="command_result",name="new",ok=True)
-assert read() == {"type":"goal","text":"Открой Spotify"}
+goal=read()
+if goal.get("text")=="Cancel me":
+    send(type="stream_chunk",text="Running")
+    assert read()["type"]=="cancel"
+    sys.exit(0)
+assert goal == {"type":"goal","text":"Открой Spotify"}
 send(type="reasoning_start")
 send(type="reasoning_chunk",text="Проверю, запущено ли приложение.")
 send(type="reasoning_commit", duration_seconds=1.2)
@@ -96,22 +107,38 @@ send(type="turn_end")
 assert read()["text"]=="Посмотри на окно"
 send(type="input_request",kind="confirm",request_id="grant",title="Dive")
 assert read()=={"request_id":"grant","approved":True}
+send(type="input_request",kind="text",request_id="target",purpose="dive",
+     body=json.dumps({"tool":"target","params":{}}))
+target=json.loads(read()["value"])
 send(type="input_request",kind="text",request_id="frame",purpose="dive",
-     body=json.dumps({"tool":"observe","params":{"question":"What is here?"}}))
+     body=json.dumps({"tool":"observe","params":{"target":target,"window":target["window"],"question":"What is here?"}}))
 frame=json.loads(read()["value"])
 assert frame["jpeg"]
 send(type="input_request",kind="text",request_id="click",purpose="dive",
-     body=json.dumps({"tool":"interact","params":{"window":frame["window"],"action":"click","x":250,"y":350}}))
+     body=json.dumps({"tool":"interact","params":{"target":target,"window":frame["window"],"action":"click","x":250,"y":350}}))
 assert json.loads(read()["value"])["sent"]
 send(type="final",message="Clicked")
 send(type="turn_end")
 assert read()["type"]=="cancel"
 """
     os.environ["KVIST_CORE_CMD"]=json.dumps([sys.executable,"-c",fake])
-    panel.entry.insert(0,"Открой Spotify")
+    panel.palette.resident=True
+    panel.entry.insert("1.0","Cancel me")
     panel.submit(None)
-    assert panel.draft=="Открой Spotify" and not panel.pointer and not panel.core
-    panel.palette.allow.invoke()
+    for _ in range(100):
+        pump(.02)
+        if panel.reply=="Running":
+            break
+    assert panel.busy and panel.reply=="Running"
+    old=panel.core.process
+    panel.palette.sheet.event_generate("<Button-1>", x=root.winfo_width()-30,y=30)
+    pump(.2)
+    assert old.wait(timeout=3)==0 and not panel.core and not root.winfo_viewable()
+    panel.palette.resident=False
+    panel.palette.show()
+    panel.entry.insert("1.0","Открой Spotify")
+    panel.submit(None)
+    assert panel.draft=="Открой Spotify" and not panel.pointer and panel.core
     for _ in range(100):
         pump(.02)
         if panel.reply=="Spotify открыт.":
@@ -121,8 +148,18 @@ assert read()["type"]=="cancel"
     assert root.winfo_height()>120
     box=panel.palette.content
     visible=[box.itemcget(i,"text") for i in box.find_withtag("content")]
-    assert "Проверю, запущено ли приложение." in visible
+    assert panel.palette.tail[0]=="Проверю, запущено ли приложение."
+    assert panel.entry.get("1.0","end-1c")==""
     assert "✓   Открыть Spotify" in visible and visible[-1]=="Spotify открыт."
+    panel.on_core(dict(type="reasoning_start"))
+    panel.on_core(dict(type="reasoning_chunk",text="A very long sentence about the open window. "*45))
+    pump(.2)
+    assert panel.palette.thought_base < 0
+    assert panel.palette.thought.winfo_height()==6*panel.palette.thought_line
+    stable=panel.palette.content.winfo_rooty()
+    panel.on_core(dict(type="reasoning_chunk",text=" Last word."*30,append=True))
+    pump(.2)
+    assert panel.palette.content.winfo_rooty()==stable
     panel.core.send(type="continue_test")
     pump(.25)
     assert panel.palette.status_text=="Spotify открыт." and not panel.pointer
@@ -135,13 +172,7 @@ assert read()["type"]=="cancel"
     pump(.25)
     assert panel.question["kind"]=="confirm"
     panel.palette.allow.invoke()
-    pump(.3)
-    assert panel.question["request_id"]=="frame"
-    panel.palette.allow.invoke()
-    pump(.4)
-    assert panel.pending[0]=="click"
-    panel.confirm.invoke()
-    pump(.4)
+    pump(1.7)
     assert panel.reply=="Clicked" and not panel.busy, panel.palette.status_text
     worker=panel.core.process
     assert panel.pointer
@@ -181,6 +212,8 @@ assert read()["type"]=="cancel"
     pump(.4)
     panel.command("zoom 7")
     panel.command("click")
+    pump(.1)
+    panel.palette.hide()
     pump(.1)
     pill = panel.overlay.windows[-1]
     x("mousemove", pill.winfo_rootx()+133, pill.winfo_rooty()+12, "click", 1)

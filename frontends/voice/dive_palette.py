@@ -32,9 +32,9 @@ def rounded(conn, widget, radius, size=None):
     if not conn.has_extension("SHAPE"):
         return
     widget.update_idletasks()
-    window = (
-        conn.create_resource_object("window", widget.winfo_id()).query_tree().parent
-    )
+    window = conn.create_resource_object("window", widget.winfo_id())
+    if widget is widget.winfo_toplevel():
+        window = window.query_tree().parent
     w, h = size or (widget.winfo_width(), widget.winfo_height())
     rows = [(0, radius, w, h - 2 * radius)] if h > 2 * radius else []
     for y in range(radius):
@@ -71,9 +71,6 @@ def icon(kind, size=32):
     if kind == "stop":
         draw.ellipse((10, 10, 118, 118), outline=INK, width=7)
         draw.rounded_rectangle((44, 44, 84, 84), 5, fill=INK)
-    elif kind == "search":
-        draw.ellipse((17, 17, 88, 88), outline=INK, width=10)
-        draw.line((78, 78, 110, 110), fill=INK, width=11)
     else:
         draw.rounded_rectangle((48, 22, 80, 76), 16, outline=INK, width=7)
         draw.arc((33, 32, 95, 94), 0, 180, fill=INK, width=7)
@@ -103,7 +100,10 @@ class Palette:
         self.desktop = self.workspace()
         self.previous_focus = None
         self.logo = emblem(24)
-        self.search = icon("search", 28)
+        self.header = 60
+        self.thought_timer = None
+        self.tail = None
+        self.edit_timer = None
         self.stop_icon = icon("stop", 28)
         self.audio = icon("mic", 28)
         self.backdrop = self.surface = None
@@ -127,33 +127,40 @@ class Palette:
         self.mic = self.sheet.create_text(
             0, 30, anchor="e", fill=ACCENT, font=("Sans", -12)
         )
-        app.entry = tk.Entry(
+        self.input_font = Font(family="Sans", size=-19)
+        self.line = self.input_font.metrics("linespace")
+        self.thought_font = Font(family="Sans", size=-14)
+        self.thought_line = self.thought_font.metrics("linespace")
+        self.thought = tk.Canvas(root, highlightthickness=0, bg=BG)
+        app.entry = tk.Text(
             root,
-            font=("Sans", -19),
+            font=self.input_font,
+            wrap="word",
+            height=1,
+            padx=0,
+            pady=0,
+            undo=True,
+            autoseparators=True,
             bg=BG,
             fg=INK,
-            insertbackground=ACCENT,
+            insertbackground=INK,
             bd=0,
             highlightthickness=0,
             selectbackground="#686664",
         )
-        self.input_font = Font(family="Sans", size=-19)
         self.prompt = tr("Ask Kvist anything…", "Попросите Квист о чём-нибудь…")
-        self.hint = self.sheet.create_text(
-            58,
-            30,
-            anchor="w",
-            text=self.prompt,
-            font=self.input_font,
-            fill="#eceae7",
-        )
-        self.empty = True
-        self.input = tk.StringVar()
-        app.entry.configure(textvariable=self.input)
-        self.input.trace_add("write", self.placeholder)
-        app.entry.bind("<Return>", app.submit)
+        app.entry.bind("<<Modified>>", self.edited)
+        app.entry.bind("<Return>", self.send)
+        app.entry.bind("<Shift-Return>", lambda _: None)
+        app.entry.bind("<Control-Return>", lambda _: (app.execute(), "break")[1])
+        app.entry.bind("<Tab>", lambda _: "break")
+        for number, amount in ((4, -2), (5, 2)):
+            app.entry.bind(
+                f"<Button-{number}>", lambda _, n=amount: self.scroll_entry(n)
+            )
         # Tk entries have opaque backgrounds. Keep native editing and let
         # pointer events pass through a painted copy of the field.
+        self.paint_timer = None
         self.field = None
         if self.conn.has_extension("SHAPE"):
             self.field = tk.Canvas(app.entry, highlightthickness=0, bd=0)
@@ -168,7 +175,7 @@ class Palette:
                 "<<Selection>>",
             ):
                 app.entry.bind(sequence, self.redraw_entry, add="+")
-            app.entry.configure(xscrollcommand=self.redraw_entry)
+            app.entry.configure(yscrollcommand=self.redraw_entry)
         app.canvas = tk.Canvas(root, width=400, height=245, bg=BG, highlightthickness=0)
         app.canvas.bind("<Button-1>", app.point)
         self.status_text = ""
@@ -210,26 +217,31 @@ class Palette:
             cursor="hand2",
         )
         root.bind("<Escape>", lambda _: self.dismiss())
-        root.bind("<ButtonPress-1>", self.outside, add="+")
-        root.bind("<Control-Return>", lambda _: app.execute())
+        for button in (self.allow, self.deny, app.confirm):
+            button.configure(activebackground="#cdcac6", activeforeground=BG)
+            button.bind("<Map>", lambda event: rounded(self.conn, event.widget, 14))
+        root.bind("<Mod4-space>", self.fold)
+        root.bind("<Control-comma>", self.toggle_menu)
+        root.bind("<Button-3>", self.toggle_menu)
         root.bind("<Control-g>", lambda _: self.toggle_grid())
         root.protocol("WM_DELETE_WINDOW", app.close)
         if not self.resident:
             self.show()
 
+    def toggle_menu(self, event):
+        self.menu = not self.menu
+        self.layout()
+        return "break"
+
     def click(self, event):
-        if event.y >= 60:
+        if event.y >= self.header:
             return
-        if event.x < 52:
-            self.menu = not self.menu
-            self.layout()
-        elif event.x > self.width - 52:
-            if self.app.busy:
-                self.app.stop()
-            else:
-                self.app.microphone()
-        else:
+        if event.x <= self.width - 52:
             self.app.entry.focus_force()
+        elif self.app.busy:
+            self.app.stop()
+        else:
+            self.app.microphone()
 
     def wheel(self, delta):
         self.scroll = min(self.overflow, max(0, self.scroll + delta))
@@ -274,7 +286,8 @@ class Palette:
             self.app.stop()
         elif self.resident:
             self.app.clear()
-            self.app.entry.delete(0, "end")
+            self.app.entry.delete("1.0", "end")
+            self.app.entry.edit_reset()
             self.set_status("")
             self.hide()
         else:
@@ -312,66 +325,108 @@ class Palette:
         self.conn.flush()
 
     def redraw_entry(self, *_):
-        if self.field and self.surface:
-            self.root.after_idle(self.paint_entry)
+        if self.field and self.surface and not self.paint_timer:
+            self.paint_timer = self.root.after_idle(self.paint_entry)
+
+    def send(self, event):
+        self.app.submit(event)
+        return "break"
+
+    def scroll_entry(self, lines):
+        entry = self.app.entry
+        if entry.yview() != (0.0, 1.0):
+            entry.yview_scroll(lines, "units")
+            return "break"
+
+    def edited(self, event):
+        entry = self.app.entry
+        if not entry.edit_modified():
+            return
+        entry.edit_modified(False)
+        if self.surface and not self.edit_timer:
+            self.edit_timer = self.root.after_idle(self.reflow)
+
+    def reflow(self):
+        self.edit_timer = None
+        if not self.surface:
+            return
+        entry = self.app.entry
+        entry.see("insert")
+        self.layout()
+        self.paint_entry()
 
     def paint_entry(self):
+        if self.paint_timer:
+            self.root.after_cancel(self.paint_timer)
+            self.paint_timer = None
         if not self.field or not self.surface:
             return
         entry = self.app.entry
         field = self.field
         field.delete("all")
-        field.create_image(-52, -15, image=self.surface, anchor="nw")
-        first = entry.index("@0")
-        last = entry.index(f"@{entry.winfo_width()}") + 1
-        value = entry.get()[first:last]
-
-        def offset(index):
-            count = max(0, entry.index(index) - first)
-            return self.input_font.measure(value[:count])
-
-        if entry.selection_present():
-            field.create_rectangle(
-                offset("sel.first"),
-                2,
-                offset("sel.last"),
-                28,
-                fill="#696f80",
-                outline="",
+        field.create_image(-22, -self.top, image=self.surface, anchor="nw")
+        if entry.compare("end-1c", "==", "1.0"):
+            field.create_text(
+                6,
+                self.line // 2,
+                text=self.prompt,
+                anchor="w",
+                font=self.input_font,
+                fill="#e6e4e2",
             )
-        field.create_text(0, 15, anchor="w", text=value, font=self.input_font, fill=INK)
-        cursor = offset("insert")
-        field.create_line(cursor, 4, cursor, 26, width=2, fill=INK)
-
-    def placeholder(self, *_):
-        self.redraw_entry()
-        empty = not self.input.get()
-        if empty != self.empty:
-            self.empty = empty
-            if self.surface:
-                self.place_entry()
-
-    def prompt_text(self):
-        if self.app.question or not self.app.busy:
-            return self.prompt
-        value = self.app.activity.goal or self.app.draft or self.prompt
-        value = " ".join(value[:160].split())
-        if self.input_font.measure(value) <= self.width - 134:
-            return value
-        while value and self.input_font.measure(value + "…") > self.width - 134:
-            value = value[:-1]
-        return value + "…"
+        index = entry.index("@0,0")
+        selection = entry.tag_ranges("sel")
+        for _ in range(7):
+            info = entry.dlineinfo(index)
+            if not info:
+                break
+            x, y, _, height, _ = info
+            end = entry.index(index + " display lineend")
+            if (
+                selection
+                and entry.compare(selection[0], "<", end)
+                and entry.compare(selection[1], ">", index)
+            ):
+                left = 0
+                if entry.compare(selection[0], ">", index):
+                    left = entry.bbox(selection[0])[0]
+                right = (
+                    entry.winfo_width()
+                    if entry.compare(selection[1], ">=", end)
+                    else entry.bbox(selection[1])[0]
+                )
+                field.create_rectangle(
+                    left, y, right, y + height, fill="#636b7f", outline=""
+                )
+            field.create_text(
+                x,
+                y + height // 2,
+                anchor="w",
+                text=entry.get(index, end),
+                font=self.input_font,
+                fill=INK,
+            )
+            index = entry.index(index + " +1 display lines")
+            if entry.compare(index, ">=", "end"):
+                break
+        cursor = entry.bbox("insert")
+        if cursor:
+            x, y, _, height = cursor
+            field.create_line(x + 1, y + 1, x + 1, y + height - 1, width=2, fill=INK)
+        first, last = entry.yview()
+        if last - first < 0.999:
+            h = entry.winfo_height()
+            x = entry.winfo_width() - 2
+            field.create_line(x, first * h, x, last * h, width=2, fill=DIM)
 
     def place_entry(self):
-        self.sheet.itemconfigure(self.hint, text=self.prompt_text())
-        self.sheet.itemconfigure(self.hint, state="normal" if self.empty else "hidden")
-        self.app.entry.place(
-            x=52,
-            y=30,
-            anchor="w",
-            width=2 if self.empty else self.width - 124,
-            height=30,
-        )
+        entry = self.app.entry
+        count = entry.count("1.0", "end-1c", "displaylines")
+        rows = min(6, 1 + (count[0] if count else 0))
+        self.header = 60 + self.line * (rows - 1)
+        self.top = (60 - self.line) // 2
+        entry.place(x=22, y=self.top, width=self.width - 92, height=rows * self.line)
+        self.redraw_entry()
 
     def key(self, fd, _mask):
         if not os.read(fd, 1):
@@ -380,15 +435,10 @@ class Palette:
         if not self.root.winfo_viewable():
             self.show()
 
-    def outside(self, event):
-        if not self.app.overlay:
-            return
-        pill = self.app.overlay.windows[-1]
-        px = event.x_root - pill.winfo_rootx()
-        py = event.y_root - pill.winfo_rooty()
-        if 0 <= py < pill.winfo_height() and 0 <= px < pill.winfo_width():
-            if px >= 100:
-                self.app.stop()
+    def fold(self, event):
+        if self.app.overlay and not self.app.question:
+            self.hide()
+        return "break"
 
     def hide(self):
         if self.render:
@@ -397,6 +447,10 @@ class Palette:
         if self.animation:
             self.root.after_cancel(self.animation)
             self.animation = None
+        if self.thought_timer:
+            self.root.after_cancel(self.thought_timer)
+            self.thought_timer = None
+        self.tail = None
         self.root.attributes("-alpha", 1)
         self.root.grab_release()
         if self.previous_focus is not None and self.root.winfo_viewable():
@@ -412,6 +466,9 @@ class Palette:
         self.menu = False
         self.backdrop = self.surface = None
         self.root.withdraw()
+        if self.app.overlay:
+            self.app.overlay.windows[-1].deiconify()
+            self.app.overlay.windows[-1].lift()
         self.root.update_idletasks()
 
     def toggle(self):
@@ -472,7 +529,7 @@ class Palette:
         self.root.lift()
         self.root.update_idletasks()
         if self.app.overlay:
-            self.app.overlay.windows[-1].lift()
+            self.app.overlay.windows[-1].withdraw()
         self.app.entry.focus_force()
         if opening:
             self.animate(monotonic(), self.height, True)
@@ -534,10 +591,13 @@ class Palette:
         draw.rounded_rectangle(
             (0, 0, w - 1, h - 1), radius, outline=(255, 255, 255, 95)
         )
-        if h > 60:
-            draw.line((19, 59, w - 19, 59), fill=(255, 255, 255, 47))
+        if h > self.header:
+            draw.line(
+                (19, self.header - 1, w - 19, self.header - 1), fill=(255, 255, 255, 47)
+            )
         self.surface = ImageTk.PhotoImage(img)
         self.paint_entry()
+        self.paint_thought_bg()
         self.content.delete("glass")
         self.content.create_image(
             -5, -self.content_y, image=self.surface, anchor="nw", tags="glass"
@@ -561,27 +621,25 @@ class Palette:
         self.render = None
         if self.root.winfo_viewable():
             self.layout()
-        elif not self.app.typing:
+        elif not self.app.typing and not self.app.overlay:
             self.show()
 
     def decision(self):
         app = self.app
         if app.requesting_live:
             return self.tr("Enable Vision", "Включить Vision"), app.allow_live
-        if app.draft and not app.busy:
-            return self.tr("Send to Kvist", "Отправить в Kvist"), lambda: app.guarded(
-                app.connect
-            )
-        if not app.question:
-            return None
-        if app.question.get("purpose") == "dive":
-            if not app.pending and not app.typing:
-                return self.tr("Share frame", "Передать кадр"), lambda: app.guarded(
-                    app.share_frame
-                )
-        elif app.question["kind"] == "confirm":
+        if app.question and app.question["kind"] == "confirm":
             return self.tr("Allow", "Разрешить"), lambda: app.guarded(app.respond, True)
         return None
+
+    def step_label(self, text):
+        name = text.split()[-1] if text.strip() else ""
+        return {
+            "dive.observe": self.tr("Inspecting the window", "Просмотр окна"),
+            "dive.interact": self.tr("Window input", "Действие в окне"),
+            "dive.windows": self.tr("Checking open windows", "Поиск окна"),
+            "dive.focus": self.tr("Switching windows", "Переключение окна"),
+        }.get(name, text)
 
     def lines(self):
         app = self.app
@@ -589,25 +647,24 @@ class Palette:
             app.question or app.pending or app.draft or self.grid or app.requesting_live
         ):
             for row in app.activity.rows:
-                if row.kind == "thought":
-                    label = self.tr("Reasoning", "Рассуждения")
-                    if row.duration is not None:
-                        label += self.tr(
-                            f" · {row.duration:.1f} s", f" · {row.duration:.1f} с"
-                        )
-                    yield label, 13, INK
-                    if row.text:
-                        yield row.text, 14, DIM
-                else:
+                if row.kind != "thought":
                     mark = {"step": "…", "done": "✓", "failed": "×"}[row.kind]
                     yield (
-                        f"{mark}   {row.text}",
+                        f"{mark}   {self.step_label(row.text)}",
                         14,
                         INK if row.kind != "failed" else "#ffd0bf",
                     )
+        if app.question and app.question["kind"] == "confirm":
+            title, _, body = self.status_text.partition("\n")
+            yield title, 18, INK
+            if body:
+                yield body, 15, "#eceae8"
+            return
         if app.description:
             yield app.description, 14, DIM
-        if self.status_text:
+        if self.status_text and not (
+            self.tail and self.status_text == self.tr("Thinking…", "Думаю…")
+        ):
             yield self.status_text, 16, INK
 
     def position_text(self):
@@ -623,7 +680,7 @@ class Palette:
         self.place_entry()
         self.sheet.coords(self.mic, w - 55, 30)
         self.sheet.delete("icons")
-        self.sheet.create_image(29, 30, image=self.search, tags="icons")
+
         self.sheet.create_image(
             w - 30, 30, image=self.stop_icon if app.busy else self.audio, tags="icons"
         )
@@ -634,7 +691,7 @@ class Palette:
         )
         for widget in (self.bar, app.canvas, app.confirm, self.allow, self.deny):
             widget.place_forget()
-        y = 60
+        y = self.header
         for widget, visible in (
             (self.bar, self.menu),
             (app.canvas, self.grid and app.window),
@@ -653,11 +710,78 @@ class Palette:
             buttons.append(self.allow)
         if app.pending:
             buttons.append(app.confirm)
-        if app.question and (
-            app.question["kind"] == "confirm" or app.question.get("purpose") == "dive"
-        ):
+        if app.question and app.question["kind"] == "confirm":
             buttons.append(self.deny)
         return buttons
+
+    def paint_thought_bg(self):
+        if self.surface and self.tail:
+            self.thought.delete("glass")
+            self.thought.create_image(
+                -22, -self.thought_y, image=self.surface, anchor="nw", tags="glass"
+            )
+            self.thought.tag_lower("glass")
+
+    def roll(self, start):
+        t = min(1, (monotonic() - start) / 0.13)
+        self.roll_offset = offset = round(self.thought_line * (1 - t) ** 3)
+        self.thought.coords("text", 0, self.thought_base + offset)
+        self.thought_timer = (
+            self.root.after(self.frame_ms, self.roll, start) if t < 1 else None
+        )
+
+    def place_thought(self, y):
+        app = self.app
+        row = next(
+            (r for r in reversed(app.activity.rows) if r.kind == "thought" and r.text),
+            None,
+        )
+        if (
+            not row
+            or not row.text
+            or app.question
+            or app.pending
+            or self.grid
+            or app.requesting_live
+        ):
+            self.thought.place_forget()
+            self.tail = None
+            return y
+        self.thought_y = y + 12
+        n = self.thought_line
+        height = 6 * n
+        self.thought.place(x=22, y=self.thought_y, width=self.width - 44, height=height)
+        prev = self.tail
+        self.tail = (row.text, self.width, y)
+        if prev == self.tail:
+            return self.thought_y + height
+        self.paint_thought_bg()
+        c = self.thought
+        c.delete("text")
+        c.create_text(
+            0,
+            0,
+            text=row.text,
+            width=self.width - 48,
+            anchor="nw",
+            font=self.thought_font,
+            fill="#d0cecc",
+            tags="text",
+        )
+        # Tk wraps the text itself. Clip to six actual display lines.
+        line = self.thought_font.metrics("linespace")
+        count = round((c.bbox("text")[3] - 1) / line)
+        self.thought_base = -max(0, count - 6) * line
+        if prev and self.thought_base < self.old_base:
+            if self.thought_timer:
+                self.root.after_cancel(self.thought_timer)
+            self.roll(monotonic())
+        elif not self.thought_timer:
+            c.coords("text", 0, self.thought_base)
+        else:
+            c.coords("text", 0, self.thought_base + self.roll_offset)
+        self.old_base = self.thought_base
+        return self.thought_y + height
 
     def place_content(self, y, space):
         w = self.width
@@ -696,11 +820,17 @@ class Palette:
         y = self.place_header()
         buttons = self.actions()
         space = 46 if buttons else 0
+        y = self.place_thought(y)
         y = self.place_content(y, space)
         for i, button in enumerate(buttons):
-            width = (self.width - 44) // len(buttons)
-            button.place(x=22 + i * width, y=y + 12, width=width - 4, height=34)
-        goal = y + space + (18 if y > 60 else 0)
+            width = min(195, (self.width - 44) // len(buttons))
+            button.place(
+                x=self.width - 20 - (i + 1) * width,
+                y=y + 12,
+                width=width - 7,
+                height=34,
+            )
+        goal = y + space + (18 if y > self.header else 0)
         if self.surface and self.goal == goal:
             return
         self.goal = goal

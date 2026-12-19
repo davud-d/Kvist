@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "dive",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "plugin_api": 1,
   "kind": "tools",
   "name": {
@@ -20,7 +20,7 @@
   "source": {
     "origin": "bundled",
     "author": "Kvist",
-    "revision": "0.1.0"
+    "revision": "0.2.1"
   },
   "capabilities": {
     "required": [
@@ -34,7 +34,7 @@
       },
       {
         "name": "host.dive",
-        "reason": "to share a reviewed application window with Vision and send individually confirmed pointer and keyboard input"
+        "reason": "to share a selected window with Vision and send pointer and keyboard input subject to Kvist permissions"
       }
     ]
   },
@@ -177,7 +177,7 @@
     },
     {
       "name": "interact",
-      "summary": "One reviewed input in the observed window. Click takes x,y. Type takes text.",
+      "summary": "One input in the observed window. Click takes x,y. Type takes text. Key takes a listed shortcut. Paste takes literal text, including TSV or paragraphs, only with a free clipboard.",
       "readonly": false,
       "parameters": {
         "type": "object",
@@ -197,7 +197,9 @@
               "next_tab",
               "previous_tab",
               "tab",
-              "undo"
+              "undo",
+              "key",
+              "paste"
             ]
           },
           "x": {
@@ -213,6 +215,59 @@
           "text": {
             "type": "string",
             "maxLength": 500
+          },
+          "key": {
+            "type": "string",
+            "enum": [
+              "Return",
+              "Escape",
+              "Tab",
+              "BackSpace",
+              "Delete",
+              "Home",
+              "End",
+              "Left",
+              "Right",
+              "Up",
+              "Down",
+              "F2",
+              "F4",
+              "F5",
+              "F12",
+              "space",
+              "Shift+Tab",
+              "ctrl+a",
+              "ctrl+b",
+              "ctrl+c",
+              "ctrl+d",
+              "ctrl+e",
+              "ctrl+i",
+              "ctrl+k",
+              "ctrl+l",
+              "ctrl+m",
+              "ctrl+n",
+              "ctrl+o",
+              "ctrl+s",
+              "ctrl+u",
+              "ctrl+v",
+              "ctrl+x",
+              "ctrl+y",
+              "ctrl+z",
+              "ctrl+Home",
+              "ctrl+End",
+              "ctrl+Return",
+              "ctrl+shift+s",
+              "ctrl+shift+n",
+              "shift+Right",
+              "shift+Left",
+              "shift+Down",
+              "shift+Up",
+              "Alt+Down",
+              "Alt+Up",
+              "Alt+Left",
+              "Alt+Right",
+              "Alt+Return"
+            ]
           }
         },
         "required": [

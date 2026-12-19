@@ -89,12 +89,11 @@ class DiveTest(unittest.TestCase):
             dive.Dive.apply(Mock(), "key", "Tab", -1)
         x.assert_not_called()
 
-    @patch("dive.geometry", return_value="moved")
     @patch("dive.x")
-    def test_moved(self, x, geometry):
+    def test_moved(self, x):
         with self.assertRaises(ValueError):
             dive.Dive.apply(Mock(), "type", "hello", float("inf"))
-        self.assertEqual(x.call_count, 2)
+        x.assert_not_called()
 
     def test_changed_preview(self):
         panel = Mock(
@@ -154,7 +153,7 @@ class DiveTest(unittest.TestCase):
         self.assertEqual(thread.call_count, 2)
 
     def test_hidden_target_stops_before_capture(self):
-        panel = Mock(next_check=0)
+        panel = Mock(next_check=0,core=None)
         panel.palette.workspace_changed.return_value = False
         panel.pointer.visible.return_value = False
         dive.Dive.watch(panel)

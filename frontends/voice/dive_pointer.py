@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from PIL import Image
+from dive_cursor import Cursor
 from Xlib.ext import composite
 
 # Import the same motion generator as the browser MCP from the checkout.
@@ -47,7 +48,7 @@ class SetPointer(rq.Request):
 class Pointer:
     def __init__(self):
         self.conn = display.Display()
-        self.device = None
+        self.device = self.cursor = None
         self.name = "Kvist-" + secrets.token_hex(5)
         self.root = self.conn.screen().root
 
@@ -82,27 +83,11 @@ class Pointer:
             raise OSError("XI2")
         self.request(SetPointer, window=0, device=self.device)
 
-    def make_cursor(self):
-        # Keep the hot spot at the tip, with a dark outline for light surfaces.
-        arrow = [(2, 2), (23, 17), (14, 17), (19, 27), (14, 29), (9, 19), (2, 26)]
-        source = self.root.create_pixmap(28, 32, 1)
-        mask = self.root.create_pixmap(28, 32, 1)
-        gc = source.create_gc(foreground=0, line_width=3, join_style=X.JoinRound)
-        for layer in (mask, source):
-            layer.fill_rectangle(gc, 0, 0, 28, 32)
-        gc.change(foreground=1)
-        for layer in (mask, source):
-            layer.fill_poly(gc, X.Complex, X.CoordModeOrigin, arrow)
-        mask.poly_line(gc, X.CoordModeOrigin, arrow + [arrow[0]])
-        return source.create_cursor(
-            mask, (65535, 49920, 33792), (5500, 4800, 4400), 2, 2
-        )
-
     def attach(self, window, bounds):
         self.client = self.conn.create_resource_object("window", int(window))
-        cursor = self.make_cursor()
+        self.cursor = Cursor()
         self.request(
-            ChangeCursor, window=int(window), cursor=cursor.id, device=self.device
+            ChangeCursor, window=int(window), cursor=self.cursor.id, device=self.device
         )
         self.bounds = bounds
         self.move(bounds.center())
@@ -121,13 +106,13 @@ class Pointer:
         if self.composite:
             x = region.x - self.bounds.x + left
             y = region.y - self.bounds.y + top
-            return self.snapshot().crop((x, y, x + w, y + h)).tobytes()
+            return self.snapshot((x, y, w, h)).tobytes()
         data = self.root.get_image(
             region.x + left, region.y + top, w, h, X.ZPixmap, 0xFFFFFFFF
         )
         return Image.frombytes("RGB", (w, h), data.data, "raw", "BGRX").tobytes()
 
-    def snapshot(self):
+    def snapshot(self, rect=None):
         if not self.conn.has_extension("Composite"):
             raise OSError("Composite")
         if not self.composite:
@@ -142,13 +127,21 @@ class Pointer:
             self.composite = True
         pixmap = self.client.composite_name_window_pixmap()
         try:
-            w, h = self.bounds.w, self.bounds.h
-            data = pixmap.get_image(0, 0, w, h, X.ZPixmap, 0xFFFFFFFF)
+            x, y, w, h = rect or (0, 0, self.bounds.w, self.bounds.h)
+            data = pixmap.get_image(x, y, w, h, X.ZPixmap, 0xFFFFFFFF)
             if data.depth not in (24, 32):
                 raise OSError("depth")
             return Image.frombytes("RGB", (w, h), data.data, "raw", "BGRX")
         finally:
             pixmap.free()
+
+    def focused(self, display):
+        node = display.get_input_focus().focus
+        while hasattr(node, "id") and node.id != self.root.id:
+            if node.id == self.client.id:
+                return True
+            node = node.query_tree().parent
+        return False
 
     def visible(self):
         geo = self.client.get_geometry()
@@ -161,7 +154,7 @@ class Pointer:
             geo.height,
         ) == (b.x, b.y, b.w, b.h)
 
-    def glide(self, root, end, valid):
+    def glide(self, root, end, valid, done=None):
         b = self.bounds
         points = [self.position, *motion.path(self.position, end)]
         start = monotonic()
@@ -172,6 +165,8 @@ class Pointer:
             progress = (monotonic() - start) * 1000 / motion.STEP_MS
             if progress >= len(points) - 1:
                 self.move(end)
+                if done:
+                    done()
                 return
             index = int(progress)
             fraction = progress - index
@@ -223,6 +218,8 @@ class Pointer:
                 self.request(Hierarchy, count=1, change=change)
         finally:
             self.conn.close()
+            if self.cursor:
+                self.cursor.close()
 
 
 class ChangeCursor(rq.Request):

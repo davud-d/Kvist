@@ -641,6 +641,9 @@ def test_dive_is_a_tool_of_the_normal_agent_loop(agent_factory, registry, monkey
     requests = []
 
     def request(tool, args):
+        if tool == "target":
+            return json.dumps({"window": "42", "title": "Editor"})
+        assert args.pop("target") == {"window": "42", "title": "Editor"}
         requests.append((tool, args))
         if tool == "observe":
             return json.dumps({"jpeg": "YWJj", "window": "42"})
@@ -658,8 +661,42 @@ def test_dive_is_a_tool_of_the_normal_agent_loop(agent_factory, registry, monkey
         "Sent the click.",
     ])
     agent._run_loop("Click Save", start_step=1)
-    assert requests == [("observe", {"question": "Where is Save?"}), ("interact", click)]
+    assert requests == [("observe", {"question": "Where is Save?", "window": "42"}), ("interact", click)]
     observe, interact = [row["feedback"] for row in _feedback(agent, "skill_call")]
     assert observe["data"]["result"]["text"] == "Save at 400,600"
     assert "jpeg" not in json.dumps(observe)
     assert interact["data"]["result"] == {"window": "42", "sent": True}
+
+
+@pytest.mark.parametrize("verdict,manual,sent", [("allow", False, True), ("deny", False, False),
+                                                  ("unsure", True, True)])
+def test_dive_uses_common_gate(agent_factory, verdict, manual, sent):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from kernel.plugins.services import CoreServices, ServiceError
+    from kernel.sandbox.auto_approval import Verdict
+
+    agent, ui = _agent(agent_factory)
+    agent.config.dive_mode = True
+    classifier = Mock()
+    classifier.request.return_value = "Enter a label in Calc"
+    classifier.classify.return_value = [Verdict(verdict, "test")]
+    gate = agent.executor.set_auto_approval(classifier)
+    gate._inner.confirm = Mock(return_value=True)
+    service = CoreServices(agent, agent.skills)
+    service._dive_observation = ("run", "42")
+    call = SimpleNamespace(skill=SimpleNamespace(id="dive"), tool=SimpleNamespace(name="interact"), run_id="run")
+    ui.dive_request = Mock(side_effect=[json.dumps({"window": "42", "title": "Calc"}), '{"sent":true}'])
+    params = {"window": "42", "action": "type", "text": "January"}
+    if sent:
+        assert service._host_interact(call, params)["sent"]
+    else:
+        with pytest.raises(ServiceError, match="test"):
+            service._host_interact(call, params)
+    assert gate._inner.confirm.call_count == int(manual)
+    assert ui.dive_request.call_count == 1 + int(sent)
+    subject = classifier.classify.call_args.args[0][0].subject
+    assert "Calc" in subject and "January" in subject
+    with pytest.raises(ServiceError, match="Observe"):
+        service._host_interact(call, params)
+    classifier.classify.assert_called_once()

@@ -6,7 +6,7 @@
   "debugging": {"version": "0.1.1", "digest": "sha256:c28200aee55f0a6549b63b8fbe43628b90bced39865fdbfaa694ac0f28a3f4cd"},
   "design": {"version": "0.2.0", "digest": "sha256:f3b94c916673aba9738d6c4a98753b39b0b2951272d4557b5f25c84afd28825a"},
   "desktop": {"version": "0.2.2", "digest": "sha256:733606961b9bbe698c1a1ba5251b74cff57ab47ee79d11abfd33eae909a23f5c"},
-  "dive": {"version": "0.1.0", "digest": "sha256:8cedd9ab0f88793cf6b6356d55d3521506400f271c7fd46e9934ddf732b42c21"},
+  "dive": {"version": "0.2.1", "digest": "sha256:8d12e013ebf0fe9b90a15797216a8514588156b186f635325e3d1e934baf26d0"},
   "documents": {"version": "0.1.1", "digest": "sha256:ea2179111f836b3dc23b6f8e749de5b54b6d56ffd46d8b0b9c45846514921eba"},
   "gmail": {"version": "0.4.0", "digest": "sha256:8d091b814822d155b46b3d600c5e5ad946218dc8be309f469c65b6869273736b"},
   "kvist_docs": {"version": "0.1.23", "digest": "sha256:2af2376ed51534df3aae06d06637286b5bf26856ce38848d30450d0be2b3dd26"},
