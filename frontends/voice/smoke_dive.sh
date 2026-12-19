@@ -59,8 +59,8 @@ def visible():
         return conn.create_resource_object("window", int(data))
 
 
-def bounds():
-    region = layer.shape_get_rectangles(shape.SK.Input).rectangles
+def bounds(kind=shape.SK.Input):
+    region = layer.shape_get_rectangles(kind).rectangles
     if not region:
         return (0, 0, 0, 0)
     pos = root.translate_coords(layer, 0, 0)
@@ -74,7 +74,9 @@ def bounds():
 
 def settled():
     time.sleep(0.36)
-    return bounds()
+    box = bounds()
+    assert bounds(shape.SK.Bounding) == box, (bounds(shape.SK.Bounding), box)
+    return box
 
 
 def opened():

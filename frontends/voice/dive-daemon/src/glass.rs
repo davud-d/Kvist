@@ -107,17 +107,7 @@ fn frost(mut rgb: Vec<[u8; 3]>, w: usize, h: usize) -> Vec<u8> {
         .collect()
 }
 
-pub fn paint(c: &Context, b: Rect, r: f64, bg: Option<&Pixbuf>, composite: bool) {
-    if composite {
-        for i in (1..=22).rev() {
-            let d = i as f64;
-            let mut layer = b.grow(d);
-            layer.y += 5.;
-            layer.rounded(c, r + d);
-            c.set_source_rgba(0., 0., 0., 0.031 * (1. - d / 23.));
-            c.fill().unwrap();
-        }
-    }
+pub fn paint(c: &Context, b: Rect, r: f64, bg: Option<&Pixbuf>) {
     c.save().unwrap();
     b.rounded(c, r);
     c.clip();
@@ -158,5 +148,20 @@ mod tests {
         assert!(out[0] > out[60] && out[60] > out[117]);
         assert!(out[2] < out[62] && out[62] < out[119]);
         assert!(frost(vec![[255; 3]], 1, 1)[0] < 96);
+    }
+
+    #[test]
+    fn region_matches_panel_bounds_and_clips_corners() {
+        let r = Rect::new(24., 26., 640., 64.);
+        let area = r.region(32.);
+        let ext = RectangleInt::new(0, 0, 0, 0);
+        area.extents(&ext);
+        assert_eq!(
+            (ext.x(), ext.y(), ext.width(), ext.height()),
+            (24, 26, 640, 64)
+        );
+        assert!(!area.contains_point(24, 26));
+        assert!(!area.contains_point(663, 89));
+        assert!(area.contains_point(344, 58));
     }
 }

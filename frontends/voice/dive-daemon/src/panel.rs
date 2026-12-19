@@ -27,7 +27,6 @@ struct View {
     preview: Option<Pixbuf>,
     width: i32,
     height: i32,
-    composited: bool,
     w: Tween,
     h: Tween,
     enter: Tween,
@@ -412,7 +411,6 @@ impl Panel {
                     .max(0)
                     .min(monitor.height() - v.height)
             };
-        v.composited = gdk::Screen::default().unwrap().is_composited();
         v.glass = glass::backdrop(x, y, v.width, v.height);
         self.win.move_(x, y);
         self.fixed.set_size_request(v.width, v.height);
@@ -472,6 +470,9 @@ impl Panel {
             }
             self.layout(&mut v, now, opening);
             if opening {
+                self.win.realize();
+                let (b, r) = Self::frame(&v, now);
+                self.shape(&mut v, b, r);
                 self.win.show();
                 self.win.window().unwrap().raise();
             }
@@ -514,6 +515,7 @@ impl Panel {
             || v.h.running(now)
             || v.thought.extent.running(now)
             || v.enter.running(now)
+            || v.shape.0 != v.w.value(now).round() as i32
             || v.shape.1 != v.h.value(now).round() as i32
         {
             self.win.queue_draw();
@@ -661,6 +663,27 @@ impl Panel {
         }
     }
 
+    fn frame(v: &View, now: f64) -> (Rect, f64) {
+        let w = v.w.value(now).round();
+        let h = v.h.value(now).round();
+        let r = (h / 2.).min(32. - ((h - 64.) * 0.24).clamp(0., 8.));
+        let b = Rect::new(((v.width as f64 - w) / 2.).round(), 26., w, h);
+        (b, r)
+    }
+
+    fn shape(&self, v: &mut View, b: Rect, r: f64) {
+        let shape = (b.w as i32, b.h as i32, r.round() as i32);
+        if v.shape == shape {
+            return;
+        }
+        // Always clip the X11 bounding shape to the painted glass so compositors
+        // like picom do not blur or shadow the transparent window padding.
+        let area = b.region(r);
+        self.win.input_shape_combine_region(Some(&area));
+        self.win.shape_combine_region(Some(&area));
+        v.shape = shape;
+    }
+
     fn draw(&self, c: &Context) {
         let now = self.now();
         let mut v = self.view.borrow_mut();
@@ -672,26 +695,14 @@ impl Panel {
         if mode == Mode::Hidden {
             return;
         }
-        let w = v.w.value(now).round();
-        let h = v.h.value(now).round();
-        let r = (h / 2.).min(32. - ((h - 64.) * 0.24).clamp(0., 8.));
-        let b = Rect::new(((v.width as f64 - w) / 2.).round(), 26., w, h);
-        let shape = (w as i32, h as i32, r as i32);
-        if v.shape != shape {
-            let win = self.win.window().unwrap();
-            let area = b.region(r);
-            win.input_shape_combine_region(&area, 0, 0);
-            if !v.composited {
-                win.shape_combine_region(Some(&area), 0, 0);
-            }
-            v.shape = shape;
-        }
+        let (b, r) = Self::frame(&v, now);
+        self.shape(&mut v, b, r);
         c.save().unwrap();
         let progress = v.enter.value(now);
         if progress < 1. {
             c.push_group();
         }
-        glass::paint(c, b, r, v.glass.as_ref(), v.composited);
+        glass::paint(c, b, r, v.glass.as_ref());
         b.rounded(c, r);
         c.clip();
         let mut scene = Scene {
