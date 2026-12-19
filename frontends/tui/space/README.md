@@ -75,8 +75,9 @@ editing the text or pressing Esc takes that Enter back.
   the original reasoning.
 - **Writes on the fly**: while the model writes a `write_file` call, a black
   block grows under the call's row, showing the last ten lines of the file.
-  `append_file` shows the last three lines of the existing file grey on the
-  left and the appended lines green on the right. An edit with
+  `append_file` shows the last three lines of the existing file grey on both
+  sides above and below the appended lines green on the right, as if the
+  context were pushed apart for them. An edit with
   `replace_in_file` grows as a side-by-side diff as in OpenCode: what goes out
   on the left, what comes in on the right, three grey lines of the file above
   and below the change, and the right column filling in as the new side

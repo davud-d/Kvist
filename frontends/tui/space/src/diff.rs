@@ -159,6 +159,27 @@ pub fn diff_lines(old: &str, new: &str, first_line: usize, context: usize) -> Ve
     rows
 }
 
+/// Rows of an append: the tail of the existing file as grey context both
+/// above and below the added lines, as if the context were pushed apart for
+/// them.
+pub fn append_rows(before: &[String], content: &str) -> Vec<DiffRow> {
+    let added = lines_of(content);
+    if added.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = Vec::with_capacity(before.len() * 2 + added.len());
+    for text in before {
+        rows.push(DiffRow { kind: Kind::Ctx, text: text.clone(), old_no: None, new_no: None });
+    }
+    for text in added {
+        rows.push(DiffRow { kind: Kind::Add, text, old_no: None, new_no: None });
+    }
+    for text in before {
+        rows.push(DiffRow { kind: Kind::Ctx, text: text.clone(), old_no: None, new_no: None });
+    }
+    rows
+}
+
 /// Side-by-side: a run of removals sits opposite the run of additions that
 /// follows it, line for line; the shorter side is left empty.
 pub fn pair_rows(rows: &[DiffRow]) -> Vec<SplitRow> {
@@ -248,6 +269,14 @@ mod tests {
         let show = |row: Option<usize>| row.map_or("", |i| deleted[i].text.as_str());
         let rendered: Vec<String> = pairs.iter().map(|pair| format!("{}|{}", show(pair.left), show(pair.right))).collect();
         assert_eq!(rendered, ["a|a", "b|", "c|c"]);
+    }
+
+    #[test]
+    fn append_rows_put_the_file_tail_above_and_below_the_additions() {
+        let before: Vec<String> = ["three", "four", "five"].iter().map(|s| s.to_string()).collect();
+        let rows = append_rows(&before, "six\nseven\n");
+        assert_eq!(shape(&rows), [" three", " four", " five", "+six", "+seven", " three", " four", " five"]);
+        assert!(append_rows(&before, "").is_empty());
     }
 
     #[test]

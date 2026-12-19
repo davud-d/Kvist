@@ -1,7 +1,7 @@
 // A write or edit the model is still typing: the core streams its text as
 // `call_stream` events while the call is being written. The block is a black
 // panel across the conversation: a write shows the last ten rows of the file;
-// an append shows the last three grey lines of the file on the left and the
+// an append shows the last three grey lines of the file above and below the
 // appended lines coming in on the right; an edit grows as a side-by-side diff,
 // left what goes out and right what comes in, with three grey lines of context
 // from the file above and below the change as OpenCode shows it. It folds
@@ -17,7 +17,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::diff::{diff_lines, pair_rows, DiffRow, Kind, CONTEXT};
+use crate::diff::{append_rows, diff_lines, pair_rows, DiffRow, Kind, CONTEXT};
 use crate::glyphs::glyphs;
 use crate::markdown::{keep_indent, wrap};
 use crate::palette::Palette;
@@ -45,7 +45,7 @@ pub struct CodeBlock {
     pub path: String,
     fields: Vec<Field>,
     /// Up to three lines of the file around the change: above and below a
-    /// replacement, the tail before an append.
+    /// replacement, and both above and below an append.
     before: Vec<String>,
     after: Vec<String>,
     context_loaded: bool,
@@ -239,18 +239,19 @@ impl CodeBlock {
 
     /// The edit as OpenCode shows it: what goes out on the left, what comes in
     /// on the right, and three lines of unchanged context from the file around
-    /// each change. An append is the same with the file's tail as context and
-    /// only additions on the right.
+    /// each change. An append repeats the file's tail as grey context above
+    /// and below the additions on the right, as if the context were pushed
+    /// apart to make room for them.
     /// While the new side is still being written, old lines the new side has
     /// not reached yet stay grey instead of flashing red.
     fn diff_body(&self, width: u16, palette: &Palette, rows_out: &mut Vec<Line<'static>>) {
-        let (old, new, settled) = if self.tool == "append_file" {
+        let (rows, settled) = if self.tool == "append_file" {
             let content = self.text_of("content");
-            if content.is_empty() && self.before.is_empty() {
+            if content.is_empty() {
                 return;
             }
             let settled = self.field_done("content") || self.finished.is_some();
-            (framed(&self.before, "", &[]), framed(&self.before, content, &[]), settled)
+            (append_rows(&self.before, content), settled)
         } else {
             let old = self.text_of("old_text");
             let new = self.text_of("new_text");
@@ -258,9 +259,10 @@ impl CodeBlock {
                 return;
             }
             let settled = self.field_done("new_text") || self.finished.is_some();
-            (framed(&self.before, old, &self.after), framed(&self.before, new, &self.after), settled)
+            let old = framed(&self.before, old, &self.after);
+            let new = framed(&self.before, new, &self.after);
+            (diff_lines(&old, &new, 1, CONTEXT), settled)
         };
-        let rows = diff_lines(&old, &new, 1, CONTEXT);
         if rows.is_empty() {
             return;
         }
@@ -612,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn an_append_shows_three_grey_lines_of_the_file_tail_and_green_additions_on_the_right() {
+    fn an_append_shows_the_file_tail_grey_above_and_below_the_green_additions() {
         let dir = std::env::temp_dir().join(format!("kvist-space-append-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -623,8 +625,8 @@ mod tests {
         block.feed("content", 0, "six\nseven\n", true);
         block.load_context(&dir);
         let lines = block.lines(90, now + Duration::from_millis(500), &palette);
-        assert_eq!(lines.len(), 6, "header, three grey context rows and two additions: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
-        for (line, expected) in lines[1..4].iter().zip(["three", "four", "five"]) {
+        assert_eq!(lines.len(), 9, "header, three grey rows above, two additions and three below: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
+        for (line, expected) in lines[1..4].iter().chain(lines[6..9].iter()).zip(["three", "four", "five", "three", "four", "five"]) {
             let text = plain(line);
             assert_eq!(text.matches(expected).count(), 2, "context sits on both sides: {text:?}");
             assert!(has_fg(line, palette.gray) && !has_fg(line, palette.red), "context is grey: {:?}", line.spans);
