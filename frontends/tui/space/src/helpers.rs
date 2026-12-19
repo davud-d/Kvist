@@ -138,7 +138,7 @@ impl App {
     fn show_from(&mut self, scroll: usize) {
         self.scroll = scroll;
         self.selection = None;
-        self.layout_key = (u64::MAX, 0, 0);
+        self.layout_key = (u64::MAX, 0, 0, 0);
     }
 
     /// The picker's keys, OpenCode's `composer.subagent.*`.

@@ -64,7 +64,14 @@ fn icon_of(action: &str) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub fn layout(session: &Session, width: u16, palette: &Palette, now: Instant) -> Vec<Row> {
+    layout_with(session, width, width, palette, now)
+}
+
+/// `block_width` is the width of a streaming code block: on wide screens it
+/// uses the room the conversation column leaves, on narrow ones the column's.
+pub fn layout_with(session: &Session, width: u16, block_width: u16, palette: &Palette, now: Instant) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut previous: Option<&Item> = None;
     for (index, item) in session.items.iter().enumerate() {
@@ -81,7 +88,7 @@ pub fn layout(session: &Session, width: u16, palette: &Palette, now: Instant) ->
             Item::Said { text, tone, .. } => said(&mut rows, text, *tone, width, palette),
             Item::Thought { text, seconds, open, .. } => thought(&mut rows, index, text, *seconds, *open, width, palette),
             Item::Tool(tool) if tool.typed => typed_rows(&mut rows, index, tool, width, palette),
-            Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, palette, now),
+            Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, block_width, palette, now),
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
             Item::Ended { role, task, state, .. } => ended_row(&mut rows, index, role, task, *state, width, palette),
             Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
@@ -249,7 +256,7 @@ pub fn duration(seconds: f64) -> String {
     }
 }
 
-fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette: &Palette, now: Instant) {
+fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, block_width: u16, palette: &Palette, now: Instant) {
     let g = glyphs();
     let running = tool.run == Run::Running;
     let text_style = Style::default().fg(if running { palette.white } else { palette.gray });
@@ -300,7 +307,7 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, palette
             }
         }
     }
-    stream_rows(rows, index, tool, width, palette, now);
+    stream_rows(rows, index, tool, block_width, palette, now);
 }
 
 /// The code of a write or edit still being typed, under its call row.

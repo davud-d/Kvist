@@ -74,7 +74,8 @@ editing the text or pressing Esc takes that Enter back.
   the next one types in. Expand the block for completed stages. The journal retains
   the original reasoning.
 - **Writes on the fly**: while the model writes a `write_file` call, a black
-  block grows under the call's row, showing the last ten lines of the file.
+  block grows under the call's row, spanning the main area on wide terminals
+  and narrowing with the terminal; it shows the last ten lines of the file.
   `append_file` shows the last three lines of the existing file grey on both
   sides above and below the appended lines green and bold on the right, with
   a shaded grey seam on the left of the added rows, as if the context were

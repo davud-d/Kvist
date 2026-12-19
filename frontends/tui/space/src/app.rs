@@ -168,7 +168,7 @@ pub struct App {
     /// Where the input was last drawn, so a click can be told to land on it.
     pub input_area: Option<Rect>,
     pub rows: Vec<Row>,
-    pub layout_key: (u64, u16, u64),
+    pub layout_key: (u64, u16, u16, u64),
     pub typewriter: Typewriter,
     /// Rows from the bottom of the conversation.
     pub scroll: usize,
@@ -244,7 +244,7 @@ impl App {
             context: None,
             input_area: None,
             rows: Vec::new(),
-            layout_key: (u64::MAX, 0, 0),
+            layout_key: (u64::MAX, 0, 0, 0),
             typewriter: Typewriter::default(),
             scroll: 0,
             sidebar_scroll: crate::sidebar::Scroll::default(),
@@ -426,7 +426,7 @@ impl App {
                         self.viewer = None;
                     }
                     self.sidebar_scroll = Default::default();
-                    self.layout_key = (u64::MAX, 0, 0);
+                    self.layout_key = (u64::MAX, 0, 0, 0);
                     self.scroll = 0;
                     self.history = self.core.as_ref().map(|core| core.history(&name));
                 }
@@ -2317,6 +2317,27 @@ mod tests {
         assert_eq!(app.scroll, 0, "the conversation did not move");
         app.wheel(0, 0, true);
         assert_eq!(app.scroll, 3, "the wheel outside the block scrolls the conversation");
+    }
+
+    #[test]
+    fn a_streamed_block_widens_with_the_terminal() {
+        let code: String = (1..=12).map(|n| format!("v{n} = {n}\n")).collect();
+        let mut sizes = Vec::new();
+        for width in [60u16, 160u16] {
+            let mut app = app();
+            app.winter.set_mode_at(crate::winter::Mode::Off, Some(Instant::now() - Duration::from_secs(1)));
+            let past = Instant::now() - Duration::from_secs(1);
+            app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": code.as_str()}), past);
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let (rect, _) = *app.block_hits.first().expect("the block is on screen");
+            assert!(rect.x + rect.width <= width, "the block stays on screen: {rect:?}");
+            for x in rect.x..rect.right() {
+                assert_eq!(terminal.backend().buffer()[(x, rect.y)].bg, app.palette.black, "the block is black across its span: width={width} x={x}");
+            }
+            sizes.push((rect.width, app.chat_area.expect("the column is drawn").width));
+        }
+        assert_eq!(sizes, [(56, 56), (114, 100)], "narrow: as wide as the column; wide: the main area");
     }
 
     /// Whatever the core sends and however small the window, a frame is drawn without a panic: a

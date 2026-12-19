@@ -166,6 +166,13 @@ pub fn areas(screen: Rect, boxed: u16, home: bool, strip: u16) -> Areas {
     Areas { main, chat, status, strip, input, footer, sidebar, home }
 }
 
+/// The streaming code block spans the main area on wide terminals and shrinks
+/// with a narrow one: centered, two cells in from the edges when they fit.
+fn block_span(main: Rect) -> (u16, u16) {
+    let width = main.width.saturating_sub(4).max(10.min(main.width));
+    (main.x + (main.width - width) / 2, width)
+}
+
 /// Text whose letters light up as a band passes over them: the status line while the agent works.
 fn put_band(buf: &mut Buffer, x: u16, y: u16, text: &str, width: u16, palette: &Palette, t: f32) {
     for (at, ch) in text.chars().enumerate() {
@@ -248,7 +255,7 @@ impl App {
             self.chat_area = None;
             self.welcome(frame.buffer_mut(), areas.chat, t);
         } else {
-            self.conversation(frame.buffer_mut(), areas.chat, now);
+            self.conversation(frame.buffer_mut(), areas.chat, areas.main, now);
         }
         if let Some(child) = self.helpers.as_ref().and_then(|h| h.child.as_ref()) {
             let header = Rect::new(areas.chat.x, areas.main.y, areas.chat.width, 1.min(areas.main.height));
@@ -395,11 +402,12 @@ impl App {
         }
     }
 
-    fn conversation(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
+    fn conversation(&mut self, buf: &mut Buffer, area: Rect, main: Rect, now: Instant) {
         let session = helpers::shown(&self.session, &self.helpers);
-        let key = (session.revision, area.width, session.stream_frame(now));
+        let (block_x, block_width) = block_span(main);
+        let key = (session.revision, area.width, block_width, session.stream_frame(now));
         if self.layout_key != key {
-            self.rows = chat::layout(session, area.width, &self.palette, now);
+            self.rows = chat::layout_with(session, area.width, block_width, &self.palette, now);
             self.layout_key = key;
         }
         let total = self.rows.len();
@@ -418,7 +426,10 @@ impl App {
         self.winter.shade(buf, area, now);
         for (n, row) in self.rows[start..end].iter().enumerate() {
             let y = area.y + n as u16;
-            let x = area.x + row.x;
+            let (x, limit) = match row.block {
+                Some(_) => (block_x, block_width),
+                None => (area.x + row.x, area.width.saturating_sub(row.x)),
+            };
             let mut line = row.line.clone();
             if row.spin
                 && let Some(first) = line.spans.first_mut()
@@ -442,9 +453,9 @@ impl App {
             }
             // The backdrop is the ground of plain words: no plate of their own.
             if let Some((w, color)) = row.fill {
-                fill(buf, Rect::new(x, y, w.min(area.width), 1), Style::default().bg(color));
+                fill(buf, Rect::new(x, y, w.min(limit), 1), Style::default().bg(color));
             }
-            put_line(buf, x, y, &line, area.width.saturating_sub(row.x));
+            put_line(buf, x, y, &line, limit);
             if let Some(target) = row.target {
                 let hit = if row.context { Hit::Context(target) } else { Hit::Item(target) };
                 self.hits.push((Rect::new(area.x, y, area.width, 1), hit));
@@ -452,7 +463,7 @@ impl App {
             if let Some(index) = row.block
                 && self.helpers.as_ref().and_then(|h| h.child.as_ref()).is_none()
             {
-                self.block_hits.push((Rect::new(area.x, y, area.width, 1), index));
+                self.block_hits.push((Rect::new(block_x, y, block_width, 1), index));
             }
         }
         self.paint_selection(buf, area, start, end);

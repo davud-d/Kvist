@@ -1,6 +1,6 @@
 // A write or edit the model is still typing: the core streams its text as
 // `call_stream` events while the call is being written. The block is a black
-// panel across the conversation: a write shows the last ten rows of the file;
+// panel across the main area: a write shows the last ten rows of the file;
 // an append shows the last three grey lines of the file above and below the
 // appended lines coming in green and bold on the right, with a grey shaded
 // seam on the left of those added rows; an edit grows as a side-by-side diff,
