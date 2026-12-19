@@ -133,6 +133,7 @@ frontends/web-local/design.md
 
 # Local implementation brief
 /docs/prompt.md
+/docs/CLOUD_MODELS_COEF.md
 
 # Postman Local View workspace scaffolding
 .postman/
