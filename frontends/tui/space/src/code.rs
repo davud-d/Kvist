@@ -2,12 +2,14 @@
 // `call_stream` events while the call is being written. The block is a black
 // panel across the conversation: a write shows the last ten rows of the file;
 // an append shows the last three grey lines of the file above and below the
-// appended lines coming in on the right; an edit grows as a side-by-side diff,
+// appended lines coming in green and bold on the right, with a grey shaded
+// seam on the left of those added rows; an edit grows as a side-by-side diff,
 // left what goes out and right what comes in, with three grey lines of context
-// from the file above and below the change as OpenCode shows it. It folds
-// itself away two seconds after the call's result, from the bottom up. Colours
-// come from the palette and every mark from `glyphs`, so the console and the
-// oldest terminals get the same thing in their own alphabet.
+// from the file above and below the change as OpenCode shows it, and the same
+// seam left of lines only the new file has. It folds itself away two seconds
+// after the call's result, from the bottom up. Colours come from the palette
+// and every mark from `glyphs`, so the console and the oldest terminals get
+// the same thing in their own alphabet.
 
 use std::cell::Cell;
 use std::path::{Component, Path};
@@ -241,7 +243,8 @@ impl CodeBlock {
     /// on the right, and three lines of unchanged context from the file around
     /// each change. An append repeats the file's tail as grey context above
     /// and below the additions on the right, as if the context were pushed
-    /// apart to make room for them.
+    /// apart to make room for them; the left side of rows only the new file
+    /// has is a grey shaded seam.
     /// While the new side is still being written, old lines the new side has
     /// not reached yet stay grey instead of flashing red.
     fn diff_body(&self, width: u16, palette: &Palette, rows_out: &mut Vec<Line<'static>>) {
@@ -279,8 +282,12 @@ impl CodeBlock {
             let pending = !settled && pair.right.is_none();
             let left = pair.left.map(|i| diff_side(&rows[i], left_width, palette, pending));
             let right = pair.right.map(|i| diff_side(&rows[i], right_width, palette, false));
-            let left_lines = left.unwrap_or_default();
             let right_lines = right.unwrap_or_default();
+            let left_lines = match left {
+                Some(lines) => lines,
+                None if pair.right.is_some() => seam_lines(left_width, right_lines.len().max(1), palette),
+                None => Vec::new(),
+            };
             let height = left_lines.len().max(right_lines.len()).max(1);
             for row in 0..height {
                 let mut spans = vec![Span::styled(bar.clone(), bar_style)];
@@ -310,6 +317,14 @@ impl CodeBlock {
     }
 }
 
+/// The left side where only the new file has lines: a grey shaded seam
+/// marking where the context was pushed apart for them.
+fn seam_lines(width: usize, rows: usize, palette: &Palette) -> Vec<Line<'static>> {
+    let fill = glyphs().bar_empty.repeat(width);
+    let style = Style::default().fg(palette.gray).bg(palette.black);
+    (0..rows).map(|_| Line::from(Span::styled(fill.clone(), style))).collect()
+}
+
 /// One cell of an edit's side as wrapped rows, the sign in the gutter. A
 /// removal not yet reached by the streaming new side is grey like context.
 fn diff_side(row: &DiffRow, width: usize, palette: &Palette, pending: bool) -> Vec<Line<'static>> {
@@ -321,7 +336,10 @@ fn diff_side(row: &DiffRow, width: usize, palette: &Palette, pending: bool) -> V
         Kind::Add => ('+', palette.added),
     };
     let sign_style = Style::default().fg(color).bg(palette.black).add_modifier(Modifier::BOLD);
-    let text_style = Style::default().fg(color).bg(palette.black);
+    let mut text_style = Style::default().fg(color).bg(palette.black);
+    if row.kind == Kind::Add {
+        text_style = text_style.add_modifier(Modifier::BOLD);
+    }
     let lead = format!("{sign} ");
     let first = vec![(lead.clone(), sign_style)];
     let rest = vec![(" ".repeat(lead.width()), text_style)];
@@ -554,6 +572,14 @@ mod tests {
         assert!(plain(&lines[1]).matches("three").count() == 2, "context sits on both sides: {:?}", plain(&lines[1]));
         let added = &lines[4];
         assert!(plain(added).contains("+ six"), "{:?}", plain(added));
+        assert!(plain(added).contains(glyphs().bar_empty), "the insertion seam sits on the left: {:?}", plain(added));
+        assert!(
+            added.spans.iter().any(|span| span.content.contains("six")
+                && span.style.fg == Some(palette.added)
+                && span.style.add_modifier.contains(Modifier::BOLD)),
+            "the added line is bold green: {:?}",
+            added.spans
+        );
         assert!(has_fg(added, palette.added));
         assert!(!has_fg(added, palette.red));
         for line in &lines {
@@ -634,6 +660,19 @@ mod tests {
         for (line, expected) in lines[4..6].iter().zip(["six", "seven"]) {
             let text = plain(line);
             assert!(text.contains(&format!("+ {expected}")), "{text:?}");
+            let seam = line
+                .spans
+                .iter()
+                .find(|span| span.content.contains(glyphs().bar_empty))
+                .unwrap_or_else(|| panic!("the left side is a grey seam: {text:?}"));
+            assert_eq!(seam.style.fg, Some(palette.gray));
+            assert!(
+                line.spans.iter().any(|span| span.content.contains(expected)
+                    && span.style.fg == Some(palette.added)
+                    && span.style.add_modifier.contains(Modifier::BOLD)),
+                "the added line is bold green: {:?}",
+                line.spans
+            );
             assert!(!text.contains('−') && has_fg(line, palette.added) && !has_fg(line, palette.red), "{:?}", line.spans);
         }
         for line in &lines {
@@ -657,6 +696,7 @@ mod tests {
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
         assert_eq!(lines.len(), 3, "the header and two additions: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
         assert!(plain(&lines[1]).contains("+ first") && has_fg(&lines[1], palette.added));
+        assert!(plain(&lines[1]).contains(glyphs().bar_empty), "the seam still marks the insertion: {:?}", plain(&lines[1]));
         assert!(plain(&lines[2]).contains("+ second") && has_fg(&lines[2], palette.added));
         let _ = std::fs::remove_dir_all(&dir);
     }

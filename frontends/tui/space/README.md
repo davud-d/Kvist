@@ -76,12 +76,14 @@ editing the text or pressing Esc takes that Enter back.
 - **Writes on the fly**: while the model writes a `write_file` call, a black
   block grows under the call's row, showing the last ten lines of the file.
   `append_file` shows the last three lines of the existing file grey on both
-  sides above and below the appended lines green on the right, as if the
-  context were pushed apart for them. An edit with
+  sides above and below the appended lines green and bold on the right, with
+  a shaded grey seam on the left of the added rows, as if the context were
+  pushed apart for them. An edit with
   `replace_in_file` grows as a side-by-side diff as in OpenCode: what goes out
   on the left, what comes in on the right, three grey lines of the file above
-  and below the change, and the right column filling in as the new side
-  streams. Two seconds after the call's result the block folds away from the
+  and below the change, and the right column filling in green and bold as the
+  new side streams; the left side of lines only the new file has is the same
+  grey seam. Two seconds after the call's result the block folds away from the
   bottom up; the wheel over the block scrolls it. It is ordinary text cells
   and the same colours as the rest of Space, with console fallbacks for every
   mark.
