@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""The browser MCP pointer, rendered once as a native ARGB X cursor."""
+"""The browser MCP pointer, rendered as an input-transparent X11 overlay sprite."""
 
 from __future__ import annotations
 
-import ctypes as c
-
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from Xlib import X
+from Xlib.ext import shape
+
+_CACHE = None
 
 
 def artwork():
@@ -52,42 +54,118 @@ def artwork():
     return layer.resize((72, 48), Image.Resampling.LANCZOS)
 
 
-class CursorImage(c.Structure):
-    _fields_ = [
-        (name, c.c_uint)
-        for name in ("version", "size", "width", "height", "xhot", "yhot", "delay")
-    ] + [("pixels", c.c_void_p)]
+def _raster():
+    global _CACHE
+    if _CACHE is not None:
+        return _CACHE
+    art = artwork()
+    w, h = art.size
+    bg = Image.new("RGBA", art.size, (37, 99, 235, 255))
+    ImageDraw.Draw(bg).rectangle((0, 0, 24, 30), fill=(255, 255, 255, 255))
+    bg.alpha_composite(art)
+    bgrx = bg.convert("RGB").tobytes("raw", "BGRX")
+    alpha = art.getchannel("A")
+    rects = []
+    for y in range(h):
+        x = 0
+        while x < w:
+            # Exclude hotspot (6, 6) so XTranslateCoordinates always hits the client window.
+            if alpha.getpixel((x, y)) >= 128 and (x, y) != (6, 6):
+                start = x
+                while x < w and alpha.getpixel((x, y)) >= 128 and (x, y) != (6, 6):
+                    x += 1
+                rects.append((start, y, x - start, 1))
+            else:
+                x += 1
+    _CACHE = (w, h, bgrx, rects)
+    return _CACHE
 
 
-class Cursor:
-    def __init__(self):
-        self.x = c.CDLL("libX11.so.6")
-        lib = c.CDLL("libXcursor.so.1")
-        self.x.XOpenDisplay.restype = c.c_void_p
-        self.x.XCloseDisplay.argtypes = [c.c_void_p]
-        self.x.XSync.argtypes = [c.c_void_p, c.c_int]
-        lib.XcursorImageCreate.restype = c.POINTER(CursorImage)
-        lib.XcursorImageLoadCursor.argtypes = [c.c_void_p, c.POINTER(CursorImage)]
-        lib.XcursorImageLoadCursor.restype = c.c_ulong
-        image = artwork().convert("RGBa")
-        pixels = image.tobytes("raw", "BGRa")
-        self.display = self.x.XOpenDisplay(None)
-        if not self.display:
-            raise OSError("XOpenDisplay")
-        data = lib.XcursorImageCreate(*image.size)
-        if not data:
-            self.close()
-            raise OSError("XcursorImageCreate")
+def blank_cursor(root):
+    # An all-zero 1x1 mask sets emptyMask=TRUE in Xorg so miSprite stays inactive.
+    pixmap = root.create_pixmap(1, 1, 1)
+    gc = pixmap.create_gc(foreground=0, background=0)
+    try:
+        pixmap.fill_rectangle(gc, 0, 0, 1, 1)
+        return pixmap.create_cursor(pixmap, (0, 0, 0), (0, 0, 0), 0, 0)
+    finally:
+        gc.free()
+        pixmap.free()
+
+
+class Sprite:
+    def __init__(self, conn):
+        self.conn = conn
+        self.win = None
+        self.pos = None
+        if not conn.has_extension("SHAPE"):
+            return
+        root = conn.screen().root
+        geo = root.get_geometry()
+        depth = conn.screen().root_depth
+        self.screen_size = (geo.width, geo.height)
+        self.w, self.h, bgrx, self.rects = _raster()
+        self.pix = root.create_pixmap(self.w, self.h, depth)
+        pgc = self.pix.create_gc()
         try:
-            data.contents.xhot = data.contents.yhot = 6
-            c.memmove(data.contents.pixels, pixels, len(pixels))
-            self.id = lib.XcursorImageLoadCursor(self.display, data)
-            self.x.XSync(self.display, 0)
+            self.pix.put_image(pgc, 0, 0, self.w, self.h, X.ZPixmap, depth, 0, bgrx)
         finally:
-            lib.XcursorImageDestroy(data)
-        if not self.id:
-            self.close()
-            raise OSError("XcursorImageLoadCursor")
+            pgc.free()
+        self.win = root.create_window(
+            0,
+            0,
+            geo.width,
+            geo.height,
+            0,
+            depth,
+            X.InputOutput,
+            X.CopyFromParent,
+            override_redirect=True,
+        )
+        self.win.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+        self.win.shape_rectangles(shape.SO.Set, shape.SK.Bounding, X.Unsorted, 0, 0, [])
+        self.gc = self.win.create_gc(graphics_exposures=False)
+        self.win.map()
+        conn.flush()
+
+    def move(self, x, y):
+        if not self.win:
+            return
+        lx, ly = x - 6, y - 6
+        if self.pos is None:
+            geo = self.conn.screen().root.get_geometry()
+            if (geo.width, geo.height) != self.screen_size:
+                self.screen_size = (geo.width, geo.height)
+                self.win.configure(width=geo.width, height=geo.height)
+            self.win.shape_rectangles(
+                shape.SO.Set, shape.SK.Bounding, X.YXBanded, lx, ly, self.rects
+            )
+            self.win.configure(stack_mode=X.Above)
+        else:
+            dx, dy = lx - self.pos[0], ly - self.pos[1]
+            if not dx and not dy:
+                return
+            self.win.shape_offset(shape.SK.Bounding, dx, dy)
+        self.pos = (lx, ly)
+        self.win.copy_area(self.gc, self.pix, 0, 0, self.w, self.h, lx, ly)
+        self.conn.flush()
+
+    def raise_above(self):
+        if self.win and self.pos is not None:
+            self.win.configure(stack_mode=X.Above)
+            self.conn.flush()
+
+    def hide(self):
+        if not self.win or self.pos is None:
+            return
+        self.pos = None
+        self.win.shape_rectangles(shape.SO.Set, shape.SK.Bounding, X.Unsorted, 0, 0, [])
+        self.conn.flush()
 
     def close(self):
-        self.x.XCloseDisplay(self.display)
+        if not self.win:
+            return
+        self.gc.free()
+        self.pix.free()
+        self.win.destroy()
+        self.win = None

@@ -108,15 +108,15 @@ fn frost(mut rgb: Vec<[u8; 3]>, w: usize, h: usize) -> Vec<u8> {
 }
 
 pub fn paint(c: &Context, b: Rect, r: f64, bg: Option<&Pixbuf>) {
-    c.save().unwrap();
-    b.rounded(c, r);
-    c.clip();
     if let Some(bg) = bg {
         c.set_source_pixbuf(bg, 0., 0.);
     } else {
         c.set_source_rgb(0.16, 0.16, 0.17);
     }
     c.paint().unwrap();
+    c.save().unwrap();
+    b.rounded(c, r);
+    c.clip();
     let tint = LinearGradient::new(0., b.y, 0., b.y + b.h);
     tint.add_color_stop_rgba(0., 1., 0.99, 0.96, 0.094);
     tint.add_color_stop_rgba(0.15, 1., 0.98, 0.93, 0.046);

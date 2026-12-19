@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from PIL import Image
-from dive_cursor import Cursor
+from dive_cursor import blank_cursor
 from Xlib.ext import composite
 
 # Import the same motion generator as the browser MCP from the checkout.
@@ -46,9 +46,11 @@ class SetPointer(rq.Request):
 
 
 class Pointer:
-    def __init__(self):
+    def __init__(self, sprite=None):
         self.conn = display.Display()
-        self.device = self.cursor = None
+        self.device = self.blank = None
+        self.blanked = set()
+        self.sprite = sprite
         self.name = "Kvist-" + secrets.token_hex(5)
         self.root = self.conn.screen().root
 
@@ -82,13 +84,38 @@ class Pointer:
         if self.device is None:
             raise OSError("XI2")
         self.request(SetPointer, window=0, device=self.device)
+        self.blank = blank_cursor(self.root)
+        self.conn.sync()
+        self.silence_cursor(self.root)
+
+    def silence_cursor(self, win):
+        if not self.blank or win.id in self.blanked:
+            return
+        self.blanked.add(win.id)
+        ChangeCursor(
+            display=self.conn.display,
+            opcode=self.conn.display.get_extension_major(xinput.extname),
+            onerror=error.CatchError(),
+            window=win.id,
+            cursor=self.blank.id,
+            device=self.device,
+        )
+
+    def silence_tree(self, win, depth=3):
+        self.silence_cursor(win)
+        if depth <= 0:
+            return
+        try:
+            children = win.query_tree().children
+        except error.XError:
+            return
+        for child in children[:48]:
+            self.silence_tree(child, depth - 1)
 
     def attach(self, window, bounds):
         self.client = self.conn.create_resource_object("window", int(window))
-        self.cursor = Cursor()
-        self.request(
-            ChangeCursor, window=int(window), cursor=self.cursor.id, device=self.device
-        )
+        self.silence_tree(self.client)
+        self.conn.sync()
         self.bounds = bounds
         self.move(bounds.center())
         self.composite = False
@@ -99,6 +126,10 @@ class Pointer:
             node = node.translate_coords(self.root, *point).child
         if not node:
             raise ValueError("Target obscured / Окно перекрыто")
+        sub = node
+        while sub:
+            self.silence_cursor(sub)
+            sub = sub.translate_coords(self.root, *point).child
 
     def patch(self, region, rect):
         left, top, right, bottom = rect
@@ -107,9 +138,15 @@ class Pointer:
             x = region.x - self.bounds.x + left
             y = region.y - self.bounds.y + top
             return self.snapshot((x, y, w, h)).tobytes()
-        data = self.root.get_image(
-            region.x + left, region.y + top, w, h, X.ZPixmap, 0xFFFFFFFF
-        )
+        if self.sprite:
+            self.sprite.hide()
+        try:
+            data = self.root.get_image(
+                region.x + left, region.y + top, w, h, X.ZPixmap, 0xFFFFFFFF
+            )
+        finally:
+            if self.sprite and hasattr(self, "position"):
+                self.sprite.move(*self.position)
         return Image.frombytes("RGB", (w, h), data.data, "raw", "BGRX").tobytes()
 
     def snapshot(self, rect=None):
@@ -190,6 +227,8 @@ class Pointer:
         self.position = point
         self.root.warp_pointer(*point)
         self.conn.sync()
+        if self.sprite:
+            self.sprite.move(*point)
 
     def click(self, button):
         point = self.root.query_pointer()
@@ -217,9 +256,9 @@ class Pointer:
                 )
                 self.request(Hierarchy, count=1, change=change)
         finally:
+            if self.sprite:
+                self.sprite.hide()
             self.conn.close()
-            if self.cursor:
-                self.cursor.close()
 
 
 class ChangeCursor(rq.Request):

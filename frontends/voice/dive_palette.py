@@ -7,6 +7,7 @@ import base64
 import io
 import json
 
+from dive_cursor import Sprite
 from Xlib import X, display, error
 
 
@@ -15,6 +16,7 @@ class Palette:
         self.app = app
         self.tr = tr
         self.conn = display.Display()
+        self.sprite = Sprite(self.conn)
         self.resident = resident
         self.visible = not resident
         self.grid = False
@@ -42,7 +44,7 @@ class Palette:
         return labels[index[0]] if index[0] < len(labels) else index[0]
 
     def workspace_changed(self):
-        if not self.app.pointer and not self.visible:
+        if self.mode() == "hidden":
             return False
         current = self.workspace()
         if current == self.desktop:
@@ -253,4 +255,5 @@ class Palette:
     def close(self):
         if self.render:
             self.render.cancel()
+        self.sprite.close()
         self.conn.close()

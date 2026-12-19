@@ -4,7 +4,7 @@ use crate::{
     scene::{Mode, Scene, State, Thought, Tween, height, text},
 };
 use gtk::{
-    cairo::{Context, Operator},
+    cairo::Context,
     gdk::{self, prelude::*},
     gdk_pixbuf::Pixbuf,
     glib::{self, Propagation},
@@ -29,9 +29,10 @@ struct View {
     height: i32,
     w: Tween,
     h: Tween,
-    enter: Tween,
+    wave_at: f64,
     thought: Thought,
     hover: &'static str,
+    cursor: &'static str,
     pressed: &'static str,
     hits: Vec<(&'static str, Rect)>,
     scroll: f64,
@@ -59,6 +60,10 @@ pub struct Panel {
     view: RefCell<View>,
     boot: Instant,
     seat: gdk::Seat,
+    cursor_default: Option<gdk::Cursor>,
+    cursor_pointer: Option<gdk::Cursor>,
+    cursor_text: Option<gdk::Cursor>,
+    last_raise: Cell<Instant>,
     grabbed: Cell<bool>,
     dirty: Cell<bool>,
 }
@@ -75,9 +80,13 @@ impl Panel {
         gtk::Settings::default()
             .unwrap()
             .set_gtk_enable_animations(false);
-        if let Some(visual) = screen.rgba_visual() {
+        // Opaque 24-bit RGB prevents picom from running dual_kawase blur over our
+        // pre-frosted backdrop and triggering partial-damage cursor artifacts.
+        if let Some(visual) = screen.system_visual() {
             win.set_visual(Some(&visual));
         }
+        win.set_keep_above(true);
+        win.stick();
         win.add_events(
             gdk::EventMask::BUTTON_PRESS_MASK
                 | gdk::EventMask::BUTTON_RELEASE_MASK
@@ -118,7 +127,15 @@ impl Panel {
         fixed.put(&field, 0, 0);
         fixed.show();
         editor.show();
-        let seat = win.display().default_seat().unwrap();
+        let display = win.display();
+        let seat = display.default_seat().unwrap();
+        let cursor_default = gdk::Cursor::from_name(&display, "default")
+            .or_else(|| gdk::Cursor::for_display(&display, gdk::CursorType::LeftPtr));
+        let cursor_pointer = gdk::Cursor::from_name(&display, "pointer")
+            .or_else(|| gdk::Cursor::for_display(&display, gdk::CursorType::Hand2));
+        let cursor_text = gdk::Cursor::from_name(&display, "text")
+            .or_else(|| gdk::Cursor::for_display(&display, gdk::CursorType::Xterm));
+        let now = Instant::now();
         let ui = Rc::new(Self {
             win,
             fixed,
@@ -127,8 +144,12 @@ impl Panel {
             history: RefCell::default(),
             pipe: RefCell::new(pipe),
             view: RefCell::default(),
-            boot: Instant::now(),
+            boot: now,
             seat,
+            cursor_default,
+            cursor_pointer,
+            cursor_text,
+            last_raise: Cell::new(now),
             grabbed: Cell::new(false),
             dirty: Cell::new(true),
         });
@@ -361,15 +382,54 @@ impl Panel {
             return;
         };
         let op = hit(&v, x, y).0;
+        let in_editor = if v.state.editing() {
+            let bottom = 64. + (v.input_h - v.line) as f64;
+            let top = (v.h.goal() - bottom).max(0.) + 26.;
+            x >= 44. && x <= (v.width - 80) as f64 && y >= top && y <= top + bottom
+        } else {
+            false
+        };
+        let want = if !op.is_empty() {
+            "pointer"
+        } else if in_editor {
+            "text"
+        } else {
+            "default"
+        };
+        if v.cursor != want {
+            v.cursor = want;
+            let cur = match want {
+                "pointer" => self.cursor_pointer.as_ref(),
+                "text" => self.cursor_text.as_ref(),
+                _ => self.cursor_default.as_ref(),
+            };
+            if let Some(w) = self.win.window() {
+                w.set_cursor(cur);
+            }
+            if let Some(tw) =
+                gtk::prelude::TextViewExt::window(&self.editor, gtk::TextWindowType::Text)
+            {
+                tw.set_cursor(cur);
+            }
+        }
         if v.hover == op {
             return;
         }
         v.hover = op;
-        if let Some(w) = self.win.window() {
-            let name = if op.is_empty() { "default" } else { "pointer" };
-            w.set_cursor(gdk::Cursor::from_name(&self.win.display(), name).as_ref());
-        }
         self.win.queue_draw();
+    }
+
+    pub fn restack(&self, immediate: bool) {
+        if self.view.borrow().state.mode == Mode::Hidden {
+            return;
+        }
+        if !immediate && self.last_raise.get().elapsed().as_millis() < 80 {
+            return;
+        }
+        if let Some(w) = self.win.window() {
+            w.raise();
+            self.last_raise.set(Instant::now());
+        }
     }
 
     fn lock(&self) {
@@ -395,7 +455,10 @@ impl Panel {
     fn position(&self, v: &mut View) {
         let (_, px, py) = self.seat.pointer().unwrap().position();
         let display = self.win.display();
-        let monitor = display.monitor_at_point(px, py).unwrap().geometry();
+        let mon = display.monitor_at_point(px, py).unwrap();
+        let monitor = mon.geometry();
+        let work = mon.workarea();
+        let top_inset = (work.y() - monitor.y()).clamp(0, 64);
         v.width = monitor.width().min(688);
         v.height = if v.state.mode == Mode::Pill {
             100
@@ -405,10 +468,10 @@ impl Panel {
         let x = monitor.x() + (monitor.width() - v.width) / 2;
         let y = monitor.y()
             + if v.state.mode == Mode::Pill {
-                0
+                (top_inset - 14).max(0)
             } else {
                 (monitor.height() / 2 - 58)
-                    .max(0)
+                    .max(top_inset)
                     .min(monitor.height() - v.height)
             };
         v.glass = glass::backdrop(x, y, v.width, v.height);
@@ -437,11 +500,15 @@ impl Panel {
         }
         if old != mode || state.request != v.state.request {
             v.hover = "";
+            v.cursor = "default";
             v.pressed = "";
             v.hits.clear();
             v.menu = false;
             v.expanded = false;
             v.scroll = 0.;
+            if let Some(w) = self.win.window() {
+                w.set_cursor(self.cursor_default.as_ref());
+            }
         }
         if state.grid != v.state.grid {
             v.preview = state.preview();
@@ -464,8 +531,6 @@ impl Panel {
                     self.win.display().sync();
                 }
                 self.position(&mut v);
-                v.enter.snap(0.);
-                v.enter.set(1., now, 0.19);
                 v.thought = Thought::default();
             }
             self.layout(&mut v, now, opening);
@@ -474,7 +539,11 @@ impl Panel {
                 let (b, r) = Self::frame(&v, now);
                 self.shape(&mut v, b, r);
                 self.win.show();
-                self.win.window().unwrap().raise();
+                v.cursor = "default";
+                let w = self.win.window().unwrap();
+                w.set_cursor(self.cursor_default.as_ref());
+                w.raise();
+                self.last_raise.set(Instant::now());
             }
             if v.state.modal() {
                 self.lock();
@@ -509,15 +578,16 @@ impl Panel {
         if v.state.editing() && (v.h.running(now) || v.shape.1 != v.h.value(now).round() as i32) {
             self.place_editor(&v, now);
         }
-        if v.state.busy
-            || v.state.mode == Mode::Pill
-            || v.w.running(now)
+        let animating = v.w.running(now)
             || v.h.running(now)
             || v.thought.extent.running(now)
-            || v.enter.running(now)
             || v.shape.0 != v.w.value(now).round() as i32
-            || v.shape.1 != v.h.value(now).round() as i32
-        {
+            || v.shape.1 != v.h.value(now).round() as i32;
+        let waving = (v.state.busy || v.state.mode == Mode::Pill) && now - v.wave_at >= 1. / 24.;
+        if animating || waving {
+            if waving {
+                v.wave_at = now;
+            }
             self.win.queue_draw();
         }
     }
@@ -687,10 +757,6 @@ impl Panel {
     fn draw(&self, c: &Context) {
         let now = self.now();
         let mut v = self.view.borrow_mut();
-        c.set_operator(Operator::Source);
-        c.set_source_rgba(0., 0., 0., 0.);
-        c.paint().unwrap();
-        c.set_operator(Operator::Over);
         let mode = v.state.mode;
         if mode == Mode::Hidden {
             return;
@@ -698,10 +764,6 @@ impl Panel {
         let (b, r) = Self::frame(&v, now);
         self.shape(&mut v, b, r);
         c.save().unwrap();
-        let progress = v.enter.value(now);
-        if progress < 1. {
-            c.push_group();
-        }
         glass::paint(c, b, r, v.glass.as_ref());
         b.rounded(c, r);
         c.clip();
@@ -782,10 +844,6 @@ impl Panel {
             c.clip();
             self.win.propagate_draw(&self.fixed, c);
             c.restore().unwrap();
-        }
-        if progress < 1. {
-            c.pop_group_to_source().unwrap();
-            c.paint_with_alpha(0.35 + progress * 0.65).unwrap();
         }
         c.restore().unwrap();
         v.hits = scene.hits;

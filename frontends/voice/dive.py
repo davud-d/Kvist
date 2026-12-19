@@ -374,7 +374,7 @@ class Dive:
         if min(bounds.w, bounds.h) < 9:
             raise ValueError(tr("Window too small", "Окно слишком маленькое"))
         self.target = x("getwindowname", window)[:45]
-        pointer = Pointer()
+        pointer = Pointer(self.palette.sprite)
         try:
             self.palette.update_rate()
             pointer.frame_ms = self.palette.frame_ms
@@ -385,6 +385,7 @@ class Dive:
             raise
         self.pointer = pointer
         self.overlay = Overlay(self.loop, self.palette.conn, bounds)
+        self.palette.sprite.raise_above()
         self.window, self.bounds = window, bounds
         self.palette.indicator = "Kvist"
         self.region = bounds

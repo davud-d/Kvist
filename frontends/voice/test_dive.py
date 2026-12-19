@@ -203,3 +203,25 @@ class DiveTest(unittest.TestCase):
         dive.Dive.deny(panel)
         panel.respond.assert_called_once_with(None)
         panel.execute.assert_not_called()
+
+    def test_cursor_raster_keeps_full_badge_and_excludes_hotspot(self):
+        import dive_cursor
+
+        w, h, bgrx, rects = dive_cursor._raster()
+        self.assertEqual((w, h), (72, 48))
+        self.assertEqual(len(bgrx), 72 * 48 * 4)
+        self.assertFalse(
+            any(rx <= 6 < rx + rw and ry <= 6 < ry + rh for rx, ry, rw, rh in rects)
+        )
+        self.assertGreater(max(rx + rw for rx, _, rw, _ in rects), 64)
+
+    def test_workspace_tracking_stays_active_in_busy_pill_mode(self):
+        palette = object.__new__(dive.Palette)
+        palette.app = Mock(pointer=None, busy=True)
+        palette.visible = False
+        palette.desktop = b"1"
+        palette.revision = 0
+        palette.schedule = Mock()
+        palette.workspace = Mock(return_value=b"2")
+        self.assertTrue(palette.workspace_changed())
+        self.assertEqual(palette.revision, 1)

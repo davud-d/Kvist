@@ -7,62 +7,125 @@ use async_channel::Sender;
 use gtk::glib;
 use scene::State;
 use std::{
+    collections::HashMap,
     env,
     error::Error,
     io::{BufRead, BufReader},
-    process::{Command, Stdio},
+    process::{self, Command, Stdio},
     thread,
 };
 use x11rb::{
     connection::Connection,
     protocol::{
         Event,
-        xproto::{ConnectionExt, GrabMode, ModMask},
+        xproto::{
+            AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, GrabMode, ModMask,
+        },
     },
 };
 
 enum Message {
     State(Box<State>),
     Wake,
+    Restack(bool),
     Closed,
 }
 
-fn shortcut(events: Sender<Message>) -> Result<(), Box<dyn Error>> {
+fn is_own_window<C: Connection>(
+    conn: &C,
+    cache: &mut HashMap<u32, bool>,
+    win: u32,
+    pid_atom: u32,
+    my_pid: u32,
+) -> bool {
+    if let Some(&own) = cache.get(&win) {
+        return own;
+    }
+    let own = conn
+        .get_property(false, win, pid_atom, AtomEnum::CARDINAL, 0, 1)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .and_then(|prop| prop.value32()?.next())
+        == Some(my_pid);
+    if cache.len() > 512 {
+        cache.clear();
+    }
+    cache.insert(win, own);
+    own
+}
+
+fn watch_x11(events: Sender<Message>, grab_shortcut: bool) -> Result<(), Box<dyn Error>> {
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
-    let first = conn.setup().min_keycode;
-    let map = conn
-        .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)?
-        .reply()?;
-    let space = map
-        .keysyms
-        .chunks(map.keysyms_per_keycode as usize)
-        .position(|symbols| symbols[0] == 32)
-        .ok_or("Space key unavailable / Нет клавиши пробела")? as u8
-        + first;
-    for locks in [
-        ModMask::default(),
-        ModMask::LOCK,
-        ModMask::M2,
-        ModMask::LOCK | ModMask::M2,
-    ] {
-        conn.grab_key(
-            false,
-            root,
-            ModMask::M4 | locks,
-            space,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        )?
-        .check()
-        .map_err(|_| "Super+Space already in use / Super+Space уже занято")?;
+    let mut space = 0u8;
+    if grab_shortcut {
+        let first = conn.setup().min_keycode;
+        let map = conn
+            .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)?
+            .reply()?;
+        space = map
+            .keysyms
+            .chunks(map.keysyms_per_keycode as usize)
+            .position(|symbols| symbols[0] == 32)
+            .ok_or("Space key unavailable / Нет клавиши пробела")? as u8
+            + first;
+        for locks in [
+            ModMask::default(),
+            ModMask::LOCK,
+            ModMask::M2,
+            ModMask::LOCK | ModMask::M2,
+        ] {
+            conn.grab_key(
+                false,
+                root,
+                ModMask::M4 | locks,
+                space,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            )?
+            .check()
+            .map_err(|_| "Super+Space already in use / Super+Space уже занято")?;
+        }
     }
+    let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW")?.reply()?.atom;
+    let desktop = conn.intern_atom(false, b"_NET_CURRENT_DESKTOP")?.reply()?.atom;
+    let stacking = conn
+        .intern_atom(false, b"_NET_CLIENT_LIST_STACKING")?
+        .reply()?
+        .atom;
+    let pid_atom = conn.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
+    let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE;
+    let _ = conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(mask));
+    conn.flush()?;
+    let my_pid = process::id();
     thread::spawn(move || {
+        let mut cache = HashMap::new();
         while let Ok(event) = conn.wait_for_event() {
-            if matches!(event, Event::KeyPress(e) if e.detail == space)
-                && events.send_blocking(Message::Wake).is_err()
-            {
-                return;
+            match event {
+                Event::KeyPress(e) if grab_shortcut && e.detail == space => {
+                    if events.send_blocking(Message::Wake).is_err() {
+                        return;
+                    }
+                }
+                Event::MapNotify(e) => {
+                    if !is_own_window(&conn, &mut cache, e.window, pid_atom, my_pid) {
+                        let _ = events.try_send(Message::Restack(true));
+                    }
+                }
+                Event::ConfigureNotify(e) if e.above_sibling != 0 => {
+                    if !is_own_window(&conn, &mut cache, e.window, pid_atom, my_pid) {
+                        let _ = events.try_send(Message::Restack(false));
+                    }
+                }
+                Event::DestroyNotify(e) => {
+                    cache.remove(&e.window);
+                }
+                Event::PropertyNotify(e)
+                    if e.atom == active || e.atom == desktop || e.atom == stacking =>
+                {
+                    let _ = events.try_send(Message::Restack(true));
+                }
+                _ => {}
             }
         }
     });
@@ -77,9 +140,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     cmd.arg(args.next().ok_or("Missing dive.py")?);
     gtk::init()?;
-    let (tx, rx) = async_channel::bounded(32);
-    if args.next().as_deref() != Some("--dive".as_ref()) {
-        shortcut(tx.clone())?;
+    let (tx, rx) = async_channel::bounded(64);
+    let resident = args.next().as_deref() != Some("--dive".as_ref());
+    watch_x11(tx.clone(), resident)?;
+    if resident {
         cmd.arg("--resident");
     }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
@@ -101,6 +165,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         while let Ok(message) = rx.recv().await {
             match message {
                 Message::Wake => ui.toggle(),
+                Message::Restack(immediate) => ui.restack(immediate),
                 Message::State(state) => ui.update(*state),
                 Message::Closed => break,
             }
