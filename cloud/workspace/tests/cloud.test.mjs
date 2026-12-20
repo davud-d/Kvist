@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { canResume, cannotRun, duration, firstLine, folderOf, isPlumbing, listItem, nameProblem, parseLocation, projectName, projectUrl, repoLabel, sessionUrl, share, suggestedName, tasksOf, warnings, workspaceOf } from "../js/cloud.js";
+import { regionSwitch, workTime, canResume, cannotRun, duration, firstLine, folderOf, isPlumbing, listItem, nameProblem, parseLocation, projectName, projectUrl, repoLabel, sessionUrl, share, suggestedName, tasksOf, warnings, workspaceOf } from "../js/cloud.js";
 
 const say = (key) => key;
 
@@ -107,10 +107,14 @@ test("warnings come before the trouble: no plan, no hours, few hours, no key, no
   assert.deepEqual(ids(fine), []);
   assert.deepEqual(ids({ ...fine, sub: null }), ["no-plan"]);
   assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 0 } }), ["no-hours"]);
-  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 20 * 60 } }), ["low-hours"]);
+  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 9 * 60 } }), ["low-hours"]);
   assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 0.05 * 5 * 3600 + 4000, plan_seconds: 100 * 3600 } }), ["low-hours"]);
   assert.deepEqual(ids({ ...fine, key: { set: false } }), ["no-key"]);
-  assert.deepEqual(ids({ ...fine, projects: [] }), ["no-projects"]);
+  // The default project is made by the cloud: no project is not a trouble.
+  assert.deepEqual(ids({ ...fine, projects: [] }), []);
+  // Few hours is counted in work time on the account's model, not in wallet minutes.
+  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, work_seconds_left: 9 * 60 } }), ["low-hours"]);
+  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 4 * 3600, work_seconds_left: 3 * 3600 } }), []);
   assert.deepEqual(ids({ ...fine, ready: false, projects: [] }), []);
   assert.deepEqual(ids({ ...fine, machine: { display_status: "error", detail: "x" } }), ["machine-error"]);
   // A machine on its first boot says so, instead of letting the silence look like a fault.
@@ -127,4 +131,25 @@ test("warnings come before the trouble: no plan, no hours, few hours, no key, no
   assert.deepEqual(ids(fine, { cloud: { status: "failed", reason: "agent_error" } }), ["failed"]);
   assert.equal(warnings({ ...fine, sub: { ...fine.sub, balance_seconds: 0 } })[0].level, "error");
   assert.deepEqual(warnings(fine, null, [{ id: "session-missing", level: "error", text: "x" }]).map((item) => item.id), ["session-missing"]);
+});
+
+test("work time is said as a person reads it, rounded down, in both languages", () => {
+  assert.equal(workTime(4 * 60 + 59, "en"), "under 5 min");
+  assert.equal(workTime(40 * 60 + 30, "en"), "about 40 min");
+  assert.equal(workTime(40 * 60, "ru"), "примерно 40 мин");
+  assert.equal(workTime(2.5 * 3600 + 100, "en"), "about 2.5 h");
+  assert.equal(workTime(2.5 * 3600 + 100, "ru"), "примерно 2,5 ч");
+  assert.equal(workTime(9.9 * 3600, "en"), "about 9.5 h");
+  assert.equal(workTime(12.9 * 3600, "en"), "about 12 h");
+  assert.equal(workTime(-5, "ru"), "меньше 5 мин");
+});
+
+test("a model that became locked after the account moved off it is said once, and only then", () => {
+  const models = [{ id: "claude", label: "Claude", locked: true, lock: { vendor_label: "Anthropic" } }, { id: "ds", label: "DeepSeek", locked: false }];
+  const key = { set: true, builtin: true, model_id: "ds", label: "DeepSeek V4.1 Flash" };
+  assert.deepEqual(regionSwitch("claude", key, models), { vendor: "Anthropic", to: "DeepSeek V4.1 Flash" });
+  assert.equal(regionSwitch("ds", key, models), null);
+  assert.equal(regionSwitch("", key, models), null);
+  assert.equal(regionSwitch("claude", { set: true, provider: "openai" }, models), null);
+  assert.equal(warnings({ ready: true, sub: { status: "active", balance_seconds: 9e4, plan_seconds: 1e5 }, key, machine: { display_status: "ready" }, regionSwitch: { vendor: "Anthropic", to: "X" } })[0].action, "model");
 });

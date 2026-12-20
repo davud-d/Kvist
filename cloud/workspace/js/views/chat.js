@@ -23,6 +23,7 @@ import { imageGoal, mountAttachments } from "./attachments.js";
 import { attachCommandHint, offeredCommands } from "./commands.js";
 import { makeOrb, orbState, setOrb, syncOrb } from "./orb.js";
 import { mountNotices } from "./notices.js";
+import { mountResult } from "./result-line.js";
 import { fieldMenus, runPicks } from "./run-picks.js";
 
 const NEAR_BOTTOM = 80;
@@ -48,7 +49,7 @@ export function mountChat(root) {
   const menus = fieldMenus(input, "0 100%");
   const picks = runPicks(composer, menus);
   foot.append(picks.model, h("span", { class: "spacer" }), picks.effort, send);
-  const photos = mountAttachments({ composer, field: input, foot, onChange: () => { send.disabled = !ready(); } });
+  const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => { send.disabled = !ready(); } });
   const ready = () => Boolean(input.value.trim() || photos.images.length);
   onAccount(picks.redraw);
   document.addEventListener("kvist:model-picker", () => {
@@ -59,7 +60,8 @@ export function mountChat(root) {
   const banner = h("button", { class: "closed-bar", type: "button", hidden: true });
   const question = h("div", { class: "question" });
   const disclaimer = h("p", { class: "disclaimer" }, t("disclaimer"));
-  const dock = h("div", { class: "chat-bottom" }, question, composer, hint, banner, disclaimer);
+  const result = mountResult();
+  const dock = h("div", { class: "chat-bottom" }, question, result.el, composer, hint, banner, disclaimer);
   root.append(header, notices, h("div", { class: "session-body" }, feed, empty), dock);
   mountNotices(notices);
 
@@ -279,11 +281,12 @@ export function mountChat(root) {
     fill(empty, agent.session ? h("p", { class: "dim" }, t("loading")) : null);
     paintHeader(agent);
     paintBottom(agent);
+    result.paint(agent);
     paintQuestion(agent);
     if (stick) toBottom();
   });
 
-  function submit() {
+  async function submit() {
     const agent = active();
     if (!agent || !ready()) return;
     const asked = agent.dialogs[0];
@@ -295,12 +298,15 @@ export function mountChat(root) {
     }
     const text = input.value;
     const images = photos.images;
+    // Files go to the task's project first; one that does not arrive stays in the field with the words.
+    const files = photos.hasFiles ? await photos.upload(agent.workspace || "default") : [];
+    if (files === null) return;
     photos.set([]);
     write("");
     if (text.trim()) history.push(text);
     historyAt = history.length;
     // The words and the photos come back if the cloud refuses them (no key, no hours, a bad repository link).
-    sendGoal(agent, imageGoal(text, images)).then((sent) => {
+    sendGoal(agent, imageGoal(text, images), files).then((sent) => {
       if (sent) return;
       if (agent === shownAgent) {
         photos.set([...images, ...photos.images]);
