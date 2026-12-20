@@ -11,6 +11,9 @@
 //! on its way to the frontend is shown in the person's words (`tool_view.rs`, docs/TOOL_VIEW.md): the
 //! core is told so and leaves that to this program.
 //!
+//! On Linux the core is forked from the fork server when it has a warm one for this build (`zygote.rs`,
+//! `kernel/zygote.py`), which saves the interpreter and the imports; otherwise it is started as a process.
+//!
 //! Only a plain local start is answered early: no `--resume`, no remote core, and a `.kvist` this
 //! computer made (otherwise the core first asks about the folder). Anything else is a plain pipe.
 //! Only the local `stdio-multi` interfaces the launcher starts are put behind it (`launcher.gateway_core_command`):
@@ -29,6 +32,8 @@ use crate::json::{self, Object, Value};
 use crate::owner;
 use crate::sessions;
 use crate::tool_view;
+#[cfg(target_os = "linux")]
+use crate::zygote;
 
 /// Bump when the cached form or what the key covers changes.
 const CACHE_VERSION: &str = "gateway-v2";
@@ -230,25 +235,60 @@ impl Opening {
     }
 }
 
-pub fn run(request: &Request) -> ExitCode {
+/// How the core runs: a process of this program, or a copy the fork server made.
+enum Waiter {
+    Process(std::process::Child),
+    #[cfg(target_os = "linux")]
+    Forked(zygote::Ended),
+}
+
+impl Waiter {
+    fn wait(self) -> ExitCode {
+        match self {
+            Waiter::Process(mut child) => match child.wait() {
+                Ok(status) => ExitCode::from(status.code().map_or(1, |code| code.clamp(0, 255) as u8)),
+                Err(_) => ExitCode::from(1),
+            },
+            #[cfg(target_os = "linux")]
+            Waiter::Forked(ended) => ExitCode::from(ended.wait().clamp(0, 255) as u8),
+        }
+    }
+}
+
+type CoreIo = (Box<dyn Write + Send>, Box<dyn Read>, Waiter);
+
+/// The core's pipes and what waits for it: from the fork server when it has a warm one, else a new process.
+fn start_core(request: &Request) -> Result<CoreIo, ExitCode> {
+    #[cfg(target_os = "linux")]
+    if let Some(remote) = zygote::start(&request.core, &request.rest) {
+        return Ok((Box::new(remote.stdin), Box::new(remote.stdout), Waiter::Forked(remote.ended)));
+    }
     let mut child = match Command::new(&request.core[0])
         .args(&request.core[1..])
         .args(&request.rest)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        // This program shows tool calls in the person's words (tool_view.rs); the core leaves it to it.
+        // This program shows tool calls in the person's words (tool_view.rs); the core leaves that to it.
         .env("KVIST_TOOL_VIEW", "native")
         .spawn()
     {
         Ok(child) => child,
         Err(error) => {
             eprintln!("kvist gateway: cannot start the core: {error}");
-            return ExitCode::from(1);
+            return Err(ExitCode::from(1));
         }
     };
-    let (Some(mut core_in), Some(core_out)) = (child.stdin.take(), child.stdout.take()) else {
-        return ExitCode::from(1);
+    let (Some(core_in), Some(core_out)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(ExitCode::from(1));
+    };
+    Ok((Box::new(core_in), Box::new(core_out), Waiter::Process(child)))
+}
+
+pub fn run(request: &Request) -> ExitCode {
+    let (mut core_in, core_out, waiter) = match start_core(request) {
+        Ok(started) => started,
+        Err(code) => return code,
     };
     // The frontend's lines go to the core as they come; before the core reads, the pipe holds them.
     thread::spawn(move || {
@@ -304,10 +344,7 @@ pub fn run(request: &Request) -> ExitCode {
     // The rest of the core's output, if the frontend went away first, is not waited for.
     let mut rest = Vec::new();
     let _ = reader.read_to_end(&mut rest);
-    match child.wait() {
-        Ok(status) => ExitCode::from(status.code().map_or(1, |code| code.clamp(0, 255) as u8)),
-        Err(_) => ExitCode::from(1),
-    }
+    waiter.wait()
 }
 
 #[cfg(test)]

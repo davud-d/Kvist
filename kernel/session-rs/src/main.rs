@@ -55,6 +55,8 @@ mod store;
 mod sys;
 mod tool_view;
 mod usage;
+#[cfg(target_os = "linux")]
+mod zygote;
 mod user_config;
 
 use std::io::Read;

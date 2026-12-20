@@ -463,6 +463,32 @@ own process (Classic Legacy) has no core to put it in front of.
 A `--resume`, a remote core or a folder whose `.kvist` this computer did not make is never
 answered early.
 
+**The core's fork server (zygote).** The core spends about 0.15 s on the interpreter and 0.26 s on imports
+(the model client and its HTTP stack among them) before it does any work of its own. On Linux the gateway
+takes both off the start: `kvist-core --zygote <socket>` is a Python process that has imported all of it and
+waits on a Unix socket, `$XDG_RUNTIME_DIR/kvist/zygote-<build>.sock` (without `XDG_RUNTIME_DIR`,
+`<tmp>/kvist-<uid>/`), in a folder of mode 0700 with the socket at 0600. `<build>` hashes the program's real
+path, size and time of change (and, for a checkout, the script), so a new build never meets an old zygote. The
+gateway connects, sends one JSON line `{"argv": [...], "env": {...}, "cwd": "...", "umask": N}` with the
+core's stdin, stdout and stderr attached as `SCM_RIGHTS` descriptors, and the zygote forks: the copy gets
+those descriptors, its own session, the sender's environment, folder, umask and command line, and runs
+`kernel.main.main()`. The zygote answers `{"pid": N}` at once and `{"exit": N}` when the copy ends. A
+core started this way is ready in about 0.1 s, not 0.5 s. It is the same core: what the imports read from the
+environment (the rich consoles, the OpenAI SDK's module defaults, the temporary folder, the random generator,
+the time zone, the standard streams) is read again in the copy.
+
+The zygote never has a second thread (a fork would copy locks nobody owns): it waits for its cores on
+`SIGCHLD` and keeps its timers as poll timeouts, and it refuses to fork, answering `{"error": ...}`, if a
+thread is running. It also refuses a client of another user (`SO_PEERCRED`) and any start that is not a
+`stdio-multi` core. **Every refusal, a missing or busy socket and a silent zygote (200 ms to connect, 1 s to
+answer) leave the start to the gateway, which runs the core as before**; with no socket it also starts the
+zygote, detached and with none of this person's environment, for the next start. The zygote leaves after 30
+minutes without a start, and when a newer build is installed (`<lib>/unpacked` no longer points to its
+folder; checked every minute), in both cases only once its cores have ended. It is on by default for an unpacked
+release build; `KVIST_ZYGOTE=1` asks for it from a checkout (the zygote keeps running the code it imported)
+and `KVIST_ZYGOTE=0` turns it off. A core's `SIGINT` and `SIGHUP` from a terminal no longer reach it
+(it has its own session): it ends, as before, when the gateway closes its stdin.
+
 **Session titles.** The `title` in each `status`/`list` item above is derived
 fresh on every call: the stored title, or `Greeting` while the session has none
 (`session` events carry the same). Separately, the core also generates and *stores* a short title

@@ -21,6 +21,10 @@ pytestmark = pytest.mark.skipif(not BINARY.is_file(), reason="kvist-session is n
 
 FAKE_CORE = """
 import json, os, sys, time
+if "--zygote" in sys.argv:
+    # What the gateway starts when no fork server is there: it only leaves a mark beside the socket.
+    open(sys.argv[sys.argv.index("--zygote") + 1] + ".spawned", "w").write(os.environ.get("PATH", "-"))
+    raise SystemExit
 time.sleep(float(os.environ["FAKE_DELAY"]))
 hello = {"type": "hello", "protocol_version": 1, "session": os.environ["FAKE_SESSION"], "has_checkpoint": False,
          "role": os.environ.get("FAKE_ROLE", "coder")}
@@ -53,8 +57,8 @@ def home(tmp_path, monkeypatch):
     return {"config": config, "workspace": workspace, "session": session, "core": core}
 
 
-def _run(home, *, role="coder", extra=(), delay=0.6, send="ping"):
-    env = {**os.environ, "FAKE_DELAY": str(delay), "FAKE_SESSION": home["session"], "FAKE_ROLE": role}
+def _run(home, *, role="coder", extra=(), delay=0.6, send="ping", environment=None):
+    env = {**os.environ, "FAKE_DELAY": str(delay), "FAKE_SESSION": home["session"], "FAKE_ROLE": role, **(environment or {})}
     command = [
         str(BINARY), "--gateway", "--core-cmd", json.dumps([sys.executable, str(home["core"])]),
         "--workspace", str(home["workspace"]), "--frontend", "stdio-multi", *extra,
@@ -122,3 +126,111 @@ def test_tool_calls_reach_the_frontend_in_the_persons_words(home):
     # The hidden end_session call never arrives, and the core was told the gateway translates.
     assert echo == {"type": "echo", "text": "native"}
     assert len(events) == 4
+
+
+ZYGOTE_SERVER = """
+import os, sys
+sys.path.insert(0, {root!r})
+from kernel import zygote
+
+def entry():
+    print(__import__("json").dumps({{"type": "where", "ppid": os.getppid(), "cwd": os.getcwd()}}), flush=True)
+    # The script the gateway was told to run, as the interpreter would run it.
+    with open(sys.argv[0], encoding="utf-8") as script:
+        exec(compile(script.read(), sys.argv[0], "exec"), {{"__name__": "__main__"}})
+    return 0
+
+raise SystemExit(zygote.serve({path!r}, idle_seconds=60, preload=False, entry=entry))
+"""
+
+
+@pytest.fixture
+def zygote_socket(tmp_path):
+    """A short socket path: the limit is about a hundred bytes, and pytest's folders are long."""
+    folder = Path("/tmp") / f"kvist-gw-{os.getpid()}-{time.monotonic_ns() % 10**6}"
+    folder.mkdir(mode=0o700)
+    yield folder / "z.sock"
+    for child in folder.iterdir():
+        child.unlink()
+    folder.rmdir()
+
+
+def _start_zygote(home, socket_path) -> subprocess.Popen:
+    root = Path(__file__).resolve().parents[2]
+    script = home["core"].with_name("zygote_server.py")
+    script.write_text(ZYGOTE_SERVER.format(root=str(root), path=str(socket_path)), encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(script)], stderr=subprocess.PIPE)
+    deadline = time.monotonic() + 15
+    while not socket_path.exists():
+        assert process.poll() is None and time.monotonic() < deadline, process.stderr.read()
+        time.sleep(0.01)
+    return process
+
+
+def test_a_core_forked_by_the_zygote_serves_the_frontend_and_its_exit_code_arrives(home, zygote_socket):
+    server = _start_zygote(home, zygote_socket)
+    try:
+        events = _run(home, environment={"KVIST_ZYGOTE": "1", "KVIST_ZYGOTE_SOCKET": str(zygote_socket)})
+    finally:
+        server.terminate()
+        server.wait(10)
+        server.stderr.close()
+    types = [event["type"] for _, event in events]
+    assert types == ["where", "hello", "manifest", "echo"]
+    # Not a process of the gateway: a child of the zygote, in the folder the gateway was started in.
+    assert events[0][1]["ppid"] == server.pid
+    assert events[3][1]["text"] == "ping"
+
+
+def test_without_a_socket_the_core_starts_as_before_and_a_zygote_is_started_for_the_next(home, zygote_socket):
+    events = _run(home, environment={"KVIST_ZYGOTE": "1", "KVIST_ZYGOTE_SOCKET": str(zygote_socket)})
+    assert [event["type"] for _, event in events] == ["hello", "manifest", "echo"]
+    mark = Path(str(zygote_socket) + ".spawned")
+    deadline = time.monotonic() + 10
+    while not mark.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert mark.exists()
+    # It was started with a clean environment: none of this run's settings.
+    assert "FAKE_SESSION" not in mark.read_text(encoding="utf-8")
+    mark.unlink()
+
+
+def test_a_zygote_that_refuses_leaves_the_start_to_the_gateway(home, zygote_socket):
+    # An early mode of the entry point is refused by the zygote with an error; the gateway starts the core itself.
+    server = _start_zygote(home, zygote_socket)
+    try:
+        events = _run(home, extra=("--tray-op",), environment={"KVIST_ZYGOTE": "1", "KVIST_ZYGOTE_SOCKET": str(zygote_socket)})
+    finally:
+        server.terminate()
+        server.wait(10)
+        server.stderr.close()
+    assert [event["type"] for _, event in events] == ["hello", "manifest", "echo"]
+
+
+def test_a_zygote_that_is_switched_off_is_not_asked(home, zygote_socket):
+    server = _start_zygote(home, zygote_socket)
+    try:
+        events = _run(home, environment={"KVIST_ZYGOTE": "0", "KVIST_ZYGOTE_SOCKET": str(zygote_socket)})
+    finally:
+        server.terminate()
+        server.wait(10)
+        server.stderr.close()
+    assert [event["type"] for _, event in events] == ["hello", "manifest", "echo"]
+
+
+def test_a_core_that_ends_with_a_code_passes_it_on_through_the_zygote(home, zygote_socket):
+    server = _start_zygote(home, zygote_socket)
+    try:
+        env = {**os.environ, "FAKE_DELAY": "0", "FAKE_SESSION": home["session"], "KVIST_ZYGOTE": "1",
+               "KVIST_ZYGOTE_SOCKET": str(zygote_socket)}
+        home["core"].write_text(FAKE_CORE + "\nsys.exit(7)\n", encoding="utf-8")
+        command = [
+            str(BINARY), "--gateway", "--core-cmd", json.dumps([sys.executable, str(home["core"])]),
+            "--workspace", str(home["workspace"]), "--frontend", "stdio-multi",
+        ]
+        done = subprocess.run(command, env=env, input="", capture_output=True, text=True, timeout=30)
+    finally:
+        server.terminate()
+        server.wait(10)
+        server.stderr.close()
+    assert done.returncode == 7

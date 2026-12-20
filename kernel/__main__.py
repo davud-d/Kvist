@@ -47,6 +47,12 @@ _web_modules = Path(__file__).resolve().parent.parent / "frontends" / "web-local
 if _web_modules.is_dir() and str(_web_modules) not in sys.path:
     sys.path.insert(1, str(_web_modules))
 
+# The fork server keeps one imported core and starts the others from it (kernel/zygote.py).
+if "--zygote" in sys.argv:
+    from kernel.zygote import main as _zygote_main
+
+    raise SystemExit(_zygote_main(sys.argv[sys.argv.index("--zygote") + 1 :]))
+
 # The status bar keeps these running for as long as it lives; they must not import the core.
 if "--tray-op" in sys.argv and sys.argv[sys.argv.index("--tray-op") + 1 :][:1] in (["bar-stream"], ["toggle"]):
     from kernel.tray.tray_bar_client import main as _tray_bar_main
