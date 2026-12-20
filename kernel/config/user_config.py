@@ -16,6 +16,7 @@ from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
     read_json_object,
+    resolve_boundary,
     update_json_object,
     write_json_object,
 )
@@ -188,7 +189,7 @@ def _config_path_and_boundary(config_path: Path | None) -> tuple[Path, Path]:
     if config_path is None:
         config_path = _override_config_path()
     if config_path is None:
-        boundary = Path.home().resolve(strict=True)
+        boundary = resolve_boundary(Path.home())
         return boundary / USER_CONFIG_DIRNAME / USER_CONFIG_FILENAME, boundary
     unresolved = Path(os.path.abspath(Path(config_path).expanduser()))
     ancestor = unresolved.parent
@@ -199,11 +200,11 @@ def _config_path_and_boundary(config_path: Path | None) -> tuple[Path, Path]:
     if ancestor.is_symlink():
         # The config directory is itself a link, so it may point anywhere; the unresolved path is
         # handed to storage as it came, which refuses it instead of following the link.
-        return unresolved, ancestor.resolve(strict=True)
+        return unresolved, resolve_boundary(ancestor)
     # Storage compares the path with its resolved boundary, so the path is rebuilt on the resolved
     # ancestor. A link above the config directory (on macOS every temporary directory is under
     # /var, which links to /private/var) would otherwise read as a path outside its own directory.
-    boundary = ancestor.resolve(strict=True)
+    boundary = resolve_boundary(ancestor)
     return boundary / unresolved.relative_to(ancestor), boundary
 
 

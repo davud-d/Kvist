@@ -478,3 +478,22 @@ def test_sync_barrier_ignores_a_file_that_is_gone(tmp_path: Path) -> None:
     barrier = durable_json.SyncBarrier()
     barrier.note(boundary / "gone.jsonl", boundary)
     barrier.flush()
+
+
+@requires_posix
+def test_resolve_boundary_follows_a_link_that_is_swapped(tmp_path: Path) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(first)
+    assert durable_json.resolve_boundary(link) == first.resolve()
+
+    link.unlink()
+    link.symlink_to(second)
+    assert durable_json.resolve_boundary(link) == second.resolve()
+
+
+def test_resolve_boundary_reports_a_missing_folder(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        durable_json.resolve_boundary(tmp_path / "missing")

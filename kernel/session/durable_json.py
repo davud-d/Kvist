@@ -10,6 +10,7 @@ import shutil
 import stat
 import tempfile
 import threading
+import time
 import weakref
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -51,9 +52,31 @@ def exclusive_storage_lock(path: Path, *, boundary: Path) -> Iterator[None]:
         yield
 
 
+# A resolved folder is remembered while the folder it names is the same one (device and inode) and for
+# at most this long: every read and append resolves its boundary, which costs a stat for each component
+# of the path, a dozen times a step.
+_RESOLVED_TTL_SECONDS = 1.0
+_RESOLVED: dict[str, tuple[Path, int, int, float]] = {}
+
+
+def resolve_boundary(boundary: Path) -> Path:
+    """``boundary.resolve(strict=True)``, remembered briefly; the same errors for a folder that is gone."""
+    key = str(boundary)
+    info = os.stat(boundary)
+    now = time.monotonic()
+    cached = _RESOLVED.get(key)
+    if cached is not None and cached[1:3] == (info.st_dev, info.st_ino) and now - cached[3] < _RESOLVED_TTL_SECONDS:
+        return cached[0]
+    root = boundary.resolve(strict=True)
+    if len(_RESOLVED) > 256:
+        _RESOLVED.clear()
+    _RESOLVED[key] = (root, info.st_dev, info.st_ino, now)
+    return root
+
+
 def validate_storage_path(path: Path, boundary: Path) -> Path:
     """Return an absolute file path after rejecting boundary and link escapes."""
-    root = boundary.resolve(strict=True)
+    root = resolve_boundary(boundary)
     candidate = Path(os.path.abspath(path))
     try:
         relative = candidate.relative_to(root)
@@ -69,7 +92,7 @@ def validate_storage_path(path: Path, boundary: Path) -> Path:
 
 def validate_storage_directory(path: Path, boundary: Path) -> Path:
     """Return an absolute directory path after rejecting boundary/link escapes."""
-    root = boundary.resolve(strict=True)
+    root = resolve_boundary(boundary)
     candidate = Path(os.path.abspath(path))
     try:
         relative = candidate.relative_to(root)
@@ -586,7 +609,7 @@ def _require_current_owner(path: Path, info: os.stat_result) -> None:
 
 
 def _ensure_private_parents(path: Path, boundary: Path) -> None:
-    root = boundary.resolve(strict=True)
+    root = resolve_boundary(boundary)
     relative_parent = path.parent.relative_to(root)
     current = root
     for part in relative_parent.parts:
