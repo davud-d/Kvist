@@ -189,6 +189,21 @@ def test_ensure_provider_credentials_uses_prompt_and_mocked_validation(tmp_path,
     assert user_config.load_user_config(path)["openai_api_key"] == "secret-key"
 
 
+def test_ensure_provider_credentials_leaves_an_unchanged_config_alone(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    user_config.save_user_config({"moonshot_api_key": "k", "moonshot_base_url": "https://api.moonshot.cn/v1"}, path)
+    before = path.stat()
+    monkeypatch.setattr(user_config, "prompt_secret", lambda label: pytest.fail("asked again"))
+
+    credentials = user_config.ensure_provider_credentials(
+        provider="moonshot", validation_model="kimi-k2", required_keys=("moonshot_api_key",), config_path=path,
+    )
+
+    assert credentials["moonshot_api_key"] == "k"
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
 def test_ensure_provider_credentials_uses_injected_prompt_secret_fn(tmp_path, monkeypatch):
     """A frontend with a real masked-input widget must be able to override the
     bare getpass() fallback, which has no visible feedback at all."""

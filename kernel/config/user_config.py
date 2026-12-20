@@ -805,6 +805,7 @@ def ensure_provider_credentials(
     secret_prompt = prompt_secret_fn or prompt_secret
     normalized_provider = normalize_provider(provider)
     payload = load_user_config(config_path)
+    stored = dict(payload)
     changed_values: dict[str, object] = {}
     if save_selection:
         changed_values[LLM_PROVIDER_KEY] = normalized_provider
@@ -906,7 +907,9 @@ def ensure_provider_credentials(
         current.update(changed_values)
         return current
 
-    _update_user_config(save_credentials, config_path)
+    # Every start resolves the same values again; rewriting an unchanged config cost a durable write per start.
+    if any(stored.get(key) != value for key, value in changed_values.items()):
+        _update_user_config(save_credentials, config_path)
     return collected
 
 def get_saved_provider_or_none(config_path: Path | None = None) -> str | None:
