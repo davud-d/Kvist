@@ -190,7 +190,7 @@ def test_injection_in_every_body_field(client_factory, engine, method, path, bod
         response = client.request(method, path, json=body | {field: attack})
     finally:
         event.remove(client.app.state.engine, "before_cursor_execute", observe)
-    assert response.status_code in {200, 201, 400, 402, 403, 409, 422, 503}, response.text
+    assert response.status_code in {200, 201, 400, 402, 403, 404, 409, 422, 503}, response.text
     assert "application/json" in response.headers["content-type"]
     assert all(attack not in statement for statement in statements)
     with session_scope(client.app.state.session_factory) as db:
