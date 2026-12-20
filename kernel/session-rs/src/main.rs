@@ -186,7 +186,8 @@ fn main() -> ExitCode {
     if arguments.len() == 1 && arguments[0] == "--tool-view" {
         let mut out = std::io::stdout().lock();
         for line in std::io::BufRead::lines(std::io::stdin().lock()).map_while(std::result::Result::ok) {
-            if std::io::Write::write_all(&mut out, format!("{}\n", tool_view::present_line(&line)).as_bytes()).is_err() {
+            let Some(shown) = tool_view::present_line(&line) else { continue };
+            if std::io::Write::write_all(&mut out, format!("{shown}\n").as_bytes()).is_err() {
                 return ExitCode::FAILURE;
             }
         }

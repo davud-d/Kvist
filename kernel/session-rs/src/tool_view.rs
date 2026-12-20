@@ -25,34 +25,99 @@ fn internal_fields(kind: &str) -> &'static [&'static str] {
     }
 }
 
-/// The event a frontend gets for one event of the core.
-pub fn present(event: &Object) -> Object {
+fn entry(action: &str) -> &'static Object {
+    TABLE
+        .get("actions")
+        .and_then(Value::as_object)
+        .and_then(|actions| actions.get(action))
+        .or_else(|| TABLE.get("fallback"))
+        .and_then(Value::as_object)
+        .expect("tool_view.json has no fallback")
+}
+
+fn hidden(action: &str) -> bool {
+    entry(action).get("hidden").is_some_and(Value::is_true)
+}
+
+/// The event a frontend gets for one event of the core, or `None` when the person never sees it.
+pub fn present(event: &Object) -> Option<Object> {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
     if kind == "manifest" {
-        return without(event, &["action_types"], None);
+        return Some(rebuilt(event, &["action_types"], None, ""));
+    }
+    if matches!(kind, "call_begin" | "call_stream")
+        && let Some(name) = event.get("tool").and_then(Value::as_str)
+    {
+        return present_call(event, kind, name);
     }
     let removed = internal_fields(kind);
-    let Some(action) = event.get("action_type").and_then(Value::as_str) else { return event.clone() };
+    let Some(action) = event.get("action_type").and_then(Value::as_str) else { return Some(event.clone()) };
     if removed.is_empty() {
-        return event.clone();
+        return Some(event.clone());
+    }
+    if hidden(action) {
+        return words_only(event, kind, removed);
     }
     let empty = Object::new();
     let args = event.get("action_args").and_then(Value::as_object).unwrap_or(&empty);
     let view = event.get("view").and_then(Value::as_object);
     let purpose = event.get("purpose").and_then(Value::as_str).unwrap_or("");
     let tool = build(action, args, view, purpose, kind != "action_result");
-    without(event, removed, Some(tool))
+    Some(rebuilt(event, removed, Some(tool), "action_type"))
 }
 
-/// The event without `removed`; `tool` takes the place `action_type` had.
-fn without(event: &Object, removed: &[&str], tool: Option<Object>) -> Object {
+/// A hidden call's step keeps the model's words to the person, without a card; anything else about it goes.
+fn words_only(event: &Object, kind: &str, removed: &[&str]) -> Option<Object> {
+    let words = event.get("user_message").and_then(Value::as_str).unwrap_or("");
+    (kind == "step" && !words.trim().is_empty()).then(|| rebuilt(event, removed, None, ""))
+}
+
+/// The action a call is while the model still writes it, from the name it calls.
+fn wire_call(name: &str, path: Option<&Value>) -> (String, Object) {
+    if name == "skill_tool" {
+        return ("skill_call".to_string(), Object::new());
+    }
+    if let Some((skill, tool)) = name.split_once("__") {
+        let args = vec![("skill".to_string(), Value::from(skill)), ("tool".to_string(), Value::from(tool))];
+        return ("skill_call".to_string(), Object::from_pairs(args));
+    }
+    let args = match path.and_then(Value::as_str) {
+        Some(path) if !path.is_empty() => vec![("path".to_string(), Value::from(path))],
+        _ => Vec::new(),
+    };
+    (name.to_string(), Object::from_pairs(args))
+}
+
+fn present_call(event: &Object, kind: &str, name: &str) -> Option<Object> {
+    let (action, args) = wire_call(name, event.get("path"));
+    if hidden(&action) {
+        return None;
+    }
+    let view = event.get("view").and_then(Value::as_object);
+    if kind == "call_begin" {
+        let purpose = event.get("description").and_then(Value::as_str).unwrap_or("");
+        let tool = build(&action, &args, view, purpose, true);
+        return Some(rebuilt(event, &["path", "description", "view"], Some(tool), "tool"));
+    }
+    let mut result = rebuilt(event, &["view"], Some(build(&action, &args, view, "", false)), "tool");
+    let field = result.get("field").and_then(Value::as_str).map(str::to_string);
+    if let Some(field) = field {
+        let mapped = entry(&action).get("input").and_then(Value::as_object).and_then(|map| map.get(&field)).and_then(Value::as_str);
+        result.set("field", Value::from(mapped.unwrap_or(&field)));
+    }
+    Some(result)
+}
+
+/// The event without `removed`; `tool` takes the place of the key `at`.
+fn rebuilt(event: &Object, removed: &[&str], tool: Option<Object>, at: &str) -> Object {
     let mut tool = tool;
     let mut pairs = Vec::new();
     for (key, value) in event.iter() {
-        if key == "action_type"
+        if key == at
             && let Some(tool) = tool.take()
         {
             pairs.push(("tool".to_string(), Value::Object(tool)));
+            continue;
         }
         if !removed.contains(&key.as_str()) {
             pairs.push((key.clone(), value.clone()));
@@ -62,12 +127,7 @@ fn without(event: &Object, removed: &[&str], tool: Option<Object>) -> Object {
 }
 
 fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full: bool) -> Object {
-    let actions = TABLE.get("actions").and_then(Value::as_object).expect("tool_view.json has no actions");
-    let entry = actions
-        .get(action)
-        .and_then(Value::as_object)
-        .or_else(|| TABLE.get("fallback").and_then(Value::as_object))
-        .expect("tool_view.json has no fallback");
+    let entry = entry(action);
     let by = entry.get("by").and_then(Value::as_str).unwrap_or("op");
     let op_entry = choice(args.get(by))
         .and_then(|op| entry.get("ops").and_then(Value::as_object).and_then(|ops| ops.get(&op)))
@@ -219,13 +279,13 @@ fn both(text: &str) -> Value {
     Value::Object(Object::from_pairs(vec![("en".to_string(), Value::from(text)), ("ru".to_string(), Value::from(text))]))
 }
 
-/// One line of the core, translated; a line that is not a JSON object passes as it is.
-pub fn present_line(line: &str) -> String {
-    match json::parse(line.trim_end_matches(['\r', '\n'])) {
-        Some(Value::Object(event)) if event.get("action_type").is_some() || event.get("type").and_then(Value::as_str) == Some("manifest") => {
-            Value::Object(present(&event)).to_compact()
-        }
-        _ => line.trim_end_matches(['\r', '\n']).to_string(),
+/// One line of the core as a frontend gets it, `None` when the person never sees it; a line that is not a
+/// JSON object passes as it is.
+pub fn present_line(line: &str) -> Option<String> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    match json::parse(line) {
+        Some(Value::Object(event)) => present(&event).map(|event| Value::Object(event).to_compact()),
+        _ => Some(line.to_string()),
     }
 }
 
@@ -242,7 +302,7 @@ mod tests {
 
     /// `input` translated equals `expected`, key order included.
     fn check(input: &str, expected: &str) {
-        let got = Value::Object(present(&event(input))).to_compact();
+        let got = Value::Object(present(&event(input)).expect("shown")).to_compact();
         assert_eq!(got, Value::Object(event(expected)).to_compact());
     }
 
@@ -338,8 +398,32 @@ mod tests {
     fn an_unknown_action_falls_back_and_translating_twice_changes_nothing() {
         let raw = r#"{"type":"helper_activity","action_type":"teleport","label":"x","phase":"step"}"#;
         check(raw, r#"{"type":"helper_activity","tool":{"kind":"other","name":{"en":"Action","ru":"Действие"},"target":"","input":{}},"phase":"step"}"#);
-        let once = present_line(raw);
-        assert_eq!(present_line(&once), once);
-        assert_eq!(present_line("not json\n"), "not json");
+        let once = present_line(raw).unwrap();
+        assert_eq!(present_line(&once).unwrap(), once);
+        assert_eq!(present_line("not json\n").unwrap(), "not json");
+    }
+
+    #[test]
+    fn a_hidden_call_never_reaches_the_person_but_its_words_do() {
+        assert!(present_line(r#"{"type":"step","action_type":"end_session","action_args":{"message_id":4}}"#).is_none());
+        assert!(present_line(r#"{"type":"step","action_type":"refuse","user_message":" "}"#).is_none());
+        check(
+            r#"{"type":"step","call_id":"c1","action_type":"final_answer","action_args":{},"user_message":"Готово","action_description":"answers"}"#,
+            r#"{"type":"step","call_id":"c1","user_message":"Готово"}"#,
+        );
+        assert!(present_line(r#"{"type":"action_result","action_type":"end_session","ok":true}"#).is_none());
+        assert!(present_line(r#"{"type":"call_begin","call_id":"k","tool":"end_session","path":"","description":""}"#).is_none());
+    }
+
+    #[test]
+    fn a_call_being_written_is_named_like_its_step() {
+        check(
+            r#"{"type":"call_begin","call_id":"k","tool":"run_shell","path":"","description":"run tests"}"#,
+            r#"{"type":"call_begin","call_id":"k","tool":{"kind":"terminal","name":{"en":"Terminal","ru":"Терминал"},"target":"","purpose":"run tests","input":{}}}"#,
+        );
+        check(
+            r#"{"type":"call_stream","call_id":"k","tool":"append_file","path":"a.md","field":"content","line":0,"text":"hi","done":false}"#,
+            r#"{"type":"call_stream","call_id":"k","tool":{"kind":"edit","name":{"en":"Edit","ru":"Изменения"}},"path":"a.md","field":"new_text","line":0,"text":"hi","done":false}"#,
+        );
     }
 }

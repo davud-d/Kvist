@@ -25,12 +25,14 @@ def _native(events: list[dict]) -> list[dict]:
 
 
 def test_both_twins_give_the_same_event_with_the_same_key_order() -> None:
-    native = _native(CASES)
-    assert len(native) == len(CASES)
-    for raw, got in zip(CASES, native):
+    # An event the person never sees prints no line, so each case goes alone.
+    for raw in CASES:
         expected = present(raw)
+        native = _native([raw])
+        assert native == ([] if expected is None else [expected]), raw
         # json.dumps keeps key order, so equal text means equal keys in equal order.
-        assert json.dumps(got, ensure_ascii=False) == json.dumps(expected, ensure_ascii=False), raw
+        assert [json.dumps(got, ensure_ascii=False) for got in native] == (
+            [] if expected is None else [json.dumps(expected, ensure_ascii=False)]), raw
 
 
 def test_a_line_that_is_not_an_event_passes_unchanged() -> None:

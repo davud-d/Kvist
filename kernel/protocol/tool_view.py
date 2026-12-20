@@ -14,6 +14,7 @@ from typing import Any, Callable
 _TABLE: dict[str, Any] = json.loads(Path(__file__).with_name("tool_view.json").read_text(encoding="utf-8"))
 
 _TOOL_EVENTS = {"step", "action_result", "helper_activity", "executor_activity"}
+_CALL_EVENTS = {"call_begin", "call_stream"}
 _INTERNAL_FIELDS = {
     "step": ("action_args", "action_description", "purpose", "view"),
     "action_result": (),
@@ -136,13 +137,12 @@ def _skill_names(action_type: str, args: dict, view: dict, name: dict) -> tuple[
     return name, None
 
 
-def _tool(event: dict, full: bool) -> dict:
-    action_type = event["action_type"]
-    args = event.get("action_args")
-    args = args if isinstance(args, dict) else {}
-    view = event.get("view")
-    view = view if isinstance(view, dict) else {}
-    entry = _TABLE["actions"].get(action_type, _TABLE["fallback"])
+def _entry(action_type: str) -> dict:
+    return _TABLE["actions"].get(action_type, _TABLE["fallback"])
+
+
+def _tool(action_type: str, args: dict, view: dict, purpose: Any, full: bool) -> dict:
+    entry = _entry(action_type)
     op = _choice(args.get(entry.get("by", "op")))
     ops = entry.get("ops") or {}
     override = ops.get(op) if op is not None else None
@@ -158,26 +158,72 @@ def _tool(event: dict, full: bool) -> dict:
     tool["target"] = _text(view.get("target")) or _TARGET_RULES[rule](args, view)
     if skill:
         tool["skill"] = {"en": skill["en"], "ru": skill["ru"]}
-    purpose = event.get("purpose")
     if kind == "terminal" and isinstance(purpose, str) and purpose:
         tool["purpose"] = purpose
     tool["input"] = _input(entry, args)
     return tool
 
 
-def present(event: dict) -> dict:
-    """Return a new event with ``tool`` in place of the internal fields; idempotent."""
-    kind = event.get("type")
-    if kind == "manifest":
-        return {key: value for key, value in event.items() if key != "action_types"}
-    if kind not in _TOOL_EVENTS or "action_type" not in event:
-        return dict(event)
-    tool = _tool(event, full=kind != "action_result")
-    dropped = _INTERNAL_FIELDS[kind]
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _wire_call(name: str, path: Any) -> tuple[str, dict]:
+    """The action a call is while the model still writes it, from the name it calls."""
+    if name == "skill_tool":
+        return "skill_call", {}
+    skill, separator, tool = name.partition("__")
+    if separator:
+        return "skill_call", {"skill": skill, "tool": tool}
+    return name, ({"path": path} if isinstance(path, str) and path else {})
+
+
+def _rebuilt(event: dict, dropped: tuple[str, ...], tool: dict, at: str) -> dict:
+    """The event without ``dropped``; ``tool`` takes the place of ``at``."""
     result: dict[str, Any] = {}
     for key, value in event.items():
-        if key == "action_type":
+        if key == at:
             result["tool"] = tool
         elif key not in dropped:
             result[key] = value
     return result
+
+
+def _present_call(event: dict) -> dict | None:
+    action_type, args = _wire_call(event["tool"], event.get("path"))
+    entry = _entry(action_type)
+    if entry.get("hidden"):
+        return None
+    view = _dict(event.get("view"))
+    if event["type"] == "call_begin":
+        tool = _tool(action_type, args, view, event.get("description"), full=True)
+        return _rebuilt(event, ("path", "description", "view"), tool, "tool")
+    result = _rebuilt(event, ("view",), _tool(action_type, args, view, None, full=False), "tool")
+    if isinstance(result.get("field"), str):
+        result["field"] = entry["input"].get(result["field"], result["field"])
+    return result
+
+
+def present(event: dict) -> dict | None:
+    """The event a frontend gets for one event of the core, or None when the person never sees it; idempotent."""
+    kind = event.get("type")
+    if kind == "manifest":
+        return {key: value for key, value in event.items() if key != "action_types"}
+    if kind in _CALL_EVENTS and isinstance(event.get("tool"), str):
+        return _present_call(event)
+    if kind not in _TOOL_EVENTS or "action_type" not in event:
+        return dict(event)
+    action_type = event["action_type"]
+    dropped = ("action_type", *_INTERNAL_FIELDS[kind])
+    if _entry(action_type).get("hidden"):
+        return _words_only(event, dropped)
+    tool = _tool(action_type, _dict(event.get("action_args")), _dict(event.get("view")), event.get("purpose"),
+                 full=kind != "action_result")
+    return _rebuilt(event, dropped, tool, "action_type")
+
+
+def _words_only(event: dict, dropped: tuple[str, ...]) -> dict | None:
+    """A hidden call's step keeps the model's words to the person, without a card; anything else about it goes."""
+    if event["type"] != "step" or not _text(event.get("user_message")):
+        return None
+    return {key: value for key, value in event.items() if key not in dropped}

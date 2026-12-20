@@ -79,6 +79,23 @@ CASES: list[dict] = [
     _step("end_session", {}),
     _step("final_answer", {"text": "done"}),
     _step("refuse", {}),
+    _step("final_answer", {}, user_message="Готово, тесты проходят."),
+    _step("report_to_user", {}, user_message="  "),
+    {"type": "action_result", "call_id": "c9", "action_type": "end_session", "ok": True},
+    {"type": "helper_activity", "agent_id": "h1", "phase": "step", "action_type": "final_answer", "label": "answers"},
+    {"type": "call_begin", "call_id": "k1", "tool": "write_file", "path": "src/a.py", "description": ""},
+    {"type": "call_begin", "call_id": "k2", "tool": "run_shell", "path": "", "description": "run the tests"},
+    {"type": "call_begin", "call_id": "k3", "tool": "browser__open_page", "path": "", "description": ""},
+    {"type": "call_begin", "call_id": "k4", "tool": "browser__open_page", "path": "",
+     "view": {"skill": {"en": "Browser", "ru": "Браузер"}, "name": {"en": "Open page", "ru": "Открытие страницы"}}},
+    {"type": "call_begin", "call_id": "k5", "tool": "skill_tool", "path": "", "description": ""},
+    {"type": "call_begin", "call_id": "k6", "tool": "end_session", "path": "", "description": ""},
+    {"type": "call_stream", "call_id": "k7", "tool": "append_file", "path": "a.md", "field": "content", "line": 0,
+     "text": "hi ", "done": False},
+    {"type": "call_stream", "call_id": "k8", "tool": "replace_in_file", "path": "a.md", "field": "old_text", "line": 3,
+     "text": "x", "done": True},
+    {"type": "call_stream", "call_id": "k9", "tool": "final_answer", "path": "", "field": "text", "line": 0,
+     "text": "x", "done": True},
     _step("skill_call", {"skill": "browser", "tool": "open_page", "url": "u"}),
     _step(
         "skill_call",
@@ -357,7 +374,7 @@ def test_cases_idempotent_and_input_untouched(event):
     snapshot = copy.deepcopy(event)
     once = present(event)
     assert event == snapshot
-    assert present(once) == once
+    assert once is None or present(once) == once
     assert json.dumps(present(copy.deepcopy(event))) == json.dumps(once)
 
 
@@ -394,3 +411,25 @@ def test_the_core_given_target_wins_over_the_arguments():
     tool = present(_step("job_output", {"job_id": "job_2"}, view={"target": " npm run dev "}))["tool"]
     assert tool["target"] == "npm run dev"
     assert present(_step("job_output", {"job_id": "job_2"}))["tool"]["target"] == "job_2"
+
+
+def test_a_hidden_call_never_reaches_the_person_but_its_words_do():
+    assert present(_step("end_session", {"message_id": 4})) is None
+    assert present(_step("refuse", {}, user_message=" ")) is None
+    words = present(_step("final_answer", {}, user_message="Готово", action_description="answers"))
+    assert words == {"type": "step", "call_id": "c1", "user_message": "Готово"}
+    assert present({"type": "action_result", "action_type": "end_session", "ok": True}) is None
+    assert present({"type": "call_begin", "call_id": "k", "tool": "end_session", "path": "", "description": ""}) is None
+
+
+def test_a_call_being_written_is_named_like_its_step():
+    begun = present({"type": "call_begin", "call_id": "k", "tool": "run_shell", "path": "", "description": "run tests"})
+    assert begun == {"type": "call_begin", "call_id": "k", "tool": {
+        "kind": "terminal", "name": _names("Terminal", "Терминал"), "target": "", "purpose": "run tests", "input": {}}}
+    skill = present({"type": "call_begin", "call_id": "k", "tool": "browser__open_page", "path": "", "description": ""})
+    assert skill["tool"]["name"] == _names("Open page", "Open page")
+    assert skill["tool"]["skill"] == _names("Browser", "Browser")
+    streamed = present({"type": "call_stream", "call_id": "k", "tool": "append_file", "path": "a.md",
+                        "field": "content", "line": 0, "text": "hi", "done": False})
+    assert streamed == {"type": "call_stream", "call_id": "k", "tool": {"kind": "edit", "name": _names("Edit", "Изменения")},
+                        "path": "a.md", "field": "new_text", "line": 0, "text": "hi", "done": False}

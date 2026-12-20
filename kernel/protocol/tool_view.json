@@ -1,6 +1,6 @@
 {
-  "_doc": "How each core action is shown to the person. Read by kernel/protocol/tool_view.py and kernel/session-rs/src/tool_view.rs, which must give the same answer (test_tool_view_native.py). 'kind' decides the card a frontend draws; 'target' names the rule that picks the thing the call touches; 'input' maps the call's argument keys to the keys a frontend reads; 'by' names the argument whose value picks an entry of 'ops' (default 'op'); '{duration}' in a name is the argument named by 'duration', in seconds. Names say what the tool really does (see its description in kernel/agent/native_tools.py); Russian names are the words a person would use, not a word-for-word translation. See docs/TOOL_VIEW.md.",
-  "version": 2,
+  "_doc": "How each core action is shown to the person. Read by kernel/protocol/tool_view.py and kernel/session-rs/src/tool_view.rs, which must give the same answer (test_tool_view_native.py). 'kind' decides the card a frontend draws; 'target' names the rule that picks the thing the call touches; 'input' maps the call's argument keys to the keys a frontend reads; 'by' names the argument whose value picks an entry of 'ops' (default 'op'); 'hidden' marks a call the person never sees (what it says reaches them as the core's own messages); '{duration}' in a name is the argument named by 'duration', in seconds. Names say what the tool really does (see its description in kernel/agent/native_tools.py); Russian names are the words a person would use, not a word-for-word translation. See docs/TOOL_VIEW.md.",
+  "version": 3,
   "kinds": ["terminal", "read", "write", "edit", "delete", "list", "search", "web", "git", "skill", "plan", "question", "wait", "helper", "memory", "conversations", "schedule", "image", "variants", "handoff", "feedback", "answer", "other"],
   "actions": {
     "run_shell": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "command", "input": {"command": "command", "background": "background"}, "by": "background", "ops": {
@@ -46,9 +46,10 @@
       "eliminate": {"name": {"en": "Drop attempt", "ru": "Отсев попытки"}}
     }},
     "verdict": {"kind": "variants", "name": {"en": "Choose the best attempt", "ru": "Выбор лучшей попытки"}, "target": "none", "input": {}},
-    "end_session": {"kind": "answer", "name": {"en": "Close conversation", "ru": "Закрытие разговора"}, "target": "none", "input": {}},
-    "final_answer": {"kind": "answer", "name": {"en": "Answer", "ru": "Ответ"}, "target": "none", "input": {}},
-    "refuse": {"kind": "answer", "name": {"en": "Decline", "ru": "Отказ"}, "target": "none", "input": {}},
+    "end_session": {"kind": "answer", "hidden": true, "name": {"en": "", "ru": ""}, "target": "none", "input": {}},
+    "final_answer": {"kind": "answer", "hidden": true, "name": {"en": "", "ru": ""}, "target": "none", "input": {}},
+    "refuse": {"kind": "answer", "hidden": true, "name": {"en": "", "ru": ""}, "target": "none", "input": {}},
+    "report_to_user": {"kind": "answer", "hidden": true, "name": {"en": "", "ru": ""}, "target": "none", "input": {}},
     "skill_call": {"kind": "skill", "name": {"en": "Skill", "ru": "Навык"}, "target": "none", "input": {}},
     "skills": {"kind": "skill", "name": {"en": "Skills", "ru": "Навыки"}, "target": "skill", "input": {}, "ops": {
       "list": {"name": {"en": "Browse skills", "ru": "Обзор навыков"}, "target": "query"},
