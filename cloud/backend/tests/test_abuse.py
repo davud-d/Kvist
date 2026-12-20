@@ -21,6 +21,8 @@ def clean_state():
     abuse._in_flight.clear()
     abuse._vendor_warned.clear()
     abuse._kill_logged_at = None
+    abuse._flagged_tasks.clear()
+    abuse._held_micros.clear()
     yield
     abuse._in_flight.clear()
 
@@ -196,19 +198,35 @@ def test_frozen_task(db, settings, spec, user, task):
 
 # --- 4. resale ---------------------------------------------------------------------------------------------
 
-def test_task_prefix_boundary_freezes_and_sticks(db, settings, spec, user, task):
+def test_many_conversation_starts_flag_a_task_in_the_log_but_never_freeze_it(db, settings, spec, user, task, caplog):
     caller = task_caller(user, task)
-    for i in range(7):
+    for i in range(abuse.TASK_MAX_PREFIXES):
         add_call(db, user, task=task, prefix=f"p{i}", at=NOW - timedelta(minutes=10))
-    assert run(db, settings, caller, spec, prefix="p7") is None  # 8 distinct with the current one
-    assert run(db, settings, caller, spec, prefix="p3") is None  # a known prefix adds nothing
-    add_call(db, user, task=task, prefix="p7", at=NOW - timedelta(minutes=1))  # the gateway records the call
-    error = run(db, settings, caller, spec, prefix="p8")  # the 9th
-    assert (error.status, error.code) == (403, "task_frozen")
+    with caplog.at_level(logging.WARNING, logger="kvist_cloud"):
+        assert run(db, settings, caller, spec, prefix="new1") is None
+        assert run(db, settings, caller, spec, prefix="new2") is None  # still allowed, and the log line is once
+    flagged = [r for r in caplog.records if "flagged" in r.getMessage()]
+    assert len(flagged) == 1 and str(task.id) in flagged[0].getMessage() and str(user.id) in flagged[0].getMessage()
     db.refresh(task)
-    assert task.llm_frozen is True
-    # the freeze sticks even for a prefix seen before and after the window moves on
-    assert run(db, settings, caller, spec, prefix="p1", now=NOW + timedelta(hours=5)).code == "task_frozen"
+    assert task.llm_frozen is False
+
+
+def test_a_busy_honest_task_with_a_dozen_helper_conversations_is_not_flagged(db, settings, spec, user, task, caplog):
+    for i in range(12):
+        add_call(db, user, task=task, prefix=f"p{i}", at=NOW - timedelta(minutes=10))
+    with caplog.at_level(logging.WARNING, logger="kvist_cloud"):
+        assert run(db, settings, task_caller(user, task), spec, prefix="p12") is None
+    assert not [r for r in caplog.records if "flagged" in r.getMessage()]
+
+
+def test_a_frozen_task_is_paused_so_it_stops_paying(db, settings, spec, user, task):
+    from kvist_cloud.models import TaskStatus
+
+    task.llm_frozen = True
+    assert task.status == TaskStatus.RUNNING
+    assert run(db, settings, task_caller(user, task), spec).code == "task_frozen"
+    db.refresh(task)
+    assert task.status == TaskStatus.PAUSED and task.status_reason == "task_frozen"
 
 
 def test_task_prefixes_outside_the_hour_or_other_tasks_do_not_count(db, settings, spec, user, task):
@@ -225,9 +243,9 @@ def test_key_ip_boundary_freeze_for_24h_then_expires(db, settings, spec, user):
     key = make_key(db, user)
     caller = sdk_caller(user, key)
     start = NOW - timedelta(hours=2)
-    for i in range(9):
-        add_call(db, user, key=key, ip=f"10.0.0.{i}", at=start)
-    assert run(db, settings, caller, spec, ip="9.9.9.9") is None  # 10 with the current one
+    for i in range(abuse.KEY_MAX_IPS - 1):
+        add_call(db, user, key=key, ip=f"10.0.{i // 200}.{i % 200}", at=start)
+    assert run(db, settings, caller, spec, ip="9.9.9.9") is None  # the limit with the current one
     assert run(db, settings, caller, spec, ip="10.0.0.1") is None
     add_call(db, user, key=key, ip="9.9.9.9", at=NOW - timedelta(minutes=1))  # the gateway records the call
     error = run(db, settings, caller, spec, ip="9.9.9.10")  # the 11th
@@ -239,6 +257,17 @@ def test_key_ip_boundary_freeze_for_24h_then_expires(db, settings, spec, user):
     assert run(db, settings, caller, spec, ip="10.0.0.1", now=NOW + timedelta(hours=23)).code == "key_frozen"
     # after 24 h the freeze is over and the old addresses have left the window
     assert run(db, settings, caller, spec, ip="10.0.0.1", now=NOW + timedelta(hours=24, seconds=1)) is None
+
+
+def test_ipv6_privacy_addresses_of_one_subscriber_count_as_one_address(db, settings, spec, user):
+    key = make_key(db, user)
+    for i in range(abuse.KEY_MAX_IPS * 2):
+        add_call(db, user, key=key, ip=f"2001:db8:1:2:{i:x}::1", at=NOW - timedelta(hours=1))
+    assert run(db, settings, sdk_caller(user, key), spec, ip="2001:db8:1:2:ffff::9") is None
+    # different /64s do count
+    for i in range(abuse.KEY_MAX_IPS + 1):
+        add_call(db, user, key=key, ip=f"2001:db8:{i + 10:x}::1", at=NOW - timedelta(hours=1))
+    assert run(db, settings, sdk_caller(user, key), spec, ip="2001:db8:1:2:ffff::9").code == "key_frozen"
 
 
 def test_key_ips_of_other_keys_do_not_count(db, settings, spec, user):
@@ -305,10 +334,11 @@ def test_order_of_checks(db, settings, spec, user, task):
     assert run(db, s3, caller, spec).code == "rate_limited"
 
 
-def test_resale_is_checked_before_rate(db, settings, spec, user, task):
-    for i in range(400):
-        add_call(db, user, task=task, prefix=f"p{i % 9}", at=NOW - timedelta(seconds=5))
-    assert run(db, settings, task_caller(user, task), spec, prefix="p0").code == "task_frozen"
+def test_key_resale_is_checked_before_rate(db, settings, spec, user):
+    key = make_key(db, user)
+    for i in range(abuse.KEY_MAX_IPS + 1):
+        add_call(db, user, key=key, ip=f"10.1.0.{i}", at=NOW - timedelta(seconds=5))
+    assert run(db, settings, sdk_caller(user, key), spec, ip="10.1.0.1").code == "key_frozen"
 
 
 # --- concurrency -------------------------------------------------------------------------------------------
@@ -350,3 +380,52 @@ def test_unmatched_leave_cannot_go_negative(user):
     abuse.leave(caller)
     assert all(abuse.enter(caller, "start") for _ in range(4))
     assert abuse.enter(caller, "start") is False  # limit still 4, not 6
+
+
+# --- calls in flight count towards the spend caps ------------------------------------------------------------------
+
+def test_the_kill_switch_counts_calls_in_flight(db, settings, spec, user, task):
+    s = with_settings(settings, llm_hourly_spend_cap_usd=1.0)
+    caller = task_caller(user, task)
+    abuse.hold(spec.vendor, 600_000)
+    assert run(db, s, caller, spec) is None
+    abuse.hold("deepseek", 400_000)  # any vendor counts for the hourly switch
+    assert run(db, s, caller, spec).code == "llm_paused"
+    abuse.release("deepseek", 400_000)
+    assert run(db, s, caller, spec) is None
+    add_call(db, user, cost=400_000, at=NOW - timedelta(minutes=5))  # settled spend adds to the held one
+    assert run(db, s, caller, spec).code == "llm_paused"
+
+
+def test_the_vendor_cap_counts_only_that_vendors_calls_in_flight(db, settings, spec, other_spec, user, task):
+    s = with_settings(settings, llm_vendor_monthly_caps_usd={spec.vendor: 1.0}, llm_hourly_spend_cap_usd=1e9)
+    caller = task_caller(user, task)
+    abuse.hold(other_spec.vendor, 5_000_000)
+    assert run(db, s, caller, spec) is None
+    abuse.hold(spec.vendor, 1_000_000)
+    assert run(db, s, caller, spec).code == "vendor_paused"
+    abuse.release(spec.vendor, 1_000_000)
+    assert run(db, s, caller, spec) is None
+
+
+def test_release_cannot_go_negative_and_clears_the_entry():
+    abuse.release("anthropic", 5)
+    abuse.hold("anthropic", 10)
+    abuse.release("anthropic", 10)
+    assert abuse._held() == 0 and "anthropic" not in abuse._held_micros
+
+
+# --- failed token attempts -----------------------------------------------------------------------------------------
+
+def test_failed_tokens_block_the_address_for_a_minute_and_ipv6_counts_by_64(monkeypatch):
+    abuse._failed_tokens.clear()
+    now = [1000.0]
+    monkeypatch.setattr(abuse, "_clock", lambda: now[0])
+    for i in range(abuse.FAILED_TOKENS_PER_MINUTE):
+        assert not abuse.token_attempts_blocked("2001:db8::1")
+        abuse.note_failed_token(f"2001:db8::{i + 1:x}")  # every one a different address of one /64
+    assert abuse.token_attempts_blocked("2001:db8::ffff")
+    assert not abuse.token_attempts_blocked("2001:db8:1::1")
+    now[0] += abuse.FAILED_TOKEN_WINDOW + 1
+    assert not abuse.token_attempts_blocked("2001:db8::1")
+    abuse._failed_tokens.clear()

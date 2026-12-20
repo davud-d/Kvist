@@ -15,6 +15,10 @@ from . import images
 DEFAULT_MAX_BYTES = 1024 * 1024
 # A message with photos: the text limit images.prepare enforces, and room for the JSON around it.
 MESSAGE_MAX_BYTES = images.MAX_MESSAGE_CHARS + 64 * 1024
+# The model gateway carries a whole conversation per call: the context cap in tokens (Russian is ~5 bytes a token in
+# JSON) plus base64 screenshots. Keep deploy/nginx `location ~ ^/gateway/llm/` at the same number.
+LLM_MAX_BYTES = 32 * 1024 * 1024
+LLM_PATHS = re.compile(r"^/gateway/llm/")
 MESSAGE_PATHS = re.compile(r"^/api/tasks(/\d+/messages)?$")
 UNCAPPED_PATHS = re.compile(r"^/gateway/exports/[^/]+$")
 
@@ -23,6 +27,8 @@ def limit_for(method: str, path: str) -> int | None:
     """The largest body this request may carry; None when the endpoint keeps its own limit."""
     if method == "PUT" and UNCAPPED_PATHS.match(path):
         return None
+    if method == "POST" and LLM_PATHS.match(path):
+        return LLM_MAX_BYTES
     if method == "POST" and MESSAGE_PATHS.match(path):
         return MESSAGE_MAX_BYTES
     return DEFAULT_MAX_BYTES
@@ -43,7 +49,7 @@ class BodyLimit:
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None:
             if not declared.isdigit() or int(declared) > limit:
-                return await _too_large(send)
+                return await _too_large(send, scope["path"])
             return await self.app(scope, receive, send)
         # No declared length (chunked): the server cannot tell ahead, so the body is read here, counted, and replayed.
         chunks: list[bytes] = []
@@ -54,7 +60,7 @@ class BodyLimit:
                 return await self.app(scope, _replay([message]), send)
             size += len(message.get("body", b""))
             if size > limit:
-                return await _too_large(send)
+                return await _too_large(send, scope["path"])
             chunks.append(message.get("body", b""))
             if not message.get("more_body", False):
                 break
@@ -73,9 +79,15 @@ def _replay(messages: list[dict], then=None):
     return receive
 
 
-async def _too_large(send) -> None:
-    error = {"code": "too_large", "message": "The request is too large. / Запрос слишком большой."}
-    body = json.dumps({"error": error}).encode()
+async def _too_large(send, path: str) -> None:
+    message = "The request is too large. / Запрос слишком большой."
+    if path.startswith("/gateway/llm/anthropic/"):
+        error = {"type": "error", "error": {"type": "request_too_large", "message": message}}
+    elif LLM_PATHS.match(path):
+        error = {"error": {"message": message, "type": "request_too_large", "code": "request_too_large"}}
+    else:
+        error = {"error": {"code": "too_large", "message": message}}
+    body = json.dumps(error).encode()
     await send({"type": "http.response.start", "status": 413,
                 "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
     await send({"type": "http.response.body", "body": body})

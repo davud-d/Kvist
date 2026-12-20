@@ -8,9 +8,11 @@ and the body comes back. Every call holds a reservation that is settled exactly 
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -24,9 +26,9 @@ from . import abuse, ledger, llm_billing, llm_wire, regions, vendor_keys
 from .auth import app_http_client
 from .db import session_scope, utcnow
 from .errors import ApiError
-from .llm_auth import Caller, resolve
+from .llm_auth import Caller, peer_in_task_networks, resolve
 from .llm_billing import CallMeta
-from .llm_catalog import ModelSpec, Usage, catalog
+from .llm_catalog import ModelSpec, Usage, catalog, reservation_micros
 from .llm_wire import Prepared, UsageReader, WireError
 
 log = logging.getLogger("kvist_cloud.llm_gateway")
@@ -39,6 +41,11 @@ UPSTREAM_TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 MAX_SSE_LINE = 16 * 1024 * 1024
 # The vendor refusing OUR credentials or balance is the operator's problem, not something the caller can act on.
 VENDOR_OPERATOR_STATUSES = frozenset({401, 402, 403})
+# Vendors word an empty balance as a plain 400 or 429; the words below say it is our account, not the caller's request.
+VENDOR_BILLING_WORDS = ("credit balance", "billing", "insufficient_quota", "insufficient balance", "out of credits")
+# Why 30 minutes: no honest answer streams longer; a stream that never ends would hold a slot and a reservation.
+MAX_STREAM_SECONDS = 30 * 60
+ERROR_TYPE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
 def _error(wire: str, status: int, code: str, message: str, **headers: str) -> JSONResponse:
@@ -66,13 +73,28 @@ def _end_user(settings, user_id: int) -> str:
     return hashlib.sha256(f"kvist-user:{user_id}:{settings.session_secret}".encode()).hexdigest()[:16]
 
 
+def _peer_of(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _throttled(request: Request) -> bool:
+    """Too many failed tokens from this address; the machines' own hosts are shared by many tenants and exempt."""
+    peer = _peer_of(request)
+    if peer_in_task_networks(request.app.state.settings, peer):
+        return False
+    return abuse.token_attempts_blocked(peer)
+
+
 def _authenticate(app: FastAPI, request: Request) -> Caller | None:
+    peer = _peer_of(request)
     token = _token_of(request)
-    if not token:
-        return None
-    peer = request.client.host if request.client else ""
-    with session_scope(app.state.session_factory) as db:
-        return resolve(db, app.state.settings, token, peer)
+    caller = None
+    if token:
+        with session_scope(app.state.session_factory) as db:
+            caller = resolve(db, app.state.settings, token, peer)
+    if caller is None and not peer_in_task_networks(app.state.settings, peer):
+        abuse.note_failed_token(peer)
+    return caller
 
 
 async def _json_body(request: Request) -> dict | None:
@@ -144,6 +166,8 @@ class _Call:
     reservation_id: int
     meta_prefix: str
     client_ip: str
+    input_estimate: int = 0
+    held_micros: int = 0
     started: float = field(default_factory=time.monotonic)
     done: bool = False
     request_id: str = field(default_factory=lambda: "req_" + secrets.token_hex(8))
@@ -159,9 +183,14 @@ class _Call:
             with session_scope(self.app.state.session_factory) as db:
                 llm_billing.settle(db, self.reservation_id, self.caller, self.spec, usage, status, meta)
         finally:
+            abuse.release(self.spec.vendor, self.held_micros)
             abuse.leave(self.caller)
         log.info("llm call user=%s task=%s key=%s model=%s status=%s ms=%d", self.caller.user_id,
                  self.caller.task_id, self.caller.api_key_id, self.spec.id, status, duration)
+
+    def known_usage(self, reader: UsageReader | None = None, streamed_bytes: int = 0) -> Usage:
+        """What is known of a call that ended without the vendor's final usage."""
+        return (reader or UsageReader(self.wire)).known_usage(self.input_estimate, streamed_bytes)
 
     def headers(self) -> dict[str, str]:
         return {"x-request-id": self.request_id}
@@ -172,13 +201,39 @@ def _reserve(app: FastAPI, caller: Caller, spec: ModelSpec, prepared: Prepared) 
         return llm_billing.reserve(db, caller, spec, prepared, utcnow())
 
 
-def _passthrough_error(call: _Call, response: httpx.Response, body: bytes) -> JSONResponse | Response:
-    """The vendor's refusal, as it said it; our own wording when it is about OUR credentials."""
-    if response.status_code in VENDOR_OPERATOR_STATUSES:
-        log.warning("vendor %s answered %s to our key", call.spec.vendor, response.status_code)
+def _vendor_error_type(body: bytes) -> str:
+    """The vendor's own error type from either wire's error body; empty when it is not a plain identifier."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return ""
+    error = data.get("error") if isinstance(data, dict) else None
+    kind = error.get("type") if isinstance(error, dict) else None
+    return kind if isinstance(kind, str) and ERROR_TYPE.match(kind) else ""
+
+
+def _is_billing_error(body: bytes) -> bool:
+    text = body.decode("utf-8", errors="replace").lower()
+    return any(word in text for word in VENDOR_BILLING_WORDS)
+
+
+def _passthrough_error(call: _Call, response: httpx.Response, body: bytes) -> JSONResponse:
+    """The vendor's refusal without its words: its text names our organization and limits. Only the status class and
+    the error type reach the caller; a problem with OUR account is the operator's and shows as unavailable."""
+    status = response.status_code
+    if status in VENDOR_OPERATOR_STATUSES or _is_billing_error(body):
+        log.error("vendor %s answered %s about our account or balance; the operator must act", call.spec.vendor,
+                  status)
         return _error(call.wire, 502, "vendor_unavailable", "The model's provider is not available right now.",
                       **call.headers())
-    return Response(body, status_code=response.status_code, media_type="application/json", headers=call.headers())
+    if status == 429:
+        message = "The model's provider is busy. Retry in a moment."
+    elif status >= 500:
+        message = "The model's provider had an error. Try again."
+    else:
+        message = "The model's provider refused this request."
+    kind = _vendor_error_type(body) or ("rate_limit_error" if status == 429 else "api_error")
+    return _error(call.wire, status, kind, message, **call.headers())
 
 
 def _sse_payloads(buffer: bytes, chunk: bytes) -> tuple[bytes, list[bytes]]:
@@ -196,24 +251,29 @@ def _sse_payloads(buffer: bytes, chunk: bytes) -> tuple[bytes, list[bytes]]:
 
 
 async def _relay(call: _Call, client: httpx.AsyncClient, response: httpx.Response) -> AsyncIterator[bytes]:
-    """The vendor's bytes as they arrive; settles when the stream ends, is cut by the client or dies."""
+    """The vendor's bytes as they arrive; settles when the stream ends, is cut by the client, dies or runs too long."""
     reader = UsageReader(call.wire)
     buffer = b""
-    usage: Usage | None = None
+    forwarded = 0
+    final: Usage | None = None
     status = "cut"
     try:
-        async for chunk in response.aiter_bytes():
-            buffer, payloads = _sse_payloads(buffer, chunk)
-            for payload in payloads:
-                reader.feed_event(payload)
-            yield chunk
-        usage = reader.usage
-        status = "ok" if usage is not None else "cut"
+        async with asyncio.timeout(MAX_STREAM_SECONDS):
+            async for chunk in response.aiter_bytes():
+                buffer, payloads = _sse_payloads(buffer, chunk)
+                for payload in payloads:
+                    reader.feed_event(payload)
+                forwarded += len(chunk)
+                yield chunk
+        final = reader.usage
+        status = "ok" if final is not None else "cut"
     except httpx.HTTPError as error:
         log.warning("vendor %s stream died: %s", call.spec.vendor, type(error).__name__)
+    except TimeoutError:
+        log.warning("vendor %s stream cut after %d s", call.spec.vendor, MAX_STREAM_SECONDS)
     finally:
         # Before any await: a cancelled task must still settle.
-        call.finish(usage if status == "ok" else None, status)
+        call.finish(final if status == "ok" else call.known_usage(reader, forwarded), status)
         await response.aclose()
         await client.aclose()
 
@@ -247,7 +307,7 @@ async def _send(call: _Call, client: httpx.AsyncClient, url: str, headers: dict[
         raw = await response.aread()
     except httpx.HTTPError as error:
         log.warning("vendor %s answer died: %s", call.spec.vendor, type(error).__name__)
-        call.finish(None, "cut")
+        call.finish(call.known_usage(), "cut")
         return _error(call.wire, 502, "vendor_unreachable", "The model's provider did not answer; try again.",
                       **call.headers())
     finally:
@@ -262,6 +322,8 @@ async def _send(call: _Call, client: httpx.AsyncClient, url: str, headers: dict[
 
 async def _handle(request: Request, wire: str) -> Response:
     app: FastAPI = request.app
+    if _throttled(request):
+        return _error(wire, 429, "too_many_requests", "Too many failed attempts. Wait a minute.")
     caller = _authenticate(app, request)
     if caller is None:
         return _error(wire, 401, "authentication_error", "Invalid or missing API key.")
@@ -287,7 +349,10 @@ async def _handle(request: Request, wire: str) -> Response:
     if isinstance(reservation, ApiError):
         abuse.leave(caller)
         return _api_error(wire, reservation)
-    call = _Call(app, wire, caller, admitted.spec, reservation, prepared.prefix_hash, client_ip)
+    held = reservation_micros(admitted.spec, prepared.input_estimate, prepared.max_tokens)
+    abuse.hold(admitted.spec.vendor, held)
+    call = _Call(app, wire, caller, admitted.spec, reservation, prepared.prefix_hash, client_ip,
+                 input_estimate=prepared.input_estimate, held_micros=held)
     return await _forward(call, app, admitted, prepared)
 
 
@@ -299,7 +364,7 @@ async def _forward(call: _Call, app: FastAPI, admitted: _Admitted, prepared: Pre
                            prepared.stream)
     except BaseException:
         # Anything unexpected after the vendor may have been asked: charge the reservation, give the slot back.
-        call.finish(None, "cut")
+        call.finish(call.known_usage(), "cut")
         raise
 
 
@@ -329,6 +394,8 @@ def _model_entry(wire: str, spec: ModelSpec) -> dict:
 async def list_models(wire: str, request: Request) -> Response:
     if wire not in WIRES:
         return JSONResponse({"error": {"code": "not_found", "message": "Unknown endpoint."}}, status_code=404)
+    if _throttled(request):
+        return _error(wire, 429, "too_many_requests", "Too many failed attempts. Wait a minute.")
     caller = _authenticate(request.app, request)
     if caller is None:
         return _error(wire, 401, "authentication_error", "Invalid or missing API key.")

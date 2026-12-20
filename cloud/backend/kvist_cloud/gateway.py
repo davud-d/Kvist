@@ -268,9 +268,7 @@ async def dispatch(app: FastAPI, machine_id: int, known: set[int] | None = None)
             if message is None:
                 # A ChatGPT sign-in that is gone pauses the task (the customer signs in and continues);
                 # a missing key fails it, as before.
-                owner = db.get(User, task.user_id)
-                lost_sign_in = owner is not None and owner.model_provider == chatgpt.PROVIDER_ID
-                tasks.apply_exit(task, "invalid_key" if lost_sign_in else "no_key")
+                tasks.apply_exit(task, _start_refusal_reason(db, task))
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
                 continue
             task.started_at = utcnow()
@@ -278,6 +276,19 @@ async def dispatch(app: FastAPI, machine_id: int, known: set[int] | None = None)
     for message in messages:
         if not await app.state.gateway.send(machine_id, message):
             log.warning("task %s: start not delivered, it goes again when the runner is back", message["task_id"])
+
+
+def _start_refusal_reason(db: Session, task: Task) -> str:
+    """Why `start_message` said no: a lost ChatGPT sign-in, a built-in model locked for the region, or no key."""
+    owner = db.get(User, task.user_id)
+    if owner is None:
+        return "no_key"
+    if owner.model_provider == chatgpt.PROVIDER_ID:
+        return "invalid_key"
+    builtin = catalog().model(owner.model_name) if owner.model_provider == BUILTIN_PROVIDER else None
+    if builtin is not None and regions.locked(db, owner.id, builtin.vendor, utcnow()):
+        return "region_locked"
+    return "no_key"
 
 
 def _machine_for_token(db: Session, token: str) -> Machine | None:

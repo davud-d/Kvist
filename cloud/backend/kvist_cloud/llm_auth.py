@@ -12,10 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import ledger, plans
+from .auth import ban_active
 from .config import Settings
 from .db import utcnow
 from .llm_catalog import catalog
-from .models import ApiKey, Task, TaskStatus
+from .models import ApiKey, Task, TaskStatus, User
 from .validation import MAX_ROW_NUMBER
 
 KEY_PREFIX = "kvk_"
@@ -54,6 +55,14 @@ def account_allows_sdk(db: Session, user_id: int) -> bool:
     return subscription is not None and plan_allows_sdk(subscription.plan)
 
 
+def account_open(db: Session, user_id: int) -> bool:
+    """False for a banned account and for one being deleted: a ban stops the model spend at once, whatever key holds."""
+    user = db.get(User, user_id)
+    if user is None or user.deleted_at is not None or user.delete_requested_at is not None:
+        return False
+    return not ban_active(user)
+
+
 def resolve(db: Session, settings: Settings, raw_token: str, peer_ip: str) -> Caller | None:
     """The caller behind a token, or None; malformed input never raises."""
     if raw_token.startswith(KEY_PREFIX):
@@ -66,9 +75,8 @@ def _sdk_caller(db: Session, raw_key: str) -> Caller | None:
     now = utcnow()
     if key is None or key.revoked_at is not None:
         return None
-    if key.frozen_until is not None and key.frozen_until > now:
-        return None
-    if not account_allows_sdk(db, key.user_id):
+    # A frozen key still resolves: abuse.admit answers it 403 "key_frozen", a 401 would read as a bad key.
+    if not account_open(db, key.user_id) or not account_allows_sdk(db, key.user_id):
         return None
     # Once a minute: a busy key would otherwise write a row on every call.
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_EVERY:
@@ -93,16 +101,17 @@ def _task_caller(db: Session, settings: Settings, raw_token: str, peer_ip: str) 
     expected = task_token(settings, task.id, task.machine_id)
     if not hmac.compare_digest(expected.encode(), raw_token.encode()):
         return None
-    if task.status not in {TaskStatus.STARTING, TaskStatus.RUNNING} or task.llm_frozen:
+    # A frozen task still resolves, for the same reason as a frozen key.
+    if task.status not in {TaskStatus.STARTING, TaskStatus.RUNNING} or not account_open(db, task.user_id):
         return None
     if not task.model_id or catalog().model(task.model_id) is None:
         return None
-    if not _peer_allowed(settings, peer_ip):
+    if not peer_in_task_networks(settings, peer_ip):
         return None
     return Caller(user_id=task.user_id, task_id=task.id, api_key_id=None, models=catalog().task_models(task.model_id))
 
 
-def _peer_allowed(settings: Settings, peer_ip: str) -> bool:
+def peer_in_task_networks(settings: Settings, peer_ip: str) -> bool:
     try:
         peer = ipaddress.ip_address(peer_ip)
     except ValueError:

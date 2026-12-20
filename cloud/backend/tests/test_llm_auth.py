@@ -96,11 +96,37 @@ def test_starting_and_running_are_served(db, settings, world, status):
     assert llm_auth.resolve(db, settings, _token(settings, task), LOOPBACK) is not None
 
 
-def test_a_frozen_task_is_refused(db, settings, world):
+def test_a_frozen_task_still_resolves_so_the_gateway_can_say_why(db, settings, world):
     _, _, task = world
     task.llm_frozen = True
     db.commit()
+    assert llm_auth.resolve(db, settings, _token(settings, task), LOOPBACK) is not None
+
+
+def _punish(db, user, how):
+    if how == "ban_permanent":
+        user.ban_permanent = True
+    elif how == "ban_until":
+        user.ban_until = utcnow() + timedelta(hours=1)
+    elif how == "delete_requested":
+        user.delete_requested_at = utcnow()
+    else:
+        user.deleted_at = utcnow()
+    db.commit()
+
+
+@pytest.mark.parametrize("how", ["ban_permanent", "ban_until", "delete_requested", "deleted"])
+def test_a_banned_or_deleting_account_has_no_task_access(db, settings, world, how):
+    user, _, task = world
+    _punish(db, user, how)
     assert llm_auth.resolve(db, settings, _token(settings, task), LOOPBACK) is None
+
+
+def test_an_expired_ban_does_not_block(db, settings, world):
+    user, _, task = world
+    user.ban_until = utcnow() - timedelta(seconds=1)
+    db.commit()
+    assert llm_auth.resolve(db, settings, _token(settings, task), LOOPBACK) is not None
 
 
 @pytest.mark.parametrize("model_id", ["", "no-such-model"])
@@ -156,7 +182,7 @@ def test_the_key_is_looked_up_by_hash_only(db, settings):
     assert llm_auth.resolve(db, settings, "kvk_", LOOPBACK) is None
 
 
-def test_revoked_and_frozen_keys_are_refused(db, settings):
+def test_revoked_keys_are_refused_and_frozen_ones_resolve(db, settings):
     user = _sdk_user(db)
     raw = _key(db, user)
     key = db.query(ApiKey).one()
@@ -166,10 +192,20 @@ def test_revoked_and_frozen_keys_are_refused(db, settings):
     key.revoked_at = None
     key.frozen_until = utcnow() + timedelta(hours=1)
     db.commit()
-    assert llm_auth.resolve(db, settings, raw, LOOPBACK) is None
+    # Frozen keys resolve: abuse.admit answers 403 "key_frozen"; a 401 would read as a wrong key.
+    assert llm_auth.resolve(db, settings, raw, LOOPBACK) is not None
     key.frozen_until = utcnow() - timedelta(seconds=1)
     db.commit()
     assert llm_auth.resolve(db, settings, raw, LOOPBACK) is not None
+
+
+@pytest.mark.parametrize("how", ["ban_permanent", "ban_until", "delete_requested", "deleted"])
+def test_a_banned_or_deleting_account_keeps_no_sdk_access(db, settings, how):
+    user = _sdk_user(db)
+    raw = _key(db, user)
+    assert llm_auth.resolve(db, settings, raw, LOOPBACK) is not None
+    _punish(db, user, how)
+    assert llm_auth.resolve(db, settings, raw, LOOPBACK) is None
 
 
 @pytest.mark.parametrize("plan", ["trial", "remote"])
