@@ -28,6 +28,7 @@ from .auth import (
     safe_next,
     set_session,
 )
+from .billing import preview_fingerprint, spent_preview_at
 from .db import get_db, lock_account
 from .errors import ApiError
 from .models import User
@@ -109,7 +110,7 @@ async def revoke(app: FastAPI, sealed: str) -> None:
 
 
 @router.get("/auth/choose")
-def choose(request: Request, next: str = "/start"):
+def choose(request: Request, next: str = "/workspace/"):
     query = urlencode({"next": safe_next(next)})
     settings = request.app.state.settings
     if not settings.google_client_id or not settings.google_client_secret:
@@ -128,7 +129,7 @@ def choose(request: Request, next: str = "/start"):
 def login(
     request: Request,
     db: Session = Depends(get_db),
-    next: str = "/start",
+    next: str = "/workspace/",
     gmail: bool = False,
     user: User | None = Depends(optional_user),
 ):
@@ -202,12 +203,7 @@ def google_user(db, request, info):
     sub = info["sub"]
     user = db.scalar(select(User).where(User.google_sub == sub))
     if user is None:
-        fingerprint = hashlib.sha256(sub.encode()).hexdigest()
-        spent = db.scalar(
-            select(User).where(
-                User.preview_hash == fingerprint, (User.preview_at.is_not(None) | User.trial_used_at.is_not(None))
-            )
-        )
+        fingerprint = preview_fingerprint("google", sub)
         user = User(
             google_sub=sub,
             github_login="",
@@ -215,7 +211,7 @@ def google_user(db, request, info):
             email=info["email"][:320],
             locale=request_locale(request),
             preview_hash=fingerprint,
-            preview_at=(spent.preview_at or spent.trial_used_at) if spent else None,
+            preview_at=spent_preview_at(db, fingerprint),
         )
         db.add(user)
         db.flush()

@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from . import billing, regions
+from . import billing, limits, regions
 from .auth import app_http_client, current_user
 from .config import FinikSettings
 from .db import get_db, lock_account, session_scope, utcnow
@@ -79,7 +79,7 @@ def _prepare(db: Session, user: User, fp: FinikSettings, plan: str) -> BillingCh
 
 async def _payment(request: Request, fp: FinikSettings, row: BillingCheckout, mobile: bool) -> str:
     public = request.app.state.settings.public_url
-    page = "/m/" if mobile else ("/dashboard" if row.kind in ("hours", "searches") else "/start")
+    page = "/m/" if mobile else "/workspace/"
     host = ("beta." if fp.beta else "") + "api.acquiring.averspay.kg"
     amount = Decimal(row.amount)
     body = {"Amount": int(amount) if amount == int(amount) else float(amount), "Currency": "KGS",
@@ -121,7 +121,8 @@ async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(c
     return {"redirect": link}
 
 
-def _apply(app, body: dict) -> None:
+def _apply(app, body: dict) -> int | None:
+    """Credit a signed, matching payment; the paying person's id when it was credited, so the caller can resume."""
     fields, data = body.get("fields"), body.get("data")
     if (not isinstance(fields, dict) or not isinstance(data, dict)
             or data.get("accountId") != app.state.settings.finik.account_id):
@@ -147,8 +148,10 @@ def _apply(app, body: dict) -> None:
             return
         row.transaction_id = transaction
         billing.fulfill(db, row, utcnow())
-        if row.status == CheckoutStatus.PAID:
-            regions.record_payment(db, row.user_id, regions.FINIK_COUNTRY, "finik", utcnow())
+        if row.status != CheckoutStatus.PAID:
+            return None
+        regions.record_payment(db, row.user_id, regions.FINIK_COUNTRY, "finik", utcnow())
+        return row.user_id
 
 
 @router.post(CALLBACK)
@@ -171,5 +174,7 @@ async def result(request: Request) -> dict:
     except (InvalidSignature, ValueError, RecursionError) as error:
         raise ApiError(401, "bad_signature", "Access denied. / Доступ запрещён.") from error
     if str(body.get("status")).lower() == "succeeded":
-        await run_in_threadpool(_apply, request.app, body)
+        paid_user = await run_in_threadpool(_apply, request.app, body)
+        if paid_user is not None:
+            await limits.resume_after_payment(request.app, paid_user)
     return {"ok": True}

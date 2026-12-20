@@ -190,7 +190,6 @@ def _with_lang(request: Request, response: Response) -> Response:
 
 def _google_offer(ru: bool) -> str:
     """The home page's Google button and what the app does with the account: Google's reviewers read it here."""
-    preview = "Вход через Google даёт 20 минут на 3 дня." if ru else "Sign in with Google for 20 minutes over 3 days."
     gmail = (
         "По желанию можно подключить Gmail: Kvist ищет и читает письма, когда задаче это нужно, и отправляет "
         "итоговые ответы выбранного чата получателю, которого вы указали. Удалять и менять письма она не может."
@@ -198,8 +197,8 @@ def _google_offer(ru: bool) -> str:
         else "You can optionally connect Gmail: Kvist searches and reads mail when a task needs it, and sends the "
         "final answers of a chat you choose to the recipient you set. It cannot delete or change mail."
     )
-    button = google.button("next=/start", ru, "btn wide")
-    return f'<p>{button}</p><p class="small">{preview} {gmail}</p>'
+    button = google.button("next=/workspace/", ru, "btn wide")
+    return f'<p>{button}</p><p class="small">{gmail}</p>'
 
 
 @router.get("/", include_in_schema=False)
@@ -211,7 +210,7 @@ def pricing(request: Request) -> Response:
         return _with_lang(request, response)
     signed_in = _signed_in(request)
     if request.url.path == "/" and signed_in:
-        return RedirectResponse("/dashboard", status_code=302)
+        return RedirectResponse("/workspace/", status_code=302)
     response = _page(request, "pricing")
     if isinstance(response, FileResponse):
         settings = request.app.state.settings
@@ -220,6 +219,8 @@ def pricing(request: Request) -> Response:
         drop = "guest" if signed_in else "member"
         html = re.sub(rf"<!--{drop}-->.*?<!--/{drop}-->", "", html, flags=re.S)
         if settings.google_client_id and settings.google_client_secret:
+            # One button, not two: the server's Google one replaces the page's own call to action.
+            html = re.sub(r"<!--cta-->.*?<!--/cta-->", "", html, flags=re.S)
             html = html.replace("<!--google-->", _google_offer(request_locale(request) == "ru"))
         response = HTMLResponse(html)
     if response.status_code == 200:
@@ -239,7 +240,7 @@ def _boot(request: Request, db: Session, user: User) -> dict[str, object]:
     return {
         "me": me(request, user),
         "subscription": subscription_view(db, user),
-        "billing": billing_config(request),
+        "billing": billing_config(request, db, user),
         "key": key_summary(user),
         "providers": list_providers(request),
         "has_tasks": db.scalar(select(Task.id).where(Task.user_id == user.id).limit(1)) is not None,

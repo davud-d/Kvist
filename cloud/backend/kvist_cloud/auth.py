@@ -22,10 +22,11 @@ from fastapi.responses import RedirectResponse, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
+from starlette.concurrency import run_in_threadpool
 
 from . import regions
 from .config import Settings
-from .db import get_db, utcnow
+from .db import get_db, lock_account, utcnow
 from .errors import ApiError, not_signed_in
 from .models import Notification, User
 from .validation import InputModel
@@ -76,7 +77,7 @@ def http_client(request: Request) -> httpx.AsyncClient:
     return app_http_client(request.app)
 
 
-def safe_next(raw: str | None, default: str = "/start") -> str:
+def safe_next(raw: str | None, default: str = "/workspace/") -> str:
     """Only same-site paths: '/x', never '//evil' or 'https://evil'."""
     if not raw or not raw.startswith("/") or raw.startswith("//") or "\\" in raw or any(ord(c) < 32 for c in raw):
         return default
@@ -387,11 +388,12 @@ async def github_callback(
 
 
 def _google_view(user):
-    if not user.google_sub:
+    if not (user.google_sub or user.apple_sub):
         return {}
     from .billing import preview_eligible, trial_eligible
 
-    return {"google": True, "preview": preview_eligible(user), "full_trial": trial_eligible(user)}
+    return {**({"google": True} if user.google_sub else {}), "preview": preview_eligible(user),
+            "full_trial": trial_eligible(user)}
 
 
 @router.get("/api/me")
@@ -469,16 +471,36 @@ class TermsIn(InputModel):
 
 
 @router.post("/api/me/terms")
-def accept_terms(
+async def accept_terms(
     payload: TermsIn, request: Request, user: User = Depends(signed_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     """Both boxes, ticked by the person: one without the other is not an acceptance."""
     if not (payload.terms and payload.privacy):
         raise ApiError(400, "terms_both", "Tick both boxes. / Отметь обе галочки.")
-    if user.terms_accepted_at is None:
-        user.terms_accepted_at = utcnow()
+    from .machines import ensure_machine
+
+    started = await run_in_threadpool(_accept, db, user, request.cookies.get("kc_visitor", ""))
+    if started:
+        await ensure_machine(request.app, db, user)
+    return {**me(request, user), "ok": True, "trial_started": started}
+
+
+def _accept(db: Session, user: User, visitor_id: str) -> bool:
+    """The first acceptance, once: the trial this account may have starts with the boxes (B5). Under the lock."""
+    from .billing import start_trial_after_terms
+    from .funnel import record_step
+
+    lock_account(db, user.id)
+    db.refresh(user)
+    if user.terms_accepted_at is not None:
         db.commit()
-    return me(request, user)
+        return False
+    user.terms_accepted_at = utcnow()
+    record_step(db, "terms_accepted", user_id=user.id, visitor_id=visitor_id)
+    db.flush()  # the trial's own refresh of the account must not drop the acceptance
+    started = start_trial_after_terms(db, user)
+    db.commit()
+    return started
 
 
 @router.post("/auth/logout")
