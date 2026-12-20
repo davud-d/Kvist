@@ -34,6 +34,7 @@ from . import (
     health,
     keys,
     ledger,
+    llm_billing,
     llm_gateway,
     machines,
     mail,
@@ -50,7 +51,7 @@ from . import (
 )
 from .bodylimit import BodyLimit
 from .config import Settings, load_settings
-from .db import make_engine, make_session_factory, upgrade
+from .db import make_engine, make_session_factory, session_scope, upgrade
 from .errors import ApiError, api_error_handler, unhandled_error_handler, validation_error_handler
 from .events import EventHub
 from .gateway import Gateway
@@ -71,6 +72,8 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.loop = asyncio.get_running_loop()
+    with session_scope(app.state.session_factory) as db:
+        llm_billing.drop_dead_reservations(db)
     loops = [
         asyncio.create_task(machines.sweep_forever(app)),
         asyncio.create_task(billing.sweep_forever(app)),

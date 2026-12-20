@@ -91,6 +91,18 @@ def has_hours(db: Session, user_id: int) -> bool:
     return balance_seconds(db, user_id, subscription.current_period_start) > 0
 
 
+def first_paid_at(db: Session, user_id: int) -> datetime | None:
+    """When the account first got the hours of a paid plan: the earliest such grant. A trial is not a payment, a
+    renewal comes after the first grant, and a trial converted in place gets its paid grant at conversion."""
+    return db.scalar(
+        select(func.min(LedgerEntry.created_at)).where(
+            LedgerEntry.user_id == user_id,
+            LedgerEntry.kind == LedgerKind.GRANT,
+            LedgerEntry.reason.in_([f"{plan.id} plan hours" for plan in plans.PAID_PLANS]),
+        )
+    )
+
+
 def purchased_seconds(db: Session, user_id: int, period_start: datetime) -> int:
     """Hour packs bought in the period; they sit in the balance next to the plan's own hours."""
     total = db.scalar(
@@ -269,7 +281,7 @@ def _bill(
     wanted = {task_id: interval * max(1, tasks[task_id].model_coef) for task_id in built_in}
     # The machine's time is already inside k: own-key tasks on a machine that also ran a built-in one ride free.
     if not built_in:
-        wanted.update(split_seconds(interval, own))
+        wanted |= split_seconds(interval, own)
     shares: dict[int, int] = {}
     for task_id in sorted(wanted):
         share = min(wanted[task_id], remaining)
@@ -290,8 +302,25 @@ def _bill(
                 interval_end=_at(end),
             )
         )
+    if _give_back_overage(db, [tasks[task_id] for task_id in built_in]):
+        # Time just charged may have caught up with an early burst; what came back is spendable at once.
+        remaining = balance_seconds(db, machine.user_id, subscription.current_period_start)
     return BeatResult(billed_seconds=sum(shares.values()), per_task=shares, balance_seconds=remaining,
                       exhausted=remaining <= 0)
+
+
+def _give_back_overage(db: Session, tasks: list[Task]) -> bool:
+    """Re-run the overage rule for tasks that owe some: more time charged means a bigger allowance."""
+    from .llm_billing import apply_overage  # llm_billing imports this module
+
+    now = utcnow()
+    changed = False
+    for task in tasks:
+        if task.llm_overage_seconds > 0:
+            before = task.llm_overage_seconds
+            apply_overage(db, task, now)
+            changed = changed or task.llm_overage_seconds != before
+    return changed
 
 
 def stop_meter(machine: Machine) -> None:

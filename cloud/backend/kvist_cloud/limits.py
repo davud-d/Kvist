@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from . import ledger, plans
 from .db import lock_account, session_scope, utcnow
-from .models import Subscription, Task, TaskStatus, User
+from .models import Task, TaskStatus, User
 
 log = logging.getLogger("kvist_cloud.limits")
 
@@ -34,19 +34,13 @@ def user_plan(db: Session, user_id: int) -> plans.Plan:
 SLOT_HOLDERS = frozenset({TaskStatus.STARTING, TaskStatus.RUNNING})
 
 
-def first_paid_start(db: Session, user_id: int):
-    """When the account's first paid plan started; a trial does not count, a renewal comes after the first."""
-    return db.scalar(select(func.min(Subscription.current_period_start)).where(
-        Subscription.user_id == user_id, Subscription.plan.in_([plan.id for plan in plans.PAID_PLANS])))
-
-
 def parallel_limit(db: Session, user_id: int) -> int:
     """Tasks the account may run at once: the admin's override if set, else the plan's, capped while it is new."""
     override = db.scalar(select(User.max_parallel_override).where(User.id == user_id))
     if override is not None:
         return override
     limit = user_plan(db, user_id).max_parallel_tasks
-    started = first_paid_start(db, user_id)
+    started = ledger.first_paid_at(db, user_id)
     if started is not None and utcnow() < started + timedelta(days=NEW_PAYER_DAYS):
         return min(limit, NEW_PAYER_SLOTS)
     return limit
