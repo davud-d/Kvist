@@ -54,9 +54,9 @@ function flag(country) {
     svg.append(shape);
   }
   if (country === "RU") {
-    path("M0 0H60V14H0Z", "#efefef");
-    path("M0 14H60V27H0Z", "#969aa2");
-    path("M0 27H60V40H0Z", "#43454b");
+    path("M0 0H60V14H0Z", "#e2e6ed");
+    path("M0 14H60V27H0Z", "#4169ac");
+    path("M0 27H60V40H0Z", "#bc4651");
   } else {
     path("M0 0H60V40H0Z", "#0c0c0e");
     for (let i = 0; i < 40; i++) path("M29.3 10L30 1L30.7 10Z", "white", `rotate(${9 * i} 30 20)`);
