@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import billing, plans
+from . import billing, plans, regions
 from .auth import app_http_client, current_user
 from .config import Settings, WalletSettings
 from .db import get_db, lock_account, session_scope, utcnow
@@ -228,6 +228,8 @@ def apply_intent(db: Session, checkout: BillingCheckout, intent: dict) -> None:
         log.error("wallet: a succeeded payment does not match checkout %s", checkout.id)
         return
     billing.fulfill(db, checkout, utcnow())
+    if checkout.status == CheckoutStatus.PAID and (country := regions.card_country(intent)):
+        regions.record_payment(db, checkout.user_id, country, "stripe", utcnow())
 
 
 def _intent_id(raw: object) -> str:

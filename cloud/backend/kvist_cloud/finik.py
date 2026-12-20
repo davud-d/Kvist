@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from . import billing
+from . import billing, regions
 from .auth import app_http_client, current_user
 from .config import FinikSettings
 from .db import get_db, lock_account, session_scope, utcnow
@@ -147,6 +147,8 @@ def _apply(app, body: dict) -> None:
             return
         row.transaction_id = transaction
         billing.fulfill(db, row, utcnow())
+        if row.status == CheckoutStatus.PAID:
+            regions.record_payment(db, row.user_id, regions.FINIK_COUNTRY, "finik", utcnow())
 
 
 @router.post(CALLBACK)

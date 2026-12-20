@@ -1,23 +1,141 @@
 # -*- coding: utf-8 -*-
-"""Where a person is, as far as the cloud can tell: some vendors' models are locked for some regions."""
+"""Where a person is, as far as the cloud can tell: a vendor's models are closed to people it does not serve.
+
+A vendor that finds its models used from a country outside its list may ban the whole key, so every account carries
+the countries of its recent signals: sign-in addresses (GeoIP, local database, no network call) and payments (the
+bank's or card's country). A VPN hides only the address, so one signal outside a vendor's list within 90 days locks
+that vendor's models; 90 clean days lift the lock by themselves.
+
+``regions.json`` lists, per vendor, the countries it serves (``null`` = no known restriction). Anthropic's list is
+https://platform.claude.com/docs/en/api/supported-regions, as of 2026-12-21. Country level cannot tell Crimea,
+Donetsk and Luhansk (excluded by Anthropic) from the rest of Ukraine, so the whole of UA stays allowed.
+"""
 from __future__ import annotations
 
-from datetime import datetime
+import ipaddress
+import json
+import logging
+import re
+from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from .models import RegionSignal
+
+log = logging.getLogger("kvist_cloud.regions")
+
+REGIONS_PATH = Path(__file__).with_name("regions.json")
+LOCK_WINDOW = timedelta(days=90)
+IP_DEDUPE_WINDOW = timedelta(hours=24)
+ISO2 = re.compile(r"[A-Z]{2}")
+# Platega's PaymentMethodInt (config.PLATEGA_METHODS): SBP and Sberpay are Russian banks, ERIP is Belarusian.
+# Card acquiring, international and crypto say nothing about where the person is.
+PLATEGA_COUNTRIES = {2: "RU", 14: "RU", 3: "BY"}
+FINIK_COUNTRY = "KG"
+
+
+@lru_cache(maxsize=1)
+def _allowed_lists() -> dict[str, frozenset[str] | None]:
+    vendors = json.loads(REGIONS_PATH.read_text(encoding="utf-8"))["vendors"]
+    return {vendor: None if entry["allowed"] is None else frozenset(entry["allowed"])
+            for vendor, entry in vendors.items()}
 
 
 def locked(db: Session, user_id: int, vendor: str, now: datetime) -> bool:
-    """Whether this vendor's models are closed to this person (placeholder: never)."""
-    # Target: recent region_signals (ip and payment) place the person where the vendor does not serve (regions.json).
-    return False
+    """Whether this vendor's models are closed to this person: a signal of the last 90 days outside its list."""
+    allowed = _allowed_lists().get(vendor)
+    if allowed is None:
+        return False
+    found = db.scalar(select(RegionSignal.id).where(
+        RegionSignal.user_id == user_id, RegionSignal.created_at >= now - LOCK_WINDOW,
+        RegionSignal.country.not_in(allowed)).limit(1))
+    return found is not None
+
+
+# -- GeoIP ------------------------------------------------------------------------------------------
+
+
+def geoip_lookup(app_state: object):
+    """The country lookup of this app (address -> ISO code or None), built once; None without a usable database."""
+    if hasattr(app_state, "geoip"):
+        return app_state.geoip
+    app_state.geoip = _open_geoip(getattr(getattr(app_state, "settings", None), "geoip_db_path", ""))
+    return app_state.geoip
+
+
+def _open_geoip(path: str):
+    if not path:
+        log.warning("regions: no GeoIP database configured, sign-in addresses are not placed")
+        return None
+    try:
+        import maxminddb
+    except ImportError:
+        log.warning("regions: the maxminddb package is not installed, sign-in addresses are not placed")
+        return None
+    try:
+        reader = maxminddb.open_database(path)
+    except (OSError, ValueError) as error:
+        log.warning("regions: cannot open the GeoIP database (%s), sign-in addresses are not placed",
+                    type(error).__name__)
+        return None
+
+    def country_of(address: str) -> str | None:
+        record = reader.get(address)
+        iso = ((record or {}).get("country") or {}).get("iso_code")
+        return iso if isinstance(iso, str) else None
+
+    return country_of
+
+
+def country_of_ip(app_state: object, ip: str) -> str | None:
+    """The country of a public address; private, malformed and unknown addresses are nowhere."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    lookup = geoip_lookup(app_state)
+    if lookup is None or not address.is_global:
+        return None
+    country = lookup(str(address))
+    return country.upper() if country and ISO2.fullmatch(country.upper()) else None
+
+
+# -- signals ----------------------------------------------------------------------------------------
 
 
 def record_ip(db: Session, app_state: object, user_id: int, ip: str, source: str, now: datetime) -> None:
-    """Remember the country of a sign-in address (placeholder: nothing)."""
-    # Target: look the address up in the GeoIP database (settings.geoip_db_path) and add an `ip` region_signal.
+    """Remember the country of a sign-in address, once a day per country and source."""
+    country = country_of_ip(app_state, ip)
+    if country is None:
+        return
+    seen = db.scalar(select(RegionSignal.id).where(
+        RegionSignal.user_id == user_id, RegionSignal.kind == "ip", RegionSignal.country == country,
+        RegionSignal.source == source, RegionSignal.created_at >= now - IP_DEDUPE_WINDOW).limit(1))
+    if seen is None:
+        db.add(RegionSignal(user_id=user_id, kind="ip", country=country, source=source, created_at=now))
 
 
 def record_payment(db: Session, user_id: int, country: str, source: str, now: datetime) -> None:
-    """Remember the country of a payment (placeholder: nothing)."""
-    # Target: add a `payment` region_signal with the upper-cased ISO country.
+    """Remember the country of a payment (a bank or a card)."""
+    code = country.strip().upper() if isinstance(country, str) else ""
+    if not ISO2.fullmatch(code):
+        log.warning("regions: a payment from %s carried no valid country", source)
+        return
+    db.add(RegionSignal(user_id=user_id, kind="payment", country=code, source=source, created_at=now))
+
+
+def platega_country(method: int) -> str | None:
+    """The country a Platega method places the payer in, or None when the method says nothing."""
+    return PLATEGA_COUNTRIES.get(method)
+
+
+def card_country(intent: dict) -> str | None:
+    """The card's country in a Stripe PaymentIntent, when the payload carries its charge."""
+    charge = intent.get("latest_charge")
+    details = (charge if isinstance(charge, dict) else intent).get("payment_method_details")
+    card = details.get("card") if isinstance(details, dict) else None
+    country = card.get("country") if isinstance(card, dict) else None
+    return country if isinstance(country, str) else None
