@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 
 from . import regions
 from .auth import _serializer, app_http_client, cancel_pending_deletion, request_locale, safe_next, set_session
+from .billing import preview_fingerprint, spent_preview_at
 from .config import AppleSettings, Settings
 from .db import get_db
 from .errors import ApiError
@@ -200,8 +201,11 @@ def _upsert(request: Request, db: Session, claims: dict, name: str) -> User:
     user = db.scalars(select(User).where(User.apple_sub == claims["sub"])).first()
     if user is None:
         # Apple tells the name once, on the first sign-in; the email may be a private relay address.
+        # The fingerprint outlives the account: signing in again after deleting it is not a second preview.
+        fingerprint = preview_fingerprint("apple", claims["sub"])
         user = User(apple_sub=claims["sub"], github_login="", name=name.strip()[:200],
-                    email=str(claims.get("email") or "")[:320], locale=request_locale(request))
+                    email=str(claims.get("email") or "")[:320], locale=request_locale(request),
+                    preview_hash=fingerprint, preview_at=spent_preview_at(db, fingerprint))
         db.add(user)
         db.flush()
     cancel_pending_deletion(db, user)

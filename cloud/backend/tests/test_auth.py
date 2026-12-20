@@ -52,7 +52,8 @@ def test_github_login_round_trip(client_factory):
     me = client.get("/api/me").json()
     assert (me["login"], me["name"]) == ("octocat", "Octo Cat")
     assert client.post("/api/me/terms", json={"terms": True, "privacy": True}).status_code == 200
-    assert client.get("/api/billing/eligibility").json()["trial_eligible"]
+    # An old GitHub account gets its week with the boxes.
+    assert client.get("/api/billing/eligibility").json()["trial_used"]
     assert [request.url.path for request in seen] == ["/login/oauth/access_token", "/user"]
 
 
@@ -184,8 +185,8 @@ def test_no_github_and_no_dev_login_is_a_clear_error(client_factory):
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [("/tasks/1", "/tasks/1"), ("//evil.example", "/start"), ("https://evil.example", "/start"),
-     ("/\\evil", "/start"), (None, "/start")],
+    [("/tasks/1", "/tasks/1"), ("//evil.example", "/workspace/"), ("https://evil.example", "/workspace/"),
+     ("/\\evil", "/workspace/"), (None, "/workspace/")],
 )
 def test_next_is_same_site_only(raw, expected):
     assert safe_next(raw) == expected
@@ -208,9 +209,9 @@ def test_real_github_dev_checkout_checks_account_age(client_factory):
     client = client_factory(fake_github([]), AUTH_DEV_LOGIN="true", **GITHUB)
     state = start_login(client)
     client.get(f"/auth/github/callback?code=good-code&state={state}", follow_redirects=False)
-    accept_terms(client)
     with session_scope(client.app.state.session_factory) as db:
         db.get(User, 1).github_created_at = utcnow() - timedelta(days=10)
+    accept_terms(client)  # too young: no trial starts with the boxes
     response = client.post("/api/billing/dev/skip-checkout")
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "trial_ineligible"
@@ -230,7 +231,8 @@ def test_new_account_is_closed_until_both_boxes_are_ticked(client_factory):
         assert refused.status_code == 400 and refused.json()["error"]["code"] == "terms_both"
     assert client.get("/api/me").json()["terms_accepted"] is False
     assert client.post("/api/me/terms", json={"terms": True, "privacy": True}).json()["terms_accepted"] is True
-    assert client.get("/api/billing/eligibility").json()["trial_eligible"]
+    # An old GitHub account gets its week with the boxes.
+    assert client.get("/api/billing/eligibility").json()["trial_used"]
 
 
 def test_second_login_does_not_ask_again(client_factory):

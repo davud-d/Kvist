@@ -74,7 +74,7 @@ def consent(client, gmail=False):
     assert (google.SEND in params["scope"][0]) is gmail
     assert client.get("/auth/google/callback?code=x&state=bad").status_code == 400
     end = client.get("/auth/google/callback?code=x&state=" + params["state"][0], follow_redirects=False)
-    assert end.headers["location"] == "/start"
+    assert end.headers["location"] == "/workspace/"
 
 
 def test_preview_without_payments(cloud):
@@ -82,8 +82,9 @@ def test_preview_without_payments(cloud):
     from dataclasses import replace
 
     client.app.state.settings = replace(client.app.state.settings, billing_enabled=False)
-    assert client.post("/api/billing/checkout", json={"plan": "trial"}).status_code == 200
-    assert client.get("/api/billing/subscription").json()["balance_seconds"] == 1200
+    # The preview started when the boxes were ticked (the fixture did that): 75 wallet minutes.
+    assert client.post("/api/billing/checkout", json={"plan": "trial"}).status_code == 403
+    assert client.get("/api/billing/subscription").json()["balance_seconds"] == 4500
     assert client.post("/api/billing/checkout", json={"plan": "pro"}).status_code == 503
 
 
@@ -91,9 +92,8 @@ def test_preview_and_upgrade(cloud):
     client, _ = cloud
     assert not client.get("/api/connections").json()["gmail"]
     checkout = "/api/billing/checkout"
-    assert client.post(checkout, json={"plan": "trial"}).status_code == 200
     sub = client.get("/api/billing/subscription").json()
-    assert sub["plan_seconds"] == sub["balance_seconds"] == 1200
+    assert sub["plan_seconds"] == sub["balance_seconds"] == 4500
     assert (
         (utcnow() + timedelta(days=3, seconds=-10)).isoformat()
         < sub["period_end"]

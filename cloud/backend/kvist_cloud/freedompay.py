@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import billing
+from . import billing, limits
 from .auth import app_http_client, current_user
 from .config import FreedomPaySettings
 from .db import get_db, lock_account, session_scope, utcnow
@@ -205,6 +205,9 @@ async def sync_row(app: FastAPI, row_id: int) -> None:
         db.refresh(row)
         # The status answer carries no order id of its own: the row it was asked about stands for it.
         apply_result(db, row, {**answer, "pg_order_id": row.token, "pg_payment_id": answer.get("pg_payment_id", "")})
+        paid_user = row.user_id if row.status == CheckoutStatus.PAID else None
+    if paid_user is not None:
+        await limits.resume_after_payment(app, paid_user)
 
 
 async def sync_user(app: FastAPI, user_id: int) -> None:
@@ -236,6 +239,7 @@ async def result(request: Request) -> Response:
     # The script name is the last segment of the URL Freedom Pay was given: "result".
     if not signature_valid("result", fields, fp.secret):
         raise ApiError(401, "bad_signature", "Access denied.")
+    paid_user = None
     with session_scope(request.app.state.session_factory) as db:
         row = db.scalar(select(BillingCheckout).where(
             BillingCheckout.token == fields.get("pg_order_id", ""),
@@ -244,7 +248,10 @@ async def result(request: Request) -> Response:
             lock_account(db, row.user_id)
             db.refresh(row)
             apply_result(db, row, fields)
+            paid_user = row.user_id if row.status == CheckoutStatus.PAID else None
         else:
             log.info("freedompay: notification for an order this server never made")
+    if paid_user is not None:
+        await limits.resume_after_payment(request.app, paid_user)
     # Answered ok either way: "rejected" would refund a payment, and a refusal is not ours to make from here.
     return Response(OK_ANSWER, media_type="application/xml")

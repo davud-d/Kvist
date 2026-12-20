@@ -40,12 +40,14 @@ def test_the_whole_funnel_is_recorded_without_any_tracker(client_factory, engine
     client.post("/api/model-key", json={"provider": "deepseek", "key": "sk-funnel-0123456789abcdef"})
     client.post("/api/tasks", json={"goal": "explain"})
     assert [step for step, _ in steps(engine)] == [
-        "pricing_view", "github_login", "checkout_open", "card_added", "key_valid", "first_task_started"]
+        "pricing_view", "signed_in", "terms_accepted", "checkout_open", "trial_started", "key_valid",
+        "first_task_started"]
     rows = client.get("/api/admin/funnel").json()["steps"]
     # The anonymous pricing view and the signed-in steps are the same person.
     assert [(row["step"], row["people"]) for row in rows] == [
-        ("pricing_view", 1), ("github_login", 1), ("checkout_open", 1), ("card_added", 1), ("key_valid", 1),
-        ("first_task_started", 1), ("first_task_done", 0)]
+        ("pricing_view", 1), ("signed_in", 1), ("terms_accepted", 1), ("trial_started", 1), ("starter_used", 0),
+        ("first_task_started", 1), ("first_task_done", 0), ("key_valid", 1), ("paywall_shown", 0),
+        ("checkout_open", 1), ("paid", 0), ("resumed_after_pay", 0)]
     assert rows[1]["from_previous"] == 1.0 and rows[0]["from_previous"] is None
 
 
@@ -55,12 +57,12 @@ def test_conversion_counts_people_not_events(db):
     user = User(github_id=5, github_login="x")
     db.add(user)
     db.flush()
-    funnel.record_step(db, "github_login", user_id=user.id, visitor_id="b")
-    funnel.record_step(db, "github_login", user_id=user.id, visitor_id="b")
+    funnel.record_step(db, "signed_in", user_id=user.id, visitor_id="b")
+    funnel.record_step(db, "signed_in", user_id=user.id, visitor_id="b")
     db.flush()
     rows = {row["step"]: row for row in funnel.conversion(db)}
-    assert (rows["pricing_view"]["people"], rows["github_login"]["people"]) == (4, 1)
-    assert rows["github_login"]["from_previous"] == 0.25
+    assert (rows["pricing_view"]["people"], rows["signed_in"]["people"]) == (4, 1)
+    assert rows["signed_in"]["from_previous"] == 0.25
     assert rows["checkout_open"]["from_previous"] == 0.0
 
 

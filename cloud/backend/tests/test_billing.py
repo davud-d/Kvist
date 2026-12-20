@@ -120,7 +120,7 @@ def test_checkout_asks_platega_for_the_servers_own_amount(client_factory, engine
     transaction_id = open_checkout(client, "pro")
     body = platega.transactions[transaction_id]["request"]
     assert body["paymentDetails"] == {"amount": 3900.0, "currency": "RUB"}
-    assert body["return"] == "http://127.0.0.1:8740/start" and body["paymentMethod"] == 2
+    assert body["return"] == "http://127.0.0.1:8740/workspace/" and body["paymentMethod"] == 2
     assert body["payload"] == checkout_row(engine).token and len(body["payload"]) == 48
     row = checkout_row(engine)
     assert (row.user_id, row.kind, row.amount, row.status) == (1, "pro", "3900.00", CheckoutStatus.PENDING)
@@ -337,7 +337,7 @@ def test_a_search_pack_adds_searches_and_a_chargeback_takes_back_what_is_left(cl
     transaction_id = pay_and_notify(client, platega, "searches")
     assert search_credits(engine) == plans.SEARCH_PACK_SEARCHES
     assert checkout_row(engine).amount == "450.00"
-    assert platega.transactions[transaction_id]["request"]["return"].endswith("/dashboard")
+    assert platega.transactions[transaction_id]["request"]["return"].endswith("/workspace/")
 
     platega.pay(transaction_id, "CHARGEBACKED")
     callback(client, transaction_id, status="CHARGEBACKED")

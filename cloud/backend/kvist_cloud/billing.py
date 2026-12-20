@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import hashlib
 import hmac
 import json
 import logging
@@ -26,12 +27,12 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import StrictInt
+from pydantic import Field, StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import ledger, plans, regions, search
-from .auth import app_http_client, current_user, require_loopback_peer
+from . import ledger, limits, plans, regions, search
+from .auth import app_http_client, current_user, optional_user, require_loopback_peer, safe_next
 from .config import Settings
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError
@@ -42,8 +43,11 @@ from .models import (
     LedgerEntry,
     LedgerKind,
     Outbox,
+    RegionSignal,
     Subscription,
     SubscriptionStatus,
+    Task,
+    TaskStatus,
     User,
 )
 from .validation import InputModel
@@ -79,6 +83,8 @@ class CheckoutIn(InputModel):
     plan: Literal["trial", "start", "pro", "max", "remote", "hours", "searches"] = "trial"
     # One of the server's own methods (/api/billing/config); left out, the first one is used.
     method: StrictInt | None = None
+    # Where the payment page sends the person back: a path of this site (the task they were in), else the workspace.
+    next: str | None = Field(default=None, max_length=300)
 
 
 def _unavailable() -> ApiError:
@@ -159,11 +165,29 @@ def _start_period(db: Session, subscription: Subscription, start: datetime, end:
         ledger.grant_period(db, subscription, plan.seconds, f"{plan.id} plan hours")
 
 
-PREVIEW_SECONDS = 20 * 60
+# Any sign-in with Google or Apple gets this much wallet (about 15 minutes of work on the default model), for 3 days.
+PREVIEW_SECONDS = 75 * 60
+PREVIEW_DAYS = 3
+
+
+def preview_fingerprint(provider: str, sub: str) -> str:
+    """What stays of an account's Google or Apple id after the account is deleted, to give one preview per person.
+
+    Google's is the bare hash it has always been; Apple's is prefixed, so the two id spaces cannot meet.
+    """
+    return hashlib.sha256((sub if provider == "google" else f"{provider}:{sub}").encode()).hexdigest()
+
+
+def spent_preview_at(db: Session, fingerprint: str) -> datetime | None:
+    """When an earlier account of the same Google or Apple person had its preview or trial, if one did."""
+    spent = db.scalar(select(User).where(
+        User.preview_hash == fingerprint, (User.preview_at.is_not(None) | User.trial_used_at.is_not(None))))
+    return (spent.preview_at or spent.trial_used_at) if spent else None
 
 
 def preview_eligible(user: User) -> bool:
-    return bool(user.google_sub and not user.preview_at and not user.trial_used_at and not trial_eligible(user))
+    return bool((user.google_sub or user.apple_sub) and not user.preview_at and not user.trial_used_at
+                and not trial_eligible(user))
 
 
 def upgrade_preview(db: Session, user: User) -> None:
@@ -189,7 +213,7 @@ def create_trial(db: Session, user: User, now: datetime | None = None) -> Subscr
         user.preview_at = now
     else:
         user.trial_used_at = now
-    ends = now + timedelta(days=3 if preview else plans.TRIAL.trial_days)
+    ends = now + timedelta(days=PREVIEW_DAYS if preview else plans.TRIAL.trial_days)
     subscription = Subscription(
         user_id=user.id,
         plan=plans.TRIAL.id,
@@ -201,10 +225,23 @@ def create_trial(db: Session, user: User, now: datetime | None = None) -> Subscr
     db.add(subscription)
     if preview:
         db.flush()
-        ledger.grant_period(db, subscription, PREVIEW_SECONDS, "Google preview")
+        ledger.grant_period(db, subscription, PREVIEW_SECONDS, "Preview")
     else:
         _start_period(db, subscription, now, ends)
+    record_step(db, "trial_started", user_id=user.id, detail="preview" if preview else "week")
     return subscription
+
+
+def start_trial_after_terms(db: Session, user: User) -> bool:
+    """The boxes are ticked: the trial this account may have starts now, once. Under the account's lock."""
+    lock_account(db, user.id)
+    db.refresh(user)
+    if ledger.current_subscription(db, user.id) is not None:
+        return False
+    if not (trial_eligible(user) or preview_eligible(user)):
+        return False
+    create_trial(db, user)
+    return True
 
 
 def trial_eligible(user: User, now: datetime | None = None) -> bool:
@@ -248,7 +285,6 @@ def _grant_plan(db: Session, checkout: BillingCheckout, now: datetime) -> bool:
     db.add(subscription)
     _start_period(db, subscription, start, end)
     checkout.subscription_row_id = subscription.id
-    record_step(db, "card_added", user_id=checkout.user_id)
     return True
 
 
@@ -311,6 +347,7 @@ def fulfill(db: Session, checkout: BillingCheckout, now: datetime) -> None:
         return
     checkout.status = CheckoutStatus.PAID
     checkout.paid_at = now
+    record_step(db, "paid", user_id=checkout.user_id, detail=checkout.kind)
 
 
 def revoke(db: Session, checkout: BillingCheckout) -> None:
@@ -365,6 +402,9 @@ async def sync_transaction(app: FastAPI, transaction_id: str) -> None:
         lock_account(db, checkout.user_id)
         db.refresh(checkout)
         apply_remote(db, checkout, remote)
+        paid_user = checkout.user_id if checkout.status == CheckoutStatus.PAID else None
+    if paid_user is not None:
+        await limits.resume_after_payment(app, paid_user)
 
 
 async def sync_pending(app: FastAPI, user_id: int | None = None) -> None:
@@ -388,6 +428,33 @@ async def sync_pending(app: FastAPI, user_id: int | None = None) -> None:
             log.warning("billing: could not look up a pending payment, will retry")
 
 
+def account_coef(user: User) -> int:
+    """Base seconds charged per second of work on the account's current model: 1 for a key or ChatGPT of its own.
+
+    A person who has not chosen anything lands on the default built-in model (keys.ensure_default), so that is the
+    rate they will be charged at.
+    """
+    from .keys import BUILTIN_PROVIDER, DEFAULT_BUILTIN_MODEL
+    from .llm_catalog import catalog
+
+    if user.model_provider == BUILTIN_PROVIDER or not (user.model_provider or user.model_key_enc
+                                                       or user.chatgpt_state == "connected"):
+        spec = catalog().model(user.model_name if user.model_provider == BUILTIN_PROVIDER else DEFAULT_BUILTIN_MODEL)
+        return spec.coef if spec else 1
+    return 1
+
+
+def trial_summary(db: Session, user: User, subscription: Subscription, coef: int) -> dict[str, int]:
+    """What the trial got done, for the screen that asks for payment."""
+    since = subscription.current_period_start
+    tasks_done, files_made = db.execute(select(func.count(), func.coalesce(func.sum(Task.files_made), 0)).where(
+        Task.user_id == user.id, Task.status == TaskStatus.DONE, Task.created_at >= since)).one()
+    used = db.scalar(select(func.coalesce(func.sum(LedgerEntry.seconds), 0)).where(
+        LedgerEntry.user_id == user.id, LedgerEntry.period_start == since,
+        LedgerEntry.kind.in_((LedgerKind.USAGE, LedgerKind.MODEL_OVERAGE))))
+    return {"tasks_done": int(tasks_done), "files_made": int(files_made), "work_seconds": max(0, -int(used)) // coef}
+
+
 def subscription_view(db: Session, user: User, now: datetime | None = None) -> dict[str, object]:
     now = now or utcnow()
     subscription = ledger.current_subscription(db, user.id)
@@ -403,10 +470,15 @@ def subscription_view(db: Session, user: User, now: datetime | None = None) -> d
     )
     balance = ledger.balance_seconds(db, user.id, subscription.current_period_start)
     preview = (plan.id == "trial" and user.preview_at == subscription.current_period_start
-               and ends == user.preview_at + timedelta(days=3))
+               and ends == user.preview_at + timedelta(days=PREVIEW_DAYS))
+    coef = account_coef(user)
+    trialing = subscription.status == SubscriptionStatus.TRIALING
     return {
         "status": subscription.status,
         "plan": plan.id,
+        "coef": coef,
+        "work_seconds_left": max(balance, 0) // coef,
+        **({"trial_summary": trial_summary(db, user, subscription, coef)} if trialing else {}),
         "converts_to": plan.converts_to,
         "price_after_trial_usd": plans.get_plan(plan.converts_to).price_usd if plan.converts_to else plan.price_usd,
         "plan_seconds": PREVIEW_SECONDS if preview else plan.seconds,
@@ -500,10 +572,35 @@ def freedompay_offer(settings: Settings) -> dict[str, object] | None:
     return {"currency": fp.currency, "prices": {key: str(price) for key, price in fp.prices.items()}}
 
 
-@router.get("/api/billing/config")
-def billing_config(request: Request) -> dict[str, object]:
+SUGGESTED_COUNTRIES = ("KG", "RU")
+
+
+def suggested_country(db: Session | None, user: User | None) -> str:
+    """The country whose payment methods the picker opens on: where the person's latest payment, else sign-in, was.
+
+    A payment is the stronger sign (an address may be a VPN's), so it wins over any address; "" when there is none or
+    the country has no method of ours.
+    """
+    if db is None or user is None:
+        return ""
+    for kind in ("payment", "ip"):
+        country = db.scalar(select(RegionSignal.country).where(
+            RegionSignal.user_id == user.id, RegionSignal.kind == kind).order_by(RegionSignal.id.desc()).limit(1))
+        if country is not None:
+            return country if country in SUGGESTED_COUNTRIES else ""
+    return ""
+
+
+def billing_config(request: Request, db: Session | None = None, user: User | None = None) -> dict[str, object]:
     settings: Settings = request.app.state.settings
+    from .keys import DEFAULT_BUILTIN_MODEL
+    from .llm_catalog import catalog
+
+    default = catalog().model(DEFAULT_BUILTIN_MODEL)
     return {
+        "suggested_country": suggested_country(db, user),
+        # Plans are shown in work time on this model: wallet seconds divided by it.
+        "default_coef": default.coef if default else 1,
         "enabled": settings.billing_enabled,
         "dev": settings.dev_billing,
         # What is really charged; the plan table's dollars are only the catalogue.
@@ -519,6 +616,12 @@ def billing_config(request: Request) -> dict[str, object]:
         if settings.finik else None,
         "freedompay": freedompay_offer(settings),
     }
+
+
+@router.get("/api/billing/config")
+def get_billing_config(request: Request, user: User | None = Depends(optional_user),
+                       db: Session = Depends(get_db)) -> dict[str, object]:
+    return billing_config(request, db, user)
 
 
 @router.get("/api/billing/subscription")
@@ -572,8 +675,8 @@ def _check_purchase_allowed(db: Session, user: User, plan: str) -> None:
         raise ApiError(409, "already_subscribed", "A subscription already exists. / Подписка уже есть.")
 
 
-def _transaction_body(settings: Settings, user: User, checkout: BillingCheckout) -> dict[str, object]:
-    page = "/dashboard" if checkout.kind in ("hours", "searches") else "/start"
+def _transaction_body(settings: Settings, user: User, checkout: BillingCheckout,
+                      page: str = "/workspace/") -> dict[str, object]:
     if checkout.kind == "searches":
         label = f"{plans.SEARCH_PACK_SEARCHES} web searches"
     elif checkout.kind == "hours":
@@ -585,7 +688,7 @@ def _transaction_body(settings: Settings, user: User, checkout: BillingCheckout)
         "paymentDetails": {"amount": float(Decimal(checkout.amount)), "currency": checkout.currency},
         "description": f"Kvist Cloud: {label}",
         "return": settings.public_url + page,
-        "failedUrl": settings.public_url + page + "?payment=failed",
+        "failedUrl": settings.public_url + page + ("&" if "?" in page else "?") + "payment=failed",
         "payload": checkout.token,
         # Required by Platega; GitHub may hide the real address, then a stable id on a noreply domain stands in.
         "metadata": {"user_email": user.email or (f"{user.github_id}@users.noreply.github.com" if user.github_id
@@ -630,7 +733,8 @@ async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(c
     row = prepared
     try:
         created = await platega_request(request.app, "POST", "/transaction/process",
-                                        json=_transaction_body(settings, user, row))
+                                        json=_transaction_body(settings, user, row,
+                                                               safe_next(payload.next, "/workspace/")))
         transaction_id, url = str(created.get("transactionId") or ""), str(created.get("redirect") or "")
         if not UUID_PATTERN.fullmatch(transaction_id) or not url.startswith("https://"):
             log.error("billing: unexpected answer to a transaction request")
@@ -668,7 +772,6 @@ def _open_checkout_locked(db: Session, settings: Settings, user: User,
         if ledger.current_subscription(db, user.id) is not None:
             raise ApiError(409, "already_subscribed", "A subscription already exists. / Подписка уже есть.")
         create_trial(db, user)
-        record_step(db, "card_added", user_id=user.id)
         db.commit()
         return {"started": "trial"}
     _check_purchase_allowed(db, user, payload.plan)
@@ -726,7 +829,6 @@ def dev_skip_checkout(request: Request, user: User = Depends(current_user), db: 
             raise ApiError(403, "trial_ineligible", "Trial is available once, for GitHub accounts older than one "
                            "month. / Пробный период доступен один раз, с GitHub-аккаунтом старше месяца.")
         create_trial(db, user)
-        record_step(db, "card_added", user_id=user.id)
     db.commit()
     return subscription_view(db, user)
 

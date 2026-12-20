@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from . import ledger, plans
 from .db import lock_account, session_scope, utcnow
+from .errors import ApiError
+from .funnel import record_step
 from .models import Task, TaskStatus, User
 
 log = logging.getLogger("kvist_cloud.limits")
@@ -60,6 +62,7 @@ def admit(db: Session, task: Task) -> None:
     if not ledger.has_hours(db, task.user_id):
         task.status = TaskStatus.PAUSED
         task.status_reason = "hours_exhausted"
+        task.paused_at = utcnow()
         return
     if active_count(db, task.user_id, exclude=task.id) >= parallel_limit(db, task.user_id):
         task.status = TaskStatus.QUEUED
@@ -83,6 +86,7 @@ def promote(db: Session, user_id: int) -> list[int]:
         for task in queued:
             task.status = TaskStatus.PAUSED
             task.status_reason = "hours_exhausted"
+            task.paused_at = utcnow()
         return []
     for task in queued:
         task.status = TaskStatus.STARTING
@@ -112,6 +116,51 @@ async def start_queued(app: FastAPI, user_id: int) -> None:
         machine_ids = promote(db, user_id)
     for target in sorted(set(machine_ids)):
         await dispatch(app, target)
+
+
+# A task that stopped for hours a day ago or less is the work the person just asked for and we interrupted: after a
+# payment it goes on by itself. An older one waits for the person's own "continue".
+RESUME_WINDOW = timedelta(hours=24)
+
+
+def resume_paused_for_hours(db: Session, user_id: int) -> list[int]:
+    """Continue the account's tasks paused for hours within RESUME_WINDOW; the machines to start them on.
+
+    The same steps the person's own "continue" takes (tasks.resume_task): can_run's refusals end it, admit decides
+    whether the task starts or waits for a slot. Under the account's lock.
+    """
+    from .tasks import can_run
+
+    lock_account(db, user_id)
+    user = db.get(User, user_id)
+    waiting = list(db.scalars(select(Task).where(
+        Task.user_id == user_id, Task.status == TaskStatus.PAUSED, Task.status_reason == "hours_exhausted",
+        Task.paused_at >= utcnow() - RESUME_WINDOW).order_by(Task.id)))
+    machines: set[int] = set()
+    for task in waiting:
+        try:
+            can_run(db, user)
+        except ApiError:
+            break  # the same answer for every task: no hours yet, no model, a stopped machine
+        task.status_reason = ""
+        task.resume_requested = True
+        task.started_at = None
+        admit(db, task)
+        if task.status == TaskStatus.PAUSED:
+            break  # the hours ran out again inside this very loop
+        record_step(db, "resumed_after_pay", user_id=user_id)
+        machines.add(task.machine_id)
+    return sorted(machines)
+
+
+async def resume_after_payment(app: FastAPI, user_id: int) -> None:
+    """A payment is credited and committed: what stopped for lack of hours goes on."""
+    from .gateway import dispatch
+
+    with session_scope(app.state.session_factory) as db:
+        machines = resume_paused_for_hours(db, user_id)
+    for machine_id in machines:
+        await dispatch(app, machine_id)
 
 
 async def on_hours_exhausted(app: FastAPI, machine_id: int) -> None:

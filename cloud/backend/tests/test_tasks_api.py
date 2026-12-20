@@ -91,7 +91,7 @@ def test_new_task_wakes_a_sleeping_machine(client_factory, engine, fake_provider
     assert ("wake", "m1") in fake_provider.calls
     with session_scope(make_session_factory(engine)) as db:
         steps = [row.step for row in db.scalars(select(FunnelEvent))]
-    assert steps == ["github_login", "key_valid", "first_task_started"]
+    assert steps == ["signed_in", "terms_accepted", "key_valid", "first_task_started"]
 
 
 def test_task_life_through_the_runner(client_factory, engine, fake_provider):
