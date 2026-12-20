@@ -295,6 +295,28 @@ pub fn present_line(line: &str) -> Option<String> {
     }
 }
 
+/// A page of a session's journal as a frontend gets it: each record's event translated, hidden ones left out.
+///
+/// `seq` stays as the journal gave it, so a page may hold fewer records than its limit and the cursors still hold.
+pub fn present_history(page: &Object) -> Object {
+    let pairs = page
+        .iter()
+        .map(|(key, value)| match (key.as_str(), value) {
+            ("events", Value::Array(records)) => (key.clone(), Value::Array(records.iter().filter_map(present_record).collect())),
+            _ => (key.clone(), value.clone()),
+        })
+        .collect();
+    Object::from_pairs(pairs)
+}
+
+fn present_record(record: &Value) -> Option<Value> {
+    let Some(Value::Object(event)) = record.as_object().and_then(|record| record.get("event")) else { return Some(record.clone()) };
+    let shown = present(event)?;
+    let mut record = record.as_object()?.clone();
+    record.set("event", Value::Object(shown));
+    Some(Value::Object(record))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

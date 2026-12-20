@@ -23,9 +23,8 @@ def _journal_file(agent, session: str | None = None) -> Path:
 
 
 def _events(agent, session: str | None = None) -> list[dict]:
-    page = run_session_op(
-        agent.executor.workspace, "history", session or agent.current_session
-    )
+    # The journal itself, as the core wrote it: the history op shows a frontend's view (docs/TOOL_VIEW.md).
+    page = session_events.read_history(_journal_file(agent, session), agent.executor.workspace)
     return [entry["event"] for entry in page["events"]]
 
 

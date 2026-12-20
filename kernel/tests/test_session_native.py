@@ -214,7 +214,12 @@ def seed_workspace(workspace: Path) -> None:
     journal = [_event(1, 1, type="user", text="first"), _event(2, 1, type="final", text="answer one")]
     journal += ["not json at all\n", _event(4, 2, type="user", text="second"), "\n", _event(3, 1, type="turn_end")]
     journal += [_event(5, 2, type="step", step=1, command={"action": "shell", "args": ["ls", "-la"]})]
-    journal += [_event(6, 2, type="final", text="ответ два"), '{"seq":7,"turn":2,"event":{"type":"torn']
+    journal += [_event(6, 2, type="final", text="ответ два"), '{"seq":7,"turn":2,"event":{"type":"torn\n']
+    # Tool calls as the core journals them: history shows them in the person's words, a hidden one not at all.
+    journal += [_event(8, 3, type="step", action_type="run_shell", action_args={"command": "ls -la"}, purpose="смотрю",
+                       action_description="runs ls", call_id="c1")]
+    journal += [_event(9, 3, type="action_result", action_type="run_shell", ok=True, call_id="c1")]
+    journal += [_event(10, 3, type="step", action_type="final_answer", action_args={}, user_message="")]
     (sessions / "titled.events.jsonl").write_text("".join(journal), encoding="utf-8")
     (sessions / "closed-ru.events.jsonl").write_text(_event(1, 1, type="session_ended"), encoding="utf-8")
     (sessions / "ghost.events.jsonl").write_text(_event(1, 1, type="user", text="orphan"), encoding="utf-8")
@@ -351,7 +356,13 @@ def test_a_workspace_with_every_kind_of_session_is_read_identically(tmp_path, bi
     assert titles["recovered"] == "From the backup"
     secretive = next(item for item in status["session_items"] if item["name"] == "secretive")
     assert "abcd1234efgh" not in json.dumps(secretive) and "hunter2222" not in json.dumps(secretive)
-    assert [event["seq"] for event in answers[2]["events"]] == [1, 2, 3, 4, 5, 6]
+    # Seq 10, a final_answer call, is never shown; the page keeps the journal's own numbers.
+    assert [event["seq"] for event in answers[2]["events"]] == [1, 2, 3, 4, 5, 6, 8, 9]
+    shell = answers[2]["events"][6]["event"]
+    assert shell == {"type": "step", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"},
+                                              "target": "ls -la", "purpose": "смотрю", "input": {"command": "ls -la"}},
+                     "call_id": "c1"}
+    assert [event["seq"] for event in answers[3]["events"]] == [9]
     assert answers[2]["skipped_lines"] == 2
     assert [event["seq"] for event in answers[4]["events"]] == [2, 3]
     assert answers[12]["closed_notice"] == "разговор окончен · Enter — новая сессия"

@@ -17,6 +17,7 @@ use crate::json::{Object, Value};
 use crate::owner;
 use crate::pytext;
 use crate::sessions;
+use crate::tool_view;
 use crate::usage::{self, Usage};
 
 pub const SESSION_OPS: [&str; 11] = [
@@ -223,6 +224,8 @@ impl Store {
         }
         let path = sessions::journal_path(&self.workspace, name)?;
         let page = journal::read_history(&path, &self.workspace, usize::try_from(limit).unwrap_or(1), before, after)?;
+        // A frontend reads this: tool calls in the person's words, never the journal's action names.
+        let page = tool_view::present_history(&page);
         let mut fields = vec![("session".to_string(), Value::from(name))];
         fields.extend(page.iter().cloned());
         fields.extend(notice_fields(&document));

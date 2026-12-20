@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from kernel.protocol.tool_view import present_history
 from kernel.plan import end_session
 from kernel.session.agent_logging import (
     create_session,
@@ -202,7 +203,8 @@ class SessionStore:
             before=before,
             after=after,
         )
-        return {"session": name, **page, **end_session.notice_fields(document)}
+        # A frontend reads this: tool calls in the person's words, never the journal's action names.
+        return {"session": name, **present_history(page), **end_session.notice_fields(document)}
 
     def create(self, name: str) -> dict[str, Any]:
         if not is_valid_session_name(name):

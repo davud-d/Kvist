@@ -281,3 +281,16 @@ def frontend_stream(stream: Any) -> Any:
     if os.environ.pop(NATIVE_ENV, "") == "native":
         return stream
     return FrontendWriter(stream)
+
+
+def present_history(page: dict) -> dict:
+    """A page of a session's journal as a frontend gets it: each record's event translated, hidden ones left out.
+
+    ``seq`` stays as the journal gave it, so a page may hold fewer records than its limit and the cursors still hold.
+    """
+    events = []
+    for record in page.get("events") or []:
+        shown = present(record["event"]) if isinstance(record.get("event"), dict) else record.get("event")
+        if shown is not None:
+            events.append({**record, "event": shown})
+    return {**page, "events": events}
