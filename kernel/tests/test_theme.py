@@ -267,6 +267,17 @@ def test_ansi_name_index_bijection():
     assert theme.to_prompt_toolkit("none") == "ansidefault"
 
 
+def test_the_ansi_table_matches_prompt_toolkits_own():
+    from prompt_toolkit.output.vt100 import FG_ANSI_COLORS
+
+    expected = {
+        name.lower(): code - 30 if code < 90 else code - 90 + 8
+        for name, code in FG_ANSI_COLORS.items()
+        if 30 <= code <= 37 or 90 <= code <= 97
+    }
+    assert theme._ANSI_NAME_TO_INDEX == expected
+
+
 # ── directory hierarchy ─────────────────────────────────────────────────
 
 

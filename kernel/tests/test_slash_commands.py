@@ -219,15 +219,16 @@ def test_apply_verbose_mode_updates_active_runtime_objects():
         client=SimpleNamespace(_verbose=False),
     )
 
+    suggest = main._slash_command_auto_suggest()
     try:
         main.apply_verbose_mode(agent, True)
 
         assert agent.config.verbose is True
         assert agent._ui.verbose is True
         assert agent.client._verbose is True
-        assert main.slash_command_auto_suggest.verbose_enabled is True
+        assert suggest.verbose_enabled is True
     finally:
-        main.slash_command_auto_suggest.set_verbose(False)
+        suggest.set_verbose(False)
 
 
 def test_apply_strime_mode_persists_and_updates_active_custom_provider(monkeypatch):
@@ -250,15 +251,16 @@ def test_apply_strime_mode_persists_and_updates_active_custom_provider(monkeypat
         config=SimpleNamespace(provider="custom:local", stream=False)
     )
 
+    suggest = main._slash_command_auto_suggest()
     try:
         assert main.apply_strime_mode(agent, True) is True
 
         assert agent.config.stream is True
         assert saved["local"]["streaming"] is True
-        assert main.slash_command_auto_suggest.streaming_available is True
-        assert main.slash_command_auto_suggest.streaming_enabled is True
+        assert suggest.streaming_available is True
+        assert suggest.streaming_enabled is True
     finally:
-        main.slash_command_auto_suggest.set_streaming(False, available=False)
+        suggest.set_streaming(False, available=False)
 
 
 def test_apply_strime_mode_rejects_builtin_provider():

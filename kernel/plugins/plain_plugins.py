@@ -85,7 +85,7 @@ def plugin_folders(workspace: Path) -> list[Path]:
 
 def builtin_names() -> frozenset[str]:
     from kernel.agent.prompt_commands import PROMPT_COMMANDS
-    from kernel.protocol.slash_commands import SLASH_COMMANDS, STDIO_ONLY_COMMANDS
+    from kernel.protocol.slash_command_table import SLASH_COMMANDS, STDIO_ONLY_COMMANDS
 
     names = set(PROMPT_COMMANDS) | _FRONTEND_NAMES
     for command in (*SLASH_COMMANDS, *STDIO_ONLY_COMMANDS):

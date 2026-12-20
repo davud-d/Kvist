@@ -790,20 +790,16 @@ if _DIRECT_CLI_ARGS is not None and _DIRECT_CLI_ARGS.tray_op:
     raise SystemExit(0)
 
 
-from prompt_toolkit import PromptSession
-from prompt_toolkit.filters import Condition
-from prompt_toolkit.history import InMemoryHistory
-from prompt_toolkit.output import ColorDepth
+from typing import TYPE_CHECKING
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-import banner
 from kernel.agent.agent import AgentConfig, LocalAgent
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandResult
 from kernel.sandbox.executor import SafeExecutor
-from interactive_screen import InteractiveScreen
 from kernel.context.language_utils import choose_localized_text, detect_request_language
 from kernel import restart
 from kernel.launcher import (
@@ -858,14 +854,12 @@ from kernel.llm.custom_provider import (
     normalize_custom_provider_payload,
     validate_provider_name,
 )
-from prompt_history import WorkspaceInputHistory
 from kernel.context.system_context import ensure_workspace_instructions
 from kernel.config.system_workspace import system_workspace_path
 from kernel.plugins.bundled import sync_bundled
 from kernel.plugins.registry import SkillRegistry
 from kernel.protocol.ui import AgentUI
 from bestof_turns import run_follow_up_turn, run_turn_goal
-from terminal_banner import SetupCancelled, TerminalBannerUI, ctrl_c_stops_setup
 from window_title import pop_window_title, push_window_title, set_window_title
 from terminal_image import print_exit_logo
 from kernel.config.performance_logger import PerfLogger
@@ -921,8 +915,6 @@ from kernel.config.user_config import (
     get_web_search_settings,
     save_web_search_settings,
 )
-from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.shortcuts import CompleteStyle
 
 from kernel.llm.api_settings import (
     API_SETTINGS,
@@ -947,24 +939,32 @@ from kernel.llm.reasoning_effort import (
     effort_advisory,
     normalize_effort,
 )
-from kernel.protocol.slash_commands import (
-    SLASH_COMMAND_KEY_BINDINGS,
-    SLASH_COMMAND_LEXER,
-    SLASH_COMMAND_MENU_HEIGHT,
-    SLASH_COMMAND_PROMPT,
-    SLASH_COMMAND_PROMPT_CONTINUATION,
-    SLASH_COMMAND_STYLE,
-    SlashCommandAutoSuggest,
-    SlashCommandCompleter,
-    has_slash_command_completion,
-    normalize_slash_command,
-)
+from kernel.protocol.slash_command_table import has_slash_command_completion, normalize_slash_command
 
 console = Console()
-slash_command_completer = SlashCommandCompleter()
-slash_command_auto_suggest = SlashCommandAutoSuggest(
-    fallback=AutoSuggestFromHistory()
-)
+# The prompt_toolkit side of the slash commands is built when the classic terminal first needs it:
+# the stdio frontends never draw a prompt and would pay ~75 ms to import it.
+_slash_completer: SlashCommandCompleter | None = None
+_slash_auto_suggest: SlashCommandAutoSuggest | None = None
+
+
+def _slash_command_completer() -> SlashCommandCompleter:
+    global _slash_completer
+    if _slash_completer is None:
+        from kernel.protocol.slash_commands import SlashCommandCompleter
+
+        _slash_completer = SlashCommandCompleter()
+    return _slash_completer
+
+
+def _slash_command_auto_suggest() -> SlashCommandAutoSuggest:
+    global _slash_auto_suggest
+    if _slash_auto_suggest is None:
+        from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+        from kernel.protocol.slash_commands import SlashCommandAutoSuggest
+
+        _slash_auto_suggest = SlashCommandAutoSuggest(fallback=AutoSuggestFromHistory())
+    return _slash_auto_suggest
 
 _ROLE_HINTS = {
     "fast": "Used for routing, chat, and simple steps — pick something quick and cheap.",
@@ -991,7 +991,24 @@ def slash_completion_is_active() -> bool:
     return has_slash_command_completion(_get_session().default_buffer.text)
 
 
+if TYPE_CHECKING:
+    from prompt_toolkit import PromptSession
+    from kernel.protocol.slash_commands import SlashCommandAutoSuggest, SlashCommandCompleter
+
 _session: PromptSession | None = None
+
+
+def TerminalBannerUI(*args, **kwargs):  # noqa: N802 -- stands in for the class
+    """The classic terminal's UI, imported when something is first drawn: the stdio frontends never draw it."""
+    from terminal_banner import TerminalBannerUI as terminal_banner_ui
+
+    return terminal_banner_ui(*args, **kwargs)
+
+
+def InteractiveScreen(*args, **kwargs):  # noqa: N802 -- stands in for the class
+    from interactive_screen import InteractiveScreen as interactive_screen
+
+    return interactive_screen(*args, **kwargs)
 
 
 def _get_session() -> PromptSession:
@@ -1004,14 +1021,26 @@ def _get_session() -> PromptSession:
     """
     global _session
     if _session is None:
+        from prompt_toolkit import PromptSession
+        from prompt_toolkit.filters import Condition
+        from prompt_toolkit.history import InMemoryHistory
+        from prompt_toolkit.output import ColorDepth
+        from prompt_toolkit.shortcuts import CompleteStyle
+        from kernel.protocol.slash_commands import (
+            SLASH_COMMAND_KEY_BINDINGS,
+            SLASH_COMMAND_LEXER,
+            SLASH_COMMAND_MENU_HEIGHT,
+            SLASH_COMMAND_STYLE,
+        )
+
         _session = PromptSession(
             history=InMemoryHistory(),
-            completer=slash_command_completer,
+            completer=_slash_command_completer(),
             complete_while_typing=Condition(slash_completion_is_active),
             complete_style=CompleteStyle.COLUMN,
             # One row for the raised input plus one row per command below it.
             reserve_space_for_menu=SLASH_COMMAND_MENU_HEIGHT + 1,
-            auto_suggest=slash_command_auto_suggest,
+            auto_suggest=_slash_command_auto_suggest(),
             key_bindings=SLASH_COMMAND_KEY_BINDINGS,
             lexer=SLASH_COMMAND_LEXER,
             style=SLASH_COMMAND_STYLE,
@@ -1074,6 +1103,9 @@ def _ask_foreign_state_in_terminal(workspace: Path) -> bool:
 def multiline_input() -> str:
     """Read user input using prompt_toolkit for a better multiline experience."""
     # Use a condition to enable multiline mode only when there's a newline in the input
+    from prompt_toolkit.filters import Condition
+    from kernel.protocol.slash_commands import SLASH_COMMAND_PROMPT, SLASH_COMMAND_PROMPT_CONTINUATION
+
     is_multiline = Condition(lambda: "\n" in _get_session().default_buffer.text)
     return _get_session().prompt(
         SLASH_COMMAND_PROMPT,
@@ -1894,7 +1926,8 @@ def apply_verbose_mode(agent, enabled: bool) -> None:
     agent._ui.verbose = enabled
     if hasattr(agent.client, "_verbose"):
         agent.client._verbose = enabled
-    slash_command_auto_suggest.set_verbose(enabled)
+    if _slash_auto_suggest is not None:
+        _slash_auto_suggest.set_verbose(enabled)
 
 
 def resolve_reasoning_effort() -> str:
@@ -1914,10 +1947,11 @@ def apply_reasoning_effort(agent, config: AgentConfig, level: str) -> None:
 
 
 def sync_strime_suggestion(provider: str, enabled: bool) -> None:
-    slash_command_auto_suggest.set_streaming(
-        enabled,
-        available=is_custom_provider(provider),
-    )
+    if _slash_auto_suggest is not None:
+        _slash_auto_suggest.set_streaming(
+            enabled,
+            available=is_custom_provider(provider),
+        )
 
 
 def apply_strime_mode(agent, enabled: bool) -> bool:
@@ -5664,8 +5698,10 @@ def main() -> None:
     max_steps = int(os.getenv("AGENT_MAX_STEPS", str(DEFAULT_MAX_STEPS)))
     persist_logs = os.getenv("AGENT_PERSIST_LOGS", "1") not in {"0", "false", "False"}
     verbose = os.getenv("AGENT_VERBOSE", "0") in {"1", "true", "True", "yes", "on"}
-    slash_command_auto_suggest.set_verbose(verbose)
+    _slash_command_auto_suggest().set_verbose(verbose)
     session_language = detect_request_language(os.getenv("LANG", ""), fallback="en")
+
+    from terminal_banner import SetupCancelled, ctrl_c_stops_setup
 
     try:
         workspace_path = resolve_workspace_path(args.workspace)
@@ -5727,15 +5763,20 @@ def main() -> None:
 
     from kernel.protocol.mentions import choices, folder_choices
 
-    slash_command_completer.mentions = choices(agent)
-    slash_command_completer.folder = lambda folder: folder_choices(agent.executor.workspace, folder)
+    completer = _slash_command_completer()
+    completer.mentions = choices(agent)
+    completer.folder = lambda folder: folder_choices(agent.executor.workspace, folder)
     interactive_screen: InteractiveScreen | None = None
     interactive_screen_error: str | None = None
+    import banner
+
     if (
         not args.no_banner
         and banner.banner_available(console.width, console.height)
     ):
         prompt_session = _get_session()
+        from prompt_history import WorkspaceInputHistory
+
         input_history = WorkspaceInputHistory(agent.executor.workspace)
         prompt_session.history = input_history
         prompt_session.default_buffer.history = input_history

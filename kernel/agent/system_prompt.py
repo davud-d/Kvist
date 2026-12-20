@@ -299,7 +299,7 @@ def build_role_system_prompt(
         role_prompt = image_generation.with_tool_in_prompt(role_prompt, self.images.setup(self))
     if native_tools:
         role_prompt = native_role_prompt(role_prompt, _load_native_channel_section())
-    from kernel.protocol.slash_commands import slash_commands_context
+    from kernel.protocol.slash_command_table import slash_commands_context
     # Lightweight agents in tests and tools carry no resolved language; examples then go out in English.
     language = getattr(self._state, "response_language", None)
     constitution = tagged("constitution", tag_sections(localized_examples(_load_constitution(), language)))

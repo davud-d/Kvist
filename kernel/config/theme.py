@@ -27,8 +27,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from prompt_toolkit.output.vt100 import FG_ANSI_COLORS
-
 __all__ = [
     "BUILTIN_THEME_NAME",
     "SLOT_NAMES",
@@ -85,23 +83,27 @@ _COLOR_FORMS_HELP = (
 )
 
 
-def _ansi_name_to_index() -> dict[str, int]:
-    """Derive the ANSI name -> index 0-15 map from prompt_toolkit's own table.
-
-    A hard-coded list would drift on a prompt_toolkit upgrade; this stays in
-    sync. ``ansidefault`` (SGR 39) has no index and is handled one branch
-    earlier, so it never reaches this map.
-    """
-    mapping: dict[str, int] = {}
-    for name, code in FG_ANSI_COLORS.items():
-        if 30 <= code <= 37:
-            mapping[name.lower()] = code - 30
-        elif 90 <= code <= 97:
-            mapping[name.lower()] = code - 90 + 8
-    return mapping
-
-
-_ANSI_NAME_TO_INDEX = _ansi_name_to_index()
+# prompt_toolkit's ANSI colour names with their indexes 0-15 (SGR 30-37, 90-97). Written out because importing
+# prompt_toolkit for the table cost ~75 ms of every start; test_theme compares it with prompt_toolkit's own.
+# ``ansidefault`` (SGR 39) has no index and is handled one branch earlier, so it never reaches this map.
+_ANSI_NAME_TO_INDEX = {
+    "ansiblack": 0,
+    "ansired": 1,
+    "ansigreen": 2,
+    "ansiyellow": 3,
+    "ansiblue": 4,
+    "ansimagenta": 5,
+    "ansicyan": 6,
+    "ansigray": 7,
+    "ansibrightblack": 8,
+    "ansibrightred": 9,
+    "ansibrightgreen": 10,
+    "ansibrightyellow": 11,
+    "ansibrightblue": 12,
+    "ansibrightmagenta": 13,
+    "ansibrightcyan": 14,
+    "ansiwhite": 15,
+}
 _INDEX_TO_ANSI_NAME = {index: name for name, index in _ANSI_NAME_TO_INDEX.items()}
 
 
