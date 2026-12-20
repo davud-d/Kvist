@@ -155,6 +155,40 @@ fn ensure_in(workspace: &Path, config_dir: &Path) -> Result<()> {
     }
 }
 
+/// `workspace_state.classify(workspace) == OWNED`: `.kvist` is this computer's own (its mark verifies
+/// with the state key) or is the config folder itself. Reads only; never creates the key.
+pub fn is_owned(workspace: &Path) -> bool {
+    const MAX_OWNER_BYTES: u64 = 4096;
+    let state = workspace.join(STATE_FOLDER);
+    let Ok(info) = fs::symlink_metadata(&state) else { return false };
+    let Ok((config_file, _)) = config::config_path_and_boundary() else { return false };
+    let Some(config_dir) = config_file.parent() else { return false };
+    if let (Ok(a), Ok(b)) = (fs::canonicalize(&state), fs::canonicalize(config_dir))
+        && a == b
+    {
+        return true;
+    }
+    if !info.is_dir() {
+        return false;
+    }
+    let key_path = config_dir.join(KEY_FILE);
+    let Ok(key) = fs::read_to_string(&key_path) else { return false };
+    let Some(key) = key.strip_suffix('\n').and_then(unhex::<KEY_BYTES>) else { return false };
+    let owner = state.join(OWNER_FILE);
+    match fs::symlink_metadata(&owner) {
+        Ok(meta) if meta.is_file() && meta.len() <= MAX_OWNER_BYTES => {}
+        _ => return false,
+    }
+    let Ok(raw) = fs::read_to_string(&owner) else { return false };
+    let Some(line) = raw.strip_suffix('\n') else { return false };
+    let parts: Vec<&str> = line.split(' ').collect();
+    let [tag, nonce, claimed] = parts[..] else { return false };
+    tag == OWNER_TAG
+        && unhex::<KEY_BYTES>(nonce).is_some()
+        && unhex::<KEY_BYTES>(claimed).is_some()
+        && claimed == mac_hex(&key, nonce)
+}
+
 /// Call before anything creates or writes under `<workspace>/.kvist`.
 pub fn ensure_state_folder(workspace: &Path) -> Result<()> {
     if exists_at(&workspace.join(STATE_FOLDER)) {

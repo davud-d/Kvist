@@ -21,6 +21,10 @@
 //! It runs on Linux, macOS, the BSDs and Windows. What differs between them (locking
 //! details, owners, link counts, permissions, listing a folder) is in `sys.rs`, with the
 //! same rules the Python implementation follows on each system.
+//!
+//! `--gateway --core-cmd <JSON argv> <core arguments>` runs in front of a `stdio-multi` core
+//! (`gateway.rs`): it answers a start at once with the `hello` and `manifest` the core sent last
+//! time in that folder and passes everything else through.
 
 mod attachments;
 mod catalog;
@@ -30,6 +34,7 @@ mod config_ops;
 mod durable;
 mod error;
 mod find_files;
+mod gateway;
 mod http;
 mod input_history;
 mod journal;
@@ -172,6 +177,17 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             None => ExitCode::from(SERVED_BY_PYTHON),
+        };
+    }
+    if let Some((flag, rest)) = arguments.split_first()
+        && flag == "--gateway"
+    {
+        return match gateway::parse(rest) {
+            Some(request) => gateway::run(&request),
+            None => {
+                eprintln!("usage: kvist-session --gateway --core-cmd '<JSON argv>' <core arguments>");
+                ExitCode::from(2)
+            }
         };
     }
     let outcome = if arguments.iter().any(|argument| argument == "--config-info" || argument == "--config-op" || argument.starts_with("--config-op=")) {

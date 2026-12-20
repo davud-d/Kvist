@@ -441,6 +441,21 @@ otherwise: with `--remote` the sessions belong to the server, and these
 operations must go through the core command, which is the ssh proxy. A frontend
 that starts its own core keeps calling the core.
 
+**The native gateway.** For Space the launcher puts `kvist-session` in front of the
+core: `KVIST_CORE_CMD` is `[<kvist-session>, "--gateway", "--core-cmd", "<JSON argv of
+the core>"]`, and the frontend runs it like a core. The gateway starts the core at once
+and passes every line through unchanged, both ways. While the core is still importing
+(about half a second), it answers a plain local `--frontend stdio-multi` start with the
+`hello` and `manifest` this folder's core sent last time, with `session` and
+`has_checkpoint` read now. They are kept in `<config dir>/cache/gateway/`, under a key
+that covers the arguments, the core's program, the `AGENT_*`/`KVIST_*`/locale environment,
+`config.json`, `machines.json`, the folder's `permissions.json`, `KVIST.md`, the owner mark
+and the installed plugins. When the core's own `hello` and `manifest` arrive, the gateway
+drops an identical one and passes on one that differs. **So behind the gateway a
+second `hello` or `manifest` can come: a frontend must apply it again.** Space does.
+A `--resume`, a remote core or a folder whose `.kvist` this computer did not make is never
+answered early.
+
 **Session titles.** The `title` in each `status`/`list` item above is derived
 fresh on every call: the stored title, or `Greeting` while the session has none
 (`session` events carry the same). Separately, the core also generates and *stores* a short title
