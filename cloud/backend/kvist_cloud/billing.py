@@ -30,7 +30,7 @@ from pydantic import StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import ledger, plans, search
+from . import ledger, plans, regions, search
 from .auth import app_http_client, current_user, require_loopback_peer
 from .config import Settings
 from .db import get_db, lock_account, session_scope, utcnow
@@ -344,6 +344,8 @@ def apply_remote(db: Session, checkout: BillingCheckout, remote: dict, now: date
             log.error("billing: confirmed payment does not match checkout %s", checkout.id)
             return
         fulfill(db, checkout, now)
+        if checkout.status == CheckoutStatus.PAID and (country := regions.platega_country(checkout.payment_method)):
+            regions.record_payment(db, checkout.user_id, country, "platega", now)
     elif status in {"CANCELED", "CHARGEBACKED"} and checkout.status == CheckoutStatus.PAID:
         revoke(db, checkout)
 
