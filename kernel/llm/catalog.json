@@ -122,7 +122,7 @@
       "api_key_key": "opencode_go_api_key",
       "base_url_key": "opencode_go_base_url",
       "default_base_url": "https://opencode.ai/inference/go/openai/v1",
-      "_note": "One OpenCode Console key fits Go and Zen, but they are different services (Go: monthly subscription; Zen: pay-as-you-go) and opencode.ai lists them separately. Go needs an x-opencode-session header per conversation or answers 400 MissingSessionID; llm_clients.request_session_headers adds it."
+      "_note": "One OpenCode Console key fits Go and Zen, but they are different services (Go: monthly subscription; Zen: pay-as-you-go) and opencode.ai lists them separately. Go needs an x-opencode-session header or answers 400 MissingSessionID, and keeps its prompt cache per header value; llm_clients.request_session_headers sends one value per account, so every conversation reuses the cache."
     },
     "opencode-zen": {
       "label": "OpenCode Zen",
