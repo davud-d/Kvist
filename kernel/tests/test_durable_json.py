@@ -446,6 +446,7 @@ def test_a_read_does_not_chmod_what_is_already_private(tmp_path, monkeypatch):
     assert calls == []
 
     path.chmod(0o644)
+    calls.clear()
     read_json_object(path, boundary=boundary)
     assert calls == [str(path)]
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
