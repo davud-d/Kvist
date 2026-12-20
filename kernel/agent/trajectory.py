@@ -30,6 +30,12 @@ machine (a rented GPU, a dataset), and a prompt can hold a key the model read.
 
 A failing disk costs the run its record, never the run: the first failure is said
 once in debug output and the rest of the run records nothing.
+
+Flushing to disk is deferred, not skipped. The session's exchange log is flushed with the next durable
+session document (its checkpoint and history entries point into the log, so they never outrun it); the
+training-data file is flushed when the run ends. Each used to be flushed after every record, a dozen
+flushes per step, which is most of a step on a spinning disk. A killed process loses nothing either way:
+the written bytes are in the operating system's cache.
 """
 from __future__ import annotations
 
@@ -43,8 +49,8 @@ from pathlib import Path
 from typing import Any
 
 from kernel.sandbox.redaction import redact_text, redact_value
-from kernel.session.agent_logging import get_exchange_path, session_root
-from kernel.session.durable_json import JsonStorageError, append_private_bytes, read_private_range
+from kernel.session.agent_logging import get_exchange_path, log_barrier, session_root
+from kernel.session.durable_json import JsonStorageError, SyncBarrier, append_private_bytes, read_private_range
 
 TRAJECTORY_DIR_ENV = "KVIST_TRAJECTORY_DIR"
 
@@ -75,11 +81,12 @@ class Trajectory:
     # unredacted costs a tenth of that.
     interned: dict[bytes, str] = field(default_factory=dict)
 
-    def write(self, records: list[dict[str, Any]]) -> list[int]:
+    def write(self, records: list[dict[str, Any]], barrier: SyncBarrier) -> list[int]:
         """Append interned inputs and the event under the same lock and locate the event for replay."""
         lines = [(json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8") for record in records]
-        sync = records[-1]["type"] in {"call", "execution", "results", "request_error"}
-        end = append_private_bytes(self.path, b"".join(lines), boundary=self.root, sync=sync)
+        if records[-1]["type"] in {"call", "execution", "results", "request_error"}:
+            barrier.note(self.path, self.root)
+        end = append_private_bytes(self.path, b"".join(lines), boundary=self.root)
         return [end - len(lines[-1]), len(lines[-1])]
 
     def intern(self, value: Any, records: list[dict[str, Any]]) -> str:
@@ -130,6 +137,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def _dataset_barrier(agent: Any) -> SyncBarrier:
+    barrier = getattr(agent, "_dataset_barrier", None)
+    if barrier is None:
+        barrier = agent._dataset_barrier = SyncBarrier()
+    return barrier
+
+
 def _append(agent: Any, build: Any) -> None:
     run_id = getattr(agent, "_run_id", None)
     if not run_id:
@@ -138,6 +152,7 @@ def _append(agent: Any, build: Any) -> None:
     path = get_exchange_path(agent, agent.current_session)
     if local is None or local.run_id != run_id or local.path != path:
         local = agent._exchange_log = Trajectory(run_id, path, session_root(agent))
+    dataset_barrier = _dataset_barrier(agent)
     for recorder in (local, _recorder(agent)):
         if recorder is None:
             continue
@@ -148,7 +163,7 @@ def _append(agent: Any, build: Any) -> None:
             event = records[-1]
             event["run_id"] = run_id
             try:
-                location = recorder.write(records)
+                location = recorder.write(records, log_barrier(agent) if recorder is local else dataset_barrier)
             except (JsonStorageError, OSError) as error:
                 recorder.failed = True
                 agent._ui.debug_print(f"[trajectory] recording stopped for this run: {redact_text(str(error))}")
@@ -298,6 +313,10 @@ def note_run_end(agent: Any, *, outcome: str, final_message: str, steps: int) ->
         "finished_incomplete": bool(state.finished_incomplete),
     }
     _append(agent, lambda _trajectory: [record])
+    try:
+        _dataset_barrier(agent).flush()
+    except JsonStorageError as error:
+        agent._ui.debug_print(f"[trajectory] not flushed to disk: {redact_text(str(error))}")
 
 
 def _session_places(root: Path, folder: str) -> list[tuple[str, Path]]:

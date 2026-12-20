@@ -385,6 +385,70 @@ def append_private_bytes(
             os.close(descriptor)
 
 
+def sync_private_file(path: Path, *, boundary: Path) -> None:
+    """Flush a private file's appended data to disk; nothing to do when the file is gone."""
+    target = validate_storage_path(path, boundary)
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(target, flags)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise JsonStorageError(f"Cannot open storage file {target.name!r} to flush it") from error
+    try:
+        _validate_open_file(descriptor, target)
+        os.fsync(descriptor)
+    except OSError as error:
+        raise JsonStorageError(f"Cannot flush storage file {target.name!r}") from error
+    finally:
+        os.close(descriptor)
+
+
+class SyncBarrier:
+    """Appended files that are written now and flushed together at the next point that depends on them.
+
+    One flush per file per barrier instead of one per append: on a spinning disk a flush costs tens of
+    milliseconds, and a step used to make a dozen. The caller flushes before whatever must not outrun
+    the data (a checkpoint that points into a log, an action that changes the workspace), so the order
+    the appends were made in still holds across a power cut.
+    """
+
+    def __init__(self) -> None:
+        self._paths: dict[Path, Path] = {}
+        self._lock = threading.Lock()
+
+    def note(self, path: Path, boundary: Path) -> None:
+        with self._lock:
+            self._paths[path] = boundary
+
+    def flush(self) -> None:
+        """Flush every noted file. Raises the first failure, after trying all of them.
+
+        The files are flushed side by side: a flush waits for the filesystem's journal to commit, and
+        flushes that wait together share one commit.
+        """
+        with self._lock:
+            pending, self._paths = self._paths, {}
+        failures: list[JsonStorageError] = []
+
+        def sync(path: Path, boundary: Path) -> None:
+            try:
+                sync_private_file(path, boundary=boundary)
+            except JsonStorageError as error:
+                failures.append(error)
+
+        items = list(pending.items())
+        helpers = [threading.Thread(target=sync, args=item, daemon=True) for item in items[1:]]
+        for helper in helpers:
+            helper.start()
+        if items:
+            sync(*items[0])
+        for helper in helpers:
+            helper.join()
+        if failures:
+            raise failures[0]
+
+
 def _write_all(descriptor: int, data: bytes) -> None:
     view = memoryview(data)
     while view:

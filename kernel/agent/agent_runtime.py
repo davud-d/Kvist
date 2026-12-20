@@ -109,7 +109,7 @@ from kernel.bestof import offer as bestof_offer
 from kernel.bestof.judge import JUDGE_ACTIONS, JUDGE_ROLE, run_judge_action
 from kernel.plugins.resources import CleanupReport, Owner, StopOutcome
 from kernel.agent.task_control import PAUSED
-from kernel.session.agent_logging import get_native_path, mark_checkpoint_paused, session_root
+from kernel.session.agent_logging import get_native_path, log_barrier, mark_checkpoint_paused, session_root
 from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_events import (
     digest_of,
@@ -905,6 +905,7 @@ def _persist_native_conversation(self) -> None:
             tools=digest_of(state.native_tool_defs),
             messages=state.native_messages,
             start=start,
+            barrier=log_barrier(self),
         )
     except (JsonStorageError, OSError) as error:
         log.failed = True

@@ -31,6 +31,7 @@ from kernel.agent.compaction_events import show_compaction
 from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.session.durable_json import (
     JsonStorageError,
+    SyncBarrier,
     append_private_bytes,
     delete_private_file,
     read_private_bytes,
@@ -254,11 +255,13 @@ def write_native_messages(
     tools: str,
     messages: list[dict[str, Any]],
     start: int,
+    barrier: SyncBarrier | None = None,
 ) -> None:
     """Record ``messages[start:]``; from 0 the file starts over with the current run's opening messages.
 
     ``tools`` is the digest of the tool list the messages were sent with: a
     block is signed over it, so it is checked again when the file is read.
+    With a ``barrier`` an append is flushed when the barrier is, not at once.
     """
     data = b"".join(
         _native_line(index, messages[index], run_id, provider, model, tools) for index in range(start, len(messages))
@@ -268,7 +271,9 @@ def write_native_messages(
             data = _trimmed_native(data)
         update_private_bytes(path, lambda _current: data, boundary=workspace)
         return
-    if append_private_bytes(path, data, boundary=workspace, sync=True) > MAX_SESSION_BYTES:
+    if barrier is not None:
+        barrier.note(path, workspace)
+    if append_private_bytes(path, data, boundary=workspace, sync=barrier is None) > MAX_SESSION_BYTES:
         update_private_bytes(path, _trimmed_native, boundary=workspace)
 
 

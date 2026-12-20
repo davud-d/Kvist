@@ -450,3 +450,31 @@ def test_a_read_does_not_chmod_what_is_already_private(tmp_path, monkeypatch):
     read_json_object(path, boundary=boundary)
     assert calls == [str(path)]
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_sync_barrier_defers_appends_and_flushes_each_file_once(tmp_path: Path, monkeypatch) -> None:
+    boundary = tmp_path / "root"
+    boundary.mkdir(mode=0o700)
+    first, second = boundary / "a.jsonl", boundary / "b.jsonl"
+    barrier = durable_json.SyncBarrier()
+    flushed: list[int] = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda descriptor: flushed.append(descriptor) or real(descriptor))
+
+    for path in (first, second, first):
+        durable_json.append_private_bytes(path, b"{}\n", boundary=boundary)
+        barrier.note(path, boundary)
+    assert flushed == []
+
+    barrier.flush()
+    assert len(flushed) == 2
+    barrier.flush()
+    assert len(flushed) == 2
+
+
+def test_sync_barrier_ignores_a_file_that_is_gone(tmp_path: Path) -> None:
+    boundary = tmp_path / "root"
+    boundary.mkdir(mode=0o700)
+    barrier = durable_json.SyncBarrier()
+    barrier.note(boundary / "gone.jsonl", boundary)
+    barrier.flush()

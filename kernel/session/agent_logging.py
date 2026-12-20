@@ -12,6 +12,7 @@ from typing import Any, Iterator
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
+    SyncBarrier,
     create_json_object,
     delete_json_object,
     delete_private_tree,
@@ -26,7 +27,7 @@ from kernel.session.durable_json import (
     write_json_object,
 )
 from kernel.plan import end_session
-from kernel.sandbox.redaction import redact_value
+from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.session.session_events import (
     JOURNAL_SUFFIX,
     NATIVE_SUFFIX,
@@ -53,6 +54,25 @@ def is_valid_session_name(session_name: object) -> bool:
         isinstance(session_name, str)
         and _SESSION_NAME_RE.fullmatch(session_name) is not None
     )
+
+
+def log_barrier(self) -> SyncBarrier:
+    """The run's appended logs (exchanges, native conversation) that wait for their flush to disk."""
+    barrier = getattr(self, "_log_barrier", None)
+    if barrier is None:
+        barrier = self._log_barrier = SyncBarrier()
+    return barrier
+
+
+def flush_logs(self) -> None:
+    """Put the appended logs on disk; called before anything that points into them or acts on their word.
+
+    A failing disk costs the run its logs, never the run, so a failure is said and not raised.
+    """
+    try:
+        log_barrier(self).flush()
+    except JsonStorageError as error:
+        self._ui.debug_print(f"[session logs] not flushed to disk: {redact_text(str(error))}")
 
 
 def session_root(self) -> Path:
@@ -418,7 +438,13 @@ def _persist_document(
     *,
     durable: bool = True,
 ) -> None:
-    """Write the session's document and, when its history changed, the sidecar first."""
+    """Write the session's document and, when its history changed, the sidecar first.
+
+    A durable document may point into the appended logs (its exchange records, its native conversation),
+    so they reach the disk first.
+    """
+    if durable:
+        flush_logs(self)
     with _history_transaction(self, session):
         _write_json_object(
             get_state_path(self, session),
