@@ -430,3 +430,22 @@ def test_thread_lock_registry_does_not_grow_with_unique_log_paths(tmp_path):
     gc.collect()
 
     assert len(durable_json._THREAD_LOCKS) <= baseline
+
+
+@requires_posix
+def test_a_read_does_not_chmod_what_is_already_private(tmp_path, monkeypatch):
+    boundary = tmp_path / "root"
+    boundary.mkdir(mode=0o700)
+    path = boundary / "sub" / "data.json"
+    write_json_object(path, {"a": 1}, boundary=boundary)
+
+    calls: list[str] = []
+    real = os.chmod
+    monkeypatch.setattr(os, "chmod", lambda target, *args, **kwargs: calls.append(str(target)) or real(target, *args, **kwargs))
+    assert read_json_object(path, boundary=boundary) == {"a": 1}
+    assert calls == []
+
+    path.chmod(0o644)
+    read_json_object(path, boundary=boundary)
+    assert calls == [str(path)]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

@@ -80,15 +80,30 @@ mod imp {
         Ok(info.nlink())
     }
 
+    // A chmod dirties the inode even when the mode is already right: a metadata write
+    // on every read, which is slow on a spinning disk.
+    fn already(mode: u32, wanted: u32) -> bool {
+        mode & 0o7777 == wanted
+    }
+
     pub fn set_private_file(path: &Path) -> io::Result<()> {
+        if already(fs::metadata(path)?.permissions().mode(), PRIVATE_FILE_MODE) {
+            return Ok(());
+        }
         fs::set_permissions(path, Permissions::from_mode(PRIVATE_FILE_MODE))
     }
 
     pub fn set_private_directory(path: &Path) -> io::Result<()> {
+        if already(fs::metadata(path)?.permissions().mode(), PRIVATE_DIRECTORY_MODE) {
+            return Ok(());
+        }
         fs::set_permissions(path, Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
     }
 
     pub fn set_private_handle(file: &File) -> io::Result<()> {
+        if already(file.metadata()?.permissions().mode(), PRIVATE_FILE_MODE) {
+            return Ok(());
+        }
         file.set_permissions(Permissions::from_mode(PRIVATE_FILE_MODE))
     }
 

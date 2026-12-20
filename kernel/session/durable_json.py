@@ -869,6 +869,15 @@ def _fchmod(descriptor: int, mode: int) -> None:
 
 
 def _chmod(path: Path, mode: int) -> None:
+    # A chmod dirties the inode even when the mode is already right: a metadata write
+    # on every read, which is slow on a spinning disk.
+    try:
+        if stat.S_IMODE(os.lstat(path).st_mode) == mode:
+            return
+    except OSError as error:
+        raise JsonStorageError(
+            f"Cannot secure storage permissions for {path.name!r}"
+        ) from error
     try:
         os.chmod(path, mode, follow_symlinks=False)
     except (NotImplementedError, TypeError):
