@@ -261,10 +261,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--connection-payload", help="JSON connection for --connection-op add (prefer stdin).")
     parser.add_argument(
         "--tray-op",
-        choices=("enable", "disable", "status", "bar-stream", "toggle"),
+        choices=("enable", "disable", "status", "bar-stream", "toggle", "install-bar"),
         help="Switch the tray icon on or off (saved in ~/.kvist/config.json, and its status-bar "
         "module added or removed), print {\"ok\", \"enabled\", \"bars\"} JSON, exit. "
-        "bar-stream and toggle are what the bar module itself runs.",
+        "bar-stream and toggle are what the bar module itself runs. install-bar adds the module when the icon is on "
+        "(the native launcher runs it after Space has started); it prints only an error, to stderr.",
     )
     parser.add_argument(
         "--bar",
@@ -501,6 +502,15 @@ def _run_tray_op(args: argparse.Namespace) -> None:
         from kernel.tray.tray_bar_client import send_toggle
 
         raise SystemExit(0 if send_toggle() else 1)
+    if args.tray_op == "install-bar":
+        try:
+            if get_tray_enabled():
+                # Idempotent: a config that already has the module is not touched again.
+                tray_bar.install()
+        except (RuntimeError, OSError, ValueError) as error:
+            print(error, file=sys.stderr)
+            raise SystemExit(1) from error
+        return
     try:
         if args.tray_op != "status":
             enabled = args.tray_op == "enable"

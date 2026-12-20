@@ -212,3 +212,31 @@ def test_toggle_sends_one_message_and_reports_a_missing_daemon(tmp_path):
     assert send_toggle(endpoint=lambda: endpoint) is True
     daemon.thread.join(timeout=5)
     assert daemon.received[-1] == {"type": "toggle"}
+
+
+def test_install_bar_adds_the_module_only_when_the_icon_is_on(monkeypatch, capsys):
+    """What the native launcher runs after Space has started: silent unless it fails."""
+    import argparse
+
+    from kernel import main
+    from kernel.config import user_config
+
+    calls: list[str] = []
+    monkeypatch.setattr(tray_bar, "install", lambda: calls.append("install") or [])
+    args = argparse.Namespace(tray_op="install-bar")
+    monkeypatch.setattr(user_config, "get_tray_enabled", lambda: False)
+    main._run_tray_op(args)
+    assert calls == []
+    monkeypatch.setattr(user_config, "get_tray_enabled", lambda: True)
+    main._run_tray_op(args)
+    assert calls == ["install"]
+    assert capsys.readouterr() == ("", "")
+
+    def fail():
+        raise OSError("read-only bar config")
+
+    monkeypatch.setattr(tray_bar, "install", fail)
+    with pytest.raises(SystemExit) as stopped:
+        main._run_tray_op(args)
+    assert stopped.value.code == 1
+    assert capsys.readouterr().err.strip() == "read-only bar config"

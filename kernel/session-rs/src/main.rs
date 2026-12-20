@@ -34,6 +34,8 @@ mod http;
 mod input_history;
 mod journal;
 mod json;
+#[cfg(unix)]
+mod launch;
 mod owner;
 mod providers;
 mod pytext;
@@ -152,6 +154,13 @@ fn main() -> ExitCode {
             }
             None => ExitCode::from(SERVED_BY_PYTHON),
         };
+    }
+    // `--open-space`: a plain `kvist` runs Space without starting Python (launch.rs).
+    if arguments.first().is_some_and(|flag| flag == "--open-space") {
+        #[cfg(unix)]
+        return launch::run(&arguments[1..]);
+        #[cfg(not(unix))]
+        return ExitCode::from(SERVED_BY_PYTHON);
     }
     if let Some((flag, rest)) = arguments.split_first()
         && flag == "--find-files"

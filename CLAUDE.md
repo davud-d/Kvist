@@ -15,7 +15,8 @@ back, and repeats until done. Several frontends drive the same Python core.
   `protocol/` (action protocol, parser, frontend events), `sandbox/` (executor, terminal, policies, approvals),
   `session/`, `context/`, `llm/`, `plan/`, `memory/`, `plugins/` (skills), `browser_mcp/` (MCP server for the person's own browser), `ssh/` (remote core), `config/`,
   `prompts/` (data), `tests/`.
-- `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op`, `--config-op` and `--config-info` without starting Python
+- `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op`, `--config-op` and `--config-info` without starting Python, and `--open-space` (a plain `kvist` opens Space
+  with no Python first: `src/launch.rs`, Unix only; the installed wrapper runs it, exit code 3 = Python goes on)
   (Linux/macOS/BSD/Windows, optional; `kernel/session/native.py` and `kernel/config/native.py` hand requests to it, Python
   serves them when it is missing).
 - `kernel/recorder-rs/` — Rust crate `kvist-rec` (Linux): records the `app_screen` skill's virtual screen to MP4 with
@@ -89,6 +90,8 @@ cd frontends/tui/space && cargo test && cargo clippy --all-targets && cargo buil
   `test_session_native.py` fails until they agree again, and is skipped when the crate is not built.
 - `--config-op`/`--config-info` likewise: `main.py` + `kernel/config/` and `kernel/session-rs/src/config_ops.rs`;
   `test_config_native.py` holds them together. A new op is added to both and to `config/native.NATIVE_CONFIG_OPS`.
+- `--open-space` (`session-rs/src/launch.rs`) decides like `kernel/launcher.py::open_space_directly`; `test_launch_native.py`
+  holds them together. A change to what makes a launch "plain" is a change to both.
 - The secret mask walk has two implementations: `sandbox/secret_paths.py` and `session-rs/src/secret_walk.rs`
   (it answers only what it classifies exactly); `test_secret_walk_native.py` holds them together.
 - Adding an action type: update `protocol/protocol.py`, the parser schema, the executor dispatch and the role

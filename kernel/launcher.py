@@ -34,6 +34,12 @@ SPACE_BUILD = (
     / ("kvist-space.exe" if os.name == "nt" else "kvist-space")
 )
 
+# Set by the native launcher (kernel/session-rs/src/launch.rs) when it ran Space and the person asked for
+# another interface: the switch file Space left, for this core to apply. The folder name is checked
+# because the core removes that folder afterwards.
+PENDING_SWITCH_ENV = "KVIST_PENDING_SWITCH"
+SWITCH_FOLDER_PREFIX = "kvist-switch-"
+
 _pending_switch: Path | None = None
 
 
@@ -108,13 +114,20 @@ def take_pending_switch() -> Path | None:
     """The switch file Space left when it asked for another interface; ``kernel.main`` applies it."""
     global _pending_switch
     path, _pending_switch = _pending_switch, None
+    # Taken out of the environment so that nothing this core starts applies it again.
+    inherited = os.environ.pop(PENDING_SWITCH_ENV, "")
+    if path is None and inherited:
+        path = Path(inherited)
+        if path.name != "frontend" or not path.parent.name.startswith(SWITCH_FOLDER_PREFIX):
+            return None
     return path
 
 
 def open_space_directly(argv: list[str]) -> None:
     """Run Space for a plain request and exit with its status; return when ``kernel.main`` has to go on."""
     global _pending_switch
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    # The native launcher already ran Space and the person chose another interface.
+    if os.environ.get(PENDING_SWITCH_ENV) or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return
     given = _plain_request(argv)
     if given is None or not _opens_space(given):
@@ -126,7 +139,7 @@ def open_space_directly(argv: list[str]) -> None:
     program = find_space()
     if program is None:
         return
-    scratch = Path(tempfile.mkdtemp(prefix="kvist-switch-"))
+    scratch = Path(tempfile.mkdtemp(prefix=SWITCH_FOLDER_PREFIX))
     code = _run_space(program, Path(workspace).resolve(), scratch / "frontend")
     if code == SWITCH_CODE:
         _pending_switch = scratch / "frontend"

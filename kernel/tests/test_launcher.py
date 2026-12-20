@@ -132,6 +132,28 @@ def test_choosing_another_interface_hands_the_switch_file_to_the_core(space, mon
     assert launcher.take_pending_switch() is None, "taken once"
 
 
+def test_the_switch_file_the_native_launcher_left_is_taken_from_the_environment(monkeypatch, tmp_path):
+    folder = tmp_path / "kvist-switch-abc123"
+    folder.mkdir()
+    monkeypatch.setenv(launcher.PENDING_SWITCH_ENV, str(folder / "frontend"))
+    assert launcher.take_pending_switch() == folder / "frontend"
+    assert launcher.PENDING_SWITCH_ENV not in os.environ, "nothing this core starts applies it again"
+    assert launcher.take_pending_switch() is None, "taken once"
+
+
+def test_a_switch_file_outside_a_switch_folder_is_not_applied(monkeypatch, tmp_path):
+    """The core removes the file's folder afterwards, so a stray value must never name just any folder."""
+    for named in (tmp_path / "frontend", tmp_path / "kvist-switch-x" / "other"):
+        monkeypatch.setenv(launcher.PENDING_SWITCH_ENV, str(named))
+        assert launcher.take_pending_switch() is None
+
+
+def test_space_is_not_run_again_after_the_native_launcher_ran_it(space, monkeypatch, tmp_path):
+    monkeypatch.setenv(launcher.PENDING_SWITCH_ENV, str(tmp_path / "kvist-switch-x" / "frontend"))
+    assert run("--workspace", str(tmp_path)) is None
+    assert not space.launches
+
+
 def test_an_unpacked_build_names_the_single_file_beside_it(monkeypatch, tmp_path):
     """What is written into configs or copied elsewhere must outlive the unpacked folder, which upgrades replace."""
     unpacked = tmp_path / "app-1"

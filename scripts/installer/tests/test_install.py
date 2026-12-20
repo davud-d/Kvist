@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -91,6 +93,40 @@ def test_unix_wrapper_execs_core(monkeypatch, tmp_path):
     assert text.startswith("#!/usr/bin/env bash")
     assert 'exec "$CORE" --workspace "$PWD" "$@"' in text
     assert b"\r\n" not in wrapper.read_bytes()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Unix wrapper is a bash script")
+def test_unix_wrapper_runs_the_native_launcher_first_and_falls_back_to_the_core(monkeypatch, tmp_path):
+    mod = _reload_as(monkeypatch, "Linux")
+    binary = tmp_path / "kvist"
+    binary.write_text('#!/bin/sh\necho "core $*" >> "$LOG"\nexit 9\n')
+    binary.chmod(0o755)
+    lib_dir = tmp_path / "lib"
+    wrapper = mod.install(binary, lib_dir, tmp_path / "bin")
+    session = lib_dir / "kvist-session"
+    env = {**os.environ, "LOG": str(tmp_path / "log")}
+
+    def run(session_body: str | None) -> tuple[int, list[str]]:
+        session.unlink(missing_ok=True)
+        (tmp_path / "log").unlink(missing_ok=True)
+        if session_body is not None:
+            session.write_text("#!/bin/sh\n" + session_body)
+            session.chmod(0o755)
+        done = subprocess.run([str(wrapper), "--frontend", "space"], cwd=tmp_path, env=env, timeout=30)
+        log = tmp_path / "log"
+        return done.returncode, log.read_text().splitlines() if log.exists() else []
+
+    here = str(tmp_path)
+    core = f"core --workspace {here} --frontend space"
+    # No program beside the core: as before.
+    assert run(None) == (9, [core])
+    # Not a plain launch (3), or a program that cannot run (126/127): the core, as before.
+    assert run("exit 3\n") == (9, [core])
+    assert run("exit 127\n") == (9, [core])
+    # A plain launch is the program's whole job, and its status is the answer.
+    code, log = run('echo "session $*" >> "$LOG"\nexit 4\n')
+    assert code == 4
+    assert log == [f"session --open-space --core {lib_dir / 'kvist-core'} -- --workspace {here} --frontend space"]
 
 
 def test_install_reports_locked_core(monkeypatch, tmp_path):
