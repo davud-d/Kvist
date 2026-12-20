@@ -650,20 +650,17 @@ impl Chat {
     }
 
     fn on_step(&mut self, event: &Value) {
-        let action = event.get("action_type").and_then(Value::as_str).unwrap_or("");
         let words = event.get("user_message").and_then(Value::as_str).unwrap_or("");
         if !words.trim().is_empty() {
             self.on_agent_message(words.to_string());
         }
-        if calls::ENDINGS.contains(&action) {
-            return;
-        }
+        // A step with no `tool` is the model's words only.
+        let Some(tool) = event.get("tool") else { return };
         self.finish_stream();
         let call_id = calls::call_id(event);
-        let label = calls::label(event, action);
-        let args = event.get("action_args").cloned().unwrap_or(Value::Null);
+        let label = calls::label(tool, crate::strings::russian());
         self.set_status_header(strings().working.to_string());
-        match calls::classify(action, &args, &label) {
+        match calls::classify(tool) {
             CallKind::Exec { command, parsed } => self.begin_exec(call_id, command, parsed),
             CallKind::Write => {
                 self.write_labels.insert(call_id.clone(), label.clone());
@@ -981,6 +978,22 @@ mod tests {
             .collect();
         assert!(lines[0].contains(strings().added) && lines[0].contains("+2"), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("one")) && !lines.iter().any(|l| l.contains("b/b.py")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_step_without_a_tool_draws_no_card_and_a_skill_call_reads_skill_name_target() {
+        use crate::history_cell::HistoryCell;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, false, PathBuf::from("/w"), false);
+        chat.on_core_event(&json!({"type": "step", "call_id": "c0", "user_message": "Done."}));
+        assert!(chat.active.is_empty(), "the model's words only: no card");
+        chat.on_core_event(&json!({"type": "step", "call_id": "c1", "tool": {"kind": "skill",
+            "name": {"en": "Open page", "ru": "Открытие страницы"}, "skill": {"en": "Browser", "ru": "Браузер"},
+            "target": "https://x.org", "input": {}}}));
+        let ActiveCell::Tool(cell) = &chat.active[0] else { panic!("a tool cell") };
+        let text: String = cell.display_lines(80).iter().flat_map(|l| l.spans.iter().map(|s| s.content.to_string())).collect();
+        let expected = if crate::strings::russian() { "Браузер · Открытие страницы https://x.org" } else { "Browser · Open page https://x.org" };
+        assert!(text.contains(expected), "{text:?}");
     }
 
     #[test]

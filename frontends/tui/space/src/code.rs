@@ -113,6 +113,15 @@ impl CodeBlock {
         self.fields.iter().find(|item| item.name == field).map_or("", |item| item.text.as_str())
     }
 
+    fn has(&self, field: &str) -> bool {
+        self.fields.iter().any(|item| item.name == field)
+    }
+
+    /// An append is an edit whose `new_text` came with no `old_text`: the core streams the old text first.
+    fn appends(&self) -> bool {
+        self.tool == "edit" && self.has("new_text") && !self.has("old_text")
+    }
+
     fn field_done(&self, field: &str) -> bool {
         self.fields.iter().any(|item| item.name == field && item.done)
     }
@@ -125,12 +134,12 @@ impl CodeBlock {
         if self.context_loaded {
             return;
         }
-        if self.tool == "append_file" {
+        if self.appends() {
             self.context_loaded = true;
             if let Some(before) = file_tail(workspace, &self.path) {
                 self.before = before;
             }
-        } else if self.tool == "replace_in_file" && self.field_done("old_text") {
+        } else if self.tool == "edit" && self.field_done("old_text") {
             self.context_loaded = true;
             let old = self.text_of("old_text");
             if old.is_empty() {
@@ -233,7 +242,7 @@ impl CodeBlock {
     fn body(&self, width: u16, palette: &Palette) -> Vec<Line<'static>> {
         let mut rows = Vec::new();
         match self.tool.as_str() {
-            "replace_in_file" | "append_file" => self.diff_body(width, palette, &mut rows),
+            "edit" => self.diff_body(width, palette, &mut rows),
             _ => self.side(self.text_of("content"), width, palette, &mut rows),
         }
         rows
@@ -248,12 +257,12 @@ impl CodeBlock {
     /// While the new side is still being written, old lines the new side has
     /// not reached yet stay grey instead of flashing red.
     fn diff_body(&self, width: u16, palette: &Palette, rows_out: &mut Vec<Line<'static>>) {
-        let (rows, settled) = if self.tool == "append_file" {
-            let content = self.text_of("content");
+        let (rows, settled) = if self.appends() {
+            let content = self.text_of("new_text");
             if content.is_empty() {
                 return;
             }
-            let settled = self.field_done("content") || self.finished.is_some();
+            let settled = self.field_done("new_text") || self.finished.is_some();
             (append_rows(&self.before, content), settled)
         } else {
             let old = self.text_of("old_text");
@@ -490,7 +499,7 @@ mod tests {
     fn a_write_shows_the_last_rows_and_a_retry_starts_it_over() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("write_file", "app/main.py", now);
+        let mut block = CodeBlock::new("write", "app/main.py", now);
         block.feed("content", 0, "import os\nx = 1\n", false);
         block.feed("content", 2, "y = 2\n", false);
         block.feed("content", 9, "skipped\n", false);
@@ -507,7 +516,7 @@ mod tests {
     fn words_of_the_first_line_add_up_instead_of_starting_over() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("write_file", "notes.md", now);
+        let mut block = CodeBlock::new("write", "notes.md", now);
         block.feed("content", 0, "# Cloud ", false);
         block.feed("content", 0, "notes\n\nFirst ", false);
         block.feed("content", 2, "line\n", false);
@@ -520,7 +529,7 @@ mod tests {
     fn a_long_write_shows_the_end_and_the_wheel_goes_back() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("write_file", "a.py", now);
+        let mut block = CodeBlock::new("write", "a.py", now);
         let code: String = (1..=40).map(|n| format!("line_{n} = {n}\n")).collect();
         block.feed("content", 0, &code, false);
         let later = now + Duration::from_millis(500);
@@ -541,7 +550,7 @@ mod tests {
     fn an_edit_puts_what_goes_out_on_the_left_and_what_comes_in_on_the_right() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        let mut block = CodeBlock::new("edit", "a.py", now);
         block.feed("old_text", 0, "x = 1\n", true);
         block.feed("new_text", 0, "x = 2\ny = 3\n", true);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
@@ -559,7 +568,7 @@ mod tests {
     fn an_addition_only_edit_shows_three_grey_context_lines_and_no_red() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        let mut block = CodeBlock::new("edit", "a.py", now);
         block.feed("old_text", 0, "one\ntwo\nthree\nfour\nfive\n", true);
         block.feed("new_text", 0, "one\ntwo\nthree\nfour\nfive\nsix\n", true);
         let lines = block.lines(90, now + Duration::from_millis(500), &palette);
@@ -591,7 +600,7 @@ mod tests {
     fn old_lines_not_yet_reached_by_the_new_side_do_not_flash_red() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("replace_in_file", "a.rs", now);
+        let mut block = CodeBlock::new("edit", "a.rs", now);
         block.feed("old_text", 0, "a\nb\nc\n", true);
         block.feed("new_text", 0, "a\n", false);
         let streaming = block.lines(60, now + Duration::from_millis(500), &palette);
@@ -606,7 +615,7 @@ mod tests {
     fn a_finished_block_lingers_two_seconds_and_folds_from_the_bottom() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("write_file", "a.py", now);
+        let mut block = CodeBlock::new("write", "a.py", now);
         block.feed("content", 0, "a\nb\nc\n", true);
         let done = now + Duration::from_secs(1);
         block.finish(done);
@@ -626,7 +635,7 @@ mod tests {
     fn a_write_is_a_black_block_of_the_last_ten_lines() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("write_file", "a.py", now);
+        let mut block = CodeBlock::new("write", "a.py", now);
         let code: String = (1..=15).map(|n| format!("line_{n} = {n}\n")).collect();
         block.feed("content", 0, &code, false);
         let lines = block.lines(40, now + Duration::from_millis(500), &palette);
@@ -647,8 +656,8 @@ mod tests {
         std::fs::write(dir.join("a.py"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("append_file", "a.py", now);
-        block.feed("content", 0, "six\nseven\n", true);
+        let mut block = CodeBlock::new("edit", "a.py", now);
+        block.feed("new_text", 0, "six\nseven\n", true);
         block.load_context(&dir);
         let lines = block.lines(90, now + Duration::from_millis(500), &palette);
         assert_eq!(lines.len(), 9, "header, three grey rows above, two additions and three below: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
@@ -690,8 +699,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("append_file", "new.py", now);
-        block.feed("content", 0, "first\nsecond\n", true);
+        let mut block = CodeBlock::new("edit", "new.py", now);
+        block.feed("new_text", 0, "first\nsecond\n", true);
         block.load_context(&dir);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
         assert_eq!(lines.len(), 3, "the header and two additions: {:?}", lines.iter().map(plain).collect::<Vec<_>>());
@@ -709,7 +718,7 @@ mod tests {
         std::fs::write(dir.join("a.py"), "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n").unwrap();
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        let mut block = CodeBlock::new("edit", "a.py", now);
         block.feed("old_text", 0, "four\n", true);
         block.feed("new_text", 0, "four\nnew\n", true);
         block.load_context(&dir);
@@ -740,7 +749,7 @@ mod tests {
     fn the_console_palette_keeps_the_block_inside_its_sixteen_colours() {
         let now = Instant::now();
         let palette = Palette::new(Depth::Basic);
-        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        let mut block = CodeBlock::new("edit", "a.py", now);
         block.feed("old_text", 0, "x = 1\n", true);
         block.feed("new_text", 0, "x = 2\n", true);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);
@@ -757,7 +766,7 @@ mod tests {
     fn long_lines_wrap_and_indentation_stays() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("write_file", "a.py", now);
+        let mut block = CodeBlock::new("write", "a.py", now);
         block.feed("content", 0, "    deep = 1\n", true);
         let lines = block.lines(12, now + Duration::from_millis(500), &palette);
         let body = plain(&lines[1]).replace('\u{a0}', " ");
@@ -769,7 +778,7 @@ mod tests {
     fn long_diff_lines_wrap_inside_their_own_column() {
         let now = Instant::now();
         let palette = Palette::new(Depth::True);
-        let mut block = CodeBlock::new("replace_in_file", "a.py", now);
+        let mut block = CodeBlock::new("edit", "a.py", now);
         block.feed("old_text", 0, "    old_value = compute(1, 2, 3)\n", true);
         block.feed("new_text", 0, "    new_value = compute(4, 5, 6)\n", true);
         let lines = block.lines(60, now + Duration::from_millis(500), &palette);

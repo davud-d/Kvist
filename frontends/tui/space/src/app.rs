@@ -2329,7 +2329,7 @@ mod tests {
         app.winter.set_mode_at(crate::winter::Mode::Off, Some(Instant::now() - Duration::from_secs(1)));
         let past = Instant::now() - Duration::from_secs(1);
         let code: String = (1..=40).map(|n| format!("v{n} = {n}\n")).collect();
-        app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": code}), past);
+        app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}}, "path": "a.py", "field": "content", "line": 0, "text": code}), past);
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(app.block_hits.len(), crate::code::MAX_BODY + 2, "header, ellipsis and ten code rows");
@@ -2357,7 +2357,7 @@ mod tests {
             let mut app = app();
             app.winter.set_mode_at(crate::winter::Mode::Off, Some(Instant::now() - Duration::from_secs(1)));
             let past = Instant::now() - Duration::from_secs(1);
-            app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": code.as_str()}), past);
+            app.on_core(&json!({"type": "call_stream", "call_id": "w1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}}, "path": "a.py", "field": "content", "line": 0, "text": code.as_str()}), past);
             let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
             let (rect, _) = *app.block_hits.first().expect("the block is on screen");

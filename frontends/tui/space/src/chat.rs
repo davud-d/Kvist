@@ -50,16 +50,15 @@ pub fn line_width(line: &Line) -> usize {
     line.spans.iter().map(|s| s.content.width()).sum()
 }
 
-fn icon_of(action: &str) -> &'static str {
+fn icon_of(kind: &str) -> &'static str {
     let g = glyphs();
-    match action {
-        "read_file" | "read_multiple_files" | "list_dir" | "list_tree" | "git_status" | "git_diff" => g.read,
-        "find_files" | "search_code" => g.search,
-        "write_file" | "append_file" | "replace_in_file" | "delete_file" => g.write,
-        "run_shell" | "job_output" | "job_stop" => g.shell,
-        "web_search" => g.web_search,
-        "fetch_url" => g.page,
-        "skill_call" => g.browser,
+    match kind {
+        "read" | "list" | "git" => g.read,
+        "search" => g.search,
+        "write" | "edit" | "delete" => g.write,
+        "terminal" => g.shell,
+        "web" => g.web_search,
+        "skill" => g.browser,
         _ => g.other,
     }
 }
@@ -263,7 +262,7 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, block_w
     let icon = match tool.run {
         Run::Running => "⠋",
         Run::Failed => g.failed,
-        Run::Done => icon_of(&tool.action),
+        Run::Done => icon_of(&tool.kind),
     };
     let mut spans = vec![Span::styled(format!("{icon} "), text_style), Span::styled(if tool.label == tool.input { tool.label.clone() } else { titlecase(&tool.label) }, text_style)];
     if let Some((added, removed)) = tool.lines {
@@ -294,7 +293,7 @@ fn tool_rows(rows: &mut Vec<Row>, index: usize, tool: &Tool, width: u16, block_w
         }
     }
     if tool.open {
-        if !tool.input.is_empty() && tool.action == "run_shell" {
+        if !tool.input.is_empty() && tool.kind == "terminal" {
             block_line(rows, &format!("$ {}", tool.input), Style::default().fg(palette.white), width, palette);
         }
         if let Some(patch) = &tool.patch {
@@ -422,7 +421,7 @@ mod tests {
         let mut session = Session::new();
         let now = Instant::now();
         session.apply(&json!({"type": "user", "text": "!seq 12"}), now, false);
-        session.apply(&json!({"type": "step", "step": 0, "call_id": "shell-1", "action_type": "run_shell", "action_args": {"command": "seq 12"}, "user_message": ""}), now, false);
+        session.apply(&json!({"type": "step", "step": 0, "call_id": "shell-1", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "seq 12", "input": {"command": "seq 12"}}, "user_message": ""}), now, false);
         session.apply(&json!({"type": "action_output", "step": 0, "call_id": "shell-1", "output": "1\n2"}), now, false);
         let running = layout(&session, 40, &palette, now);
         assert_eq!(running[0].x, 0);
@@ -431,7 +430,7 @@ mod tests {
         assert!(running.last().is_some_and(|row| row.spin), "a running command shows a spinner");
 
         let output: String = (1..=12).map(|n| format!("{n}\n")).collect();
-        session.apply(&json!({"type": "action_result", "step": 0, "call_id": "shell-1", "action_type": "run_shell", "ok": true, "summary": "", "output": output, "exit_code": 0}), now, false);
+        session.apply(&json!({"type": "action_result", "step": 0, "call_id": "shell-1", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}}, "ok": true, "summary": "", "output": output, "exit_code": 0}), now, false);
         let done = text(&layout(&session, 40, &palette, now));
         assert_eq!(done.len(), 1 + 10 + 1, "the command, ten lines, and the rest folded");
         assert!(done.last().is_some_and(|row| row.contains("+2")));
@@ -503,10 +502,10 @@ mod tests {
         let mut session = Session::new();
         let now = Instant::now();
         let past = now - std::time::Duration::from_secs(1);
-        session.apply(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "app/main.py", "field": "content", "line": 0, "text": "import os\nx = 1\n", "done": false}), past, false);
+        session.apply(&json!({"type": "call_stream", "call_id": "w1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}}, "path": "app/main.py", "field": "content", "line": 0, "text": "import os\nx = 1\n", "done": false}), past, false);
         let rows = layout(&session, 60, &palette, now);
         let texts = text(&rows);
-        assert!(texts[0].contains("Writes app/main.py"), "{texts:?}");
+        assert!(texts[0].contains("Write file app/main.py"), "{texts:?}");
         assert!(texts[1].contains("app/main.py") && rows[1].block == Some(0), "{texts:?}");
         assert!(texts.iter().any(|t| t.contains("import os")), "{texts:?}");
         assert!(texts.iter().any(|t| t.contains("x = 1")), "{texts:?}");
@@ -517,17 +516,17 @@ mod tests {
         let palette = Palette::new(Depth::True);
         let mut session = Session::new();
         let now = Instant::now();
-        session.apply(&json!({"type": "step", "call_id": "h", "action_type": "helper", "action_args": {"op": "start", "role": "reader"}}), now, false);
+        session.apply(&json!({"type": "step", "call_id": "h", "tool": {"kind": "helper", "name": {"en": "New helper", "ru": "Новая помощница"}, "target": "map the parser", "input": {}}}), now, false);
         session.apply(&json!({"type": "helper", "agent_id": "h1", "state": "running", "task": "map the parser"}), now, false);
-        session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "1", "action_type": "read_file", "label": "reads parser.rs"}), now, false);
+        session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "1", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "parser.rs", "input": {"path": "parser.rs"}}}), now, false);
         let rows = text(&layout(&session, 60, &palette, now));
-        assert!(rows[0].ends_with("Reader Task — map the parser"), "{rows:?}");
-        assert!(rows[1].contains("↳ Reads parser.rs"), "{rows:?}");
+        assert!(rows[0].ends_with("General Task — map the parser"), "{rows:?}");
+        assert!(rows[1].contains("↳ Read file parser.rs"), "{rows:?}");
         session.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "1", "ok": true}), now, false);
         session.apply(&json!({"type": "helper", "agent_id": "h1", "state": "done"}), now + std::time::Duration::from_secs(12), false);
         let rows = text(&layout(&session, 60, &palette, now));
         assert!(rows[0].starts_with('✓'));
         assert!(rows[1].ends_with("1 toolcall · 12s"), "{rows:?}");
-        assert_eq!(rows.last().map(String::as_str), Some("↳ Reader finished · map the parser"), "{rows:?}");
+        assert_eq!(rows.last().map(String::as_str), Some("↳ General finished · map the parser"), "{rows:?}");
     }
 }

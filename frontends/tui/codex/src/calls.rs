@@ -17,9 +17,6 @@ pub enum CallKind {
     Tool,
 }
 
-/// Steps that are the turn's ending rather than work; their words arrive with `final`.
-pub const ENDINGS: [&str; 4] = ["final_answer", "report_to_user", "refuse", "end_session"];
-
 fn arg(args: &Value, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -38,79 +35,61 @@ fn read(path: String) -> ParsedCommand {
     ParsedCommand::Read { cmd: format!("read {path}"), name, path: path.into() }
 }
 
-pub fn classify(action: &str, args: &Value, label: &str) -> CallKind {
-    match action {
-        "read_file" => {
-            let path = arg(args, "path");
-            CallKind::Exec { command: shell(format!("cat {path}")), parsed: vec![read(path)] }
-        }
-        "read_multiple_files" => {
-            let paths: Vec<String> = args
-                .get("paths")
-                .and_then(Value::as_array)
-                .map(|all| all.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
+/// How a step's `tool` object (docs/TOOL_VIEW.md) is drawn: its `kind` picks the cell, `input` has the data.
+pub fn classify(tool: &Value) -> CallKind {
+    let input = tool.get("input").unwrap_or(&Value::Null);
+    match tool.get("kind").and_then(Value::as_str).unwrap_or("") {
+        "read" => {
+            let paths: Vec<String> = match input.get("paths").and_then(Value::as_array) {
+                Some(all) => all.iter().filter_map(|p| p.as_str().map(str::to_string)).collect(),
+                None => optional(input, "path").into_iter().collect(),
+            };
             if paths.is_empty() {
                 return CallKind::Tool;
             }
             let command = shell(format!("cat {}", paths.join(" ")));
             CallKind::Exec { command, parsed: paths.into_iter().map(read).collect() }
         }
-        "list_dir" | "list_tree" => {
-            let path = optional(args, "path");
+        "list" => {
+            let path = optional(input, "path");
             let cmd = format!("ls {}", path.clone().unwrap_or_default());
             CallKind::Exec { command: shell(cmd.clone()), parsed: vec![ParsedCommand::ListFiles { cmd, path }] }
         }
-        "find_files" => {
-            let pattern = arg(args, "pattern");
-            let path = optional(args, "path");
-            let cmd = format!("find {pattern}");
-            let parsed = ParsedCommand::Search { cmd: cmd.clone(), query: Some(pattern), path };
-            CallKind::Exec { command: shell(cmd), parsed: vec![parsed] }
-        }
-        "search_code" => {
-            let query = arg(args, "query");
-            let path = optional(args, "path");
+        "search" => {
+            let query = arg(input, "query");
+            let path = optional(input, "path");
             let cmd = format!("rg {query}");
             let parsed = ParsedCommand::Search { cmd: cmd.clone(), query: Some(query), path };
             CallKind::Exec { command: shell(cmd), parsed: vec![parsed] }
         }
-        "run_shell" => {
-            let line = command_line(args).unwrap_or_else(|| label.to_string());
-            CallKind::Exec { command: shell(line.clone()), parsed: vec![ParsedCommand::Unknown { cmd: line }] }
-        }
-        "git_status" => exec_line("git status"),
-        "git_diff" => exec_line("git diff"),
-        "write_file" | "append_file" | "replace_in_file" | "delete_file" => CallKind::Write,
+        "terminal" => match optional(input, "command") {
+            Some(line) => CallKind::Exec { command: shell(line.clone()), parsed: vec![ParsedCommand::Unknown { cmd: line }] },
+            None => CallKind::Tool,
+        },
+        "write" | "edit" | "delete" => CallKind::Write,
         _ => CallKind::Tool,
     }
 }
 
-/// `run_shell`'s command: a line, or an argv the core runs without a shell
-/// (shown quoted, as a shell would need it).
-fn command_line(args: &Value) -> Option<String> {
-    match args.get("command")? {
-        Value::String(line) if !line.trim().is_empty() => Some(line.clone()),
-        Value::Array(argv) => {
-            let words: Vec<&str> = argv.iter().filter_map(Value::as_str).collect();
-            (!words.is_empty()).then(|| shlex::try_join(words.iter().copied()).unwrap_or_else(|_| words.join(" ")))
-        }
-        _ => None,
-    }
-}
-
-fn exec_line(line: &str) -> CallKind {
-    CallKind::Exec { command: shell(line.to_string()), parsed: vec![ParsedCommand::Unknown { cmd: line.to_string() }] }
-}
-
-/// What a call says it does, or its action's name when it says nothing.
-pub fn label(event: &Value, action: &str) -> String {
-    ["action_description", "label"]
+/// One of the `{"en", "ru"}` words of a `tool` object, in the interface's language.
+fn worded(value: Option<&Value>, russian: bool) -> String {
+    let Some(value) = value else { return String::new() };
+    let (first, second) = if russian { ("ru", "en") } else { ("en", "ru") };
+    [first, second]
         .iter()
-        .filter_map(|key| event.get(*key).and_then(Value::as_str))
+        .filter_map(|key| value.get(*key).and_then(Value::as_str))
         .find(|text| !text.trim().is_empty())
-        .unwrap_or(action)
+        .unwrap_or("")
         .to_string()
+}
+
+/// A call as a line: `name target`, and `skill · name target` for a skill's tool.
+pub fn label(tool: &Value, russian: bool) -> String {
+    let name = worded(tool.get("name"), russian);
+    let skill = worded(tool.get("skill"), russian);
+    let head = if skill.is_empty() { name } else { format!("{skill} · {name}") };
+    let target = tool.get("target").and_then(Value::as_str).unwrap_or("");
+    [head.as_str(), target].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// A call's id, or its step number for a core that sends none.
@@ -126,38 +105,45 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn tool(kind: &str, input: Value) -> Value {
+        json!({"kind": kind, "name": {"en": "Name", "ru": "Имя"}, "target": "t", "input": input})
+    }
+
     #[test]
     fn reading_and_searching_join_codexs_explored_group() {
-        let CallKind::Exec { parsed, .. } = classify("read_file", &json!({"path": "src/app.rs"}), "") else { panic!() };
+        let CallKind::Exec { parsed, .. } = classify(&tool("read", json!({"path": "src/app.rs"}))) else { panic!() };
         assert_eq!(parsed, [ParsedCommand::Read { cmd: "read src/app.rs".into(), name: "app.rs".into(), path: "src/app.rs".into() }]);
-        let CallKind::Exec { parsed, .. } = classify("search_code", &json!({"query": "fn main", "path": "src"}), "") else { panic!() };
+        let CallKind::Exec { parsed, .. } = classify(&tool("search", json!({"query": "fn main", "path": "src"}))) else { panic!() };
         assert_eq!(parsed, [ParsedCommand::Search { cmd: "rg fn main".into(), query: Some("fn main".into()), path: Some("src".into()) }]);
-        let CallKind::Exec { parsed, .. } = classify("read_multiple_files", &json!({"paths": ["a", "b"]}), "") else { panic!() };
+        let CallKind::Exec { parsed, .. } = classify(&tool("read", json!({"paths": ["a", "b"]}))) else { panic!() };
         assert_eq!(parsed.len(), 2);
     }
 
     #[test]
     fn a_shell_command_is_shown_as_it_was_written() {
-        let kind = classify("run_shell", &json!({"command": "cargo test -q"}), "runs the tests");
-        let CallKind::Exec { command, parsed } = kind else { panic!() };
+        let CallKind::Exec { command, parsed } = classify(&tool("terminal", json!({"command": "cargo test -q"}))) else { panic!() };
         assert_eq!(crate::exec_command::strip_bash_lc_and_escape(&command), "cargo test -q");
         assert_eq!(parsed, [ParsedCommand::Unknown { cmd: "cargo test -q".into() }]);
-        let argv = classify("run_shell", &json!({"command": ["git", "commit", "-m", "two words"]}), "");
-        let CallKind::Exec { command, .. } = argv else { panic!() };
-        assert_eq!(crate::exec_command::strip_bash_lc_and_escape(&command), "git commit -m 'two words'");
+        assert_eq!(classify(&tool("terminal", json!({"job_id": "j7"}))), CallKind::Tool, "no command: drawn under its name");
     }
 
     #[test]
     fn writes_and_other_tools_have_their_own_cells() {
-        assert_eq!(classify("replace_in_file", &json!({"path": "a"}), ""), CallKind::Write);
-        assert_eq!(classify("fetch_url", &json!({"url": "https://x"}), "fetches x"), CallKind::Tool);
-        assert_eq!(classify("read_multiple_files", &json!({}), ""), CallKind::Tool);
+        for kind in ["write", "edit", "delete"] {
+            assert_eq!(classify(&tool(kind, json!({"path": "a"}))), CallKind::Write);
+        }
+        assert_eq!(classify(&tool("web", json!({"url": "https://x"}))), CallKind::Tool);
+        assert_eq!(classify(&tool("read", json!({}))), CallKind::Tool);
+        assert_eq!(classify(&tool("never-heard-of", json!({}))), CallKind::Tool);
     }
 
     #[test]
-    fn a_call_is_named_by_its_label_and_identified_by_its_id_or_step() {
-        assert_eq!(label(&json!({"action_description": "reads a.py"}), "read_file"), "reads a.py");
-        assert_eq!(label(&json!({"action_description": " "}), "read_file"), "read_file");
+    fn a_call_is_named_by_its_tool_in_the_interface_language_and_identified_by_its_id_or_step() {
+        assert_eq!(label(&tool("read", json!({})), false), "Name t");
+        assert_eq!(label(&tool("read", json!({})), true), "Имя t");
+        let skill = json!({"kind": "skill", "name": {"en": "Open page", "ru": "Открытие страницы"}, "skill": {"en": "Browser", "ru": "Браузер"}, "target": "https://x.org"});
+        assert_eq!(label(&skill, false), "Browser · Open page https://x.org");
+        assert_eq!(label(&skill, true), "Браузер · Открытие страницы https://x.org");
         assert_eq!(call_id(&json!({"call_id": "c1"})), "c1");
         assert_eq!(call_id(&json!({"step": 3})), "step-3");
     }

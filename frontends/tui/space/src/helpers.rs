@@ -432,7 +432,7 @@ mod tests {
                 events: vec![
                     json!({"type": "user", "text": "read the tests"}),
                     json!({"type": "route", "role": "reader"}),
-                    json!({"type": "step", "call_id": "1", "action_type": "read_file", "action_description": "reads test_parser.py"}),
+                    json!({"type": "step", "call_id": "1", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "test_parser.py", "input": {"path": "test_parser.py"}}}),
                     json!({"type": "action_result", "call_id": "1", "ok": true, "summary": "40 lines"}),
                 ],
                 has_more: false,
@@ -441,7 +441,7 @@ mod tests {
             Instant::now(),
         );
         let drawn = screen(&mut app);
-        assert!(drawn.contains("← Helper h2 · General — read the tests") && drawn.contains("Reads test_parser.py"), "{drawn}");
+        assert!(drawn.contains("← Helper h2 · General — read the tests") && drawn.contains("Read file test_parser.py"), "{drawn}");
         assert!(!drawn.contains("look at the parser"), "the parent is out of sight");
         press(&mut app, KeyCode::Char('x'));
         assert!(app.input.is_empty(), "a helper's session takes no typing");

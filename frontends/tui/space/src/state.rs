@@ -13,9 +13,6 @@ use serde_json::Value;
 use crate::code::CodeBlock;
 pub use crate::compaction::Compaction;
 
-/// Steps that end a turn rather than work; their words come with `final`.
-const ENDINGS: [&str; 4] = ["final_answer", "report_to_user", "refuse", "end_session"];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
     Running,
@@ -33,7 +30,8 @@ pub enum Tone {
 #[derive(Debug)]
 pub struct Tool {
     pub call: String,
-    pub action: String,
+    /// The card's kind from the core's `tool` object (docs/TOOL_VIEW.md): `terminal`, `write`, ...
+    pub kind: String,
     pub label: String,
     pub input: String,
     pub run: Run,
@@ -206,8 +204,6 @@ pub struct Session {
     /// The early `hello` of a foreign `.kvist` had no session: the first `session` event only names it, and what the
     /// person typed while the question was open stays on the screen.
     state_pending: bool,
-    /// Roles asked for by `helper start` calls whose helper has not appeared yet.
-    pending_roles: VecDeque<String>,
     /// Bumped on every change, so the drawing knows when to lay out again.
     pub revision: u64,
 }
@@ -242,31 +238,44 @@ fn call_id(event: &Value) -> String {
     }
 }
 
-/// What a call says it does, or its action's name.
-fn label_of(event: &Value, action: &str) -> String {
-    ["action_description", "label", "description"]
+/// One of the `{"en", "ru"}` words of a `tool` object, in the interface's language.
+fn worded(value: Option<&Value>, russian: bool) -> String {
+    let Some(value) = value else { return String::new() };
+    let (first, second) = if russian { ("ru", "en") } else { ("en", "ru") };
+    [first, second]
         .iter()
-        .filter_map(|key| event.get(*key).and_then(Value::as_str))
+        .filter_map(|key| value.get(*key).and_then(Value::as_str))
         .find(|text| !text.trim().is_empty())
-        .unwrap_or(action)
+        .unwrap_or("")
         .to_string()
 }
 
-/// What the model sent with a call: a command as it is, other arguments as `name: value` lines.
-fn input_text(action: &str, args: Option<&Value>) -> String {
-    let Some(Value::Object(args)) = args else { return String::new() };
-    if action == "run_shell"
-        && let Some(command) = args.get("command").and_then(Value::as_str)
-    {
-        return command.to_string();
+fn kind_of(tool: &Value) -> String {
+    text_of(tool, "kind")
+}
+
+/// What a call shows: a command's own purpose, else its command, else the name and target
+/// (`skill · name target` for a skill's tool). Never built from anything but the `tool` object.
+fn view_label(tool: &Value, russian: bool) -> String {
+    let target = text_of(tool, "target");
+    let purpose = text_of(tool, "purpose");
+    if kind_of(tool) == "terminal" {
+        if !purpose.trim().is_empty() {
+            return purpose;
+        }
+        if tool.pointer("/input/command").and_then(Value::as_str).is_some_and(|c| !c.trim().is_empty()) {
+            return target;
+        }
     }
-    args.iter()
-        .map(|(name, value)| match value {
-            Value::String(text) => format!("{name}: {text}"),
-            other => format!("{name}: {other}"),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let name = worded(tool.get("name"), russian);
+    let skill = worded(tool.get("skill"), russian);
+    let head = if skill.is_empty() { name } else { format!("{skill} · {name}") };
+    [head, target].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A command as it was sent: the one thing a card opens to show.
+fn input_text(tool: &Value) -> String {
+    tool.pointer("/input/command").and_then(Value::as_str).unwrap_or("").to_string()
 }
 
 pub fn titlecase(word: &str) -> String {
@@ -288,7 +297,6 @@ impl Session {
         self.files.clear();
         self.closed = None;
         self.title.clear();
-        self.pending_roles.clear();
         self.revision += 1;
     }
 
@@ -342,18 +350,8 @@ impl Session {
             "plan" => self.say(text("markdown"), Tone::Plain),
             "aside" => self.aside(&text("aside_id"), &text("text"), event.get("done").and_then(Value::as_bool) == Some(true)),
             "final" => self.final_answer(event),
-            "step" => self.step(event),
-            "call_begin" if !ENDINGS.contains(&text("tool").as_str()) && text("tool") != "helper" => {
-                let call = text("call_id");
-                let tool = text("tool");
-                let label = label_of(event, &tool);
-                match self.tool_mut(&call) {
-                    // A streaming write already made the row; the core's own words replace the stand-in.
-                    Some(entry) if label != tool => entry.label = label,
-                    Some(_) => {}
-                    None => self.items.push(Item::Tool(new_tool(call, tool, label, String::new()))),
-                }
-            }
+            "step" => self.step(event, russian),
+            "call_begin" if event.get("tool").is_some_and(|tool| kind_of(tool) != "helper") => self.call_begin(event, russian),
             "call_stream" => self.call_stream(event, now, russian),
             "action_output" => {
                 if let Some(tool) = self.tool_mut(&call_id(event)) {
@@ -362,7 +360,7 @@ impl Session {
             }
             "action_result" => self.result(event, now),
             "helper" => self.helper(event, now),
-            "helper_activity" => self.helper_activity(event),
+            "helper_activity" => self.helper_activity(event, russian),
             "helper_reasoning" => self.helper_reasoning(event),
             "usage" => self.usage(event),
             "context" => {
@@ -499,6 +497,18 @@ impl Session {
         self.items.iter().any(|item| matches!(item, Item::Tool(Tool { stream: Some(block), .. }) if block.moving(now)))
     }
 
+    fn call_begin(&mut self, event: &Value, russian: bool) {
+        let call = text_of(event, "call_id");
+        let Some(tool) = event.get("tool") else { return };
+        let label = view_label(tool, russian);
+        match self.tool_mut(&call) {
+            // A streaming write already made the row; the core's own words replace the stand-in.
+            Some(entry) if !label.is_empty() => entry.label = label,
+            Some(_) => {}
+            None => self.items.push(Item::Tool(new_tool(call, kind_of(tool), label, input_text(tool)))),
+        }
+    }
+
     /// Text of a native call still being written: the row appears with the first
     /// words, named the way the core will name it, and grows under it.
     fn call_stream(&mut self, event: &Value, now: Instant, russian: bool) {
@@ -506,15 +516,17 @@ impl Session {
         if call.is_empty() {
             return;
         }
-        let tool = text_of(event, "tool");
+        let tool = event.get("tool").cloned().unwrap_or(Value::Null);
+        let kind = kind_of(&tool);
         let path = text_of(event, "path");
         let workspace = self.workspace.clone();
         if self.tool_mut(&call).is_none() {
-            let label = stream_label(&tool, &path, russian);
-            self.items.push(Item::Tool(new_tool(call.clone(), tool.clone(), label, String::new())));
+            let name = worded(tool.get("name"), russian);
+            let label = if path.is_empty() { name } else { format!("{name} {path}") };
+            self.items.push(Item::Tool(new_tool(call.clone(), kind.clone(), label, String::new())));
         }
         let Some(entry) = self.tool_mut(&call) else { return };
-        let block = entry.stream.get_or_insert_with(|| CodeBlock::new(&tool, &path, now));
+        let block = entry.stream.get_or_insert_with(|| CodeBlock::new(&kind, &path, now));
         let field = text_of(event, "field");
         let line = count(event, "line").unwrap_or(0) as u32;
         let done = event.get("done").and_then(Value::as_bool).unwrap_or(false);
@@ -608,45 +620,37 @@ impl Session {
         })
     }
 
-    fn step(&mut self, event: &Value) {
-        let action = text_of(event, "action_type");
+    fn step(&mut self, event: &Value, russian: bool) {
         self.say(text_of(event, "user_message"), Tone::Plain);
-        if ENDINGS.contains(&action.as_str()) {
+        // A step with no `tool` is the model's words only.
+        let Some(tool) = event.get("tool") else { return };
+        // A helper appears with its own `helper` event, as a Task.
+        if kind_of(tool) == "helper" {
             return;
         }
-        let args = event.get("action_args");
-        self.note_source(&action, args);
-        let arg = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str).unwrap_or("").to_string();
-        if action == "helper" && arg("op") == "start" {
-            // The helper itself appears with its `helper` event, as a Task.
-            self.pending_roles.push_back(arg("role"));
-            return;
-        }
+        self.note_source(tool, russian);
         let call = call_id(event);
-        let input = input_text(&action, args);
-        // A command with no purpose (the person's own, typed after "!") is named by itself.
-        let label = match label_of(event, &action) {
-            label if label == action && action == "run_shell" && !input.is_empty() => input.clone(),
-            label => label,
-        };
+        let input = input_text(tool);
+        let label = view_label(tool, russian);
+        let kind = kind_of(tool);
         match self.tool_mut(&call) {
-            Some(tool) => {
-                tool.action = action;
-                tool.label = label;
-                tool.input = input;
+            Some(entry) => {
+                entry.kind = kind;
+                entry.label = label;
+                entry.input = input;
             }
-            None => self.items.push(Item::Tool(new_tool(call, action, label, input))),
+            None => self.items.push(Item::Tool(new_tool(call, kind, label, input))),
         }
     }
 
-    fn note_source(&mut self, action: &str, args: Option<&Value>) {
-        let arg = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str).unwrap_or("").to_string();
-        match action {
-            "web_search" if !arg("query").is_empty() => self.add_source(SourceKind::Search, arg("query")),
-            "fetch_url" if !arg("url").is_empty() => self.add_source(SourceKind::Page, arg("url")),
-            "skill_call" if arg("skill") == "browser" => {
-                let url = args.and_then(|a| a.get("arguments")).and_then(|a| a.get("url")).and_then(Value::as_str);
-                let what = url.map(str::to_string).unwrap_or_else(|| arg("tool"));
+    fn note_source(&mut self, tool: &Value, russian: bool) {
+        let input = |key: &str| tool.pointer(&format!("/input/{key}")).and_then(Value::as_str).unwrap_or("").to_string();
+        match kind_of(tool).as_str() {
+            "web" if !input("query").is_empty() => self.add_source(SourceKind::Search, input("query")),
+            "web" if !input("url").is_empty() => self.add_source(SourceKind::Page, input("url")),
+            "skill" if worded(tool.get("skill"), false).eq_ignore_ascii_case("browser") => {
+                let target = text_of(tool, "target");
+                let what = if target.is_empty() { worded(tool.get("name"), russian) } else { target };
                 self.add_source(SourceKind::Browser, what);
             }
             _ => {}
@@ -754,7 +758,7 @@ impl Session {
             _ => HelperState::Running,
         };
         if !self.agent_mut(&id).is_some_and(|agent| session.is_empty() || agent.session == session) {
-            let role = self.pending_roles.pop_front().filter(|r| !r.is_empty()).unwrap_or_else(|| "general".into());
+            let role = "general".to_string(); // `set_role` replaces it once the journal names the role
             self.items.push(Item::Agent(Agent {
                 id: id.clone(),
                 role,
@@ -816,14 +820,9 @@ impl Session {
         }
     }
 
-    fn helper_activity(&mut self, event: &Value) {
-        let action = text_of(event, "action_type");
-        // Its answer arrives as a step too, and is no call.
-        if text_of(event, "phase") != "step" || ENDINGS.contains(&action.as_str()) {
-            return;
-        }
-        self.note_source(&action, None);
-        let label = label_of(event, &action);
+    fn helper_activity(&mut self, event: &Value, russian: bool) {
+        let Some(tool) = event.get("tool").filter(|_| text_of(event, "phase") == "step") else { return };
+        let label = view_label(tool, russian);
         if let Some(agent) = self.agent_mut(&text_of(event, "agent_id")) {
             agent.calls += 1;
             agent.current = label;
@@ -988,22 +987,9 @@ impl Session {
     }
 }
 
-/// What a streaming call is called before the core sends its own label, in the
-/// core's words (`kernel/agent/call_labels.py`).
-fn stream_label(tool: &str, path: &str, russian: bool) -> String {
-    let (ru, en) = match tool {
-        "write_file" => ("пишет", "writes"),
-        "append_file" => ("дописывает", "appends to"),
-        "replace_in_file" => ("правит", "edits"),
-        _ => return if path.is_empty() { tool.to_string() } else { format!("{tool} {path}") },
-    };
-    let word = if russian { ru } else { en };
-    if path.is_empty() { word.to_string() } else { format!("{word} {path}") }
-}
-
-fn new_tool(call: String, action: String, label: String, input: String) -> Tool {
+fn new_tool(call: String, kind: String, label: String, input: String) -> Tool {
     let typed = call.starts_with("shell-");
-    Tool { call, action, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false, typed, stream: None }
+    Tool { call, kind, label, input, run: Run::Running, summary: String::new(), output: String::new(), lines: None, patch: None, open: false, typed, stream: None }
 }
 
 /// What an approval is about: the command and its reason, or the file of an overwrite and its diff.
@@ -1109,7 +1095,7 @@ mod tests {
             json!({"type": "reasoning_start", "stream_id": "a"}),
             json!({"type": "reasoning_chunk", "stream_id": "a", "text": "hm", "append": true}),
             json!({"type": "reasoning_commit", "stream_id": "a", "duration_seconds": 2.5}),
-            json!({"type": "step", "call_id": "c1", "action_type": "read_file", "action_description": "reads a.rs", "user_message": "Looking."}),
+            json!({"type": "step", "call_id": "c1", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.rs", "input": {"path": "a.rs"}}, "user_message": "Looking."}),
             json!({"type": "action_result", "call_id": "c1", "ok": true, "summary": "40 lines"}),
             json!({"type": "stream_chunk", "stream_id": "b", "text": "Do", "append": true}),
             json!({"type": "stream_chunk", "stream_id": "b", "text": "ne", "append": true}),
@@ -1121,7 +1107,7 @@ mod tests {
         assert!(matches!(&s.items[0], Item::User(t) if t == "fix it"));
         assert!(matches!(&s.items[1], Item::Thought { text, seconds: Some(_), .. } if text == "hm"));
         assert!(matches!(&s.items[2], Item::Said { text, .. } if text == "Looking."));
-        assert!(matches!(&s.items[3], Item::Tool(t) if t.run == Run::Done && t.label == "reads a.rs"));
+        assert!(matches!(&s.items[3], Item::Tool(t) if t.run == Run::Done && t.label == "Read file a.rs"));
         assert!(matches!(&s.items[4], Item::Said { text, stream: None, .. } if text == "Done."));
         assert_eq!(s.items.len(), 5);
     }
@@ -1168,7 +1154,7 @@ mod tests {
         assert!(s.busy && !s.talking);
         feed(&mut s, &[json!({"type": "stream_chunk", "stream_id": "a", "text": "Let me", "append": true})]);
         assert!(s.talking);
-        feed(&mut s, &[json!({"type": "step", "call_id": "1", "action_type": "read_file"})]);
+        feed(&mut s, &[json!({"type": "step", "call_id": "1", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.rs", "input": {"path": "a.rs"}}})]);
         assert!(!s.talking, "a tool call is silent work");
         feed(&mut s, &[json!({"type": "aside", "aside_id": "x", "text": "looking", "done": false})]);
         assert!(s.talking);
@@ -1193,15 +1179,15 @@ mod tests {
     fn sources_and_files_are_collected_once_each() {
         let mut s = Session::new();
         feed(&mut s, &[
-            json!({"type": "step", "call_id": "1", "action_type": "web_search", "action_args": {"query": "ratatui"}}),
-            json!({"type": "step", "call_id": "2", "action_type": "web_search", "action_args": {"query": "ratatui"}}),
-            json!({"type": "step", "call_id": "3", "action_type": "fetch_url", "action_args": {"url": "https://docs.rs"}}),
-            json!({"type": "step", "call_id": "4", "action_type": "skill_call", "action_args": {"skill": "browser", "tool": "open", "arguments": {"url": "https://example.com"}}}),
-            json!({"type": "step", "call_id": "5", "action_type": "write_file", "action_args": {"path": "new.rs"}}),
+            json!({"type": "step", "call_id": "1", "tool": {"kind": "web", "name": {"en": "Web search", "ru": "Поиск в интернете"}, "target": "\"ratatui\"", "input": {"query": "ratatui"}}}),
+            json!({"type": "step", "call_id": "2", "tool": {"kind": "web", "name": {"en": "Web search", "ru": "Поиск в интернете"}, "target": "\"ratatui\"", "input": {"query": "ratatui"}}}),
+            json!({"type": "step", "call_id": "3", "tool": {"kind": "web", "name": {"en": "Read web page", "ru": "Чтение страницы"}, "target": "https://docs.rs", "input": {"url": "https://docs.rs"}}}),
+            json!({"type": "step", "call_id": "4", "tool": {"kind": "skill", "name": {"en": "Open page", "ru": "Открытие страницы"}, "skill": {"en": "Browser", "ru": "Браузер"}, "target": "https://example.com", "input": {}}}),
+            json!({"type": "step", "call_id": "5", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}, "target": "new.rs", "input": {"path": "new.rs"}}}),
             json!({"type": "action_result", "call_id": "5", "ok": true, "path": "new.rs", "lines_added": 3, "lines_removed": 0, "patch": "--- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n"}),
-            json!({"type": "step", "call_id": "6", "action_type": "replace_in_file"}),
+            json!({"type": "step", "call_id": "6", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}, "target": "old.rs"}}),
             json!({"type": "action_result", "call_id": "6", "ok": true, "path": "old.rs", "lines_added": 2, "lines_removed": 1, "patch": "--- a/old.rs\n+++ b/old.rs\n"}),
-            json!({"type": "step", "call_id": "7", "action_type": "replace_in_file"}),
+            json!({"type": "step", "call_id": "7", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}, "target": "old.rs"}}),
             json!({"type": "action_result", "call_id": "7", "ok": true, "path": "old.rs", "lines_added": 1, "lines_removed": 4}),
         ]);
         let kinds: Vec<SourceKind> = s.sources.iter().map(|x| x.kind).collect();
@@ -1218,7 +1204,7 @@ mod tests {
             "path":"new.c", "lines_added":plus, "lines_removed":minus,
             "file_delta":{"added":net,"removed":0,"created":true,"changed":changed}});
         feed(&mut s, &[result(1, 150, 0, 150, true),
-            json!({"type":"step","call_id":"edit","action_type":"replace_in_file"}),
+            json!({"type":"step","call_id":"edit","tool":{"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}, "target": "old.rs"}}),
             json!({"call_id":"edit","type":"action_result","ok":true,"path":"new.c","lines_added":0,"lines_removed":3,
                 "file_delta":{"added":147,"removed":0,"created":true,"changed":true}})]);
         assert_eq!((s.files[0].added, s.files[0].removed), (147, 0));
@@ -1235,19 +1221,19 @@ mod tests {
     fn a_helper_becomes_a_task_with_its_calls() {
         let mut s = Session::new();
         let start = Instant::now();
-        s.apply(&json!({"type": "step", "call_id": "h", "action_type": "helper", "action_args": {"op": "start", "role": "reader", "task": "look"}}), start, false);
+        s.apply(&json!({"type": "step", "call_id": "h", "tool": {"kind": "helper", "name": {"en": "New helper", "ru": "Новая помощница"}, "target": "look", "input": {}}}), start, false);
         s.apply(&json!({"type": "helper", "agent_id": "h1", "session": "helper-s-h1-a", "event": "started", "state": "running", "task": "look around"}), start, false);
-        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "action_type": "read_file", "label": "reads a"}), start, false);
+        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a", "input": {"path": "a"}}}), start, false);
         s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "x", "ok": true}), start, false);
-        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "y", "action_type": "report_to_user", "label": "answers"}), start, false);
+        s.apply(&json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "y", "user_message": "answers"}), start, false);
         let done = json!({"type": "helper", "agent_id": "h1", "session": "helper-s-h1-a", "event": "done", "state": "done", "summary": "ok"});
         s.apply(&done, start + Duration::from_secs(5), false);
         s.apply(&done, start + Duration::from_secs(6), false);
         assert_eq!(s.items.len(), 2, "the start call is the Task itself; its end is told once");
         let agent = s.agent("helper-s-h1-a").expect("an agent");
-        assert_eq!((agent.role.as_str(), agent.state, agent.calls, agent.current.as_str()), ("reader", HelperState::Done, 1, "reads a"));
+        assert_eq!((agent.role.as_str(), agent.state, agent.calls, agent.current.as_str()), ("general", HelperState::Done, 1, "Read file a"));
         assert_eq!(agent.took, Some(Duration::from_secs(5)));
-        assert!(matches!(&s.items[1], Item::Ended { role, state: HelperState::Done, .. } if role == "reader"));
+        assert!(matches!(&s.items[1], Item::Ended { role, state: HelperState::Done, .. } if role == "general"));
     }
 
     #[test]
@@ -1276,7 +1262,7 @@ mod tests {
         feed(&mut s, &[
             json!({"type": "helper", "agent_id": "h1", "session": "old", "state": "done", "task": "first"}),
             json!({"type": "helper", "agent_id": "h1", "session": "new", "state": "running", "task": "second"}),
-            json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "action_type": "read_file"}),
+            json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a", "input": {}}}),
         ]);
         let calls: Vec<(&str, usize)> = s.agents().map(|a| (a.task.as_str(), a.calls)).collect();
         assert_eq!(calls, [("first", 0), ("second", 1)]);
@@ -1338,13 +1324,13 @@ mod tests {
     fn a_write_streams_into_its_call_and_folds_after_its_result() {
         let start = Instant::now();
         let mut s = Session::new();
-        s.apply(&json!({"type": "call_stream", "call_id": "w1", "tool": "write_file", "path": "a.py", "field": "content", "line": 0, "text": "x = 1\n", "done": false}), start, true);
+        s.apply(&json!({"type": "call_stream", "call_id": "w1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}}, "path": "a.py", "field": "content", "line": 0, "text": "x = 1\n", "done": false}), start, true);
         assert_eq!(s.items.len(), 1, "the row appears with the first words");
         let Item::Tool(tool) = &s.items[0] else { panic!("a call row") };
-        assert_eq!((tool.label.as_str(), tool.stream.as_ref().map(|b| b.open(start + Duration::from_secs(1)))), ("пишет a.py", Some(1.0)));
-        s.apply(&json!({"type": "call_begin", "call_id": "w1", "tool": "write_file", "path": "a.py", "description": "writes a.py"}), start, false);
+        assert_eq!((tool.label.as_str(), tool.stream.as_ref().map(|b| b.open(start + Duration::from_secs(1)))), ("Создание файла a.py", Some(1.0)));
+        s.apply(&json!({"type": "call_begin", "call_id": "w1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}, "target": "a.py", "input": {"path": "a.py"}}}), start, false);
         assert_eq!(s.items.len(), 1, "the core's call_begin completes the same row");
-        assert_eq!(s.tool_mut("w1").unwrap().label, "writes a.py");
+        assert_eq!(s.tool_mut("w1").unwrap().label, "Write file a.py");
         let result = start + Duration::from_secs(1);
         s.apply(&json!({"type": "action_result", "call_id": "w1", "ok": true, "summary": "Wrote 1 line", "path": "a.py", "lines_added": 1, "lines_removed": 0}), result, false);
         let tool = s.tool_mut("w1").unwrap();
@@ -1359,10 +1345,10 @@ mod tests {
     fn an_edit_streams_both_sides_and_a_stopped_turn_finishes_it() {
         let start = Instant::now();
         let mut s = Session::new();
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "old_text", "line": 0, "text": "old\n"}), start, false);
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "new_text", "line": 0, "text": "new\n"}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}}, "path": "b.rs", "field": "old_text", "line": 0, "text": "old\n"}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}}, "path": "b.rs", "field": "new_text", "line": 0, "text": "new\n"}), start, false);
         let tool = s.tool_mut("e1").unwrap();
-        assert_eq!(tool.label, "edits b.rs");
+        assert_eq!(tool.label, "Edit b.rs");
         assert!(tool.stream.is_some());
         s.apply(&json!({"type": "turn_end"}), start + Duration::from_secs(1), false);
         let tool = s.tool_mut("e1").unwrap();
@@ -1376,7 +1362,7 @@ mod tests {
         feed(&mut s, &[
             json!({"type": "stream_chunk", "stream_id": "b", "text": "oops", "append": true}),
             json!({"type": "stream_commit", "stream_id": "b", "text": ""}),
-            json!({"type": "call_begin", "call_id": "c", "tool": "run_shell", "description": "runs tests"}),
+            json!({"type": "call_begin", "call_id": "c", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "", "purpose": "runs tests", "input": {}}}),
             json!({"type": "turn_end"}),
         ]);
         assert_eq!(s.items.len(), 1);
@@ -1394,8 +1380,8 @@ mod tests {
         s.workspace = Some(dir.clone());
         let absolute = dir.join("b.rs");
         let path = absolute.to_string_lossy();
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": path, "field": "old_text", "line": 0, "text": "four\n", "done": true}), start, false);
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": path, "field": "new_text", "line": 0, "text": "four\nnew\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}}, "path": path, "field": "old_text", "line": 0, "text": "four\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}}, "path": path, "field": "new_text", "line": 0, "text": "four\nnew\n", "done": true}), start, false);
         let palette = crate::palette::Palette::new(crate::palette::Depth::True);
         let tool = s.tool_mut("e1").unwrap();
         let lines = tool.stream.as_ref().unwrap().lines(80, start + Duration::from_millis(500), &palette);
@@ -1410,12 +1396,47 @@ mod tests {
     fn an_edit_block_folds_two_seconds_after_its_result() {
         let start = Instant::now();
         let mut s = Session::new();
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "old_text", "line": 0, "text": "old\n", "done": true}), start, false);
-        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": "replace_in_file", "path": "b.rs", "field": "new_text", "line": 0, "text": "new\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}}, "path": "b.rs", "field": "old_text", "line": 0, "text": "old\n", "done": true}), start, false);
+        s.apply(&json!({"type": "call_stream", "call_id": "e1", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}}, "path": "b.rs", "field": "new_text", "line": 0, "text": "new\n", "done": true}), start, false);
         let done = start + Duration::from_secs(1);
         s.apply(&json!({"type": "action_result", "call_id": "e1", "ok": true, "summary": "Replaced 1 occurrence", "path": "b.rs", "first_line": 1, "lines_added": 1, "lines_removed": 1}), done, false);
         assert_eq!(s.tool_mut("e1").unwrap().stream.as_ref().and_then(|b| b.finished), Some(done));
         s.tick(done + Duration::from_millis(2400));
         assert!(s.tool_mut("e1").unwrap().stream.is_none(), "the edit block folds away after its linger");
+    }
+
+    #[test]
+    fn a_step_without_a_tool_shows_only_its_words() {
+        let mut s = Session::new();
+        feed(&mut s, &[json!({"type": "step", "call_id": "c9", "user_message": "Done, the tests pass."})]);
+        assert_eq!(s.items.len(), 1);
+        assert!(matches!(&s.items[0], Item::Said { text, .. } if text == "Done, the tests pass."));
+    }
+
+    #[test]
+    fn a_skill_call_reads_skill_dot_name_target_in_the_interface_language() {
+        let step = json!({"type": "step", "call_id": "c1", "tool": {"kind": "skill", "name": {"en": "Open page", "ru": "Открытие страницы"},
+            "skill": {"en": "Browser", "ru": "Браузер"}, "target": "https://x.org", "input": {}}});
+        let mut s = Session::new();
+        s.apply(&step, Instant::now(), false);
+        s.apply(&json!({"type": "step", "call_id": "c2", "tool": step["tool"]}), Instant::now(), true);
+        assert_eq!(s.tool_mut("c1").unwrap().label, "Browser · Open page https://x.org");
+        assert_eq!(s.tool_mut("c2").unwrap().label, "Браузер · Открытие страницы https://x.org");
+    }
+
+    #[test]
+    fn a_command_shows_its_purpose_else_the_command() {
+        let mut s = Session::new();
+        let call = |id: &str, purpose: Option<&str>| {
+            let mut tool = json!({"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "cargo test", "input": {"command": "cargo test"}});
+            if let Some(purpose) = purpose {
+                tool["purpose"] = json!(purpose);
+            }
+            json!({"type": "step", "call_id": id, "tool": tool})
+        };
+        feed(&mut s, &[call("a", Some("run the tests")), call("b", None)]);
+        assert_eq!(s.tool_mut("a").unwrap().label, "run the tests");
+        assert_eq!(s.tool_mut("b").unwrap().label, "cargo test");
+        assert_eq!(s.tool_mut("b").unwrap().input, "cargo test");
     }
 }
