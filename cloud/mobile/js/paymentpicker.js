@@ -58,12 +58,12 @@ function flag(country) {
     path("M0 14H60V27H0Z", "#4169ac");
     path("M0 27H60V40H0Z", "#bc4651");
   } else {
-    path("M0 0H60V40H0Z", "#0c0c0e");
-    for (let i = 0; i < 40; i++) path("M29.3 10L30 1L30.7 10Z", "white", `rotate(${9 * i} 30 20)`);
-    path("M19 20a11 11 0 1 0 22 0a11 11 0 1 0 -22 0", "white");
+    path("M0 0H60V40H0Z", "#ae303b");
+    for (let i = 0; i < 40; i++) path("M29.3 10L30 1L30.7 10Z", "#ffcf62", `rotate(${9 * i} 30 20)`);
+    path("M19 20a11 11 0 1 0 22 0a11 11 0 1 0 -22 0", "#ffcf62");
     for (const angle of [0, 90]) {
       path("M21 15Q30 18 39 15Q30 22 21 15M20 18Q30 22 40 18Q30 26 20 18M21 22Q30 26 39 22Q30 30 21 22",
-        "#101012", `rotate(${angle - 45} 30 20)`);
+        "#91202b", `rotate(${angle - 45} 30 20)`);
     }
   }
   return svg;
