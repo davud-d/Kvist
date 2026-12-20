@@ -901,7 +901,7 @@ def test_model_listing_reports_an_http_error_readably(monkeypatch):
         return httpx.Response(401, text="bad key", request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    with pytest.raises(RuntimeError, match="HTTP 401: bad key"):
+    with pytest.raises(RuntimeError, match="Error code: 401 - bad key"):
         llm_clients._list_models_via_openai("k", "https://gw.example.com/v1")
 
 

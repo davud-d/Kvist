@@ -516,25 +516,41 @@ def _sdk_user_agent(label: str, package: str) -> str:
 
 
 def _get_models_page(url: str, headers: dict[str, str]) -> list[Any]:
-    """GET one /models page with plain httpx: importing an SDK costs ~0.4 s of GIL that a start would wait on."""
+    """GET one /models page with plain httpx: importing an SDK costs ~0.4 s of GIL that a start would wait on.
+
+    Retried and worded as the SDK does (``kernel/session-rs/src/http.rs`` does the same): once more after
+    no answer, a 429 or a server error; "Error code: N - <body>", "Request timed out.", "Connection error.".
+    """
     import httpx
 
     timeout = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
-    try:
-        response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
-        response.raise_for_status()
-        payload = response.json()
-    except httpx.HTTPStatusError as error:
-        raise RuntimeError(f"HTTP {error.response.status_code}: {error.response.text.strip()[:300]}") from error
-    except (httpx.HTTPError, ValueError) as error:
-        raise RuntimeError(f"{type(error).__name__}: {error}") from error
-    data = payload.get("data") if isinstance(payload, dict) else payload
-    return list(data) if isinstance(data, list) else []
+    failure = ""
+    for _attempt in range(2):
+        try:
+            response = httpx.get(url, headers={**headers, "Accept": "application/json"}, timeout=timeout, follow_redirects=True)
+        except httpx.TimeoutException:
+            failure = "Request timed out."
+            continue
+        except httpx.HTTPError:
+            failure = "Connection error."
+            continue
+        if response.status_code < 300:
+            try:
+                payload = response.json()
+            except ValueError as error:
+                raise RuntimeError(f"{type(error).__name__}: {error}") from error
+            data = payload.get("data") if isinstance(payload, dict) else payload
+            return list(data) if isinstance(data, list) else []
+        failure = f"Error code: {response.status_code} - {response.text}"
+        if response.status_code != 429 and response.status_code < 500:
+            break
+    raise RuntimeError(failure)
 
 
 def _list_models_via_openai(api_key: str, base_url: str | None) -> list[Any]:
     """The catalog entries as the endpoint returned them: ids plus whatever facts it states."""
-    root = (base_url or _CORE["openai"]["default_base_url"]).strip()
+    # The SDK's own fallback when no base URL is given.
+    root = (base_url or os.environ.get("OPENAI_BASE_URL") or _CORE["openai"]["default_base_url"]).strip()
     return _get_models_page(
         root.rstrip("/") + "/models",
         {"Authorization": f"Bearer {api_key}", "User-Agent": _sdk_user_agent("OpenAI", "openai")},
