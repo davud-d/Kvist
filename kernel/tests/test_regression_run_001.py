@@ -48,7 +48,7 @@ def _command(action_type: str, args: dict, plan_step: str = "edit") -> AgentComm
 
 @pytest.mark.parametrize("approved", [False, True])
 def test_large_rewrite_uses_normal_approval_and_keeps_recovery(tmp_path, approved):
-    from kernel.session.change_journal import load_baseline, revert_workspace
+    from kernel.session.change_journal import load_baseline, resolve_text, revert_workspace
 
     executor = SafeExecutor(tmp_path)
     original = _write_source(tmp_path)
@@ -69,7 +69,7 @@ def test_large_rewrite_uses_normal_approval_and_keeps_recovery(tmp_path, approve
     else:
         assert executor.execute(command).ok
         assert (tmp_path / "main.py").read_text() == HALLUCINATED_STUB
-        assert load_baseline(tmp_path)["main.py"]["content"] == original
+        assert resolve_text(tmp_path, load_baseline(tmp_path)["main.py"]["content"]) == original
         revert_workspace(tmp_path)
         assert (tmp_path / "main.py").read_text() == original
     assert len(decisions) == 1

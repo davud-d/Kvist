@@ -8,6 +8,7 @@ from kernel.tests.conftest import requires_posix
 
 from kernel.session.change_journal import (
     DELETED_DIGEST,
+    JournalUnavailableError,
     build_diff_report,
     build_session_diff_report,
     clear_journal,
@@ -568,3 +569,161 @@ def test_git_metadata_files_beside_dot_git_still_revert(tmp_path):
         ".github/workflows/ci.yml": "deleted",
     }
     assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "build/\n"
+
+
+# ── Blob store for long texts ────────────────────────────────────────────────
+
+BIG_OLD = "".join(f"old line {i}\n" for i in range(300))
+BIG_NEW = "".join(f"new line {i}\n" for i in range(300))
+
+
+def _blobs(workspace):
+    folder = workspace / ".kvist" / "journal-blobs"
+    return sorted(item.name for item in folder.iterdir()) if folder.is_dir() else []
+
+
+def _raw_document(workspace):
+    return json.loads(journal_path(workspace).read_text(encoding="utf-8"))
+
+
+def test_long_texts_become_shared_blob_refs(tmp_path):
+    _write(tmp_path / "big.py", BIG_OLD)
+    _record_write(tmp_path, "big.py", old_content=BIG_OLD, new_content=BIG_NEW)
+    mark_request(tmp_path)
+    _record_write(tmp_path, "small.py", old_content=None, new_content="x\n")
+
+    entry = _raw_document(tmp_path)["baseline"]["big.py"]
+    ref = {"blob": content_digest(BIG_OLD)}
+    assert entry["content"] == ref and entry["turn"]["content"] == ref  # one blob for both
+    assert isinstance(entry["session_changes"][0]["diff"], dict)
+    assert _raw_document(tmp_path)["baseline"]["small.py"]["session_changes"][0]["diff"].startswith("--- /dev/null")
+    assert len(_blobs(tmp_path)) == 2  # the text and the diff
+    assert BIG_OLD not in journal_path(tmp_path).read_text(encoding="utf-8")
+
+
+def test_reports_and_revert_give_the_original_texts_from_blobs(tmp_path):
+    _write(tmp_path / "big.py", BIG_OLD)
+    _record_write(tmp_path, "big.py", old_content=BIG_OLD, new_content=BIG_NEW)
+
+    assert "+new line 5\n" in build_diff_report(tmp_path)
+    assert "+new line 5\n" in build_session_diff_report(tmp_path, "default")
+
+    assert [item.action for item in revert_workspace(tmp_path)] == ["restored"]
+    assert (tmp_path / "big.py").read_text(encoding="utf-8") == BIG_OLD
+    assert _blobs(tmp_path) == [] and not journal_path(tmp_path).exists()
+
+
+def test_record_returns_the_text_before_the_request(tmp_path):
+    _write(tmp_path / "big.py", BIG_OLD)
+    kwargs = dict(relative_path="big.py", existed=True, content=BIG_OLD, new_content=BIG_NEW,
+                  pending_digest=content_digest(BIG_NEW))
+    assert record_baseline(tmp_path, **kwargs) == BIG_OLD
+    assert record_baseline(tmp_path, **kwargs) == BIG_OLD
+
+
+def test_an_old_inline_journal_reverts_and_is_migrated_by_the_next_record(tmp_path):
+    _write(tmp_path / "big.py", BIG_NEW)
+    _plant_journal(tmp_path, {"big.py": {
+        "existed": True, "content": BIG_OLD, "session": "default",
+        "last_digest": content_digest(BIG_NEW), "pending_digest": content_digest(BIG_NEW),
+        "turn": {"request": 0, "existed": True, "content": BIG_OLD, "history_start": 0},
+        "session_changes": [{"session": "default", "diff": BIG_NEW, "written_ns": 1}],
+    }})
+    assert load_baseline(tmp_path)["big.py"]["content"] == BIG_OLD
+    assert "new line 5" in build_session_diff_report(tmp_path, "default")
+    assert last_request_differs(load_baseline(tmp_path)) is False
+
+    _record_write(tmp_path, "other.py", old_content=None, new_content="y\n")
+
+    document = _raw_document(tmp_path)["baseline"]["big.py"]
+    assert document["content"] == {"blob": content_digest(BIG_OLD)}
+    assert isinstance(document["session_changes"][0]["diff"], dict)
+    assert journal_path(tmp_path).stat().st_size < len(BIG_OLD)
+    assert {item.path: item.action for item in revert_workspace(tmp_path)} == {
+        "big.py": "restored", "other.py": "deleted",
+    }
+    assert (tmp_path / "big.py").read_text(encoding="utf-8") == BIG_OLD
+
+
+def test_an_old_inline_journal_reverts_without_migration(tmp_path):
+    _write(tmp_path / "big.py", BIG_NEW)
+    _plant_journal(tmp_path, {"big.py": {
+        "existed": True, "content": BIG_OLD, "last_digest": content_digest(BIG_NEW),
+    }})
+    assert [item.action for item in revert_workspace(tmp_path)] == ["restored"]
+    assert (tmp_path / "big.py").read_text(encoding="utf-8") == BIG_OLD
+
+
+@pytest.mark.parametrize("damage", ["missing", "tampered", "forged_ref"])
+def test_a_missing_or_altered_blob_refuses_revert_like_a_corrupt_journal(tmp_path, damage):
+    _write(tmp_path / "big.py", BIG_OLD)
+    _record_write(tmp_path, "big.py", old_content=BIG_OLD, new_content=BIG_NEW)
+    _record_write(tmp_path, "fine.py", old_content=None, new_content="z\n")
+    blob = tmp_path / ".kvist" / "journal-blobs" / content_digest(BIG_OLD)
+    from kernel.session import change_journal
+    change_journal._recent_texts.clear()
+    if damage == "missing":
+        blob.unlink()
+    elif damage == "tampered":
+        blob.write_bytes(b"not the text")
+    else:
+        document = _raw_document(tmp_path)
+        document["baseline"]["big.py"]["content"] = {"blob": "../../../etc/passwd"}
+        journal_path(tmp_path).write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(JournalUnavailableError):
+        revert_workspace(tmp_path)
+
+    assert (tmp_path / "big.py").read_text(encoding="utf-8") == BIG_NEW
+    assert (tmp_path / "fine.py").exists()  # nothing was touched
+    assert "damaged" in build_diff_report(tmp_path)
+
+
+def test_a_blob_written_before_a_journal_update_that_never_happened_is_harmless(tmp_path, monkeypatch):
+    from kernel.session import change_journal
+
+    _write(tmp_path / "big.py", BIG_OLD)
+
+    real = change_journal.update_json_object
+
+    def update_then_crash(path, update, **kwargs):
+        def wrapped(document):
+            result = update(document)
+            raise OSError("power cut")
+        return real(path, wrapped, **kwargs)
+
+    monkeypatch.setattr(change_journal, "update_json_object", update_then_crash)
+    with pytest.raises(OSError):
+        record_baseline(tmp_path, relative_path="big.py", existed=True, content=BIG_OLD,
+                        new_content=BIG_NEW, pending_digest=content_digest(BIG_NEW))
+    monkeypatch.undo()
+
+    assert len(_blobs(tmp_path)) >= 1 and load_baseline(tmp_path) == {}
+    _record_write(tmp_path, "big.py", old_content=BIG_OLD, new_content=BIG_NEW)  # reuses the blob
+    assert [item.action for item in revert_workspace(tmp_path)] == ["restored"]
+    assert _blobs(tmp_path) == []
+
+
+def test_revert_keeps_referenced_blobs_and_drops_the_rest(tmp_path):
+    _write(tmp_path / "big.py", BIG_OLD)
+    _record_write(tmp_path, "big.py", old_content=BIG_OLD, new_content=BIG_NEW)
+    mark_request(tmp_path)
+    _write(tmp_path / "user.py", "u\n")
+    _record_write(tmp_path, "user.py", old_content="u\n", new_content=BIG_NEW)
+    _write(tmp_path / "user.py", "edited by the person\n")  # revert will skip it: stays in the journal
+    (tmp_path / ".kvist" / "journal-blobs" / ("0" * 64)).write_bytes(b"stray")
+
+    revert_last_request(tmp_path)
+
+    kept = {
+        change["diff"]["blob"] for entry in load_baseline(tmp_path).values() for change in entry["session_changes"]
+        if isinstance(change["diff"], dict)
+    } | {content_digest(BIG_OLD)}
+    assert _blobs(tmp_path) == sorted(kept)
+
+
+def test_clear_journal_removes_the_blobs(tmp_path):
+    _record_write(tmp_path, "big.py", old_content=None, new_content=BIG_NEW)
+    assert _blobs(tmp_path)
+    clear_journal(tmp_path)
+    assert not (tmp_path / ".kvist" / "journal-blobs").exists()

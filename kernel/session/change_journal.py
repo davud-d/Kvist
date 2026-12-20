@@ -22,6 +22,20 @@ Every filesystem access driven by a journal path goes through the fd-relative
 primitives below, which bind validation and use to the same directory object
 (closing the validate-then-use TOCTOU window) and enforce the same symlink,
 hardlink/inode-containment, ``.kvist`` and secret-path policy as the executor.
+
+Format. The journal is one JSON document that every change rewrites whole (with its backup, flushed to the
+disk), so its size is paid on every file edit and every request. The big parts are texts: a baseline's
+``content``, the ``turn.content`` and the ``diff`` of each pending and committed session change. Such a text
+longer than ``_INLINE_LIMIT`` bytes lives in ``.kvist/journal-blobs/<sha256 of the UTF-8 text>`` and the
+document holds ``{"blob": "<sha256>"}`` in its place; shorter texts, and every text of a journal written
+before blobs existed, stay inline strings and read as before. A blob is immutable and named by its hash, so
+equal texts (the baseline and the turn start of a file, the same diff twice) are one file and an existing one
+is never rewritten. A blob is flushed and renamed into place before the document update that names it, so a
+crash leaves at worst an unreferenced blob, never a reference to a missing one. The first
+:func:`record_baseline` that finds a long inline text moves all of them out. Nothing on the write path
+(record, promote, mark, status) reads a blob; reading happens where a text is used (revert, diff reports) and
+checks the hash, and a missing or altered blob is as unusable as a corrupt journal. Blobs that no entry
+references are deleted by the sweep after a revert; :func:`clear_journal` removes the folder.
 """
 from __future__ import annotations
 
@@ -29,7 +43,9 @@ import difflib
 import errno
 import hashlib
 import os
+import re
 import stat
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,9 +54,14 @@ from typing import Any
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
+    _ensure_private_parents,
     delete_json_object,
+    delete_private_tree,
     read_json_object,
+    read_private_bytes,
+    _fsync_directory,
     update_json_object,
+    validate_storage_path,
 )
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
@@ -51,6 +72,16 @@ from kernel.sandbox.secret_paths import (
 
 _JOURNAL_VERSION = 1
 _JOURNAL_RELATIVE_PATH = Path(".kvist") / "change_journal.json"
+_BLOB_DIR_RELATIVE_PATH = Path(".kvist") / "journal-blobs"
+# A text up to this many UTF-8 bytes stays inline: a reference would cost about as much as the text.
+_INLINE_LIMIT = 1024
+_BLOB_ID = re.compile(r"[0-9a-f]{64}\Z")
+# Texts stored or read by this process, so the second edit of a file in one request does not read its
+# baseline back from the disk. Small on purpose: it only has to cover the last few files written.
+_RECENT_LIMIT = 8
+# More new blobs than this are flushed with one sync instead of one flush each.
+_SYNC_BATCH = 8
+_recent_texts: dict[str, str] = {}
 # Stands where a content digest would when the agent's write removed the file; never a hex digest.
 DELETED_DIGEST = "deleted"
 
@@ -92,6 +123,197 @@ def blob_ids(content: bytes | None) -> list[str]:
         return []
     data = f"blob {len(content)}\0".encode("ascii") + content
     return [hashlib.sha1(data, usedforsecurity=False).hexdigest(), hashlib.sha256(data).hexdigest()]
+
+
+# ── Blob store ───────────────────────────────────────────────────────────────
+
+
+def _blob_dir(workspace: Path) -> Path:
+    return workspace / _BLOB_DIR_RELATIVE_PATH
+
+
+def _remember(digest: str, text: str) -> None:
+    _recent_texts.pop(digest, None)
+    _recent_texts[digest] = text
+    while len(_recent_texts) > _RECENT_LIMIT:
+        del _recent_texts[next(iter(_recent_texts))]
+
+
+def _blob_id(value: Any) -> str:
+    """The hash named by a ``{"blob": ...}`` reference; anything else is a damaged journal.
+
+    The id becomes a file name, so a forged one must never be able to name another path.
+    """
+    ident = value.get("blob") if isinstance(value, dict) and len(value) == 1 else None
+    if not isinstance(ident, str) or not _BLOB_ID.match(ident):
+        raise JournalUnavailableError("The change journal holds a damaged text reference")
+    return ident
+
+
+def _store_text(workspace: Path, value: Any, pending: dict[str, bytes]) -> Any:
+    """``value`` itself when it is short or not a text, else the reference to its blob.
+
+    A blob that is not on the disk yet is queued in ``pending`` for :func:`_write_blobs`.
+    """
+    if not isinstance(value, str) or len(value) * 4 <= _INLINE_LIMIT:
+        return value
+    data = value.encode("utf-8")
+    if len(data) <= _INLINE_LIMIT:
+        return value
+    digest = hashlib.sha256(data).hexdigest()
+    target = validate_storage_path(_blob_dir(workspace) / digest, workspace)
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        info = None
+    # Renamed into place only when complete, so a file of the right size is the blob.
+    if info is None or not stat.S_ISREG(info.st_mode) or info.st_size != len(data):
+        pending[digest] = data
+    _remember(digest, value)
+    return {"blob": digest}
+
+
+def _write_blobs(workspace: Path, pending: dict[str, bytes]) -> None:
+    """Make the queued blobs durable: written and flushed under temporary names, then renamed.
+
+    Flushing one file costs a disk round trip on a hard disk, so a long list (the first migration of a
+    big journal) is flushed together with one ``sync`` instead.
+    """
+    if not pending:
+        return
+    folder = _blob_dir(workspace)
+    first = validate_storage_path(folder / next(iter(pending)), workspace)
+    _ensure_private_parents(first, workspace)
+    staged: list[tuple[int, str, Path]] = []
+    try:
+        for digest, data in pending.items():
+            target = validate_storage_path(folder / digest, workspace)
+            descriptor, temp = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=folder)
+            staged.append((descriptor, temp, target))
+            view = memoryview(data)
+            while view:
+                view = view[os.write(descriptor, view):]
+        if len(staged) > _SYNC_BATCH and hasattr(os, "sync"):
+            os.sync()
+        else:
+            for descriptor, _, _ in staged:
+                os.fsync(descriptor)
+        for _, temp, target in staged:
+            os.replace(temp, target)
+        staged.clear()
+        _fsync_directory(folder)
+    except OSError as error:
+        raise JsonStorageError("Cannot write the change journal's texts") from error
+    finally:
+        for descriptor, temp, _ in staged:
+            os.close(descriptor)
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+
+
+def _externalize(workspace: Path, baseline: dict[str, Any]) -> None:
+    """Move every inline text above the limit into blobs (new texts and an old journal alike)."""
+    pending: dict[str, bytes] = {}
+    for entry in baseline.values():
+        if not isinstance(entry, dict):
+            continue
+        holders: list[Any] = [entry, entry.get("turn"), entry.get("pending_session_change")]
+        changes = entry.get("session_changes")
+        if isinstance(changes, list):
+            holders.extend(changes)
+        for holder in holders:
+            if not isinstance(holder, dict):
+                continue
+            for key in ("content", "diff"):
+                if key in holder:
+                    holder[key] = _store_text(workspace, holder[key], pending)
+    _write_blobs(workspace, pending)
+
+
+def resolve_text(workspace: Path, value: Any) -> str | None:
+    """The text behind an inline string or a blob reference, hash-checked.
+
+    Raises :class:`JournalUnavailableError` for a missing, unreadable or altered blob: a wrong text is
+    never handed back.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    ident = _blob_id(value)
+    cached = _recent_texts.get(ident)
+    if cached is not None:
+        return cached
+    try:
+        raw = read_private_bytes(_blob_dir(workspace) / ident, boundary=workspace)
+    except JsonStorageError as error:
+        raise JournalUnavailableError(f"The change journal's text {ident[:12]} cannot be read") from error
+    if raw is None or hashlib.sha256(raw).hexdigest() != ident:
+        raise JournalUnavailableError(f"The change journal's text {ident[:12]} is missing or damaged")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise JournalUnavailableError(f"The change journal's text {ident[:12]} is damaged") from error
+    _remember(ident, text)
+    return text
+
+
+def _text_key(value: Any) -> str | None:
+    """Equal for equal texts whether inline or a blob; reads nothing."""
+    if value is None:
+        return None
+    return content_digest(value) if isinstance(value, str) else _blob_id(value)
+
+
+def _text_digest(value: Any) -> str:
+    """``content_digest`` of the text (empty for None) without reading its blob."""
+    if isinstance(value, dict):
+        return _blob_id(value)
+    return content_digest(value or "")
+
+
+def _sweep_blobs(workspace: Path) -> None:
+    """Delete the blobs that no entry references. Runs under the journal's lock, so no writer is half-way."""
+    folder = _blob_dir(workspace)
+    if not folder.is_dir():
+        return
+
+    def _sweep(document: dict[str, Any]) -> dict[str, Any]:
+        used: set[str] = set()
+        baseline = document.get("baseline")
+        for entry in baseline.values() if isinstance(baseline, dict) else ():
+            if not isinstance(entry, dict):
+                continue
+            holders: list[Any] = [entry, entry.get("turn"), entry.get("pending_session_change")]
+            if isinstance(entry.get("session_changes"), list):
+                holders.extend(entry["session_changes"])
+            for holder in holders:
+                for key in ("content", "diff"):
+                    value = holder.get(key) if isinstance(holder, dict) else None
+                    if isinstance(value, dict) and isinstance(value.get("blob"), str):
+                        used.add(value["blob"])
+        with os.scandir(folder) as listing:
+            names = [item.name for item in listing if not item.is_dir(follow_symlinks=False)]
+        for name in names:
+            if name not in used:
+                try:
+                    os.unlink(folder / name)
+                except FileNotFoundError:
+                    pass
+        return document
+
+    try:
+        # Unchanged document: not flushed again, the durable copy already says the same.
+        update_json_object(
+            journal_path(workspace), _sweep, boundary=workspace, empty_as_missing=True, durable=False
+        )
+    except JsonStorageError:
+        pass  # Leftover blobs are harmless and the next sweep takes them.
+
+
+def _materialized(workspace: Path, state: dict[str, Any]) -> dict[str, Any]:
+    """A copy of a baseline/turn state with its content as text."""
+    return {**state, "content": resolve_text(workspace, state.get("content"))}
 
 
 # ── Journal document access ──────────────────────────────────────────────────
@@ -199,6 +421,8 @@ def record_baseline(
             entry["pending_run_id"] = run_id
             entry["pending_action_id"] = action_id
             entry.pop("commit_unconfirmed", None)
+        # Blobs are written here, before the document that names them.
+        _externalize(workspace, baseline)
         return {**document, "version": _JOURNAL_VERSION, "baseline": baseline}
 
     try:
@@ -206,7 +430,8 @@ def record_baseline(
             journal_path(workspace), _record, boundary=workspace, empty_as_missing=True
         )
         if pending_digest is not None:
-            return document["baseline"][relative_path]["turn"]["content"]
+            # The text this very call (or an earlier edit of the request) stored: the process remembers it.
+            return resolve_text(workspace, document["baseline"][relative_path]["turn"]["content"])
         return None
     except JsonStorageCorruptError as error:
         raise JournalUnavailableError(
@@ -316,6 +541,8 @@ def mark_commit_unconfirmed(workspace: Path, relative_path: str) -> None:
 
 def clear_journal(workspace: Path) -> None:
     delete_json_object(journal_path(workspace), boundary=workspace)
+    # After the journal: a crash in between leaves unreferenced blobs, never a journal without its texts.
+    delete_private_tree(_blob_dir(workspace), boundary=workspace)
 
 
 # ── TOCTOU-safe workspace filesystem primitives ──────────────────────────────
@@ -533,7 +760,7 @@ def _render_diff_sections(
         if journal_path_violation(workspace, relative_path) is not None:
             continue
         entry = baseline[relative_path]
-        before = entry.get("content") or "" if entry.get("existed") else ""
+        before = resolve_text(workspace, entry.get("content")) or "" if entry.get("existed") else ""
         try:
             with _SafeChild(workspace, relative_path) as child:
                 raw = child.read_bytes()
@@ -557,6 +784,13 @@ def _render_diff_sections(
     return sections
 
 
+_DAMAGED_TEXT_REPORT = (
+    "The change journal is damaged: a stored text is missing or altered, so its history "
+    "cannot be shown. Reset it to start tracking afresh "
+    "(remove .kvist/change_journal.json and .kvist/journal-blobs)."
+)
+
+
 def build_diff_report(workspace: Path) -> str:
     """Unified diff between baseline and current content for every tracked path.
 
@@ -575,7 +809,10 @@ def build_diff_report(workspace: Path) -> str:
     if not baseline:
         return "No tracked agent changes — the change journal is empty."
 
-    sections = _render_diff_sections(workspace, baseline)
+    try:
+        sections = _render_diff_sections(workspace, baseline)
+    except JournalUnavailableError:
+        return _DAMAGED_TEXT_REPORT
     if not sections:
         return "No net agent changes remain — every tracked file matches its baseline."
     return "\n".join(sections)
@@ -596,6 +833,13 @@ def build_session_diff_report(workspace: Path, session: str | None) -> str:
             "(remove .kvist/change_journal.json to start tracking afresh)."
         )
 
+    try:
+        return _session_diff_sections(workspace, baseline, session)
+    except JournalUnavailableError:
+        return _DAMAGED_TEXT_REPORT
+
+
+def _session_diff_sections(workspace: Path, baseline: dict[str, dict[str, Any]], session: str | None) -> str:
     sections: list[str] = []
     history_missing = False
     for path, entry in sorted(baseline.items()):
@@ -614,7 +858,7 @@ def build_session_diff_report(workspace: Path, session: str | None) -> str:
         for change in changes:
             if not isinstance(change, dict) or change.get("session") != session:
                 continue
-            diff = change.get("diff")
+            diff = resolve_text(workspace, change.get("diff"))
             if isinstance(diff, str) and diff:
                 sections.append(f"# {_entry_label(path, change)}\n{diff}")
 
@@ -642,10 +886,12 @@ def revert_workspace(workspace: Path) -> list[RevertedFile]:
     doing nothing.
     """
     baseline = load_baseline(workspace)
+    # Every text is read and checked before the first file is touched: a damaged one refuses the whole revert.
+    states = {path: _materialized(workspace, entry) for path, entry in baseline.items()}
     reverted: list[RevertedFile] = []
     remaining: dict[str, dict[str, Any]] = {}
     for relative_path in sorted(baseline):
-        result = _restore(workspace, relative_path, baseline[relative_path])
+        result = _restore(workspace, relative_path, states[relative_path])
         if result is None:
             continue
         if result.action == "skipped":
@@ -670,8 +916,8 @@ def last_request_differs(baseline: dict[str, dict[str, Any]]) -> bool:
     if not paths:
         return False
     return len(paths) < len(baseline) or any(
-        (baseline[path]["turn"]["existed"], baseline[path]["turn"]["content"])
-        != (baseline[path].get("existed"), baseline[path].get("content"))
+        (baseline[path]["turn"]["existed"], _text_key(baseline[path]["turn"]["content"]))
+        != (baseline[path].get("existed"), _text_key(baseline[path].get("content")))
         for path in paths
     )
 
@@ -684,9 +930,14 @@ def revert_last_request(workspace: Path) -> list[RevertedFile]:
     """
     baseline = load_baseline(workspace)
     reverted: list[RevertedFile] = []
-    for relative_path in last_request_paths(baseline):
+    paths = last_request_paths(baseline)
+    states = {
+        path: {**_materialized(workspace, baseline[path]["turn"]), "last_digest": baseline[path].get("last_digest")}
+        for path in paths
+    }
+    for relative_path in paths:
         entry = baseline[relative_path]
-        before = {**entry["turn"], "last_digest": entry.get("last_digest")}
+        before = states[relative_path]
         result = _restore(workspace, relative_path, before)
         if result is not None:
             reverted.append(result)
@@ -698,7 +949,9 @@ def revert_last_request(workspace: Path) -> list[RevertedFile]:
             for change in entry["session_changes"][start:]:
                 if isinstance(change, dict):
                     change["reverted"] = True
-        if (before["existed"], before["content"]) == (entry.get("existed"), entry.get("content")):
+        if (before["existed"], _text_key(entry["turn"]["content"])) == (
+            entry.get("existed"), _text_key(entry.get("content"))
+        ):
             del baseline[relative_path]
     for entry in baseline.values():
         entry.pop("turn", None)
@@ -715,6 +968,7 @@ def _save_baseline(workspace: Path, baseline: dict[str, dict[str, Any]]) -> None
         lambda document: {**document, "version": _JOURNAL_VERSION, "baseline": baseline},
         boundary=workspace,
     )
+    _sweep_blobs(workspace)
 
 
 def _restore(workspace: Path, relative_path: str, state: dict[str, Any]) -> RevertedFile | None:
