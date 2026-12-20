@@ -75,7 +75,24 @@
     "ban": "Banned",
     "unban": "Ban lifted",
     "suspend": "Machine stopped",
-    "resume": "Machine released"
+    "resume": "Machine released",
+    "vendor_key": "Model vendor key changed"
   },
-  "banDays": "Days"
+  "banDays": "Days",
+  "vendorsTitle": "Model vendors",
+  "vendorsHint": "The API keys the built-in models call with. A key is stored encrypted and never shown again: only its last four characters. A key saved here wins over the server’s setting.",
+  "vendorKeyLabel": "API key",
+  "vendorSave": "Save",
+  "vendorSaveAll": "Save all",
+  "vendorCheck": "Check",
+  "vendorDelete": "Remove",
+  "vendorSourcePanel": "saved here",
+  "vendorSourceEnv": "from the server settings",
+  "vendorSourceNone": "no key",
+  "vendorChecked": "Check: {result}",
+  "vendorCheckOk": "works",
+  "vendorCheckBad": "failed",
+  "vendorSaved": "Saved.",
+  "vendorNothing": "Nothing to save: fill in at least one key.",
+  "vendorChecking": "Checking…"
 }

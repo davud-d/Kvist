@@ -169,6 +169,21 @@ class ModelKey(Base):
     stream: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class VendorKey(Base):
+    """A model vendor's API key as the operator pasted it in the admin panel (vendor_keys.py), sealed with the Vault."""
+
+    __tablename__ = "vendor_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    vendor: Mapped[str] = mapped_column(String(40), unique=True)
+    key_enc: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    last_check_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_check_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_check_message: Mapped[str] = mapped_column(String(120), default="")
+
+
 class ChatGPTLogin(Base):
     """One open "Sign in with ChatGPT": minutes long, used once, kept only until it ends."""
 

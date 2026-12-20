@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from . import (
     account,
     admin,
+    admin_vendors,
     api_keys,
     appauth,
     apple,
@@ -170,6 +171,7 @@ def create_app(
     app.include_router(ledger.router)
     app.include_router(funnel.router)
     app.include_router(admin.router)
+    app.include_router(admin_vendors.router)
     app.include_router(notifications.router)
     app.include_router(exports.router)
     app.include_router(search.router)

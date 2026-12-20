@@ -262,12 +262,92 @@ function peopleSection(me) {
   return box;
 }
 
+const put = (path, body) => api(path, { method: "PUT", body });
+
+function vendorStatus(vendor) {
+  const source = t(`admin.vendorSource${{ panel: "Panel", env: "Env", none: "None" }[vendor.source]}`);
+  const tail = vendor.tail ? ` …${vendor.tail}` : "";
+  if (vendor.check_ok === null) return `${source}${tail}`;
+  const result = vendor.check_ok ? t("admin.vendorCheckOk") : `${t("admin.vendorCheckBad")} (${vendor.check_message})`;
+  return `${source}${tail} · ${t("admin.vendorChecked", { result })}`;
+}
+
+function vendorRow(vendor, inputs, note, apply) {
+  const input = h("input.input", { type: "password", autocomplete: "off", spellcheck: false, maxLength: 500,
+    "aria-label": `${vendor.name}: ${t("admin.vendorKeyLabel")}` });
+  inputs.set(vendor.vendor, input);
+  const run = (job) => async () => {
+    replace(note, t("admin.vendorChecking"));
+    try {
+      await job();
+    } catch (error) {
+      replace(note, errorBox(error));
+    }
+  };
+  const save = run(async () => {
+    if (!input.value.trim()) return replace(note, t("admin.vendorNothing"));
+    apply((await put("/api/admin/vendors", { vendor: vendor.vendor, key: input.value })).vendors);
+  });
+  const check = run(async () => {
+    const result = await post("/api/admin/vendors/check", { vendor: vendor.vendor });
+    const message = `${vendor.name}: ${t(result.ok ? "admin.vendorCheckOk" : "admin.vendorCheckBad")}`;
+    apply((await api("/api/admin/vendors")).vendors, message, true);
+  });
+  const remove = run(async () => apply((await api(`/api/admin/vendors/${vendor.vendor}`, { method: "DELETE" })).vendors));
+  return h("li.stack", {},
+    h("div.spread", {}, h("b", {}, vendor.name), h("span.small.dim", {}, vendorStatus(vendor))),
+    h("div.row", {}, input,
+      h("button.btn", { type: "button", text: t("admin.vendorSave"), onclick: save }),
+      vendor.has_key ? h("button.btn.ghost", { type: "button", text: t("admin.vendorCheck"), onclick: check }) : null,
+      vendor.source === "panel" ? h("button.btn.ghost", { type: "button", text: t("admin.vendorDelete"), onclick: remove }) : null));
+}
+
+function vendorsSection() {
+  const box = h("section.card.stack", { "aria-labelledby": "vendors-title" });
+  const note = h("div", { "aria-live": "polite" });
+  let inputs = new Map();
+  const saveAll = async () => {
+    const keys = {};
+    for (const [vendor, input] of inputs) if (input.value.trim()) keys[vendor] = input.value;
+    if (!Object.keys(keys).length) return replace(note, t("admin.vendorNothing"));
+    try {
+      draw((await put("/api/admin/vendors/all", { keys })).vendors, t("admin.vendorSaved"));
+    } catch (error) {
+      replace(note, errorBox(error));
+    }
+  };
+  // A check redraws the rows too; what is typed and not saved yet must survive it.
+  function draw(vendors, message = "", keepTyped = false) {
+    const typed = keepTyped ? new Map([...inputs].map(([vendor, input]) => [vendor, input.value])) : new Map();
+    inputs = new Map();
+    replace(note, message);
+    replace(box,
+      h("h2.h3", { id: "vendors-title" }, t("admin.vendorsTitle")),
+      h("p.small.dim", {}, t("admin.vendorsHint")),
+      h("ul.list", {}, vendors.map((vendor) => vendorRow(vendor, inputs, note, draw))),
+      h("div", {}, h("button.btn", { type: "button", text: t("admin.vendorSaveAll"), onclick: saveAll })),
+      note);
+    for (const [vendor, value] of typed) inputs.get(vendor).value = value;
+  }
+  const load = async () => {
+    replace(box, skeleton(4));
+    try {
+      draw((await api("/api/admin/vendors")).vendors);
+    } catch (error) {
+      replace(box, errorBox(error, load));
+    }
+  };
+  load();
+  return box;
+}
+
 export async function adminScreen(root, { me }) {
   const load = async () => {
     const [funnel, disputes] = await Promise.all([api("/api/admin/funnel"), api("/api/admin/disputes")]);
     replace(root, h("div.stack-lg", {},
       h("h1.h2", {}, t("admin.title")),
       peopleSection(me),
+      vendorsSection(),
       h("section.card", {}, h("h2.h3", {}, t("admin.funnel")),
         h("div.table-scroll", {}, h("table.plans", {},
           h("thead", {}, h("tr", {}, [t("admin.step"), t("admin.people"), t("admin.fromPrevious")]
