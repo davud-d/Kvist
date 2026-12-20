@@ -17,6 +17,14 @@ function renderMarkdown(text) {
   })
 }
 
+// A command shows why it runs; any other call is its name and what it touches.
+function stepLine(tool, lang) {
+  if (tool.purpose) return tool.purpose
+  const name = (tool.name && (tool.name[lang] || tool.name.en)) || ""
+  const label = tool.skill ? `${tool.skill[lang] || tool.skill.en} · ${name}` : name
+  return tool.target ? `${label} ${tool.target}` : label
+}
+
 /**
  * Turn `--session-op history` events into display items for the read-only chat.
  *
@@ -25,7 +33,7 @@ function renderMarkdown(text) {
  * shown. An answer that repeats the previous one (a streamed reply followed by
  * its `final`) is shown once.
  */
-function buildTranscript(entries) {
+function buildTranscript(entries, lang = "en") {
   const items = []
   let lastAnswer = ""
   const answer = (text) => {
@@ -40,7 +48,8 @@ function buildTranscript(entries) {
         break
       case "step":
         answer(event.user_message)
-        items.push({ kind: "step", text: event.action_description || event.action_type })
+        // A step without `tool` is only the model's words, already shown above.
+        if (event.tool) items.push({ kind: "step", text: stepLine(event.tool, lang) })
         break
       case "action_result":
         if (!event.ok) items.push({ kind: "error", text: event.summary })

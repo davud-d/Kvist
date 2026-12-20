@@ -1,10 +1,9 @@
 import { state } from '/assets/state/store.js';
 import { $, el, showOverlay, hideOverlay } from '/assets/utils/ui.js';
 import { appear } from '/assets/utils/motion.js';
-import { TOOL_NAMES } from '/assets/features/blocks.js';
+import { toolLabel } from '/assets/features/format.js';
 export const actionLabel = event => {
-    const names = Object.hasOwn(TOOL_NAMES, event.action_type) ? TOOL_NAMES[event.action_type] : null;
-    return (event.type === 'action_result' ? names?.done : names?.doing) || ({ turn_end: event.stopped_by_user ? 'Agent stopped' : 'Turn finished', input_request: 'Waiting for your input', error: 'An error occurred', agent_process_exited: 'Agent stopped' }[event.type] || 'Agent activity');
+    return toolLabel(event) || ({ turn_end: event.stopped_by_user ? 'Agent stopped' : 'Turn finished', input_request: 'Waiting for your input', error: 'An error occurred', agent_process_exited: 'Agent stopped' }[event.type] || 'Agent activity');
 };
 // The header's own buttons (Files, Diff, Terminal) mark the view that is open; the other tabs mark none of them.
 function markOpen(tab) {
@@ -76,7 +75,7 @@ export function renderInspector() {
     else if (tab === 'files') {
         const files = new Map();
         for (const event of state.events) {
-            const args = event.action_args || {}, paths = [event.path, args.path, ...(Array.isArray(args.paths) ? args.paths : [])].filter(p => typeof p === 'string');
+            const input = event.tool?.input || {}, paths = [event.path, input.path, ...(Array.isArray(input.paths) ? input.paths : [])].filter(p => typeof p === 'string');
             for (const path of paths)
                 files.set(path, event.output || files.get(path) || '');
         }
@@ -102,8 +101,8 @@ export function renderInspector() {
             pagedLines(target, state.diffReport || 'No changes reported for this session.', true);
     }
     else if (tab === 'terminal') {
-        const results = state.events.filter(e => e.action_type === 'run_shell' || e.type === 'action_output');
-        const output = results.map(e => e.output || e.action_args?.command || e.summary).filter(Boolean).join('\n\n');
+        const results = state.events.filter(e => e.tool?.kind === 'terminal' || e.type === 'action_output');
+        const output = results.map(e => e.output || e.tool?.input?.command || e.summary).filter(Boolean).join('\n\n');
         target.append(el('p', '', 'Command output, read-only'));
         if (output)
             pagedLines(target, output);

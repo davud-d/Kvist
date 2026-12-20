@@ -14,17 +14,19 @@ export function formatDuration(seconds) {
     return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, '0')}s`;
 }
 
-// argv arrives as a list; a comma-joined default toString is not a command.
-const TARGET_KEYS = ['path', 'command', 'query', 'pattern', 'url', 'dir', 'directory'];
-function rawTarget({ actionType, args = {}, path }) {
-    if (actionType === 'git_status') return 'git status';
-    if (actionType === 'git_diff') return `git diff ${args.path || ''}`.trim();
-    for (const key of TARGET_KEYS) {
-        const value = args[key];
-        if (typeof value === 'string' && value) return value;
-        if (Array.isArray(value) && value.length) return value.map(String).join(' ');
-    }
-    if (Array.isArray(args.paths) && args.paths.length) return args.paths.map(String).join(', ');
+// The row's label as the core names it for the person: `name`, and for a skill `skill · name`. A frontend
+// never builds a name of its own (docs/TOOL_VIEW.md).
+const say = (text, lang) => (text && (text[lang] || text.en)) || '';
+export function toolLabel(call, lang = 'en') {
+    const tool = call.tool;
+    if (!tool) return '';
+    const name = say(tool.name, lang);
+    return tool.skill ? `${say(tool.skill, lang)} · ${name}` : name;
+}
+
+// What the call touches; an action_result without its step still knows the file it changed.
+function rawTarget({ tool, path }) {
+    if (tool?.target) return tool.target;
     return typeof path === 'string' ? path : '';
 }
 

@@ -8,6 +8,7 @@
 // PLAYWRIGHT_MODULE=... CHROMIUM_EXECUTABLE=... KVIST_WEB_URL=http://127.0.0.1:PORT node .../motion-metrics.mjs
 import { mkdir, writeFile } from 'node:fs/promises';
 import { browser, open, emit, journal, records, session, toolJournal, frames, sleep, median } from './app-mock.mjs';
+import { toolOf, toolRef } from './tool-view.mjs';
 
 const out = process.env.KVIST_SHOTS || '/tmp/kvist-shots/5c';
 await mkdir(out, { recursive: true });
@@ -65,11 +66,11 @@ const FLOWS = {
         await sleep(500);
     },
     'tool row and group': async (page, model) => {
-        await burst(page, 's1', [{ type: 'step', step: 1, call_id: 'x1', action_type: 'read_file', action_args: { path: 'src/a.ts' } }], model);
+        await burst(page, 's1', [{ type: 'step', step: 1, call_id: 'x1', tool: toolOf('read_file', { path: 'src/a.ts' }) }], model);
         await sleep(300);
-        await burst(page, 's1', [{ type: 'action_result', step: 1, call_id: 'x1', action_type: 'read_file', ok: true, output: 'export const a = 1;', summary: '1 line' }], model);
+        await burst(page, 's1', [{ type: 'action_result', step: 1, call_id: 'x1', tool: toolRef('read_file'), ok: true, output: 'export const a = 1;', summary: '1 line' }], model);
         await sleep(300);
-        const calls = [2, 3, 4].flatMap(n => [{ type: 'step', step: n, call_id: `x${n}`, batch_id: 'g1', action_type: 'run_shell', action_args: { command: `npm test -- ${n}` } }, { type: 'action_result', step: n, call_id: `x${n}`, batch_id: 'g1', action_type: 'run_shell', ok: true, exit_code: 0, output: 'PASS\n3 tests', summary: 'ok' }]);
+        const calls = [2, 3, 4].flatMap(n => [{ type: 'step', step: n, call_id: `x${n}`, batch_id: 'g1', tool: toolOf('run_shell', { command: `npm test -- ${n}` }) }, { type: 'action_result', step: n, call_id: `x${n}`, batch_id: 'g1', tool: toolRef('run_shell'), ok: true, exit_code: 0, output: 'PASS\n3 tests', summary: 'ok' }]);
         await burst(page, 's1', calls, model);
         await sleep(700);
     },

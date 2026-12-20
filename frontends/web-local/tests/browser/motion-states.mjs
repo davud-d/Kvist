@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { browser, open, openTab, emit, journal, records, session, toolJournal, frames, sleep, NOTICE } from './app-mock.mjs';
+import { toolOf, toolRef } from './tool-view.mjs';
 
 const shots = process.env.KVIST_SHOTS || '/tmp/kvist-shots/5c';
 await mkdir(shots, { recursive: true });
@@ -305,7 +306,7 @@ try {
         assert.equal(seen.filter(a => /message user/.test(a.cls)).length, 1);
         assert.match(user.from, /translateY\(4px\)/);
         await sleep(200);
-        await record([{ type: 'step', step: 1, call_id: 'a1', action_type: 'read_file', action_args: { path: 'a.ts' } }, { type: 'action_result', step: 1, call_id: 'a1', action_type: 'read_file', ok: true, output: 'x', summary: 'x' }], 1);
+        await record([{ type: 'step', step: 1, call_id: 'a1', tool: toolOf('read_file', { path: 'a.ts' }) }, { type: 'action_result', step: 1, call_id: 'a1', tool: toolRef('read_file'), ok: true, output: 'x', summary: 'x' }], 1);
         seen = await seenAnimations();
         assert(seen.some(a => /tool-block/.test(a.cls)), 'a tool row appears');
         assert(seen.every(a => a.properties.join() === 'opacity'), `agent blocks: opacity only (${JSON.stringify(seen)})`);

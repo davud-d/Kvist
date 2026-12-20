@@ -1,7 +1,6 @@
 import { el, markdown } from '/assets/utils/ui.js';
-import { TOOL_NAMES } from '/assets/features/blocks.js';
-import { callSeconds, formatDuration, isDenied, toolStatus, toolTarget } from '/assets/features/format.js';
-import { t } from './i18n.js';
+import { callSeconds, formatDuration, isDenied, toolLabel, toolStatus, toolTarget } from '/assets/features/format.js';
+import { lang, t } from './i18n.js';
 
 // Draws the blocks of the reducer into the phone's conversation. A row is made once per block and redrawn
 // only when its block object changed: the reducer replaces an object whenever it changes it. What the
@@ -43,7 +42,7 @@ function drawReasoning(feed, row, block) {
 
 function callRow(feed, call) {
     const status = toolStatus(call);
-    const name = TOOL_NAMES[call.actionType]?.label || call.actionType;
+    const name = toolLabel(call, lang);
     const open = feed.open.has(call.key);
     const head = el('button', 'call-head');
     head.type = 'button';

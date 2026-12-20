@@ -10,30 +10,6 @@
 // stream.reset, agent.*, connection.* and the synthetic client.input_answered, client.inputs_closed,
 // client.session_closed and client.user_* (below, before HANDLERS).
 
-// One name table for tools. `label` is the short row name, `doing`/`done` the activity wording.
-const NAMES = {
-    read_file: ['Read', 'Reading a file'], read_multiple_files: ['Read', 'Reading files'],
-    write_file: ['Edit', 'Writing a file'], append_file: ['Edit', 'Updating a file'],
-    replace_in_file: ['Edit', 'Editing a file'], delete_file: ['Delete', 'Deleting a file'],
-    list_dir: ['List', 'Browsing files'], list_tree: ['List', 'Browsing workspace'],
-    find_files: ['Search', 'Finding files'], search_code: ['Search', 'Searching code'],
-    git_status: ['Bash', 'Checking repository'], git_diff: ['Bash', 'Reviewing changes'],
-    run_shell: ['Bash', 'Running a command', 'Command finished'],
-    web_search: ['Search the web', 'Searching the web'], fetch_url: ['Fetch', 'Reading a web page'],
-    delegate_task: ['Task', 'Delegating work'],
-    job_output: ['Job output', 'Reading a background job'], job_stop: ['Stop job', 'Stopping a background job'],
-    // Not an action of the model: a job is a row of its own (jobStarted below).
-    background_job: ['Background', 'Running in the background', 'Background job ended'],
-    offer_plan: ['Plan'], propose_plan: ['Plan'], end_session: ['Close session'],
-    final_answer: [undefined, 'Preparing response'], report_to_user: [undefined, 'Preparing report'],
-    refuse: [undefined, 'Task declined'],
-};
-export const TOOL_NAMES = Object.freeze(Object.fromEntries(Object.entries(NAMES).map(([type, [label, doing, done]]) => [
-    type, Object.freeze({ ...(label && { label }), ...(doing && { doing }), done: done || doing }),
-])));
-
-// An answer of its own follows these, so a call row would only repeat it (session.js:59).
-const TERMINAL_ACTIONS = new Set(['final_answer', 'report_to_user', 'refuse']);
 // Live envelopes the client reduces itself: everything transient, plus stream_start and reasoning_* (the
 // journal writes a thought only when it ends, so without the live copy there is no "thinking" row while it
 // streams) and hello. Every other durable event reaches the feed through the journal, whose seq deduplicates
@@ -158,8 +134,8 @@ function streamReset(s) {
 // Tool calls. frontend_protocol.py:121-136 (step), :338-359 (action_result), :378-389 (action_output)
 const callKey = e => e.call_id || `step:${e.step}`;
 const newCall = e => ({
-    key: callKey(e), callId: e.call_id || '', step: e.step, actionType: e.action_type, args: e.action_args || {},
-    description: e.action_description || '', userMessage: e.user_message || '', status: 'running', ok: null,
+    key: callKey(e), callId: e.call_id || '', step: e.step, tool: null, job: false,
+    userMessage: e.user_message || '', status: 'running', ok: null,
     output: '', summary: '', exitCode: null, path: null, firstLine: null, startedAt: null, endedAt: null,
 });
 // The envelope ts when it is a time: the journal writes 0.0 for a record whose ts it could not parse.
@@ -177,16 +153,15 @@ function upsertCall(s, e, change) {
     }
     return reg(next, 'calls', key, id);
 }
-const step = (s, e, env) => TERMINAL_ACTIONS.has(e.action_type) ? s : upsertCall(s, e, c => ({
-    ...c, actionType: e.action_type, args: e.action_args || c.args,
-    description: e.action_description || c.description, userMessage: e.user_message || c.userMessage,
+// A step without `tool` is the model's words only (docs/TOOL_VIEW.md): no card.
+const step = (s, e, env) => !e.tool ? s : upsertCall(s, e, c => ({
+    ...c, tool: e.tool, userMessage: e.user_message || c.userMessage,
     startedAt: c.startedAt ?? stamp(env),
 }));
 const actionResult = (s, e, env) => {
-    if (TERMINAL_ACTIONS.has(e.action_type)) return s;
     const code = num(e.exit_code), failed = e.ok === false || (code !== null && code !== 0);
     return upsertCall(s, e, c => ({
-        ...c, actionType: e.action_type || c.actionType, status: failed ? 'failed' : 'ok', ok: e.ok ?? null,
+        ...c, tool: c.tool || e.tool || null, status: failed ? 'failed' : 'ok', ok: e.ok ?? null,
         output: e.output || '', summary: e.summary || '', exitCode: code, path: e.path ?? null, firstLine: num(e.first_line),
         endedAt: stamp(env),
     }));
@@ -199,8 +174,19 @@ const actionOutput = (s, e) => !look(s, 'calls', callKey(e)) ? s
 // so the feed draws it like any command. The live and the journal copy of job_started/job_finished both
 // arrive (LIVE_DURABLE) and the second changes nothing; job_output is live-only, a snapshot of the tail.
 const jobCall = e => ({ call_id: `job:${e.job_id}` });
+// A job has no `tool` of its own; it is a terminal call, drawn like the command that started it.
+// A job is named by the core on the call that started it (docs/TOOL_VIEW.md); a frontend names nothing itself.
+// When that call is not in the feed (a history page that starts later), the job shows its command alone.
+function jobTool(s, e) {
+    const id = typeof e.call_id === 'string' && look(s, 'calls', e.call_id);
+    const started = id && s.blocks[at(s, id)].calls.find(c => c.key === e.call_id);
+    if (started && started.tool) return started.tool;
+    const command = (e.command || []).join(' ');
+    return { kind: 'terminal', name: { en: '', ru: '' }, target: command, ...(e.purpose && { purpose: e.purpose }),
+             input: { command, background: true } };
+}
 const jobStarted = (s, e, env) => typeof e.job_id !== 'string' ? s : upsertCall(s, jobCall(e), c => (c.status !== 'running' ? c : {
-    ...c, actionType: 'background_job', args: { command: e.command || [] }, description: e.purpose || '',
+    ...c, tool: jobTool(s, e), job: true,
     startedAt: c.startedAt ?? stamp(env),
 }));
 const jobOutput = (s, e) => !look(s, 'calls', `job:${e.job_id}`) ? s
@@ -210,7 +196,7 @@ const jobFinished = (s, e, env) => {
     if (typeof e.job_id !== 'string') return s;
     const code = num(e.exit_code), failed = e.status === 'timed_out' || (e.status === 'exited' && code !== 0);
     return upsertCall(s, jobCall(e), c => (c.status !== 'running' ? c : {
-        ...c, actionType: 'background_job', status: failed ? 'failed' : 'ok', ok: !failed, output: e.output || '',
+        ...c, job: true, status: failed ? 'failed' : 'ok', ok: !failed, output: e.output || '',
         summary: JOB_SUMMARY[e.status] || '', exitCode: code, endedAt: stamp(env),
     }));
 };

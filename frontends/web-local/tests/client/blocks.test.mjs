@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialState, reduce, reducesLive, TOOL_NAMES } from '../../kvist_web/client/features/blocks.js';
+import { initialState, reduce, reducesLive } from '../../kvist_web/client/features/blocks.js';
 
 // Fixtures follow the to_dict() output of kernel/protocol/frontend_protocol.py (class line in each comment).
 const env = (event, seq, ts) => ({ ...(seq != null && { seq }), ...(ts != null && { ts }), event });
@@ -27,13 +27,20 @@ const reasoningStart = id => ({ type: 'reasoning_start', stream_id: id });
 const reasoningChunk = (id, text, append) => ({ type: 'reasoning_chunk', stream_id: id, text, ...(append !== undefined && { append }) });
 const reasoningCommit = (id, seconds) => ({ type: 'reasoning_commit', stream_id: id, duration_seconds: seconds });
 // frontend_protocol.py:121 StepEvent
-const step = (n, call_id, action_type, action_args = {}, batch_id = '') => ({
-    type: 'step', step: n, plan_step: 'inspect', thought: '', user_message: '', action_type, action_args,
-    reasoning_seconds: 0, action_description: '', call_id, batch_id,
+// What the core's tool view makes of a few actions (docs/TOOL_VIEW.md); `input` is the call's data.
+const NAMES = { read: 'Read file', terminal: 'Terminal', list: 'List folder', git: 'Git status' };
+const KIND = { read_file: 'read', run_shell: 'terminal', list_dir: 'list', git_status: 'git' };
+const toolOf = (type, args = {}) => {
+    const kind = KIND[type], input = { ...args, ...(Array.isArray(args.command) && { command: args.command.join(' ') }) };
+    return { kind, name: { en: NAMES[kind], ru: NAMES[kind] }, target: input.path || input.command || '', input };
+};
+const step = (n, call_id, type, args = {}, batch_id = '') => ({
+    type: 'step', step: n, plan_step: 'inspect', thought: '', user_message: '', tool: toolOf(type, args),
+    reasoning_seconds: 0, call_id, batch_id,
 });
 // frontend_protocol.py:338 ActionResultEvent
-const result = (n, call_id, action_type, extra = {}) => ({
-    type: 'action_result', step: n, action_type, ok: true, summary: 'done', output: '', exit_code: null,
+const result = (n, call_id, type, extra = {}) => ({
+    type: 'action_result', step: n, tool: { kind: KIND[type], name: { en: NAMES[KIND[type]], ru: NAMES[KIND[type]] } }, ok: true, summary: 'done', output: '', exit_code: null,
     path: null, first_line: null, call_id, batch_id: '', ...extra,
 });
 // frontend_protocol.py:378 ActionOutputEvent
@@ -110,7 +117,7 @@ test('reasoning journal triple (start, snapshot, commit) builds one finished blo
 test('tool: step opens, result completes, output snapshots replace, linked by call_id', () => {
     let s = fold([env(step(1, 'c1', 'run_shell', { command: ['ls'] }))]);
     const call = () => s.blocks[0].calls[0];
-    assert.deepEqual([s.blocks.length, call().status, call().args], [1, 'running', { command: ['ls'] }]);
+    assert.deepEqual([s.blocks.length, call().status, call().tool.input], [1, 'running', { command: 'ls' }]);
     s = fold([env(output(1, 'c1', 'a')), env(output(1, 'c1', 'a\nb'))], s);
     assert.equal(call().output, 'a\nb');
     s = fold([env(result(1, 'c1', 'run_shell', { output: 'a\nb\nc', exit_code: 0 }))], s);
@@ -130,9 +137,15 @@ test('tool: failure by ok=false or non-zero exit; result alone opens a call; ste
     assert.equal(s.blocks.length, 3);
 });
 
-test('tool: terminal actions never get a row', () => {
-    const s = fold(['final_answer', 'report_to_user', 'refuse'].flatMap((t, i) => [env(step(i, `c${i}`, t)), env(result(i, `c${i}`, t))]));
-    assert.equal(s.blocks.length, 0);
+test('a step without tool is the model\'s words only: no row', () => {
+    const words = { type: 'step', step: 1, plan_step: 'inspect', thought: '', user_message: 'All done.', call_id: 'c1', batch_id: '' };
+    assert.equal(fold([env(words)]).blocks.length, 0);
+});
+
+test('a skill call keeps its skill, name and target for the row', () => {
+    const tool = { kind: 'skill', name: { en: 'Open page', ru: 'Открытие страницы' }, skill: { en: 'Browser', ru: 'Браузер' }, target: 'https://a.b', input: {} };
+    const s = fold([env({ ...step(1, 'c1', 'read_file'), tool })]);
+    assert.deepEqual(s.blocks[0].calls[0].tool, tool);
 });
 
 test('batch_id groups calls into one block; other batches and unbatched calls stay apart', () => {
@@ -384,14 +397,6 @@ test('a deeply frozen state is never mutated, at any step of any scenario', () =
     }
 });
 
-test('TOOL_NAMES merges the row labels and the activity wording', () => {
-    assert.deepEqual({ ...TOOL_NAMES.run_shell }, { label: 'Bash', doing: 'Running a command', done: 'Command finished' });
-    assert.deepEqual({ ...TOOL_NAMES.read_multiple_files }, { label: 'Read', doing: 'Reading files', done: 'Reading files' });
-    assert.equal(TOOL_NAMES.web_search.label, 'Search the web');
-    assert.equal(TOOL_NAMES.final_answer.doing, 'Preparing response');
-    assert.ok(Object.isFrozen(TOOL_NAMES) && Object.isFrozen(TOOL_NAMES.run_shell));
-});
-
 // Local copy of a sent message (blocks.js, before HANDLERS)
 const sent = (local_id, text) => env({ type: 'client.user_sent', local_id, text });
 
@@ -456,7 +461,7 @@ test('a background job is one running tool row whose output is replaced by each 
     let s = fold([env(jobStarted('j1'), null, 1000), env(jobOutput('j1', 'a')), env(jobOutput('j1', 'a\nb'))]);
     assert.deepEqual(kinds(s), ['tool']);
     const call = s.blocks[0].calls[0];
-    assert.deepEqual([call.actionType, call.status, call.output, call.args.command], ['background_job', 'running', 'a\nb', ['npm', 'run', 'dev']]);
+    assert.deepEqual([call.job, call.tool.kind, call.status, call.output, call.tool.target, call.tool.purpose], [true, 'terminal', 'running', 'a\nb', 'npm run dev', 'dev server']);
     s = fold([env(jobFinished('j1', 'exited', 0, 'a\nb\ndone'), null, 1005)], s);
     const ended = s.blocks[0].calls[0];
     assert.deepEqual([ended.status, ended.output, ended.exitCode, ended.endedAt], ['ok', 'a\nb\ndone', 0, 1005]);

@@ -1,7 +1,6 @@
 import { chevron, el, fold, markdown } from '/assets/utils/ui.js';
 import { appear, canAnimate } from '/assets/utils/motion.js';
-import { TOOL_NAMES } from '/assets/features/blocks.js';
-import { callSeconds, formatDuration, groupStatus, isDenied, toolStatus, toolTarget } from '/assets/features/format.js';
+import { callSeconds, formatDuration, groupStatus, isDenied, toolLabel, toolStatus, toolTarget } from '/assets/features/format.js';
 
 // Draws the blocks of a reducer state into one container. A row is created once per block and redrawn only
 // when its block object is not the one drawn last: the reducer replaces an object whenever it changes it, so
@@ -131,8 +130,6 @@ function durationText(seconds, failed) {
     return formatDuration(seconds);
 }
 
-const callName = call => TOOL_NAMES[call.actionType]?.label || call.actionType;
-
 // A call row starts static (no chevron, not focusable, not clickable); drawCall turns it into a details
 // row once the call has an output or a summary to show.
 function callRow(feed, key) {
@@ -157,7 +154,9 @@ function callRow(feed, key) {
 function drawCall(feed, row, call) {
     const state = toolStatus(call), running = state === 'running', failed = state === 'failed';
     const seconds = callSeconds(call);
-    row.label.textContent = callName(call);
+    row.label.textContent = toolLabel(call);
+    // Why a command runs, in the conversation's language.
+    row.label.title = call.tool?.purpose || '';
     // A path shows its directory cut from the left and its file whole; any other target is cut from the end.
     const { dir, name, full } = toolTarget(call);
     row.dirText.textContent = dir;
@@ -179,7 +178,7 @@ function drawCall(feed, row, call) {
         else row.chevron.remove();
     }
     // A running job shows its output tail without a click; that is what it is for.
-    const jobTail = running && call.actionType === 'background_job' && call.output !== '';
+    const jobTail = running && call.job && call.output !== '';
     applyOpen(feed, row.key, row, (failed && call.output !== '') || jobTail);
 }
 
@@ -205,7 +204,7 @@ function groupParts(feed, row) {
 function drawGroupHeader(group, calls, failed) {
     group.label.textContent = `${calls.length} calls`;
     if (failed) group.label.append(', ', el('span', 'tool-failed-count', `${failed} failed`));
-    const names = Array.from(new Set(calls.map(callName))).join(', ');
+    const names = Array.from(new Set(calls.map(call => toolLabel(call)))).join(', ');
     group.names.textContent = names;
     group.target.title = names;
 }

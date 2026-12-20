@@ -91,12 +91,18 @@
     "plan_step": "inspect",
     "thought": "",
     "user_message": "Looking at the notes.",
-    "action_type": "read_file",
-    "action_args": {
-     "path": "notes.txt"
+    "tool": {
+     "kind": "read",
+     "name": {
+      "en": "Read file",
+      "ru": "Чтение файла"
+     },
+     "target": "notes.txt",
+     "input": {
+      "path": "notes.txt"
+     }
     },
     "reasoning_seconds": 0,
-    "action_description": "reads notes.txt",
     "call_id": "call_203415dd2dca",
     "batch_id": "326b978eb372"
    }
@@ -108,7 +114,13 @@
    "event": {
     "type": "action_result",
     "step": 1,
-    "action_type": "read_file",
+    "tool": {
+     "kind": "read",
+     "name": {
+      "en": "Read file",
+      "ru": "Чтение файла"
+     }
+    },
     "ok": true,
     "summary": "Read 2 lines",
     "output": "",
@@ -129,15 +141,18 @@
     "plan_step": "inspect",
     "thought": "",
     "user_message": "",
-    "action_type": "run_shell",
-    "action_args": {
-     "command": [
-      "echo",
-      "fixture-output"
-     ]
+    "tool": {
+     "kind": "terminal",
+     "name": {
+      "en": "Terminal",
+      "ru": "Терминал"
+     },
+     "target": "echo fixture-output",
+     "input": {
+      "command": "echo fixture-output"
+     }
     },
     "reasoning_seconds": 0,
-    "action_description": "runs echo fixture-output",
     "call_id": "call_b01c55575fc5",
     "batch_id": "326b978eb372"
    }
@@ -149,7 +164,13 @@
    "event": {
     "type": "action_result",
     "step": 2,
-    "action_type": "run_shell",
+    "tool": {
+     "kind": "terminal",
+     "name": {
+      "en": "Terminal",
+      "ru": "Терминал"
+     }
+    },
     "ok": true,
     "summary": "Command exited with code 0",
     "output": "fixture-output",
@@ -170,13 +191,7 @@
     "plan_step": "done",
     "thought": "",
     "user_message": "Done.",
-    "action_type": "final_answer",
-    "action_args": {
-     "message": "The notes file says: fixture notes.",
-     "outcome": "no_change_needed"
-    },
     "reasoning_seconds": 0,
-    "action_description": "answers",
     "call_id": "call_aa6d6eb055c9",
     "batch_id": "0edcb20b38ca"
    }

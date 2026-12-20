@@ -42,7 +42,7 @@ test('blocks from the complete live stream equal blocks from the history of the 
     assert.deepEqual(history.blocks.map(b => b.kind), ['user', 'text', 'user', 'tool', 'text']);
     // the batch of two calls is one block with the shell output from the result
     const tool = history.blocks.find(b => b.kind === 'tool');
-    assert.deepEqual(tool.calls.map(c => [c.actionType, c.status]), [['read_file', 'ok'], ['run_shell', 'ok']]);
+    assert.deepEqual(tool.calls.map(c => [c.tool.kind, c.status]), [['read', 'ok'], ['terminal', 'ok']]);
     assert.equal(tool.calls[1].output, 'fixture-output');
 });
 

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
 import { fixture } from './fixtures.mjs';
+import { toolOf, toolRef } from './tool-view.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || process.argv[2] || 'playwright');
 const base = process.env.KVIST_WEB_URL || 'http://127.0.0.1:9672';
 const shots = process.env.KVIST_SHOTS || '/tmp/kvist-shots/3e';
@@ -52,8 +53,8 @@ const T0 = 1780000000;
 let seq = 0;
 const rec = (event, ts = T0) => ({ seq: ++seq, ts, event });
 const user = (text, ts) => rec({ type: 'user', text }, ts);
-const step = (n, call_id, action_type, action_args, batch_id = '', ts) => rec({ type: 'step', step: n, plan_step: 'inspect', thought: '', user_message: '', action_type, action_args, reasoning_seconds: 0, action_description: '', call_id, batch_id }, ts);
-const result = (n, call_id, action_type, extra = {}, ts) => rec({ type: 'action_result', step: n, action_type, ok: true, summary: '', output: '', exit_code: null, path: null, first_line: null, call_id, batch_id: '', ...extra }, ts);
+const step = (n, call_id, action_type, action_args, batch_id = '', ts) => rec({ type: 'step', step: n, plan_step: 'inspect', thought: '', user_message: '', tool: toolOf(action_type, action_args), reasoning_seconds: 0, call_id, batch_id }, ts);
+const result = (n, call_id, action_type, extra = {}, ts) => rec({ type: 'action_result', step: n, tool: toolRef(action_type), ok: true, summary: '', output: '', exit_code: null, path: null, first_line: null, call_id, batch_id: '', ...extra }, ts);
 const turnEnd = ts => rec({ type: 'turn_end' }, ts);
 const LONG_PATH = `src/${'very-long-directory-name/'.repeat(8)}module.ts`;
 const OUTPUT = Array.from({ length: 60 }, (_, i) => `line ${i + 1}: test output`).join('\n');
@@ -172,7 +173,7 @@ try {
         assert.deepEqual(await rows(), ['message user', 'tool-block']);
         const row = page.locator('.tool').first();
         assert(await row.evaluate(n => n.classList.contains('tool-running')));
-        assert.equal(await page.locator('.tool-label').textContent(), 'Bash');
+        assert.equal(await page.locator('.tool-label').textContent(), 'Terminal');
         assert.equal(await page.locator('.tool-target').textContent(), 'npm test');
         assert.equal(await page.locator('.tool-time').textContent(), '');
         const ring = await page.locator('.tool summary').first().evaluate(n => { const s = getComputedStyle(n, '::before'); return { animation: s.animationName, w: s.width, h: s.height, radius: s.borderTopLeftRadius, border: s.borderTopWidth }; });
@@ -332,7 +333,7 @@ try {
         assert.equal(await page.locator('.tool-group > summary .tool-label').textContent(), '3 calls');
         assert.equal(await colorOf('.tool-group > summary .tool-label'), await token('text-2'));
         assert.equal(await page.locator('.tool-group > summary .tool-label').evaluate(n => getComputedStyle(n).fontWeight), '400');
-        assert.equal(await page.locator('.tool-group > summary .tool-text').textContent(), 'Read, Search, Bash');
+        assert.equal(await page.locator('.tool-group > summary .tool-text').textContent(), 'Read file, Search in files, Terminal');
         assert.equal(await colorOf('.tool-group > summary .tool-text'), await token('text-3'));
         const turn = () => page.locator('.tool-group > summary > .chevron').evaluate(n => getComputedStyle(n).transform);
         assert.equal(await turn(), 'none');
@@ -349,7 +350,7 @@ try {
 
     await check('group header: the same names are listed once, a long list is cut with an ellipsis, the full list is the title', async () => {
         await show('group-many-names');
-        const names = 'Read, List, Search, Bash, Search the web, Fetch, Task, Edit';
+        const names = 'Read file, Folder contents, Search in files, Terminal, Web search, Read web page, Handoff note, Write file, Find files, Read files, Git status';
         assert.equal(await page.locator('.tool-group > summary .tool-label').textContent(), '11 calls');
         assert.equal(await page.locator('.tool-group > summary .tool-text').textContent(), names);
         assert.equal(await page.locator('.tool-group > summary .tool-target').getAttribute('title'), names);
@@ -366,7 +367,7 @@ try {
         assert.equal(await page.locator('.tool-failed-count').textContent(), '1 failed');
         assert.equal(await colorOf('.tool-failed-count'), await token('err'));
         assert.equal(await colorOf('.tool-group > summary .tool-label'), await token('text-2'), 'the rest of the text stays --text-2');
-        assert.equal(await page.locator('.tool-group > summary .tool-text').textContent(), 'Read, Search, Bash', 'Read is listed once');
+        assert.equal(await page.locator('.tool-group > summary .tool-text').textContent(), 'Read file, Search in files, Terminal', 'a name is listed once');
         assert.equal(await page.locator('.tool-group').evaluate(n => getComputedStyle(n.querySelector('summary'), '::before').content), '"✕"');
         assert.equal(await page.locator('.tool-group').evaluate(n => n.open), true, 'a failed group is open');
         assert.equal(await page.locator('.tool-group > summary .tool-time').textContent(), '1s', 'a failed group shows its time under 2s (1.5s, floored by formatDuration)');

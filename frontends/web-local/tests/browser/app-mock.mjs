@@ -2,6 +2,7 @@
 // and motion-metrics.mjs. The asset server is real (KVIST_WEB_URL); /api/v1 is answered here from a model that
 // the scenario can change while the page runs (a session closing, a journal growing, a delay on every request).
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || process.argv[2] || 'playwright');
+import { toolOf, toolRef } from './tool-view.mjs';
 export const base = process.env.KVIST_WEB_URL || 'http://127.0.0.1:9672';
 export const WORKSPACE = '/work/Kvist';
 export const browser = await chromium.launch({ headless: true, ...((process.env.CHROMIUM_EXECUTABLE || process.argv[3]) ? { executablePath: process.env.CHROMIUM_EXECUTABLE || process.argv[3] } : {}) });
@@ -31,9 +32,9 @@ export function toolJournal(count = 300) {
             const lines = (id * 7) % 31, failed = id % 7 === 3, shell = id % 3 === 0;
             const output = Array.from({ length: lines }, (_, i) => `line ${i} of call ${id}: ${'x'.repeat(10 + ((i * 13 + id) % 60))}`).join('\n');
             const args = shell ? { command: `npm test -- ${id}` } : { path: `src/module-${id}/index.ts` };
-            const action_type = shell ? 'run_shell' : 'read_file';
-            events.push({ type: 'step', step: id + 1, call_id: `c${id}`, batch_id: batchId, action_type, action_args: args });
-            events.push({ type: 'action_result', step: id + 1, call_id: `c${id}`, batch_id: batchId, action_type, ok: !failed, exit_code: failed ? 1 : 0, output, summary: `${lines} lines` });
+            const type = shell ? 'run_shell' : 'read_file';
+            events.push({ type: 'step', step: id + 1, call_id: `c${id}`, batch_id: batchId, tool: toolOf(type, args) });
+            events.push({ type: 'action_result', step: id + 1, call_id: `c${id}`, batch_id: batchId, tool: toolRef(type), ok: !failed, exit_code: failed ? 1 : 0, output, summary: `${lines} lines` });
         }
     }
     events.push({ type: 'final', message: 'Done.' }, { type: 'turn_end' });

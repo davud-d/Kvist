@@ -107,7 +107,7 @@ async function loadTranscript() {
       "--session-name", selected.session,
       "--history-limit", String(HISTORY_EVENTS),
     ])
-    transcript = buildTranscript(payload.events)
+    transcript = buildTranscript(payload.events, String(app.getLocale()).toLowerCase().startsWith("ru") ? "ru" : "en")
     notice = ""
   } catch (error) {
     notice = `${strings.historyFailed}: ${error.message}`

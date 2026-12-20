@@ -1,8 +1,7 @@
 import { api } from '/assets/utils/api.js';
-import { TOOL_NAMES } from '/assets/features/blocks.js';
-import { callSeconds, formatDuration, toolStatus, toolTarget } from '/assets/features/format.js';
+import { callSeconds, formatDuration, toolLabel, toolStatus, toolTarget } from '/assets/features/format.js';
 import { el } from '/assets/utils/ui.js';
-import { t } from './i18n.js';
+import { lang, t } from './i18n.js';
 import { stateWord } from './home.js';
 
 // The tablet's desk: what a phone has no room for. Beside the conversation it keeps the request that waits for
@@ -28,7 +27,7 @@ function drawCall(row, call) {
     const seconds = callSeconds(call);
     row.replaceChildren(
         el('span', `dot ${status}`),
-        el('span', 'call-name', TOOL_NAMES[call.actionType]?.label || call.actionType),
+        el('span', 'call-name', toolLabel(call, lang)),
         el('span', 'call-target', toolTarget(call).name),
         el('span', 'call-time', status === 'running' || seconds == null ? '' : formatDuration(seconds)),
     );

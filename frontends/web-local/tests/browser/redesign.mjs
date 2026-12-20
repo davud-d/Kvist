@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fixture } from './fixtures.mjs';
+import { toolOf } from './tool-view.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || process.argv[2] || 'playwright');
 const base = process.env.KVIST_WEB_URL || 'http://127.0.0.1:9672';
 const output = process.env.KVIST_QA_OUTPUT || '/tmp/kvist-web-qa';
@@ -270,7 +271,7 @@ try {
         await emit({ type: 'agent.state_changed', state: 'running' });
         await page.waitForTimeout(400);
         assert((await page.locator('.nav-session').count()) >= 1200);
-        await emit({ type: 'step', step: 90, call_id: 'large-log', action_type: 'run_shell', action_args: { command: 'test command' } });
+        await emit({ type: 'step', step: 90, call_id: 'large-log', tool: toolOf('run_shell', { command: 'test command' }) });
         await emit({ type: 'action_output', step: 90, call_id: 'large-log', output: Array.from({ length: 6000 }, (_, i) => 'log line ' + i).join('\n') });
         await page.getByRole('button', { name: 'Terminal', exact: true }).click();
         assert.equal(await page.locator('.diff-line').count(), 1000);

@@ -151,7 +151,7 @@ test("transcript shows user, answers once, steps and failures, and sanitizes HTM
   const items = buildTranscript([
     entry({ type: "user", text: "fix it" }),
     entry({ type: "reasoning_chunk", text: "hidden" }),
-    entry({ type: "step", action_description: "reads a.py", action_type: "read_file", user_message: "Looking." }),
+    entry({ type: "step", tool: { kind: "read", name: { en: "Read", ru: "Чтение" }, target: "a.py", input: { path: "a.py" } }, user_message: "Looking." }),
     entry({ type: "action_result", ok: false, summary: "boom" }),
     entry({ type: "stream_commit", text: "Done <script>alert(1)</script> **ok**" }),
     entry({ type: "final", message: "Done <script>alert(1)</script> **ok**" }),
@@ -159,8 +159,20 @@ test("transcript shows user, answers once, steps and failures, and sanitizes HTM
   ])
   assert.deepEqual(items.map((item) => item.kind), ["user", "assistant", "step", "error", "assistant"])
   assert.equal(items[0].text, "fix it")
+  assert.equal(items[2].text, "Read a.py")
   assert.doesNotMatch(items[4].html, /<script/)
   assert.match(items[4].html, /<strong>ok<\/strong>/)
+})
+
+test("transcript: a step without tool is words only; a skill call shows skill · name target", () => {
+  const items = buildTranscript([
+    { event: { type: "step", user_message: "Done." } },
+    { event: { type: "step", tool: { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, skill: { en: "Browser", ru: "Браузер" }, target: "https://a.b", input: {} } } },
+    { event: { type: "step", tool: { kind: "terminal", name: { en: "Terminal", ru: "Терминал" }, target: "npm test", purpose: "run the tests", input: { command: "npm test" } } } },
+  ], "ru")
+  assert.deepEqual(items.map((item) => item.kind), ["assistant", "step", "step"])
+  assert.equal(items[1].text, "Браузер · Открытие страницы https://a.b")
+  assert.equal(items[2].text, "run the tests")
 })
 
 const { barFromHyprlandLayers, locateBar, parseX11Dock, placePanel } = require("../src/bar-locator")

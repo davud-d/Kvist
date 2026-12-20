@@ -1,4 +1,6 @@
 // Contract fixtures are deliberately test-only. Production never imports them.
+import { toolOf, toolRef } from './tool-view.mjs';
+
 export function fixture() {
     const workspace = '/work/Kvist';
     const records = events => events.map((event, index) => ({ seq: index + 1, turn: 1, ts: 1780000000 + index, event }));
@@ -6,12 +8,12 @@ export function fixture() {
         review: records([
             { type: 'user', text: 'Make session recovery reliable when the connection drops.' },
             { type: 'message', markdown: 'I’ll check the event cursor and reconnect flow, then verify that no messages are lost.' },
-            { type: 'step', step: 1, call_id: 'read-1', action_type: 'read_multiple_files', action_args: { paths: ['src/session.ts', 'src/recovery.ts'] }, action_description: 'Read files' },
-            { type: 'action_result', step: 1, call_id: 'read-1', action_type: 'read_multiple_files', ok: true, summary: 'Read 8 files', output: 'export function recover() { return cursor; }', path: 'src/recovery.ts' },
-            { type: 'step', step: 2, call_id: 'edit-1', action_type: 'replace_in_file', action_args: { path: 'src/recovery.ts' } },
-            { type: 'action_result', step: 2, call_id: 'edit-1', action_type: 'replace_in_file', ok: true, path: 'src/recovery.ts', output: 'Cursor recovery updated.' },
-            { type: 'step', step: 3, call_id: 'test-1', action_type: 'run_shell', action_args: { command: 'npm test' } },
-            { type: 'action_result', step: 3, call_id: 'test-1', action_type: 'run_shell', ok: true, summary: '24 tests passed', output: 'PASS session recovery\n24 tests passed\n0 failed' },
+            { type: 'step', step: 1, call_id: 'read-1', tool: toolOf('read_multiple_files', { paths: ['src/session.ts', 'src/recovery.ts'] }) },
+            { type: 'action_result', step: 1, call_id: 'read-1', tool: toolRef('read_multiple_files'), ok: true, summary: 'Read 8 files', output: 'export function recover() { return cursor; }', path: 'src/recovery.ts' },
+            { type: 'step', step: 2, call_id: 'edit-1', tool: toolOf('replace_in_file', { path: 'src/recovery.ts' }) },
+            { type: 'action_result', step: 2, call_id: 'edit-1', tool: toolRef('replace_in_file'), ok: true, path: 'src/recovery.ts', output: 'Cursor recovery updated.' },
+            { type: 'step', step: 3, call_id: 'test-1', tool: toolOf('run_shell', { command: 'npm test' }) },
+            { type: 'action_result', step: 3, call_id: 'test-1', tool: toolRef('run_shell'), ok: true, summary: '24 tests passed', output: 'PASS session recovery\n24 tests passed\n0 failed' },
             { type: 'usage', input_tokens: 1200, output_tokens: 350, context_tokens: 69120, context_limit: 128000, model: 'test-model' },
             { type: 'usage', input_tokens: 100, output_tokens: 50, context_tokens: 0, context_limit: 0, model: 'test-model', kind: 'report' },
             { type: 'final', message: '## Session recovery is now consistent\n\nThe event cursor is preserved before reconnecting, so the conversation resumes from the last confirmed event.\n\n- Recover missed events without duplicating messages.\n- Keep background sessions running when switching workspaces.\n- Verify reconnect, cancellation and unread state.\n\nUpdated `src/recovery.ts`. All **24 tests** passed.' },
