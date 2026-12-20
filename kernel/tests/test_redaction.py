@@ -173,3 +173,18 @@ def test_a_growing_text_re_reads_only_its_unsettled_tail():
         redaction.redact(text)
     # Settled text is not read again: only the last stretch past the settle margin is.
     assert len(text) - len(redaction._raw) < 1000
+
+
+def test_a_long_string_in_a_value_is_redacted_once(monkeypatch):
+    from kernel.sandbox import redaction
+
+    seen: list[str] = []
+    real = redaction.redact_text
+    monkeypatch.setattr(redaction, "redact_text", lambda text: seen.append(text) or real(text))
+    long_text = "token = sk-proj-" + "a" * 40 + " " + "filler " * 60
+    first = redaction.redact_value([{"content": long_text}])
+    again = redaction.redact_value([{"content": long_text}])
+
+    assert first == again
+    assert "sk-proj-" not in first[0]["content"]
+    assert seen.count(long_text) == 1

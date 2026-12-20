@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import unicodedata
 from collections.abc import Iterator
 from typing import Any
@@ -473,13 +474,43 @@ def redact_value(value: Any, max_str_len: int | None = None) -> Any:
     return _redact_value(value, max_str_len, set())
 
 
+# A request redacts the whole conversation again, and nearly all of it is the text the last request had.
+# A string this short is cheaper to redact again than to look up.
+_MEMO_MIN_CHARS = 256
+# Characters of text (the oldest are forgotten first) whose redaction is remembered.
+_MEMO_MAX_CHARS = 16_000_000
+_memo: dict[str, str] = {}
+_memo_chars = 0
+_memo_lock = threading.Lock()
+
+
+def _redact_remembered(text: str) -> str:
+    """``redact_text`` of a string in a value, remembered by the string for the next request that sends it."""
+    global _memo_chars
+    if len(text) < _MEMO_MIN_CHARS:
+        return redact_text(text)
+    found = _memo.get(text)
+    if found is not None:
+        return found
+    found = redact_text(text)
+    with _memo_lock:
+        if text not in _memo:
+            _memo[text] = found
+            _memo_chars += len(text)
+            while _memo_chars > _MEMO_MAX_CHARS and _memo:
+                oldest = next(iter(_memo))
+                _memo_chars -= len(oldest)
+                del _memo[oldest]
+    return found
+
+
 def _redact_value(
     value: Any,
     max_str_len: int | None,
     active_containers: set[int],
 ) -> Any:
     if isinstance(value, str):
-        sanitized = redact_text(value)
+        sanitized = _redact_remembered(value)
         if max_str_len is not None and len(sanitized) > max_str_len:
             return sanitized[:max_str_len] + "...[TRUNCATED]"
         return sanitized
