@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Built-in models: per-task model and cost, call log, reservations, personal API keys, region signals
 
-Revision ID: 0022
-Revises: 0021
+Revision ID: 0030
+Revises: 0029
 Create Date: 2026-12-21 09:00:00.000000
 """
 from __future__ import annotations
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0022"
-down_revision = "0021"
+revision = "0030"
+down_revision = "0029"
 branch_labels = None
 depends_on = None
 

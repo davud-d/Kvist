@@ -163,6 +163,9 @@ class Settings:
     llm_task_networks: tuple[str, ...] = DEFAULT_LLM_TASK_NETWORKS
     # What all built-in model calls together may cost in one hour: the global kill switch.
     llm_hourly_spend_cap_usd: float = 50.0
+    # A vendor's spend limit for one calendar month (UTC), below the vendor's own cap: a new Anthropic organization
+    # may spend $500 a month and then stops every call until the 1st, so we stop first and say until when.
+    llm_vendor_monthly_caps_usd: dict[str, float] = field(default_factory=dict)
     # A MaxMind-format country database (regions.py). Empty: no address is placed.
     geoip_db_path: str = ""
     frontend_dist: Path = CLOUD_ROOT / "frontend" / "dist"
@@ -252,6 +255,21 @@ def _networks(env: Mapping[str, str], name: str, default: tuple[str, ...]) -> tu
         except ValueError as error:
             raise ConfigError(f"{name} must be comma-separated CIDR blocks, got {item.strip()!r}") from error
     return tuple(blocks)
+
+
+def _vendor_caps(env: Mapping[str, str], name: str) -> dict[str, float]:
+    """``vendor=usd`` pairs, comma-separated; a malformed pair is an error, since a dropped one means no cap."""
+    caps: dict[str, float] = {}
+    for item in filter(None, (part.strip() for part in env.get(name, "").split(","))):
+        vendor, _, amount = item.partition("=")
+        try:
+            value = float(amount)
+        except ValueError as error:
+            raise ConfigError(f"{name} must be vendor=usd pairs, got {item!r}") from error
+        if not vendor.strip() or value <= 0:
+            raise ConfigError(f"{name} must be vendor=usd pairs with a positive amount, got {item!r}")
+        caps[vendor.strip()] = value
+    return caps
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -533,6 +551,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         deepseek_api_key=env.get("KVIST_CLOUD_DEEPSEEK_KEY", "").strip(),
         llm_task_networks=_networks(env, "KVIST_CLOUD_LLM_TASK_NETWORKS", DEFAULT_LLM_TASK_NETWORKS),
         llm_hourly_spend_cap_usd=_number(env, "KVIST_CLOUD_LLM_HOURLY_CAP_USD", 50.0),
+        llm_vendor_monthly_caps_usd=_vendor_caps(env, "KVIST_CLOUD_LLM_VENDOR_MONTHLY_CAPS"),
         geoip_db_path=env.get("KVIST_CLOUD_GEOIP_DB", "").strip(),
         frontend_dist=Path(env.get("FRONTEND_DIST", "") or CLOUD_ROOT / "frontend" / "dist"),
     )
