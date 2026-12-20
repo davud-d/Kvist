@@ -5,6 +5,7 @@ import { executorSpendLabel, isOut } from "../bestof.js";
 import { w } from "../bestof-words.js";
 import { fill, h, icon, keyedList } from "../dom.js";
 import { lang } from "../i18n.js";
+import { toolLabel } from "../tool-label.js";
 
 const STATE_WORDS = { waiting: "stateWaiting", running: "stateRunning", finished: "stateFinished", failed: "stateFailed", stopped: "stateStopped", eliminated: "stateEliminated", lost: "stateLost" };
 const TEST_WORDS = { unknown: "testsUnknown", running: "testsRunning", passed: "testsPassed", failed: "testsFailed" };
@@ -16,7 +17,7 @@ export const isRussian = () => lang.current === "ru";
 function callLine(last) {
   if (!last) return null;
   const mark = last.state === "run" ? h("span", { class: "spin" }) : h("span", { class: `mark ${last.state}` }, last.state === "ok" ? "✓" : "✕");
-  return h("span", { class: `bo-call ${last.state}` }, mark, h("span", { class: "bo-call-label" }, last.label), last.summary ? h("span", { class: "dim" }, last.summary) : null);
+  return h("span", { class: `bo-call ${last.state}` }, mark, h("span", { class: "bo-call-label" }, toolLabel(last.tool)), last.summary ? h("span", { class: "dim" }, last.summary) : null);
 }
 
 function paintRow(el, executor) {

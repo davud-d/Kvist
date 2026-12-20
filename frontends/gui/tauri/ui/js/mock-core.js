@@ -3,6 +3,11 @@
 // part of the interface can be seen and tried without a model. Goals with a
 // keyword steer it: "approve", "plan", "insult"; anything else is a normal turn.
 
+// A `tool` object as the core sends it (docs/TOOL_VIEW.md).
+const NAMES = { read: ["Read", "Чтение"], search: ["Search", "Поиск"], write: ["Write", "Создание файла"], edit: ["Edit", "Изменения"], terminal: ["Terminal", "Терминал"] };
+const tool = (kind, target, input = {}, extra = {}) => ({ kind, name: { en: NAMES[kind][0], ru: NAMES[kind][1] }, target, input, ...extra });
+const brief = ({ kind, name }) => ({ kind, name });
+
 const MANIFEST = {
   type: "manifest",
   roles: ["auto", "coder", "reader", "devops", "chat", "universal"].map((value) => ({ value, description: `${value} role` })),
@@ -58,26 +63,26 @@ export function createMock(emit) {
       [60, { type: "reasoning_start", stream_id: "t1" }],
       [260, { type: "reasoning_chunk", stream_id: "t1", text: "The request touches the parser. I should read it first, then run the tests." }],
       [500, { type: "reasoning_commit", stream_id: "t1", duration_seconds: 1.8 }],
-      [40, { type: "step", step: 1, plan_step: "inspect", user_message: "Reading the parser first.", action_type: "read_file", action_args: { path: "src/parser.py" }, action_description: "reads src/parser.py", call_id: "c1", batch_id: "b1" }],
-      [0, { type: "step", step: 2, plan_step: "inspect", user_message: "", action_type: "search_code", action_args: { query: "parse(" }, action_description: 'searches "parse("', call_id: "c2", batch_id: "b1" }],
-      [300, { type: "action_result", step: 1, action_type: "read_file", ok: true, summary: "84 lines", output: "", call_id: "c1", batch_id: "b1" }],
-      [80, { type: "action_result", step: 2, action_type: "search_code", ok: true, summary: "6 matches", output: "", call_id: "c2", batch_id: "b1" }],
+      [40, { type: "step", step: 1, plan_step: "inspect", user_message: "Reading the parser first.", tool: tool("read", "src/parser.py", { path: "src/parser.py" }), call_id: "c1", batch_id: "b1" }],
+      [0, { type: "step", step: 2, plan_step: "inspect", user_message: "", tool: tool("search", '"query"', { query: "parse(" }), call_id: "c2", batch_id: "b1" }],
+      [300, { type: "action_result", step: 1, tool: brief(tool("read", "")), ok: true, summary: "84 lines", output: "", call_id: "c1", batch_id: "b1" }],
+      [80, { type: "action_result", step: 2, tool: brief(tool("search", "")), ok: true, summary: "6 matches", output: "", call_id: "c2", batch_id: "b1" }],
       [200, { type: "helper", agent_id: "h1", event: "started", state: "running", session: "helper-1", task: "Run the test suite and report failures", summary: "" }],
-      ...[0, 16, 32, 48].map((from) => [140, { type: "call_stream", call_id: "c2w", tool: "write_file", path: "src/util.py", field: "content", line: from, text: Array.from({ length: 8 }, (_, i) => `def helper_${from / 2 + i}(value):\n    return value + ${from / 2 + i}\n`).join(""), done: false }]),
-      [60, { type: "step", step: 3, plan_step: "edit", user_message: "", action_type: "write_file", action_args: { path: "src/util.py" }, action_description: "writes src/util.py", call_id: "c2w", batch_id: "b2" }],
-      [200, { type: "action_result", step: 3, action_type: "write_file", ok: true, summary: "Wrote 64 lines", output: "", path: "src/util.py", lines_added: 64, lines_removed: 0, call_id: "c2w", batch_id: "b2" }],
-      [90, { type: "call_stream", call_id: "c3", tool: "replace_in_file", path: "src/parser.py", field: "old_text", line: 0, text: "def parse(line):\n    return line.split(',')\n", done: false }],
-      [90, { type: "call_stream", call_id: "c3", tool: "replace_in_file", path: "src/parser.py", field: "new_text", line: 0, text: "def parse(line):\n    cells = line.strip().split(',')\n", done: false }],
-      [90, { type: "call_stream", call_id: "c3", tool: "replace_in_file", path: "src/parser.py", field: "new_text", line: 2, text: "    return [c.strip() for c in cells]\n", done: false }],
-      [60, { type: "step", step: 3, plan_step: "edit", user_message: "Fixing it.", action_type: "replace_in_file", action_args: { path: "src/parser.py" }, action_description: "edits src/parser.py", call_id: "c3", batch_id: "b2" }],
-      [60, { type: "helper_activity", agent_id: "h1", phase: "step", call_id: "hc1", action_type: "run_shell", label: "runs pytest -q" }],
-      [400, { type: "action_result", step: 3, action_type: "replace_in_file", ok: true, summary: "Edited 1 place", output: "", path: "src/parser.py", first_line: 41, lines_added: 3, lines_removed: 1, patch: "--- a/src/parser.py\n+++ b/src/parser.py\n@@ -40,3 +40,5 @@\n def parse(line):\n-    return line.split(',')\n+    cells = line.strip().split(',')\n+    return [c.strip() for c in cells]\n", call_id: "c3", batch_id: "b2" }],
+      ...[0, 16, 32, 48].map((from) => [140, { type: "call_stream", call_id: "c2w", tool: brief(tool("write", "")), path: "src/util.py", field: "content", line: from, text: Array.from({ length: 8 }, (_, i) => `def helper_${from / 2 + i}(value):\n    return value + ${from / 2 + i}\n`).join(""), done: false }]),
+      [60, { type: "step", step: 3, plan_step: "edit", user_message: "", tool: tool("write", "src/util.py", { path: "src/util.py" }), call_id: "c2w", batch_id: "b2" }],
+      [200, { type: "action_result", step: 3, tool: brief(tool("write", "")), ok: true, summary: "Wrote 64 lines", output: "", path: "src/util.py", lines_added: 64, lines_removed: 0, call_id: "c2w", batch_id: "b2" }],
+      [90, { type: "call_stream", call_id: "c3", tool: brief(tool("edit", "")), path: "src/parser.py", field: "old_text", line: 0, text: "def parse(line):\n    return line.split(',')\n", done: false }],
+      [90, { type: "call_stream", call_id: "c3", tool: brief(tool("edit", "")), path: "src/parser.py", field: "new_text", line: 0, text: "def parse(line):\n    cells = line.strip().split(',')\n", done: false }],
+      [90, { type: "call_stream", call_id: "c3", tool: brief(tool("edit", "")), path: "src/parser.py", field: "new_text", line: 2, text: "    return [c.strip() for c in cells]\n", done: false }],
+      [60, { type: "step", step: 3, plan_step: "edit", user_message: "Fixing it.", tool: tool("edit", "src/parser.py", { path: "src/parser.py" }), call_id: "c3", batch_id: "b2" }],
+      [60, { type: "helper_activity", agent_id: "h1", phase: "step", call_id: "hc1", tool: tool("terminal", "pytest -q", { command: "pytest -q" }) }],
+      [400, { type: "action_result", step: 3, tool: brief(tool("edit", "")), ok: true, summary: "Edited 1 place", output: "", path: "src/parser.py", first_line: 41, lines_added: 3, lines_removed: 1, patch: "--- a/src/parser.py\n+++ b/src/parser.py\n@@ -40,3 +40,5 @@\n def parse(line):\n-    return line.split(',')\n+    cells = line.strip().split(',')\n+    return [c.strip() for c in cells]\n", call_id: "c3", batch_id: "b2" }],
       [100, { type: "screen", screen_id: "s1", skill: "browser", title: "docs.example.org", state: "running", url: "http://127.0.0.1:9/view", stream_url: BROWSER_PAGE("Parser docs"), frame_url: BROWSER_PAGE("Parser docs") }],
-      [140, { type: "step", step: 4, plan_step: "verify", user_message: "Running the tests.", action_type: "run_shell", action_args: { command: ["pytest", "-q"] }, action_description: "runs the tests", call_id: "c4", batch_id: "b3" }],
+      [140, { type: "step", step: 4, plan_step: "verify", user_message: "Running the tests.", tool: tool("terminal", "pytest -q", { command: "pytest -q" }, { purpose: "runs the tests" }), call_id: "c4", batch_id: "b3" }],
       [250, { type: "action_output", step: 4, call_id: "c4", output: "collected 12 items\n......." }],
       [450, { type: "action_output", step: 4, call_id: "c4", output: "collected 12 items\n............" }],
-      [200, { type: "action_result", step: 4, action_type: "run_shell", ok: true, summary: "Command exited with code 0", output: "collected 12 items\n............\n12 passed in 0.42s\n", exit_code: 0, call_id: "c4", batch_id: "b3" }],
-      [60, { type: "helper_activity", agent_id: "h1", phase: "result", call_id: "hc1", action_type: "run_shell", label: "runs pytest -q", ok: true, summary: "12 passed", output: "12 passed in 0.42s" }],
+      [200, { type: "action_result", step: 4, tool: brief(tool("terminal", "")), ok: true, summary: "Command exited with code 0", output: "collected 12 items\n............\n12 passed in 0.42s\n", exit_code: 0, call_id: "c4", batch_id: "b3" }],
+      [60, { type: "helper_activity", agent_id: "h1", phase: "result", call_id: "hc1", tool: tool("terminal", "pytest -q", { command: "pytest -q" }), ok: true, summary: "12 passed", output: "12 passed in 0.42s" }],
       [100, { type: "helper", agent_id: "h1", event: "done", state: "done", session: "helper-1", task: "Run the test suite and report failures", summary: "All 12 tests pass" }],
       [100, { type: "context", context_tokens: 18400, context_limit: 200000, prompt: 17000, generated: 1400, pending: 0 }],
       [80, { type: "stream_start", stream_id: "a1" }],
@@ -86,7 +91,7 @@ export function createMock(emit) {
       total += 35;
       after(agent, total, { type: "stream_chunk", stream_id: "a1", text: answer.slice(0, i) });
     }
-    script(agent, [[total + 60, { type: "stream_commit", stream_id: "a1", text: answer }], [10, { type: "step", step: 5, plan_step: "done", user_message: "", action_type: "final_answer", action_args: {}, action_description: "отвечает", call_id: "c5", batch_id: "b4" }], [40, { type: "final", message: answer, user_messages: [], outcome: "done" }], [30, { type: "turn_end" }]]);
+    script(agent, [[total + 60, { type: "stream_commit", stream_id: "a1", text: answer }], [40, { type: "final", message: answer, user_messages: [], outcome: "done" }], [30, { type: "turn_end" }]]);
   }
 
   function ask(agent, request, then) {
@@ -176,10 +181,10 @@ export function createMock(emit) {
       [60, { type: "tool_mode", mode: "native", reason: "probe_ok" }],
       [40, { type: "bestof_started", run_id: run, task: args.slice(1).join(" ") || "fix the parser", count: 3, base: "1a2b3c4", executors: [exec("e1", "senior-dev"), exec("e2", "minimalist"), exec("e3", "friendly-dev")] }],
       [500, snap("e1", { step: 2 })],
-      [0, { type: "executor_activity", run_id: run, executor_id: "e1", phase: "step", call_id: "x1", action_type: "read_file", label: "reads src/parser.py", summary: "", output: "" }],
-      [400, { type: "executor_activity", run_id: run, executor_id: "e1", phase: "result", call_id: "x1", action_type: "read_file", label: "reads src/parser.py", ok: true, summary: "84 lines", output: "" }],
+      [0, { type: "executor_activity", run_id: run, executor_id: "e1", phase: "step", call_id: "x1", tool: tool("read", "src/parser.py", { path: "src/parser.py" }), summary: "", output: "" }],
+      [400, { type: "executor_activity", run_id: run, executor_id: "e1", phase: "result", call_id: "x1", tool: tool("read", "src/parser.py", { path: "src/parser.py" }), ok: true, summary: "84 lines", output: "" }],
       [300, snap("e2", { step: 3, diff: { files: 1, added: 9, removed: 2 } })],
-      [0, { type: "executor_activity", run_id: run, executor_id: "e2", phase: "step", call_id: "y1", action_type: "run_shell", label: "runs pytest -q", summary: "", output: "" }],
+      [0, { type: "executor_activity", run_id: run, executor_id: "e2", phase: "step", call_id: "y1", tool: tool("terminal", "pytest -q", { command: "pytest -q" }), summary: "", output: "" }],
       [600, snap("e3", { state: "failed", step: 6, tests: tests("failed", "3 failed"), diff: { files: 2, added: 17, removed: 1 } })],
       [0, { type: "bestof_eliminated", run_id: run, executor_id: "e3", reason: "tests keep failing" }],
       [500, snap("e1", { state: "finished", step: 9, tests: tests("passed", "12 passed"), diff: { files: 3, added: 41, removed: 6 } })],
@@ -251,9 +256,9 @@ export function createMock(emit) {
           const who = args.sessionName.slice(3);
           return { ok: true, has_more: false, events: [
             { event: { type: "user", text: "fix the parser", executor_id: who } },
-            { event: { type: "step", step: 1, call_id: "j1", action_type: "read_file", action_args: { path: "src/parser.py" }, action_description: "reads src/parser.py", user_message: "Reading the parser first.", executor_id: who } },
+            { event: { type: "step", step: 1, call_id: "j1", tool: tool("read", "src/parser.py", { path: "src/parser.py" }), user_message: "Reading the parser first.", executor_id: who } },
             { event: { type: "action_result", step: 1, call_id: "j1", ok: true, summary: "84 lines", output: "", executor_id: who } },
-            { event: { type: "step", step: 2, call_id: "j2", action_type: "run_shell", action_args: { command: ["pytest", "-q"] }, action_description: "runs the tests", user_message: "", executor_id: who } },
+            { event: { type: "step", step: 2, call_id: "j2", tool: tool("terminal", "pytest -q", { command: "pytest -q" }, { purpose: "runs the tests" }), user_message: "", executor_id: who } },
             { event: { type: "action_result", step: 2, call_id: "j2", ok: true, summary: "Command exited with code 0", output: "12 passed in 0.4s\n", exit_code: 0, executor_id: who } },
           ] };
         }

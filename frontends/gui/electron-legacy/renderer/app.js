@@ -1294,14 +1294,34 @@ function stepContainer(event) {
   return container
 }
 
+// The interface has no language setting: follow the system's, English when it is not Russian.
+const toolLang = /^ru/i.test(navigator.language || "") ? "ru" : "en"
+
+// A tool call reads as its name and target; a skill's call as `skill · name target` (docs/TOOL_VIEW.md).
+function toolLabel(tool) {
+  const name = tool.name?.[toolLang] || tool.name?.en || ""
+  const skill = tool.skill?.[toolLang] || tool.skill?.en || ""
+  return { name: skill ? `${skill} · ${name}` : name, target: tool.target || "" }
+}
+
 function addStep(event) {
   enterConversation()
+  // A step without `tool` is the model's words only: no card.
+  if (!event.tool) {
+    const say = String(event.user_message || "").trim()
+    if (say) {
+      messages.append(createElement("div", "step-say", say))
+      scrollToBottom()
+    }
+    return
+  }
+  const label = toolLabel(event.tool)
   const details = createElement("details", "message step-card")
   details.open = showDetails
   const summary = createElement("summary")
   summary.append(
-    createElement("span", "step-action", event.action_type || event.plan_step || "step"),
-    createElement("span", "", event.action_description || event.user_message || `Step ${event.step}`),
+    createElement("span", "step-action", label.name),
+    createElement("span", "", label.target || event.tool.purpose || event.user_message || `Step ${event.step}`),
   )
   if (event.reasoning_seconds > 0) {
     summary.append(
@@ -1311,8 +1331,9 @@ function addStep(event) {
   if (event.plan_step) summary.append(createElement("span", "step-phase", event.plan_step))
   const content = createElement("div", "step-content")
   if (event.thought) content.append(createElement("div", "", event.thought))
-  if (event.action_args && Object.keys(event.action_args).length) {
-    content.append(createElement("pre", "", JSON.stringify(event.action_args, null, 2)))
+  if (event.tool.purpose) content.append(createElement("div", "", event.tool.purpose))
+  if (event.tool.input && Object.keys(event.tool.input).length) {
+    content.append(createElement("pre", "", JSON.stringify(event.tool.input, null, 2)))
   }
   details.append(summary, content)
   stepContainer(event).append(details)
@@ -1734,7 +1755,7 @@ async function showHelperLog(helper) {
     const lines = (history.events || [])
       .map(({ event }) => event)
       .filter((event) => ["user", "step", "final", "message", "action_result", "error"].includes(event.type))
-      .map((event) => `${event.type}: ${event.action_description || event.summary || event.user_message || event.message || event.text || ""}`)
+      .map((event) => `${event.type}: ${(event.tool && toolLabel(event.tool).target) || event.summary || event.user_message || event.message || event.text || ""}`)
     const details = createElement("details", "message step-card")
     details.open = true
     const summary = createElement("summary")

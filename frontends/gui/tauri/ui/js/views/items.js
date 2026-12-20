@@ -3,18 +3,17 @@
 
 import { fill, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
+import { toolLabel } from "../tool-label.js";
 import { renderMarkdown } from "../markdown.js";
 import { animate, finished } from "../motion.js";
 
 // How long a finished write stays open before it folds.
 const FOLD_AFTER_MS = 2000;
 
+// By kind of the core's `tool` object; an unknown kind draws as `other`.
 const CALL_ICONS = {
-  read_file: "file", read_multiple_files: "file", list_dir: "folder", list_tree: "folder",
-  search_code: "search", find_files: "search", git_status: "term", git_diff: "term",
-  run_shell: "term", job_output: "term", job_stop: "term",
-  write_file: "bolt", append_file: "bolt", replace_in_file: "bolt", delete_file: "bolt",
-  web_search: "globe", fetch_url: "globe", delegate_task: "bot", helper: "bot",
+  read: "file", list: "folder", search: "search", git: "term", terminal: "term",
+  write: "bolt", edit: "bolt", delete: "bolt", web: "globe", helper: "bot", handoff: "bot",
 };
 
 export function makeItem(item) {
@@ -94,7 +93,7 @@ function codeRows(item) {
     if (!text) return;
     for (const line of text.replace(/\n$/, "").split("\n")) rows.push(h("div", { class: `code-line ${kind}` }, h("span", { class: "sign" }, sign), line));
   };
-  const replacing = item.actionType === "replace_in_file";
+  const replacing = item.tool?.kind === "edit";
   side(item.stream.old_text, "del", "−");
   side(replacing ? item.stream.new_text : item.stream.content, replacing ? "add" : "", replacing ? "+" : "");
   return rows;
@@ -109,7 +108,7 @@ function codeBox(item) {
     item.scrollTop = body.scrollTop;
     body.classList.toggle("has-above", body.scrollTop > 0);
   });
-  const box = h("div", { class: "codebox" }, languageMark(item.args?.path), body);
+  const box = h("div", { class: "codebox" }, languageMark(item.tool?.input?.path), body);
   // The caller runs this once the box is in the page, where its height is known.
   box.follow = () => {
     body.scrollTop = item.pinned !== false ? body.scrollHeight : (item.scrollTop ?? 0);
@@ -121,7 +120,8 @@ function codeBox(item) {
 function callDetail(item) {
   if (item.patch) return diffLines(item.patch);
   if (item.output) return h("pre", { class: "call-output" }, item.output);
-  const args = Object.keys(item.args ?? {}).length ? JSON.stringify(item.args, null, 2) : "";
+  const input = item.tool?.input ?? {};
+  const args = Object.keys(input).length ? JSON.stringify(input, null, 2) : "";
   return args ? h("pre", { class: "call-output dim" }, args) : null;
 }
 
@@ -129,7 +129,7 @@ function paintCall(el, item) {
   el.dataset.phase = item.phase;
   const counts = item.added || item.removed ? h("span", { class: "counts" }, h("b", { class: "plus" }, `+${item.added ?? 0}`), " ", h("b", { class: "minus" }, `−${item.removed ?? 0}`)) : null;
   const state = item.phase === "run" ? h("span", { class: "spin" }) : h("span", { class: `mark ${item.phase}` }, item.phase === "ok" ? "✓" : "✕");
-  const head = h("div", { class: "call-head" }, icon(CALL_ICONS[item.actionType] ?? "bolt", 14), h("span", { class: "call-label" }, item.label), counts, h("span", { class: "call-summary" }, item.summary), state);
+  const head = h("div", { class: "call-head" }, icon(CALL_ICONS[item.tool?.kind] ?? "bolt", 14), h("span", { class: "call-label" }, toolLabel(item.tool)), counts, h("span", { class: "call-summary" }, item.summary), state);
   const detail = callDetail(item);
   const tail = item.phase === "run" && item.output ? h("pre", { class: "call-tail" }, item.output.split("\n").slice(-3).join("\n")) : null;
   const typing = item.stream && !item.folded;

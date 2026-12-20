@@ -5,6 +5,8 @@ const test = require("node:test")
 
 require("../renderer/js/util.js")
 const { Thread } = require("../renderer/js/thread.js")
+require("../renderer/js/timeline.js")
+const K = globalThis.K
 
 function kinds(thread) {
   return thread.items.map((item) => item.kind)
@@ -100,14 +102,14 @@ test("an incomplete or paused final adds a status, a closed one does not", () =>
 test("a call goes from call_begin to step to result, streaming its text", () => {
   const thread = new Thread()
   thread.addUser("write")
-  thread.apply(ev("call_begin", { call_id: "c1", tool: "write_file", path: "a.py", description: "writes a.py" }))
-  thread.apply(ev("call_stream", { call_id: "c1", tool: "write_file", path: "a.py", field: "content", line: 0, text: "print(" }))
+  thread.apply(ev("call_begin", { call_id: "c1", tool: { kind: "write", name: { en: "Write", ru: "Создание файла" }, target: "a.py", input: { path: "a.py" } } }))
+  thread.apply(ev("call_stream", { call_id: "c1", tool: { kind: "write", name: { en: "Write", ru: "Создание файла" } }, path: "a.py", field: "content", line: 0, text: "print(" }))
   thread.apply(ev("call_stream", { call_id: "c1", field: "content", line: 0, text: "1)\n" }))
   const call = thread.items.find((item) => item.kind === "work").calls[0]
   assert.equal(call.state, "writing")
   assert.equal(call.writing.content, "print(1)\n")
 
-  thread.apply(ev("step", { call_id: "c1", step: 1, action_type: "write_file", action_args: { path: "a.py" }, batch_id: "b" }))
+  thread.apply(ev("step", { call_id: "c1", step: 1, tool: { kind: "write", name: { en: "Write", ru: "Создание файла" }, target: "a.py", input: { path: "a.py" } }, batch_id: "b" }))
   assert.equal(thread.items.filter((item) => item.kind === "work").length, 1, "the step reuses the call_begin card")
   assert.equal(call.state, "running")
 
@@ -119,7 +121,7 @@ test("a call goes from call_begin to step to result, streaming its text", () => 
 test("a restart of a streamed field (line 0 after later lines) starts the text over", () => {
   const thread = new Thread()
   thread.addUser("w")
-  thread.apply(ev("call_begin", { call_id: "c", tool: "write_file", path: "a" }))
+  thread.apply(ev("call_begin", { call_id: "c", tool: { kind: "write", name: { en: "Write", ru: "Создание файла" }, target: "a", input: { path: "a" } } }))
   thread.apply(ev("call_stream", { call_id: "c", field: "content", line: 0, text: "one\ntwo" }))
   thread.apply(ev("call_stream", { call_id: "c", field: "content", line: 0, text: "retry" }))
   assert.equal(thread.items.find((item) => item.kind === "work").calls[0].writing.content, "retry")
@@ -128,21 +130,21 @@ test("a restart of a streamed field (line 0 after later lines) starts the text o
 test("a step carries the model's words before its call", () => {
   const thread = new Thread()
   thread.addUser("do")
-  thread.apply(ev("step", { call_id: "c", step: 1, action_type: "read_file", action_args: { path: "x" }, user_message: "Let me look.", batch_id: "b" }))
+  thread.apply(ev("step", { call_id: "c", step: 1, tool: { kind: "read", name: { en: "Read", ru: "Чтение" }, target: "x", input: { path: "x" } }, user_message: "Let me look.", batch_id: "b" }))
   assert.deepEqual(kinds(thread), ["user", "summary", "assistant", "work"])
 })
 
-test("calls that speak (final_answer) draw no card", () => {
+test("a step without a tool is the words only, no card", () => {
   const thread = new Thread()
   thread.addUser("do")
-  thread.apply(ev("step", { call_id: "c", step: 1, action_type: "final_answer", action_args: {}, user_message: "All done." }))
+  thread.apply(ev("step", { call_id: "c", step: 1, user_message: "All done." }))
   assert.deepEqual(kinds(thread), ["user", "assistant"])
 })
 
 test("results are matched by step when no call_id came", () => {
   const thread = new Thread()
   thread.addUser("run")
-  thread.apply(ev("step", { step: 3, action_type: "run_shell", action_args: { command: ["ls"] } }))
+  thread.apply(ev("step", { step: 3, tool: { kind: "terminal", name: { en: "Terminal", ru: "Терминал" }, target: "ls", input: { command: "ls" } } }))
   thread.apply(ev("action_output", { step: 3, output: "a\nb" }))
   assert.equal(thread.shellCalls()[0].live, "a\nb")
   thread.apply(ev("action_result", { step: 3, ok: true, summary: "exit 0", output: "a\nb\n", exit_code: 0 }))
@@ -155,7 +157,7 @@ test("results are matched by step when no call_id came", () => {
 test("a turn's work gets a header; ending the turn stops running calls and folds the work", () => {
   const thread = new Thread()
   thread.addUser("go", { ts: 100 })
-  thread.apply(ev("step", { call_id: "c", step: 1, action_type: "run_shell", action_args: { command: ["x"] }, user_message: "On it." }), 101)
+  thread.apply(ev("step", { call_id: "c", step: 1, tool: { kind: "terminal", name: { en: "Terminal", ru: "Терминал" }, target: "ls", input: { command: "ls" } }, user_message: "On it." }), 101)
   thread.apply(ev("stream_commit", { stream_id: "s", text: "Finished." }))
   const header = thread.items.find((item) => item.kind === "summary")
   assert.equal(header.live, true)
@@ -181,8 +183,8 @@ test("words streamed before the first action still sit under the header", () => 
   const thread = new Thread()
   thread.addUser("go")
   thread.apply(ev("stream_commit", { stream_id: "s1", text: "Looking first." }))
-  thread.apply(ev("step", { call_id: "a", step: 1, action_type: "read_file", action_args: { path: "x" }, batch_id: "b1" }))
-  thread.apply(ev("step", { call_id: "b", step: 2, action_type: "run_shell", action_args: { command: ["ls"] }, batch_id: "b2" }))
+  thread.apply(ev("step", { call_id: "a", step: 1, tool: { kind: "read", name: { en: "Read", ru: "Чтение" }, target: "x", input: { path: "x" } }, batch_id: "b1" }))
+  thread.apply(ev("step", { call_id: "b", step: 2, tool: { kind: "terminal", name: { en: "Terminal", ru: "Терминал" }, target: "ls", input: { command: "ls" } }, batch_id: "b2" }))
   thread.apply(ev("stream_commit", { stream_id: "s2", text: "Done." }))
   thread.apply(ev("final", { message: "Done.", outcome: "done" }))
   assert.deepEqual(kinds(thread), ["user", "summary", "assistant", "work", "assistant"])
@@ -197,7 +199,7 @@ test("a turn's changes are its own edits, summed per file", () => {
   const patch = "--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"
   const thread = new Thread()
   thread.addUser("one")
-  thread.apply(ev("step", { call_id: "w1", step: 1, action_type: "write_file", action_args: { path: "a" } }))
+  thread.apply(ev("step", { call_id: "w1", step: 1, tool: { kind: "write", name: { en: "Write", ru: "Создание файла" }, target: "a", input: { path: "a" } } }))
   thread.apply(ev("action_result", { call_id: "w1", step: 1, ok: true, path: "a", lines_added: 1, lines_removed: 0, patch }))
   thread.apply(ev("final", { message: "ok", outcome: "done" }))
   thread.addUser("two")
@@ -218,7 +220,7 @@ test("a journal replays to the same thread as the live events", () => {
   const events = [
     ev("user", { text: "make a" }),
     ev("route", { role: "coder" }),
-    ev("step", { call_id: "c", step: 1, action_type: "write_file", action_args: { path: "a" }, batch_id: "b" }),
+    ev("step", { call_id: "c", step: 1, tool: { kind: "write", name: { en: "Write", ru: "Создание файла" }, target: "a", input: { path: "a" } }, batch_id: "b" }),
     ev("action_result", { call_id: "c", step: 1, ok: true, summary: "Wrote", path: "a", lines_added: 1, lines_removed: 0, patch: "--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+x\n" }),
     ev("stream_commit", { stream_id: "s", text: "ok" }),
     ev("final", { message: "ok", outcome: "done" }),
@@ -281,4 +283,15 @@ test("unknown events are ignored", () => {
   const thread = new Thread()
   thread.apply(ev("something_new", { a: 1 }))
   assert.equal(thread.items.length, 0)
+})
+
+test("a skill call shows `skill · name target`", () => {
+  const thread = new Thread()
+  thread.addUser("open")
+  const tool = { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, skill: { en: "Browser", ru: "Браузер" }, target: "https://a.example", input: {} }
+  thread.apply(ev("step", { call_id: "s", step: 1, tool, batch_id: "b" }))
+  const call = thread.items.find((item) => item.kind === "work").calls[0]
+  assert.equal(call.kind, "skill")
+  const info = K.describeCall(call)
+  assert.equal(`${info.verb} ${info.subject}`, "Browser · Open page https://a.example")
 })

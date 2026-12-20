@@ -6,6 +6,7 @@ import { renderMarkdown, safeUrl } from "../ui/js/markdown.js";
 import { springEasing, springSamples, springs, boxTransform } from "../ui/js/motion.js";
 import { createAgent, reduce, replayHistory, summary, beginTurn } from "../ui/js/reducer.js";
 import { buildTree } from "../ui/js/projects.js";
+import { toolLabel } from "../ui/js/tool-label.js";
 
 const feed = (agent, ...events) => events.forEach((ev) => reduce(agent, ev));
 const kinds = (agent) => agent.items.map((item) => item.kind);
@@ -54,9 +55,9 @@ test("a turn: thought, calls, result, answer", () => {
     { type: "reasoning_start", stream_id: "t1" },
     { type: "reasoning_chunk", stream_id: "t1", text: "hmm" },
     { type: "reasoning_commit", stream_id: "t1", duration_seconds: 2 },
-    { type: "step", step: 1, action_type: "read_file", action_args: { path: "a.py" }, action_description: "reads a.py", call_id: "c1", user_message: "Looking." },
+    { type: "step", step: 1, tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } }, call_id: "c1", user_message: "Looking." },
     { type: "action_result", step: 1, call_id: "c1", ok: true, summary: "12 lines", output: "" },
-    { type: "step", step: 2, action_type: "write_file", action_args: { path: "b.py" }, call_id: "c2" },
+    { type: "step", step: 2, tool: { kind: "write", name: { en: "Write", ru: "x" }, target: "b.py", input: { path: "b.py" } }, call_id: "c2" },
     { type: "action_result", step: 2, call_id: "c2", ok: true, summary: "Wrote 3 lines", path: "b.py", lines_added: 3, lines_removed: 0 },
     { type: "final", message: "Done.", outcome: "done" },
     { type: "turn_end" },
@@ -104,7 +105,7 @@ test("an empty stream_commit draws nothing", () => {
 test("a call still running when the turn ends is marked as stopped", () => {
   const agent = createAgent("a1", "/w");
   beginTurn(agent);
-  feed(agent, { type: "step", step: 1, action_type: "run_shell", call_id: "c" }, { type: "turn_end" });
+  feed(agent, { type: "step", step: 1, tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" }, call_id: "c" }, { type: "turn_end" });
   assert.equal(agent.items[0].phase, "fail");
   assert.equal(agent.state, "idle");
 });
@@ -139,7 +140,7 @@ test("helpers keep their live activity, matched by call", () => {
   feed(
     agent,
     { type: "helper", agent_id: "h1", event: "started", state: "running", task: "tests" },
-    { type: "helper_activity", agent_id: "h1", phase: "step", call_id: "x", label: "runs pytest" },
+    { type: "helper_activity", agent_id: "h1", phase: "step", call_id: "x", tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" } },
     { type: "helper_activity", agent_id: "h1", phase: "result", call_id: "x", ok: true, summary: "ok" },
   );
   const helper = agent.helpers.get("h1");
@@ -170,7 +171,7 @@ test("a journal replays into the same feed without waking the agent", () => {
   agent.state = "asleep";
   replayHistory(agent, [
     { seq: 1, event: { type: "user", text: "fix it" } },
-    { seq: 2, event: { type: "step", step: 1, action_type: "run_shell", call_id: "c", action_description: "runs tests" } },
+    { seq: 2, event: { type: "step", step: 1, tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" }, call_id: "c" } },
     { seq: 3, event: { type: "action_result", step: 1, call_id: "c", ok: true, summary: "exit 0", exit_code: 0 } },
     { seq: 4, event: { type: "stream_commit", stream_id: "s", text: "Fixed." } },
     { seq: 5, event: { type: "turn_end" } },
@@ -181,7 +182,7 @@ test("a journal replays into the same feed without waking the agent", () => {
 
 test("a write fills its card while the model types it, and the step that follows reuses the card", () => {
   const agent = createAgent("a1", "/w");
-  const piece = (line, text, extra = {}) => ({ type: "call_stream", call_id: "w1", tool: "write_file", path: "a.py", field: "content", line, text, done: false, ...extra });
+  const piece = (line, text, extra = {}) => ({ type: "call_stream", call_id: "w1", tool: { kind: "write", name: { en: "Write", ru: "x" } }, path: "a.py", field: "content", line, text, done: false, ...extra });
   feed(agent, piece(0, "import os\nx = 1\n"), piece(2, "y = 2\n"), piece(9, "skipped\n"));
   assert.deepEqual(kinds(agent), ["call"]);
   const call = agent.items[0];
@@ -190,9 +191,9 @@ test("a write fills its card while the model types it, and the step that follows
   feed(agent, piece(0, "z\n"));
   assert.equal(call.stream.content, "z\n", "line 0 starts the field over");
 
-  feed(agent, { type: "step", step: 1, call_id: "w1", user_message: "Writing it.", action_type: "write_file", action_description: "writes a.py" });
+  feed(agent, { type: "step", step: 1, call_id: "w1", user_message: "Writing it.", tool: { kind: "write", name: { en: "Write", ru: "x" }, target: "a.py", input: { path: "a.py" } } });
   assert.deepEqual(kinds(agent), ["reply", "call"], "the model's words stay above the card");
-  assert.equal(call.label, "writes a.py");
+  assert.equal(call.tool.target, "a.py");
   feed(agent, { type: "action_result", step: 1, call_id: "w1", ok: true, summary: "done", path: "a.py", lines_added: 1, lines_removed: 0 });
   assert.equal(call.phase, "ok");
   assert.equal(call.added, 1);
@@ -202,13 +203,12 @@ test("calls show up one by one while the model is still writing the batch", () =
   const agent = createAgent("a1", "/w");
   feed(
     agent,
-    { type: "call_begin", call_id: "r1", tool: "read_file", path: "a.py", description: "reads a.py" },
-    { type: "call_begin", call_id: "r2", tool: "run_shell", path: "", description: "runs tests" },
-    { type: "call_begin", call_id: "r2", tool: "run_shell", path: "", description: "again" },
-    { type: "call_begin", call_id: "f1", tool: "final_answer", path: "", description: "" },
+    { type: "call_begin", call_id: "r1", tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } } },
+    { type: "call_begin", call_id: "r2", tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" } },
+    { type: "call_begin", call_id: "r2", tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" } },
   );
-  assert.deepEqual(kinds(agent), ["call", "call"], "a repeat and the answer make no card");
-  feed(agent, { type: "step", step: 1, call_id: "r1", user_message: "", action_type: "read_file", action_description: "reads a.py", action_args: { path: "a.py" } });
+  assert.deepEqual(kinds(agent), ["call", "call"], "a repeat makes no card");
+  feed(agent, { type: "step", step: 1, call_id: "r1", user_message: "", tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } } });
   assert.deepEqual(kinds(agent), ["call", "call"], "the step fills the early card in");
   assert.equal(agent.items[0].step, 1);
 });
@@ -216,16 +216,16 @@ test("calls show up one by one while the model is still writing the batch", () =
 test("an id that comes round again is a new call, not the card a stream opened before", () => {
   const agent = createAgent("a1", "/w");
   feed(agent,
-    { type: "call_stream", call_id: "x", tool: "write_file", path: "a.py", field: "content", line: 0, text: "a\n", done: true },
-    { type: "step", step: 1, call_id: "x", action_type: "write_file", action_description: "writes a.py" },
+    { type: "call_stream", call_id: "x", tool: { kind: "write", name: { en: "Write", ru: "x" } }, path: "a.py", field: "content", line: 0, text: "a\n", done: true },
+    { type: "step", step: 1, call_id: "x", tool: { kind: "write", name: { en: "Write", ru: "x" }, target: "a.py", input: { path: "a.py" } } },
     { type: "action_result", step: 1, call_id: "x", ok: true, summary: "done" },
-    { type: "step", step: 2, call_id: "x", action_type: "read_file", action_description: "reads a.py" });
-  assert.deepEqual(agent.items.map((item) => item.actionType), ["write_file", "read_file"]);
+    { type: "step", step: 2, call_id: "x", tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } } });
+  assert.deepEqual(agent.items.map((item) => item.tool.kind), ["write", "read"]);
 });
 
 test("a replacement counts what goes out and what comes in", () => {
   const agent = createAgent("a1", "/w");
-  const piece = (field, text) => ({ type: "call_stream", call_id: "r1", tool: "replace_in_file", path: "a.py", field, line: 0, text, done: true });
+  const piece = (field, text) => ({ type: "call_stream", call_id: "r1", tool: { kind: "edit", name: { en: "Edit", ru: "x" } }, path: "a.py", field, line: 0, text, done: true });
   feed(agent, piece("old_text", "a\nb\n"), piece("new_text", "c\n"));
   assert.equal(agent.items[0].removed, 2);
   assert.equal(agent.items[0].added, 1);
@@ -315,9 +315,9 @@ test("the rail: a closed session and a waiting question are marked", () => {
 
 import { shimmerColor, coolDown, spinnerWord, formatSeconds } from "../ui/js/spinner.js";
 
-test("the answer's own step draws no card, and what the model said with it stays", () => {
+test("a step without a tool is the words only, no card, and what the model said with it stays", () => {
   const agent = createAgent("a1", "/w");
-  feed(agent, { type: "step", step: 3, action_type: "final_answer", user_message: "Done.", call_id: "z" }, { type: "final", message: "Done.", outcome: "done" }, { type: "turn_end" });
+  feed(agent, { type: "step", step: 3, user_message: "Done.", call_id: "z" }, { type: "final", message: "Done.", outcome: "done" }, { type: "turn_end" });
   assert.deepEqual(kinds(agent), ["reply", "final"].slice(0, kinds(agent).length));
   assert.ok(!kinds(agent).includes("call"), "no card that would be marked as stopped");
 });
@@ -325,7 +325,7 @@ test("the answer's own step draws no card, and what the model said with it stays
 test("a turn really stopped midway still marks its running call as stopped", () => {
   const agent = createAgent("a1", "/w");
   beginTurn(agent);
-  feed(agent, { type: "step", step: 1, action_type: "run_shell", call_id: "c" }, { type: "turn_end" });
+  feed(agent, { type: "step", step: 1, tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" }, call_id: "c" }, { type: "turn_end" });
   assert.equal(agent.items[0].phase, "fail");
 });
 
@@ -388,4 +388,10 @@ test("a foreign .kvist: the early hello names no session, the question is an ord
   assert.deepEqual(agent.dialogs.map((d) => d.request_id), ["fs"]);
   feed(agent, { type: "session", session: "chat-real", has_checkpoint: false });
   assert.equal(agent.session, "chat-real");
+});
+
+test("a skill call is labelled `skill · name target`", () => {
+  const skill = { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, skill: { en: "Browser", ru: "Браузер" }, target: "https://a.example", input: {} };
+  assert.equal(toolLabel(skill), "Browser · Open page https://a.example");
+  assert.equal(toolLabel({ kind: "terminal", name: { en: "Terminal", ru: "Терминал" }, target: "ls", purpose: "lists files" }), "Terminal lists files");
 });

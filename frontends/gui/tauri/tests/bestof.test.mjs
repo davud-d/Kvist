@@ -86,7 +86,7 @@ function fullRun() {
     status("e2", { step: 3 }),
     status("e3", { step: 2 }),
     status("e1", { state: "finished", step: 8, tests: { state: "passed", summary: "12 passed" }, diff: { files: 2, added: 30, removed: 4 } }),
-    { type: "executor_activity", run_id: "r1", executor_id: "e2", phase: "step", call_id: "c1", action_type: "run_shell", label: "runs pytest -q", summary: "", output: "" },
+    { type: "executor_activity", run_id: "r1", executor_id: "e2", phase: "step", call_id: "c1", tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" }, summary: "", output: "" },
     { type: "bestof_eliminated", run_id: "r1", executor_id: "e3", reason: "tests keep failing" },
     verdict(),
     { type: "bestof_finished", run_id: "r1", outcome: "pending", message: "Waiting for your decision" },
@@ -102,7 +102,7 @@ test("a best-of run builds the arena row by row and ends in the decision", () =>
   const [e1, e2, e3] = arena.executors;
   assert.deepEqual([e1.state, e1.step, e1.tests.state, e1.tests.summary, e1.diff], ["finished", 8, "passed", "12 passed", { files: 2, added: 30, removed: 4 }]);
   assert.deepEqual([e1.style, e1.branch], ["senior-dev", "kvist/bestof/r1/e1"], "a status with no style keeps the name the row has");
-  assert.deepEqual([e2.last.label, e2.last.state], ["runs pytest -q", "run"]);
+  assert.deepEqual([e2.last.tool.target, e2.last.state], ["pytest -q", "run"]);
   assert.deepEqual([e3.state, e3.reason], ["eliminated", "tests keep failing"]);
   assert.equal(arena.verdict.winner, "e2");
   assert.equal(arena.verdict.rows[1].outcome, "winner");
@@ -122,7 +122,7 @@ test("a status replaces the row's snapshot and an unknown state word keeps the o
 
 test("a call's result finishes the latest call only", () => {
   const agent = createAgent("a1", "/w");
-  const activity = (phase, call, extra = {}) => ({ type: "executor_activity", run_id: "r1", executor_id: "e1", phase, call_id: call, action_type: "read_file", label: `reads ${call}`, ...extra });
+  const activity = (phase, call, extra = {}) => ({ type: "executor_activity", run_id: "r1", executor_id: "e1", phase, call_id: call, tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } }, ...extra });
   feed(agent, started(), activity("step", "c1"));
   feed(agent, activity("result", "other", { ok: true, summary: "x" }));
   assert.equal(agent.bestof.arena.executors[0].last.state, "run");
@@ -139,7 +139,7 @@ test("events of another run leave the arena alone", () => {
   feed(
     agent,
     status("e1", { state: "failed" }, "r2"),
-    { type: "executor_activity", run_id: "r2", executor_id: "e1", phase: "step", call_id: "x", label: "x" },
+    { type: "executor_activity", run_id: "r2", executor_id: "e1", phase: "step", call_id: "x", tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } } },
     { type: "bestof_eliminated", run_id: "r2", executor_id: "e1", reason: "x" },
     verdict("r2"),
     { type: "bestof_diff", run_id: "r2", executor_id: "e1", patch: "x", files: [] },
@@ -402,9 +402,9 @@ test("an executor's journal replays into a state of its own and leaves the conve
   const asked = [];
   const events = [
     { event: { type: "user", text: "fix it", executor_id: "e2" } },
-    { event: { type: "step", step: 1, call_id: "c1", action_type: "run_shell", action_description: "runs the tests", user_message: "", executor_id: "e2" } },
+    { event: { type: "step", step: 1, call_id: "c1", tool: { kind: "terminal", name: { en: "Terminal", ru: "x" }, target: "pytest -q", input: { command: "pytest -q" }, purpose: "runs tests" }, user_message: "", executor_id: "e2" } },
     { event: { type: "action_result", call_id: "c1", ok: true, summary: "exit 0", output: "12 passed", executor_id: "e2" } },
-    { event: { type: "step", step: 2, call_id: "c2", action_type: "read_file", action_args: { path: "a.py" }, user_message: "", executor_id: "e2" } },
+    { event: { type: "step", step: 2, call_id: "c2", tool: { kind: "read", name: { en: "Read", ru: "x" }, target: "a.py", input: { path: "a.py" } }, user_message: "", executor_id: "e2" } },
   ];
   let changes = 0;
   const executor = agent.bestof.arena.executors[1];
@@ -415,7 +415,7 @@ test("an executor's journal replays into a state of its own and leaves the conve
   assert.deepEqual(asked, ["s-e2"]);
   assert.deepEqual([log.status, log.older, log.id, log.style], ["ready", true, "e2", "minimalist"]);
   assert.deepEqual(log.view.items.map((item) => item.kind), ["user", "call", "call"]);
-  assert.deepEqual([log.view.items[1].phase, log.view.items[1].label], ["ok", "runs the tests"]);
+  assert.deepEqual([log.view.items[1].phase, log.view.items[1].tool.purpose], ["ok", "runs tests"]);
   assert.equal(log.view.items[2].phase, "fail", "a call the journal never finished is shown stopped");
   assert.equal(JSON.stringify(agent.items), mainItems, "the conversation is untouched");
   assert.equal(JSON.stringify(agent.bestof.spend), mainSpend);

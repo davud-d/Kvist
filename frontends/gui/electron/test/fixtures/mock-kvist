@@ -67,8 +67,7 @@ function begin(goal) {
     plan_step: "inspect",
     thought: "Locate the frontend boundary before editing.",
     user_message: "Reading frontend protocol",
-    action_type: "read_file",
-    action_args: { path: "frontend_protocol.py" },
+    tool: { kind: "read", name: { en: "Read", ru: "Чтение" }, target: "frontend_protocol.py", input: { path: "frontend_protocol.py" } },
     reasoning_seconds: 12,
   })
   emit({ type: "stream_start", stream_id: "demo-stream" })

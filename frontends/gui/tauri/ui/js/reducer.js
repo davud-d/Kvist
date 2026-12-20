@@ -155,10 +155,8 @@ function unshownTail(agent, message) {
 // A tail is a status line, not a second answer: it is written as a note, without its markdown emphasis.
 const asNote = (tail) => tail.replace(/^_+|_+$/g, "");
 
-// The answer itself is the last action of a response; the core sends no result for it, so it is no card.
-const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
-
-const WRITES = new Set(["write_file", "append_file", "replace_in_file", "delete_file"]);
+// The kinds of tool (docs/TOOL_VIEW.md) that change files.
+const WRITES = new Set(["write", "edit", "delete"]);
 
 const lineCount = (text) => (text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0);
 
@@ -170,7 +168,7 @@ function feedStream(call, ev) {
   const have = ev.line === 0 && current.includes("\n") ? "" : current;
   if (ev.line !== have.split("\n").length - 1) return;
   call.stream[ev.field] = have + ev.text;
-  const replacing = call.actionType === "replace_in_file";
+  const replacing = call.tool?.kind === "edit";
   call.added = lineCount(call.stream[replacing ? "new_text" : "content"]);
   call.removed = replacing ? lineCount(call.stream.old_text) : 0;
 }
@@ -280,19 +278,18 @@ export function reduce(agent, ev, { replay = false } = {}) {
         const words = push(agent, { kind: "reply", text: ev.user_message, live: false, aside: true });
         if (early) placeBefore(agent, words, early);
       }
-      if (early) {
-        Object.assign(early, { step: ev.step, actionType: ev.action_type, label: ev.action_description || ev.action_type, args: ev.action_args ?? {} });
+      if (early && ev.tool) {
+        Object.assign(early, { step: ev.step, tool: ev.tool });
         touch(agent, early);
         return;
       }
-      if (TERMINAL_ACTIONS.has(ev.action_type)) return;
+      // A step without `tool` is the model's words only: no card.
+      if (!ev.tool) return;
       const call = push(agent, {
         kind: "call",
         callId: ev.call_id || `step-${ev.step}`,
         step: ev.step,
-        actionType: ev.action_type,
-        label: ev.action_description || ev.action_type,
-        args: ev.action_args ?? {},
+        tool: ev.tool,
         phase: "run",
         summary: "",
         output: "",
@@ -308,25 +305,25 @@ export function reduce(agent, ev, { replay = false } = {}) {
       call.summary = ev.summary ?? "";
       call.output = ev.output ?? call.output;
       call.exitCode = ev.exit_code ?? null;
-      call.path = ev.path ?? call.args?.path ?? null;
+      call.path = ev.path ?? call.tool?.input?.path ?? null;
       call.firstLine = ev.first_line ?? null;
       call.added = ev.lines_added ?? null;
       call.removed = ev.lines_removed ?? null;
       call.patch = ev.patch ?? null;
-      if (ev.ok && WRITES.has(call.actionType)) noteWrite(agent, call);
+      if (ev.ok && WRITES.has(call.tool?.kind)) noteWrite(agent, call);
       touch(agent, call);
       return;
     }
     case "call_begin": {
-      if (replay || agent.calls.has(ev.call_id) || TERMINAL_ACTIONS.has(ev.tool)) return;
-      const call = push(agent, { kind: "call", callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.description || ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "" });
+      if (replay || agent.calls.has(ev.call_id)) return;
+      const call = push(agent, { kind: "call", callId: ev.call_id, step: 0, tool: ev.tool, phase: "run", summary: "", output: "" });
       agent.calls.set(ev.call_id, call);
       return;
     }
     case "call_stream": {
       let call = agent.calls.get(ev.call_id);
       if (!call) {
-        call = push(agent, { kind: "call", callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "", stream: {} });
+        call = push(agent, { kind: "call", callId: ev.call_id, step: 0, tool: { ...ev.tool, target: ev.path ?? "", input: { path: ev.path } }, phase: "run", summary: "", output: "", stream: {} });
         agent.calls.set(ev.call_id, call);
       }
       if (!call.stream || call.phase !== "run") return;

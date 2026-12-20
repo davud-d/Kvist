@@ -157,7 +157,7 @@ const newExecutor = (id) => ({
   usage: null,
   // Why it is out, in the core's words.
   reason: "",
-  // Its latest call: {call, label, state: run|ok|fail, summary}
+  // Its latest call: {call, tool, state: run|ok|fail, summary}
   last: null,
 });
 
@@ -214,7 +214,7 @@ function applyStatus(arena, ev) {
 function applyActivity(arena, ev) {
   const executor = executorOf(arena, text(ev.executor_id));
   if (ev.phase === "step") {
-    executor.last = { call: text(ev.call_id), label: text(ev.label) || text(ev.action_type), state: "run", summary: "" };
+    executor.last = { call: text(ev.call_id), tool: ev.tool ?? null, state: "run", summary: "" };
     return;
   }
   // The result of the latest call only; one of an older call is no news for the row. `ok` is there from the result on.

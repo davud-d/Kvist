@@ -5,10 +5,14 @@
 ;(function defineThread(root) {
   const K = (root.K = root.K || {})
 
-  const EDIT_ACTIONS = new Set(["write_file", "append_file", "replace_in_file", "delete_file"])
-  // Calls that end the turn with words for the person; the words arrive as events.
-  const SPEECH_ACTIONS = new Set(["final_answer", "report_to_user", "refuse", "end_session"])
-  const SHELL_ACTIONS = new Set(["run_shell"])
+  // Kinds of the core's `tool` object (docs/TOOL_VIEW.md) that change files, and the one that runs commands.
+  const EDIT_KINDS = new Set(["write", "edit", "delete"])
+  const SHELL_KIND = "terminal"
+
+  // The interface has no language setting: follow the system's, English when it is not Russian.
+  const toolLang = () => (/^ru/i.test(root.navigator?.language || "") ? "ru" : "en")
+  // A tool's name for the person, in the interface's language.
+  const toolName = (tool) => tool?.name?.[toolLang()] || tool?.name?.en || ""
 
   class Thread {
     constructor() {
@@ -169,7 +173,7 @@
       for (const item of this.items) {
         if (item.kind !== "work" || item.turn !== turn) continue
         for (const call of item.calls) {
-          if (!EDIT_ACTIONS.has(call.type) || call.state !== "ok" || !call.patch) continue
+          if (!EDIT_KINDS.has(call.kind) || call.state !== "ok" || !call.patch) continue
           const entry = files.get(call.path) || { path: call.path, patches: [], added: 0, removed: 0 }
           entry.patches.push(call.patch)
           entry.added += call.added || 0
@@ -225,7 +229,7 @@
 
     newCall(group, fields) {
       const call = {
-        callId: "", step: 0, type: "", args: {}, description: "", state: "running", summary: "", output: "", live: "",
+        callId: "", step: 0, kind: "other", tool: null, state: "running", summary: "", output: "", live: "",
         exitCode: null, path: "", patch: "", added: null, removed: null, writing: {}, group,
         ...fields,
       }
@@ -266,7 +270,7 @@
       for (const item of this.items) {
         if (item.kind !== "work") continue
         for (const call of item.calls) {
-          if (!EDIT_ACTIONS.has(call.type) || call.state !== "ok" || !call.patch) continue
+          if (!EDIT_KINDS.has(call.kind) || call.state !== "ok" || !call.patch) continue
           const entry = files.get(call.path) || { path: call.path, patches: [], added: 0, removed: 0 }
           entry.patches.push(call.patch)
           entry.added += call.added || 0
@@ -281,7 +285,7 @@
       const result = []
       for (const item of this.items) {
         if (item.kind !== "work") continue
-        for (const call of item.calls) if (SHELL_ACTIONS.has(call.type)) result.push(call)
+        for (const call of item.calls) if (call.kind === SHELL_KIND) result.push(call)
       }
       return result
     }
@@ -432,7 +436,8 @@
     step(event, ts) {
       const turn = this.ensureTurn(ts)
       this.stats.steps = Math.max(this.stats.steps, Number(event.step) || 0)
-      if (SPEECH_ACTIONS.has(event.action_type)) {
+      // A step without `tool` is the model's words only.
+      if (!event.tool) {
         if (event.user_message && event.user_message.trim() !== lastAnswerText(this)) addAnswer(this, event.user_message)
         return
       }
@@ -446,9 +451,8 @@
       const fields = {
         callId: event.call_id || "",
         step: Number(event.step) || 0,
-        type: event.action_type || "",
-        args: event.action_args || {},
-        description: event.action_description || "",
+        kind: event.tool.kind || "other",
+        tool: event.tool,
         state: "running",
       }
       if (call) {
@@ -469,9 +473,9 @@
       const group = this.groupFor("", ts)
       this.newCall(group, {
         callId: event.call_id,
-        type: event.tool || "",
-        description: event.description || "",
-        path: event.path || "",
+        kind: event.tool?.kind || "other",
+        tool: event.tool || null,
+        path: event.tool?.input?.path || "",
         state: "writing",
       })
       turn.calls += 1
@@ -558,7 +562,7 @@
     helper_activity(event) {
       const item = this.helpers.get(event.agent_id)
       if (!item) return
-      if (event.phase === "step") item.activity = event.label || ""
+      if (event.phase === "step") item.activity = event.tool ? [toolName(event.tool), event.tool.target].filter(Boolean).join(" ") : ""
       this.emit(item)
     },
 
@@ -618,7 +622,8 @@
   }
 
   K.Thread = Thread
-  K.EDIT_ACTIONS = EDIT_ACTIONS
+  K.EDIT_KINDS = EDIT_KINDS
+  K.toolName = toolName
 
-  if (typeof module === "object" && module.exports) module.exports = { Thread, EDIT_ACTIONS }
+  if (typeof module === "object" && module.exports) module.exports = { Thread, EDIT_KINDS }
 })(typeof window !== "undefined" ? window : globalThis)

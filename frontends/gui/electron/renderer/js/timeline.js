@@ -6,64 +6,40 @@
   const K = (root.K = root.K || {})
   const { h } = K
 
-  const READ_TYPES = new Set(["read_file", "read_multiple_files", "list_dir", "list_tree", "find_files", "search_code", "git_status", "git_diff"])
+  const READ_KINDS = new Set(["read", "list", "search", "git"])
   const STICK_DISTANCE = 120
 
   // --- how a call reads ------------------------------------------------------------
-  function commandText(args) {
-    const command = args?.command
-    if (Array.isArray(command)) return command.map((part) => (/[\s"'$`\\]/.test(part) ? JSON.stringify(part) : part)).join(" ")
-    return typeof command === "string" ? command : ""
+  // Icon per kind of the core's `tool` object; an unknown kind draws as `other`.
+  const KIND_ICONS = {
+    terminal: "terminal", read: "file", write: "pencil", edit: "pencil", delete: "pencil", list: "folder", search: "search",
+    web: "globe", git: "branch", skill: "sparkle", helper: "bot", handoff: "bot", memory: "memory", conversations: "list",
+    image: "image", question: "info", wait: "pause",
   }
 
+  // A call reads as its name and its target; a skill's call as `skill · name target`, a command's with the reason.
   function describe(call) {
-    const a = call.args || {}
-    const path = call.path || a.path || ""
-    switch (call.type) {
-      case "read_file": return { icon: "file", verb: "Read", subject: path }
-      case "read_multiple_files": return { icon: "file", verb: "Read", subject: `${(a.paths || []).length} files` }
-      case "write_file": return { icon: "pencil", verb: "Wrote", subject: path }
-      case "append_file": return { icon: "pencil", verb: "Appended to", subject: path }
-      case "replace_in_file": return { icon: "pencil", verb: "Edited", subject: path }
-      case "delete_file": return { icon: "pencil", verb: "Deleted", subject: path }
-      case "list_dir":
-      case "list_tree": return { icon: "folder", verb: "Listed", subject: path || "." }
-      case "find_files": return { icon: "search", verb: "Found files", subject: a.pattern || "" }
-      case "search_code": return { icon: "search", verb: "Searched", subject: a.query || "" }
-      case "git_status": return { icon: "branch", verb: "Checked git status", subject: "" }
-      case "git_diff": return { icon: "branch", verb: "Read git diff", subject: "" }
-      case "run_shell": return { icon: "terminal", verb: a.background ? "Started" : call.state === "running" ? "Running" : "Ran", subject: commandText(a) || call.description }
-      case "job_output": return { icon: "bolt", verb: "Read job output", subject: a.job_id || "" }
-      case "job_stop": return { icon: "bolt", verb: "Stopped job", subject: a.job_id || "" }
-      case "web_search": return { icon: "globe", verb: "Searched the web", subject: a.query || "" }
-      case "fetch_url": return { icon: "globe", verb: "Opened", subject: a.url || "" }
-      case "delegate_task": return { icon: "bot", verb: "Delegated", subject: a.task || call.description }
-      case "generate_image": return { icon: "image", verb: "Drew an image", subject: a.prompt || "" }
-      case "ask_user": return { icon: "info", verb: "Asked you", subject: a.question || "" }
-      case "wait": return { icon: "pause", verb: "Waited", subject: "" }
-      case "skill_call":
-      case "skills": return { icon: "sparkle", verb: "Skill", subject: [a.skill, a.tool].filter(Boolean).join(" · ") || call.description }
-      case "memory": return { icon: "memory", verb: "Memory", subject: a.op || call.description }
-      case "helper": return { icon: "bot", verb: "Helper", subject: call.description }
-      case "sessions": return { icon: "list", verb: "Sessions", subject: call.description }
-      default: return { icon: "bolt", verb: call.type.replaceAll("_", " "), subject: call.description }
-    }
+    const tool = call.tool || {}
+    const name = K.toolName(tool)
+    const target = tool.target || call.path || ""
+    const verb = tool.skill ? `${K.toolName({ name: tool.skill })} · ${name}` : name
+    const subject = call.kind === "terminal" ? target || tool.purpose || "" : target
+    return { icon: KIND_ICONS[call.kind] || "bolt", verb, subject }
   }
 
-  const isEdit = (call) => K.EDIT_ACTIONS.has(call.type)
+  const isEdit = (call) => K.EDIT_KINDS.has(call.kind)
   const isQuiet = (call) => call.state === "ok" && !isEdit(call)
 
   // "Read 3 files, ran 2 commands": what a run of actions did, in one line.
   function groupSummary(group) {
     const count = { read: 0, listed: 0, searched: 0, ran: 0, edited: new Set(), web: 0, other: 0 }
     for (const call of group.calls) {
-      if (call.type === "read_file") count.read += 1
-      else if (call.type === "read_multiple_files") count.read += (call.args?.paths || []).length || 1
-      else if (call.type === "list_dir" || call.type === "list_tree") count.listed += 1
-      else if (["find_files", "search_code", "git_status", "git_diff"].includes(call.type)) count.searched += 1
-      else if (call.type === "run_shell") count.ran += 1
-      else if (isEdit(call)) count.edited.add(call.path || call.args?.path || "")
-      else if (call.type === "web_search" || call.type === "fetch_url") count.web += 1
+      if (call.kind === "read") count.read += call.tool?.input?.paths?.length || 1
+      else if (call.kind === "list") count.listed += 1
+      else if (call.kind === "search" || call.kind === "git") count.searched += 1
+      else if (call.kind === "terminal") count.ran += 1
+      else if (isEdit(call)) count.edited.add(call.path || call.tool?.input?.path || "")
+      else if (call.kind === "web") count.web += 1
       else count.other += 1
     }
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
@@ -80,17 +56,17 @@
   }
 
   function groupIcon(group) {
-    const types = new Set(group.calls.map((call) => call.type))
-    if (types.has("run_shell")) return "terminal"
+    const kinds = new Set(group.calls.map((call) => call.kind))
+    if (kinds.has("terminal")) return "terminal"
     if (group.calls.some(isEdit)) return "pencil"
-    if ([...types].every((type) => READ_TYPES.has(type))) return "search"
+    if ([...kinds].every((kind) => READ_KINDS.has(kind))) return "search"
     return "bolt"
   }
 
   function isOpen(call) {
     if (call.open !== undefined) return call.open
     if (call.state === "writing") return true
-    return call.type === "run_shell" && call.state === "running" && Boolean(call.live)
+    return call.kind === "terminal" && call.state === "running" && Boolean(call.live)
   }
 
   function lastLines(text, count) {
@@ -108,11 +84,11 @@
 
   function callBody(call) {
     const body = h("div", { class: "call-body" })
-    const a = call.args || {}
-    if (call.type === "run_shell") {
+    const input = call.tool?.input || {}
+    if (call.kind === "terminal") {
       const out = call.state === "running" ? call.live : call.output
-      body.append(h("div", { class: "shell" }, h("div", { class: "shell-label" }, "Shell"), h("pre", { class: "term" }, h("span", { class: "prompt" }, "$ "), h("span", { class: "cmd" }, commandText(a)), out ? `\n${lastLines(out, 60)}` : "")))
-      if (a.justification) body.append(h("div", { class: "call-note" }, a.justification))
+      body.append(h("div", { class: "shell" }, h("div", { class: "shell-label" }, "Shell"), h("pre", { class: "term" }, h("span", { class: "prompt" }, "$ "), h("span", { class: "cmd" }, input.command || ""), out ? `\n${lastLines(out, 60)}` : "")))
+      if (call.tool?.purpose) body.append(h("div", { class: "call-note" }, call.tool.purpose))
       if (call.exitCode !== null && call.exitCode !== 0) body.append(h("div", { class: "call-note is-error" }, `Exit code ${call.exitCode}`))
       return body
     }
@@ -130,7 +106,7 @@
     }
     if (call.summary) body.append(h("div", { class: "call-note" }, call.summary))
     if (call.output) body.append(h("div", { class: "shell" }, h("pre", { class: `term${call.state === "failed" ? " is-error" : ""}` }, lastLines(call.output, 40))))
-    if (!call.summary && !call.output) body.append(h("div", { class: "call-note" }, call.description || ""))
+    if (!call.summary && !call.output) body.append(h("div", { class: "call-note" }, call.tool?.purpose || ""))
     return body
   }
 
@@ -154,7 +130,7 @@
       call.open = !isOpen(call)
       rerender()
     })
-    const node = h("div", { class: `call is-${call.state}${isQuiet(call) ? " is-quiet" : ""}${open ? " is-open" : ""}`, "data-type": call.type }, head)
+    const node = h("div", { class: `call is-${call.state}${isQuiet(call) ? " is-quiet" : ""}${open ? " is-open" : ""}`, "data-type": call.kind }, head)
     if (open) node.append(callBody(call))
     return node
   }
