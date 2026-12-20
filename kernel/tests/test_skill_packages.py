@@ -198,3 +198,63 @@ def test_an_installed_read_only_version_can_be_removed_where_read_only_files_can
     registry_module._remove_tree(root)
 
     assert not root.exists()
+
+
+def _count_hashing(monkeypatch) -> list[str]:
+    """Each entry is one whole-package hash (every file read and SHA-256ed)."""
+    from kernel.plugins import registry as registry_module
+
+    hashed: list[str] = []
+    real = registry_module.package_digest
+
+    def counting(root):
+        hashed.append(str(root))
+        return real(root)
+
+    monkeypatch.setattr(registry_module, "package_digest", counting)
+    return hashed
+
+
+def test_an_unchanged_package_is_not_hashed_again(tmp_path, monkeypatch):
+    registry = _registry(tmp_path)
+    install(registry, write_skill(tmp_path / "src"))
+    assert registry.entry("echo").available  # the first look hashes and remembers
+    hashed = _count_hashing(monkeypatch)
+
+    entry = registry.entry("echo")
+
+    assert entry.available
+    assert hashed == []
+
+
+def test_a_changed_byte_with_the_same_size_and_restored_mtime_is_still_found(tmp_path):
+    registry = _registry(tmp_path)
+    install(registry, write_skill(tmp_path / "src"))
+    assert registry.entry("echo").available
+    plugin = registry.root / "echo" / "versions" / "0.1.0" / "instructions.md"
+    if not plugin.exists():
+        plugin = next(path for path in plugin.parent.iterdir() if path.name != "manifest.json" and path.is_file())
+    before = plugin.stat()
+    data = bytearray(plugin.read_bytes())
+    data[0] ^= 1
+    os.chmod(plugin, stat.S_IRUSR | stat.S_IWUSR)
+    plugin.write_bytes(bytes(data))
+    os.utime(plugin, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    entry = registry.entry("echo")
+
+    assert not entry.available
+    assert "changed after installation" in entry.reason
+
+
+def test_a_damaged_digest_cache_is_ignored(tmp_path, monkeypatch):
+    registry = _registry(tmp_path)
+    install(registry, write_skill(tmp_path / "src"))
+    assert registry.entry("echo").available
+    (registry.root / "echo" / "digest-cache.json").write_text("{not json", encoding="utf-8")
+    hashed = _count_hashing(monkeypatch)
+
+    entry = registry.entry("echo")
+
+    assert entry.available
+    assert len(hashed) == 1

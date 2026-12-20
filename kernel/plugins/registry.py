@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import stat
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
+from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object, write_json_object
 from kernel.plugins.manifest import (
     KIND_TOOLS,
     MAX_PACKAGE_BYTES,
@@ -42,6 +43,8 @@ from kernel.plugins.manifest import (
 from kernel.plugins.paths import skills_root
 
 ACTIVE_FILE = "active.json"
+# Beside active.json, not in the version folder: a file there would change the package's own digest.
+DIGEST_CACHE_FILE = "digest-cache.json"
 VERSIONS_DIR = "versions"
 ENV_DIR = "env"
 REFERENCES_DIR = "references"
@@ -119,7 +122,7 @@ class SkillRegistry:
         if manifest.id != skill_id or manifest.version != version:
             return CatalogEntry(skill_id, version, digest, False, "manifest id/version do not match the folder", manifest, version_dir)
         try:
-            actual = package_digest(version_dir)
+            actual = self._verified_digest(skill_id, version_dir, digest)
         except ManifestError as error:
             return CatalogEntry(skill_id, version, digest, False, f"invalid package: {error}", manifest, version_dir)
         if actual != digest:
@@ -129,6 +132,35 @@ class SkillRegistry:
             )
         reason = self.unavailable_reason(manifest)
         return CatalogEntry(skill_id, version, digest, not reason, reason, manifest, version_dir)
+
+    def _verified_digest(self, skill_id: str, version_dir: Path, expected: str) -> str:
+        """The package's digest, hashing every file only when a file's stat changed since it last matched.
+
+        A write to a file changes its ctime, which an unprivileged process cannot set back, so an
+        unchanged fingerprint means these are the files that were hashed.
+        """
+        fingerprint = _stat_fingerprint(version_dir, package_files(version_dir))
+        if fingerprint is not None and self._read_digest_cache(skill_id) == {"fingerprint": fingerprint, "digest": expected}:
+            return expected
+        actual = package_digest(version_dir)
+        if fingerprint is not None and actual == expected:
+            self._write_digest_cache(skill_id, {"fingerprint": fingerprint, "digest": actual})
+        return actual
+
+    def _read_digest_cache(self, skill_id: str) -> dict[str, Any]:
+        path = self.root / skill_id / DIGEST_CACHE_FILE
+        if not path.is_file():
+            return {}
+        try:
+            return read_json_object(path, boundary=self.root, empty_as_missing=True)
+        except JsonStorageError:
+            return {}  # a damaged cache only costs one hash
+
+    def _write_digest_cache(self, skill_id: str, content: dict[str, Any]) -> None:
+        try:
+            write_json_object(self.root / skill_id / DIGEST_CACHE_FILE, content, boundary=self.root, backup_existing=False, durable=False)
+        except (JsonStorageError, OSError) as error:
+            logging.getLogger(__name__).debug("could not save the digest cache of %s: %s", skill_id, error)
 
     def instructions(self, entry: CatalogEntry, max_bytes: int) -> str:
         assert entry.manifest is not None and entry.version_dir is not None
@@ -290,6 +322,22 @@ class SkillRegistry:
 
     def _update_active(self, skill_id: str, update) -> None:
         update_json_object(self.root / skill_id / ACTIVE_FILE, update, boundary=self.root, empty_as_missing=True)
+
+
+def _stat_fingerprint(version_dir: Path, files: list[tuple[str, Path]]) -> str | None:
+    """A hash of every file's path, size, times and inode, plus the folder's own inode; None when one cannot be read."""
+    outer = hashlib.sha256()
+    try:
+        folder = os.lstat(version_dir)
+        outer.update(f"{folder.st_ino}:{folder.st_dev}\n".encode("ascii"))
+        for relative, path in files:
+            info = os.lstat(path)
+            outer.update(
+                f"{relative}\0{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}:{info.st_ino}:{info.st_dev}\n".encode("utf-8")
+            )
+    except OSError:
+        return None
+    return outer.hexdigest()
 
 
 def env_key(pins: tuple[str, ...]) -> str:
