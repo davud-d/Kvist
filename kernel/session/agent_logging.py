@@ -7,7 +7,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
@@ -17,6 +17,7 @@ from kernel.session.durable_json import (
     delete_json_object,
     delete_private_tree,
     exclusive_storage_lock,
+    hold_publish_until,
     list_json_object_entries,
     read_backup_bytes,
     read_private_bytes,
@@ -64,15 +65,24 @@ def log_barrier(self) -> SyncBarrier:
     return barrier
 
 
-def flush_logs(self) -> None:
-    """Put the appended logs on disk; called before anything that points into them or acts on their word.
+def start_log_flush(self) -> Callable[[], None]:
+    """Begin putting the appended logs on disk; the returned function waits for it.
 
-    A failing disk costs the run its logs, never the run, so a failure is said and not raised.
+    A failing disk costs the run its logs, never the run, so a failure is said, once, and not raised.
     """
-    try:
-        log_barrier(self).flush()
-    except JsonStorageError as error:
-        self._ui.debug_print(f"[session logs] not flushed to disk: {redact_text(str(error))}")
+    wait = log_barrier(self).start_flush()
+    said = False
+
+    def wait_and_say() -> None:
+        nonlocal said
+        try:
+            wait()
+        except JsonStorageError as error:
+            if not said:
+                said = True
+                self._ui.debug_print(f"[session logs] not flushed to disk: {redact_text(str(error))}")
+
+    return wait_and_say
 
 
 def session_root(self) -> Path:
@@ -443,15 +453,26 @@ def _persist_document(
     A durable document may point into the appended logs (its exchange records, its native conversation),
     so they reach the disk first.
     """
-    if durable:
-        flush_logs(self)
-    with _history_transaction(self, session):
-        _write_json_object(
-            get_state_path(self, session),
-            _session_document(self, checkpoint, _stage_history(self, session)),
-            boundary=session_root(self),
-            durable=durable,
-        )
+    if not durable:
+        with _history_transaction(self, session):
+            _write_json_object(
+                get_state_path(self, session),
+                _session_document(self, checkpoint, _stage_history(self, session)),
+                boundary=session_root(self),
+                durable=False,
+            )
+        return
+    # The logs are flushed while the document is written; it becomes the document only once they are.
+    wait = start_log_flush(self)
+    try:
+        with _history_transaction(self, session), hold_publish_until(wait):
+            _write_json_object(
+                get_state_path(self, session),
+                _session_document(self, checkpoint, _stage_history(self, session)),
+                boundary=session_root(self),
+            )
+    finally:
+        wait()
 
 
 def _resolve_history(self, data: dict[str, Any], session: str) -> dict[str, Any]:

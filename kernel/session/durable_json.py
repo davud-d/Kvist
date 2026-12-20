@@ -444,11 +444,11 @@ class SyncBarrier:
         with self._lock:
             self._paths[path] = boundary
 
-    def flush(self) -> None:
-        """Flush every noted file. Raises the first failure, after trying all of them.
+    def start_flush(self) -> Callable[[], None]:
+        """Begin flushing every noted file, each on a thread of its own; the returned function waits for them.
 
-        The files are flushed side by side: a flush waits for the filesystem's journal to commit, and
-        flushes that wait together share one commit.
+        A flush waits for the filesystem's journal to commit, and flushes that wait together share one
+        commit. The wait raises the first failure, after every file has been tried.
         """
         with self._lock:
             pending, self._paths = self._paths, {}
@@ -460,16 +460,38 @@ class SyncBarrier:
             except JsonStorageError as error:
                 failures.append(error)
 
-        items = list(pending.items())
-        helpers = [threading.Thread(target=sync, args=item, daemon=True) for item in items[1:]]
-        for helper in helpers:
-            helper.start()
-        if items:
-            sync(*items[0])
-        for helper in helpers:
-            helper.join()
-        if failures:
-            raise failures[0]
+        threads = [threading.Thread(target=sync, args=item, daemon=True) for item in pending.items()]
+        for thread in threads:
+            thread.start()
+
+        def wait() -> None:
+            for thread in threads:
+                thread.join()
+            if failures:
+                raise failures[0]
+
+        return wait
+
+    def flush(self) -> None:
+        self.start_flush()()
+
+
+_publish_gate = threading.local()
+
+
+@contextlib.contextmanager
+def hold_publish_until(wait: Callable[[], None]) -> Iterator[None]:
+    """Durable replaces made on this thread inside the block publish their file only after ``wait()`` returns.
+
+    The new file's own data is still written and flushed at once; what waits is the rename that makes it
+    the document. For a document that must not outrun the files it points into, flushed meanwhile.
+    """
+    previous = getattr(_publish_gate, "wait", None)
+    _publish_gate.wait = wait
+    try:
+        yield
+    finally:
+        _publish_gate.wait = previous
 
 
 def _write_all(descriptor: int, data: bytes) -> None:
@@ -916,6 +938,9 @@ def _atomic_replace_bytes(path: Path, content: bytes, *, sync: bool = True) -> N
                 handle.flush()
                 if sync:
                     os.fsync(handle.fileno())
+            gate = getattr(_publish_gate, "wait", None)
+            if sync and gate is not None:
+                gate()
             _replace_path(temp_path, path)
             replaced = True
             _chmod(path, PRIVATE_FILE_MODE)

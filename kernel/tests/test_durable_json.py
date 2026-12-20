@@ -497,3 +497,20 @@ def test_resolve_boundary_follows_a_link_that_is_swapped(tmp_path: Path) -> None
 def test_resolve_boundary_reports_a_missing_folder(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         durable_json.resolve_boundary(tmp_path / "missing")
+
+
+def test_a_gated_durable_write_publishes_only_after_the_gate_opens(tmp_path: Path) -> None:
+    boundary = tmp_path / "root"
+    boundary.mkdir(mode=0o700)
+    path = boundary / "doc.json"
+    seen: list[bool] = []
+
+    def gate() -> None:
+        seen.append(path.exists())
+
+    with durable_json.hold_publish_until(gate):
+        write_json_object(path, {"a": 1}, boundary=boundary)
+    write_json_object(path, {"a": 2}, boundary=boundary)
+
+    assert seen == [False]
+    assert read_json_object(path, boundary=boundary) == {"a": 2}
