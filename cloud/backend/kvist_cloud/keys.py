@@ -18,9 +18,9 @@ import httpx
 from fastapi import APIRouter, Depends, Request
 from kernel.llm.provider_registry import MANUAL_OPENAI_PROVIDERS
 from pydantic import Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from . import ledger, regions
+from . import ledger, plans, regions
 from .auth import current_user, http_client
 from .chatgpt import require_enabled
 from .config import Settings
@@ -321,8 +321,15 @@ def builtin_environment_for(settings: Settings, task: Task, spec: ModelSpec, use
 
 
 def ensure_default(user: User) -> None:
-    """A person with neither a key nor ChatGPT starts on the built-in model, with nothing to choose or paste."""
+    """A person with neither a key nor ChatGPT starts on the built-in model, with nothing to choose or paste.
+
+    Only on a metered plan: the Remote plan has no hours of ours to spend, and with no plan there is nothing to bill.
+    """
     if user.model_provider or user.model_key_enc or user.chatgpt_state == "connected":
+        return
+    db = object_session(user)
+    subscription = ledger.current_subscription(db, user.id) if db is not None else None
+    if subscription is None or not plans.get_plan(subscription.plan).metered:
         return
     user.model_provider = BUILTIN_PROVIDER
     user.model_name = DEFAULT_BUILTIN_MODEL

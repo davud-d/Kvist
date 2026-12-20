@@ -20,9 +20,11 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .db import utcnow
 from .models import RegionSignal
 
 log = logging.getLogger("kvist_cloud.regions")
@@ -116,6 +118,11 @@ def record_ip(db: Session, app_state: object, user_id: int, ip: str, source: str
         RegionSignal.source == source, RegionSignal.created_at >= now - IP_DEDUPE_WINDOW).limit(1))
     if seen is None:
         db.add(RegionSignal(user_id=user_id, kind="ip", country=country, source=source, created_at=now))
+
+
+def record_login(db: Session, request: Request, user_id: int) -> None:
+    """The one call every successful sign-in path makes (the socket peer, never a forwarding header)."""
+    record_ip(db, request.app.state, user_id, request.client.host if request.client else "", "login", utcnow())
 
 
 def record_payment(db: Session, user_id: int, country: str, source: str, now: datetime) -> None:

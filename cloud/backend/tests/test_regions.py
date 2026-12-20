@@ -13,7 +13,10 @@ from platega_fake import callback, open_checkout, paid_client, pay_and_notify
 from sqlalchemy import select
 from stripe_fake import open_checkout as wallet_checkout
 from stripe_fake import pay, wallet_client
+from test_appauth import NONCE, code_from
+from test_apple import apple_env, native  # noqa: F401,F811
 from test_finik import payment, send  # noqa: F401,F811
+from test_google_delivery import cloud  # noqa: F401,F811
 
 from kvist_cloud import regions
 from kvist_cloud.db import session_scope, utcnow
@@ -206,6 +209,58 @@ def test_sign_in_records_the_address_country(client_factory, monkeypatch):
     assert seen and paid_signals(client) == [("ip", "KZ", "login")]
 
 
+def _any_country(monkeypatch, country="KZ"):
+    monkeypatch.setattr(regions, "country_of_ip", lambda state, ip: country)
+
+
+def test_google_sign_in_records_the_address_country(cloud, monkeypatch):  # noqa: F811
+    # The fixture's consent() is the Google sign-in: dev_login (GitHub) was never used.
+    _any_country(monkeypatch)
+    client, _ = cloud
+    client.cookies.clear()
+    from test_google_delivery import consent
+
+    consent(client)
+    assert ("ip", "KZ", "login") in paid_signals(client)
+
+
+def test_apple_app_sheet_sign_in_records_the_address_country(client_factory, apple_env, monkeypatch):  # noqa: F811
+    from apple_fake import FakeApple
+
+    _any_country(monkeypatch)
+    client = client_factory(FakeApple(), **apple_env)
+    assert native(client).status_code == 200
+    assert paid_signals(client) == [("ip", "KZ", "login")]
+
+
+def test_apple_web_sign_in_records_the_address_country(client_factory, apple_env, monkeypatch):  # noqa: F811
+    from urllib.parse import parse_qs, urlparse
+
+    from apple_fake import SERVICES, FakeApple, id_token
+
+    from kvist_cloud import apple
+
+    _any_country(monkeypatch)
+    client = client_factory(FakeApple(), **apple_env)
+    start = client.get("/auth/apple/login?next=/m/", follow_redirects=False)
+    query = parse_qs(urlparse(start.headers["location"]).query)
+    form = {"state": query["state"][0], "code": "c.web", "id_token": id_token(SERVICES, query["nonce"][0])}
+    cookies = {apple.STATE_COOKIE: start.cookies[apple.STATE_COOKIE]}
+    done = client.post("/auth/apple/callback", data=form, cookies=cookies, follow_redirects=False)
+    assert done.status_code == 303
+    assert paid_signals(client) == [("ip", "KZ", "login")]
+
+
+def test_the_apps_code_exchange_records_the_address_country(client_factory, monkeypatch):
+    browser = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(browser)
+    code = code_from(browser.get(f"/auth/app/start?nonce={NONCE}", follow_redirects=False))
+    _any_country(monkeypatch, "UZ")
+    web_view = client_factory(AUTH_DEV_LOGIN="true")
+    web_view.get(f"/auth/app/exchange?code={code}&nonce={NONCE}", follow_redirects=False)
+    assert ("ip", "UZ", "login") in paid_signals(web_view)
+
+
 def test_platega_sbp_places_the_payer_in_russia_crypto_nowhere(client_factory):
     client, platega = paid_client(client_factory)
     pay_and_notify(client, platega, "start")
@@ -237,6 +292,15 @@ def test_stripe_card_country_is_recorded_when_the_payload_carries_it(client_fact
     stripe.tamper = {"latest_charge": {"payment_method_details": {"card": {"country": "de"}}}}
     assert pay(client, wallet_checkout(client)).status_code == 200
     assert paid_signals(client) == [("payment", "DE", "stripe")]
+
+
+def test_stripe_is_asked_for_the_charge_so_the_card_country_arrives(client_factory):
+    client, stripe = wallet_client(client_factory)
+    stripe.card_country = "KZ"
+    assert pay(client, wallet_checkout(client)).status_code == 200
+    assert paid_signals(client) == [("payment", "KZ", "stripe")]
+    created = stripe.paid()[0]
+    assert "expand%5B%5D=latest_charge" in created.content.decode()
 
 
 def test_stripe_without_a_card_country_records_nothing(client_factory):

@@ -178,6 +178,26 @@ requires operator review of `migration_ref` and `migration_uuid` before releasin
 partial disk and credential-bearing seed ISO on the destination before retrying. Keep them private. Do not roll
 back to a backend without migration support while a move is pending.
 
+## Built-in models: `KVIST_CLOUD_LLM_TASK_NETWORKS`
+
+A customer's task reaches the vendors only through `/gateway/llm`, and the gateway honours a task's token only from
+the networks listed in `KVIST_CLOUD_LLM_TASK_NETWORKS` (comma-separated CIDR blocks; one bad entry stops the
+start). The default is the private ranges plus loopback, which is right for a server that runs its own VMs behind a
+reverse proxy on the same machine and wrong for a public one: the gateway sees the address the request arrived from,
+and a VM that is NATed behind a worker host arrives from that host's public egress address.
+
+1. On every host that runs customer VMs (the server itself and each added worker), find the address VMs go out
+   from: `ip -4 route get 1.1.1.1` shows the interface, and `curl -4 https://ifconfig.me` run in a VM (or on the
+   host, when the NAT uses the host's own address) shows the public one.
+2. List them as `/32` blocks (or the provider's range): `KVIST_CLOUD_LLM_TASK_NETWORKS=203.0.113.7/32,198.51.100.9/32`,
+   then restart. Behind a proxy that rewrites the peer (nginx on another host), list the proxy instead; only the
+   socket peer counts, never a forwarding header.
+3. Add a worker host's address when you add the host. A VM on an unlisted network gets a refusal, and its task
+   cannot use the built-in models.
+
+At start the server logs a WARNING when a built-in vendor key is set, `PUBLIC_URL` is not loopback and the variable
+is still the default. (A key pasted later in the admin panel cannot be seen at start: set the variable first.)
+
 ## Rotating the master key
 
 ```bash

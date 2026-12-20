@@ -36,10 +36,21 @@ def seeded(db):
 
 def test_a_fresh_account_defaults_to_the_built_in_model(db):
     user = make_user(db)
+    make_subscription(db, user)
     assert not has_model_access(user)
     ensure_default(user)
     assert (user.model_provider, user.model_name) == ("kvist", "deepseek-flash")
     assert has_model_access(user)
+
+
+@pytest.mark.parametrize("plan", [None, "remote"])
+def test_no_metered_plan_never_gets_the_built_in_default(db, plan):
+    user = make_user(db)
+    if plan:
+        make_subscription(db, user, plan)
+    ensure_default(user)
+    assert user.model_provider == ""
+    assert not has_model_access(user)
 
 
 def test_own_key_and_chatgpt_are_left_alone(db):
@@ -181,3 +192,20 @@ def test_switching_to_a_built_in_model_keeps_the_saved_key(client_factory, engin
     assert client.post("/api/builtin-model", json={"model_id": "deepseek-flash"}).json()["provider"] == "kvist"
     saved = client.get("/api/model-key").json()["saved"]
     assert [row["provider"] for row in saved] == ["deepseek"]
+
+
+@pytest.mark.parametrize(("public", "extra", "warns"), [
+    ("https://cloud.example.org", {"KVIST_CLOUD_DEEPSEEK_KEY": "k"}, True),
+    ("https://cloud.example.org", {"KVIST_CLOUD_DEEPSEEK_KEY": "k", "KVIST_CLOUD_LLM_TASK_NETWORKS": "203.0.113.7/32"},
+     False),
+    ("https://cloud.example.org", {}, False),
+    ("http://127.0.0.1:8740", {"KVIST_CLOUD_DEEPSEEK_KEY": "k"}, False),
+])
+def test_a_public_server_with_the_private_task_networks_warns(env, caplog, public, extra, warns):
+    import logging
+
+    from kvist_cloud.config import load_settings
+
+    with caplog.at_level(logging.WARNING, logger="kvist_cloud.config"):
+        load_settings({**env, "PUBLIC_URL": public, **extra})
+    assert ("KVIST_CLOUD_LLM_TASK_NETWORKS" in caplog.text) is warns

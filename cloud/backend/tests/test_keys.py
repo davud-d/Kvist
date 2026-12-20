@@ -184,11 +184,22 @@ def test_saved_key_is_encrypted_and_shown_by_last4(client_factory, engine):
     assert stored and KEY not in stored
 
 
+def _subscribe(client) -> None:
+    """The built-in default only goes to an account on a metered plan."""
+    from conftest import make_subscription
+
+    from kvist_cloud.db import session_scope
+
+    with session_scope(client.app.state.session_factory) as db:
+        make_subscription(db, db.get(User, 1))
+
+
 def test_invalid_key_is_not_saved(client_factory):
     from conftest import dev_login
 
     client = client_factory(lambda request: httpx.Response(401, json={}), AUTH_DEV_LOGIN="true")
     dev_login(client)
+    _subscribe(client)
     assert client.post("/api/model-key", json={"provider": "openai", "key": KEY}).json() == {
         "ok": False, "code": "invalid_key",
     }
@@ -376,6 +387,7 @@ def test_the_saved_key_lists_its_models_and_switches_between_them_with_a_check(c
 
     client = client_factory(gateway, AUTH_DEV_LOGIN="true")
     dev_login(client)
+    _subscribe(client)
     client.post("/api/model-key", json={"provider": "other", "key": KEY, "base_url": GATEWAY, "model": "m1"})
     assert client.get("/api/model-catalog/saved").json() == {"models": ["m1", "m2"]}
     switched = client.put("/api/model", json={"model": "m2"}).json()
@@ -436,6 +448,7 @@ def test_switching_providers_reuses_the_saved_keys(client_factory, engine):
 
     client = client_factory(vendors, AUTH_DEV_LOGIN="true")
     dev_login(client)
+    _subscribe(client)
     client.post("/api/model-key", json={"provider": "other", "key": KEY, "base_url": GATEWAY, "model": "m1"})
     other_key = "sk-deepseek-key-9999"
     client.post("/api/model-key", json={"provider": "deepseek", "key": other_key})
