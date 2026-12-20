@@ -4,6 +4,7 @@
 const STORE = "kc_lang";
 
 const EN = {
+  "disclaimer": "Kvist can make mistakes. Double-check its answers.",
   // gate
   "gate title": "An agent that works while you are away",
   "gate lead": "Kvist Cloud gives you a machine in the cloud. Send a task, close the app, and the agent keeps working on your repository.",
@@ -281,6 +282,7 @@ const EN = {
 };
 
 const RU = {
+  "disclaimer": "Kvist может ошибаться. Перепроверяйте её ответы.",
   "gate title": "Kvist работает, пока вас нет",
   "gate lead": "Kvist Cloud даёт вам машину в облаке. Поставьте задачу, закройте приложение, и Kvist продолжит работать над вашим репозиторием сама.",
   "google preview": "Google · 20 мин на 3 дня",

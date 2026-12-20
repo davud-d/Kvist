@@ -58,7 +58,8 @@ export function mountChat(root) {
   const hint = h("div", { class: "composer-hint" });
   const banner = h("button", { class: "closed-bar", type: "button", hidden: true });
   const question = h("div", { class: "question" });
-  const dock = h("div", { class: "chat-bottom" }, question, composer, hint, banner);
+  const disclaimer = h("p", { class: "disclaimer" }, t("disclaimer"));
+  const dock = h("div", { class: "chat-bottom" }, question, composer, hint, banner, disclaimer);
   root.append(header, notices, h("div", { class: "session-body" }, feed, empty), dock);
   mountNotices(notices);
 

@@ -74,7 +74,8 @@ export function startShell(root, { go, onAuth }) {
   const composer = createComposer({ mentions, onSend: (text, images) => send(text, images), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), hints });
   const bannerEl = h("div", { class: "banner-slot" });
   const dialogEl = h("div", { class: "dialog-slot" });
-  const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, composer.node);
+  const note = h("p", { class: "dock-note" });
+  const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, composer.node, note);
 
   const title = h("div", { class: "t1" });
   const menuDot = h("i", { class: "dot", hidden: true });
@@ -187,6 +188,7 @@ export function startShell(root, { go, onAuth }) {
 
   function paint() {
     document.body.classList.toggle("in-session", view.kind === "session");
+    note.textContent = t("disclaimer");
     showSky(view.kind === "new");
     paintBar();
     paintChips();

@@ -339,7 +339,7 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .katex-display { margin: 0; }
 
 /* -- the bottom of a task: the agent's question or the composer ----------------------------------------- */
-.chat-bottom { display: flex; flex-direction: column; gap: var(--s2); width: 100%; max-width: 824px; margin: 0 auto; padding: 0 var(--s6) var(--s4); }
+.chat-bottom { display: flex; flex-direction: column; gap: var(--s2); width: 100%; max-width: 824px; margin: 0 auto; padding: 0 var(--s6) var(--s2); }
 .shimmer {
   font-weight: 500; white-space: nowrap;
   background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 40%, var(--text) 50%, var(--dim) 60%, var(--dim) 100%);
@@ -348,6 +348,7 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 .composer-hint { display: flex; justify-content: space-between; gap: 12px; padding: 0 12px; font-size: var(--t-xs); color: var(--faint); }
+.disclaimer { margin: 0; color: var(--faint); font-size: 11px; line-height: 1.35; text-align: center; text-wrap: balance; }
 
 /* The agent's question stands where the composer was: answering it is the next thing to do. */
 .question:empty { display: none; }

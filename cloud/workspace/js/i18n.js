@@ -2,6 +2,7 @@
 // "English / Русский" (docs/UI_API.md §8c); `localized` picks one half.
 
 const RU = {
+  "disclaimer": "Kvist может ошибаться. Перепроверяйте её ответы.",
   "agents": "Агенты",
   "new agent": "Новая задача",
   "overview": "Обзор",
@@ -388,6 +389,7 @@ const RU = {
 
 // Keys that are codes or labels rather than English sentences need their English words.
 const EN = {
+  "disclaimer": "Kvist can make mistakes. Double-check its answers.",
   "worked for": "Worked for",
   "hour": "h",
   "min": "m",
