@@ -68,6 +68,32 @@ def message_id(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()[:20]
 
 
+_INTERNED_MAX_CHARS = 16_000_000
+
+
+class Interned:
+    """Redacted messages and their ids by a hash of the message, the oldest forgotten past a size."""
+
+    def __init__(self) -> None:
+        self._found: dict[bytes, tuple[str, Any, int]] = {}
+        self._chars = 0
+        self._lock = threading.Lock()
+
+    def get(self, raw: bytes) -> tuple[str, Any] | None:
+        found = self._found.get(raw)
+        return None if found is None else (found[0], found[1])
+
+    def put(self, raw: bytes, key: str, safe: Any, size: int) -> None:
+        with self._lock:
+            if raw in self._found:
+                return
+            self._found[raw] = (key, safe, size)
+            self._chars += size
+            while self._chars > _INTERNED_MAX_CHARS and len(self._found) > 1:
+                oldest = next(iter(self._found))
+                self._chars -= self._found.pop(oldest)[2]
+
+
 @dataclass(slots=True)
 class Trajectory:
     run_id: str
@@ -76,10 +102,11 @@ class Trajectory:
     known: set[str] = field(default_factory=set)
     failed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
-    # The id each value already interned got, by a hash of the value as given. A native step sends the whole
-    # conversation again, and redacting all of it on every step cost ~0.1 s per 800k characters; hashing it
-    # unredacted costs a tenth of that.
-    interned: dict[bytes, str] = field(default_factory=dict)
+    # What each value already interned became (its id and its redacted form), by a hash of the value as
+    # given. A native step sends the whole conversation again, and redacting all of it on every step cost
+    # ~0.1 s per 800k characters; hashing it unredacted costs a tenth of that. The two files of a run
+    # and the runs of a session share it: one message is redacted once, not once per file per run.
+    interned: Interned = field(default_factory=lambda: Interned())
 
     def write(self, records: list[dict[str, Any]], barrier: SyncBarrier) -> list[int]:
         """Append interned inputs and the event under the same lock and locate the event for replay."""
@@ -91,13 +118,14 @@ class Trajectory:
 
     def intern(self, value: Any, records: list[dict[str, Any]]) -> str:
         """The id of ``value``, adding its ``message`` record the first time it is seen."""
-        raw = hashlib.sha256(_canonical(value).encode("utf-8")).digest()
-        key = self.interned.get(raw)
-        if key is not None:
-            return key
-        safe = redact_value(value)
-        key = message_id(safe)
-        self.interned[raw] = key
+        canonical = _canonical(value)
+        raw = hashlib.sha256(canonical.encode("utf-8")).digest()
+        found = self.interned.get(raw)
+        if found is None:
+            safe = redact_value(value)
+            found = (message_id(safe), safe)
+            self.interned.put(raw, found[0], safe, len(canonical))
+        key, safe = found
         if key not in self.known:
             self.known.add(key)
             records.append({"type": "message", "id": key, "message": safe})
@@ -129,12 +157,19 @@ def _recorder(agent: Any) -> Trajectory | None:
         agent._ui.debug_print(f"[trajectory] not recorded: {redact_text(str(error))}")
         agent._trajectory = Trajectory(run_id, path, root, failed=True)
         return None
-    agent._trajectory = Trajectory(run_id, path, root)
+    agent._trajectory = Trajectory(run_id, path, root, interned=_agent_interned(agent))
     return agent._trajectory
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _agent_interned(agent: Any) -> Interned:
+    interned = getattr(agent, "_interned", None)
+    if interned is None:
+        interned = agent._interned = Interned()
+    return interned
 
 
 def _dataset_barrier(agent: Any) -> SyncBarrier:
@@ -151,7 +186,7 @@ def _append(agent: Any, build: Any) -> None:
     local = getattr(agent, "_exchange_log", None)
     path = get_exchange_path(agent, agent.current_session)
     if local is None or local.run_id != run_id or local.path != path:
-        local = agent._exchange_log = Trajectory(run_id, path, session_root(agent))
+        local = agent._exchange_log = Trajectory(run_id, path, session_root(agent), interned=_agent_interned(agent))
     dataset_barrier = _dataset_barrier(agent)
     for recorder in (local, _recorder(agent)):
         if recorder is None:

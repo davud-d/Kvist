@@ -168,6 +168,22 @@ def test_a_message_sent_again_is_not_redacted_again(tmp_path, monkeypatch):
     assert [record["id"] for record in records] == [first, other]
 
 
+def test_a_message_is_redacted_once_for_every_file_and_run_that_shares_the_cache(tmp_path, monkeypatch):
+    redacted = []
+    monkeypatch.setattr(trajectory, "redact_value", lambda value: redacted.append(value) or value)
+    shared = trajectory.Interned()
+    message = {"role": "user", "content": "a long shared prompt"}
+    written = []
+    for name in ("exchanges", "dataset", "next-run"):
+        recorder = trajectory.Trajectory(name, tmp_path / f"{name}.jsonl", tmp_path, interned=shared)
+        records: list[dict] = []
+        recorder.intern(message, records)
+        written.append(len(records))
+
+    assert len(redacted) == 1
+    assert written == [1, 1, 1]
+
+
 def test_secrets_are_redacted_in_the_record(agent_factory, tmp_path, monkeypatch):
     agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=False, cache_enabled=False)
     agent.client = FakeLLMClient(content="ok")
