@@ -51,7 +51,21 @@ CASES: list[dict] = [
     _step("web_search", {"query": "rust serde"}),
     _step("fetch_url", {"url": "https://example.com"}),
     _step("delegate_task", {"target_role": "coder", "task": "x"}),
-    _step("generate_image", {"prompt": "a squirrel"}),
+    _step("generate_image", {"prompt": "a squirrel", "path": "art/squirrel"}),
+    _step("generate_image", {"prompt": "a squirrel", "path": "art/run", "animated": True}),
+    _step("run_shell", {"command": "npm run dev", "background": True}),
+    _step("run_shell", {"command": "ls", "background": False}),
+    _step("job_output", {"job_id": "job_2", "wait": 5}, view={"target": "npm run dev"}),
+    _step("job_stop", {"job_id": "job_2"}),
+    _step("wait", {"seconds": 90, "reason": "rate limit"}),
+    _step("wait", {"seconds": 7322.9}),
+    _step("wait", {"seconds": 0}),
+    _step("wait", {"seconds": "soon"}),
+    _step("wait", {}),
+    _step("executor", {"op": "wait", "executor_id": "e2"}),
+    _step("executor", {"op": "set_check", "command": "pytest"}),
+    _step("skills", {"op": "read", "skill": "browser", "reference": "references/forms.md"}),
+    _step("feedback", {"title": "Crash on start", "body": "x"}),
     _step("ask_user", {"question": "Which one?"}),
     _step("wait", {"seconds": 5}),
     _step("feedback", {"text": "hm"}),
@@ -136,8 +150,9 @@ def test_every_target_rule_in_table_is_implemented():
         ("fetch_url", {"url": "http://a"}, "http://a"),
         ("job_output", {"job_id": "j1"}, "j1"),
         ("ask_user", {"question": "Why?"}, "Why?"),
-        ("generate_image", {"prompt": "cat"}, "cat"),
-        ("delegate_task", {"target_role": "coder"}, "coder"),
+        ("generate_image", {"prompt": "cat", "path": "art/cat"}, "art/cat"),
+        ("delegate_task", {"target_role": "coder", "task": "fix it"}, "fix it"),
+        ("feedback", {"title": "Crash", "body": "x"}, "Crash"),
         ("executor", {"executor_id": "e3"}, "e3"),
         ("read_file", {"path": 5}, ""),
         ("read_file", {}, ""),
@@ -162,10 +177,10 @@ def test_skill_rule_target():
 
 def test_ops_override_name_and_target():
     tool = _tool("memory", {"op": "search", "query": "cats"})
-    assert tool["name"] == _names("Recall", "Поиск в памяти")
+    assert tool["name"] == _names("Search memory", "Поиск в памяти")
     assert tool["target"] == '"cats"'
     tool = _tool("memory", {"op": "forget", "query": "cats"})
-    assert tool["name"] == _names("Forget", "Забывание")
+    assert tool["name"] == _names("Forget", "Удаление воспоминания")
     assert tool["target"] == ""
 
 
@@ -349,3 +364,33 @@ def test_cases_idempotent_and_input_untouched(event):
 def test_cases_cover_every_action():
     seen = {case.get("action_type") for case in CASES}
     assert set(tool_view._TABLE["actions"]) <= seen
+
+
+def test_a_flag_argument_picks_the_name():
+    assert _tool("run_shell", {"command": "npm run dev", "background": True})["name"] == _names(
+        "Background command", "Фоновая команда")
+    assert _tool("run_shell", {"command": "ls", "background": False})["name"] == _names("Terminal", "Терминал")
+    assert _tool("generate_image", {"prompt": "x", "path": "a", "animated": True})["name"] == _names(
+        "Generate animation", "Создание анимации")
+
+
+@pytest.mark.parametrize(
+    "seconds, en, ru",
+    [
+        (90, "Wait 1 min 30 s", "Ожидание 1 мин 30 с"),
+        (7322.9, "Wait 2 h 2 min", "Ожидание 2 ч 2 мин"),
+        (300, "Wait 5 min", "Ожидание 5 мин"),
+        (0, "Wait 0 s", "Ожидание 0 с"),
+        ("soon", "Wait", "Ожидание"),
+        (True, "Wait", "Ожидание"),
+        (-5, "Wait", "Ожидание"),
+    ],
+)
+def test_a_wait_says_how_long(seconds, en, ru):
+    assert _tool("wait", {"seconds": seconds})["name"] == _names(en, ru)
+
+
+def test_the_core_given_target_wins_over_the_arguments():
+    tool = present(_step("job_output", {"job_id": "job_2"}, view={"target": " npm run dev "}))["tool"]
+    assert tool["target"] == "npm run dev"
+    assert present(_step("job_output", {"job_id": "job_2"}))["tool"]["target"] == "job_2"

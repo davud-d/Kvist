@@ -7,6 +7,7 @@ byte-identical JSON, so every rule here follows the spec literally.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Callable
 
@@ -70,12 +71,45 @@ _TARGET_RULES: dict[str, Callable[[dict, dict], str]] = {
     "task": _arg("task"),
     "session": _arg("session"),
     "agent_id": _arg("agent_id"),
+    "title": _arg("title"),
+    "reference": _arg("reference"),
     "role": _arg("target_role"),
     "schedule_id": _arg("id"),
     "executor": _arg("executor_id"),
     "skill": _skill,
-    "skill_call": lambda a, v: _text(v.get("target")),
 }
+
+_UNITS = ((3600, "h", "ч"), (60, "min", "мин"), (1, "s", "с"))
+
+
+def _duration(seconds: Any, language: str) -> str:
+    """Exact, at most two units ("1 min 30 s"): rounding would differ between the twins."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
+        return ""
+    left = int(seconds)
+    parts = []
+    for size, en, ru in _UNITS:
+        count, left = divmod(left, size)
+        if count:
+            parts.append(f"{count} {ru if language == 'ru' else en}")
+    return " ".join(parts[:2]) or ("0 с" if language == "ru" else "0 s")
+
+
+def _named(name: dict, entry: dict, args: dict) -> dict:
+    result = {}
+    for language in ("en", "ru"):
+        text = name[language]
+        if "{duration}" in text:
+            duration = _duration(args.get(entry.get("duration", "")), language)
+            text = text.replace("{duration}", duration) if duration else text.replace(" {duration}", "")
+        result[language] = text
+    return result
+
+
+def _choice(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return value if isinstance(value, str) else None
 
 
 def _input(entry: dict, args: dict) -> dict:
@@ -109,18 +143,19 @@ def _tool(event: dict, full: bool) -> dict:
     view = event.get("view")
     view = view if isinstance(view, dict) else {}
     entry = _TABLE["actions"].get(action_type, _TABLE["fallback"])
-    op = args.get("op")
+    op = _choice(args.get(entry.get("by", "op")))
     ops = entry.get("ops") or {}
-    override = ops.get(op) if isinstance(op, str) else None
+    override = ops.get(op) if op is not None else None
     chosen = override or entry
     name = chosen["name"]
     rule = chosen.get("target", entry["target"]) if override else entry["target"]
     kind = entry["kind"]
     name, skill = _skill_names(action_type, args, view, name)
-    tool: dict[str, Any] = {"kind": kind, "name": {"en": name["en"], "ru": name["ru"]}}
+    tool: dict[str, Any] = {"kind": kind, "name": _named(name, entry, args)}
     if not full:
         return tool
-    tool["target"] = _TARGET_RULES[rule](args, view)
+    # The core may know better than the arguments what the call touches (a job's command, a skill tool's target).
+    tool["target"] = _text(view.get("target")) or _TARGET_RULES[rule](args, view)
     if skill:
         tool["skill"] = {"en": skill["en"], "ru": skill["ru"]}
     purpose = event.get("purpose")

@@ -68,15 +68,18 @@ fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full
         .and_then(Value::as_object)
         .or_else(|| TABLE.get("fallback").and_then(Value::as_object))
         .expect("tool_view.json has no fallback");
-    let op = text(args, "op");
-    let op_entry = entry.get("ops").and_then(Value::as_object).and_then(|ops| ops.get(&op)).and_then(Value::as_object);
+    let by = entry.get("by").and_then(Value::as_str).unwrap_or("op");
+    let op_entry = choice(args.get(by))
+        .and_then(|op| entry.get("ops").and_then(Value::as_object).and_then(|ops| ops.get(&op)))
+        .and_then(Value::as_object);
     let pick = |key: &str| op_entry.and_then(|entry| entry.get(key)).or_else(|| entry.get(key));
     let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("other");
     let rule = pick("target").and_then(Value::as_str).unwrap_or("none");
     // An empty `view` entry counts as absent, as it does for the Python twin.
     let view_text = |key: &str| view.and_then(|view| view.get(key)).filter(|value| value.is_truthy());
 
-    let mut name = pick("name").map(pair).unwrap_or(Value::Null);
+    let duration = entry.get("duration").and_then(Value::as_str).and_then(|key| args.get(key));
+    let mut name = pick("name").map(|name| named(name, duration)).unwrap_or(Value::Null);
     let mut skill = None;
     if action == "skill_call" {
         name = view_text("name").map(pair).unwrap_or_else(|| both(&readable(args.get("tool"))));
@@ -89,7 +92,10 @@ fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full
     if !full {
         return Object::from_pairs(pairs);
     }
-    pairs.push(("target".to_string(), Value::from(target(rule, args, view))));
+    // The core may know better than the arguments what the call touches (a job's command, a skill tool's target).
+    let given = view.map(|view| text(view, "target").trim().to_string()).unwrap_or_default();
+    let target = if given.is_empty() { target(rule, args, view) } else { given };
+    pairs.push(("target".to_string(), Value::from(target)));
     if let Some(skill) = skill {
         pairs.push(("skill".to_string(), skill));
     }
@@ -102,7 +108,9 @@ fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full
 
 fn target(rule: &str, args: &Object, view: Option<&Object>) -> String {
     let found = match rule {
-        "path" | "url" | "job_id" | "question" | "prompt" | "task" | "session" | "agent_id" | "pattern" => text(args, rule),
+        "path" | "url" | "job_id" | "question" | "prompt" | "task" | "session" | "agent_id" | "pattern" | "title" | "reference" => {
+            text(args, rule)
+        }
         "folder" => Some(text(args, "path")).filter(|path| !path.is_empty()).unwrap_or_else(|| ".".to_string()),
         "paths" => joined(args.get("paths"), ", "),
         "command" => joined(args.get("command"), " "),
@@ -112,7 +120,6 @@ fn target(rule: &str, args: &Object, view: Option<&Object>) -> String {
         "executor" => text(args, "executor_id"),
         "skill" if view.and_then(|view| view.get("skill")).is_some_and(Value::is_truthy) => String::new(),
         "skill" => text(args, "skill"),
-        "skill_call" => view.map(|view| text(view, "target")).unwrap_or_default(),
         _ => String::new(),
     };
     found.trim().to_string()
@@ -154,6 +161,52 @@ fn readable(name: Option<&Value>) -> String {
         Some(first) => first.to_uppercase().chain(characters).collect(),
         None => String::new(),
     }
+}
+
+/// The value of a `by` argument as a key of `ops`: a string as it is, a flag as `true`/`false`.
+fn choice(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Bool(flag)) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+const UNITS: [(i64, &str, &str); 3] = [(3600, "h", "ч"), (60, "min", "мин"), (1, "s", "с")];
+
+/// Exact, at most two units ("1 min 30 s"): rounding would differ between the twins.
+fn duration(seconds: Option<&Value>, russian: bool) -> String {
+    let Some(seconds) = seconds.filter(|value| matches!(value, Value::Number(_))).and_then(Value::as_float) else { return String::new() };
+    if seconds < 0.0 || !seconds.is_finite() {
+        return String::new();
+    }
+    let mut left = seconds as i64;
+    let mut parts = Vec::new();
+    for (size, en, ru) in UNITS {
+        let count = left / size;
+        left %= size;
+        if count > 0 {
+            parts.push(format!("{count} {}", if russian { ru } else { en }));
+        }
+    }
+    parts.truncate(2);
+    if parts.is_empty() {
+        return if russian { "0 с" } else { "0 s" }.to_string();
+    }
+    parts.join(" ")
+}
+
+/// A `{en, ru}` name with its `{duration}` filled in, or taken out with its space when there is none.
+fn named(name: &Value, seconds: Option<&Value>) -> Value {
+    let field = |key: &str, russian: bool| {
+        let text = name.as_object().and_then(|object| object.get(key)).and_then(Value::as_str).unwrap_or("");
+        if !text.contains("{duration}") {
+            return Value::from(text);
+        }
+        let length = duration(seconds, russian);
+        Value::from(if length.is_empty() { text.replace(" {duration}", "") } else { text.replace("{duration}", &length) })
+    };
+    Value::Object(Object::from_pairs(vec![("en".to_string(), field("en", false)), ("ru".to_string(), field("ru", true))]))
 }
 
 /// A `{en, ru}` name in that order.
@@ -255,10 +308,30 @@ mod tests {
     fn a_result_keeps_kind_and_name_and_others_pass() {
         check(
             r#"{"type":"action_result","action_type":"write_file","ok":true,"path":"a"}"#,
-            r#"{"type":"action_result","tool":{"kind":"write","name":{"en":"Write","ru":"Создание файла"}},"ok":true,"path":"a"}"#,
+            r#"{"type":"action_result","tool":{"kind":"write","name":{"en":"Write file","ru":"Создание файла"}},"ok":true,"path":"a"}"#,
         );
         check(r#"{"type":"message","markdown":"hi"}"#, r#"{"type":"message","markdown":"hi"}"#);
         check(r#"{"type":"manifest","action_types":["x"],"roles":[]}"#, r#"{"type":"manifest","roles":[]}"#);
+    }
+
+    #[test]
+    fn a_wait_says_how_long_and_a_flag_picks_the_name() {
+        check(
+            r#"{"type":"step","action_type":"wait","action_args":{"seconds":7322.9}}"#,
+            r#"{"type":"step","tool":{"kind":"wait","name":{"en":"Wait 2 h 2 min","ru":"Ожидание 2 ч 2 мин"},"target":"","input":{"seconds":7322.9}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"wait","action_args":{"seconds":"soon"}}"#,
+            r#"{"type":"step","tool":{"kind":"wait","name":{"en":"Wait","ru":"Ожидание"},"target":"","input":{"seconds":"soon"}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"job_stop","action_args":{"job_id":"job_2"},"view":{"target":"npm run dev"}}"#,
+            r#"{"type":"step","tool":{"kind":"terminal","name":{"en":"Stop background command","ru":"Остановка фоновой команды"},"target":"npm run dev","input":{"job_id":"job_2"}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"run_shell","action_args":{"command":"npm run dev","background":true}}"#,
+            r#"{"type":"step","tool":{"kind":"terminal","name":{"en":"Background command","ru":"Фоновая команда"},"target":"npm run dev","input":{"command":"npm run dev","background":true}}}"#,
+        );
     }
 
     #[test]
