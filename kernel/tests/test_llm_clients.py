@@ -7,18 +7,15 @@ from types import SimpleNamespace
 import pytest
 
 from kernel.llm import llm_clients
-def _fake_openai_models_client(ids_by_url: dict[str | None, list[str]], calls: list[str | None] | None = None):
-    def factory(api_key, base_url=None, **kwargs):
-        if calls is not None:
-            calls.append(base_url)
-        ids = ids_by_url.get(base_url, [])
-        return SimpleNamespace(
-            models=SimpleNamespace(
-                list=lambda: SimpleNamespace(data=[SimpleNamespace(id=item) for item in ids])
-            )
-        )
+def _fake_models_pages(ids_by_url: dict[str, list[str]], calls: list[str] | None = None):
+    """Stand-in for the one HTTP GET behind model listing: /models URL -> entries."""
 
-    return factory
+    def get(url, headers):
+        if calls is not None:
+            calls.append(url)
+        return [{"id": item} for item in ids_by_url.get(url, [])]
+
+    return get
 
 
 @pytest.fixture(autouse=True)
@@ -752,18 +749,15 @@ def test_fetch_available_models_deepseek_queries_v1_models(monkeypatch):
     calls: list[str | None] = []
     monkeypatch.setattr(
         llm_clients,
-        "OpenAI",
-        _fake_openai_models_client(
-            {llm_clients.DEEPSEEK_DEFAULT_BASE_URL: ["deepseek-v4-flash"]},
-            calls,
-        ),
+        "_get_models_page",
+        _fake_models_pages({llm_clients.DEEPSEEK_DEFAULT_BASE_URL + "/models": ["deepseek-v4-flash"]}, calls),
     )
 
     ids, error = llm_clients.fetch_available_models("deepseek", {"deepseek_api_key": "k"})
 
     assert error is None
     assert ids == ["deepseek-v4-flash"]
-    assert calls == [llm_clients.DEEPSEEK_DEFAULT_BASE_URL]
+    assert calls == [llm_clients.DEEPSEEK_DEFAULT_BASE_URL + "/models"]
 
 
 # ── Live model discovery (/v1/models) tests ──────────────────────────────────
@@ -773,39 +767,36 @@ def test_fetch_available_models_openrouter_queries_v1_models(monkeypatch):
     calls: list[str | None] = []
     monkeypatch.setattr(
         llm_clients,
-        "OpenAI",
-        _fake_openai_models_client(
-            {llm_clients.OPENROUTER_DEFAULT_BASE_URL: ["b-model", "a-model"]},
-            calls,
-        ),
+        "_get_models_page",
+        _fake_models_pages({llm_clients.OPENROUTER_DEFAULT_BASE_URL + "/models": ["b-model", "a-model"]}, calls),
     )
 
     ids, error = llm_clients.fetch_available_models("openrouter", {"openrouter_api_key": "k"})
 
     assert error is None
     assert ids == ["a-model", "b-model"]
-    assert calls == [llm_clients.OPENROUTER_DEFAULT_BASE_URL]
+    assert calls == [llm_clients.OPENROUTER_DEFAULT_BASE_URL + "/models"]
 
     # Second call is served from the short-lived cache (no new client).
-    monkeypatch.setattr(llm_clients, "OpenAI", lambda *a, **k: pytest.fail("cache miss"))
+    monkeypatch.setattr(llm_clients, "_get_models_page", lambda *a, **k: pytest.fail("cache miss"))
     cached_ids, cached_error = llm_clients.fetch_available_models("openrouter", {"openrouter_api_key": "k"})
     assert cached_error is None
     assert cached_ids == ["a-model", "b-model"]
 
 
 def test_fetch_available_models_openai_without_base_url(monkeypatch):
-    calls: list[str | None] = []
+    calls: list[str] = []
     monkeypatch.setattr(
         llm_clients,
-        "OpenAI",
-        _fake_openai_models_client({None: ["gpt-x"]}, calls),
+        "_get_models_page",
+        _fake_models_pages({"https://api.openai.com/v1/models": ["gpt-x"]}, calls),
     )
 
     ids, error = llm_clients.fetch_available_models("openai", {"openai_api_key": "key"})
 
     assert error is None
     assert ids == ["gpt-x"]
-    assert calls == [None]
+    assert calls == ["https://api.openai.com/v1/models"]
 
 
 def test_fetch_available_models_freeflow_merges_backends(monkeypatch):
@@ -815,8 +806,8 @@ def test_fetch_available_models_freeflow_merges_backends(monkeypatch):
     ]
     monkeypatch.setattr(
         llm_clients,
-        "OpenAI",
-        _fake_openai_models_client({urls[0]: ["gemini-x"], urls[1]: ["llama-y"]}),
+        "_get_models_page",
+        _fake_models_pages({urls[0].rstrip("/") + "/models": ["gemini-x"], urls[1].rstrip("/") + "/models": ["llama-y"]}),
     )
 
     ids, error = llm_clients.fetch_available_models(
@@ -829,10 +820,10 @@ def test_fetch_available_models_freeflow_merges_backends(monkeypatch):
 
 
 def test_fetch_available_models_reports_total_failure(monkeypatch):
-    def failing_client(api_key, base_url=None, **kwargs):
+    def failing_get(url, headers):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(llm_clients, "OpenAI", failing_client)
+    monkeypatch.setattr(llm_clients, "_get_models_page", failing_get)
 
     ids, error = llm_clients.fetch_available_models("openai", {"openai_api_key": "key"})
 
@@ -842,7 +833,9 @@ def test_fetch_available_models_reports_total_failure(monkeypatch):
     assert "OpenAI" in error
 
     # Failures are not cached — a retry hits the endpoint again.
-    monkeypatch.setattr(llm_clients, "OpenAI", _fake_openai_models_client({None: ["gpt-x"]}))
+    monkeypatch.setattr(
+        llm_clients, "_get_models_page", _fake_models_pages({"https://api.openai.com/v1/models": ["gpt-x"]})
+    )
     retry_ids, retry_error = llm_clients.fetch_available_models("openai", {"openai_api_key": "key"})
     assert retry_error is None
     assert retry_ids == ["gpt-x"]
@@ -854,19 +847,16 @@ def test_fetch_available_models_skips_endpoints_without_keys():
     assert error is None
 
 
-def test_fetch_available_models_custom_anthropic_uses_sdk(monkeypatch):
-    captured: dict[str, str] = {}
+def test_fetch_available_models_custom_anthropic_uses_plain_http(monkeypatch):
+    seen: dict[str, object] = {}
 
-    class FakeAnthropic:
-        def __init__(self, api_key=None, base_url=None):
-            captured["api_key"] = api_key
-            captured["base_url"] = base_url
-            self.models = SimpleNamespace(
-                list=lambda limit=20: SimpleNamespace(data=[SimpleNamespace(id="claude-live")])
-            )
+    def get(url, headers):
+        seen["url"] = url
+        seen["headers"] = headers
+        return [{"id": "claude-live"}]
 
-    fake_module = types.SimpleNamespace(Anthropic=FakeAnthropic)
-    monkeypatch.setitem(sys.modules, "anthropic", fake_module)
+    monkeypatch.setattr(llm_clients, "_get_models_page", get)
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # importing the SDK would raise
     monkeypatch.setattr(
         "kernel.config.user_config.get_custom_provider_by_name",
         lambda name: {
@@ -880,7 +870,39 @@ def test_fetch_available_models_custom_anthropic_uses_sdk(monkeypatch):
 
     assert error is None
     assert ids == ["claude-live"]
-    assert captured["base_url"] == "https://gw.example.com"
+    assert seen["url"] == "https://gw.example.com/v1/models?limit=1000"
+    assert seen["headers"]["x-api-key"] == "secret-key"
+    assert seen["headers"]["anthropic-version"]
+    assert seen["headers"]["User-Agent"].startswith("Anthropic/Python")
+
+
+def test_openai_style_model_listing_sends_bearer_and_an_sdk_user_agent(monkeypatch):
+    import httpx
+
+    sent = {}
+
+    def fake_get(url, headers, **kwargs):
+        sent["url"] = url
+        sent["headers"] = headers
+        return httpx.Response(200, json={"data": [{"id": "m1"}]}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setitem(sys.modules, "openai", None)
+    assert llm_clients._list_models_via_openai("k", "https://gw.example.com/v1/") == [{"id": "m1"}]
+    assert sent["url"] == "https://gw.example.com/v1/models"
+    assert sent["headers"]["Authorization"] == "Bearer k"
+    assert sent["headers"]["User-Agent"].startswith("OpenAI/Python")
+
+
+def test_model_listing_reports_an_http_error_readably(monkeypatch):
+    import httpx
+
+    def fake_get(url, headers, **kwargs):
+        return httpx.Response(401, text="bad key", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    with pytest.raises(RuntimeError, match="HTTP 401: bad key"):
+        llm_clients._list_models_via_openai("k", "https://gw.example.com/v1")
 
 
 def test_resolve_accessible_models_falls_back_within_catalog():

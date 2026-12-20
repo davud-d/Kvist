@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from importlib import metadata as importlib_metadata
 from typing import Any
 from urllib.parse import urlparse
 
@@ -506,24 +507,50 @@ def _anthropic_connected() -> bool:
         return False
 
 
+def _sdk_user_agent(label: str, package: str) -> str:
+    """The SDK's own User-Agent: Cloudflare-fronted gateways refuse Python's default one (error 1010)."""
+    try:
+        return f"{label}/Python {importlib_metadata.version(package)}"
+    except importlib_metadata.PackageNotFoundError:
+        return f"{label}/Python"
+
+
+def _get_models_page(url: str, headers: dict[str, str]) -> list[Any]:
+    """GET one /models page with plain httpx: importing an SDK costs ~0.4 s of GIL that a start would wait on."""
+    import httpx
+
+    timeout = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+    try:
+        response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+        response.raise_for_status()
+        payload = response.json()
+    except httpx.HTTPStatusError as error:
+        raise RuntimeError(f"HTTP {error.response.status_code}: {error.response.text.strip()[:300]}") from error
+    except (httpx.HTTPError, ValueError) as error:
+        raise RuntimeError(f"{type(error).__name__}: {error}") from error
+    data = payload.get("data") if isinstance(payload, dict) else payload
+    return list(data) if isinstance(data, list) else []
+
+
 def _list_models_via_openai(api_key: str, base_url: str | None) -> list[Any]:
     """The catalog entries as the endpoint returned them: ids plus whatever facts it states."""
-    client = _build_openai_client(api_key, base_url=base_url or None)
-    return list(client.models.list().data)
+    root = (base_url or _CORE["openai"]["default_base_url"]).strip()
+    return _get_models_page(
+        root.rstrip("/") + "/models",
+        {"Authorization": f"Bearer {api_key}", "User-Agent": _sdk_user_agent("OpenAI", "openai")},
+    )
 
 
 def _list_models_via_anthropic(api_key: str, base_url: str | None) -> list[Any]:
-    try:
-        anthropic = import_sdk("anthropic")
-    except ImportError as error:
-        raise RuntimeError(
-            "Anthropic SDK is not installed. Install dependency 'anthropic'."
-        ) from error
-    client = anthropic.Anthropic(
-        api_key=api_key,
-        base_url=(base_url or ANTHROPIC_DEFAULT_BASE_URL).strip(),
+    root = (base_url or ANTHROPIC_DEFAULT_BASE_URL).strip()
+    return _get_models_page(
+        root.rstrip("/") + "/v1/models?limit=1000",
+        {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "User-Agent": _sdk_user_agent("Anthropic", "anthropic"),
+        },
     )
-    return list(client.models.list(limit=1000).data)
 
 
 def _discovery_endpoints(normalized_provider: str, credentials: dict[str, str]) -> list[dict[str, str]]:
