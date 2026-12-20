@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import json
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
@@ -14,6 +17,8 @@ from kernel.session.durable_json import (
     delete_private_tree,
     exclusive_storage_lock,
     list_json_object_entries,
+    read_backup_bytes,
+    read_private_bytes,
     read_json_object,
     update_json_object,
     validate_storage_directory,
@@ -234,13 +239,17 @@ def _serializable_chat_history(self) -> list[dict[str, Any]]:
 def _session_document(
     self,
     checkpoint: dict[str, Any] | None = None,
+    history_file: str | None = None,
 ) -> dict[str, Any]:
+    """The document every checkpoint rewrites: everything but the two history lists.
+
+    The lists are the bulk of a session and do not change during a run, so they live in an immutable sidecar
+    (``_stage_history``) that the document names in ``history_file``. Without one the lists are empty.
+    """
     document = {
         "version": _SESSION_VERSION,
         "session": getattr(self, "current_session", "default"),
         "updated_at": time.time(),
-        "session_history": getattr(self, "_session_history", []),
-        "chat_history": _serializable_chat_history(self),
         "response_language": getattr(self, "_last_response_language", None),
         "styles": getattr(self, "_session_styles", None) or session_styles({}),
         "checkpoint": checkpoint,
@@ -248,6 +257,11 @@ def _session_document(
         "title_manual": bool(getattr(self, "_title_manual", False)),
         **end_session.document_fields(self),
     }
+    if history_file is None:
+        document["session_history"] = []
+        document["chat_history"] = []
+    else:
+        document["history_file"] = history_file
     totals = getattr(self, "_usage_totals", None)
     if totals is not None and totals.calls:
         document["usage_totals"] = totals.to_dict()
@@ -257,6 +271,179 @@ def _session_document(
     sanitized = redact_value(document)
     assert isinstance(sanitized, dict)
     return sanitized
+
+
+# --- The history sidecar ------------------------------------------------------
+#
+# ``<session>.history.<digest>.json`` holds ``{"session_history": [...], "chat_history": [...]}``, named by the
+# digest of its own redacted bytes, so a file never changes after it is written. The session document names it
+# in ``history_file`` and that write is the commit point: a crash before it leaves the document on the old
+# sidecar, a crash after it on the new one. A document without ``history_file`` (every session written before
+# this layout) carries the lists itself and is read as always; its next write moves them out.
+
+_HISTORY_DIGEST_LENGTH = 16
+
+
+def _history_name_re(session: str) -> re.Pattern[str]:
+    return re.compile(rf"{re.escape(session)}\.history\.[0-9a-f]{{{_HISTORY_DIGEST_LENGTH}}}\.json\Z")
+
+
+def _history_path(self, session: str, name: str) -> Path:
+    return validate_storage_path(
+        session_root(self) / ".kvist" / "sessions" / name,
+        session_root(self),
+    )
+
+
+def _history_lock_path(self, session: str) -> Path:
+    # Not a session file: only the lock beside it is ever created.
+    return session_root(self) / ".kvist" / "sessions" / f"{session}.history"
+
+
+def _history_sidecars(self, session: str) -> list[Path]:
+    folder = get_sessions_dir(self)
+    if not folder.exists():
+        return []
+    pattern = _history_name_re(session)
+    return [path for path in folder.glob(f"{session}.history.*.json") if pattern.match(path.name)]
+
+
+def _history_lists(self) -> dict[str, Any]:
+    return {
+        "session_history": getattr(self, "_session_history", []),
+        "chat_history": _serializable_chat_history(self),
+    }
+
+
+def _history_fingerprint(lists: dict[str, Any]) -> str | None:
+    """Digest of the lists as they are in memory, cheap enough to take at every checkpoint."""
+    try:
+        encoded = json.dumps(lists, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _stage_history(self, session: str) -> str | None:
+    """Make the session's history durable in its sidecar and return the name for the document; None when empty.
+
+    Call it under ``_history_transaction``, before the document that names the result is written.
+    """
+    lists = _history_lists(self)
+    if not lists["session_history"] and not lists["chat_history"]:
+        self._history_staged = None
+        return None
+    fingerprint = _history_fingerprint(lists)
+    staged = getattr(self, "_history_staged", None)
+    if (
+        fingerprint is not None
+        and staged is not None
+        and staged[0] == session
+        and staged[1] == fingerprint
+        and _history_path(self, session, staged[2]).is_file()
+    ):
+        return staged[2]
+    redacted = redact_value(lists)
+    encoded = json.dumps(redacted, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:_HISTORY_DIGEST_LENGTH]
+    name = f"{session}.history.{digest}.json"
+    path = _history_path(self, session, name)
+    if not path.is_file():
+        write_json_object(path, redacted, boundary=session_root(self), backup_existing=False)
+    self._history_staged = (session, fingerprint, name) if fingerprint is not None else None
+    return name
+
+
+def _referenced_history(raw: bytes | None) -> str | None:
+    """The sidecar a stored document names, or None when it names none or is unreadable."""
+    try:
+        document = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    name = document.get("history_file") if isinstance(document, dict) else None
+    return name if isinstance(name, str) else None
+
+
+def _remove_history_file(self, path: Path) -> None:
+    """Unlink an immutable sidecar with the lock file its write left beside it; nobody else writes it."""
+    boundary = session_root(self)
+    for victim in (path, path.with_name(f".{path.name}.lock")):
+        try:
+            validate_storage_path(victim, boundary).unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise JsonStorageError(f"Cannot remove storage file {victim.name!r}") from error
+
+
+def _drop_stale_history(self, session: str) -> None:
+    """Remove the sidecars neither the document nor its backup names.
+
+    The backup is the previous generation after a non-durable write and the same one after a durable write; a
+    sidecar it still names is what a recovery from a damaged document would need.
+    """
+    state_path = get_state_path(self, session)
+    boundary = session_root(self)
+    keep = {
+        _referenced_history(read_private_bytes(state_path, boundary=boundary)),
+        _referenced_history(read_backup_bytes(state_path, boundary=boundary)),
+    }
+    for path in _history_sidecars(self, session):
+        if path.name not in keep:
+            _remove_history_file(self, path)
+
+
+def _delete_history(self, session: str) -> None:
+    """The history of a session goes with it."""
+    for path in _history_sidecars(self, session):
+        _remove_history_file(self, path)
+    self._history_staged = None
+
+
+@contextlib.contextmanager
+def _history_transaction(self, session: str) -> Iterator[None]:
+    """Serialize the stage-document-cleanup sequence of one session across threads and processes.
+
+    Always taken before the document's own lock, never after it.
+    """
+    with exclusive_storage_lock(_history_lock_path(self, session), boundary=session_root(self)):
+        yield
+        _drop_stale_history(self, session)
+
+
+def _persist_document(
+    self,
+    session: str,
+    checkpoint: dict[str, Any] | None,
+    *,
+    durable: bool = True,
+) -> None:
+    """Write the session's document and, when its history changed, the sidecar first."""
+    with _history_transaction(self, session):
+        _write_json_object(
+            get_state_path(self, session),
+            _session_document(self, checkpoint, _stage_history(self, session)),
+            boundary=session_root(self),
+            durable=durable,
+        )
+
+
+def _resolve_history(self, data: dict[str, Any], session: str) -> dict[str, Any]:
+    """``data`` with the lists of its sidecar in place; a document that holds them itself is returned as it is."""
+    name = data.get("history_file")
+    if name is None:
+        return data
+    if not isinstance(name, str) or _history_name_re(session).match(name) is None:
+        raise JsonStorageCorruptError(f"History reference of session {session!r} is invalid")
+    sidecar = _read_json_object(_history_path(self, session, name), boundary=session_root(self))
+    session_history = sidecar.get("session_history")
+    chat_history = sidecar.get("chat_history")
+    if not isinstance(session_history, list) or not isinstance(chat_history, list):
+        raise JsonStorageCorruptError(f"History of session {session!r} is missing or damaged")
+    resolved = {key: value for key, value in data.items() if key != "history_file"}
+    resolved["session_history"] = session_history
+    resolved["chat_history"] = chat_history
+    return resolved
 
 
 def _empty_session_document(session: str) -> dict[str, Any]:
@@ -386,6 +573,7 @@ def create_session(self, session: str, fields: dict[str, Any] | None = None) -> 
         delete_journal(get_journal_path(self, session), session_root(self))
         _delete_conversations(self, session)
         _delete_compaction_archives(self, session)
+        _delete_history(self, session)
     return created
 
 
@@ -496,7 +684,9 @@ def delete_session(self, name: str) -> bool:
     # First: an archive that cannot be removed is an error with the session still listed, so the
     # person can try again; once the document is gone nothing names the session any more.
     _delete_compaction_archives(self, name)
-    removed = delete_json_object(path, boundary=session_root(self))
+    with _history_transaction(self, name):
+        # The sidecars go once the document that named them is gone, never before.
+        removed = delete_json_object(path, boundary=session_root(self))
     delete_journal(get_journal_path(self, name), session_root(self))
     _delete_conversations(self, name)
     _delete_session_attachments(self, name)
@@ -528,12 +718,7 @@ def begin_run(self, user_goal: str, run_id: str) -> None:
         "selected_action_provider": self.config.provider,
     }
     # Nothing has happened yet, so the request must not wait for the disk.
-    _write_json_object(
-        get_state_path(self, session),
-        _session_document(self, checkpoint=checkpoint),
-        boundary=session_root(self),
-        durable=False,
-    )
+    _persist_document(self, session, checkpoint, durable=False)
     save_active_session(self, session)
 
 
@@ -552,11 +737,13 @@ def reset_session(self) -> None:
     _delete_conversations(self, session)
     _delete_compaction_archives(self, session)
     _delete_session_attachments(self, session)
-    _write_json_object(
-        get_state_path(self, session),
-        _empty_session_document(session),
-        boundary=session_root(self),
-    )
+    with _history_transaction(self, session):
+        _write_json_object(
+            get_state_path(self, session),
+            _empty_session_document(session),
+            boundary=session_root(self),
+        )
+    self._history_staged = None
     save_active_session(self, session)
 
 
@@ -626,14 +813,13 @@ def save_session(self) -> None:
     # without saying anything must not add an entry to the session list.
     if not _has_session_content(self) and not state_path.exists():
         return
-    update_json_object(
-        state_path,
-        lambda existing: _session_document(
-            self,
-            checkpoint=_session_checkpoint(existing),
-        ),
-        boundary=session_root(self),
-    )
+    with _history_transaction(self, session):
+        history_file = _stage_history(self, session)
+        update_json_object(
+            state_path,
+            lambda existing: _session_document(self, _session_checkpoint(existing), history_file),
+            boundary=session_root(self),
+        )
     save_active_session(self, session)
 
 
@@ -648,9 +834,8 @@ def store_session_title(self, session: str, title: str, review: TitleReview | No
             raise _ObsoleteTitle
         if not review and existing.get("title"):
             raise _ObsoleteTitle
-        turns = conversation_turns(
-            existing.get("session_history", []), set(existing.get("messages", {}).get("user_ids", []))
-        )
+        history = _resolve_history(self, existing, session).get("session_history", [])
+        turns = conversation_turns(history, set(existing.get("messages", {}).get("user_ids", [])))
         count = len(review.turns) if review else 0
         if len(turns) >= count + REVIEW_TURNS or (review and turns[:count] != review.turns):
             raise _ObsoleteTitle
@@ -679,14 +864,14 @@ def rename_session(self, title: str) -> None:
     self._session_title = title
     self._title_manual = True
     session = getattr(self, "current_session", "default")
-    update_json_object(
-        get_state_path(self, session),
-        lambda existing: _session_document(
-            self, checkpoint=_session_checkpoint(existing)
-        ),
-        boundary=session_root(self),
-        empty_as_missing=True,
-    )
+    with _history_transaction(self, session):
+        history_file = _stage_history(self, session)
+        update_json_object(
+            get_state_path(self, session),
+            lambda existing: _session_document(self, _session_checkpoint(existing), history_file),
+            boundary=session_root(self),
+            empty_as_missing=True,
+        )
     save_active_session(self, session)
 
 
@@ -734,6 +919,7 @@ def read_session_document(
     if not data:
         return {}
     validated = _validated_session_document(data, resolved_session)
+    # A sidecar was redacted when it was written and is not touched here: it is immutable.
     sanitized = redact_value(validated)
     assert isinstance(sanitized, dict)
     if sanitized != validated:
@@ -742,7 +928,7 @@ def read_session_document(
             sanitized,
             boundary=session_root(self),
         )
-    return sanitized
+    return _resolve_history(self, sanitized, resolved_session)
 
 
 def restore_session_document(self, data: dict[str, Any]) -> bool:
@@ -855,7 +1041,6 @@ def save_checkpoint(
     pending_action: dict[str, Any] | None = None,
 ) -> None:
     session = getattr(self, "current_session", "default")
-    state_path = get_state_path(self, session)
     checkpoint = {
         "goal": user_goal,
         # Identifies the run this checkpoint belongs to. A new run supersedes the
@@ -931,11 +1116,7 @@ def save_checkpoint(
             for step_num, text in self._state.rolling_summaries.items()
         },
     }
-    _write_json_object(
-        state_path,
-        _session_document(self, checkpoint=checkpoint),
-        boundary=session_root(self),
-    )
+    _persist_document(self, session, checkpoint)
     save_active_session(self, session)
 
 
@@ -947,7 +1128,7 @@ def load_checkpoint(self) -> tuple[str, int] | None:
     )
     if not session_data:
         return None
-    session_data = _validated_session_document(session_data, session)
+    session_data = _resolve_history(self, _validated_session_document(session_data, session), session)
 
     # Histories are session data, not checkpoint data, and must survive
     # completed tasks as well as interrupted ones.
@@ -1051,10 +1232,5 @@ def load_checkpoint(self) -> tuple[str, int] | None:
 
 def clear_checkpoint(self) -> None:
     session = getattr(self, "current_session", "default")
-    state_path = get_state_path(self, session)
-    _write_json_object(
-        state_path,
-        _session_document(self, checkpoint=None),
-        boundary=session_root(self),
-    )
+    _persist_document(self, session, None)
     save_active_session(self, session)

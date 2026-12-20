@@ -1,6 +1,8 @@
 //! Session documents on disk: the storage half of
 //! `kernel/session/agent_logging.py` that needs no running agent.
 
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -82,6 +84,79 @@ fn delete_conversations(workspace: &Path, session: &str) -> Result<()> {
     Ok(())
 }
 
+// --- The history sidecar ------------------------------------------------------
+//
+// `<session>.history.<16 hex digits>.json` holds the document's two history lists and never changes after it is
+// written; the document names it in `history_file`. Python writes it (`agent_logging._stage_history`); this program
+// reads it and removes it with its session.
+
+const HISTORY_DIGEST_LENGTH: usize = 16;
+
+/// Whether `name` is a sidecar file of `session`.
+fn is_history_file(session: &str, name: &str) -> bool {
+    name.strip_prefix(session)
+        .and_then(|rest| rest.strip_prefix(".history."))
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|digest| {
+            digest.len() == HISTORY_DIGEST_LENGTH && digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// The file whose lock serializes the stage-write-cleanup sequence of a session's history (no such file is made).
+fn history_lock_path(workspace: &Path, name: &str) -> Result<PathBuf> {
+    if !is_valid_name(name) {
+        return Err(invalid_name(name));
+    }
+    durable::validate_storage_path(&sessions_folder(workspace).join(format!("{name}.history")), workspace)
+}
+
+/// `document` with the lists of its sidecar in place of `history_file`; one that holds them itself is returned as is.
+fn resolve_history(workspace: &Path, session: &str, document: Object) -> Result<Object> {
+    let Some(reference) = document.get("history_file") else {
+        return Ok(document);
+    };
+    let Some(name) = reference.as_str().filter(|name| is_history_file(session, name)) else {
+        return Err(OpError::Corrupt(format!("History reference of session {} is invalid", pytext::repr(session))));
+    };
+    let path = durable::validate_storage_path(&sessions_folder(workspace).join(name), workspace)?;
+    let sidecar = durable::read_json_object(&path, workspace, false)?;
+    let (Some(Value::Array(session_history)), Some(Value::Array(chat_history))) =
+        (sidecar.get("session_history"), sidecar.get("chat_history"))
+    else {
+        return Err(OpError::Corrupt(format!("History of session {} is missing or damaged", pytext::repr(session))));
+    };
+    let mut pairs: Vec<(String, Value)> =
+        document.iter().filter(|(key, _)| key != "history_file").cloned().collect();
+    pairs.push(("session_history".to_string(), Value::Array(session_history.clone())));
+    pairs.push(("chat_history".to_string(), Value::Array(chat_history.clone())));
+    Ok(Object::from_pairs(pairs))
+}
+
+/// Remove every sidecar of a session, each with the lock file its write left beside it. Nobody else writes them.
+fn delete_history(workspace: &Path, session: &str) -> Result<()> {
+    let folder = durable::validate_storage_directory(&sessions_folder(workspace), workspace)?;
+    let Ok(listing) = fs::read_dir(&folder) else {
+        return Ok(());
+    };
+    for entry in listing.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_history_file(session, &name) {
+            continue;
+        }
+        for victim in [name.clone(), format!(".{name}.lock")] {
+            let path = durable::validate_storage_path(&folder.join(&victim), workspace)?;
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    return Err(OpError::Storage(format!("Cannot remove storage file {}", durable::name_of(&path))));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn active_session_path(workspace: &Path) -> Result<PathBuf> {
     durable::validate_storage_path(&workspace.join(".kvist").join("active_session.json"), workspace)
 }
@@ -152,7 +227,8 @@ pub fn read_document(workspace: &Path, session: &str) -> Result<Object> {
     if sanitized != data {
         durable::write_json_object(&path, &sanitized, workspace)?;
     }
-    Ok(sanitized)
+    // A sidecar was redacted when it was written and is not touched here: it is immutable.
+    resolve_history(workspace, session, sanitized)
 }
 
 /// `str(value)` for a checkpoint goal: the text itself, or a readable form of
@@ -290,6 +366,7 @@ pub fn create(workspace: &Path, session: &str) -> Result<bool> {
         journal::delete_journal(&journal_path(workspace, session)?, workspace)?;
         delete_conversations(workspace, session)?;
         delete_compaction_archives(workspace, session)?;
+        delete_history(workspace, session)?;
     }
     Ok(created)
 }
@@ -302,7 +379,13 @@ pub fn delete(workspace: &Path, name: &str, current: &str) -> Result<bool> {
     // First: an archive that cannot be removed is an error with the session still listed, so the
     // person can try again; once the document is gone nothing names the session any more.
     delete_compaction_archives(workspace, name)?;
-    let removed = durable::delete_json_object(&state_path(workspace, name)?, workspace)?;
+    let removed = {
+        let _history = durable::lock(&history_lock_path(workspace, name)?, workspace)?;
+        // The sidecars go once the document that named them is gone, never before.
+        let removed = durable::delete_json_object(&state_path(workspace, name)?, workspace)?;
+        delete_history(workspace, name)?;
+        removed
+    };
     journal::delete_journal(&journal_path(workspace, name)?, workspace)?;
     delete_conversations(workspace, name)?;
     attachments::delete_session(workspace, name)?;
@@ -330,7 +413,11 @@ pub fn reset(workspace: &Path, session: &str) -> Result<()> {
     delete_conversations(workspace, session)?;
     delete_compaction_archives(workspace, session)?;
     attachments::delete_session(workspace, session)?;
-    durable::write_json_object(&state_path(workspace, session)?, &empty_document(session)?, workspace)?;
+    {
+        let _history = durable::lock(&history_lock_path(workspace, session)?, workspace)?;
+        durable::write_json_object(&state_path(workspace, session)?, &empty_document(session)?, workspace)?;
+        delete_history(workspace, session)?;
+    }
     save_active(workspace, session)
 }
 
@@ -429,6 +516,23 @@ mod tests {
         assert!(matches!(delete_compaction_archives(&workspace, "beta"), Err(OpError::Security(_))));
         assert!(outside.join("keep.txt").exists());
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_history_file_is_named_after_its_own_session_and_a_digest() {
+        assert!(is_history_file("alpha", "alpha.history.00000000000000a1.json"));
+        for name in [
+            "beta.history.00000000000000a1.json",
+            "alpha.history.00000000000000A1.json",
+            "alpha.history.a1.json",
+            "alpha.history.00000000000000a1.json.bak",
+            "alpha.history.../../x.json",
+            "alpha.json",
+        ] {
+            assert!(!is_history_file("alpha", name), "{name:?}");
+        }
+        // A session whose name starts with another's is not that session's file.
+        assert!(!is_history_file("alp", "alpha.history.00000000000000a1.json"));
     }
 
     #[test]

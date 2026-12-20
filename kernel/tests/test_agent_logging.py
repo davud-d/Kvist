@@ -83,8 +83,10 @@ def test_checkpoint_roundtrip_and_clear(agent_factory):
     state_path = agent.executor.workspace / ".kvist" / "sessions" / "default.json"
     payload = json.loads(state_path.read_text(encoding="utf-8"))
     assert payload["checkpoint"] is None
-    assert payload["session_history"] == agent._session_history
-    assert payload["chat_history"] == agent._chat_history
+    assert "session_history" not in payload and payload["history_file"].startswith("default.history.")
+    document = agent._read_session_document()
+    assert document["session_history"] == agent._session_history
+    assert document["chat_history"] == agent._chat_history
     assert agent._load_checkpoint() is None
 
 

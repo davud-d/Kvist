@@ -1027,3 +1027,115 @@ def test_the_core_and_the_program_answer_the_same_through_the_command_line(tmp_p
         return normalized(answers)
 
     assert round_trip(binary, tmp_path / "native") == round_trip(str(tmp_path / "absent"), tmp_path / "python")
+
+
+# --- Sessions whose history lives in a sidecar --------------------------------
+
+_DIGESTS = {name: f"{index:016x}" for index, name in enumerate(
+    ("sidecar", "gone", "wiped", "orphan", "missing", "stranger-ref", "damaged-side", "kept"), start=0xA1)}
+
+
+def _sidecar(session: str, key: str) -> str:
+    return f"{session}.history.{_DIGESTS[key]}.json"
+
+
+def seed_sidecars(workspace: Path) -> None:
+    seed_workspace(workspace)
+    sessions = workspace / ".kvist" / "sessions"
+    history = {
+        "session_history": [{"goal": "Rewrite the storage layer", "role": "coder", "result": "ok"}],
+        "chat_history": [{"role": "user", "content": "what is\nthis repository about"}],
+    }
+    for session, key in (("sidecar", "sidecar"), ("gone", "gone"), ("wiped", "wiped"), ("kept", "kept")):
+        _write_json(sessions / _sidecar(session, key), history)
+        document = _document(session, 95.0 + len(session), checkpoint={"goal": "go", "step": 2} if session == "sidecar" else None)
+        del document["session_history"], document["chat_history"]
+        _write_json(sessions / f"{session}.json", document | {"history_file": _sidecar(session, key)})
+    # An older generation nothing names, and one of a session that no longer has a document.
+    _write_json(sessions / f"gone.history.{'0' * 16}.json", history)
+    _write_json(sessions / _sidecar("orphan", "orphan"), history)
+    (sessions / f".{_sidecar('gone', 'gone')}.lock").write_bytes(b"")
+    # A reference to a file that is not there, one that leaves the session, and a file that is not JSON.
+    for session, reference in (
+        ("missing", _sidecar("missing", "missing")),
+        ("stranger-ref", _sidecar("sidecar", "sidecar")),
+        ("damaged-side", _sidecar("damaged-side", "damaged-side")),
+        ("escaping", "../../outside.json"),
+    ):
+        document = _document(session, 99.0)
+        del document["session_history"], document["chat_history"]
+        _write_json(sessions / f"{session}.json", document | {"history_file": reference})
+    (sessions / _sidecar("damaged-side", "damaged-side")).write_text("{torn", encoding="utf-8")
+    for path in sessions.iterdir():
+        if "history" in path.name:
+            os.utime(path, (1_600_000_500, 1_600_000_500))
+
+
+def test_sessions_with_a_history_sidecar_are_read_identically(tmp_path, binary):
+    def script(workspace: Path, op: SessionOp) -> list:
+        return [
+            op(workspace, "status"),
+            op(workspace, "list"),
+            op(workspace, "history", "sidecar"),
+            op(workspace, "history", "missing"),
+            op(workspace, "switch", "sidecar"),
+            op(workspace, "switch", "missing"),
+            op(workspace, "switch", "escaping"),
+            op(workspace, "switch", "damaged-side"),
+            op(workspace, "switch", "stranger-ref"),
+        ]
+
+    answers = run_both(tmp_path, binary, script, seed_sidecars)
+
+    items = {item["name"]: item for item in answers[0]["session_items"]}
+    assert items["sidecar"]["session_history"][0]["goal"] == "Rewrite the storage layer"
+    assert items["sidecar"]["chat_history"][0]["content"] == "what is\nthis repository about"
+    assert items["sidecar"]["has_checkpoint"] is True
+    for hidden in ("missing", "escaping", "damaged-side", "stranger-ref"):
+        assert hidden not in items
+    assert len(answers[0]["warnings"]) == 3 + 4
+    assert answers[0]["resumable_session"] in {"sidecar", "interrupted"}
+    assert "session_history" not in answers[1]["session_items"][0]
+    assert answers[4]["active_session"] == "sidecar"
+    assert "history" in answers[5]["error"].lower() or "damaged" in answers[5]["error"].lower()
+
+
+def test_sessions_with_a_history_sidecar_are_deleted_reset_and_created_identically(tmp_path, binary):
+    def script(workspace: Path, op: SessionOp) -> list:
+        return [
+            op(workspace, "delete", "gone"),
+            op(workspace, "create", "orphan"),
+            op(workspace, "switch", "wiped"),
+            op(workspace, "reset"),
+            op(workspace, "switch", "sidecar"),
+            op(workspace, "status"),
+        ]
+
+    answers = run_both(tmp_path, binary, script, seed_sidecars)
+
+    assert answers[0]["ok"] and answers[1]["ok"] and answers[3]["ok"]
+    for label in ("python", "native"):
+        sessions = tmp_path / label / "work" / ".kvist" / "sessions"
+        names = sorted(path.name for path in sessions.glob("*.history.*.json"))
+        # Deleted, recreated and reset sessions lose theirs, with every older generation; the others keep theirs.
+        assert names == sorted(_sidecar(session, key) for session, key in (
+            ("sidecar", "sidecar"), ("kept", "kept"), ("damaged-side", "damaged-side"))), names
+        assert not list(sessions.glob(".gone.history.*.json.lock"))
+        reset = json.loads((sessions / "wiped.json").read_text(encoding="utf-8"))
+        assert reset["session_history"] == [] and "history_file" not in reset
+
+
+def test_a_session_python_wrote_with_a_sidecar_is_read_the_same_by_the_native_program(tmp_path, binary, agent_factory):
+    agent = agent_factory()
+    agent._session_history = [{"goal": "first", "role": "coder", "result": "ok"}]
+    agent._chat_history = [{"role": "system", "content": "prompt"}, {"role": "user", "content": "hi"}]
+    agent._save_checkpoint("goal", 3)
+    workspace = agent.executor.workspace
+
+    python_answer = python_op(workspace, "status")
+    native_answer = native_op(binary)(workspace, "status")
+
+    assert list((workspace / ".kvist" / "sessions").glob("default.history.*.json"))
+    item = python_answer["session_items"][0]
+    assert item["session_history"] == agent._session_history and item["has_checkpoint"]
+    assert normalized(native_answer) == normalized(python_answer)
