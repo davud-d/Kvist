@@ -146,7 +146,8 @@ pub(crate) struct Chat {
     streamed: String,
     reasoning: String,
     workspace: PathBuf,
-    session_shown: bool,
+    /// Plugin problems already in the history: a second manifest (behind the native gateway) repeats them.
+    plugin_problems_shown: Vec<String>,
     turn_running: bool,
     /// The person stopped this turn; the rest of its answer is not shown.
     interrupted: bool,
@@ -201,7 +202,7 @@ impl Chat {
             streamed: String::new(),
             reasoning: String::new(),
             workspace,
-            session_shown: false,
+            plugin_problems_shown: Vec::new(),
             turn_running: false,
             interrupted: false,
             awaiting_command: false,
@@ -499,10 +500,7 @@ impl Chat {
     }
 
     fn on_hello(&mut self, event: &Value) {
-        if self.session_shown {
-            return;
-        }
-        self.session_shown = true;
+        // Applied every time: behind the native gateway a second hello can correct the first.
         let model = event.pointer("/models/smart").and_then(Value::as_str).unwrap_or("");
         let effort = event.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty() && *e != "false");
         self.model_label = match effort {
@@ -516,6 +514,10 @@ impl Chat {
         self.bottom_pane.set_commands(crate::slash_command::from_manifest(manifest));
         let problems = manifest.get("plugin_problems").and_then(Value::as_array).cloned().unwrap_or_default();
         for problem in problems.iter().filter_map(Value::as_str) {
+            if self.plugin_problems_shown.iter().any(|shown| shown == problem) {
+                continue;
+            }
+            self.plugin_problems_shown.push(problem.to_string());
             self.add_to_history(history_cell::new_warning_event(problem.to_string()));
         }
     }
@@ -1018,7 +1020,21 @@ mod tests {
         assert!(chat.bottom_pane.no_modal_or_popup_active());
         chat.on_core_event(&json!({"type": "manifest", "commands": []}));
         chat.on_core_event(&json!({"type": "session", "session": "real-1", "has_checkpoint": false}));
-        assert!(chat.session_shown && !chat.turn_running);
+        assert!(!chat.turn_running);
+    }
+
+    /// Behind the native gateway the core's own `hello` and `manifest` can follow the early ones (docs/UI_API.md).
+    #[test]
+    fn a_second_hello_corrects_the_model_and_a_second_manifest_repeats_no_problem() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, false, PathBuf::from("/w"), false);
+        chat.on_core_event(&json!({"type": "hello", "protocol_version": 1, "session": "s", "models": {"smart": "m"}}));
+        assert_eq!(chat.model_label, "m");
+        chat.on_core_event(&json!({"type": "hello", "protocol_version": 1, "session": "s", "models": {"smart": "n"}, "effort": "high"}));
+        assert_eq!((chat.model_label.as_str(), chat.session_name.as_str()), ("n high", "s"));
+        chat.on_core_event(&json!({"type": "manifest", "plugin_problems": ["a: broken"]}));
+        chat.on_core_event(&json!({"type": "manifest", "plugin_problems": ["a: broken", "b: broken"]}));
+        assert_eq!(chat.plugin_problems_shown, ["a: broken", "b: broken"]);
     }
 
     #[test]
