@@ -195,7 +195,7 @@ fn json_list(items: &[&Path]) -> String {
 }
 
 /// What Space runs as its core: the core behind the gateway when the session program is there
-/// (`launcher.space_core_command`).
+/// (`launcher.gateway_core_command`).
 fn space_core_command(plan: &Plan) -> Value {
     let Some(session) = &plan.session else { return path_list(&[&plan.core]) };
     Value::from(vec![

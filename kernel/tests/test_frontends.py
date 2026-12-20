@@ -200,6 +200,12 @@ def _tui_args(**overrides):
     return args
 
 
+def _core_argv(env):
+    """The core's own command in ``KVIST_CORE_CMD``, whether or not the native gateway runs in front of it."""
+    command = json.loads(env["KVIST_CORE_CMD"])
+    return json.loads(command[3]) if command[1:3] == ["--gateway", "--core-cmd"] else command
+
+
 def _make_tty(monkeypatch, entry):
     import subprocess
 
@@ -379,7 +385,7 @@ def test_launch_tui_hands_node_the_core_command_and_returns_its_exit_code(monkey
     assert command[1] == str(entry)
     assert command[command.index("--role") + 1] == "coder"
     assert command[command.index("--provider") + 1] == "openai"
-    core = json.loads(env["KVIST_CORE_CMD"])
+    core = _core_argv(env)
     assert core[0] == main.sys.executable and core[-1].endswith("__main__.py")
 
 
@@ -699,7 +705,7 @@ def test_glass_runs_with_this_program_as_its_core(monkeypatch, tmp_path):
 
     command, env = calls[0]
     assert command == [str(glass), "--workspace", "ws"]
-    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert _core_argv(env)[-1].endswith("__main__.py")
     assert "KVIST_SWITCH_FILE" in env
 
 
@@ -767,7 +773,7 @@ def test_voice_runs_the_screen_with_this_program_as_its_core(monkeypatch, tmp_pa
 
     command, env = calls[0]
     assert command == [str(screen), "--workspace", "ws"]
-    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert _core_argv(env)[-1].endswith("__main__.py")
     assert "KVIST_SWITCH_FILE" in env
 
 
@@ -937,7 +943,7 @@ def test_opencode_runs_bun_with_this_program_as_its_core(monkeypatch, tmp_path):
     assert command[:3] == [str(bun), str(folder / "src" / "main.ts"), "--workspace"]
     assert command[3:] == ["ws", "--role", "coder", "--approval-mode", "ask",
                           "--provider", "openai", "--fast-model", "f", "--smart-model", "s"]
-    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert _core_argv(env)[-1].endswith("__main__.py")
     assert "KVIST_SWITCH_FILE" in env
     assert env["KVIST_COMMAND_FRONTEND"] == "ink"
 
@@ -1018,7 +1024,7 @@ def test_codex_runs_in_its_mode_with_this_program_as_its_core(monkeypatch, tmp_p
 
     command, env = calls[0]
     assert command == [str(program), mode, "--workspace", "ws"]
-    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert _core_argv(env)[-1].endswith("__main__.py")
     assert "KVIST_SWITCH_FILE" in env
 
 
@@ -1086,7 +1092,7 @@ def test_space_runs_with_this_program_as_its_core(monkeypatch, tmp_path):
 
     command, env = calls[0]
     assert command == [str(program), "--workspace", "ws"]
-    assert json.loads(env["KVIST_CORE_CMD"])[-1].endswith("__main__.py")
+    assert _core_argv(env)[-1].endswith("__main__.py")
     assert "KVIST_SWITCH_FILE" in env
 
 
@@ -1110,3 +1116,46 @@ def test_tui_switch_to_space_starts_it_and_falls_back_to_ink_when_it_cannot(monk
     monkeypatch.setattr(main, "launch_space", lambda args: None)
     monkeypatch.setattr(main, "launch_tui", lambda args: f"launched {args.frontend}")
     assert main._switch_frontend(switch, _tui_args(frontend="tui")) == "launched tui"
+
+
+@pytest.mark.parametrize("interface", ["ink", "glass", "voice", "opencode", "codex", "space"])
+def test_every_local_stdio_multi_interface_gets_its_core_behind_the_gateway(monkeypatch, tmp_path, interface):
+    program = tmp_path / "kvist-session"
+    program.write_text("")
+    program.chmod(0o755)
+    monkeypatch.setenv("KVIST_SESSION_BIN", str(program))
+    calls = []
+    monkeypatch.setattr(subprocess, "call", lambda command, env: calls.append((command, env)) or 0)
+    if interface == "ink":
+        entry = tmp_path / "cli.js"
+        entry.write_text("")
+        _make_tty(monkeypatch, entry)
+        monkeypatch.setattr(subprocess, "call", lambda command, env: calls.append((command, env)) or 0)
+        launch = main.launch_tui
+    elif interface == "glass":
+        _glass(monkeypatch, tmp_path)
+        launch = main.launch_glass
+    elif interface == "voice":
+        _voice(monkeypatch, tmp_path)
+        launch = main.launch_voice
+    elif interface == "opencode":
+        _opencode(monkeypatch, tmp_path)
+        launch = main.launch_opencode
+    elif interface == "codex":
+        _codex(monkeypatch, tmp_path)
+        launch = lambda args: main.launch_codex(args, "codex")
+    else:
+        _space(monkeypatch, tmp_path)
+        launch = main.launch_space
+
+    assert launch(_tui_args(frontend=interface)) == 0
+
+    command, env = calls[-1]
+    wrapped = json.loads(env["KVIST_CORE_CMD"])
+    assert wrapped[:3] == [str(program), "--gateway", "--core-cmd"]
+    assert json.loads(wrapped[3])[-1].endswith("__main__.py")
+    assert json.loads(env["KVIST_SESSION_CMD"]) == [str(program)]
+    # A server's sessions are the server's: no gateway there, whatever the interface.
+    calls.clear()
+    assert launch(_tui_args(frontend=interface, remote="user@host", remote_workspace="/srv")) == 0
+    assert json.loads(calls[-1][1]["KVIST_CORE_CMD"])[1:3] != ["--gateway", "--core-cmd"]

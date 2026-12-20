@@ -818,7 +818,7 @@ from kernel.launcher import (
     core_command as _core_command,
     find_space,
     frontend_environment as _frontend_environment,
-    space_core_command,
+    gateway_core_command,
     installed_executable,
     take_pending_switch,
 )
@@ -1338,7 +1338,7 @@ def launch_glass(args: argparse.Namespace) -> int | None:
         if check.returncode != 0:
             reason = check.stderr.strip() or f"kvist-glass --check exited with {check.returncode}"
             return _fall_back_to_space(args, "Classic", reason)
-    core = _core_command(args)
+    core = gateway_core_command(args, _core_command(args))
     command = [glass, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     if force:
         command.append("--force")
@@ -1396,7 +1396,7 @@ def launch_codex(args: argparse.Namespace, frontend: str) -> int | None:
     command = [program, mode, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
-        env = _frontend_environment(args, _core_command(args), KVIST_SWITCH_FILE=str(switch_file))
+        env = _frontend_environment(args, gateway_core_command(args, _core_command(args)), KVIST_SWITCH_FILE=str(switch_file))
         try:
             code = subprocess.call(command, env=env)
         except KeyboardInterrupt:
@@ -1428,7 +1428,7 @@ def launch_space(args: argparse.Namespace) -> int | None:
     command = [program, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
-        env = _frontend_environment(args, space_core_command(args, _core_command(args)), KVIST_SWITCH_FILE=str(switch_file))
+        env = _frontend_environment(args, gateway_core_command(args, _core_command(args)), KVIST_SWITCH_FILE=str(switch_file))
         try:
             code = subprocess.call(command, env=env)
         except KeyboardInterrupt:
@@ -1487,7 +1487,7 @@ def launch_voice(args: argparse.Namespace) -> int | None:
     if check.returncode != 0:
         reason = check.stderr.strip() or f"kvist-voice-screen --check exited with {check.returncode}"
         return _fall_back_to_space(args, "Voice", reason)
-    core = _core_command(args)
+    core = gateway_core_command(args, _core_command(args))
     launcher = _VOICE_DIR / "kvist-voice"
     program = str(launcher) if launcher.is_file() and os.access(launcher, os.X_OK) else screen
     command = [program, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
@@ -1620,7 +1620,7 @@ def launch_opencode(args: argparse.Namespace) -> int | None:
     if start is None:
         return None
     workspace = _launch_workspace(args)
-    core = _core_command(args)
+    core = gateway_core_command(args, _core_command(args))
     command = [
         *start,
         "--workspace", str(workspace),
@@ -1738,7 +1738,7 @@ def launch_tui(args: argparse.Namespace, *, quiet: bool = False, provider_only: 
 
     # A provider-only setup has no workspace: resolving one would create the default folder.
     workspace = Path.cwd() if provider_only else _launch_workspace(args)
-    core = _core_command(args)
+    core = gateway_core_command(args, _core_command(args))
     chosen = args.frontend or get_saved_frontend()
     command = [
         node, str(_TUI_ENTRY),

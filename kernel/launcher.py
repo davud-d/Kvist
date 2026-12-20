@@ -110,11 +110,12 @@ def frontend_environment(args: argparse.Namespace, core: list[str], **extra: str
     return env
 
 
-def space_core_command(args: argparse.Namespace, core: list[str]) -> list[str]:
-    """What Space runs as its core: ``core`` behind the native gateway when the session program is there.
+def gateway_core_command(args: argparse.Namespace, core: list[str]) -> list[str]:
+    """What a local ``stdio-multi`` interface runs as its core: ``core`` behind the native gateway when the session program is there.
 
     The gateway answers ``hello`` and ``manifest`` from the last start while the core imports; it is for a
-    core on this machine only, and for Space only (the others take a second ``hello`` badly).
+    core on this machine only. Every interface the launcher starts that speaks ``stdio-multi`` is put behind
+    it and applies a second ``hello`` or ``manifest`` again (docs/UI_API.md, "The native gateway").
     """
     from kernel.session.native import find_session_binary
 
@@ -202,7 +203,7 @@ def _run_space(program: str, workspace: Path, switch_file: Path) -> int:
 
     mark_terminal_host()
     args = argparse.Namespace(remote=None)
-    env = frontend_environment(args, space_core_command(args, local_core_command()), KVIST_SWITCH_FILE=str(switch_file))
+    env = frontend_environment(args, gateway_core_command(args, local_core_command()), KVIST_SWITCH_FILE=str(switch_file))
     process = subprocess.Popen([program, "--workspace", str(workspace)], env=env)
     try:
         # After Space is on its way: nothing the person waits for. Its complaint waits until the screen is gone.

@@ -441,8 +441,9 @@ otherwise: with `--remote` the sessions belong to the server, and these
 operations must go through the core command, which is the ssh proxy. A frontend
 that starts its own core keeps calling the core.
 
-**The native gateway.** For Space the launcher puts `kvist-session` in front of the
-core: `KVIST_CORE_CMD` is `[<kvist-session>, "--gateway", "--core-cmd", "<JSON argv of
+**The native gateway.** For every interface the launcher starts that speaks `stdio-multi`
+on a core of this machine (Space, Ink with the Claude skins, OpenCode, Glass, Codex, Voice) it
+puts `kvist-session` in front of the core, when that program is found: `KVIST_CORE_CMD` is `[<kvist-session>, "--gateway", "--core-cmd", "<JSON argv of
 the core>"]`, and the frontend runs it like a core. The gateway starts the core at once
 and passes every line through unchanged, both ways. While the core is still importing
 (about half a second), it answers a plain local `--frontend stdio-multi` start with the
@@ -452,7 +453,11 @@ that covers the arguments, the core's program, the `AGENT_*`/`KVIST_*`/locale en
 `config.json`, `machines.json`, the folder's `permissions.json`, `KVIST.md`, the owner mark
 and the installed plugins. When the core's own `hello` and `manifest` arrive, the gateway
 drops an identical one and passes on one that differs. **So behind the gateway a
-second `hello` or `manifest` can come: a frontend must apply it again.** Space does.
+second `hello` or `manifest` can come: a frontend must apply it again** (and not repeat
+what the first one already did: a banner, a resumed turn, a plugin problem it reported).
+Those six do. A frontend that starts its own core (VS Code, JetBrains, the Electron and Tauri
+apps, Kvist web) does not get the gateway from the launcher, and one that runs the agent in its
+own process (Classic Legacy) has no core to put it in front of.
 A `--resume`, a remote core or a folder whose `.kvist` this computer did not make is never
 answered early.
 
