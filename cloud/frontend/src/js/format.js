@@ -15,6 +15,19 @@ export function hoursMinutes(seconds, tr) {
   return tr("units.hm", { h, m });
 }
 
+/**
+ * Work time as a person says it: "about 9 h of work", "about 40 min of work", "under 5 min of work".
+ * Rounded down (the safety margin can bill more on a huge context); halves of an hour below ten hours.
+ */
+export function workTime(seconds, tr, lang) {
+  const minutes = wholeMinutes(seconds);
+  if (minutes < 5) return tr("units.work.under");
+  if (minutes < 60) return tr("units.work.minutes", { m: minutes });
+  const hours = minutes / 60;
+  const shown = hours < 10 ? Math.floor(hours * 2) / 2 : Math.floor(hours);
+  return tr("units.work.hours", { h: lang === "ru" ? String(shown).replace(".", ",") : shown });
+}
+
 // A month-long plan ends "6 November"; a year-long one needs the year, or it reads as the coming one.
 const FAR = 60 * 24 * 3600 * 1000;
 

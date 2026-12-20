@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandLine, diffLines, hoursMinutes, percentLeft, runoutForecast, wholeMinutes } from "../src/js/format.js";
+import { commandLine, diffLines, hoursMinutes, percentLeft, runoutForecast, wholeMinutes, workTime } from "../src/js/format.js";
 
 const units = { "units.min": "{m} min", "units.h": "{h} h", "units.hm": "{h} h {m} min" };
 const tr = (key, vars) => units[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
@@ -90,4 +90,15 @@ test("a period that will use under a third suggests a lower plan", () => {
   assert.equal(lower.projected, (3600 * 30) / 25);
   assert.equal(lower.total, 50 * 3600);
   assert.equal(runoutForecast(base).tone, "plenty"); // Start has no cheaper paid plan below it
+});
+
+test("work time is said in rounded-down halves of hours, then minutes", () => {
+  const work = { "units.work.hours": "about {h} h of work", "units.work.minutes": "about {m} min of work", "units.work.under": "under 5 min of work" };
+  const say = (key, vars = {}) => work[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+  assert.equal(workTime(4 * 60, say, "en"), "under 5 min of work");
+  assert.equal(workTime(40 * 60 + 59, say, "en"), "about 40 min of work");
+  assert.equal(workTime(2.6 * 3600, say, "en"), "about 2.5 h of work");
+  assert.equal(workTime(2.6 * 3600, say, "ru"), "about 2,5 h of work");
+  assert.equal(workTime(9.9 * 3600, say, "en"), "about 9.5 h of work");
+  assert.equal(workTime(10.9 * 3600, say, "en"), "about 10 h of work");
 });

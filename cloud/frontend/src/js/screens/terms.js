@@ -1,4 +1,5 @@
 // Shown once to a new account: both boxes (terms of service, privacy policy) before anything else.
+// Accepting them starts the trial on the server; `onAccepted` gets its answer ({ trial_started }).
 import { api } from "../api.js";
 import { h, replace } from "../dom.js";
 import { t } from "../i18n.js";
@@ -21,8 +22,8 @@ export function termsScreen(root, onAccepted) {
   submit.addEventListener("click", async () => {
     submit.disabled = true;
     try {
-      await api("/api/me/terms", { method: "POST", body: { terms: terms.checked, privacy: privacy.checked } });
-      await onAccepted();
+      const answer = await api("/api/me/terms", { method: "POST", body: { terms: terms.checked, privacy: privacy.checked } });
+      await onAccepted(answer);
     } catch (error) {
       replace(problem, errorBox(error));
       sync();

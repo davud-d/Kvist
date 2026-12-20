@@ -5,7 +5,8 @@ import { choosePayment } from "../paydialog.js";
 import { api } from "../api.js";
 import { h, modal, replace, skeleton } from "../dom.js";
 import { exportButton } from "../exporter.js";
-import { dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate } from "../format.js";
+import { dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate, workTime } from "../format.js";
+import { workHours } from "../../work.mjs";
 import { locale, t } from "../i18n.js";
 import { emptyBox, errorBox, liveRegion, machinePill, manualAccessBox } from "../ui.js";
 
@@ -37,7 +38,7 @@ function disputeDialog(row, onSent) {
 }
 
 // What the pace means for the next charge, in one line under the balance.
-function forecastLine(forecast) {
+function forecastLine(forecast, coef) {
   if (!forecast) return null;
   if (forecast.tone === "empty") return h("p.small.dim", {}, t("dashboard.runout.empty"));
   const values = {
@@ -45,19 +46,21 @@ function forecastLine(forecast) {
     date: forecast.tone === "lower"
       ? shortDate(new Date(forecast.at).toISOString(), locale())
       : dateTime(new Date(forecast.at).toISOString(), locale()),
-    used: hoursMinutes(forecast.projected, t),
-    total: hoursMinutes(forecast.total, t),
+    used: workTime(forecast.projected / coef, t, locale()),
+    total: workTime(forecast.total / coef, t, locale()),
   };
   return h("p.small.dim", {},
     h("span.compact-only", {}, t(`dashboard.runout.${forecast.tone}`, values)),
     h("span.wide-only", {}, t(`overview.runout.${forecast.tone}`, values)));
 }
 
+// The wallet counts in base minutes; a person sees work time on the model they use (coef 1 for their own key).
 function hoursCard(view, config, refresh, announce, forecast) {
+  const coef = view.coef || 1;
   const total = view.plan_seconds;
   const left = percentLeft(view.balance_seconds, total);
   const buy = h("button.btn.ghost", { type: "button",
-    text: t("dashboard.buyHoursCharge", { h: config.hour_pack.hours,
+    text: t("dashboard.buyHoursCharge", { h: workHours(config.hour_pack.hours),
       p: chargeLabel(config, "hours", config.hour_pack.price_usd) }) });
   buy.addEventListener("click", async () => {
     buy.disabled = true;
@@ -67,7 +70,7 @@ function hoursCard(view, config, refresh, announce, forecast) {
         buy.disabled = false;
       } else {
         await api("/api/billing/dev/buy-hours", { method: "POST" });
-        announce.textContent = t("dashboard.bought", { h: config.hour_pack.hours });
+        announce.textContent = t("dashboard.bought", { h: workHours(config.hour_pack.hours) });
         refresh();
       }
     } catch (error) {
@@ -78,13 +81,13 @@ function hoursCard(view, config, refresh, announce, forecast) {
   return h("section.card.hours", { "aria-labelledby": "hours-title" },
     h("div.spread", {}, h("h2.h3", { id: "hours-title" }, t("dashboard.hoursTitle")),
       h("span.small", {}, t("dashboard.periodEnds", { date: shortDate(view.period_end, locale()) }))),
-    h("p.time-left", {}, t("dashboard.hoursLeft", { left: hoursMinutes(view.balance_seconds, t), total: hoursMinutes(total, t) }),
+    h("p.time-left", {}, t("dashboard.workLeft", { time: workTime(view.work_seconds_left ?? view.balance_seconds / coef, t, locale()) }),
       h("span.wide-only", { "aria-hidden": "true" }, `${left}%`)),
     h("div.bar", { role: "img", "aria-label": `${left}%` },
       h("i", { style: `width:${left}%` })),
-    forecastLine(forecast),
+    forecastLine(forecast, coef),
     view.purchased_seconds > 0
-      ? h("p.small", {}, t("dashboard.purchased", { h: hoursMinutes(view.purchased_seconds, t) }))
+      ? h("p.small", {}, t("dashboard.purchased", { time: workTime(view.purchased_seconds / coef, t, locale()) }))
       : null,
     // Payments off on a real server: more hours come from the admin, not from a button that cannot work.
     config.enabled || config.dev ? h("p", {}, buy) : manualAccessBox());
