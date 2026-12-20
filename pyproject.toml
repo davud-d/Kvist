@@ -215,5 +215,6 @@ kvist_web = [
 "kernel.prompts.styles.chat" = ["*.txt"]
 "kernel.themes" = ["*.json"]
 "kernel.llm" = ["model_prices.json", "catalog.json"]
+"kernel.protocol" = ["tool_view.json"]
 "frontends.tui.classic.assets" = ["*.png"]
 "frontends.tui.ink.dist-ui" = ["*.mjs", "*.mp4"]
