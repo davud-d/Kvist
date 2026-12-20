@@ -300,7 +300,11 @@ def check_turn(expected: bytes | None, events: list[dict], workspace: Path, need
     assert not (workspace / "add.py").exists(), "the scratch script landed in the workspace"
     if "job_started" in types:
         assert types.index("job_started") < types.index("job_finished") < types.index("turn_end"), types
-        assert any(r.get("action_type") == "job_output" for r in results), f"job_output never ran: {results}"
+        # A frontend never sees action names: a job's output read is named for the person (docs/TOOL_VIEW.md).
+        read = {"en": "Background command output", "ru": "Вывод фоновой команды"}
+        assert any(r.get("tool", {}).get("name") == read for r in results), f"job_output never ran: {results}"
+    leaked = [event for event in events if "action_type" in event or "action_args" in event]
+    assert not leaked, f"an internal action name reached the frontend: {leaked}"
 
 
 def run_turns(core: Kvist, workspace: Path) -> float:

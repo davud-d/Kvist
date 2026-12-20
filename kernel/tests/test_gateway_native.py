@@ -27,6 +27,12 @@ hello = {"type": "hello", "protocol_version": 1, "session": os.environ["FAKE_SES
 print(json.dumps(hello), flush=True)
 print(json.dumps({"type": "manifest", "roles": ["coder"]}), flush=True)
 for line in sys.stdin:
+    if line.strip() == "steps":
+        print(json.dumps({"type": "step", "call_id": "c1", "action_type": "replace_in_file",
+                          "action_args": {"path": "a.py", "old_text": "x", "new_text": "y"}}), flush=True)
+        print(json.dumps({"type": "step", "action_type": "end_session", "action_args": {}, "user_message": ""}), flush=True)
+        print(json.dumps({"type": "echo", "text": os.environ.get("KVIST_TOOL_VIEW", "")}), flush=True)
+        continue
     print(json.dumps({"type": "echo", "text": line.strip()}), flush=True)
 """
 
@@ -105,3 +111,14 @@ def test_a_foreign_folder_is_never_answered_early(home):
     (home["workspace"] / ".kvist" / "owner").write_text("kvist-owner-v1 0 0\n", encoding="utf-8")
     events = _run(home)
     assert events[0][0] > 0.5
+
+
+def test_tool_calls_reach_the_frontend_in_the_persons_words(home):
+    events = [event for _, event in _run(home, send="steps")]
+    step, echo = events[2], events[3]
+    assert step == {"type": "step", "call_id": "c1", "tool": {
+        "kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}, "target": "a.py",
+        "input": {"path": "a.py", "old_text": "x", "new_text": "y"}}}
+    # The hidden end_session call never arrives, and the core was told the gateway translates.
+    assert echo == {"type": "echo", "text": "native"}
+    assert len(events) == 4

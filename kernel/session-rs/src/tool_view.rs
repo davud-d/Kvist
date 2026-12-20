@@ -279,10 +279,16 @@ fn both(text: &str) -> Value {
     Value::Object(Object::from_pairs(vec![("en".to_string(), Value::from(text)), ("ru".to_string(), Value::from(text))]))
 }
 
+const MARKS: [&str; 4] = ["\"action_type\"", "\"call_begin\"", "\"call_stream\"", "\"manifest\""];
+
 /// One line of the core as a frontend gets it, `None` when the person never sees it; a line that is not a
 /// JSON object passes as it is.
 pub fn present_line(line: &str) -> Option<String> {
     let line = line.trim_end_matches(['\r', '\n']);
+    // Only a line holding one of these can change; the rest (the model's streamed words above all) pass unparsed.
+    if !MARKS.iter().any(|mark| line.contains(mark)) {
+        return Some(line.to_string());
+    }
     match json::parse(line) {
         Some(Value::Object(event)) => present(&event).map(|event| Value::Object(event).to_compact()),
         _ => Some(line.to_string()),

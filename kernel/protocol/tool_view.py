@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -227,3 +229,55 @@ def _words_only(event: dict, dropped: tuple[str, ...]) -> dict | None:
     if event["type"] != "step" or not _text(event.get("user_message")):
         return None
     return {key: value for key, value in event.items() if key not in dropped}
+
+
+# Only a line holding one of these can change; the rest (the model's streamed words above all) pass unparsed.
+_MARKS = ('"action_type"', '"call_begin"', '"call_stream"', '"manifest"')
+# Set by the native gateway, which translates every line itself (kernel/session-rs/src/tool_view.rs).
+NATIVE_ENV = "KVIST_TOOL_VIEW"
+
+
+class FrontendWriter:
+    """A text stream of one JSON event per line that hands each line on as a frontend gets it."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._pending = ""
+        self._lock = threading.Lock()
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            *lines, self._pending = (self._pending + text).split("\n")
+            for line in lines:
+                shown = present_line(line)
+                if shown is not None:
+                    self._stream.write(shown + "\n")
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def present_line(line: str) -> str | None:
+    """One line of the core as a frontend gets it, None when the person never sees it."""
+    if not any(mark in line for mark in _MARKS):
+        return line
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return line
+    if not isinstance(event, dict):
+        return line
+    shown = present(event)
+    return None if shown is None else json.dumps(shown)
+
+
+def frontend_stream(stream: Any) -> Any:
+    """``stream`` behind the translation, unless the native gateway in front of this core does it."""
+    # Taken out at once: a core this one starts has no gateway in front of it.
+    if os.environ.pop(NATIVE_ENV, "") == "native":
+        return stream
+    return FrontendWriter(stream)

@@ -7,7 +7,9 @@
 //! in this folder: the `hello` with the active session and its checkpoint read now, the `manifest`
 //! as it was. When the core's own `hello` and `manifest` arrive they are compared with what was sent:
 //! the same ones are dropped, a different one is passed on (the frontend applies it again) and kept
-//! for the next launch. Everything else goes through byte for byte, both ways.
+//! for the next launch. Everything else goes through byte for byte, both ways, except that a tool call
+//! on its way to the frontend is shown in the person's words (`tool_view.rs`, docs/TOOL_VIEW.md): the
+//! core is told so and leaves that to this program.
 //!
 //! Only a plain local start is answered early: no `--resume`, no remote core, and a `.kvist` this
 //! computer made (otherwise the core first asks about the folder). Anything else is a plain pipe.
@@ -26,9 +28,10 @@ use crate::config;
 use crate::json::{self, Object, Value};
 use crate::owner;
 use crate::sessions;
+use crate::tool_view;
 
 /// Bump when the cached form or what the key covers changes.
-const CACHE_VERSION: &str = "gateway-v1";
+const CACHE_VERSION: &str = "gateway-v2";
 /// Environment the core's `hello` and `manifest` can depend on; a changed value is a new key.
 const ENV_PREFIXES: [&str; 2] = ["AGENT_", "KVIST_"];
 const ENV_NAMES: [&str; 3] = ["LANG", "LC_ALL", "LC_MESSAGES"];
@@ -234,6 +237,8 @@ pub fn run(request: &Request) -> ExitCode {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
+        // This program shows tool calls in the person's words (tool_view.rs); the core leaves it to it.
+        .env("KVIST_TOOL_VIEW", "native")
         .spawn()
     {
         Ok(child) => child,
@@ -280,7 +285,8 @@ pub fn run(request: &Request) -> ExitCode {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        if opening.passes(line.trim_end()) && (out.write_all(line.as_bytes()).is_err() || out.flush().is_err()) {
+        let Some(shown) = tool_view::present_line(&line) else { continue };
+        if opening.passes(&shown) && (writeln!(out, "{shown}").is_err() || out.flush().is_err()) {
             break;
         }
         if !cached_now

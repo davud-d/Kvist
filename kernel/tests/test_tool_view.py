@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
+import os
 
 import pytest
 
@@ -433,3 +435,17 @@ def test_a_call_being_written_is_named_like_its_step():
                         "field": "content", "line": 0, "text": "hi", "done": False})
     assert streamed == {"type": "call_stream", "call_id": "k", "tool": {"kind": "edit", "name": _names("Edit", "Изменения")},
                         "path": "a.md", "field": "new_text", "line": 0, "text": "hi", "done": False}
+
+
+def test_the_output_is_translated_unless_the_gateway_does_it(monkeypatch):
+    raw = json.dumps(_step("final_answer", {})) + "\n" + json.dumps(_step("delete_file", {"path": "a"})) + "\n"
+    out = io.StringIO()
+    writer = tool_view.frontend_stream(out)
+    writer.write(raw[:30])
+    writer.write(raw[30:])
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert lines == [present(_step("delete_file", {"path": "a"}))]
+
+    monkeypatch.setenv(tool_view.NATIVE_ENV, "native")
+    assert tool_view.frontend_stream(out) is out
+    assert tool_view.NATIVE_ENV not in os.environ

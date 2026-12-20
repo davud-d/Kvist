@@ -31,6 +31,7 @@ from kernel.session.session_titler import session_display_title
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.mentions import folder_choices
+from kernel.protocol.tool_view import frontend_stream
 from kernel.sandbox.executor import SafeExecutor
 from kernel.sandbox import workspace_state
 from kernel.protocol.frontend_protocol import (
@@ -798,7 +799,8 @@ def launch(
 ) -> None:
     """Run the real Kvist core behind the stdio frontend boundary."""
     source = in_stream if in_stream is not None else sys.stdin
-    destination = out_stream if out_stream is not None else sys.stdout
+    # The person reads tool calls in their words, never the core's action names (docs/TOOL_VIEW.md).
+    destination = frontend_stream(out_stream if out_stream is not None else sys.stdout)
 
     if (
         not provider_override
@@ -874,7 +876,8 @@ def launch_multi(
     which dialogs are still open).
     """
     source = in_stream if in_stream is not None else sys.stdin
-    destination = out_stream if out_stream is not None else sys.stdout
+    # The person reads tool calls in their words, never the core's action names (docs/TOOL_VIEW.md).
+    destination = frontend_stream(out_stream if out_stream is not None else sys.stdout)
 
     if (
         not provider_override
