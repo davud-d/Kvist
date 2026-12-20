@@ -12,7 +12,7 @@ from kvist_cloud import db as dbmod
 from kvist_cloud import ledger
 from kvist_cloud.errors import ApiError
 from kvist_cloud.llm_auth import Caller
-from kvist_cloud.llm_billing import CallMeta, apply_overage, reserve, reserved_seconds, settle
+from kvist_cloud.llm_billing import CallMeta, apply_overage, drop_dead_reservations, reserve, reserved_seconds, settle
 from kvist_cloud.llm_catalog import Usage, catalog, micros_for_seconds
 from kvist_cloud.llm_wire import Prepared
 from kvist_cloud.models import LedgerEntry, LedgerKind, LlmReservation, ModelCall, Subscription
@@ -89,15 +89,37 @@ def test_two_parallel_reservations_may_not_sum_past_the_balance(db, world):
     assert reserved_seconds(db, user.id, now) == 10000
 
 
-def test_stale_reservations_are_ignored_and_cleaned(db, world):
+def test_a_reservation_is_never_aged_out(db, world):
+    """O1: a call may run for an hour; its row keeps holding the hours and is never deleted by a later reserve."""
     user, _, _, task = world
     now = dbmod.utcnow()
-    stale = LlmReservation(user_id=user.id, seconds=17000, created_at=now - timedelta(minutes=16))
-    db.add(stale)
+    old = LlmReservation(user_id=user.id, seconds=10000, created_at=now - timedelta(minutes=20))
+    db.add(old)
     db.flush()
-    assert reserved_seconds(db, user.id, now) == 0
+    assert reserved_seconds(db, user.id, now) == 10000
     assert isinstance(reserve(db, task_caller(user, task), SPEC, ONE_KILO, now), int)
-    assert [row.seconds for row in db.scalars(select(LlmReservation))] == [1000]  # the stale row is gone
+    assert sorted(row.seconds for row in db.scalars(select(LlmReservation))) == [1000, 10000]
+
+
+def test_a_twenty_minute_call_is_charged_in_full(db, world):
+    user, _, _, task = world
+    caller = task_caller(user, task)
+    start = dbmod.utcnow() - timedelta(minutes=20)
+    first = reserve(db, caller, SPEC, ONE_KILO, start)
+    second = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())  # a later call must not delete the first's row
+    assert db.get(LlmReservation, first) is not None
+    settle(db, first, caller, SPEC, Usage(output_tokens=1000), "ok", META)
+    assert len(calls(db)) == 1 and calls(db)[0].cost_micros == 10_000
+    assert db.get(task.__class__, task.id).llm_cost_micros == 10_000
+    assert db.get(LlmReservation, second) is not None
+
+
+def test_drop_dead_reservations_clears_the_table(db, world):
+    user, *_ = world
+    db.add(LlmReservation(user_id=user.id, seconds=5, created_at=dbmod.utcnow()))
+    db.flush()
+    assert drop_dead_reservations(db) == 1
+    assert reserved_seconds(db, user.id, dbmod.utcnow()) == 0
 
 
 def test_no_subscription_is_refused(db):
@@ -134,6 +156,16 @@ def test_new_payer_is_capped_at_a_third_per_day(db, payer):
     assert isinstance(result, ApiError) and (result.status, result.code) == (402, "new_account_daily_limit")
 
 
+def test_the_cap_counts_calls_in_flight(db, payer):
+    """O7: three reservations of about 80 000 s must not all fit under a 180 000 s cap."""
+    user, _ = payer
+    now = dbmod.utcnow()
+    big = prepared(129_627)  # about 80 000 s with the SDK penalty
+    results = [reserve(db, sdk_caller(user), SPEC, big, now) for _ in range(3)]
+    assert [isinstance(r, int) for r in results] == [True, True, False]
+    assert results[2].code == "new_account_daily_limit"
+
+
 def test_new_payer_inside_the_cap_is_served(db, payer):
     user, sub = payer
     now = dbmod.utcnow()
@@ -167,13 +199,31 @@ def test_task_clock_time_counts_only_for_built_in_models(db, payer):
     db.flush()
 
 
-def test_cap_lifts_after_three_days(db, payer):
-    user, sub = payer
+def test_cap_lifts_after_three_days(db):
     now = dbmod.utcnow()
-    spend(db, user, sub, LedgerKind.SDK, 179_500, now - timedelta(hours=1))
-    for row in db.scalars(select(Subscription).where(Subscription.user_id == user.id)):
-        row.created_at = now - timedelta(days=3, minutes=1)
+    user = make_user(db, "old", 8)
+    sub = Subscription(user_id=user.id, plan="pro", status="active", current_period_start=now - timedelta(hours=1),
+                       current_period_end=now + timedelta(days=30))
+    db.add(sub)
     db.flush()
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.GRANT, seconds=540_000,
+                       reason="pro plan hours", created_at=now - timedelta(days=3, minutes=1)))
+    db.flush()
+    spend(db, user, sub, LedgerKind.SDK, 179_500, now - timedelta(hours=1))
+    assert isinstance(reserve(db, sdk_caller(user), SPEC, ONE_KILO, now), int)
+
+
+def test_a_renewal_does_not_reopen_the_cap(db):
+    now = dbmod.utcnow()
+    user = make_user(db, "renewed", 9)
+    old = Subscription(user_id=user.id, plan="pro", status="active", current_period_start=now - timedelta(days=40),
+                       current_period_end=now - timedelta(days=10))
+    db.add(old)
+    db.flush()
+    db.add(LedgerEntry(user_id=user.id, period_start=old.current_period_start, kind=LedgerKind.GRANT, seconds=540_000,
+                       reason="pro plan hours", created_at=now - timedelta(days=40)))
+    sub = make_subscription(db, user, "pro")  # this month's grant, created now
+    spend(db, user, sub, LedgerKind.SDK, 179_500, now - timedelta(hours=1))
     assert isinstance(reserve(db, sdk_caller(user), SPEC, ONE_KILO, now), int)
 
 
@@ -304,7 +354,7 @@ def test_time_already_charged_raises_the_allowance(db, world):
     assert not overage_rows(db)
 
 
-def test_overage_is_charged_as_a_delta_and_never_refunded(db, world):
+def test_overage_is_charged_as_a_delta(db, world):
     _, _, _, task = world
     now = dbmod.utcnow()
     task.llm_cost_micros = ALLOWANCE + 4861
@@ -313,9 +363,61 @@ def test_overage_is_charged_as_a_delta_and_never_refunded(db, world):
     task.llm_cost_micros = ALLOWANCE + 9722  # 200 s in all
     apply_overage(db, task, now)
     assert [row.seconds for row in overage_rows(db)] == [-100, -100]
-    task.llm_cost_micros = 0  # cannot happen, but a lower target must never give time back
+
+
+def refund_rows(db):
+    return list(db.scalars(select(LedgerEntry).where(LedgerEntry.kind == LedgerKind.REFUND)))
+
+
+def test_overage_is_given_back_when_the_allowance_catches_up(db, world):
+    """O12: an early burst (cost 1000 s above the allowance) is repaid by the time charged afterwards."""
+    user, sub, _, task = world
+    now = dbmod.utcnow()
+    task.llm_cost_micros = ALLOWANCE + 48_610  # 1000 s of cost above the allowance
     apply_overage(db, task, now)
-    assert task.llm_overage_seconds == 200 and len(overage_rows(db)) == 2
+    assert task.llm_overage_seconds == 1000 and ledger.balance_seconds(db, user.id) == 17000
+    # 1000 s charged raise the allowance by 1000 s of cost: the whole excess is covered again.
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.USAGE,
+                       seconds=-1000, task_id=task.id))
+    db.flush()
+    apply_overage(db, task, now)
+    (row,) = refund_rows(db)
+    assert row.seconds == 1000 and row.task_id == task.id and task.llm_overage_seconds == 0
+    assert ledger.balance_seconds(db, user.id) == 18000 - 1000
+    apply_overage(db, task, now)  # idempotent
+    assert len(refund_rows(db)) == 1
+
+
+def test_a_partial_catch_up_gives_back_only_the_difference(db, world):
+    user, sub, _, task = world
+    now = dbmod.utcnow()
+    task.llm_cost_micros = ALLOWANCE + 48_610
+    apply_overage(db, task, now)
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.USAGE,
+                       seconds=-400, task_id=task.id))
+    db.flush()
+    apply_overage(db, task, now)
+    assert [r.seconds for r in refund_rows(db)] == [400] and task.llm_overage_seconds == 600
+
+
+def test_the_heartbeat_gives_overage_back(db, world):
+    """The time charged by a heartbeat is what catches the allowance up, so the give-back runs there too."""
+    user, sub, machine, task = world
+    task.llm_cost_micros = ALLOWANCE + 48_610
+    apply_overage(db, task, dbmod.utcnow())
+    machine.last_beat_second, machine.last_beat_running = 1000, [task.id]
+    db.flush()
+    result = ledger.record_heartbeat(db, machine, [task.id], 1020, 60)  # 20 s x 40 = 800 s charged -> allowance +800 s
+    assert result.billed_seconds == 800 and [r.seconds for r in refund_rows(db)] == [800]
+    assert result.balance_seconds == ledger.balance_seconds(db, user.id) == 18000 - 1000 - 800 + 800
+
+
+def test_overage_is_capped_at_the_balance(db, world):
+    user, sub, _, task = world
+    task.llm_cost_micros = ALLOWANCE + 48_610 * 100  # 100 000 s of cost above the allowance
+    apply_overage(db, task, dbmod.utcnow())
+    assert ledger.balance_seconds(db, user.id) == 0 and task.llm_overage_seconds == 18000
+    assert not ledger.has_hours(db, user.id)  # the existing exhausted flow takes it from here
 
 
 def test_settle_applies_overage_and_task_time_stays_usage_only(db, world):
@@ -326,3 +428,18 @@ def test_settle_applies_overage_and_task_time_stays_usage_only(db, world):
     assert task.llm_overage_seconds > 0
     assert ledger.task_used_seconds(db, task.id) == 0
     assert ledger.balance_seconds(db, user.id) == 18000 - task.llm_overage_seconds
+
+
+def test_startup_drops_reservations_left_by_a_dead_process(app_factory, engine):
+    from fastapi.testclient import TestClient
+
+    from kvist_cloud.db import make_session_factory, session_scope
+
+    factory = make_session_factory(engine)
+    with session_scope(factory) as db:
+        user = make_user(db)
+        db.add(LlmReservation(user_id=user.id, seconds=5, created_at=dbmod.utcnow()))
+    with TestClient(app_factory()):  # entering runs the lifespan
+        pass
+    with session_scope(factory) as db:
+        assert db.scalar(select(LlmReservation)) is None

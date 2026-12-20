@@ -27,9 +27,8 @@ from .llm_catalog import (
     seconds_for_micros,
 )
 from .llm_wire import Prepared
-from .models import LedgerEntry, LedgerKind, LlmReservation, ModelCall, Subscription, Task
+from .models import LedgerEntry, LedgerKind, LlmReservation, ModelCall, Task
 
-RESERVATION_TTL = timedelta(minutes=15)
 # The first minutes of a task (its big first prompt) are absorbed by this much time at k before overage begins.
 HEADROOM_SECONDS = 300
 NEW_PAYER_WINDOW = timedelta(days=3)
@@ -44,15 +43,17 @@ class CallMeta:
     duration_ms: int
 
 
-def _live(now: datetime):
-    return LlmReservation.created_at > now - RESERVATION_TTL
-
-
 def reserved_seconds(db: Session, user_id: int, now: datetime) -> int:
-    """Base seconds held by this person's live reservations."""
+    """Base seconds held by this person's reservations. A call has no time limit of its own and its row is its
+    only record, so a row is never aged out: it ends when the call settles (or at startup, for a dead process)."""
     total = db.scalar(select(func.coalesce(func.sum(LlmReservation.seconds), 0)).where(
-        LlmReservation.user_id == user_id, _live(now)))
+        LlmReservation.user_id == user_id))
     return int(total or 0)
+
+
+def drop_dead_reservations(db: Session) -> int:
+    """At startup no call of this process is in flight: rows left by a crashed one hold hours for nothing."""
+    return db.execute(delete(LlmReservation)).rowcount or 0
 
 
 def _sdk_penalty(caller: Caller) -> int:
@@ -65,12 +66,6 @@ def _wallet_seconds(db: Session, user_id: int, period_start: datetime) -> int:
         LedgerEntry.user_id == user_id, LedgerEntry.period_start == period_start,
         LedgerEntry.kind.in_((LedgerKind.GRANT, LedgerKind.PURCHASE))))
     return int(total or 0)
-
-
-def _first_paid_start(db: Session, user_id: int) -> datetime | None:
-    # A trial is not a payment: only a subscription of a plan other than the trial counts.
-    return db.scalar(select(func.min(Subscription.created_at)).where(
-        Subscription.user_id == user_id, Subscription.plan != "trial"))
 
 
 def _model_spend_last_day(db: Session, user_id: int, now: datetime) -> int:
@@ -89,11 +84,12 @@ def _model_spend_last_day(db: Session, user_id: int, now: datetime) -> int:
 
 def _velocity_refusal(db: Session, user_id: int, period_start: datetime, seconds: int,
                       now: datetime) -> ApiError | None:
-    started = _first_paid_start(db, user_id)
+    started = ledger.first_paid_at(db, user_id)
     if started is None or now >= started + NEW_PAYER_WINDOW:
         return None
     cap = _wallet_seconds(db, user_id, period_start) // NEW_PAYER_DAILY_SHARE
-    if _model_spend_last_day(db, user_id, now) + seconds <= cap:
+    held = reserved_seconds(db, user_id, now)
+    if _model_spend_last_day(db, user_id, now) + held + seconds <= cap:
         return None
     return ApiError(402, "new_account_daily_limit",
                     "For the first days of a new subscription the built-in models are limited to a third of your "
@@ -103,8 +99,6 @@ def _velocity_refusal(db: Session, user_id: int, period_start: datetime, seconds
 def reserve(db: Session, caller: Caller, spec: ModelSpec, prepared: Prepared, now: datetime) -> int | ApiError:
     """Hold the worst-case cost; returns the reservation id, or the refusal."""
     lock_account(db, caller.user_id)
-    db.execute(delete(LlmReservation).where(LlmReservation.user_id == caller.user_id,
-                                            LlmReservation.created_at <= now - RESERVATION_TTL))
     cat = catalog()
     micros = reservation_micros(spec, prepared.input_estimate, prepared.max_tokens)
     seconds = seconds_for_micros(micros, cat.anchor_usd_per_base_hour) * _sdk_penalty(caller)
@@ -125,8 +119,15 @@ def reserve(db: Session, caller: Caller, spec: ModelSpec, prepared: Prepared, no
     return row.id
 
 
+OVERAGE_GIVE_BACK = "Model cost back inside the task's allowance"
+
+
 def apply_overage(db: Session, task: Task, now: datetime) -> None:
-    """Charge what the task's real vendor cost exceeds its allowance by; never refunds."""
+    """Bring the task's overage to what its real vendor cost owes right now.
+
+    Charged at most up to the balance (never below zero; at zero the heartbeat sees the account exhausted).
+    When the allowance has caught up (time charged since), the overage no longer owed comes back as a refund row.
+    """
     cat = catalog()
     anchor = cat.anchor_usd_per_base_hour
     charged = ledger.task_used_seconds(db, task.id)
@@ -136,24 +137,43 @@ def apply_overage(db: Session, task: Task, now: datetime) -> None:
     penal = excess - plain
     target = seconds_for_micros(plain, anchor) + cat.sdk_penalty * seconds_for_micros(penal, anchor)
     delta = target - task.llm_overage_seconds
-    if delta <= 0:
-        return
     subscription = ledger.current_subscription(db, task.user_id)
-    if subscription is None:
+    if delta == 0 or subscription is None:
         return
-    db.add(LedgerEntry(user_id=task.user_id, period_start=subscription.current_period_start,
-                       kind=LedgerKind.MODEL_OVERAGE, seconds=-delta, task_id=task.id,
-                       reason="Model cost above the task's allowance", created_at=now))
-    task.llm_overage_seconds += delta
+    period_start = subscription.current_period_start
+    if delta > 0:
+        take = min(delta, max(0, ledger.balance_seconds(db, task.user_id, period_start)))
+        if take > 0:
+            db.add(LedgerEntry(user_id=task.user_id, period_start=period_start, kind=LedgerKind.MODEL_OVERAGE,
+                               seconds=-take, task_id=task.id, reason="Model cost above the task's allowance",
+                               created_at=now))
+            task.llm_overage_seconds += take
+        return
+    give = min(-delta, _overage_owed_in_period(db, task, period_start))
+    if give > 0:
+        db.add(LedgerEntry(user_id=task.user_id, period_start=period_start, kind=LedgerKind.REFUND, seconds=give,
+                           task_id=task.id, reason=OVERAGE_GIVE_BACK, created_at=now))
+        task.llm_overage_seconds -= give
+
+
+def _overage_owed_in_period(db: Session, task: Task, period_start: datetime) -> int:
+    """What the task was charged as overage in this period and has not been given back; a refund never reaches
+    into another period's wallet."""
+    net = db.scalar(select(func.coalesce(func.sum(LedgerEntry.seconds), 0)).where(
+        LedgerEntry.task_id == task.id, LedgerEntry.period_start == period_start,
+        LedgerEntry.kind.in_((LedgerKind.MODEL_OVERAGE, LedgerKind.REFUND)),
+        LedgerEntry.reason.in_(("Model cost above the task's allowance", OVERAGE_GIVE_BACK))))
+    return max(0, -int(net or 0))
 
 
 def settle(db: Session, reservation_id: int, caller: Caller, spec: ModelSpec, usage: Usage | None, status: str,
            meta: CallMeta) -> None:
     """Close a reservation and record the call; a second settle of the same id does nothing."""
+    # Locked first: a missing row means "already settled", and that must be read under the account's lock.
+    lock_account(db, caller.user_id)
     reservation = db.get(LlmReservation, reservation_id)
     if reservation is None:
         return
-    lock_account(db, caller.user_id)
     anchor = catalog().anchor_usd_per_base_hour
     penalty = _sdk_penalty(caller)
     held = reservation.seconds

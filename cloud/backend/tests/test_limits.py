@@ -9,10 +9,10 @@ from conftest import dev_login, eventually, make_machine, make_subscription, mak
 from sqlalchemy import select
 from test_tasks_api import deepseek_ok, relay, runner, status
 
-from kvist_cloud import ledger, limits
-from kvist_cloud.db import make_session_factory, session_scope
+from kvist_cloud import ledger, limits, plans
+from kvist_cloud.db import make_session_factory, session_scope, utcnow
 from kvist_cloud.gateway import start_message
-from kvist_cloud.models import Subscription, Task, TaskStatus, User
+from kvist_cloud.models import LedgerEntry, LedgerKind, Subscription, SubscriptionStatus, Task, TaskStatus, User
 
 KEY = "sk-limits-canary-0123456789abcdef"
 
@@ -158,14 +158,18 @@ def _set_override(db, user, value):
     db.flush()
 
 
-def _backdate(db, user, plan_id, days_ago):
-    """Moves the account's subscription of this plan that many days into the past (the clock is real)."""
-    subscription = db.scalars(select(Subscription).where(Subscription.user_id == user.id,
-                                                        Subscription.plan == plan_id)).all()[-1]
-    shift = timedelta(days=days_ago)
-    subscription.current_period_start = subscription.current_period_start - shift
-    subscription.current_period_end = subscription.current_period_end - shift
+def _subscribe(db, user, plan_id, days_ago):
+    """A subscription whose plan hours were granted that many days ago (ledger rows cannot be edited later)."""
+    now = utcnow()
+    plan = plans.get_plan(plan_id)
+    sub = Subscription(user_id=user.id, plan=plan_id, status=SubscriptionStatus.ACTIVE,
+                       current_period_start=now - timedelta(hours=1), current_period_end=now + timedelta(days=30))
+    db.add(sub)
     db.flush()
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.GRANT,
+                       seconds=plan.seconds, reason=f"{plan_id} plan hours", created_at=now - timedelta(days=days_ago)))
+    db.flush()
+    return sub
 
 
 def test_override_sets_the_slots_in_admit(db):
@@ -212,11 +216,17 @@ def test_clearing_the_override_falls_back_to_the_plan(db):
 
 def test_a_new_payer_is_capped_at_ten_for_three_days(db):
     user = make_user(db)
-    make_subscription(db, user, "max")
+    _subscribe(db, user, "max", 0)
     assert limits.parallel_limit(db, user.id) == 10
-    _backdate(db, user, "max", 2)
-    assert limits.parallel_limit(db, user.id) == 10
-    _backdate(db, user, "max", 1.5)
+    other = make_user(db, "late", 2)
+    _subscribe(db, other, "max", 3.5)
+    assert limits.parallel_limit(db, other.id) == 100
+
+
+def test_a_renewal_does_not_reopen_the_window(db):
+    user = make_user(db)
+    _subscribe(db, user, "max", 10)
+    _subscribe(db, user, "max", 0)  # this month's grant
     assert limits.parallel_limit(db, user.id) == 100
 
 
@@ -229,10 +239,12 @@ def test_the_override_beats_the_new_payer_cap(db):
 
 def test_a_trial_does_not_start_the_payer_window(db):
     user = make_user(db)
-    make_subscription(db, user, "trial")
-    assert limits.first_paid_start(db, user.id) is None
+    _subscribe(db, user, "trial", 10)
+    assert ledger.first_paid_at(db, user.id) is None
     assert limits.parallel_limit(db, user.id) == 1
-    make_subscription(db, user, "max")
-    _backdate(db, user, "trial", 10)
-    _backdate(db, user, "max", 4)
+    _subscribe(db, user, "max", 4)  # converted: the window opens at the first PAID grant, 4 days ago
     assert limits.parallel_limit(db, user.id) == 100
+    other = make_user(db, "conv", 2)
+    _subscribe(db, other, "trial", 10)
+    _subscribe(db, other, "max", 0)  # a trial converted just now is still new
+    assert limits.parallel_limit(db, other.id) == 10
