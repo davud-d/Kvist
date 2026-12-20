@@ -43,7 +43,7 @@ from .keys import (
     kvist_environment,
 )
 from .llm_catalog import catalog
-from .machines import is_blocked, spawn, wake
+from .machines import is_blocked, remote_builtin_environment, spawn, wake
 from .models import Machine, MachineStatus, Project, Task, TaskStatus, User
 from .secrets import SecretError
 
@@ -145,8 +145,15 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
         return None
     plan = plans.get_plan(subscription.plan)
     # What the task will be charged by, fixed at its start (llm_auth reads it; later model switches do not move it).
-    task.model_id = builtin.id if builtin else ""
-    task.model_coef = builtin.coef if builtin else 1
+    remote_env = None
+    if builtin is not None and plan.own_machine:
+        remote_env = remote_builtin_environment(db, settings, task, builtin, user)
+        if remote_env is None:
+            log.warning("task %s: built-in model %s cannot run on this Remote account", task.id, builtin.id)
+            return None
+    # A Remote task has no model id: its calls carry the machine's key and are never charged by its clock.
+    task.model_id = builtin.id if builtin and remote_env is None else ""
+    task.model_coef = builtin.coef if builtin and remote_env is None else 1
     project = db.get(Project, task.project_id) if task.project_id else None
     if project is not None:
         # A project's tasks share its folder, so each keeps its conversation in a session of its own, named
@@ -170,7 +177,8 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
         "github_token": app.state.vault.decrypt(user.github_token_enc) if user.github_token_enc else "",
         "resume": task.resume_requested,
         "env": {
-            **(builtin_environment_for(settings, task, builtin, user) if builtin
+            **(remote_env if remote_env is not None
+               else builtin_environment_for(settings, task, builtin, user) if builtin
                else kvist_environment(user, key, headers)),
             **search.task_environment(settings, task.machine_id),
             **mail.task_environment(settings, user, task),

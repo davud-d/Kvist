@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import secrets
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -16,10 +17,11 @@ from .auth import ban_active
 from .config import Settings
 from .db import utcnow
 from .llm_catalog import catalog
-from .models import ApiKey, Task, TaskStatus, User
+from .models import ApiKey, Machine, MachineStatus, Task, TaskStatus, User
 from .validation import MAX_ROW_NUMBER
 
 KEY_PREFIX = "kvk_"
+MACHINE_KEY_NAME = "Remote machine"
 LAST_USED_EVERY = timedelta(minutes=1)
 
 
@@ -55,6 +57,49 @@ def account_allows_sdk(db: Session, user_id: int) -> bool:
     return subscription is not None and plan_allows_sdk(subscription.plan)
 
 
+def remote_balance_open(db: Session, user_id: int) -> bool:
+    """A Remote subscription (the person's own machine, no hours of its own) holding bought hours."""
+    subscription = ledger.current_subscription(db, user_id)
+    if subscription is None or not plans.get_plan(subscription.plan).own_machine:
+        return False
+    return ledger.balance_seconds(db, user_id, subscription.current_period_start) > 0
+
+
+def machine_key_allowed(db: Session, key: ApiKey) -> bool:
+    """A Remote machine's key works while the machine is the person's live one and their Remote plan runs."""
+    machine = db.get(Machine, key.machine_id) if key.machine_id is not None else None
+    if machine is None or machine.user_id != key.user_id or machine.status == MachineStatus.DELETED:
+        return False
+    subscription = ledger.current_subscription(db, key.user_id)
+    return subscription is not None and plans.get_plan(subscription.plan).own_machine
+
+
+def _machine_key_raw(settings: Settings, key_id: int) -> str:
+    """Derived, not stored: only the hash is kept, yet each task start can hand the same key to the machine."""
+    digest = hmac.new(settings.session_secret.encode(), f"kvist-machine-key:{key_id}".encode(), hashlib.sha256)
+    return KEY_PREFIX + digest.hexdigest()
+
+
+def issue_machine_key(db: Session, settings: Settings, machine: Machine) -> str:
+    """The service-managed personal key of a Remote machine (one per machine); made on first use."""
+    key = db.scalar(select(ApiKey).where(ApiKey.machine_id == machine.id, ApiKey.user_id == machine.user_id,
+                                         ApiKey.revoked_at.is_(None)))
+    if key is None:
+        key = ApiKey(user_id=machine.user_id, machine_id=machine.id, name=MACHINE_KEY_NAME, prefix="",
+                     key_hash=key_hash(f"pending:{secrets.token_hex(16)}"))
+        db.add(key)
+        db.flush()
+        raw = _machine_key_raw(settings, key.id)
+        key.prefix, key.key_hash = raw[:12], key_hash(raw)
+        return raw
+    return _machine_key_raw(settings, key.id)
+
+
+def revoke_machine_keys(db: Session, machine_id: int) -> None:
+    for key in db.scalars(select(ApiKey).where(ApiKey.machine_id == machine_id, ApiKey.revoked_at.is_(None))):
+        key.revoked_at = utcnow()
+
+
 def account_open(db: Session, user_id: int) -> bool:
     """False for a banned account and for one being deleted: a ban stops the model spend at once, whatever key holds."""
     user = db.get(User, user_id)
@@ -82,7 +127,11 @@ def _sdk_caller(db: Session, settings: Settings, raw_key: str) -> Caller | None:
     if key is None or key.revoked_at is not None:
         return None
     # A frozen key still resolves: abuse.admit answers it 403 "key_frozen", a 401 would read as a bad key.
-    if not account_open(db, key.user_id) or not account_allows_sdk(db, key.user_id):
+    if not account_open(db, key.user_id):
+        return None
+    # A Remote machine's key rides the same path as an SDK key, but its plan is not one of the PAID_PLANS.
+    allowed = machine_key_allowed(db, key) if key.machine_id is not None else account_allows_sdk(db, key.user_id)
+    if not allowed:
         return None
     # Once a minute: a busy key would otherwise write a row on every call.
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_EVERY:
