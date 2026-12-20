@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Hours ledger. Append-only; the rules are in docs/ARCHITECTURE.md, "Hours ledger rules".
 
-Billing happens in exactly one place, ``record_heartbeat``: the interval between two consecutive
-heartbeats of one machine is charged once, however many tasks ran in it.
+Billing of time happens in exactly one place, ``record_heartbeat``. A task on a built-in model is charged the
+interval x its coefficient k on its own; tasks on the person's own key share one charge of the interval per machine
+(and none at all when the machine also ran a built-in task: its time is already inside k). Model cost above a task's
+allowance is charged separately (``llm_billing``, kinds MODEL_OVERAGE and SDK).
 """
 from __future__ import annotations
 
@@ -259,12 +261,23 @@ def _bill(
     if subscription is None:
         return BeatResult(exhausted=True)
     remaining = balance_seconds(db, machine.user_id, subscription.current_period_start)
-    # Never charge past the balance: the grace minutes after it runs out are free.
-    billed = max(0, min(end - start, remaining))
-    shares = split_seconds(billed, task_ids)
-    for task_id, share in shares.items():
-        if share == 0:
+    interval = end - start
+    tasks = {task.id: task for task in db.scalars(select(Task).where(Task.id.in_(task_ids)))}
+    built_in = sorted(task_id for task_id in task_ids if tasks.get(task_id) and tasks[task_id].model_id)
+    own = [task_id for task_id in task_ids if task_id not in built_in]
+    # Each charge takes from what is left: never charge past the balance, the grace minutes after it are free.
+    wanted = {task_id: interval * max(1, tasks[task_id].model_coef) for task_id in built_in}
+    # The machine's time is already inside k: own-key tasks on a machine that also ran a built-in one ride free.
+    if not built_in:
+        wanted.update(split_seconds(interval, own))
+    shares: dict[int, int] = {}
+    for task_id in sorted(wanted):
+        share = min(wanted[task_id], remaining)
+        if share <= 0:
             continue
+        remaining -= share
+        shares[task_id] = share
+    for task_id, share in shares.items():
         db.add(
             LedgerEntry(
                 user_id=machine.user_id,
@@ -277,8 +290,8 @@ def _bill(
                 interval_end=_at(end),
             )
         )
-    balance = remaining - billed
-    return BeatResult(billed_seconds=billed, per_task=shares, balance_seconds=balance, exhausted=balance <= 0)
+    return BeatResult(billed_seconds=sum(shares.values()), per_task=shares, balance_seconds=remaining,
+                      exhausted=remaining <= 0)
 
 
 def stop_meter(machine: Machine) -> None:
@@ -294,6 +307,34 @@ def task_used_seconds(db: Session, task_id: int) -> int:
         )
     )
     return -int(total or 0)
+
+
+_FEED_FOLDED = (LedgerKind.USAGE, LedgerKind.MODEL_OVERAGE, LedgerKind.SDK)
+
+
+def _folded_rows(db: Session, user_id: int, period_start: datetime, goals: dict[int, str]) -> list[dict[str, object]]:
+    """Model overage folds into one row per task and API calls into one row: a call is one row in the ledger."""
+    rows = db.execute(
+        select(LedgerEntry.kind, LedgerEntry.task_id, func.sum(LedgerEntry.seconds), func.count(LedgerEntry.id),
+               func.max(LedgerEntry.created_at))
+        .where(LedgerEntry.user_id == user_id, LedgerEntry.period_start == period_start,
+               LedgerEntry.kind.in_((LedgerKind.MODEL_OVERAGE, LedgerKind.SDK)))
+        .group_by(LedgerEntry.kind, LedgerEntry.task_id)
+    ).all()
+    wanted = [task_id for _, task_id, *_ in rows if task_id is not None and task_id not in goals]
+    goals = {**goals, **dict(db.execute(select(Task.id, Task.goal).where(Task.id.in_(wanted))).all())}
+    return [
+        {
+            "kind": kind,
+            "task_id": task_id,
+            "goal": goals.get(task_id or 0, ""),
+            "seconds": int(total),
+            "minutes": minutes(int(total)),
+            "count": int(count),
+            "at": last_at.isoformat(),
+        }
+        for kind, task_id, total, count, last_at in rows
+    ]
 
 
 def period_feed(db: Session, user_id: int, period_start: datetime) -> list[dict[str, object]]:
@@ -327,7 +368,7 @@ def period_feed(db: Session, user_id: int, period_start: datetime) -> list[dict[
         select(LedgerEntry).where(
             LedgerEntry.user_id == user_id,
             LedgerEntry.period_start == period_start,
-            LedgerEntry.kind != LedgerKind.USAGE,
+            LedgerEntry.kind.notin_(_FEED_FOLDED),
         )
     )
     feed.extend(
@@ -342,6 +383,7 @@ def period_feed(db: Session, user_id: int, period_start: datetime) -> list[dict[
         }
         for entry in others
     )
+    feed.extend(_folded_rows(db, user_id, period_start, goals))
     feed.sort(key=lambda item: str(item["at"]), reverse=True)
     return feed
 

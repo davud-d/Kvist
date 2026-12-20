@@ -237,3 +237,68 @@ def test_ledger_module_never_updates_or_deletes():
     assert "update(" not in source.replace("onupdate", "")
     assert "delete(" not in source
     assert ".delete" not in source
+
+
+# -- built-in models: time x k ---------------------------------------------------------------
+
+
+def built_in(db, user, machine, coef=40):
+    task = make_task(db, user, machine)
+    task.model_id, task.model_coef = "claude-sonnet-5-5", coef
+    db.flush()
+    return task
+
+
+def test_built_in_tasks_are_charged_k_each_and_not_split(db, account):
+    user, machine = account
+    first, second = built_in(db, user, machine), built_in(db, user, machine)
+    beat(db, machine, [first, second], T0)
+    result = beat(db, machine, [first, second], T0 + 15)
+    assert result.per_task == {first.id: 600, second.id: 600}
+    assert result.billed_seconds == 1200
+    assert ledger.balance_seconds(db, user.id) == 5 * 3600 - 1200
+    assert ledger.task_used_seconds(db, first.id) == 600
+
+
+def test_own_key_union_rule_is_unchanged(db, account):
+    user, machine = account
+    first, second = make_task(db, user, machine), make_task(db, user, machine)
+    beat(db, machine, [first, second], T0)
+    result = beat(db, machine, [first, second], T0 + 15)
+    assert result.billed_seconds == 15 and sum(result.per_task.values()) == 15
+
+
+def test_own_key_task_beside_a_built_in_one_is_not_charged_again(db, account):
+    user, machine = account
+    own, model = make_task(db, user, machine), built_in(db, user, machine, coef=5)
+    beat(db, machine, [own, model], T0)
+    result = beat(db, machine, [own, model], T0 + 10)
+    assert result.per_task == {model.id: 50}
+    assert ledger.task_used_seconds(db, own.id) == 0
+
+
+def test_built_in_charge_never_passes_the_balance(db):
+    user = make_user(db)
+    make_subscription(db, user, "pro", hours=0.1)  # 360 s
+    machine = make_machine(db, user)
+    first, second = built_in(db, user, machine), built_in(db, user, machine)
+    beat(db, machine, [first, second], T0)
+    result = beat(db, machine, [first, second], T0 + 15)  # wants 600 + 600
+    assert result.billed_seconds == 360 and result.balance_seconds == 0 and result.exhausted
+    assert ledger.balance_seconds(db, user.id) == 0
+    assert beat(db, machine, [first, second], T0 + 30).exhausted
+
+
+def test_period_feed_folds_overage_and_api_rows(db, account):
+    user, machine = account
+    task = built_in(db, user, machine)
+    sub = ledger.current_subscription(db, user.id)
+    for kind, seconds, task_id in ((LedgerKind.MODEL_OVERAGE, -100, task.id), (LedgerKind.MODEL_OVERAGE, -50, task.id),
+                                   (LedgerKind.SDK, -30, None), (LedgerKind.SDK, -30, None)):
+        db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=kind, seconds=seconds,
+                           task_id=task_id))
+    db.flush()
+    feed = {(item["kind"]): item for item in ledger.period_feed(db, user.id, sub.current_period_start)
+            if item["kind"] in (LedgerKind.MODEL_OVERAGE, LedgerKind.SDK)}
+    assert feed[LedgerKind.MODEL_OVERAGE]["seconds"] == -150 and feed[LedgerKind.MODEL_OVERAGE]["count"] == 2
+    assert feed[LedgerKind.SDK]["seconds"] == -60 and feed[LedgerKind.SDK]["count"] == 2
