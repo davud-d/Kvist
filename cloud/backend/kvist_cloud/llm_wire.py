@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,6 +51,7 @@ _ANTHROPIC_BLOCKS = frozenset({
     "text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking",
 })
 _MEDIA_BLOCKS = frozenset({"image", "document"})
+_NESTED_BLOCK_HOLDERS = frozenset({"tool_result", "document"})
 _CLIENT_TOOL_KEYS = ("name", "description", "input_schema", "cache_control", "strict")
 _OPENAI_MESSAGE_KEYS = ("role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content")
 _OPENAI_PLAIN_FIELDS = (
@@ -155,6 +157,9 @@ def _clean_blocks(blocks: list) -> list:
         _default_cache(copy)
         if isinstance(copy.get("content"), list):
             copy["content"] = _clean_blocks(copy["content"])
+        source = copy.get("source")
+        if isinstance(source, dict) and isinstance(source.get("content"), list):
+            copy["source"] = {**source, "content": _clean_blocks(source["content"])}
         cleaned.append(copy)
     return cleaned
 
@@ -324,9 +329,9 @@ def _openai_thinking(body: dict) -> dict | None:
 
 
 def _openai_token_limits(body: dict, spec: ModelSpec) -> dict[str, int]:
-    given = {key: _positive_int(body, key) for key in ("max_tokens", "max_completion_tokens")}
-    limits = {key: min(value, spec.max_output) for key, value in given.items() if value is not None}
-    return limits or {"max_tokens": spec.max_output}
+    # DeepSeek reads only `max_tokens`, so either spelling is sent as that, once; the smaller one wins.
+    given = [value for key in ("max_tokens", "max_completion_tokens") if (value := _positive_int(body, key))]
+    return {"max_tokens": min([*given, spec.max_output])}
 
 
 def _openai_body(body: dict, spec: ModelSpec, vendor_id: str, end_user: str) -> dict:
@@ -363,17 +368,43 @@ def _openai_body(body: dict, spec: ModelSpec, vendor_id: str, end_user: str) -> 
 # ── Size and identity of the request ───────────────────────────────────────────────────────────────────────────
 
 
-def _without_media(node: Any) -> tuple[Any, int]:
-    """The tree with each image/document replaced by a stub, and how many there were."""
-    if isinstance(node, list):
-        parts = [_without_media(item) for item in node]
-        return [part for part, _ in parts], sum(count for _, count in parts)
-    if not isinstance(node, dict):
-        return node, 0
-    if node.get("type") in _MEDIA_BLOCKS or node.get("type") == "image_url":
-        return {"type": node["type"]}, 1
-    parts = {key: _without_media(value) for key, value in node.items()}
-    return {key: part for key, (part, _) in parts.items()}, sum(count for _, count in parts.values())
+def _stub_block(block: Any) -> tuple[Any, int]:
+    """One content block with a real base64 payload (or data: URL) replaced by nothing, and how many were."""
+    if not isinstance(block, dict):
+        return block, 0
+    kind = block.get("type")
+    source = block.get("source")
+    if kind in _MEDIA_BLOCKS and isinstance(source, dict) and source.get("type") == "base64" \
+            and isinstance(source.get("data"), str):
+        return {**block, "source": {**source, "data": ""}}, 1
+    image = block.get("image_url")
+    if kind == "image_url" and isinstance(image, dict) and str(image.get("url", "")).startswith("data:"):
+        return {**block, "image_url": {**image, "url": ""}}, 1
+    holder = source if kind == "document" and isinstance(source, dict) else block
+    nested = holder.get("content") if kind in _NESTED_BLOCK_HOLDERS else None
+    if not isinstance(nested, list):
+        return block, 0
+    stubbed = [_stub_block(item) for item in nested]
+    rebuilt = {**holder, "content": [item for item, _ in stubbed]}
+    return ({**block, "source": rebuilt} if holder is source else rebuilt), sum(count for _, count in stubbed)
+
+
+def _without_media(body: dict) -> tuple[dict, int]:
+    """The request with base64 media payloads removed, and how many there were.
+
+    Only blocks at their real positions in `messages` count: a dict that merely says "image" inside a tool_use
+    input, a citation or a text source is ordinary text and stays in the byte count.
+    """
+    total = 0
+    messages = []
+    for message in body["messages"]:
+        content = message.get("content")
+        if isinstance(content, list):
+            stubbed = [_stub_block(block) for block in content]
+            total += sum(count for _, count in stubbed)
+            message = {**message, "content": [block for block, _ in stubbed]}
+        messages.append(message)
+    return {**body, "messages": messages}, total
 
 
 def _size(body: dict) -> tuple[int, int]:
@@ -416,10 +447,9 @@ def prepare(wire: str, body: dict, allowed: frozenset[str], cat: Catalog, end_us
     spec = _model_spec(body, wire, allowed, cat)
     if wire == ANTHROPIC:
         rebuilt = _anthropic_body(body, spec, end_user)
-        max_tokens = rebuilt["max_tokens"]
     else:
         rebuilt = _openai_body(body, spec, spec.vendor, end_user)
-        max_tokens = rebuilt.get("max_tokens", rebuilt.get("max_completion_tokens"))
+    max_tokens = rebuilt["max_tokens"]
     upper, lower = _size(rebuilt)
     if lower > spec.context_cap:
         raise WireError(400, "context_too_long", "The conversation is longer than this model accepts")
@@ -443,6 +473,7 @@ class UsageReader:
         self.wire = wire
         self._fields: dict[str, int] = {}
         self._done = False
+        self._input_seen = False
 
     def feed_event(self, data: bytes) -> None:
         """One SSE `data:` payload."""
@@ -474,6 +505,19 @@ class UsageReader:
         return Usage(input_tokens=fields.get("input", 0), cache_read_tokens=fields.get("read", 0),
                      cache_write_tokens=fields.get("write", 0), output_tokens=fields.get("output", 0))
 
+    def known_usage(self, input_estimate: int, streamed_bytes: int) -> Usage:
+        """The vendor's final usage if it came; else what is known: input from message_start or the estimate,
+        output as the larger of the bytes streamed (at 2.5 bytes a token) and what the vendor last reported."""
+        final = self.usage
+        if final is not None:
+            return final
+        fields = self._fields
+        output = max(math.ceil(max(streamed_bytes, 0) / _BYTES_PER_TOKEN_MIN), fields.get("output", 0))
+        if self._input_seen:
+            return Usage(input_tokens=fields.get("input", 0), cache_read_tokens=fields.get("read", 0),
+                         cache_write_tokens=fields.get("write", 0), output_tokens=output)
+        return Usage(input_tokens=max(input_estimate, 0), output_tokens=output)
+
     @staticmethod
     def _load(data: bytes) -> dict | None:
         try:
@@ -502,6 +546,7 @@ class UsageReader:
             count = _count(usage.get(name))
             if count is not None:
                 self._fields[key] = count
+                self._input_seen = self._input_seen or key == "input"
 
     def _openai_usage(self, usage: Any) -> None:
         if not isinstance(usage, dict):

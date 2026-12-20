@@ -146,7 +146,7 @@ def test_openai_token_limits_capped():
     spec = CAT.model("deepseek-flash")
     assert run_o(openai(max_tokens=10**9)).body["max_tokens"] == spec.max_output
     prepared = run_o(openai(max_completion_tokens=10**9))
-    assert prepared.body["max_completion_tokens"] == spec.max_output and "max_tokens" not in prepared.body
+    assert prepared.body["max_tokens"] == spec.max_output and "max_completion_tokens" not in prepared.body
     assert prepared.max_tokens == spec.max_output
     assert run_o(openai()).max_tokens == spec.max_output
 
@@ -384,3 +384,111 @@ def test_malformed_events_do_not_raise(wire):
         reader.feed_event(junk)
         reader.feed_body(junk)
     assert reader.usage is None or reader.usage.output_tokens == 0
+
+
+# ── fix round: estimate cannot be shrunk, TTL everywhere, one token limit, known_usage ──
+
+BIG = "word " * 180_000
+
+
+def est(body: dict) -> int:
+    return run_a(body).input_estimate
+
+
+def user(*blocks) -> dict:
+    return anthropic(max_tokens=1, messages=[{"role": "user", "content": list(blocks)}])
+
+
+@pytest.mark.parametrize("blocks", [
+    [{"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": BIG}}],
+    [{"type": "text", "text": "hi", "citations": [{"type": "image", "cited_text": BIG}]}],
+    [{"type": "tool_use", "id": "t", "name": "f", "input": {"type": "document", "x": BIG}}],
+    [{"type": "tool_use", "id": "t", "name": "f",
+      "input": {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": BIG}}}],
+    [{"type": "text", "text": "x", "source": {"type": "base64", "data": BIG}}],
+])
+def test_estimate_is_not_shrunk_by_media_lookalikes(blocks):
+    assert est(user(*blocks)) >= len(BIG) / 2.5
+
+
+def test_openai_lookalike_is_not_shrunk():
+    body = openai(messages=[{"role": "user", "content": "go"},
+                            {"role": "assistant", "content": None, "tool_calls": [
+                                {"id": "c", "type": "function", "function": {"name": "f", "arguments": BIG},
+                                 "extra": {"type": "image_url", "x": BIG[:100_000]}}]}])
+    assert run_o(body).input_estimate >= 100_000 / 2.5
+
+
+def test_real_base64_media_is_fixed_cost_everywhere():
+    png = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 3_000_000}}
+    pdf = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "A" * 3_000_000}}
+    nested = {"type": "tool_result", "tool_use_id": "1", "content": [png]}
+    in_doc = {"type": "document", "source": {"type": "content", "content": [png]}}
+    for blocks in ([png], [pdf], [nested], [in_doc]):
+        assert est(user(*blocks)) < 2600
+
+
+def test_context_cap_not_shrunk_by_lookalike():
+    cap = CAT.model("claude-haiku-5-5").context_cap
+    fake = {"type": "tool_use", "id": "t", "name": "f", "input": {"type": "document", "x": "a" * int(cap * 5)}}
+    refused(lambda: run_a(user(fake) | {"model": "claude-haiku-5-5"}), 400, "context_too_long")
+
+
+def test_cache_ttl_reset_inside_document_source_content():
+    hour = {"type": "ephemeral", "ttl": "1h"}
+    body = run_a(user({"type": "document", "source": {"type": "content", "content": [
+        {"type": "text", "text": "long", "cache_control": hour}]}},
+        {"type": "text", "text": "q", "cache_control": hour})).body
+    assert "1h" not in json.dumps(body)
+
+
+def test_max_completion_tokens_alone_becomes_max_tokens():
+    body = run_o(openai(max_completion_tokens=5)).body
+    assert body["max_tokens"] == 5 and "max_completion_tokens" not in body
+
+
+def test_both_limits_never_sent_together():
+    prepared = run_o(openai(max_tokens=1, max_completion_tokens=128000))
+    assert prepared.body["max_tokens"] == 1 and "max_completion_tokens" not in prepared.body
+    assert prepared.max_tokens == 1
+
+
+def test_realistic_core_request_estimate_is_sane():
+    system = [{"type": "text", "text": "You are Kvist. " * 400, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
+    messages = [{"role": "user", "content": "read the file"},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "read",
+                                                   "input": {"path": "a.py"}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x = 1\n" * 2000}]}]
+    body = anthropic(system=system, messages=messages, tools=[{"name": "read", "input_schema": {"type": "object"}}])
+    raw = len(json.dumps(body).encode()) / 4
+    assert raw <= run_a(body).input_estimate <= 2 * raw
+    assert run_a(body).body["messages"] == messages
+
+
+def test_known_usage_final_wins():
+    reader = sse(UsageReader("anthropic"), START, {"type": "message_delta", "usage": {"output_tokens": 50}},
+                 {"type": "message_stop"})
+    assert reader.known_usage(999, 10**6) == reader.usage
+
+
+def test_known_usage_anthropic_cut_keeps_message_start_input():
+    reader = sse(UsageReader("anthropic"), START)
+    usage = reader.known_usage(999, 1000)
+    assert (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens) == (10, 200, 30)
+    assert usage.output_tokens == 400  # ceil(1000 / 2.5)
+
+
+def test_known_usage_prefers_larger_reported_output():
+    reader = sse(UsageReader("anthropic"), START, {"type": "message_delta", "usage": {"output_tokens": 900}})
+    assert reader.known_usage(999, 100).output_tokens == 900
+
+
+def test_known_usage_without_events_uses_estimate_as_uncached_input():
+    for wire in ("anthropic", "openai"):
+        usage = UsageReader(wire).known_usage(1234, 5)
+        assert (usage.input_tokens, usage.cache_read_tokens, usage.output_tokens) == (1234, 0, 2)
+
+
+def test_known_usage_openai_cut_stream():
+    reader = sse(UsageReader("openai"), {"choices": [{"delta": {"content": "x"}}]})
+    assert reader.known_usage(77, 0).input_tokens == 77
