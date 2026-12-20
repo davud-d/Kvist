@@ -12,15 +12,17 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Request
 from kernel.llm.provider_registry import MANUAL_OPENAI_PROVIDERS
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from . import ledger, plans, regions
+from . import ledger, llm_auth, plans, regions
 from .auth import current_user, http_client
 from .chatgpt import require_enabled
 from .config import Settings
@@ -29,7 +31,7 @@ from .errors import ApiError
 from .funnel import record_step
 from .llm_auth import task_token
 from .llm_catalog import ModelSpec, catalog
-from .models import ModelKey, Task, User
+from .models import ModelKey, RegionSignal, Task, User
 from .outbound import PublicEndpointTransport
 from .secrets import Vault, last4, remember
 from .validation import InputModel
@@ -101,6 +103,9 @@ router = APIRouter()
 # The built-in models are a provider of their own next to the customer's key and ChatGPT: the model is a catalog id.
 BUILTIN_PROVIDER = "kvist"
 DEFAULT_BUILTIN_MODEL = "deepseek-flash"
+# The catalog has no such columns: the names a person sees, and the vendors whose models read pictures.
+VENDOR_LABELS = {"anthropic": "Anthropic", "deepseek": "DeepSeek"}
+VISION_VENDORS = frozenset({"anthropic"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,6 +370,7 @@ def _activate(user: User, row: ModelKey) -> None:
     user.model_headers_enc = row.headers_enc
     user.model_header_names = row.header_names
     user.model_stream = row.stream
+    user.builtin_default = False
 
 
 def _deactivate(user: User) -> None:
@@ -390,9 +396,15 @@ def _saved_list(user: User) -> list[dict[str, str]]:
 
 def key_summary(user: User) -> dict[str, object]:
     ensure_default(user)
+    builtin = user.model_provider == BUILTIN_PROVIDER
+    spec = catalog().model(user.model_name) if builtin else None
     return {
         "provider": user.model_provider,
-        "label": _label(user.model_provider),
+        "label": spec.label if spec else _label(user.model_provider),
+        "builtin": builtin,
+        "model_id": user.model_name if builtin else "",
+        # An own key or a ChatGPT sign-in is a choice, even for an account made before the flag existed.
+        "builtin_default": user.builtin_default and (builtin or not user.model_provider),
         "last4": user.model_key_last4,
         "base_url": user.model_base_url,
         "model": user.model_name,
@@ -508,7 +520,9 @@ async def saved_model_catalog(
 
 class ModelIn(InputModel):
     # "" gives the choice back to Kvist, where the provider allows that.
-    model: str = Field(max_length=200)
+    model: str = Field(default="", max_length=200)
+    # A built-in model id: switches to it and ignores the fields of an own key.
+    builtin: str = Field(default="", max_length=60)
     # "" keeps the provider in use; another one must have its key saved.
     provider: str = Field(default="", max_length=40)
 
@@ -518,6 +532,8 @@ async def set_model(
     payload: ModelIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
     """Another model, of the provider in use or of another saved one, checked with one cheap request."""
+    if payload.builtin:
+        return _select_builtin(user, db, payload.builtin.strip())
     target = payload.provider or user.model_provider
     model = payload.model.strip()
     if target == "chatgpt":
@@ -558,6 +574,7 @@ def _switch_to_chatgpt(
     require_enabled(request)
     _deactivate(user)
     user.model_provider = asked
+    user.builtin_default = False
     db.commit()
     return {"ok": True, "code": "", "key": key_summary(user)}
 
@@ -615,34 +632,40 @@ async def save_key(
     return {"ok": True, "code": "", "key": key_summary(user)}
 
 
-@router.get("/api/builtin-models")
-def list_builtin_models(
-    user: User = Depends(current_user), db: Session = Depends(get_db)
-) -> dict[str, object]:
-    balance = ledger.balance_seconds(db, user.id)
+@router.get("/api/models")
+def list_models(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> list[dict[str, object]]:
+    """The built-in models: lock, what the balance buys, and whether SDK keys reach each."""
+    balance = max(ledger.balance_seconds(db, user.id), 0)
     now = utcnow()
-    models = [
-        {"id": spec.id, "label": spec.label, "vendor": spec.vendor, "coef": spec.coef,
-         "context_cap": spec.context_cap, "locked": regions.locked(db, user.id, spec.vendor, now),
-         "hours_left": round(balance / spec.coef / 3600, 1)}
+    sdk_open = llm_auth.sdk_models(db, request.app.state.settings)
+    return [
+        {"id": spec.id, "label": spec.label, "vendor": spec.vendor, "vendor_label": _vendor_label(spec.vendor),
+         "coef": spec.coef, "default": spec.id == DEFAULT_BUILTIN_MODEL, "vision": spec.vendor in VISION_VENDORS,
+         "locked": (lock := _lock(db, user, spec, now)) is not None, "lock": lock,
+         "work_seconds_left": balance // spec.coef, "sdk_open": spec.id in sdk_open}
         for spec in catalog().models.values() if spec.enabled
     ]
-    ensure_default(user)
-    selected = user.model_name if user.model_provider == BUILTIN_PROVIDER else ""
-    return {"models": models, "selected": selected}
 
 
-class BuiltinModelIn(InputModel):
-    model_id: str = Field(max_length=60)
+def _vendor_label(vendor: str) -> str:
+    return VENDOR_LABELS.get(vendor, vendor.capitalize())
 
 
-@router.post("/api/builtin-model")
-def select_builtin_model(
-    payload: BuiltinModelIn, user: User = Depends(current_user), db: Session = Depends(get_db)
-) -> dict[str, object]:
+def _lock(db: Session, user: User, spec: ModelSpec, now: datetime) -> dict[str, str] | None:
+    """Why this vendor is closed to the person, named by vendor and by the country that closed it."""
+    if not regions.locked(db, user.id, spec.vendor, now):
+        return None
+    country = db.scalar(select(RegionSignal.country).where(RegionSignal.user_id == user.id)
+                        .order_by(RegionSignal.created_at.desc(), RegionSignal.id.desc()).limit(1))
+    return {"reason": "region", "vendor_label": _vendor_label(spec.vendor), "country": country or ""}
+
+
+def _select_builtin(user: User, db: Session, model_id: str) -> dict[str, object]:
     """Switches to a built-in model; the saved keys stay, so switching back is one tap."""
-    spec = catalog().model(payload.model_id)
-    if spec is None:
+    spec = catalog().model(model_id)
+    if spec is None or not spec.enabled:
         raise ApiError(404, "model_not_found", "No such model. / Такой модели нет.")
     if regions.locked(db, user.id, spec.vendor, utcnow()):
         raise ApiError(403, "region_locked", "This model is not available in your region. "
@@ -650,8 +673,9 @@ def select_builtin_model(
     _deactivate(user)
     user.model_provider = BUILTIN_PROVIDER
     user.model_name = spec.id
+    user.builtin_default = False
     db.commit()
-    return key_summary(user)
+    return {"ok": True, "code": "", "key": key_summary(user)}
 
 
 @router.put("/api/effort")
