@@ -477,13 +477,18 @@ class ResourceManager:
         except (JsonStorageError, OSError):
             return report
         kept: list[dict[str, Any]] = []
-        for entry in _entries(document):
+        entries = _entries(document)
+        for entry in entries:
             if _core_may_be_running(entry):
                 kept.append(entry)
                 continue
             outcome = _stop_leftover(entry)
             if outcome is not None:
                 report.outcomes.append(outcome)
+        if len(kept) == len(entries):
+            # Nothing was left by a crash: a durable rewrite of the same registry cost up to ~0.8 s of every
+            # start on a busy hard disk.
+            return report
 
         def update(current: dict[str, Any]) -> dict[str, Any]:
             current["resources"] = [entry for entry in _entries(current) if entry in kept

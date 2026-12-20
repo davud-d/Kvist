@@ -323,6 +323,20 @@ def test_recovery_keeps_what_a_core_without_a_start_time_left(tmp_path):
     assert read_json_object(registry, boundary=tmp_path)["resources"] == [record]
 
 
+def test_recovery_with_nothing_left_writes_nothing(tmp_path, monkeypatch):
+    from kernel.plugins import resources
+    from kernel.session.durable_json import write_json_object
+
+    registry = tmp_path / ".kvist" / "resources.json"
+    registry.parent.mkdir()
+    record = {"id": "dir_x", "kind": "tempdir", "label": "x", "core_pid": os.getpid(), "core_start": None,
+              "path": str(tmp_path / "x")}
+    write_json_object(registry, {"resources": [record]}, boundary=tmp_path)
+    monkeypatch.setattr(resources, "update_json_object", lambda *args, **kwargs: pytest.fail("rewrote the registry"))
+
+    assert ResourceManager(tmp_path).recover().outcomes == []
+
+
 def test_a_cleanup_that_cannot_be_confirmed_is_reported_as_such(tmp_path):
     manager = ResourceManager(tmp_path)
     manager.register("logical", "stuck browser", Owner(run_id="r1"), closer=lambda: "did not answer")
