@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 from dataclasses import dataclass
+from datetime import timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import ledger, plans
 from .config import Settings
+from .db import utcnow
 from .llm_catalog import catalog
-from .models import Task, TaskStatus
+from .models import ApiKey, Task, TaskStatus
+from .validation import MAX_ROW_NUMBER
+
+KEY_PREFIX = "kvk_"
+LAST_USED_EVERY = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,20 +40,73 @@ def task_token(settings: Settings, task_id: int, machine_id: int) -> str:
     return f"{task_id}.{machine_id}.{hmac.new(settings.session_secret.encode(), message, hashlib.sha256).hexdigest()}"
 
 
+def key_hash(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode()).hexdigest()
+
+
+def plan_allows_sdk(plan_id: str) -> bool:
+    """Personal keys are for paid metered plans: the trial would be a free API, remote has no hours to spend."""
+    return any(plan.id == plan_id for plan in plans.PAID_PLANS)
+
+
+def account_allows_sdk(db: Session, user_id: int) -> bool:
+    subscription = ledger.current_subscription(db, user_id)
+    return subscription is not None and plan_allows_sdk(subscription.plan)
+
+
 def resolve(db: Session, settings: Settings, raw_token: str, peer_ip: str) -> Caller | None:
-    """The caller behind a token, or None (placeholder: task-token branch only, no network check)."""
-    # Target: `kvk_` prefix -> SDK key (not revoked/frozen; plan allows SDK; models = catalog models with sdk=True);
-    # otherwise a task token: task status STARTING/RUNNING, not llm_frozen, peer_ip inside settings.llm_task_networks,
-    # models = catalog.task_models(task.model_id).
+    """The caller behind a token, or None; malformed input never raises."""
+    if raw_token.startswith(KEY_PREFIX):
+        return _sdk_caller(db, raw_token)
+    return _task_caller(db, settings, raw_token, peer_ip)
+
+
+def _sdk_caller(db: Session, raw_key: str) -> Caller | None:
+    key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash(raw_key)))
+    now = utcnow()
+    if key is None or key.revoked_at is not None:
+        return None
+    if key.frozen_until is not None and key.frozen_until > now:
+        return None
+    if not account_allows_sdk(db, key.user_id):
+        return None
+    # Once a minute: a busy key would otherwise write a row on every call.
+    if key.last_used_at is None or now - key.last_used_at >= LAST_USED_EVERY:
+        key.last_used_at = now
+        db.commit()
+    models = frozenset(spec.id for spec in catalog().models.values() if spec.sdk and spec.enabled)
+    return Caller(user_id=key.user_id, task_id=None, api_key_id=key.id, models=models)
+
+
+def _task_caller(db: Session, settings: Settings, raw_token: str, peer_ip: str) -> Caller | None:
     parts = raw_token.split(".")
-    if len(parts) != 3 or not parts[0].isascii() or not parts[0].isdigit() or not parts[1].isascii() \
-            or not parts[1].isdigit():
+    # isascii: "²" is a digit to isdigit() and a ValueError to int().
+    if len(parts) != 3 or not all(part.isascii() and part.isdigit() for part in parts[:2]) or not parts[2]:
         return None
-    task = db.get(Task, int(parts[0]))
-    if task is None or task.machine_id != int(parts[1]):
+    task_id, machine_id = int(parts[0]), int(parts[1])
+    # The database's integers end at 2**63: a longer number would crash the query instead of failing the lookup.
+    if max(task_id, machine_id) > MAX_ROW_NUMBER:
         return None
-    if not hmac.compare_digest(task_token(settings, task.id, task.machine_id), raw_token):
+    task = db.get(Task, task_id)
+    if task is None or task.machine_id != machine_id:
+        return None
+    expected = task_token(settings, task.id, task.machine_id)
+    if not hmac.compare_digest(expected.encode(), raw_token.encode()):
         return None
     if task.status not in {TaskStatus.STARTING, TaskStatus.RUNNING} or task.llm_frozen:
         return None
+    if not task.model_id or catalog().model(task.model_id) is None:
+        return None
+    if not _peer_allowed(settings, peer_ip):
+        return None
     return Caller(user_id=task.user_id, task_id=task.id, api_key_id=None, models=catalog().task_models(task.model_id))
+
+
+def _peer_allowed(settings: Settings, peer_ip: str) -> bool:
+    try:
+        peer = ipaddress.ip_address(peer_ip)
+    except ValueError:
+        return False
+    if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped is not None:
+        peer = peer.ipv4_mapped
+    return any(peer in ipaddress.ip_network(net, strict=False) for net in settings.llm_task_networks)
