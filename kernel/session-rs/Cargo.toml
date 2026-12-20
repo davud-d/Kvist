@@ -15,6 +15,8 @@ sha2 = "0.11.2"
 regex = "1.13.1"
 # A provider's /models list and the OpenAI key check; rustls with its own roots, as the SDKs use certifi.
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+# find_files.rs: the walk ripgrep makes, with its ignore-file rules.
+ignore = "0.4.35"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

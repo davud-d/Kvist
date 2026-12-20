@@ -300,6 +300,14 @@ def _walk_for_secrets_in_python(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _find_files_in_python(monkeypatch):
+    """find_files' native walk skips .gitignored files; test_find_files_native.py runs the program."""
+    from kernel.sandbox.executor import SafeExecutor
+
+    monkeypatch.setattr(SafeExecutor, "_native_find_files", lambda self, base_dir, patterns: None)
+
+
+@pytest.fixture(autouse=True)
 def _disable_session_titles(monkeypatch):
     """Keep background session-title generation from firing in ordinary tests.
 

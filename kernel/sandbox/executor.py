@@ -55,6 +55,7 @@ from kernel.session.durable_json import JsonStorageError, exclusive_storage_lock
 from kernel.config.env_utils import read_float_env, read_int_env
 from kernel.config.system_workspace import is_system_workspace_project
 from kernel.protocol.protocol import AgentCommand
+from kernel.session.native import bundled_session_binary
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
     count_workspace_inode_aliases,
@@ -2774,9 +2775,9 @@ class SafeExecutor:
             if stripped and stripped != pattern:
                 patterns.append(stripped)
 
+        native = self._native_find_files(base_dir, patterns)
         try:
-            files = self._iter_files(base_dir)
-            for file_path in files:
+            for file_path in () if native is not None else self._iter_files(base_dir):
                 if self._skip_during_walk(file_path):
                     continue
                 # base_dir is already canonical, so resolving here would only
@@ -2801,6 +2802,8 @@ class SafeExecutor:
                 + self._path_error_details(path, base_dir, error)
             ) from error
 
+        if native is not None:
+            matches = native
         truncated = len(matches) > self.max_find_results
         return ExecutionResult(
             ok=True,
@@ -2810,8 +2813,39 @@ class SafeExecutor:
                 "path": path,
                 "matches": matches[: self.max_find_results],
                 "truncated": truncated,
+                "skips_gitignored_files": native is not None,
             },
         )
+
+    def _native_find_files(self, base_dir: Path, patterns: list[str]) -> list[str] | None:
+        """The walk by ``kvist-session`` (``find_files.rs``), or None for Python to make it.
+
+        Only for a tree inside the workspace, where no file needs the secret-path check
+        afterwards. It skips .gitignored files as ripgrep does. A program lying inside the
+        workspace could be one a command rewrote, so it is not used.
+        """
+        binary = bundled_session_binary()
+        if binary is None or self._read_boundary_for(base_dir) != self.workspace:
+            return None
+        if Path(binary).resolve().is_relative_to(self.workspace):
+            return None
+        command = [
+            binary, "--find-files", str(base_dir), "--display-root", str(self.workspace),
+            "--limit", str(self.max_find_results),
+        ]
+        for name in sorted(self.ignored_dirs):
+            command += ["--skip-dir", name]
+        for pat in patterns:
+            command += ["--pattern", pat]
+        try:
+            done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+            if done.returncode != 0:
+                return None
+            found = json.loads(done.stdout)
+            matches = found["matches"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return matches if isinstance(matches, list) else None
 
     def _search_code(
         self,

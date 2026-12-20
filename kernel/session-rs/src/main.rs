@@ -14,6 +14,10 @@
 //! listed in `config_ops.rs`) exits with code 3 and prints nothing, and the core
 //! serves it.
 //!
+//! `--find-files <dir> --display-root <dir> --limit <n> --pattern <p> ...` is `find_files`' walk
+//! (`find_files.rs`): it skips what `.gitignore` files name, as `search_code`'s ripgrep does. Any
+//! failure exits with code 3 and the core walks in Python.
+//!
 //! It runs on Linux, macOS, the BSDs and Windows. What differs between them (locking
 //! details, owners, link counts, permissions, listing a folder) is in `sys.rs`, with the
 //! same rules the Python implementation follows on each system.
@@ -25,6 +29,7 @@ mod config_info;
 mod config_ops;
 mod durable;
 mod error;
+mod find_files;
 mod http;
 mod input_history;
 mod journal;
@@ -141,6 +146,18 @@ fn main() -> ExitCode {
         && flag == "--secret-targets"
     {
         return match secret_walk::targets(std::path::Path::new(workspace)) {
+            Some(found) => {
+                println!("{}", Value::Object(found).to_compact());
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(SERVED_BY_PYTHON),
+        };
+    }
+    if let Some((flag, rest)) = arguments.split_first()
+        && flag == "--find-files"
+    {
+        let found = find_files::parse(rest).and_then(|request| find_files::run(&request));
+        return match found {
             Some(found) => {
                 println!("{}", Value::Object(found).to_compact());
                 ExitCode::SUCCESS
