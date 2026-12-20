@@ -20,7 +20,7 @@ fn internal_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "step" => &["action_type", "action_args", "action_description", "purpose", "view"],
         "action_result" => &["action_type"],
-        "helper_activity" | "executor_activity" => &["action_type", "action_args", "label"],
+        "helper_activity" | "executor_activity" => &["action_type", "action_args", "label", "purpose", "view"],
         _ => &[],
     }
 }
@@ -77,7 +77,11 @@ fn wire_call(name: &str, path: Option<&Value>) -> (String, Object) {
     if name == "skill_tool" {
         return ("skill_call".to_string(), Object::new());
     }
-    if let Some((skill, tool)) = name.split_once("__") {
+    let split = match name.strip_prefix("mcp__") {
+        Some(rest) => rest.split_once("__").map(|(server, tool)| (format!("mcp:{server}"), tool)).or(Some((format!("mcp:{rest}"), ""))),
+        None => name.split_once("__").map(|(skill, tool)| (skill.to_string(), tool)),
+    };
+    if let Some((skill, tool)) = split {
         let args = vec![("skill".to_string(), Value::from(skill)), ("tool".to_string(), Value::from(tool))];
         return ("skill_call".to_string(), Object::from_pairs(args));
     }

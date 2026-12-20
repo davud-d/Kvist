@@ -99,7 +99,9 @@ class _HelperUI:
 
     def print_step_header(self, step: int, command: Any, reasoning_seconds: float = 0.0) -> None:
         self._report({"phase": "step", "call_id": command.call_id or f"step-{step}",
-                      "action_type": str(command.action.type), "label": command.action.description})
+                      "action_type": str(command.action.type), "label": command.action.description,
+                      "action_args": command.action.args, "purpose": command.action.purpose,
+                      "view": command.action.view})
 
     def print_action_result(self, result: dict) -> None:
         self._report({"phase": "result", "call_id": result.get("call_id") or f"step-{result.get('step', 0)}",

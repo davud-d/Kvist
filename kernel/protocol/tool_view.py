@@ -20,8 +20,8 @@ _CALL_EVENTS = {"call_begin", "call_stream"}
 _INTERNAL_FIELDS = {
     "step": ("action_args", "action_description", "purpose", "view"),
     "action_result": (),
-    "helper_activity": ("action_args", "label"),
-    "executor_activity": ("action_args", "label"),
+    "helper_activity": ("action_args", "label", "purpose", "view"),
+    "executor_activity": ("action_args", "label", "purpose", "view"),
 }
 
 
@@ -174,6 +174,9 @@ def _wire_call(name: str, path: Any) -> tuple[str, dict]:
     """The action a call is while the model still writes it, from the name it calls."""
     if name == "skill_tool":
         return "skill_call", {}
+    if name.startswith("mcp__"):
+        server, _, tool = name[len("mcp__"):].partition("__")
+        return "skill_call", {"skill": f"mcp:{server}", "tool": tool}
     skill, separator, tool = name.partition("__")
     if separator:
         return "skill_call", {"skill": skill, "tool": tool}

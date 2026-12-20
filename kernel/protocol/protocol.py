@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 
@@ -67,6 +67,11 @@ class Action:
     # What the call does, in the person's words, built by the core from the
     # arguments (call_labels.call_label), never written by the model.
     description: str = ""
+    # run_shell's reason as the model gave it, for the person (docs/TOOL_VIEW.md).
+    purpose: str = ""
+    # What only the core knows about the call, for the person: a skill's and its tool's names, the
+    # command of a background job (docs/TOOL_VIEW.md). Never sent to the model.
+    view: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

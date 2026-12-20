@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +32,7 @@ from kernel.plugins import capabilities as caps
 from kernel.plugins.builder import BuildLedger
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.host import RunnerHost, RunnerStartError, ServiceError
-from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, ToolDef, supports_platform
+from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, VIEW_PLACEHOLDER_RE, ToolDef, supports_platform
 from kernel import cloud_mail_mcp
 from kernel.plugins.mcp import AttachedServer, McpClient, McpError, ServerConfig, load_servers, render_result, tools_digest, wire_tool_name
 from kernel.plugins.registry import CatalogEntry, RegistryError, SkillRegistry, reference_path
@@ -71,10 +71,26 @@ class ResolvedTool:
     skill_id: str
     tool: ToolDef
     wire_name: str
+    # The skill's own name for the person, {"en", "ru"}.
+    skill_name: dict[str, str] = field(default_factory=dict)
 
     @property
     def label(self) -> str:
         return f"{self.skill_id}.{self.tool.name}"
+
+    def view(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """How the person sees a call of this tool (docs/TOOL_VIEW.md); a tool without a view is named by its id."""
+        shown: dict[str, Any] = {"skill": self.skill_name} if self.skill_name else {}
+        if self.tool.view is None:
+            return shown
+        target = VIEW_PLACEHOLDER_RE.sub(lambda match: _argument_text(arguments.get(match[1])), self.tool.view["target"])
+        return {**shown, "name": self.tool.view["name"], "target": target.strip()}
+
+
+def _argument_text(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    return str(value)
 
 
 def _stems(text: str) -> set[str]:
@@ -143,6 +159,13 @@ class SkillManager:
         if not getattr(getattr(self._agent, "config", None), "dive_mode", False):
             return [entry for entry in entries if entry.id != "dive"]
         return entries
+
+    def display_name(self, skill_id: str) -> dict[str, str] | None:
+        """An installed skill's own name for the person, {"en", "ru"}; None for one this computer does not have."""
+        for entry in self.catalog():
+            if entry.id == skill_id:
+                return {"en": entry.label("en"), "ru": entry.label("ru")}
+        return None
 
     def mention_ids(self) -> tuple[list[str], list[str]]:
         skills = [entry.id for entry in self.catalog() if entry.available and not self.awaits_restart(entry.id)]
@@ -430,7 +453,8 @@ class SkillManager:
         if skill is None or skill.grant is None:
             return None
         tool = skill.manifest.tool(tool_name)
-        return ResolvedTool(skill_id, tool, name) if tool is not None else None
+        names = {"en": skill.manifest.label("en"), "ru": skill.manifest.label("ru")}
+        return ResolvedTool(skill_id, tool, name, names) if tool is not None else None
 
     def check_arguments(self, resolved: ResolvedTool, arguments: dict[str, Any]) -> list[str]:
         return validate(arguments, resolved.tool.parameters)
@@ -729,7 +753,7 @@ class SkillManager:
         definition = ToolDef(name=tool["name"], summary=str(tool.get("description") or ""), parameters=schema,
                              result=None, readonly=tool["name"] in server.config.readonly_tools,
                              timeout_seconds=60.0, max_result_bytes=256 * 1024)
-        return ResolvedTool(f"mcp:{server_name}", definition, wire)
+        return ResolvedTool(f"mcp:{server_name}", definition, wire, {"en": server_name, "ru": server_name})
 
     def _call_mcp(self, name: str, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         server = self.mcp_attached.get(name)

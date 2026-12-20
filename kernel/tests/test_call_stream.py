@@ -132,7 +132,7 @@ def test_a_call_ends_when_the_next_one_begins_not_when_the_response_ends(agent_f
 def test_a_call_is_announced_once_the_model_moves_on_to_the_next(agent_factory):
     agent = agent_factory(max_steps=1)
     log: list[tuple] = []
-    agent._ui.print_call_begin = lambda *args: log.append(("begin", *args))
+    agent._ui.print_call_begin = lambda *args, **_view: log.append(("begin", *args))
 
     def chunk(index, call_id, name, arguments):
         function = SimpleNamespace(name=name, arguments=arguments)

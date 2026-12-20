@@ -269,6 +269,8 @@ class EventStreamUI:
                 redact_text(command.action.description),
                 command.call_id,
                 command.batch_id,
+                redact_text(command.action.purpose),
+                redact_value(command.action.view),
             )
         )
 
@@ -338,8 +340,9 @@ class EventStreamUI:
                 self._output_timer.daemon = True
                 self._output_timer.start()
 
-    def print_call_begin(self, call_id: str, tool: str, path: str, description: str) -> None:
-        self._channel.emit(CallBeginEvent(call_id, tool, redact_text(path), redact_text(description)))
+    def print_call_begin(self, call_id: str, tool: str, path: str, description: str, view: dict | None = None) -> None:
+        self._channel.emit(CallBeginEvent(call_id, tool, redact_text(path), redact_text(description),
+                                          redact_value(view or {})))
 
     def print_call_stream(
         self, call_id: str, tool: str, path: str, field: str, line: int, text: str, done: bool
@@ -499,6 +502,7 @@ class EventStreamUI:
             call_id=str(payload.get("call_id") or ""), action_type=str(payload.get("action_type") or ""),
             label=redact_text(str(payload.get("label") or "")), ok=None if ok is None else bool(ok),
             summary=redact_text(str(payload.get("summary") or "")), output=redact_text(str(payload.get("output") or "")),
+            **_call_fields(payload),
         ))
 
     def print_bestof_started(self, payload: dict) -> None:
@@ -526,6 +530,7 @@ class EventStreamUI:
             call_id=str(payload.get("call_id") or ""), action_type=str(payload.get("action_type") or ""),
             label=redact_text(str(payload.get("label") or "")), ok=None if ok is None else bool(ok),
             summary=redact_text(str(payload.get("summary") or "")), output=redact_text(str(payload.get("output") or "")),
+            **_call_fields(payload),
         ))
 
     def print_bestof_eliminated(self, payload: dict) -> None:
@@ -854,3 +859,11 @@ def _normalize_option(option: str | dict[str, str]) -> dict[str, str]:
     if isinstance(option, dict):
         return option
     return {"value": option, "label": option}
+
+
+def _call_fields(payload: dict) -> dict:
+    """A helper's or executor's call as the translation to the frontend reads it (docs/TOOL_VIEW.md), redacted."""
+    args, view = payload.get("action_args"), payload.get("view")
+    return {"action_args": redact_value(args) if isinstance(args, dict) else {},
+            "purpose": redact_text(str(payload.get("purpose") or "")),
+            "view": redact_value(view) if isinstance(view, dict) else {}}

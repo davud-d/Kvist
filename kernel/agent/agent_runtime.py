@@ -62,6 +62,7 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
     return bool(self.skills.tool_readonly(str(args.get("skill")), str(args.get("tool"))))
 
 from kernel.agent import neighbors
+from kernel.agent.call_view import add_call_view
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
 from kernel.llm.anthropic_wire import THINKING_KEY
@@ -1739,6 +1740,7 @@ def _prepare_action(self, user_goal: str, step: int, command: AgentCommand) -> b
 
     record_action_attempt(self, command)
 
+    add_call_view(self, command)
     self._ui.print_step_header(
         step, command, getattr(self, "_last_reasoning_seconds", 0.0)
     )

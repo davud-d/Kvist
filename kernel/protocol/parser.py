@@ -173,6 +173,7 @@ def build_command(
             type=call.name,  # type: ignore[arg-type]
             args=args,
             description=call_label(call.name, args, language, purpose),
+            purpose=purpose,
         ),
         text=text,
         call_id=call.call_id,
@@ -202,6 +203,7 @@ def _skill_command(
             type=SKILL_CALL,  # type: ignore[arg-type]
             args={"skill": resolved.skill_id, "tool": resolved.tool.name, "arguments": arguments},
             description=f"{verb} {resolved.label}",
+            view=resolved.view(arguments),
         ),
         text=text,
         call_id=call.call_id,

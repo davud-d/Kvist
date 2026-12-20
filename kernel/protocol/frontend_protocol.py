@@ -5,7 +5,7 @@ import queue
 import threading
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 
@@ -159,6 +159,10 @@ class StepEvent:
     # batch and "" on the others, so an older frontend shows them once.
     call_id: str = ""
     batch_id: str = ""
+    # Internal, for the translation to the frontend (docs/TOOL_VIEW.md), which takes them out with
+    # action_type, action_args and action_description; the journal keeps them.
+    purpose: str = ""
+    view: dict = field(default_factory=dict)
     type: ClassVar[str] = "step"
 
     def to_dict(self) -> dict:
@@ -174,6 +178,8 @@ class StepEvent:
             "action_description": self.action_description,
             "call_id": self.call_id,
             "batch_id": self.batch_id,
+            "purpose": self.purpose,
+            "view": self.view,
         }
 
 
@@ -349,12 +355,19 @@ class HelperActivityEvent:
     ok: bool | None = None
     summary: str = ""
     output: str = ""
+    # Internal, for the translation to the frontend (docs/TOOL_VIEW.md); set with phase "step".
+    action_args: dict = field(default_factory=dict)
+    purpose: str = ""
+    view: dict = field(default_factory=dict)
     type: ClassVar[str] = "helper_activity"
 
     def to_dict(self) -> dict:
-        return {"type": self.type, "agent_id": self.agent_id, "phase": self.phase, "call_id": self.call_id,
-                "action_type": self.action_type, "label": self.label, "ok": self.ok,
-                "summary": self.summary, "output": self.output}
+        payload = {"type": self.type, "agent_id": self.agent_id, "phase": self.phase, "call_id": self.call_id,
+                   "action_type": self.action_type, "label": self.label, "ok": self.ok,
+                   "summary": self.summary, "output": self.output}
+        if self.phase == "step":
+            payload.update(action_args=self.action_args, purpose=self.purpose, view=self.view)
+        return payload
 
 
 # --- best-of and council --------------------------------------------------------
@@ -425,12 +438,18 @@ class ExecutorActivityEvent:
     ok: bool | None = None
     summary: str = ""
     output: str = ""
+    # Internal, for the translation to the frontend (docs/TOOL_VIEW.md); set with phase "step".
+    action_args: dict = field(default_factory=dict)
+    purpose: str = ""
+    view: dict = field(default_factory=dict)
     type: ClassVar[str] = "executor_activity"
 
     def to_dict(self) -> dict:
         payload = {"type": self.type, "run_id": self.run_id, "executor_id": self.executor_id, "phase": self.phase,
                    "call_id": self.call_id, "action_type": self.action_type, "label": self.label,
                    "summary": self.summary, "output": self.output}
+        if self.phase == "step":
+            payload.update(action_args=self.action_args, purpose=self.purpose, view=self.view)
         if self.ok is not None:
             payload["ok"] = self.ok
         return payload
@@ -983,6 +1002,8 @@ class CallBeginEvent:
     tool: str
     path: str
     description: str
+    # Internal: a skill tool's names for the person (docs/TOOL_VIEW.md); the translation takes it out.
+    view: dict = field(default_factory=dict)
     type: ClassVar[str] = "call_begin"
 
     def to_dict(self) -> dict:
@@ -992,6 +1013,7 @@ class CallBeginEvent:
             "tool": self.tool,
             "path": self.path,
             "description": self.description,
+            "view": self.view,
         }
 
 

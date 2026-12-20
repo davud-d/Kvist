@@ -1187,7 +1187,20 @@ def _announce_finished_calls(self, calls: dict[int, dict[str, str]], announced: 
         announced.add(entry["id"])
         target = _PATH_IN_ARGUMENTS_RE.search(entry["arguments"])
         words = _DESCRIPTION_IN_ARGUMENTS_RE.search(entry["arguments"])
-        emit(entry["id"], entry["name"], target.group(1) if target else "", decode_json_prefix(words.group(1)) if words else "")
+        emit(entry["id"], entry["name"], target.group(1) if target else "", decode_json_prefix(words.group(1)) if words else "",
+             view=_skill_call_view(self, entry))
+
+
+def _skill_call_view(self, entry: dict[str, str]) -> dict[str, Any]:
+    """A skill tool's names for the person while its step is still to come (docs/TOOL_VIEW.md)."""
+    resolved = self.skills.resolve(entry["name"]) if getattr(self, "skills", None) is not None else None
+    if resolved is None:
+        return {}
+    try:
+        arguments = json.loads(entry["arguments"])
+    except ValueError:
+        arguments = {}
+    return resolved.view(arguments if isinstance(arguments, dict) else {})
 
 
 def _merge_tool_call_delta(calls: dict[int, dict[str, str]], piece: Any) -> None:
