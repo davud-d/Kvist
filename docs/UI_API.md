@@ -500,6 +500,20 @@ Semantics (identical to the terminal `/session` and `/new` commands):
   the conversation it is called on. A closed session is refused
   (`{"ok": false}`): emptying it would reopen it.
 
+**The history sidecar.** The two lists `status` returns as `session_history` and
+`chat_history` are the bulk of a session and do not change while a run goes, so
+the session document `.kvist/sessions/<name>.json`, which every checkpoint
+rewrites, does not hold them: it names `"history_file"`, and the lists live in
+`.kvist/sessions/<name>.history.<digest>.json`, a file that never changes after
+it is written (its name is a digest of its content). A new one is written
+first, the document that names it second, and the older ones are removed once
+neither the document nor its recovery copy names them. A session written before
+this layout keeps its lists inside the document until its next write. It is the
+core's own file like the one above: a frontend never reads it, and the answers
+of `--session-op` are unchanged. `delete` and `reset` remove it with its
+session, `create` removes one left under the same name, and a document whose
+sidecar is missing or damaged is a damaged session like any other.
+
 **The native conversation file.** Beside the journal, a run that talks to the
 model through its tool channel keeps its conversation in
 `.kvist/sessions/<name>.native.jsonl`: one JSON line per message, appended as
