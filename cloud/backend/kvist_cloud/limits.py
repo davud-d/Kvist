@@ -7,16 +7,21 @@ every task (gateway.start_message).
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
 from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import ledger, plans
-from .db import lock_account, session_scope
-from .models import Task, TaskStatus
+from .db import lock_account, session_scope, utcnow
+from .models import Subscription, Task, TaskStatus, User
 
 log = logging.getLogger("kvist_cloud.limits")
+
+# A stolen card should not run a hundred agents on its first day: a new payer gets this many slots for NEW_PAYER_DAYS.
+NEW_PAYER_SLOTS = 10
+NEW_PAYER_DAYS = 3
 
 
 def user_plan(db: Session, user_id: int) -> plans.Plan:
@@ -27,6 +32,24 @@ def user_plan(db: Session, user_id: int) -> plans.Plan:
 # A session waiting for the person's answer does no work and spends no hours: it does not hold a slot, or one
 # question left unanswered would keep every new session of a one-slot plan queued until the person found it.
 SLOT_HOLDERS = frozenset({TaskStatus.STARTING, TaskStatus.RUNNING})
+
+
+def first_paid_start(db: Session, user_id: int):
+    """When the account's first paid plan started; a trial does not count, a renewal comes after the first."""
+    return db.scalar(select(func.min(Subscription.current_period_start)).where(
+        Subscription.user_id == user_id, Subscription.plan.in_([plan.id for plan in plans.PAID_PLANS])))
+
+
+def parallel_limit(db: Session, user_id: int) -> int:
+    """Tasks the account may run at once: the admin's override if set, else the plan's, capped while it is new."""
+    override = db.scalar(select(User.max_parallel_override).where(User.id == user_id))
+    if override is not None:
+        return override
+    limit = user_plan(db, user_id).max_parallel_tasks
+    started = first_paid_start(db, user_id)
+    if started is not None and utcnow() < started + timedelta(days=NEW_PAYER_DAYS):
+        return min(limit, NEW_PAYER_SLOTS)
+    return limit
 
 
 def active_count(db: Session, user_id: int, exclude: int | None = None) -> int:
@@ -44,8 +67,7 @@ def admit(db: Session, task: Task) -> None:
         task.status = TaskStatus.PAUSED
         task.status_reason = "hours_exhausted"
         return
-    limit = user_plan(db, task.user_id).max_parallel_tasks
-    if active_count(db, task.user_id, exclude=task.id) >= limit:
+    if active_count(db, task.user_id, exclude=task.id) >= parallel_limit(db, task.user_id):
         task.status = TaskStatus.QUEUED
         return
     task.status = TaskStatus.STARTING
@@ -54,7 +76,7 @@ def admit(db: Session, task: Task) -> None:
 def promote(db: Session, user_id: int) -> list[int]:
     """Move queued tasks to starting, oldest first, while slots are free. Returns their machines."""
     lock_account(db, user_id)
-    free = user_plan(db, user_id).max_parallel_tasks - active_count(db, user_id)
+    free = parallel_limit(db, user_id) - active_count(db, user_id)
     if free <= 0:
         return []
     queued = list(
@@ -85,6 +107,16 @@ async def admit_queued(app: FastAPI, machine_id: int) -> None:
             return
         machine_ids = set(promote(db, machine.user_id)) | {machine_id}
     for target in sorted(machine_ids):
+        await dispatch(app, target)
+
+
+async def start_queued(app: FastAPI, user_id: int) -> None:
+    """The limit went up (an admin's override): start what now fits, on whichever machines it lands."""
+    from .gateway import dispatch
+
+    with session_scope(app.state.session_factory) as db:
+        machine_ids = promote(db, user_id)
+    for target in sorted(set(machine_ids)):
         await dispatch(app, target)
 
 
