@@ -1046,3 +1046,47 @@ def test_a_late_tool_is_recorded_once_and_sent_only_where_it_is_understood():
     assert sent("tools_field")[2] == {"role": "system", "tools": [tool]}
     assert history_to_anthropic(sent("anthropic")[1:])[-1]["content"][0]["tool"]["definition"]["name"] == "echo__say"
     assert _input(sent("chatgpt"))[-1]["type"] == "additional_tools"
+
+
+def test_a_fast_stream_shows_its_words_a_few_times_and_ends_with_all_of_them(agent_factory):
+    agent = agent_factory(max_steps=1)
+    shown = _live_words(agent)
+
+    def chunk(**delta):
+        return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(**delta))])
+
+    words = [f"w{i} " for i in range(2000)]
+    agent_model._native_turn_from_stream(
+        agent, iter([chunk(content=word, tool_calls=None) for word in words]), time.monotonic()
+    )
+
+    assert len(shown) < 200
+    assert shown[-1].strip() == "".join(words).strip()
+
+
+def test_words_held_back_by_the_pace_are_shown_when_the_stream_pauses(agent_factory):
+    import threading
+
+    agent = agent_factory(max_steps=1)
+    shown = _live_words(agent)
+    pause = threading.Event()
+
+    def chunk(**delta):
+        return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(**delta))])
+
+    def stream():
+        yield chunk(content="first ", tool_calls=None)
+        yield chunk(content="second", tool_calls=None)  # inside the pace of the first: held
+        pause.wait(5)
+
+    worker = threading.Thread(
+        target=agent_model._native_turn_from_stream, args=(agent, stream(), time.monotonic()), daemon=True
+    )
+    worker.start()
+    deadline = time.monotonic() + 2
+    while "first second" not in shown and time.monotonic() < deadline:
+        time.sleep(0.005)
+    pause.set()
+    worker.join(2)
+
+    assert "first second" in shown

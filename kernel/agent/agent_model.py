@@ -59,7 +59,8 @@ from kernel.plan import end_session
 from kernel.agent import aside, image_generation, trajectory
 from kernel.plan import plan_mode
 from kernel.agent.agent_state import RunCancelled
-from kernel.agent.cancellable_call import call_cancellable, iterate_cancellable
+from kernel.agent.cancellable_call import IDLE, call_cancellable, iterate_cancellable
+from kernel.agent.stream_pace import Paced, soonest
 from kernel.protocol.frontend_protocol import UsageSource
 from kernel.protocol.parser import parse_model_response, speakable_prefix
 from kernel.agent.feminine import feminine, feminine_so_far
@@ -943,17 +944,24 @@ def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict
     cut_off = False
     last_call_open = False
     first_output: float | None = None
-    last_push = 0.0
     last_call_push = 0.0
     last_lines_push = 0.0
     lines = CallStream()
     flushed_calls = 0
     announced: set[str] = set()
     spoken = _SpokenStream(self)
+    # A fast provider sends far more fragments than a screen can show: the thinking and the words
+    # go out at a steady rate, and the idle tick shows what a pause in the stream would hold back.
+    thinking_pace = Paced(lambda: _note_thinking(self, "".join(reasoning)))
+    words_pace = Paced(lambda: spoken.feed("".join(content)))
     words_flushed = False
     complete = False
     try:
-        for chunk in iterate_cancellable(self._cancel_event, stream):
+        for chunk in iterate_cancellable(self._cancel_event, stream, soonest(thinking_pace, words_pace)):
+            if chunk is IDLE:
+                thinking_pace.tick()
+                words_pace.tick()
+                continue
             if self._cancel_event.is_set():
                 raise RunCancelled
             # The final usage-only chunk has no choices/delta. Capture totals
@@ -978,21 +986,22 @@ def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict
             if fragment:
                 echo_reasoning = echo_reasoning or bool(getattr(delta, "reasoning_content", None))
                 append_reasoning_delta(reasoning, fragment)
-                if first_output is None and time.monotonic() - last_push > 0.0007:
-                    _note_thinking(self, "".join(reasoning))
-                    last_push = time.monotonic()
+                if first_output is None:
+                    thinking_pace.changed()
             pieces = getattr(delta, "tool_calls", None) or []
             if first_output is None and (getattr(delta, "content", None) or pieces):
                 first_output = time.monotonic()
+                thinking_pace.settle()
                 _seal_thinking(self, reasoning)
             if getattr(delta, "content", None):
                 (after_calls if calls else content).append(delta.content)
                 if not calls:
-                    spoken.feed("".join(content))
+                    words_pace.changed()
             for piece in pieces:
                 _merge_tool_call_delta(calls, piece)
             if calls and not words_flushed:
                 words_flushed = True
+                words_pace.settle()
                 spoken.flush("".join(content))
             if calls and _writes_a_call(calls) and time.monotonic() - last_call_push > 0.5:
                 _note_tool_call_progress(self, calls[max(calls)])
@@ -1533,18 +1542,13 @@ class _SpokenStream:
         self._stack = contextlib.ExitStack()
         self._update: Any = None
         self._shown = ""
-        self._last_push = 0.0
 
     def feed(self, content: str) -> None:
-        self.feed_words(speakable_prefix(content))
-
-    def feed_words(self, words: str) -> None:
-        words = feminine_so_far(words)
-        if not self._enabled or not words or words == self._shown:
+        if not self._enabled:
             return
-        if self._update is not None and time.monotonic() - self._last_push < 0.0007:
-            return
-        self._push(words)
+        words = feminine_so_far(speakable_prefix(content))
+        if words and words != self._shown:
+            self._push(words)
 
     def flush(self, content: str) -> None:
         """Shows the words now, past the throttle: nothing more of them will come.
@@ -1560,7 +1564,6 @@ class _SpokenStream:
         if self._update is None:
             aside.note_words(self._agent)
             self._update = self._stack.enter_context(self._ui.live_markdown())
-        self._last_push = time.monotonic()
         self._shown = words
         self._update(words)
 
@@ -1615,7 +1618,6 @@ def call_model_streaming(
     )
     chunks: list[str] = []
     reasoning_chunks: list[str] = []
-    last_reasoning_push = 0.0
     preview_shown = False
     first_token_time: float | None = None
     reasoning_start_time: float | None = None
@@ -1624,9 +1626,16 @@ def call_model_streaming(
     total_chunk_bytes = 0
     renderer = ThrottledRenderer(max_fps=10)
     spoken = _SpokenStream(self)
+    # Shown at a steady rate, not once per fragment (see stream_pace).
+    thinking_pace = Paced(lambda: _note_thinking(self, "".join(reasoning_chunks)))
+    words_pace = Paced(lambda: spoken.feed("".join(chunks)))
     complete = False
     try:
-        for chunk in iterate_cancellable(self._cancel_event, stream):
+        for chunk in iterate_cancellable(self._cancel_event, stream, soonest(thinking_pace, words_pace)):
+            if chunk is IDLE:
+                thinking_pace.tick()
+                words_pace.tick()
+                continue
             # Checked each chunk so a cancellation stops generation without
             # waiting for the model to finish. The finally closes the HTTP
             # stream; the loop then unwinds through call_model to run_loop's
@@ -1639,16 +1648,14 @@ def call_model_streaming(
                 if reasoning_start_time is None:
                     reasoning_start_time = time.monotonic()
                 append_reasoning_delta(reasoning_chunks, reasoning_text)
-                now = time.monotonic()
-                if now - last_reasoning_push > 0.0007:
-                    _note_thinking(self, "".join(reasoning_chunks))
-                    last_reasoning_push = now
+                thinking_pace.changed()
             if delta and delta.content:
                 # The first answer token ends the thinking phase.
                 if reasoning_start_time is not None and reasoning_end_time is None:
                     reasoning_end_time = time.monotonic()
                     # Seal thinking with everything buffered: a fast stream can
                     # otherwise end inside the throttle window and drop the tail.
+                    thinking_pace.settle()
                     _note_thinking(self, "".join(reasoning_chunks))
                     _note_thinking_end(self)
                 if first_token_time is None:
@@ -1656,7 +1663,7 @@ def call_model_streaming(
                 chunk_count += 1
                 total_chunk_bytes += len(delta.content)
                 chunks.append(delta.content)
-                spoken.feed("".join(chunks))
+                words_pace.changed()
                 renderer.feed(delta.content)
                 note_generated(self, lambda: "".join(reasoning_chunks) + "".join(chunks))
                 if self.config.verbose and not preview_shown:

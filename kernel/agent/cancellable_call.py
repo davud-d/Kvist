@@ -20,6 +20,9 @@ T = TypeVar("T")
 
 _POLL_SECONDS = 0.05
 
+# Yielded by ``iterate_cancellable`` when the caller's ``due_in`` ran out with no chunk to carry it.
+IDLE = object()
+
 
 def _close_quietly(resource: Any) -> None:
     close = getattr(resource, "close", None)
@@ -68,11 +71,19 @@ def call_cancellable(cancel: threading.Event, call: Callable[[], T]) -> T:
     return outcome["value"]
 
 
-def iterate_cancellable(cancel: threading.Event, stream: Iterable[T]) -> Iterator[T]:
+def iterate_cancellable(
+    cancel: threading.Event,
+    stream: Iterable[T],
+    due_in: Callable[[], float | None] | None = None,
+) -> Iterator[T]:
     """Yield the chunks of ``stream``, raising ``RunCancelled`` as soon as ``cancel`` is set.
 
     The stream is read on a daemon thread. On cancellation the stream is
     closed from the caller's thread, which makes a blocked read fail there.
+
+    ``due_in`` says how many seconds the caller can hold back what it has not shown yet (None:
+    nothing is held). A stream that pauses with something held would leave it unseen for the whole
+    pause, so ``IDLE`` is yielded in place of a chunk once that time has run out.
     """
     chunks: queue.Queue[tuple[str, Any]] = queue.Queue()
     stop = threading.Event()
@@ -94,11 +105,14 @@ def iterate_cancellable(cancel: threading.Event, stream: Iterable[T]) -> Iterato
     threading.Thread(target=pump, daemon=True, name="kvist-model-stream").start()
     try:
         while True:
+            wait = None if due_in is None else due_in()
             try:
-                kind, payload = chunks.get(timeout=_POLL_SECONDS)
+                kind, payload = chunks.get(timeout=_POLL_SECONDS if wait is None else min(wait, _POLL_SECONDS))
             except queue.Empty:
                 if cancel.is_set():
                     raise RunCancelled from None
+                if wait is not None:
+                    yield IDLE  # type: ignore[misc]
                 continue
             if kind == "end":
                 if cancel.is_set():

@@ -481,3 +481,30 @@ def test_stop_frees_a_loop_blocked_on_a_request_that_never_answers():
         assert time.monotonic() - started < 1.0
     finally:
         release.set()
+
+
+def test_a_silent_stream_yields_idle_once_the_caller_is_due():
+    import threading
+
+    from kernel.agent.cancellable_call import IDLE, iterate_cancellable
+
+    release = threading.Event()
+
+    class PausedStream:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if release.wait(5):
+                raise StopIteration
+            raise AssertionError("the stream was never released")
+
+        def close(self):
+            release.set()
+
+    seen = []
+    for item in iterate_cancellable(threading.Event(), PausedStream(), due_in=lambda: 0.0):
+        seen.append(item)
+        release.set()
+
+    assert seen and seen[0] is IDLE
