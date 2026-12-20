@@ -325,44 +325,18 @@ textarea.input { min-height: 112px; resize: vertical; line-height: 1.5; }
   padding: var(--s-5);
 }
 .modal > * + * { margin-top: var(--s-4); }
-.modal:has(.pay) { max-width: 46em; }
+.modal:has(.pay) { max-width: 53em; }
 
 /* -- payment picker --------------------------------------------------------- */
 
 .pay { display: grid; gap: var(--s-5); }
-@media (min-width: 720px) { .pay { grid-template-columns: 3fr 2fr; } }
-.pay-methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(8em, 1fr)); gap: var(--s-2); }
-.pay-tile {
-  display: grid;
-  justify-items: center;
-  gap: var(--s-1);
-  padding: var(--s-3) var(--s-2);
-  font: inherit;
-  color: var(--tx);
-  text-align: center;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  cursor: pointer;
-}
-.pay-tile small { font-size: var(--t-13); color: var(--faint); }
-.pay-tile[aria-checked="true"] { border-color: var(--tx); }
-@media (hover: hover) and (pointer: fine) { .pay-tile:hover { border-color: var(--line-2); } .pay-tile[aria-checked="true"]:hover { border-color: var(--tx); } }
-/* The plate is white in both themes: brand logos are drawn for a light ground. */
-.pay-plate {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s-2);
-  box-sizing: border-box;
-  width: 100%;
-  height: 3.1em;
-  padding: var(--s-1) var(--s-3);
-  background: #fff;
-  border-radius: var(--r-2);
-}
-.pay-plate svg { height: 100%; width: auto; min-width: 0; max-width: 100%; }
-.pay-plate b { color: #0b0f14; letter-spacing: var(--track-1); }
+@media (min-width: 720px) { .pay { grid-template-columns: 1.4fr 1fr; } }
+.pay-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 20px; }
+.pay-header h2 { margin: 0; }
+.pay-close { color: var(--tx); background: var(--panel-2); border: 1px solid var(--line); border-radius: 50%; width: 34px; height: 34px; font-size: 22px; cursor: pointer; }
+.pay-total .hint { text-align: center; font-size: var(--t-13); }
+.pay-total > :empty { display: none; }
+.pay-rows span:last-child { text-align: right; }
 .pay-warning { font-size: var(--t-14); }
 .pay-warning[hidden] { display: none; }
 .pay-total { padding: var(--s-4); background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-2); }

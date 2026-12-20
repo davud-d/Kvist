@@ -5,15 +5,13 @@ import { account, refresh, walletToUse } from "../account.js";
 import { post } from "../api.js";
 import { h, icon } from "../dom.js";
 import { money } from "../format.js";
-import { t } from "../i18n.js";
+import { lang, t } from "../i18n.js";
 import * as native from "../native.js";
+import { paymentPicker } from "../paymentpicker.js";
 import { keySheet } from "./key.js";
 import { paymentProblem } from "../rules.js";
 import { openSheet, toast } from "../sheet.js";
 import { walletButton } from "../walletbutton.js";
-
-// Platega's methods as the person knows them (the server lists which of them it offers).
-const METHODS = { 2: "method sbp", 3: "method erip", 11: "method card", 12: "method intl", 13: "method crypto", 14: "method sber" };
 
 const planName = (id) => t(`plan ${id}`);
 const hoursLabel = (hours) => t("n hours", { n: hours });
@@ -33,7 +31,10 @@ function whatYouGet(kind) {
 /** The wallet price when the server offers a wallet here, else the card price the other methods charge. */
 function priceOf(kind) {
   const wallet = account.wallet;
-  if (wallet?.enabled && wallet.prices?.[kind]) return money(wallet.prices[kind], wallet.currency);
+  if (walletToUse() && wallet.prices?.[kind]) return money(wallet.prices[kind], wallet.currency);
+  const { finik, charge } = account.billing;
+  const provider = finik?.prices?.[kind] ? finik : charge;
+  if (provider?.prices?.[kind]) return money(provider.prices[kind], provider.currency);
   const packs = { hours: account.billing.hour_pack, searches: account.billing.search_pack };
   const plan = packs[kind] ?? account.billing.plans.find((p) => p.id === kind);
   return money(plan.price_usd, "USD");
@@ -113,11 +114,30 @@ function otherWays(kind, say, closeAll) {
   const finik = account.billing?.finik;
   if (!charge && !freedom && !finik) return null;
   const rows = [];
-  if (finik?.prices?.[kind]) {
-    rows.push(h("button", { class: "row", type: "button",
-      onclick: () => payOnPage("/api/finik/checkout", { plan: kind, mobile: true }, kind, say, closeAll) },
-      icon("card", 20), h("span", { class: "row-main" }, t("method finik")),
-      h("span", { class: "row-end" }, money(finik.prices[kind], finik.currency))));
+  if (finik?.prices?.[kind] || charge?.prices?.[kind]) {
+    let chosen;
+    const go = h("button", { class: "btn primary wide", type: "button" });
+    const picker = paymentPicker(h, account.billing, kind, lang.current, (offer) => {
+      chosen = offer?.id;
+      say("");
+      go.disabled = !offer;
+      go.textContent = offer ? t("pay amount", { amount: money(offer.price, offer.currency) }) : t("pay unavailable");
+    });
+    go.addEventListener("click", async () => {
+      picker.inert = true;
+      go.disabled = true;
+      try {
+        if (chosen === "finik") {
+          await payOnPage("/api/finik/checkout", { plan: kind, mobile: true }, kind, say, closeAll);
+        } else {
+          await payOnPage("/api/billing/checkout", { plan: kind, method: chosen }, kind, say, closeAll);
+        }
+      } finally {
+        picker.inert = false;
+        go.disabled = false;
+      }
+    });
+    rows.push(picker, go);
   }
   // The search pack is optional on a server: offered only where its price is set.
   if (freedom && (kind !== "searches" || freedom.prices?.searches)) {
@@ -127,15 +147,7 @@ function otherWays(kind, say, closeAll) {
       h("span", { class: "row-main" }, t("method freedom")),
       freedom.prices?.[kind] ? h("span", { class: "row-end" }, money(freedom.prices[kind], freedom.currency)) : null));
   }
-  for (const method of charge?.methods ?? []) {
-    const price = charge.prices?.[kind];
-    if (kind === "searches" && !price) break;
-    rows.push(h("button", { class: "row", type: "button", onclick: () => payOnPage("/api/billing/checkout", { plan: kind, method }, kind, say, closeAll) },
-      icon("card", 20),
-      h("span", { class: "row-main" }, t(METHODS[method] ?? "method card")),
-      price ? h("span", { class: "row-end" }, money(price, charge.currency)) : null));
-  }
-  return h("div", { class: "ways" }, h("div", { class: "ways-label" }, account.wallets.length ? t("pay another way") : t("pay with")), rows);
+  return rows.length ? h("div", { class: "payment-options" }, rows) : null;
 }
 
 function devSkip(kind, closeAll) {
@@ -162,7 +174,8 @@ export function paySheet(kind, parent) {
     title: { hours: t("buy hours"), searches: t("buy searches") }[kind] ?? t("plan named", { name: planName(kind) }),
     build: (close) => [
       h("div", { class: "pay-summary" },
-        h("div", { class: "pay-price" }, priceOf(kind)),
+        walletToUse() || !(account.billing.charge?.prices?.[kind] || account.billing.finik?.prices?.[kind])
+          ? h("div", { class: "pay-price" }, priceOf(kind)) : null,
         h("div", { class: "dim" }, periodOf(kind)),
         h("p", { class: "pay-gets" }, whatYouGet(kind))),
       payRows(kind, () => {

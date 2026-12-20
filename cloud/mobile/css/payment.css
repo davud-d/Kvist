@@ -1,0 +1,31 @@
+.pay-toolbar, .pay-countries, .pay-countries button, .pay-plate {
+  display: flex; align-items: center; justify-content: center;
+}
+.pay-toolbar { justify-content: space-between; gap: 8px; margin-bottom: 14px; color: var(--faint, var(--text2)); font-size: 13px; }
+.pay-countries { padding: 3px; background: #101012; border: 1px solid #38383a; border-radius: 13px; }
+.pay-countries button {
+  gap: 7px; padding: 0 10px; height: 36px; border: 1px solid transparent; border-radius: 9px;
+  background: transparent; color: #b1b1b7; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.pay-countries svg { width: 29px; border-radius: 4px; box-shadow: 0 0 0 1px #ffffff38; }
+.pay-countries button[aria-pressed=true] { color: white; background: #313134; border-color: #606064; }
+.pay-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pay-tile {
+  display: grid; justify-items: center; align-content: center; gap: 6px; padding: 16px 4px;
+  color: var(--tx, var(--text)); background: var(--panel-2, var(--s2)); font: inherit; font-weight: 500;
+  border: 1px solid var(--line); border-radius: 15px; cursor: pointer; overflow-wrap: anywhere;
+}
+.pay-tile small { color: var(--faint, var(--text2)); font-size: 12px; font-weight: 400; }
+.pay-tile[aria-pressed=true] { border-color: currentColor; }
+.pay-picker button:disabled { opacity: .6; cursor: default; }
+.pay-picker button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+@media (hover:hover) { .pay-picker button:enabled[aria-pressed=false]:hover { border-color: #888; } }
+.pay-plate { gap: 6px; width: fit-content; max-width: 95%; min-width: 66px; height: 44px; padding: 7px 12px; background: white; border-radius: 12px; color: #101012; }
+.pay-plate svg { height: 100%; width: auto; min-width: 0; max-width: 100%; }
+.pay-plate b { font-size: 18px; letter-spacing: -.04em; }
+@media (max-width: 400px) { .pay-countries button { padding-inline: 6px; gap: 4px; } }
+[data-method="finik"] .pay-plate b { display: flex; align-items: center; gap: 6px; }
+[data-method="finik"] .pay-plate b::before {
+  content: ""; width: 22px; height: 22px; border-radius: 50%;
+  background: repeating-linear-gradient(135deg, #101012 0 3px, transparent 3px 4.5px);
+}

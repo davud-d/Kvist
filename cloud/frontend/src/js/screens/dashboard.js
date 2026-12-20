@@ -63,7 +63,6 @@ function hoursCard(view, config, refresh, announce, forecast) {
     buy.disabled = true;
     try {
       if (config.enabled) {
-        // Billing on: the one-off hour pack is paid on Platega's page, and this page is where it returns to.
         choosePayment(config, "hours");
         buy.disabled = false;
       } else {
@@ -96,7 +95,7 @@ function searchCard(usage, config, refresh, announce) {
   if (!usage.enabled) return null;
   const out = (usage.day === 0 || usage.week === 0) && usage.bought === 0;
   // Billing on, but the pack has no price for these payments yet: no button that cannot work.
-  const sold = config.dev || (config.enabled && config.charge.prices.searches);
+  const sold = config.dev || (config.enabled && (config.finik?.prices.searches || config.charge.prices.searches));
   const buy = h("button.btn", { type: "button", text: t("dashboard.buySearches", { n: usage.pack.searches,
     p: chargeLabel(config, "searches", usage.pack.price_usd) }) });
   buy.addEventListener("click", async () => {

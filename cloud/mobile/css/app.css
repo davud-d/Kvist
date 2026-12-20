@@ -458,3 +458,4 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 .file-save { flex: none; margin-right: -12px; color: var(--text2); }
 .file-save.busy, .files-all.busy { opacity: .45; }
 .files-all { align-self: flex-start; min-height: 44px; padding: 0; background: none; color: var(--text2); font-weight: 400; }
+.payment-options { display: grid; gap: 16px; }
