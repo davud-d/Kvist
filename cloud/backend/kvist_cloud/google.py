@@ -16,6 +16,7 @@ from itsdangerous import BadSignature
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import regions
 from .auth import (
     OAUTH_MAX_AGE,
     _serializer,
@@ -272,6 +273,7 @@ async def callback(
 
         user = google_user(db, request, info)
         upgrade_preview(db, user)
+        regions.record_login(db, request, user.id)
         hook = request.app.state.on_signed_in
         if hook:
             await hook(request, db, user, "")

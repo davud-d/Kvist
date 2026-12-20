@@ -35,6 +35,7 @@ class StripeFake:
         self.requests: list[httpx.Request] = []
         self.replays: dict[str, dict] = {}
         self.tamper: dict = {}
+        self.card_country = ""
         self.cards = {"tok_goodGooglePayToken01": "succeeded", "tok_appleMadeToken0001": "succeeded",
                       "tok_declinedToken0001": "declined", "tok_needsActionToken1": "requires_action"}
 
@@ -53,7 +54,7 @@ class StripeFake:
             key = request.headers["Idempotency-Key"]
             if key in self.replays:
                 return httpx.Response(self.replays[key]["code"], json=self.replays[key]["body"])
-            reply = self._create(form)
+            reply = self._create(form, form.get("expand[]", ""))
             self.replays[key] = reply
             return httpx.Response(reply["code"], json=reply["body"])
         if path.endswith("/cancel") and request.method == "POST":
@@ -64,10 +65,18 @@ class StripeFake:
             intent = self.intents.get(path.rsplit("/", 1)[1])
             if intent is None:
                 return httpx.Response(404, json={"error": {"type": "invalid_request_error"}})
-            return httpx.Response(200, json=intent | self.tamper)
+            return httpx.Response(200, json=self._report(intent, request.url.params.get_list("expand[]")))
         raise AssertionError(f"unexpected Stripe request: {request.method} {path}")
 
-    def _create(self, form: dict[str, str]) -> dict:
+    def _report(self, intent: dict, expand: list[str]) -> dict:
+        """What a PaymentIntent says: the charge (with the card's country) only when it was asked to be expanded."""
+        report = intent | self.tamper
+        if self.card_country and "latest_charge" not in self.tamper:
+            charge = {"id": "ch_1", "payment_method_details": {"card": {"country": self.card_country}}}
+            report["latest_charge"] = charge if "latest_charge" in expand else "ch_1"
+        return report
+
+    def _create(self, form: dict[str, str], expand: str = "") -> dict:
         assert form["confirm"] == "true" and form["payment_method_data[type]"] == "card"
         assert form["automatic_payment_methods[allow_redirects]"] == "never"
         outcome = self.cards[form["payment_method_data[card][token]"]]
@@ -80,7 +89,7 @@ class StripeFake:
                   "amount_received": amount if outcome == "succeeded" else 0, "status": outcome,
                   "metadata": {"checkout": form["metadata[checkout]"], "user_id": form["metadata[user_id]"]}}
         self.intents[identity] = intent
-        return {"code": 200, "body": intent | self.tamper}
+        return {"code": 200, "body": self._report(intent, [expand])}
 
     def paid(self) -> list[httpx.Request]:
         return [r for r in self.requests if r.url.path == "/v1/payment_intents" and r.method == "POST"]

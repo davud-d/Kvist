@@ -37,6 +37,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import regions
 from .auth import _serializer, app_http_client, cancel_pending_deletion, request_locale, safe_next, set_session
 from .config import AppleSettings, Settings
 from .db import get_db
@@ -212,6 +213,7 @@ async def _signed_in(request: Request, db: Session, user: User, apple: AppleSett
     token = await _refresh_token(request.app, apple, code, client_id, redirect_uri) if code else ""
     if token:
         user.apple_token_enc = request.app.state.vault.encrypt(json.dumps({"c": client_id, "t": token}))
+    regions.record_login(db, request, user.id)
     hook = request.app.state.on_signed_in
     if hook is not None:
         await hook(request, db, user, "")

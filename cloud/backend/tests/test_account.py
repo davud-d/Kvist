@@ -10,11 +10,14 @@ from sqlalchemy import func, select
 from kvist_cloud import account
 from kvist_cloud.db import session_scope, utcnow
 from kvist_cloud.models import (
+    ApiKey,
     LedgerEntry,
     Machine,
     MachineStatus,
+    ModelCall,
     Notification,
     Project,
+    RegionSignal,
     Subscription,
     Task,
     TaskEvent,
@@ -34,6 +37,9 @@ def _with_work(client) -> None:
         db.add(task)
         db.flush()
         db.add(TaskEvent(task_id=task.id, seq=1, type="text", payload={"text": "secret"}))
+        db.add(ApiKey(user_id=1, prefix="kvk_abcd", key_hash="h" * 64))
+        db.add(RegionSignal(user_id=1, kind="ip", country="KZ", source="login"))
+        db.add(ModelCall(user_id=1, model_id="m", vendor="deepseek", client_ip="8.8.8.8", prefix_hash="abc123"))
 
 
 def _ask(client):
@@ -106,6 +112,10 @@ def test_after_the_grace_period_the_account_is_erased_but_payments_stay(client_f
         assert db.scalar(select(func.count()).select_from(TaskEvent)) == 0
         assert db.scalar(select(func.count()).select_from(Project)) == 0
         assert db.scalar(select(func.count()).select_from(Notification)) == 0
+        assert db.scalar(select(func.count()).select_from(ApiKey)) == 0
+        assert db.scalar(select(func.count()).select_from(RegionSignal)) == 0
+        call = db.scalar(select(ModelCall))
+        assert (call.client_ip, call.prefix_hash, call.vendor) == ("", "", "deepseek")
         assert db.scalar(select(Machine)).status == MachineStatus.DELETED
         assert db.scalar(select(func.count()).select_from(LedgerEntry)) > 0
 

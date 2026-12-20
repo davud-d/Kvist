@@ -136,15 +136,19 @@ def apple_request(wallet: WalletSettings, checkout: BillingCheckout) -> dict[str
 # -- talking to Stripe ------------------------------------------------------------------------------------
 
 
+# Without this Stripe answers latest_charge as a bare id and the card's country (a region signal) never arrives.
+EXPAND_CHARGE = {"expand[]": "latest_charge"}
+
+
 async def stripe_request(app: FastAPI, method: str, path: str, *, key: str, data: dict[str, str] | None = None,
-                         idempotency_key: str = "") -> dict:
+                         params: dict[str, str] | None = None, idempotency_key: str = "") -> dict:
     wallet: WalletSettings = app.state.settings.wallet
     headers = {"Authorization": f"Bearer {key}"}
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
     try:
         async with app_http_client(app) as client:
-            response = await client.request(method, wallet.base_url + path, headers=headers, data=data)
+            response = await client.request(method, wallet.base_url + path, headers=headers, data=data, params=params)
     except httpx.HTTPError as error:
         log.warning("stripe %s failed: %s", method, type(error).__name__)
         raise _unavailable() from error
@@ -258,7 +262,7 @@ async def sync_intent(app: FastAPI, intent_id: str, token: object = None) -> Non
         log.info("wallet: notification for a payment this server has no checkout for")
         return
     intent = await stripe_request(app, "GET", f"/v1/payment_intents/{intent_id}",
-                                  key=app.state.settings.wallet.stripe_secret_key)
+                                  key=app.state.settings.wallet.stripe_secret_key, params=EXPAND_CHARGE)
     with session_scope(app.state.session_factory) as db:
         checkout = db.get(BillingCheckout, known)
         lock_account(db, checkout.user_id)
@@ -369,7 +373,7 @@ async def wallet_pay(payload: WalletPayIn, request: Request, user: User = Depend
                 "payment_method_data[type]": "card", "payment_method_data[card][token]": card,
                 "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never",
                 "metadata[checkout]": token, "metadata[user_id]": str(user.id),
-                "description": f"Kvist Cloud: {label_of(kind)}",
+                "description": f"Kvist Cloud: {label_of(kind)}", **EXPAND_CHARGE,
             })
     except ApiError as error:
         if error.status == 402:

@@ -30,16 +30,19 @@ from .db import get_db, lock_account, session_scope, utcnow
 from .exports import archive_path
 from .machines import _gone_at_provider, provider_of, put_to_sleep, spawn
 from .models import (
+    ApiKey,
     ChatGPTLogin,
     Dispute,
     Export,
     FunnelEvent,
     Machine,
     MachineStatus,
+    ModelCall,
     ModelKey,
     Notification,
     Outbox,
     Project,
+    RegionSignal,
     SearchUse,
     Subscription,
     SubscriptionStatus,
@@ -125,8 +128,10 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
         pending_command=False, resume_requested=False, held_messages=[]))
     for export_id in db.scalars(select(Export.id).where(Export.user_id == user_id)):
         archive_path(app, export_id).unlink(missing_ok=True)
-    for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey):
+    for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey, ApiKey, RegionSignal):
         db.execute(delete(table).where(table.user_id == user_id))
+    # The calls stay for the vendors' bills; the address and the prompt fingerprint were the person's own.
+    db.execute(update(ModelCall).where(ModelCall.user_id == user_id).values(client_ip="", prefix_hash=""))
     db.execute(update(Dispute).where(Dispute.user_id == user_id).values(message="", resolution=""))
     db.execute(update(FunnelEvent).where(FunnelEvent.user_id == user_id).values(user_id=None))
     db.execute(update(Machine).where(Machine.user_id == user_id)

@@ -375,7 +375,7 @@ async def github_callback(
     if github_token:
         # Encrypted at rest; used only for GitHub listing and authenticated clones.
         user.github_token_enc = request.app.state.vault.encrypt(github_token)
-    regions.record_ip(db, request.app.state, user.id, request.client.host if request.client else "", "login", utcnow())
+    regions.record_login(db, request, user.id)
     hook: Callable[[Request, Session, User, str], Awaitable[None]] | None = request.app.state.on_signed_in
     if hook is not None:
         await hook(request, db, user, github_token)

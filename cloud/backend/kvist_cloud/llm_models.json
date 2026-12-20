@@ -16,7 +16,7 @@
   "models": [
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -35,7 +35,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -54,7 +54,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -73,7 +73,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -92,7 +92,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -111,7 +111,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -130,7 +130,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 256000,
@@ -149,7 +149,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 128000,
       "context_cap": 100000,
@@ -176,7 +176,7 @@
     },
     {
       "vendor": "anthropic",
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "max_output": 64000,
       "context_cap": 200000,
@@ -201,7 +201,7 @@
       "fast_model": "deepseek-flash",
       "context_cap": 256000,
       "max_output": 128000,
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "prices": {
         "input": 0.3,
@@ -220,7 +220,7 @@
       "fast_model": "deepseek-flash",
       "context_cap": 256000,
       "max_output": 128000,
-      "sdk": true,
+      "sdk": false,
       "enabled": true,
       "prices": {
         "input": 1.32,

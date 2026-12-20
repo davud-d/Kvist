@@ -29,6 +29,7 @@ from fastapi.responses import RedirectResponse, Response
 from itsdangerous import BadSignature
 from sqlalchemy.orm import Session
 
+from . import regions
 from .auth import _serializer, ban_active, optional_user, safe_next, set_ide_session, set_session
 from .config import Settings
 from .db import get_db
@@ -90,6 +91,8 @@ def exchange(request: Request, code: str = "", nonce: str = "", next: str = "/m/
     if (user is None or user.session_version != data.get("v") or ban_active(user)
             or not secrets.compare_digest(str(data.get("n", "")).encode(), nonce.encode())):
         raise ApiError(400, "bad_code", "The sign-in expired, start again. / Вход устарел, начните заново.")
+    regions.record_login(db, request, user.id)
+    db.commit()
     response = RedirectResponse(safe_next(next, "/m/"), status_code=302)
     if data.get("ide"):
         set_ide_session(response, settings, user)

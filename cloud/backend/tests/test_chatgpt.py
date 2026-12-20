@@ -394,6 +394,7 @@ def test_signing_in_makes_chatgpt_the_model_and_drops_the_key(client, openai):
     with session_scope(client.app.state.session_factory) as db:
         user = db.get(User, 1)
         user.model_provider, user.model_key_enc, user.model_key_last4 = "deepseek", "x", "abcd"
+        make_subscription(db, user)
     connect(client, openai)
     summary = client.get("/api/model-key").json()
     assert (summary["provider"], summary["set"], summary["last4"]) == ("chatgpt", True, "")

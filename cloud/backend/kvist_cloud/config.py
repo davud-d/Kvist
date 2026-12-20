@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
 import re
 import shlex
@@ -22,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 CLOUD_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = CLOUD_ROOT.parent
+log = logging.getLogger("kvist_cloud.config")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 ENV_FILE_NAME = ".env"
 # Platega's PaymentMethodInt: 2 SBP QR, 3 ERIP, 11 card acquiring, 12 international, 13 crypto, 14 Sberpay.
@@ -484,6 +486,22 @@ def _apple(env: Mapping[str, str]) -> AppleSettings | None:
                          services_id=env.get("APPLE_SERVICES_ID", "").strip())
 
 
+def warn_if_task_networks_unset(settings: Settings) -> bool:
+    """A public server whose built-in models are on but whose task networks are still the private default.
+
+    The runners' tokens are only honoured from ``llm_task_networks``; on a public host the VMs reach us from their
+    host's public egress address, so the private default would refuse every built-in model call.
+    """
+    host = urlparse(settings.public_url).hostname or ""
+    configured = bool(settings.anthropic_api_key or settings.deepseek_api_key)
+    if not configured or host in LOOPBACK_HOSTS or settings.llm_task_networks != DEFAULT_LLM_TASK_NETWORKS:
+        return False
+    log.warning("built-in models are configured but KVIST_CLOUD_LLM_TASK_NETWORKS is still the private-only default "
+                "while PUBLIC_URL is public: tasks will be refused at /gateway/llm. Set it to the VM hosts' egress "
+                "addresses (see docs/DEPLOY.md)")
+    return True
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = _environment() if env is None else env
     data_dir = Path(env.get("KVIST_CLOUD_DATA_DIR", "") or CLOUD_ROOT / ".cloud-data").resolve()
@@ -506,7 +524,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     admins = frozenset(
         login.strip().lower() for login in env.get("ADMIN_GITHUB_LOGINS", "").split(",") if login.strip()
     )
-    return Settings(
+    settings = Settings(
         data_dir=data_dir,
         database_url=env.get("DATABASE_URL", "") or f"sqlite:///{data_dir / 'cloud.db'}",
         public_url=public_url,
@@ -555,3 +573,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         geoip_db_path=env.get("KVIST_CLOUD_GEOIP_DB", "").strip(),
         frontend_dist=Path(env.get("FRONTEND_DIST", "") or CLOUD_ROOT / "frontend" / "dist"),
     )
+    warn_if_task_networks_unset(settings)
+    return settings
