@@ -197,6 +197,8 @@ pub struct App {
     /// The slash menu's chosen row (clamped to the list; reset by every edit).
     pick: usize,
     mentions: Vec<String>,
+    /// Plugin problems already shown: a second manifest (behind the native gateway) repeats them.
+    plugin_problems_shown: Vec<String>,
     paths: crate::mentions::Paths,
     /// 0 while the slash menu is closed, 1 once it has opened.
     pub menu_in: Tween,
@@ -311,6 +313,7 @@ impl App {
             draft: String::new(),
             pick: 0,
             mentions: Vec::new(),
+            plugin_problems_shown: Vec::new(),
             paths: Default::default(),
             menu_in: Tween::settled(0.0),
             last_typed: now,
@@ -1002,7 +1005,12 @@ impl App {
         slash::set_core(&core);
         let plugins: Vec<(String, String)> = list("plugin_commands").iter().map(|entry| (field(entry, "name"), field(entry, "description"))).collect();
         slash::set_plugins(&plugins);
-        let problems: Vec<String> = list("plugin_problems").iter().filter_map(|problem| problem.as_str().map(str::to_string)).collect();
+        let problems: Vec<String> = list("plugin_problems")
+            .iter()
+            .filter_map(|problem| problem.as_str().map(str::to_string))
+            .filter(|problem| !self.plugin_problems_shown.contains(problem))
+            .collect();
+        self.plugin_problems_shown.extend(problems.iter().cloned());
         if !problems.is_empty() {
             self.notify(format!("{}: {}", strings().plugin_skipped, problems.join("; ")), true, now);
         }
@@ -2686,6 +2694,25 @@ mod tests {
         // The core re-sends what is still open when this frontend takes over.
         app.on_core(&json!({"type": "input_request", "request_id": "r", "kind": "confirm", "title": "Run it?"}), now);
         assert!(matches!(app.modal, Some(Modal::Ask(Some(_)))));
+    }
+
+    /// Behind the native gateway the core's own `hello` and `manifest` can follow the early ones (docs/UI_API.md).
+    #[test]
+    fn a_second_hello_and_manifest_are_applied_again_and_touch_nothing_else() {
+        let mut app = app();
+        let now = Instant::now();
+        app.on_core(&json!({"type": "hello", "protocol_version": 1, "provider": "p", "models": {"fast": "m"}, "session": "s"}), now);
+        app.on_core(&json!({"type": "manifest", "plugin_problems": ["a: broken"]}), now);
+        assert!(app.toast.is_some());
+        app.toast = None;
+        app.input = "half-typed".to_string();
+        app.on_core(&json!({"type": "hello", "protocol_version": 1, "provider": "q", "models": {"fast": "n"}, "session": "s"}), now);
+        app.on_core(&json!({"type": "manifest", "plugin_problems": ["a: broken"]}), now);
+        assert_eq!((app.agent.provider.as_str(), app.agent.fast.as_str()), ("q", "n"));
+        assert_eq!(app.input, "half-typed");
+        assert!(app.toast.is_none(), "the same plugin problem is not shown twice");
+        app.on_core(&json!({"type": "manifest", "plugin_problems": ["a: broken", "b: broken"]}), now);
+        assert!(app.toast.as_ref().is_some_and(|toast| toast.text.contains("b: broken") && !toast.text.contains("a: broken")));
     }
 
     #[test]
