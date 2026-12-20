@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """WebSocket for runners. The machine dials out; it never accepts a connection.
 
-Runner → server: hello, heartbeat, event, task_reason, task_exit, export_done.
-Server → runner: start_task, input_response, control, export, chatgpt_access.
+Runner → server: hello, heartbeat, event, task_reason, task_exit, export_done, upload_done.
+Server → runner: start_task, input_response, control, export, chatgpt_access, upload_chunk.
 """
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from . import (
     search,
     tasks,
     updates,
+    uploads,
 )
 from .chatgpt import ChatGPTError
 from .db import lock_account, session_scope, utcnow
@@ -65,6 +66,10 @@ class Gateway:
         # The ChatGPT access token each machine was last given, so only a changed one is sent again.
         self.lent: dict[int, str] = {}
         self.probes: dict[int, tuple[str, asyncio.Event]] = {}
+        # What each connected runner says it can do (hello "features"); an old runner says nothing.
+        self.features: dict[int, frozenset[str]] = {}
+        # Uploads waiting for a runner's acknowledgement: upload id -> (machine id, future).
+        self.upload_waiters: dict[str, tuple[int, asyncio.Future]] = {}
 
     async def responsive(self, machine_id: int) -> bool:
         nonce, reply = secrets.token_hex(12), asyncio.Event()
@@ -90,6 +95,10 @@ class Gateway:
         if self.sockets.get(machine_id) is socket:
             del self.sockets[machine_id]
             self.lent.pop(machine_id, None)
+            self.features.pop(machine_id, None)
+            for owner, waiter in self.upload_waiters.values():
+                if owner == machine_id and not waiter.done():
+                    waiter.set_result({"ok": False, "error": "disconnected"})
             return True
         return False
 
@@ -332,6 +341,9 @@ def _on_disconnect(app: FastAPI, machine_id: int) -> None:
 
 
 async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
+    features = message.get("features")
+    app.state.gateway.features[machine_id] = frozenset(
+        item for item in features if isinstance(item, str)) if isinstance(features, list) else frozenset()
     known = {int(item.get("task_id", 0)) for item in message.get("tasks") or [] if isinstance(item, dict)}
     with session_scope(app.state.session_factory) as db:
         lost = db.scalars(
@@ -518,6 +530,8 @@ async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
         await limits.admit_queued(app, machine_id)
     elif kind == "export_done":
         exports.on_export_done(app, machine_id, message)
+    elif kind == "upload_done":
+        uploads.on_upload_done(app, machine_id, message)
     elif kind == "update_ready":
         await updates.on_ready(app, machine_id, message)
     elif kind == "update_failed":
