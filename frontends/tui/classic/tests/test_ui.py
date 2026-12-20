@@ -751,6 +751,19 @@ def test_classic_ui_prints_a_batch_text_once_above_its_calls(capsys):
     assert capsys.readouterr().out.splitlines() == ["» Читаю оба файла"]
 
 
+def test_classic_ui_verbose_header_shows_the_persons_label_not_the_internal_name(capsys):
+    from kernel.tests.conftest import make_command
+
+    ui = AgentUI(console=Console(force_terminal=False), verbose=True)
+    command = make_command("replace_in_file", {"path": "a.py", "old_text": "a", "new_text": "b"})
+    command.action.description = "Edit a.py"
+    ui.print_step_header(1, command)
+
+    out = capsys.readouterr().out
+    assert "Action: Edit a.py" in out
+    assert "replace_in_file" not in out
+
+
 def test_classic_ui_prints_an_aside_whole_and_only_when_it_ends(capsys):
     ui = AgentUI(console=Console(force_terminal=False), verbose=False)
 

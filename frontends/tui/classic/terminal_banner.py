@@ -616,10 +616,8 @@ class TerminalBannerUI:
             print(f"Thought for {reasoning_seconds:.0f}s")
         if command.text:
             print(f"Message: {sanitize_display_text(str(command.text))}")
-        print(
-            f"Action: {command.action.type} "
-            f"{redact_value(command.action.args)}"
-        )
+        # The core's label is the person's card in words ("Edit a.py"), never the action's internal name.
+        print(f"Action: {sanitize_display_text(str(redact_value(command.action.description)))}")
 
     def _say_batch_text(self, command: Any) -> None:
         """The response's words, once per batch, above the calls they introduce."""

@@ -14,7 +14,10 @@ from types import SimpleNamespace
 import pytest
 from acp import helpers, schema
 
-from acp_events import AcpEventTranslator, action_tool_kind
+from acp_events import AcpEventTranslator, acp_tool_kind
+
+
+TERMINAL = {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}}
 
 
 def event(type: str, **fields) -> SimpleNamespace:
@@ -24,7 +27,7 @@ def event(type: str, **fields) -> SimpleNamespace:
 
 @pytest.fixture
 def translator() -> AcpEventTranslator:
-    t = AcpEventTranslator()
+    t = AcpEventTranslator(language="en")
     t.workspace_root = "/ws"
     t.begin_turn()
     return t
@@ -162,7 +165,7 @@ def test_step_opens_a_tool_call_named_by_call_id(translator):
             call_id="c1",
             action_type="run_shell",
             action_args={"command": "ls"},
-            action_description="list files",
+            purpose="list files",
         )
     )
 
@@ -170,7 +173,8 @@ def test_step_opens_a_tool_call_named_by_call_id(translator):
     assert updates[0].update.tool_call_id == "c1"
     assert updates[0].update.kind == "execute"
     assert updates[0].update.status == "in_progress"
-    assert updates[0].update.title == "list files"
+    assert updates[0].update.title == "Terminal ls"
+    assert updates[0].update.raw_input == {"command": "ls"}
 
 
 def test_parallel_calls_are_correlated_by_call_id(translator):
@@ -181,7 +185,7 @@ def test_parallel_calls_are_correlated_by_call_id(translator):
         event("step", step=2, call_id="b", action_type="write_file", action_args={"path": "y"})
     )
 
-    first = translator.translate(event("action_result", step=1, call_id="a", ok=True, summary="ok"))
+    first = translator.translate(event("action_result", step=1, call_id="a", ok=True, summary="ok", tool=TERMINAL))
 
     assert first[0].update.tool_call_id == "a"
 
@@ -196,7 +200,7 @@ def test_action_result_marks_failure(translator):
     translator.translate(event("step", step=1, call_id="c", action_type="run_shell", action_args={}))
 
     updates = translator.translate(
-        event("action_result", step=1, call_id="c", ok=False, summary="failed", output="boom")
+        event("action_result", step=1, call_id="c", ok=False, summary="failed", output="boom", tool=TERMINAL)
     )
 
     assert updates[0].update.status == "failed"
@@ -204,7 +208,7 @@ def test_action_result_marks_failure(translator):
 
 def test_action_result_without_a_step_still_opens_the_call(translator):
     updates = translator.translate(
-        event("action_result", step=1, call_id="late", ok=True, summary="ok", output="done")
+        event("action_result", step=1, call_id="late", ok=True, summary="ok", output="done", tool=TERMINAL)
     )
 
     assert updates[0].kind == "tool_call"
@@ -279,7 +283,7 @@ def test_file_locations_are_absolute_inside_the_workspace(translator):
             "action_result",
             step=1,
             call_id="c",
-            action_type="write_file",
+            tool={"kind": "write", "name": {"en": "Write", "ru": "Запись"}},
             ok=True,
             summary="wrote",
             path="src/app.py",
@@ -301,7 +305,7 @@ def test_without_a_workspace_root_a_relative_path_is_not_faked(translator):
             "action_result",
             step=1,
             call_id="c",
-            action_type="write_file",
+            tool={"kind": "write", "name": {"en": "Write", "ru": "Запись"}},
             ok=True,
             summary="wrote",
             path="src/app.py",
@@ -312,20 +316,44 @@ def test_without_a_workspace_root_a_relative_path_is_not_faked(translator):
 
 
 @pytest.mark.parametrize(
-    ("action_type", "kind"),
+    ("tool", "kind"),
     [
-        ("read_file", "read"),
-        ("write_file", "edit"),
-        ("replace_in_file", "edit"),
-        ("search_code", "search"),
-        ("run_shell", "execute"),
-        ("fetch_url", "fetch"),
-        ("delegate_task", "other"),
-        ("final_answer", "other"),
+        ({"kind": "read"}, "read"),
+        ({"kind": "edit"}, "edit"),
+        ({"kind": "write"}, "edit"),
+        ({"kind": "search"}, "search"),
+        ({"kind": "terminal"}, "execute"),
+        ({"kind": "web", "input": {"url": "https://example.com"}}, "fetch"),
+        ({"kind": "web", "input": {"query": "x"}}, "search"),
+        ({"kind": "helper"}, "other"),
+        ({"kind": "brand-new"}, "other"),
     ],
 )
-def test_action_types_map_to_acp_kinds(action_type, kind):
-    assert action_tool_kind(action_type) == kind
+def test_tool_kinds_map_to_acp_kinds(tool, kind):
+    assert acp_tool_kind(tool) == kind
+
+
+def test_a_step_without_a_tool_draws_no_call(translator):
+    updates = translator.translate(
+        event("step", step=1, call_id="c", user_message="Looking", action_type="final_answer", action_args={})
+    )
+
+    assert updates == []
+
+
+def test_a_skill_call_is_titled_skill_name_target(translator):
+    updates = translator.translate(
+        event(
+            "step",
+            step=1,
+            call_id="c",
+            action_type="skill_call",
+            action_args={"skill": "browser", "tool": "open_page", "url": "https://example.com"},
+            view={"skill": {"en": "Browser", "ru": "Браузер"}, "name": {"en": "Open page", "ru": "Открыть страницу"}},
+        )
+    )
+
+    assert updates[0].update.title.startswith("Browser · Open page")
 
 
 # --- Metadata ----------------------------------------------------------------

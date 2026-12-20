@@ -24,40 +24,52 @@ from typing import Any
 
 from acp import helpers, schema
 
+from kernel.protocol.tool_view import present
+from kernel.ssh.messages import ui_language
+
 # Picks the heading language of a proposed plan from the plan text itself; the
 # translator is not told the turn's response language.
 _CYRILLIC = re.compile(r"[Ѐ-ӿ]")
 
-# ACP ToolKind values. Kvist's ActionType set is larger than ACP's, so several
-# actions share a kind; the action name still travels in the tool call title.
-_ACTION_KINDS: dict[str, str] = {
-    "read_file": "read",
-    "read_multiple_files": "read",
-    "write_file": "edit",
-    "append_file": "edit",
-    "replace_in_file": "edit",
-    "delete_file": "delete",
-    "list_dir": "read",
-    "list_tree": "read",
-    "find_files": "search",
-    "search_code": "search",
-    "git_status": "read",
-    "git_diff": "read",
-    "run_shell": "execute",
-    "web_search": "search",
-    "fetch_url": "fetch",
-    "delegate_task": "other",
-    "job_output": "read",
-    "job_stop": "other",
+# ACP ToolKind for each kind of the core's `tool` object (docs/TOOL_VIEW.md); a kind not listed is `other`.
+_TOOL_KINDS: dict[str, str] = {
+    "terminal": "execute",
+    "read": "read",
+    "write": "edit",
+    "edit": "edit",
+    "delete": "delete",
+    "list": "read",
+    "search": "search",
+    "git": "read",
 }
 
 # FinalEvent.outcome values that mean the model refused rather than finished.
 _REFUSAL_OUTCOMES = frozenset({"refused", "refusal"})
 
 
-def action_tool_kind(action_type: str) -> str:
-    """ACP tool kind for a Kvist action type, ``other`` when it has no kind."""
-    return _ACTION_KINDS.get(action_type, "other")
+def acp_tool_kind(tool: dict) -> str:
+    """ACP tool kind for a `tool` object; a web call fetches when it names a URL, else it searches."""
+    if tool.get("kind") == "web":
+        return "fetch" if "url" in (tool.get("input") or {}) else "search"
+    return _TOOL_KINDS.get(str(tool.get("kind")), "other")
+
+
+def tool_title(tool: dict, language: str) -> str:
+    """What the client shows for a call: the skill's name first, then what the call is, then what it touches."""
+    name = (tool.get("name") or {}).get(language) or (tool.get("name") or {}).get("en") or ""
+    skill = (tool.get("skill") or {}).get(language) or (tool.get("skill") or {}).get("en") or ""
+    label = f"{skill} · {name}" if skill else name
+    target = tool.get("target") or ""
+    return f"{label} {target}".strip() or "tool"
+
+
+def _shown(event: Any) -> dict | None:
+    """The event as a frontend gets it (docs/TOOL_VIEW.md); None when the person never sees it.
+
+    The translation takes events as the core journals them, so a dataclass event goes through ``to_dict``.
+    """
+    raw = event.to_dict() if hasattr(event, "to_dict") else dict(vars(event))
+    return present(raw)
 
 
 @dataclass(slots=True)
@@ -102,6 +114,8 @@ class AcpEventTranslator:
     _errors: list[str] = field(default_factory=list)
     # Absolute workspace root for ACP tool-call locations; empty keeps paths raw.
     workspace_root: str = ""
+    # Language of the call labels; Zed tells the agent nothing of its own, so the locale decides.
+    language: str = field(default_factory=ui_language)
 
     # -- turn lifecycle -----------------------------------------------------
 
@@ -275,19 +289,19 @@ class AcpEventTranslator:
         return [AcpUpdate("agent_message_chunk", helpers.update_agent_message(self._text(text)))]
 
     def _on_step(self, event: Any) -> list[AcpUpdate]:
+        shown = _shown(event)
+        tool = shown.get("tool") if shown else None
+        if not tool:
+            return []
         call_id = self._tool_call_id(event)
-        kind = action_tool_kind(getattr(event, "action_type", "") or "")
-        title = self._tool_title(event)
-        args = getattr(event, "action_args", None)
-        raw_input = dict(args) if isinstance(args, dict) else None
-        locations = self._locations(getattr(event, "action_args", None))
+        raw_input = tool.get("input") or None
         self._tools.add(call_id)
         start = helpers.start_tool_call(
             call_id,
-            title=title,
-            kind=kind,  # type: ignore[arg-type]
+            title=tool_title(tool, self.language),
+            kind=acp_tool_kind(tool),  # type: ignore[arg-type]
             status="in_progress",  # type: ignore[arg-type]
-            locations=locations,
+            locations=self._locations(raw_input),
             raw_input=raw_input,
         )
         return [AcpUpdate("tool_call", start)]
@@ -323,11 +337,15 @@ class AcpEventTranslator:
         ]
 
     def _on_action_result(self, event: Any) -> list[AcpUpdate]:
+        shown = _shown(event)
+        tool = shown.get("tool") if shown else None
+        if not tool:
+            return []
         call_id = self._tool_call_id(event)
         body = str(getattr(event, "output", "") or "")
         suffix = self._delta(self._outputs, call_id, body)
         status = "completed" if getattr(event, "ok", True) else "failed"
-        title = self._tool_title(event)
+        title = tool_title(tool, self.language)
         locations = []
         path = getattr(event, "path", None)
         if isinstance(path, str) and path:
@@ -344,7 +362,7 @@ class AcpEventTranslator:
             start = helpers.start_tool_call(
                 call_id,
                 title=title,
-                kind=action_tool_kind(getattr(event, "action_type", "") or ""),
+                kind=acp_tool_kind(tool),
                 status=status,  # type: ignore[arg-type]
                 locations=locations,
                 raw_output=raw_output,
@@ -355,7 +373,6 @@ class AcpEventTranslator:
                 "tool_call_update",
                 helpers.update_tool_call(
                     call_id,
-                    title=title,
                     status=status,  # type: ignore[arg-type]
                     locations=locations,
                     raw_output=raw_output,
@@ -477,16 +494,6 @@ class AcpEventTranslator:
         step = int(getattr(event, "step", 0) or 0)
         batch = str(getattr(event, "batch_id", "") or "")
         return f"kvist-step-{step}-{batch or 'single'}"
-
-    def _tool_title(self, event: Any) -> str:
-        description = str(getattr(event, "action_description", "") or "").strip()
-        if description:
-            return description[:17]
-        summary = str(getattr(event, "summary", "") or "").strip()
-        if summary:
-            return summary[:60]
-        action_type = str(getattr(event, "action_type", "") or "").strip()
-        return action_type or "tool"
 
     def _locations(self, action_args: Any) -> list[schema.ToolCallLocation]:
         if not isinstance(action_args, dict):
