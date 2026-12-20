@@ -5,6 +5,7 @@ import { h, modal, replace } from "./dom.js";
 import { paymentPicker } from "../../../mobile/js/paymentpicker.js";
 import { locale, t } from "./i18n.js";
 import { errorBox } from "./ui.js";
+import { workHours } from "../work.mjs";
 
 // Methods that run through Russian banks: they tend to fail from a foreign address or behind a VPN.
 const RUSSIAN_METHODS = new Set([2, 3, 11, 14]);
@@ -26,13 +27,13 @@ function summary(config, plan) {
       period: t("pay.untilUsed") };
   }
   if (plan === "hours") {
-    return { name: t("pay.pack"), hours: config.hour_pack.hours, period: t("pay.thisPeriod") };
+    return { name: t("pay.pack"), hours: workHours(config.hour_pack.hours), period: t("pay.thisPeriod") };
   }
   if (plan === "remote") {
     return { name: t("pricing.planNames.remote"), hours: null, period: t("pay.oneYear") };
   }
   const found = config.plans.find((item) => item.id === plan);
-  return { name: t(`pricing.planNames.${plan}`), hours: found.hours, period: t("pay.thirtyDays") };
+  return { name: t(`pricing.planNames.${plan}`), hours: workHours(found.hours), period: t("pay.thirtyDays") };
 }
 
 function whatRow(bought) {
@@ -42,7 +43,7 @@ function whatRow(bought) {
   if (bought.hours === null) {
     return h("div", {}, h("span", { text: t("pay.machine") }), h("span", { text: t("pay.yours") }));
   }
-  return h("div", {}, h("span", { text: t("pay.hours") }), h("span", { text: `${bought.hours} ${t("pay.h")}` }));
+  return h("div", {}, h("span", { text: t("pay.hours") }), h("span", { text: t("start.workShort", { h: bought.hours }) }));
 }
 
 export function choosePayment(config, plan) {
