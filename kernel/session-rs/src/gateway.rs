@@ -11,8 +11,8 @@
 //!
 //! Only a plain local start is answered early: no `--resume`, no remote core, and a `.kvist` this
 //! computer made (otherwise the core first asks about the folder). Anything else is a plain pipe.
-//! Only Space is started behind it: the protocol says `hello` comes once, and a frontend has to
-//! accept a corrected one (docs/UI_API.md, "The native gateway").
+//! Only the local `stdio-multi` interfaces the launcher starts are put behind it (`launcher.gateway_core_command`):
+//! each of them applies a corrected `hello` or `manifest` again (docs/UI_API.md, "The native gateway").
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
