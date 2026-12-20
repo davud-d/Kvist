@@ -104,6 +104,14 @@ export function setPluginCommands(plugins: readonly { name: string; description:
     .map((plugin) => ({ name: plugin.name, route: "goal", hint: plugin.description || "Plugin" }))
 }
 
+// The plugin problems a manifest names that were not shown yet. Behind the native gateway a second manifest can
+// follow the first (docs/UI_API.md, "The native gateway"); the same problem is then not said twice.
+export function newPluginProblems(problems: readonly string[] | undefined, shown: Set<string>): string[] {
+  const fresh = (problems ?? []).filter((problem) => !shown.has(problem))
+  for (const problem of fresh) shown.add(problem)
+  return fresh
+}
+
 export function offeredCommands(): readonly SlashCommand[] {
   return pluginCommands.length ? [...ALL_COMMANDS, ...pluginCommands] : ALL_COMMANDS
 }

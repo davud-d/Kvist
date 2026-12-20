@@ -2,7 +2,7 @@ import { Box, Static, Text, useApp, useInput } from "ink"
 import { writeFileSync } from "node:fs"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 
-import { CLASSIC_COMMAND, EFFORTS, FRONTENDS, FRONTEND_REQUEST_ID, NAME_WIDTH, frontendOf, parseSlash, routeOf, sessionArgs, setConnectedServices, setPluginCommands, suggest } from "../commands.js"
+import { CLASSIC_COMMAND, EFFORTS, FRONTENDS, FRONTEND_REQUEST_ID, NAME_WIDTH, frontendOf, parseSlash, routeOf, sessionArgs, newPluginProblems, setConnectedServices, setPluginCommands, suggest } from "../commands.js"
 import { copyToClipboard } from "../clipboard.js"
 import { restoreWindowTitle, setWindowTitle } from "../window-title.js"
 import { KvistCore, type CoreCommand } from "../core.js"
@@ -177,7 +177,10 @@ export function App(props: AppProps) {
       instance.sendCommand(next[0]!, next.slice(1))
     }
     let resumeAfterQuestion = false
+    let resumeStarted = false
     let restoredDrawn = false
+    // Behind the native gateway a second hello or manifest can follow the first: it is applied again, never drawn twice.
+    const shownProblems = new Set<string>()
     instance.on("event", (event: CoreEvent) => {
       if (event.type === "command_result" && silent.current.active && (event.name === "mode" || event.name === "permissions" || event.name === "effort")) return nextSilentStep(event)
       // The claude skin shows a notice on the line above its input instead of in the feed.
@@ -190,7 +193,7 @@ export function App(props: AppProps) {
         setConnectedServices(["gmail", "telegram"].filter((name) => !visible.has(name)))
         setMentions(event.mentions ?? [])
         setPluginCommands(event.plugin_commands ?? [])
-        for (const problem of event.plugin_problems ?? []) note(`Plugin skipped: ${problem}`, "warn")
+        for (const problem of newPluginProblems(event.plugin_problems, shownProblems)) note(`Plugin skipped: ${problem}`, "warn")
       }
       if (event.type === "command_result" && event.ok && Array.isArray(event.effects?.connected_services)) {
         setConnectedServices(event.effects.connected_services as string[])
@@ -203,9 +206,13 @@ export function App(props: AppProps) {
       // A foreign `.kvist` is asked about first: the resume turn starts when the real session is named, not at the early hello.
       if (event.type === "hello" && props.resume !== undefined) {
         if (event.state_pending) resumeAfterQuestion = true
-        else dispatch({ type: "resume_start" })
+        else if (!resumeStarted) {
+          resumeStarted = true
+          dispatch({ type: "resume_start" })
+        }
       } else if (event.type === "session" && resumeAfterQuestion) {
         resumeAfterQuestion = false
+        resumeStarted = true
         dispatch({ type: "resume_start" })
       }
       if (event.type === "command_result") {

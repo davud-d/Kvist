@@ -20,6 +20,16 @@ test("hello fills the header info and prints the banner once", () => {
   assert.equal(state.items.filter((item) => item.kind === "banner").length, 1)
 })
 
+// Behind the native gateway the core's own hello can follow an early one that differed (docs/UI_API.md, "The native gateway").
+test("a second, different hello replaces the header info and leaves the conversation alone", () => {
+  const first = feed(hello, { type: "user", text: "asked" } as CoreEvent)
+  const second = reduce(first, { type: "event", event: { ...hello, models: { fast: "n" }, role: "writer", session: "s2", effort: "high" }, now: 1000 })
+  assert.deepEqual(second.info, { provider: "p", model: "n", role: "writer", session: "s2", kvistVersion: undefined })
+  assert.equal(second.effort, "high")
+  assert.deepEqual(second.items.map((item) => item.kind), first.items.map((item) => item.kind))
+  assert.equal(second.items.filter((item) => item.kind === "banner").length, 1)
+})
+
 test("hello announces the reasoning effort, and a hello without one keeps the known level", () => {
   assert.equal(feed({ ...hello, effort: "high" }).effort, "high")
   assert.equal(reduce(reduce(initialState("low"), { type: "event", event: hello }), { type: "event", event: hello }).effort, "low")

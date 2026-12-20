@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs"
 
 import { batch, createContext, createSignal, onCleanup, onMount, useContext, type Accessor, type ParentProps } from "solid-js"
 
-import { parseSlash, routeOf, sessionArgs, setPluginCommands } from "../../ink/commands.js"
+import { newPluginProblems, parseSlash, routeOf, sessionArgs, setPluginCommands } from "../../ink/commands.js"
 import { KvistCore, type CoreCommand, type CoreOptions } from "../../ink/core.js"
 import { englishOnly } from "../../ink/format.js"
 import { relaunchOf, restartOf } from "../../ink/remote.js"
@@ -98,7 +98,10 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
   const [historyRead, setHistoryRead] = createSignal(false)
   let waiting: { name: string; resolve: (result: CommandResult) => void } | null = null
   let resumeAfterQuestion = false
+  let resumeStarted = false
   let restoredDrawn = false
+  // Behind the native gateway a second hello or manifest can follow the first: it is applied again, never drawn twice.
+  const shownProblems = new Set<string>()
 
   const dispatch = (action: Action) => setState((previous) => {
     if (action.type === "event" && action.event.type === "final") {
@@ -128,7 +131,7 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     if (type === "manifest") {
       const manifest = event as unknown as Manifest
       setPluginCommands(manifest.plugin_commands ?? [])
-      for (const problem of manifest.plugin_problems ?? []) note(`Plugin skipped: ${problem}`, "warn")
+      for (const problem of newPluginProblems(manifest.plugin_problems, shownProblems)) note(`Plugin skipped: ${problem}`, "warn")
       return setManifest(manifest)
     }
     dispatch({ type: "event", event })
@@ -139,9 +142,13 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     // A foreign `.kvist` is asked about first: the resume turn starts when the real session is named, not at the early hello.
     if (event.type === "hello" && options.core.resume !== undefined) {
       if (event.state_pending) resumeAfterQuestion = true
-      else dispatch({ type: "resume_start" })
+      else if (!resumeStarted) {
+        resumeStarted = true
+        dispatch({ type: "resume_start" })
+      }
     } else if (event.type === "session" && resumeAfterQuestion) {
       resumeAfterQuestion = false
+      resumeStarted = true
       dispatch({ type: "resume_start" })
     }
     if (event.type === "command_result") settle(event)

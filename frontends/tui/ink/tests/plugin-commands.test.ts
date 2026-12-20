@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { resolveEnter, routeOf, setPluginCommands, suggest } from "../commands.js"
+import { newPluginProblems, resolveEnter, routeOf, setPluginCommands, suggest } from "../commands.js"
 
 // Plain plugins (docs/PLUGINS.md) come from the core's manifest and travel as ordinary requests ("goal").
 test("plugins from the manifest are offered and routed as goals, never over a built-in", () => {
@@ -15,4 +15,12 @@ test("plugins from the manifest are offered and routed as goals, never over a bu
     setPluginCommands([])
   }
   assert.equal(routeOf("novibecode"), null)
+})
+
+// Behind the native gateway a second manifest can follow the first; its problems are said once.
+test("a plugin problem is reported once however many manifests name it", () => {
+  const shown = new Set<string>()
+  assert.deepEqual(newPluginProblems(["a: broken"], shown), ["a: broken"])
+  assert.deepEqual(newPluginProblems(["a: broken", "b: broken"], shown), ["b: broken"])
+  assert.deepEqual(newPluginProblems(undefined, shown), [])
 })
