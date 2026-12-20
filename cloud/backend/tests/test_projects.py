@@ -20,7 +20,8 @@ def test_a_project_is_a_named_folder(client_factory, engine):
     made = client.post("/api/projects", json={"name": "  My app  "})
     assert made.status_code == 201
     assert made.json() | {"id": 0, "created_at": ""} == {
-        "id": 0, "name": "My app", "folder": "My-app", "repo_url": "", "tasks": 0, "created_at": ""}
+        "id": 0, "name": "My app", "folder": "My-app", "repo_url": "", "default": False, "tasks": 0,
+        "created_at": ""}
     assert [item["name"] for item in client.get("/api/projects").json()] == ["My app"]
 
 
@@ -105,15 +106,6 @@ def test_a_task_cannot_use_someone_elses_project(client_factory, engine):
     assert client.post("/api/tasks", json={"goal": "x", "project_id": project["id"]}).status_code == 404
 
 
-def test_a_task_without_a_project_keeps_its_own_folder(client_factory, engine, fake_provider):
-    client = signed_in(client_factory, engine)
-    with runner(client, fake_provider) as ws:
-        ws.send_json({"type": "hello", "tasks": []})
-        client.post("/api/tasks", json={"goal": "old way"})
-        start = receive(ws, "start_task")
-        assert start["folder"] == "" and start["session"] == ""
-
-
 def test_the_folder_is_made_at_once_when_the_machine_is_awake(client_factory, engine, fake_provider):
     client = signed_in(client_factory, engine)
     with runner(client, fake_provider) as ws:
@@ -156,3 +148,52 @@ def test_a_session_has_an_address_of_its_own_that_only_its_owner_can_open(client
     assert client.get(f"/api/tasks/{first['id']}").status_code == 404
     client.cookies.clear()
     assert client.get(f"/api/sessions/{first['public_id']}").status_code == 401
+
+
+def _set_locale(engine, locale: str) -> None:
+    from sqlalchemy import select
+
+    from kvist_cloud.db import make_session_factory, session_scope
+    from kvist_cloud.models import User
+
+    with session_scope(make_session_factory(engine)) as db:
+        db.scalars(select(User)).one().locale = locale
+
+
+def test_a_task_without_a_project_goes_into_the_default_one(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    _set_locale(engine, "ru")
+    assert client.get("/api/projects").json() == []  # made lazily, not at sign-in
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        created = client.post("/api/tasks", json={"goal": "old way"}).json()
+        start = receive(ws, "start_task")
+    listed = client.get("/api/projects").json()
+    assert len(listed) == 1 and listed[0]["default"] is True and listed[0]["name"] == "Мои файлы"
+    assert created["project_id"] == listed[0]["id"]
+    assert (start["folder"], start["session"]) == ("Мои-файлы", f"task-{created['id']}")
+
+
+def test_the_default_project_is_one_per_account_and_named_by_locale(client_factory, engine):
+    client = signed_in(client_factory, engine)
+    first = client.post("/api/tasks", json={"goal": "a"}).json()
+    second = client.post("/api/tasks", json={"goal": "b"}).json()
+    assert first["project_id"] == second["project_id"]
+    listed = client.get("/api/projects").json()
+    assert [(p["name"], p["default"]) for p in listed] == [("My files", True)]
+    assert client.post("/api/projects", json={"name": "other"}).json()["default"] is False
+
+
+def test_the_word_default_names_the_default_project(client_factory, engine):
+    client = signed_in(client_factory, engine)
+    task = client.post("/api/tasks", json={"goal": "a", "project_id": "default"}).json()
+    assert task["project_id"] == client.get("/api/projects").json()[0]["id"]
+    assert client.post("/api/tasks", json={"goal": "a", "project_id": "other"}).status_code == 422
+
+
+def test_an_own_project_named_like_the_default_does_not_break_it(client_factory, engine):
+    client = signed_in(client_factory, engine)
+    client.post("/api/projects", json={"name": "my files"})
+    task = client.post("/api/tasks", json={"goal": "a"}).json()
+    default = next(p for p in client.get("/api/projects").json() if p["default"])
+    assert task["project_id"] == default["id"] and default["folder"] != "my-files"

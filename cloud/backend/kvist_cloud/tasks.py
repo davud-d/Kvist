@@ -6,12 +6,12 @@ import asyncio
 import contextlib
 import re
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from pydantic import Field
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 from sqlalchemy.orm import Session
 
 from . import images, ledger
@@ -53,6 +53,17 @@ PAUSE_REASONS = frozenset(
 )
 # The core's own words when the model's provider answered with a client error (400-499) again and again.
 MODEL_REFUSED = re.compile(r"Failed to get model response: Error code: 4\d\d")
+
+
+@event.listens_for(Task.status, "set")
+def _stamp_pause(task: Task, value: str, old: object, _initiator: object) -> None:
+    """The moment a task is paused, whoever pauses it (events, limits, abuse, the gateway): `resume_after_payment`
+    resumes only what waited less than a day. Set here, not at each call site, so no path can forget it."""
+    if value == TaskStatus.PAUSED:
+        if old != TaskStatus.PAUSED:  # a task already paused keeps the time it was paused at
+            task.paused_at = utcnow()
+    elif task.paused_at is not None:
+        task.paused_at = None
 
 
 def _finish(task: Task, status: str, reason: str = "") -> None:
@@ -178,6 +189,8 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
         "repo_url": task.repo_url,
         "status": task.status,
         "reason": task.status_reason,
+        "files_made": task.files_made,
+        "human_estimate": task.human_estimate,
         "outcome": task.outcome,
         "final_message": task.final_message,
         "used_seconds": used,
@@ -254,6 +267,8 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
         task.next_seq += 1
         db.add(TaskEvent(task_id=task.id, seq=seq, type=kind[:40], payload=event, created_at=at))
     apply_event(task, event)
+    if kind in ("final", "turn_end"):
+        task.files_made = count_files_made(db, task.id)
     db.flush()
     app.state.hub.publish(task.id, event_message(seq, event, at))
     if task.status != before and task.status in TaskStatus.FINISHED:
@@ -291,7 +306,8 @@ class TaskIn(InputModel):
     goal: str = Field(min_length=1, max_length=images.MAX_MESSAGE_CHARS)
     # A task belongs to a project (a folder on the machine). Without one it gets a folder of its own, as it
     # did before projects: the older screens still start tasks that way.
-    project_id: int | None = None
+    # The id, or "default" for the person's everyday folder; none means the same.
+    project_id: int | Literal["default"] | None = None
     repo_url: str = Field(default="", max_length=500)
 
 
@@ -391,14 +407,17 @@ async def create_task(
     prepared = prepare_text(payload.goal.strip())
     lock_account(db, user.id)
     can_run(db, user)
-    project = None
-    if payload.project_id is not None:
-        from .projects import owned_project
+    from .projects import default_project, owned_project
 
-        project = owned_project(db, user, payload.project_id)
-        repo_url = project.repo_url
-    else:
+    if payload.project_id is None and payload.repo_url.strip():
+        project = None  # a task that clones its own repository keeps a folder of its own
         repo_url = payload.repo_url.strip()
+    else:
+        if payload.project_id is None or payload.project_id == "default":
+            project = default_project(db, user)
+        else:
+            project = owned_project(db, user, payload.project_id)
+        repo_url = project.repo_url
     if repo_problem(repo_url, app.state.settings.allow_local_endpoints):
         raise ApiError(400, "bad_repo", "That is not a repository link. / Это не ссылка на репозиторий.")
     machine = _machine_for_task(app, db, user)
@@ -485,11 +504,8 @@ def get_events(
     return {"events": events, "more": len(rows) == HISTORY_PAGE}
 
 
-@router.get("/api/tasks/{task_id}/changes")
-def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
-    """Files the task changed, from the writes' own diffs, in the order they were first touched."""
-    owned_task(db, user, task_id)
-    files: dict[str, dict] = {}
+def _file_writes(db: Session, task_id: int):
+    """The task's successful writes (those with a diff), in order."""
     rows = db.scalars(
         select(TaskEvent)
         .where(TaskEvent.task_id == task_id, TaskEvent.type == "action_result")
@@ -497,13 +513,50 @@ def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session 
     )
     for row in rows:
         event = row.payload
-        path = event.get("path")
-        if not path or not event.get("ok") or not event.get("patch"):
-            continue
+        if event.get("path") and event.get("ok") and event.get("patch"):
+            yield event
+
+
+def count_files_made(db: Session, task_id: int) -> int:
+    """How many different files the task has written so far: the same number the changes list shows."""
+    return len({event["path"] for event in _file_writes(db, task_id)})
+
+
+# What a person's own guess of the time a task would have cost them is worth, as a lower bound (spec 2.3): "under
+# 10 minutes" counts 5, "about an hour" 45 minutes, "half a day or more" 3 hours; "not sure" counts nothing.
+ESTIMATE_SECONDS = {"10m": 300, "1h": 2700, "4h": 10800, "unknown": 0}
+
+
+class EstimateIn(InputModel):
+    bucket: Literal["10m", "1h", "4h", "unknown"]
+
+
+@router.post("/api/tasks/{task_id}/estimate")
+def estimate_task(
+    task_id: RowId, payload: EstimateIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    task = owned_task(db, user, task_id)
+    task.human_estimate = payload.bucket
+    db.commit()
+    return task_payload(db, task)
+
+
+def estimated_saved_seconds(db: Session, user_id: int) -> int:
+    rows = db.scalars(select(Task.human_estimate).where(Task.user_id == user_id, Task.human_estimate != ""))
+    return sum(ESTIMATE_SECONDS.get(bucket, 0) for bucket in rows)
+
+
+@router.get("/api/tasks/{task_id}/changes")
+def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    """Files the task changed, from the writes' own diffs, in the order they were first touched."""
+    owned_task(db, user, task_id)
+    files: dict[str, dict] = {}
+    for write in _file_writes(db, task_id):
+        path = write["path"]
         entry = files.setdefault(path, {"path": path, "lines_added": 0, "lines_removed": 0, "patches": []})
-        entry["lines_added"] += int(event.get("lines_added") or 0)
-        entry["lines_removed"] += int(event.get("lines_removed") or 0)
-        entry["patches"].append(event["patch"])
+        entry["lines_added"] += int(write.get("lines_added") or 0)
+        entry["lines_removed"] += int(write.get("lines_removed") or 0)
+        entry["patches"].append(write["patch"])
     return list(files.values())
 
 
