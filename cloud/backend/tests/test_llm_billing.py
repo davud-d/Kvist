@@ -1,0 +1,328 @@
+# -*- coding: utf-8 -*-
+"""Reservations, settlement and overage of built-in model calls."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from conftest import make_machine, make_subscription, make_task, make_user
+from sqlalchemy import select
+
+from kvist_cloud import db as dbmod
+from kvist_cloud import ledger
+from kvist_cloud.errors import ApiError
+from kvist_cloud.llm_auth import Caller
+from kvist_cloud.llm_billing import CallMeta, apply_overage, reserve, reserved_seconds, settle
+from kvist_cloud.llm_catalog import Usage, catalog, micros_for_seconds
+from kvist_cloud.llm_wire import Prepared
+from kvist_cloud.models import LedgerEntry, LedgerKind, LlmReservation, ModelCall, Subscription
+
+SPEC = catalog().models["claude-sonnet-5-5"]  # k = 40, output 10 micro-USD per token
+ANCHOR = catalog().anchor_usd_per_base_hour
+META = CallMeta(prefix_hash="abc", client_ip="203.0.113.7", duration_ms=5)
+
+
+def prepared(max_tokens: int) -> Prepared:
+    # 10 micro-USD a token: 4861 tokens = 48 610 micro-USD = 1000 base seconds.
+    return Prepared(body={}, model_id=SPEC.id, stream=True, max_tokens=max_tokens, input_estimate=0, prefix_hash="")
+
+
+ONE_KILO = prepared(4861)
+
+
+@pytest.fixture
+def world(db):
+    user = make_user(db)
+    sub = make_subscription(db, user, "trial")
+    machine = make_machine(db, user)
+    task = make_task(db, user, machine)
+    task.model_id, task.model_coef = SPEC.id, SPEC.coef
+    db.flush()
+    return user, sub, machine, task
+
+
+def task_caller(user, task) -> Caller:
+    return Caller(user_id=user.id, task_id=task.id, api_key_id=None, models=frozenset({SPEC.id}))
+
+
+def sdk_caller(user) -> Caller:
+    return Caller(user_id=user.id, task_id=None, api_key_id=7, models=frozenset({SPEC.id}))
+
+
+def spend(db, user, sub, kind, seconds, at):
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=kind, seconds=-seconds,
+                       created_at=at))
+    db.flush()
+
+
+# -- reserve ---------------------------------------------------------------------------------
+
+
+def test_reserve_holds_seconds_and_returns_id(db, world):
+    user, _, _, task = world
+    now = dbmod.utcnow()
+    rid = reserve(db, task_caller(user, task), SPEC, ONE_KILO, now)
+    assert isinstance(rid, int)
+    assert db.get(LlmReservation, rid).seconds == 1000
+    assert reserved_seconds(db, user.id, now) == 1000
+
+
+def test_sdk_reservation_is_times_the_penalty(db, world):
+    user, *_ = world
+    rid = reserve(db, sdk_caller(user), SPEC, ONE_KILO, dbmod.utcnow())
+    assert db.get(LlmReservation, rid).seconds == 3000
+
+
+def test_refused_when_balance_is_short(db, world):
+    user, _, _, task = world
+    result = reserve(db, task_caller(user, task), SPEC, prepared(48611 * 2), dbmod.utcnow())  # 20 000 s > 18 000
+    assert isinstance(result, ApiError) and (result.status, result.code) == (402, "hours_exhausted")
+
+
+def test_two_parallel_reservations_may_not_sum_past_the_balance(db, world):
+    user, _, _, task = world
+    now = dbmod.utcnow()
+    big = prepared(48611)  # 10 000 s of 18 000
+    assert isinstance(reserve(db, task_caller(user, task), SPEC, big, now), int)
+    second = reserve(db, task_caller(user, task), SPEC, big, now)
+    assert isinstance(second, ApiError) and second.code == "hours_exhausted"
+    assert reserved_seconds(db, user.id, now) == 10000
+
+
+def test_stale_reservations_are_ignored_and_cleaned(db, world):
+    user, _, _, task = world
+    now = dbmod.utcnow()
+    stale = LlmReservation(user_id=user.id, seconds=17000, created_at=now - timedelta(minutes=16))
+    db.add(stale)
+    db.flush()
+    assert reserved_seconds(db, user.id, now) == 0
+    assert isinstance(reserve(db, task_caller(user, task), SPEC, ONE_KILO, now), int)
+    assert [row.seconds for row in db.scalars(select(LlmReservation))] == [1000]  # the stale row is gone
+
+
+def test_no_subscription_is_refused(db):
+    user = make_user(db)
+    result = reserve(db, sdk_caller(user), SPEC, ONE_KILO, dbmod.utcnow())
+    assert isinstance(result, ApiError) and result.code == "hours_exhausted"
+
+
+def test_another_persons_reservations_do_not_count(db, world):
+    user, _, _, task = world
+    other = make_user(db, "other", 2)
+    make_subscription(db, other, "trial")
+    now = dbmod.utcnow()
+    db.add(LlmReservation(user_id=other.id, seconds=17000, created_at=now))
+    db.flush()
+    assert isinstance(reserve(db, task_caller(user, task), SPEC, ONE_KILO, now), int)
+
+
+# -- the new payer's daily cap ---------------------------------------------------------------
+
+
+@pytest.fixture
+def payer(db):
+    user = make_user(db, "payer", 5)
+    sub = make_subscription(db, user, "pro")  # 540 000 s; a third = 180 000 s
+    return user, sub
+
+
+def test_new_payer_is_capped_at_a_third_per_day(db, payer):
+    user, sub = payer
+    now = dbmod.utcnow()
+    spend(db, user, sub, LedgerKind.SDK, 179_500, now - timedelta(hours=1))
+    result = reserve(db, sdk_caller(user), SPEC, ONE_KILO, now)  # + 3000 s
+    assert isinstance(result, ApiError) and (result.status, result.code) == (402, "new_account_daily_limit")
+
+
+def test_new_payer_inside_the_cap_is_served(db, payer):
+    user, sub = payer
+    now = dbmod.utcnow()
+    spend(db, user, sub, LedgerKind.MODEL_OVERAGE, 100_000, now - timedelta(hours=1))
+    assert isinstance(reserve(db, sdk_caller(user), SPEC, ONE_KILO, now), int)
+
+
+def test_spending_older_than_a_day_is_not_counted(db, payer):
+    user, sub = payer
+    now = dbmod.utcnow()
+    spend(db, user, sub, LedgerKind.SDK, 179_500, now - timedelta(hours=25))
+    assert isinstance(reserve(db, sdk_caller(user), SPEC, ONE_KILO, now), int)
+
+
+def test_task_clock_time_counts_only_for_built_in_models(db, payer):
+    user, sub = payer
+    machine = make_machine(db, user)
+    own = make_task(db, user, machine)
+    built = make_task(db, user, machine)
+    built.model_id = SPEC.id
+    db.flush()
+    now = dbmod.utcnow()
+    for task in (own, built):
+        db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.USAGE,
+                           seconds=-179_500, task_id=task.id, created_at=now - timedelta(hours=1)))
+    db.flush()
+    # Only the built-in task's 179 500 s count: 179 500 + 3000 > 180 000.
+    assert reserve(db, sdk_caller(user), SPEC, ONE_KILO, now).code == "new_account_daily_limit"
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.USAGE,
+                       seconds=-1, task_id=own.id, created_at=now))
+    db.flush()
+
+
+def test_cap_lifts_after_three_days(db, payer):
+    user, sub = payer
+    now = dbmod.utcnow()
+    spend(db, user, sub, LedgerKind.SDK, 179_500, now - timedelta(hours=1))
+    for row in db.scalars(select(Subscription).where(Subscription.user_id == user.id)):
+        row.created_at = now - timedelta(days=3, minutes=1)
+    db.flush()
+    assert isinstance(reserve(db, sdk_caller(user), SPEC, ONE_KILO, now), int)
+
+
+def test_a_trial_is_not_a_payment(db):
+    user = make_user(db, "trialist", 6)
+    sub = make_subscription(db, user, "trial")  # wallet 18 000 s, a third = 6000 s
+    now = dbmod.utcnow()
+    spend(db, user, sub, LedgerKind.SDK, 5900, now - timedelta(hours=1))
+    assert isinstance(reserve(db, sdk_caller(user), SPEC, ONE_KILO, now), int)  # would be refused if counted
+
+
+# -- settle ----------------------------------------------------------------------------------
+
+
+def calls(db):
+    return list(db.scalars(select(ModelCall)))
+
+
+def test_settle_task_call_adds_cost_and_closes_reservation(db, world):
+    user, _, _, task = world
+    caller = task_caller(user, task)
+    rid = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())
+    settle(db, rid, caller, SPEC, Usage(output_tokens=1000), "ok", META)
+    assert db.get(LlmReservation, rid) is None
+    assert task.llm_cost_micros == 10_000
+    (call,) = calls(db)
+    assert (call.task_id, call.cost_micros, call.charged_seconds, call.client_ip) == (task.id, 10_000, 0, "")
+    assert not list(db.scalars(select(LedgerEntry).where(LedgerEntry.kind == LedgerKind.SDK)))
+
+
+def test_settle_twice_charges_once(db, world):
+    user, _, _, task = world
+    caller = task_caller(user, task)
+    rid = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())
+    settle(db, rid, caller, SPEC, Usage(output_tokens=1000), "ok", META)
+    settle(db, rid, caller, SPEC, Usage(output_tokens=1000), "ok", META)
+    assert task.llm_cost_micros == 10_000 and len(calls(db)) == 1
+
+
+def test_settle_without_usage_charges_the_whole_reservation(db, world):
+    user, _, _, task = world
+    caller = task_caller(user, task)
+    rid = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())
+    settle(db, rid, caller, SPEC, None, "cut", META)
+    assert task.llm_cost_micros == micros_for_seconds(1000, ANCHOR) == 48_611
+    assert calls(db)[0].status == "cut"
+
+
+def test_settle_sdk_call_takes_cost_times_penalty(db, world):
+    user, sub, *_ = world
+    caller = sdk_caller(user)
+    rid = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())
+    settle(db, rid, caller, SPEC, Usage(output_tokens=4861), "ok", META)  # 48 610 micro-USD = 1000 s, x3
+    (row,) = db.scalars(select(LedgerEntry).where(LedgerEntry.kind == LedgerKind.SDK))
+    assert row.seconds == -3000 and row.task_id is None
+    (call,) = calls(db)
+    assert (call.charged_seconds, call.cost_micros, call.client_ip) == (3000, 48_610, "203.0.113.7")
+    assert ledger.balance_seconds(db, user.id) == 18000 - 3000
+
+
+def test_settle_sdk_without_usage_charges_the_whole_reservation(db, world):
+    user, *_ = world
+    caller = sdk_caller(user)
+    rid = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())
+    settle(db, rid, caller, SPEC, None, "cut", META)
+    assert ledger.balance_seconds(db, user.id) == 18000 - 3000
+
+
+def test_sdk_charge_never_goes_below_zero(db):
+    user = make_user(db, "poor", 9)
+    make_subscription(db, user, "trial", hours=0.5)  # 1800 s
+    caller = sdk_caller(user)
+    rid = reserve(db, caller, SPEC, prepared(1000), dbmod.utcnow())  # 10 000 micros -> 206 s x3 = 618
+    assert isinstance(rid, int)
+    settle(db, rid, caller, SPEC, Usage(output_tokens=100_000), "ok", META)  # far more than reserved
+    assert ledger.balance_seconds(db, user.id) == 0
+
+
+# -- overage ---------------------------------------------------------------------------------
+# k = 40: allowance with nothing charged = micros_for_seconds(40 x 300 = 12 000 s) = 583 333 micro-USD.
+
+ALLOWANCE = micros_for_seconds(12_000, ANCHOR)
+
+
+def overage_rows(db):
+    return list(db.scalars(select(LedgerEntry).where(LedgerEntry.kind == LedgerKind.MODEL_OVERAGE)))
+
+
+def test_cost_inside_the_headroom_pays_nothing(db, world):
+    _, _, _, task = world
+    task.llm_cost_micros = ALLOWANCE
+    apply_overage(db, task, dbmod.utcnow())
+    assert ALLOWANCE == 583_333 and not overage_rows(db) and task.llm_overage_seconds == 0
+
+
+def test_excess_up_to_one_and_a_half_is_charged_at_cost(db, world):
+    _, _, _, task = world
+    task.llm_cost_micros = ALLOWANCE + 4861  # 100 s of cost
+    apply_overage(db, task, dbmod.utcnow())
+    (row,) = overage_rows(db)
+    assert row.seconds == -100 and row.task_id == task.id and task.llm_overage_seconds == 100
+
+
+def test_the_one_and_a_half_boundary(db, world):
+    _, _, _, task = world
+    task.llm_cost_micros = ALLOWANCE + 291_666  # exactly 0.5 x allowance of excess: all at cost
+    apply_overage(db, task, dbmod.utcnow())
+    assert task.llm_overage_seconds == 6000  # ceil(291 666 / 48.61)
+    task.llm_cost_micros += 1  # one micro-USD past it is x3 (ceil to 1 s)
+    apply_overage(db, task, dbmod.utcnow())
+    assert task.llm_overage_seconds == 6000 + 3
+
+
+def test_above_the_boundary_is_times_three(db, world):
+    _, _, _, task = world
+    task.llm_cost_micros = ALLOWANCE + 291_666 + 97_222  # penal 97 222 micro-USD = 2000 s
+    apply_overage(db, task, dbmod.utcnow())
+    assert task.llm_overage_seconds == 6000 + 3 * 2000
+
+
+def test_time_already_charged_raises_the_allowance(db, world):
+    user, sub, machine, task = world
+    db.add(LedgerEntry(user_id=user.id, period_start=sub.current_period_start, kind=LedgerKind.USAGE,
+                       seconds=-12_000, task_id=task.id))
+    db.flush()
+    task.llm_cost_micros = 2 * ALLOWANCE - 1  # allowance is now 24 000 s worth = 1 166 666
+    apply_overage(db, task, dbmod.utcnow())
+    assert not overage_rows(db)
+
+
+def test_overage_is_charged_as_a_delta_and_never_refunded(db, world):
+    _, _, _, task = world
+    now = dbmod.utcnow()
+    task.llm_cost_micros = ALLOWANCE + 4861
+    apply_overage(db, task, now)
+    apply_overage(db, task, now)  # nothing new
+    task.llm_cost_micros = ALLOWANCE + 9722  # 200 s in all
+    apply_overage(db, task, now)
+    assert [row.seconds for row in overage_rows(db)] == [-100, -100]
+    task.llm_cost_micros = 0  # cannot happen, but a lower target must never give time back
+    apply_overage(db, task, now)
+    assert task.llm_overage_seconds == 200 and len(overage_rows(db)) == 2
+
+
+def test_settle_applies_overage_and_task_time_stays_usage_only(db, world):
+    user, _, _, task = world
+    caller = task_caller(user, task)
+    rid = reserve(db, caller, SPEC, ONE_KILO, dbmod.utcnow())
+    settle(db, rid, caller, SPEC, Usage(output_tokens=60_000), "ok", META)  # 600 000 micro-USD
+    assert task.llm_overage_seconds > 0
+    assert ledger.task_used_seconds(db, task.id) == 0
+    assert ledger.balance_seconds(db, user.id) == 18000 - task.llm_overage_seconds
