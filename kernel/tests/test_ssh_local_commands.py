@@ -34,7 +34,7 @@ class Frontend:
 
 
 def test_a_command_for_this_computer_is_taken_and_a_command_for_the_server_is_not():
-    local = LocalCommands(Frontend().write)
+    local = LocalCommands(Frontend().write, lambda: "chat-7")
 
     assert local.take({"type": "command", "name": "models", "args": []}) is False
     assert local.take({"type": "goal", "text": "hello"}) is False
@@ -45,7 +45,7 @@ def test_a_command_for_this_computer_is_taken_and_a_command_for_the_server_is_no
 def test_the_dialog_is_asked_as_an_input_request_and_the_answer_ends_in_a_command_result():
     machines.save_machine(Machine("work", "me@box", folder="/srv/work"))
     frontend = Frontend()
-    local = LocalCommands(frontend.write)
+    local = LocalCommands(frontend.write, lambda: "chat-7")
 
     local.take({"type": "command", "name": "machines", "args": []})
     request = frontend.wait_for("input_request")
@@ -62,7 +62,7 @@ def test_the_dialog_is_asked_as_an_input_request_and_the_answer_ends_in_a_comman
 
 def test_closing_the_dialog_ends_the_command_as_cancelled():
     frontend = Frontend()
-    local = LocalCommands(frontend.write)
+    local = LocalCommands(frontend.write, lambda: "chat-7")
 
     local.take({"type": "command", "name": "machines", "args": []})
     request = frontend.wait_for("input_request")
@@ -74,7 +74,7 @@ def test_closing_the_dialog_ends_the_command_as_cancelled():
 
 def test_a_bad_remote_command_ends_with_its_usage_and_no_request_to_start_again():
     frontend = Frontend()
-    local = LocalCommands(frontend.write)
+    local = LocalCommands(frontend.write, lambda: "chat-7")
 
     local.take({"type": "command", "name": "remote", "args": ["me@box"]})
     result = frontend.wait_for("command_result")

@@ -75,6 +75,23 @@ pub fn session_command_for(core: &[String]) -> Vec<String> {
     session_command(std::env::var("KVIST_SESSION_CMD").ok().as_deref(), core)
 }
 
+/// Opens the session a restart left (`--session NAME`) with `--session-op switch`. False when it is gone: the
+/// launch is then an ordinary fresh one.
+pub fn switch_session(argv: &[String], workspace: &Path, name: &str) -> bool {
+    let output = Command::new(&argv[0])
+        .args(&argv[1..])
+        .args(["--workspace", &workspace.display().to_string(), "--session-op", "switch", "--session-name", name])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    output.is_ok_and(|output| output.status.success() && switch_succeeded(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn switch_succeeded(stdout: &str) -> bool {
+    let reply = stdout.trim().lines().next_back().and_then(|line| serde_json::from_str::<Value>(line).ok());
+    reply.is_some_and(|reply| reply["ok"].as_bool() == Some(true))
+}
+
 impl Core {
     pub fn spawn(argv: &[String], workspace: &Path) -> io::Result<Core> {
         let log = std::env::temp_dir().join(format!("kvist-voice-core-{}.log", std::process::id()));
@@ -248,6 +265,26 @@ fn localized_line(line: &str, russian: bool) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_counts_only_when_the_session_operation_says_ok() {
+        assert!(switch_succeeded("noise\n{\"ok\":true}"));
+        assert!(!switch_succeeded(r#"{"ok":false,"error":"no such session"}"#));
+        assert!(!switch_succeeded(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_asks_the_session_program_to_switch_and_not_to_launch() {
+        let log = std::env::temp_dir().join(format!("kvist-voice-session-ops-{}", std::process::id()));
+        let script = format!("echo \"$@\" >> '{}'; echo '{{\"ok\":true}}'", log.display());
+        let argv = vec!["sh".to_string(), "-c".into(), script, "sh".into()];
+        assert!(switch_session(&argv, Path::new("/w"), "work-1"));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).ok();
+        assert_eq!(calls.trim(), "--workspace /w --session-op switch --session-name work-1");
+        assert!(!switch_session(&["false".to_string()], Path::new("/w"), "work-1"));
+    }
 
     #[test]
     fn the_core_command_comes_from_the_launcher_or_the_checkout() {

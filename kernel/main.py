@@ -805,6 +805,7 @@ from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandR
 from kernel.sandbox.executor import SafeExecutor
 from interactive_screen import InteractiveScreen
 from kernel.context.language_utils import choose_localized_text, detect_request_language
+from kernel import restart
 from kernel.launcher import (
     APP_ROOT as _APP_ROOT,
     SWITCH_CODE as _TUI_SWITCH_CODE,
@@ -1295,7 +1296,7 @@ def launch_glass(args: argparse.Namespace) -> int | None:
             reason = check.stderr.strip() or f"kvist-glass --check exited with {check.returncode}"
             return _fall_back_to_space(args, "Classic", reason)
     core = _core_command(args)
-    command = [glass, "--workspace", str(_launch_workspace(args))]
+    command = [glass, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     if force:
         command.append("--force")
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
@@ -1349,7 +1350,7 @@ def launch_codex(args: argparse.Namespace, frontend: str) -> int | None:
         )
         return None
     mode = "--full" if frontend == "codex-full" else "--inline"
-    command = [program, mode, "--workspace", str(_launch_workspace(args))]
+    command = [program, mode, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
         env = _frontend_environment(args, _core_command(args), KVIST_SWITCH_FILE=str(switch_file))
@@ -1381,7 +1382,7 @@ def launch_space(args: argparse.Namespace) -> int | None:
             file=sys.stderr,
         )
         return None
-    command = [program, "--workspace", str(_launch_workspace(args))]
+    command = [program, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
         env = _frontend_environment(args, _core_command(args), KVIST_SWITCH_FILE=str(switch_file))
@@ -1446,7 +1447,7 @@ def launch_voice(args: argparse.Namespace) -> int | None:
     core = _core_command(args)
     launcher = _VOICE_DIR / "kvist-voice"
     program = str(launcher) if launcher.is_file() and os.access(launcher, os.X_OK) else screen
-    command = [program, "--workspace", str(_launch_workspace(args))]
+    command = [program, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     if args.remote:
         # The session on the server is the one in progress; a launch must not start another over it.
         command.append("--continue")
@@ -1518,6 +1519,18 @@ def _opencode_command() -> list[str] | None:
     return [bun, str(_OPENCODE_ENTRY)]
 
 
+def _take_session_args(args: argparse.Namespace) -> list[str]:
+    """``--session NAME`` for the interface about to start, when this launch continues a session (``/restart``).
+
+    Only the first interface gets it: one the person switches to afterwards opens its own session, as a
+    launch does. A core on a server is told by its proxy instead (``--open-session`` in the core command).
+    """
+    if args.remote or not args.open_session or args.resume:
+        return []
+    session, args.open_session = args.open_session, None
+    return ["--session", session]
+
+
 def _frontend_selection_args(args: argparse.Namespace) -> list[str]:
     """``--provider/--fast-model/--smart-model`` for the interface's core, read from the config once, now.
 
@@ -1573,6 +1586,7 @@ def launch_opencode(args: argparse.Namespace) -> int | None:
     ]
     if args.resume:
         command += ["--resume", str(args.resume) if isinstance(args.resume, str) else ""]
+    command += _take_session_args(args)
     command += _frontend_selection_args(args)
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
@@ -1700,6 +1714,7 @@ def launch_tui(args: argparse.Namespace, *, quiet: bool = False, provider_only: 
         command += _frontend_selection_args(args)
     if args.resume:
         command += ["--resume", str(args.resume) if isinstance(args.resume, str) else ""]
+    command += _take_session_args(args)
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
@@ -1779,7 +1794,8 @@ def _switch_frontend(switch_file: Path, args: argparse.Namespace) -> int | None:
 
     The file holds the interface on its first line and, from the setup screen, the folder to work
     in on the second. A third line, which a frontend writes when the core asked it to start again elsewhere,
-    says where (see ``_use_remote_choice``).
+    says where (see ``_use_remote_choice``), or asks for ``/restart``: then this process becomes the installed
+    Kvist, in the session the line names, and the call does not return.
     """
     try:
         lines = switch_file.read_text(encoding="utf-8").split("\n")
@@ -1788,6 +1804,13 @@ def _switch_frontend(switch_file: Path, args: argparse.Namespace) -> int | None:
     chosen = lines[0].strip().casefold()
     if len(lines) > 1:
         _use_setup_folder(lines[1], args)
+    session = restart.session_of(lines[2]) if len(lines) > 2 else None
+    if session is not None:
+        import shutil
+
+        # The folder would outlive this process, which is replaced before its owner can remove it.
+        shutil.rmtree(switch_file.parent, ignore_errors=True)
+        restart.start_again(restart.restart_argv(sys.argv[1:], args, chosen, session))
     if len(lines) > 2 and lines[2].strip():
         _use_remote_choice(lines[2], args)
     try:
@@ -4650,6 +4673,12 @@ def _stdio_update(ctx: CommandContext) -> CommandResult:
     return CommandResult(ok, sanitize_display_text(text))
 
 
+def _stdio_restart(ctx: CommandContext) -> CommandResult:
+    agent = ctx.session.agent
+    ok, text, effects = restart.restart_outcome(str(getattr(agent, "current_session", "") or ""), _speaks_russian(agent))
+    return CommandResult(ok, text, effects)
+
+
 def _stdio_permissions(ctx: CommandContext) -> CommandResult:
     from kernel.sandbox import permission_command
 
@@ -5171,6 +5200,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "rate": _stdio_rate,
     "doctor": _stdio_doctor,
     "update": _stdio_update,
+    "restart": _stdio_restart,
     "permissions": _stdio_permissions,
 }
 
@@ -5678,6 +5708,10 @@ def main() -> None:
             resumable_session = None
         elif args.resume:
             resumable_session = None
+        elif args.open_session:
+            # After /restart: the same conversation, and nothing runs until the person asks.
+            agent.switch_session(args.open_session)
+            resumable_session = None
         else:
             _, resumable_session = agent.start_fresh_session()
     except (JsonStorageError, OSError, ValueError) as error:
@@ -5762,6 +5796,9 @@ def main() -> None:
         )
 
     interrupted = False
+    # The classic terminal is its own launcher: /restart leaves the loop and this process starts Kvist again.
+    restart.in_process = True
+    restart_session: str | None = None
     # Turns finished in this process. Drives the prompt-length gate; the
     # persisted session history must not be used for it.
     completed_turns = 0
@@ -5807,6 +5844,10 @@ def main() -> None:
                 session_language = detect_request_language(user_goal, fallback=session_language)
             if user_goal.lower() == "/bye":
                 save_session_for_shutdown(agent)
+                break
+            if user_goal.lower() == "/restart":
+                save_session_for_shutdown(agent)
+                restart_session = str(agent.current_session)
                 break
 
             if user_goal.split(maxsplit=1)[0].casefold() == "/tui":
@@ -7001,6 +7042,9 @@ Support:
         if shutdown is not None:
             shutdown("app_closed")
 
+    if restart_session is not None:
+        # No goodbye: the person is not leaving. The interface is chosen again as this launch chose it.
+        restart.start_again(restart.restart_argv(sys.argv[1:], args, args.frontend or "", restart_session))
     render_exit_message(agent)
     if interrupted:
         sys.exit(130)

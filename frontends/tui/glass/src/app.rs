@@ -1063,8 +1063,11 @@ impl App {
             self.close_modal(now);
         }
         let effects = event.get("effects");
-        if let Some(choice) = effects.and_then(|e| e.get("relaunch")).and_then(|r| r.get("switch")).and_then(Value::as_str)
-            && !choice.is_empty()
+        // `restart` (new program version, same session) leaves the same note as `relaunch` (another place).
+        if let Some(choice) = ["relaunch", "restart"]
+            .iter()
+            .find_map(|key| effects.and_then(|e| e.get(*key)).and_then(|r| r.get("switch")).and_then(Value::as_str))
+            .filter(|choice| !choice.is_empty())
         {
             return self.start_again(choice, now);
         }
@@ -2526,16 +2529,16 @@ fn grid_now() -> io::Result<Grid> {
 }
 
 /// Starts the core, or says why it could not.
-fn start_core(workspace: &Path) -> Result<Core, String> {
+fn start_core(workspace: &Path, resume: Option<&str>) -> Result<Core, String> {
     let argv = core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref())?;
-    Core::spawn(&argv, workspace).map_err(|error| format!("{}: {error}", argv.join(" ")))
+    Core::spawn(&argv, workspace, resume).map_err(|error| format!("{}: {error}", argv.join(" ")))
 }
 
 /// Runs the interface; the result is the exit status (64: start the
 /// interface named in `KVIST_SWITCH_FILE`).
-pub fn run(caps: Caps, fps: u32, workspace: &Path) -> io::Result<u8> {
+pub fn run(caps: Caps, fps: u32, workspace: &Path, resume: Option<&str>) -> io::Result<u8> {
     term::enter()?;
-    let result = run_loop(caps, fps, workspace);
+    let result = run_loop(caps, fps, workspace, resume);
     let restored = term::leave();
     let code = result?;
     restored?;
@@ -2550,15 +2553,21 @@ pub fn run(caps: Caps, fps: u32, workspace: &Path) -> io::Result<u8> {
 
 type Screen = Terminal<CrosstermBackend<io::Stdout>>;
 
-fn run_loop(caps: Caps, fps: u32, workspace: &Path) -> io::Result<u8> {
+fn run_loop(caps: Caps, fps: u32, workspace: &Path, resume: Option<&str>) -> io::Result<u8> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     terminal.clear()?;
     crate::highlight::warm();
     let worker = Worker::spawn();
     let mut pictures = Pictures::new(Gpu::new(caps.temp_dir));
     let mut app = App::new(grid_now()?, Instant::now(), workspace);
-    match start_core(workspace) {
-        Ok(core) => app.core = Some(core),
+    match start_core(workspace, resume) {
+        Ok(core) => {
+            // A restart opens the session it left, drawn as after switching to it.
+            if let Some(name) = core.resumed.as_deref() {
+                app.replay = Some(core.history(name));
+            }
+            app.core = Some(core);
+        }
         Err(reason) => app.core_error = Some(reason),
     }
     app.load_input_history();
@@ -2709,6 +2718,24 @@ mod tests {
         std::fs::remove_file(&file).ok();
         assert_eq!(written, "glass\n\n@machine\twork\t/srv/app\t");
         assert!(app.quit);
+        assert_eq!(app.exit_code, SWITCH_FRONTEND);
+    }
+
+    #[test]
+    fn a_restart_leaves_the_launcher_a_note_with_its_session_and_ends_this_interface_without_a_goodbye() {
+        let mut app = app();
+        let now = Instant::now();
+        let file = std::env::temp_dir().join(format!("kvist-glass-restart-{}", std::process::id()));
+        // SAFETY: no other test of this crate reads or writes this variable.
+        unsafe { std::env::set_var("KVIST_SWITCH_FILE", &file) };
+        app.on_core(&json!({"type": "command_result", "name": "restart", "ok": true, "message": "",
+            "effects": {"restart": {"switch": "@restart\twork-1"}}}), now);
+        unsafe { std::env::remove_var("KVIST_SWITCH_FILE") };
+        let written = std::fs::read_to_string(&file).unwrap_or_default();
+        std::fs::remove_file(&file).ok();
+        assert_eq!(written, "glass\n\n@restart\twork-1");
+        assert!(app.quit);
+        // `run` prints the farewell only for an exit code other than this one.
         assert_eq!(app.exit_code, SWITCH_FRONTEND);
     }
 

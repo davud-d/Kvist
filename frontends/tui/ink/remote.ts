@@ -35,6 +35,15 @@ export function relaunchOf(effects: Record<string, unknown> | undefined): Relaun
   }
 }
 
+// `effects.restart` of a `command_result` (`/restart`): the same ask as a relaunch, but to start Kvist again here, in this
+// session. A separate key because the VS Code panel reads a relaunch as "work on another machine".
+export function restartOf(effects: Record<string, unknown> | undefined): string | null {
+  const ask = effects?.restart
+  if (typeof ask !== "object" || ask === null) return null
+  const line = (ask as Record<string, unknown>).switch
+  return typeof line === "string" && line ? line : null
+}
+
 // What takes the input's place while the link is down. The proxy already wrote `reason` in the
 // person's language; only the countdown is ours.
 export function remoteNotice(link: RemoteLink, russian: boolean): string {

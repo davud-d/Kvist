@@ -358,6 +358,8 @@ impl App {
             match starting.try_recv() {
                 Ok(Ok(core)) => {
                     self.input_history = Some(core.input_history());
+                    // A restart opens the session it left, drawn as after switching to it.
+                    self.history = core.resumed.as_deref().map(|name| core.history(name));
                     self.core = Some(core);
                     self.starting = None;
                 }
@@ -451,8 +453,13 @@ impl App {
             Some("compaction") if !self.session.compacting() && !self.session.busy => self.send_queued(now),
             _ => {}
         }
-        // A relaunch elsewhere (§8g) is the launcher's to do.
-        if let Some(choice) = event.get("effects").and_then(|e| e.get("relaunch")).and_then(Value::as_str) {
+        // A relaunch elsewhere (§8g) or a restart on the new version is the launcher's to do; both are `{switch, ..}` objects.
+        let effects = event.get("effects");
+        if let Some(choice) = ["relaunch", "restart"]
+            .iter()
+            .find_map(|key| effects.and_then(|e| e.get(*key)).and_then(|r| r.get("switch")).and_then(Value::as_str))
+            .filter(|choice| !choice.is_empty())
+        {
             self.write_switch(format!("space\n\n{choice}"), now);
         }
     }
@@ -1545,14 +1552,14 @@ fn edit(input: &mut Input, key: KeyEvent) {
     }
 }
 
-pub fn run(workspace: &Path) -> io::Result<u8> {
+pub fn run(workspace: &Path, resume: Option<String>) -> io::Result<u8> {
     let argv = core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref()).map_err(io::Error::other)?;
     let now = Instant::now();
     let mut app = App::new(Palette::from_env(), now);
     app.session.workspace = Some(workspace.to_path_buf());
     let (sender, starting) = mpsc::channel();    let (core_argv, folder) = (argv.clone(), workspace.to_path_buf());
     std::thread::spawn(move || {
-        let _ = sender.send(Core::spawn(&core_argv, &folder).map_err(|error| error.to_string()));
+        let _ = sender.send(Core::spawn(&core_argv, &folder, resume.as_deref()).map_err(|error| error.to_string()));
     });
     app.starting = Some(starting);
 
@@ -2007,6 +2014,29 @@ mod tests {
         app.click(Hit::Context(0), now);
         app.on_core(&json!({"type": "session", "session": "other"}), now);
         assert!(app.viewer.is_none());
+    }
+
+    #[test]
+    fn a_relaunch_or_a_restart_asks_the_launcher_to_start_this_interface_again() {
+        let now = Instant::now();
+        let file = std::env::temp_dir().join(format!("kvist-space-switch-{}", std::process::id()));
+        // SAFETY: no other test of this crate reads or writes this variable.
+        unsafe { std::env::set_var("KVIST_SWITCH_FILE", &file) };
+        let mut relaunched = app();
+        relaunched.on_core(&json!({"type": "command_result", "name": "machines", "ok": true,
+            "effects": {"relaunch": {"switch": "@machine\twork\t/srv/app\t", "label": "work"}}}), now);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "space\n\n@machine\twork\t/srv/app\t");
+        assert!(relaunched.quit && relaunched.exit_code == SWITCH_FRONTEND);
+        std::fs::remove_file(&file).ok();
+        // The restart exits with the same code, which is how `run` knows to skip the farewell.
+        let mut restarted = app();
+        restarted.on_core(&json!({"type": "command_result", "name": "restart", "ok": true,
+            "effects": {"restart": {"switch": "@restart\twork-1"}}}), now);
+        unsafe { std::env::remove_var("KVIST_SWITCH_FILE") };
+        let written = std::fs::read_to_string(&file).unwrap_or_default();
+        std::fs::remove_file(&file).ok();
+        assert_eq!(written, "space\n\n@restart\twork-1");
+        assert!(restarted.quit && restarted.exit_code == SWITCH_FRONTEND);
     }
 
     #[test]

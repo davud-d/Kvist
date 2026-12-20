@@ -96,7 +96,8 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("bug", "Save a local bug report for a beta tester (never sent)"),
     SlashCommand("rate", "Mark this session as a good or a bad training example (needs KVIST_TRAJECTORY_DIR)"),
     SlashCommand("doctor", "Check modules, frontends, provider, API keys and settings"),
-    SlashCommand("update", "Install the newest Kvist build (restart afterwards)"),
+    SlashCommand("update", "Install the newest Kvist build now (then /restart)"),
+    SlashCommand("restart", "Start Kvist again in this session, on the newest installed version"),
     SlashCommand("strime", "Toggle streaming for the active custom provider"),
     SlashCommand("headers", "Set extra HTTP headers the provider's gateway requires"),
     SlashCommand(

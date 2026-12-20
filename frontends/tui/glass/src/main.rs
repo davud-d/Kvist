@@ -89,7 +89,7 @@ fn main() -> ExitCode {
     if check_only {
         return ExitCode::SUCCESS;
     }
-    match app::run(caps, fps, &workspace) {
+    match app::run(caps, fps, &workspace, session_arg(&args)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("kvist-glass: {error}");
@@ -109,4 +109,24 @@ fn workspace(args: &[String]) -> Result<PathBuf, String> {
         return Err(strings::strings().bad_workspace.replace("{value}", &raw));
     }
     std::fs::canonicalize(&path).map_err(|error| error.to_string())
+}
+
+/// `--session NAME`: the session a restart opens again instead of a fresh one.
+fn session_arg(args: &[String]) -> Option<&str> {
+    let at = args.iter().position(|arg| arg == "--session")?;
+    args.get(at + 1).map(String::as_str).filter(|name| !name.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_arg;
+
+    #[test]
+    fn session_names_the_session_a_restart_opens() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(session_arg(&args(&["--workspace", "/w", "--session", "work-1"])), Some("work-1"));
+        assert_eq!(session_arg(&args(&["--session"])), None);
+        assert_eq!(session_arg(&args(&["--session", ""])), None);
+        assert_eq!(session_arg(&args(&["--force"])), None);
+    }
 }

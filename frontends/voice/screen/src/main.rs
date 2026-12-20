@@ -6,6 +6,7 @@
 //
 //   kvist-voice-screen [--workspace DIR]   start the screen (default: this folder)
 //   kvist-voice-screen --continue          in the last session instead of a new one
+//   kvist-voice-screen --session NAME      in that session (a restart); a fresh one if it is gone
 //   kvist-voice-screen --demo              no process at all: every orb state in turn
 //   kvist-voice-screen --check             only check the terminal: exit 0 if it can show
 //                                          the screen, 3 (with the reason) if not
@@ -104,13 +105,19 @@ fn main() -> ExitCode {
     }
     let demo = args.iter().any(|arg| arg == "--demo");
     let keep_session = args.iter().any(|arg| arg == "--continue");
-    match voice::run(caps, fps, &workspace, demo, keep_session) {
+    match voice::run(caps, fps, &workspace, demo, keep_session, session_arg(&args)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("kvist-voice-screen: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--session NAME`: the session a restart opens again instead of a fresh one.
+fn session_arg(args: &[String]) -> Option<&str> {
+    let at = args.iter().position(|arg| arg == "--session")?;
+    args.get(at + 1).map(String::as_str).filter(|name| !name.is_empty())
 }
 
 /// The window's size in cells and the size of a cell in pixels.
@@ -154,5 +161,18 @@ fn orb_preview(target: Option<&String>) -> ExitCode {
             eprintln!("kvist-voice-screen: could not write {path}: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_arg;
+
+    #[test]
+    fn session_names_the_session_a_restart_opens() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(session_arg(&args(&["--workspace", "/w", "--session", "work-1"])), Some("work-1"));
+        assert_eq!(session_arg(&args(&["--session"])), None);
+        assert_eq!(session_arg(&args(&["--continue"])), None);
     }
 }

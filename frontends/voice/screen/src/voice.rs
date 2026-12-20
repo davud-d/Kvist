@@ -279,6 +279,7 @@ pub struct Voice {
     /// The slash list's chosen row.
     pick: usize,
     mentions: Vec<String>,
+    paths: crate::mentions::Paths,
     /// 0 while the slash list is closed, 1 once it has opened.
     menu_in: Tween,
     /// Start a new session when the core says hello (not with `--continue`).
@@ -351,6 +352,7 @@ impl Voice {
             title: String::new(),
             pick: 0,
             mentions: Vec::new(),
+            paths: Default::default(),
             menu_in: Tween::settled(0.0),
             fresh_session: true,
             error_until: None,
@@ -433,6 +435,9 @@ impl Voice {
 
     /// Per frame: choose the state, move the orb, give it the voice's loudness.
     fn tick(&mut self, now: Instant, dt: f32, clock: f32) {
+        if let Some(request) = self.paths.wanted(self.input.as_deref().unwrap_or("")) {
+            self.outbox.push(Out::Core(request));
+        }
         if let Some(demo) = &mut self.demo
             && now.duration_since(demo.since) >= Duration::from_secs(demo_seconds(ALL_STATES[demo.index]))
         {
@@ -701,7 +706,11 @@ impl Voice {
     fn on_core(&mut self, event: &Value, now: Instant) {
         let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("");
         match text("type") {
-            "manifest" => self.mentions = crate::mentions::read(event),
+            "manifest" => {
+                self.mentions = crate::mentions::read(event);
+                self.paths.manifest(event);
+            }
+            "paths" => self.paths.answer(event),
             "hello" => {
                 self.core_ready = true;
                 self.provider = text("provider").to_string();
@@ -942,8 +951,11 @@ impl Voice {
         let message = core::localized(event.get("message").and_then(Value::as_str).unwrap_or(""), crate::strings::russian());
         let effects = event.get("effects");
         let effect = |key: &str| effects.and_then(|e| e.get(key));
-        if let Some(choice) = effect("relaunch").and_then(|r| r.get("switch")).and_then(Value::as_str)
-            && !choice.is_empty()
+        // `restart` (new program version, same session) leaves the same note as `relaunch` (another place).
+        if let Some(choice) = ["relaunch", "restart"]
+            .iter()
+            .find_map(|key| effect(key).and_then(|r| r.get("switch")).and_then(Value::as_str))
+            .filter(|choice| !choice.is_empty())
         {
             return self.start_again(choice, now);
         }
@@ -1164,7 +1176,7 @@ impl Voice {
         if self.ask.is_some() || self.menu.is_some() {
             return Vec::new();
         }
-        crate::mentions::menu(self.input.as_deref().unwrap_or(""), &self.mentions)
+        crate::mentions::menu(self.input.as_deref().unwrap_or(""), &self.mentions, &self.paths)
     }
 
     /// The slash list's chosen row.
@@ -1197,7 +1209,7 @@ impl Voice {
                 self.pick = 0;
                 return self.sync_menu(now);
             }
-            KeyCode::Enter if shown > 0 => match crate::mentions::enter(self.input.as_deref().unwrap_or(""), &self.mentions, self.chosen()) {
+            KeyCode::Enter if shown > 0 => match crate::mentions::enter(self.input.as_deref().unwrap_or(""), &self.mentions, &self.paths, self.chosen()) {
                 slash::Enter::Fill(line) => self.input = Some(line),
                 slash::Enter::Submit(line) => {
                     self.input = Some(line);
@@ -2385,11 +2397,13 @@ impl Scene {
 // ───────────────────────────── the screen ─────────────────────────────
 
 /// Runs the voice screen; the result is the exit status.
-pub fn run(caps: Caps, fps: u32, workspace: &Path, demo: bool, keep_session: bool) -> io::Result<u8> {
+pub fn run(caps: Caps, fps: u32, workspace: &Path, demo: bool, keep_session: bool, resume: Option<&str>) -> io::Result<u8> {
     // Fail on a bad command before the terminal is taken over.
     let ears_cmd = env_command("KVIST_VOICE_STT_CMD").map_err(io::Error::other)?;
     let voice_cmd = env_command("KVIST_VOICE_TTS_CMD").map_err(io::Error::other)?;
     crate::term::enter()?;
+    // A restart keeps the person's session like `--continue` does; if it is gone, the launch is a fresh one.
+    let keep_session = keep_session || (!demo && resume.is_some_and(|name| switch_to_session(workspace, name)));
     let result = run_loop(caps, fps, workspace, demo, keep_session, ears_cmd, voice_cmd);
     let restored = crate::term::leave();
     let code = result?;
@@ -2402,6 +2416,11 @@ pub fn run(caps: Caps, fps: u32, workspace: &Path, demo: bool, keep_session: boo
         crate::farewell::print(&core::session_command_for(&core), workspace);
     }
     Ok(code)
+}
+
+fn switch_to_session(workspace: &Path, name: &str) -> bool {
+    core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref())
+        .is_ok_and(|argv| core::switch_session(&core::session_command_for(&argv), workspace, name))
 }
 
 fn run_loop(
@@ -3092,6 +3111,13 @@ mod tests {
             "effects": {"relaunch": {"switch": "@machine\twork\t/srv/app\t", "label": "work"}}}), now);
         assert!(again.quit && again.exit_code == SWITCH_FRONTEND);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "voice\n\n@machine\twork\t/srv/app\t");
+
+        // A restart is the same note, and it too is an exit for another interface: no goodbye.
+        let mut restarted = self::voice();
+        restarted.on_core(&json!({"type": "command_result", "name": "restart", "ok": true, "message": "",
+            "effects": {"restart": {"switch": "@restart\twork-1"}}}), now);
+        assert!(restarted.quit && restarted.exit_code == SWITCH_FRONTEND);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "voice\n\n@restart\twork-1");
         let _ = std::fs::remove_file(&file);
     }
 

@@ -76,3 +76,22 @@ test("a notice is a note for the person, with the weight it says, and never a me
   assert.equal((error as { tone: string }).tone, "error")
   assert.ok(!feed({ type: "notice", text: "x" }).items.some((item) => item.kind === "answer" || item.kind === "reply"))
 })
+
+test("a restart ask is its own effect: a relaunch is not one, and a restart is not a relaunch", async () => {
+  const { relaunchOf, restartOf } = await import("../remote.js")
+  const restart = { restart: { switch: "@restart\tchat-1" } }
+
+  assert.equal(restartOf(restart), "@restart\tchat-1")
+  assert.equal(restartOf({ restart: { switch: "@restart\t" } }), "@restart\t")
+  assert.equal(relaunchOf(restart), null)
+  assert.equal(restartOf({ relaunch: { switch: "@local" } }), null)
+  for (const nothing of [undefined, {}, { restart: null }, { restart: "x" }, { restart: { switch: "" } }, { restart: { label: "no switch" } }]) {
+    assert.equal(restartOf(nothing as Record<string, unknown> | undefined), null)
+  }
+})
+
+test("/restart is a core command", async () => {
+  const { routeOf } = await import("../commands.js")
+
+  assert.equal(routeOf("restart"), "core")
+})

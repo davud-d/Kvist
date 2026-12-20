@@ -17,7 +17,8 @@ from kernel.ssh.machines import Machine
 from kernel.ssh.machines_wizard import Choice, run_menu
 from kernel.ssh.paths import RemoteError
 
-NAMES = ("machines", "remote")
+# ``restart`` is here because the launcher to start again is this computer's, whatever the core runs on.
+NAMES = ("machines", "remote", "restart")
 
 
 @dataclass(frozen=True, slots=True)

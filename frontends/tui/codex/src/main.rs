@@ -49,24 +49,28 @@ use std::process::ExitCode;
 
 use crate::app::Mode;
 
-const USAGE: &str = "usage: kvist-codex [--inline | --full] [--workspace DIR]\n\
+const USAGE: &str = "usage: kvist-codex [--inline | --full] [--workspace DIR] [--session NAME]\n\
     --inline  the conversation goes to the terminal's own scrollback (any terminal; the default)\n\
-    --full    full-screen transcript with its own scrolling (best in kitty and Ghostty)";
+    --full    full-screen transcript with its own scrolling (best in kitty and Ghostty)\n\
+    --session open this session (after a restart) instead of a new one";
 
 struct Args {
     mode: Mode,
     workspace: PathBuf,
+    session: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut mode = Mode::Inline;
     let mut workspace = None;
+    let mut session = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--inline" => mode = Mode::Inline,
             "--full" => mode = Mode::Full,
             "--workspace" => workspace = Some(PathBuf::from(args.next().ok_or("--workspace needs a folder")?)),
+            "--session" => session = Some(args.next().ok_or("--session needs a name")?),
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -75,7 +79,7 @@ fn parse_args() -> Result<Args, String> {
         Some(path) => path,
         None => std::env::current_dir().map_err(|error| error.to_string())?,
     };
-    Ok(Args { mode, workspace })
+    Ok(Args { mode, workspace, session })
 }
 
 fn main() -> ExitCode {
@@ -93,7 +97,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match runtime.block_on(app::run(args.mode, &args.workspace)) {
+    match runtime.block_on(app::run(args.mode, &args.workspace, args.session.as_deref())) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("kvist-codex: {error}");

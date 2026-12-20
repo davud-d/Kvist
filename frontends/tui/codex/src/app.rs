@@ -66,10 +66,10 @@ impl Mode {
     }
 }
 
-pub async fn run(mode: Mode, workspace: &Path) -> io::Result<u8> {
+pub async fn run(mode: Mode, workspace: &Path, session: Option<&str>) -> io::Result<u8> {
     let argv = crate::core::command(std::env::var("KVIST_CORE_CMD").ok().as_deref()).map_err(io::Error::other)?;
     // Before the terminal changes, so a core that cannot start says so plainly.
-    let (core, core_rx) = Core::spawn(&argv, workspace)?;
+    let (core, core_rx) = Core::spawn(&argv, workspace, session)?;
     core.request_input_history();
     let terminal = tui::init(mode == Mode::Full)?;
     let pet_shown = crate::mascot::shown();
@@ -86,6 +86,12 @@ pub async fn run(mode: Mode, workspace: &Path) -> io::Result<u8> {
     }
     tui::restore_after_run()?;
     result
+}
+
+/// The launcher's request after a core-initiated start again: this interface's name, an empty line,
+/// then the core's `switch` (docs/UI_API.md §8g).
+fn switch_request(mode: Mode, switch: &str) -> String {
+    format!("{}\n\n{switch}", mode.frontend())
 }
 
 struct App {
@@ -156,6 +162,7 @@ impl App {
     fn handle_core_message(&mut self, message: Message) {
         match message {
             Message::Event(event) => self.chat.on_core_event(&event),
+            Message::History(events) => self.chat.replay_history(&events),
             Message::InputHistory(entries) => self.chat.bottom_pane().set_persistent_history(entries),
             Message::Gone(why) => {
                 if self.core_alive {
@@ -177,6 +184,7 @@ impl App {
             AppEvent::CommitTick => self.chat.on_commit_tick(),
             AppEvent::ShowPager { title, lines } => self.open_overlay(tui, Overlay::new_static_with_lines(lines, title)),
             AppEvent::SwitchFrontend(name) => self.switch_frontend(&name),
+            AppEvent::Relaunch(switch) => self.leave_for(&switch_request(self.mode, &switch)),
             AppEvent::ExitRequest => self.exit_code = Some(0),
         }
         tui.frame_requester().schedule_frame();
@@ -359,11 +367,16 @@ impl App {
         if chosen == self.mode.frontend() {
             return;
         }
+        self.leave_for(&format!("{chosen}\n"));
+    }
+
+    /// Writes what the launcher reads and exits with code 64; nothing is printed on the way out.
+    fn leave_for(&mut self, request: &str) {
         let Some(path) = std::env::var_os("KVIST_SWITCH_FILE") else {
             self.chat.on_core_event(&serde_json::json!({"type": "notice", "level": "warn", "text": strings().frontend_needs_launcher}));
             return;
         };
-        match std::fs::write(&path, format!("{chosen}\n")) {
+        match std::fs::write(&path, request) {
             Ok(()) => self.exit_code = Some(SWITCH_FRONTEND),
             Err(error) => self.chat.on_core_event(&serde_json::json!({"type": "notice", "level": "error", "text": error.to_string()})),
         }
@@ -420,3 +433,13 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_request_names_this_interface_then_the_switch() {
+        assert_eq!(switch_request(Mode::Inline, "@restart\twork"), "codex\n\n@restart\twork");
+        assert_eq!(switch_request(Mode::Full, "@restart\t"), "codex-full\n\n@restart\t");
+    }
+}

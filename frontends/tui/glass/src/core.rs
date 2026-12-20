@@ -40,6 +40,8 @@ pub struct Core {
     stdin: Option<ChildStdin>,
     pub messages: Receiver<Message>,
     pub log: PathBuf,
+    /// The session `--session` asked for, once it is switched to; `None` for an ordinary fresh launch.
+    pub resumed: Option<String>,
 }
 
 /// The command that starts the core: `KVIST_CORE_CMD` (a JSON array of
@@ -75,11 +77,22 @@ pub fn session_command_for(core: &[String]) -> Vec<String> {
     session_command(std::env::var("KVIST_SESSION_CMD").ok().as_deref(), core)
 }
 
-/// Each app launch owns a fresh session; earlier conversations remain in the store.
-fn prepare_session(argv: &[String], workspace: &Path) -> io::Result<()> {
+/// Each app launch owns a fresh session; earlier conversations remain in the store. A restart (`--session NAME`)
+/// keeps the person's session instead, and falls back to a fresh one when it is gone.
+fn prepare_session(argv: &[String], workspace: &Path, resume: Option<&str>) -> io::Result<Option<String>> {
+    if let Some(name) = resume
+        && session_op(argv, workspace, &["switch", "--session-name", name]).is_ok()
+    {
+        return Ok(Some(name.to_string()));
+    }
+    session_op(argv, workspace, &["launch"]).map(|()| None)
+}
+
+fn session_op(argv: &[String], workspace: &Path, op: &[&str]) -> io::Result<()> {
     let output = Command::new(&argv[0])
         .args(&argv[1..])
-        .args(["--workspace", &workspace.display().to_string(), "--session-op", "launch"])
+        .args(["--workspace", &workspace.display().to_string(), "--session-op"])
+        .args(op)
         .stdin(Stdio::null())
         .output()?;
     check_launch(output.status.success(), &String::from_utf8_lossy(&output.stdout))
@@ -95,9 +108,9 @@ fn check_launch(success: bool, stdout: &str) -> io::Result<()> {
 }
 
 impl Core {
-    pub fn spawn(argv: &[String], workspace: &Path) -> io::Result<Core> {
+    pub fn spawn(argv: &[String], workspace: &Path, resume: Option<&str>) -> io::Result<Core> {
         let session_argv = session_command_for(argv);
-        prepare_session(&session_argv, workspace)?;
+        let resumed = prepare_session(&session_argv, workspace, resume)?;
         let log = std::env::temp_dir().join(format!("kvist-glass-core-{}.log", std::process::id()));
         let mut command = Command::new(&argv[0]);
         if env!("CARGO_PKG_NAME") == "kvist-space" {
@@ -133,7 +146,7 @@ impl Core {
             // The receiver may already be gone when the interface quits first.
             let _ = sender.send(Message::Gone("the core exited".to_string()));
         });
-        Ok(Core { child, session_argv, workspace: workspace.to_path_buf(), stdin: Some(stdin), messages, log })
+        Ok(Core { child, session_argv, workspace: workspace.to_path_buf(), stdin: Some(stdin), messages, log, resumed })
     }
 
     /// Runs a one-shot core process (`--session-op …`) on a thread and sends
@@ -348,6 +361,50 @@ mod tests {
         assert!(check_launch(false, r#"{"ok":true}"#).is_err());
         assert!(check_launch(true, "").is_err());
         assert!(check_launch(true, r#"{"ok":false,"error":"storage unavailable"}"#).unwrap_err().to_string().contains("storage unavailable"));
+    }
+
+    /// A stand-in for the session program: logs each call's arguments, and answers `switch` as `switch_reply` says.
+    #[cfg(unix)]
+    fn fake_session_program(tag: &str, switch_reply: &str) -> (Vec<String>, PathBuf) {
+        let log = std::env::temp_dir().join(format!("kvist-session-ops-{tag}-{}", std::process::id()));
+        std::fs::remove_file(&log).ok();
+        let script = format!(
+            "echo \"$@\" >> '{}'; case \"$*\" in *switch*) echo '{switch_reply}';; *) echo '{{\"ok\":true}}';; esac",
+            log.display()
+        );
+        (vec!["sh".into(), "-c".into(), script, "sh".into()], log)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_switches_to_its_session_and_does_not_launch_a_new_one() {
+        let (argv, log) = fake_session_program("switch", r#"{"ok":true}"#);
+        let resumed = prepare_session(&argv, Path::new("/w"), Some("work-1")).unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).ok();
+        assert_eq!(resumed.as_deref(), Some("work-1"));
+        assert_eq!(calls.trim(), "--workspace /w --session-op switch --session-name work-1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_whose_session_is_gone_launches_a_fresh_one() {
+        let (argv, log) = fake_session_program("gone", r#"{"ok":false,"error":"no such session"}"#);
+        let resumed = prepare_session(&argv, Path::new("/w"), Some("work-1")).unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).ok();
+        assert_eq!(resumed, None);
+        assert!(calls.lines().last().unwrap().ends_with("--session-op launch"), "{calls}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ordinary_start_only_launches() {
+        let (argv, log) = fake_session_program("plain", r#"{"ok":true}"#);
+        assert_eq!(prepare_session(&argv, Path::new("/w"), None).unwrap(), None);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).ok();
+        assert_eq!(calls.trim(), "--workspace /w --session-op launch");
     }
 
     #[test]

@@ -58,13 +58,19 @@ fn main() -> ExitCode {
             return ExitCode::from(BAD_SETTING);
         }
     };
-    match app::run(&workspace) {
+    match app::run(&workspace, session_arg(&args)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("kvist-space: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--session NAME`: the session a restart opens again instead of a fresh one.
+fn session_arg(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|arg| arg == "--session")?;
+    args.get(at + 1).cloned().filter(|name| !name.is_empty())
 }
 
 /// `--workspace DIR` (an existing folder), else the current folder.

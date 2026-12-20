@@ -23,5 +23,7 @@ pub(crate) enum AppEvent {
     ShowPager { title: String, lines: Vec<ratatui::text::Line<'static>> },
     /// Leave for another interface (`/tui`); the value is its name.
     SwitchFrontend(String),
+    /// The core asked for this program to start again (`effects.restart` / `effects.relaunch`); the value is its `switch`.
+    Relaunch(String),
     ExitRequest,
 }

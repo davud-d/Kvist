@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """Update of an installed ``kvist-core`` from the rolling ``main`` release.
 
-A background check only *announces* a new build ("type /update"); it never downloads or
-replaces anything. The person installs it with ``/update`` (``run_update``), when it suits them.
+A background check installs a new build by itself and then says so ("type /restart"): the
+running Kvist is untouched, since a program already started keeps the files it started from, and
+becomes the new version when the person restarts it (``kernel/restart.py``). ``/update``
+(``run_update``) does the same check at once. A Kvist that another one updated meanwhile notices
+its file changed and says the same.
 
 The release ``latest-plugin-build`` is rebuilt only from ``main``, so following it *is*
 following ``main``. Only a binary placed by the release installer (frozen, named
@@ -14,7 +17,8 @@ A new version is recognised by the SHA-256 GitHub publishes for each release ass
 platform whose binary was not rebuilt (the macOS ones lag) is not "updated" to itself.
 The replacement is downloaded beside the installed file, verified against that digest and
 run once with ``--help`` before it is moved into place; nothing changes until all of that
-passed, and only then the person is told to restart.
+passed, and only then the person is told to restart. The one file carries the terminal
+interfaces too, so they change with it.
 """
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ from kernel.lazy import lazy_import
 
 httpx = lazy_import("httpx")
 
+from kernel import restart
 from kernel.config.user_config import get_user_config_path, load_user_config
 from kernel.launcher import is_unpacked_build
 
@@ -46,6 +51,8 @@ CONFIG_KEY = "auto_update"
 CHECK_INTERVAL_SECONDS = 6 * 3600
 # Several cores can start at once (an IDE and a terminal); one check per hour is plenty.
 MIN_GAP_SECONDS = 3600
+# How often a running core looks at its own file for an update another Kvist installed.
+LOCAL_CHECK_SECONDS = 60
 STATE_FILENAME = "update.json"
 _CORE_NAMES = ("kvist-core", "kvist-core.exe")
 
@@ -69,8 +76,8 @@ class UpdateError(RuntimeError):
 
 
 def auto_update_enabled() -> bool:
-    """Whether the background check runs; on by default. ``auto_update: false`` in config.json or
-    ``KVIST_AUTO_UPDATE=0`` turns the announcement off (``/update`` keeps working)."""
+    """Whether the background update runs; on by default. ``auto_update: false`` in config.json or
+    ``KVIST_AUTO_UPDATE=0`` turns it off (``/update`` keeps working)."""
     if os.environ.get(DISABLE_ENV, "").strip().lower() in {"0", "false", "no", "off"}:
         return False
     return load_user_config().get(CONFIG_KEY) is not False
@@ -161,7 +168,8 @@ def update_core(core: Path, asset: str, digests: dict[str, str]) -> bool:
     if not update_available(core, asset, digests):
         return False
     wanted = digests[asset]
-    staging = core.with_name(f".{core.stem}.update")
+    # Named after this process: two cores updating at once must not write over each other's download.
+    staging = core.with_name(f".{core.stem}.{os.getpid()}.update")
     try:
         _download(asset, staging)
         if sha256_file(staging) != wanted:
@@ -203,10 +211,10 @@ def _russian() -> bool:
     return locale.startswith("ru")
 
 
-def available_notice() -> str:
-    if _russian():
-        return "Доступна новая версия Kvist. Введи /update, чтобы установить её."
-    return "A new version of Kvist is available. Type /update to install it."
+def installed_notice(russian: bool) -> str:
+    """What is said once a new build is in place, by the background update and by ``/update``."""
+    done = "Установлена новая версия Kvist." if russian else "A new version of Kvist has been installed."
+    return f"{done} {restart.restart_hint(russian)}"
 
 
 def run_update(russian: bool) -> tuple[bool, str]:
@@ -224,28 +232,44 @@ def run_update(russian: bool) -> tuple[bool, str]:
     except UpdateError as error:
         return False, f"[update] {error}"
     if replaced:
-        return True, (
-            "Kvist обновлён. Перезапусти его, чтобы получить новую версию."
-            if russian
-            else "Kvist has been updated. Restart it to run the new version."
-        )
+        return True, installed_notice(russian)
     return True, "Уже последняя версия." if russian else "Already up to date."
 
 
+def _file_mark(core: Path) -> tuple[int, int] | None:
+    """What changes when the file at ``core`` is replaced; None while it is briefly absent (Windows renames it away)."""
+    try:
+        status = core.stat()
+    except OSError:
+        return None
+    return status.st_ino, status.st_mtime_ns
+
+
+def _install_if_newer(core: Path, asset: str) -> None:
+    try:
+        update_core(core, asset, fetch_release_digests())
+    except (UpdateError, OSError) as error:
+        _listeners[1](f"[update] {error}")
+    finally:
+        _remember_check()
+
+
 def _loop(core: Path, asset: str) -> None:
-    wait = max(0.0, _last_check() + MIN_GAP_SECONDS - time.time())
+    """Install a newer build when the release has one, and say so once the file of this program is another one.
+
+    The file is watched rather than the result of this process's own install, so a Kvist that a second
+    one updated says it too.
+    """
+    started_as = _file_mark(core)
+    next_check = max(time.time(), _last_check() + MIN_GAP_SECONDS)
     while True:
-        time.sleep(wait)
-        wait = CHECK_INTERVAL_SECONDS
-        try:
-            found = update_available(core, asset, fetch_release_digests())
-        except (UpdateError, OSError) as error:
-            _listeners[1](f"[update] {error}")
-            continue
-        finally:
-            _remember_check()
-        if found:
-            _listeners[0](available_notice())
+        time.sleep(LOCAL_CHECK_SECONDS)
+        if time.time() >= next_check:
+            next_check = time.time() + CHECK_INTERVAL_SECONDS
+            _install_if_newer(core, asset)
+        mark = _file_mark(core)
+        if mark is not None and mark != started_as:
+            _listeners[0](installed_notice(_russian()))
             return
 
 

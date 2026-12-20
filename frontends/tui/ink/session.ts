@@ -44,6 +44,22 @@ export function sessionOp(
   return runOp<SessionStatus>(command, workspace, ["--session-op", op, ...(name ? ["--session-name", name] : [])])
 }
 
+export interface OpenedSession extends SessionStatus {
+  // The session whose earlier conversation is to be drawn (`--session`), or null for a fresh one.
+  restored: string | null
+}
+
+// How a frontend takes its session at start-up (UI_API.md section 8a). `--resume` keeps its meaning (the caller then
+// starts a resume turn). `--session` (after `/restart`) takes that session as it is, idle; if it is gone, a fresh launch.
+export async function openSession(command: CoreCommand, workspace: string, resume: string | undefined, session: string | undefined, op: typeof sessionOp = sessionOp): Promise<OpenedSession> {
+  if (resume === undefined && session) {
+    const switched = await op(command, workspace, "switch", session)
+    if (switched.ok) return { ...switched, restored: session }
+  }
+  const opened = resume === undefined ? await op(command, workspace, "launch") : resume ? await op(command, workspace, "switch", resume) : { ok: true }
+  return { ...opened, restored: null }
+}
+
 const HISTORY_LIMIT = 500
 
 // The newest events of a session's journal, oldest first (UI_API.md, "Restoring a session's feed").

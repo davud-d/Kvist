@@ -7,7 +7,7 @@ import { copyToClipboard } from "../clipboard.js"
 import { restoreWindowTitle, setWindowTitle } from "../window-title.js"
 import { KvistCore, type CoreCommand } from "../core.js"
 import type { Pointer } from "../pointer.js"
-import type { CoreEvent } from "../protocol.js"
+import type { CoreEvent, JournalEvent } from "../protocol.js"
 import { contextLabel, englishOnly } from "../format.js"
 import { addInputHistory, inputHistory, sessionHistory } from "../session.js"
 import { answerFromEnd, initialState, neighborsLabel, reduce, requestIsRussian } from "../state.js"
@@ -21,7 +21,7 @@ import { Pager, transcriptLines } from "./skins/claude-code/pager.js"
 import { useWindowSize } from "./window-size.js"
 import { ViewContext } from "./context.js"
 import { NoticeBar, InputBox } from "./input.js"
-import { relaunchOf, remoteNotice } from "../remote.js"
+import { relaunchOf, remoteNotice, restartOf } from "../remote.js"
 import { JobStrip, ScreenLine } from "./jobs.js"
 import { ItemView } from "./skins/kvist/items.js"
 import { Live } from "./skins/kvist/live.js"
@@ -36,6 +36,8 @@ export interface AppProps {
   role: string
   approvalMode: string
   resume?: string
+  // The earlier conversation of a session opened by `--session`, drawn once the core says hello.
+  restored?: JournalEvent[]
   skin: Skin
   // Told the session that is on screen, so the launcher can point back to it on exit.
   onSession?: (name: string, russian: boolean) => void
@@ -175,6 +177,7 @@ export function App(props: AppProps) {
       instance.sendCommand(next[0]!, next.slice(1))
     }
     let resumeAfterQuestion = false
+    let restoredDrawn = false
     instance.on("event", (event: CoreEvent) => {
       if (event.type === "command_result" && silent.current.active && (event.name === "mode" || event.name === "permissions" || event.name === "effort")) return nextSilentStep(event)
       // The claude skin shows a notice on the line above its input instead of in the feed.
@@ -193,6 +196,10 @@ export function App(props: AppProps) {
         setConnectedServices(event.effects.connected_services as string[])
       }
       dispatch({ type: "event", event })
+      if (event.type === "hello" && props.restored?.length && !restoredDrawn) {
+        restoredDrawn = true
+        dispatch({ type: "restore", events: props.restored, banner: true })
+      }
       // A foreign `.kvist` is asked about first: the resume turn starts when the real session is named, not at the early hello.
       if (event.type === "hello" && props.resume !== undefined) {
         if (event.state_pending) resumeAfterQuestion = true
@@ -205,6 +212,8 @@ export function App(props: AppProps) {
         void redrawSession(event)
         const relaunch = relaunchOf(event.effects)
         if (relaunch) relaunchRef.current(relaunch.switch)
+        const restart = restartOf(event.effects)
+        if (restart) relaunchRef.current(restart)
       }
     })
     instance.on("diagnostic", (text: string) => dispatch({ type: "event", event: { type: "debug", message: text.trim() } }))

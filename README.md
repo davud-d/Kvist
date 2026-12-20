@@ -270,7 +270,8 @@ Type `/` to see the list. The common ones:
 | `/changes ownership` | At a Git workspace root, compare uncommitted files and the index with confirmed Kvist writes, including finished sessions and trusted nested workspaces. Mixed or unverifiable edits are flagged. An explicit `git_status` tool call can warn the agent about other sessions’ changes. |
 | `/context`, `/status` | Context usage, state |
 | `/permissions` | Rules for commands (`allow`, `host` = outside the sandbox, `ask`, `deny`) and auto mode, where a second model answers approval questions (**not safe**); see [configuration](docs/configuration.md) |
-| `/update` | Installs the newest build of an installed `kvist-core` (checked against the published SHA-256); restart Kvist afterwards. Kvist itself only tells you a new version exists and never downloads it unasked (`auto_update: false` or `KVIST_AUTO_UPDATE=0` silences the notice) |
+| `/update` | Installs the newest build of an installed `kvist-core` now (checked against the published SHA-256). An installed Kvist also does this by itself in the background and then tells you to type `/restart`; the running session is not touched until you do (`auto_update: false` or `KVIST_AUTO_UPDATE=0` turns the background update off) |
+| `/restart` | Starts Kvist again in the same session, on the version installed by now: the interface and the core both, with no goodbye in between. Wait for the current run to finish first |
 | `/doctor` (or `kvist --doctor`) | Checks modules, frontends, provider, API keys and settings; asks before sending the model a test request that must answer "pong" (`--yes` answers it) |
 | `/web-search-provider` | Tavily, Brave, Exa, Gemini (Google Search) or SearXNG for web search |
 | `/image-model` | Provider and model the agent draws pictures (and animated GIFs) with, or off |
@@ -334,8 +335,8 @@ contact are below; all paths are under `kernel/`.
 | A provider's model list, an OpenAI key check (native program) | `session-rs/src/http.rs`, addresses from `llm/catalog.json` | the `/models` of the provider asked about | Only when a settings or first-run screen lists models or saves an OpenAI key |
 | Your own endpoint | `llm/custom_provider.py`: `normalize_base_url` | the address you typed | Only if you added one |
 | ChatGPT plan sign-in | `providers/chatgpt_endpoints.py`: `ISSUER`, `RESOURCE` | `auth.openai.com`, `api.openai.com/v1` | Only if you sign in with a ChatGPT plan |
-| Update check | `config/self_update.py`: `RELEASE_API` | `api.github.com` (a plain GET of the release list, nothing about you in the body) | Shortly after start, then every 6 hours until a new version is found; `auto_update: false` or `KVIST_AUTO_UPDATE=0` turns it off |
-| Update download | `config/self_update.py`: `DOWNLOAD_BASE` | `github.com/davud-d/Kvist/releases` | Only when you type `/update` |
+| Update check | `config/self_update.py`: `RELEASE_API` | `api.github.com` (a plain GET of the release list, nothing about you in the body) | Shortly after start, then every 6 hours; `auto_update: false` or `KVIST_AUTO_UPDATE=0` turns it off |
+| Update download | `config/self_update.py`: `DOWNLOAD_BASE` | `github.com/davud-d/Kvist/releases` | When that check finds a new build, or when you type `/update`; off with the check |
 | Web search | `sandbox/executor.py`: `SafeExecutor._search_tavily`, `_search_brave`, `_search_exa`, `_search_gemini`, `_search_kvist_cloud` | `api.tavily.com`, `api.search.brave.com`, `api.exa.ai`, `generativelanguage.googleapis.com` (SearXNG: your own address); on a Kvist Cloud machine with no key of your own, the cloud's shared search (25 searches a day, 190 a week per account) | Only the engine you chose, when the agent searches the web |
 | Reading web pages | `sandbox/executor.py`: `SafeExecutor.__init__` (`allowed_web_domains`), `_extra_fetch_domains` | the pages the agent asks for, limited to those domains | When the agent fetches a page |
 | Skill dependencies | `plugins/deps.py`: `PACKAGE_INDEX` | `pypi.org`, `files.pythonhosted.org` | When you install a skill's dependencies |

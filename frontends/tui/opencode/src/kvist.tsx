@@ -9,8 +9,8 @@ import { batch, createContext, createSignal, onCleanup, onMount, useContext, typ
 import { parseSlash, routeOf, sessionArgs, setPluginCommands } from "../../ink/commands.js"
 import { KvistCore, type CoreCommand, type CoreOptions } from "../../ink/core.js"
 import { englishOnly } from "../../ink/format.js"
-import { relaunchOf } from "../../ink/remote.js"
-import type { CoreEvent, InputRequest } from "../../ink/protocol.js"
+import { relaunchOf, restartOf } from "../../ink/remote.js"
+import type { CoreEvent, InputRequest, JournalEvent } from "../../ink/protocol.js"
 import { addInputHistory, inputHistory, sessionHistory } from "../../ink/session.js"
 import { initialState, reduce, type Action, type State, type Tone } from "../../ink/state.js"
 
@@ -39,6 +39,8 @@ export interface LaunchOptions {
   core: CoreOptions
   // The id of the interface that is running, for `/tui`.
   frontend: string
+  // The earlier conversation of a session opened by `--session`, drawn once the core says hello.
+  restored?: JournalEvent[]
 }
 
 export interface Kvist {
@@ -96,6 +98,7 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
   const [historyRead, setHistoryRead] = createSignal(false)
   let waiting: { name: string; resolve: (result: CommandResult) => void } | null = null
   let resumeAfterQuestion = false
+  let restoredDrawn = false
 
   const dispatch = (action: Action) => setState((previous) => {
     if (action.type === "event" && action.event.type === "final") {
@@ -129,6 +132,10 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
       return setManifest(manifest)
     }
     dispatch({ type: "event", event })
+    if (event.type === "hello" && options.restored?.length && !restoredDrawn) {
+      restoredDrawn = true
+      dispatch({ type: "restore", events: options.restored, banner: true })
+    }
     // A foreign `.kvist` is asked about first: the resume turn starts when the real session is named, not at the early hello.
     if (event.type === "hello" && options.core.resume !== undefined) {
       if (event.state_pending) resumeAfterQuestion = true
@@ -143,6 +150,8 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
   const settle = (event: Extract<CoreEvent, { type: "command_result" }>) => {
     const relaunch = relaunchOf(event.effects)
     if (relaunch) startAgain(relaunch.switch)
+    const restart = restartOf(event.effects)
+    if (restart) startAgain(restart)
     if (event.ok && event.effects?.changed === true && event.name !== "new" && typeof event.effects.session === "string") {
       void redraw(event.effects.session, event.message)
     }

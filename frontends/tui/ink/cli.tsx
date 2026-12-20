@@ -5,8 +5,8 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { resolveCoreCommand } from "./core.js"
-import { farewellText } from "./farewell.js"
-import { sessionOp } from "./session.js"
+import { farewellFor } from "./farewell.js"
+import { openSession, sessionHistory, sessionOp } from "./session.js"
 import { starterSet } from "./starters.js"
 import { kittyGraphics } from "./kitty.js"
 import { Pointer } from "./pointer.js"
@@ -27,6 +27,8 @@ const { values } = parseArgs({
   options: {
     workspace: { type: "string" },
     resume: { type: "string" },
+    // After `/restart`: the session to open as it was, idle (not a resume turn).
+    session: { type: "string" },
     role: { type: "string", default: "auto" },
     provider: { type: "string" },
     "fast-model": { type: "string" },
@@ -90,15 +92,13 @@ const models =
     : undefined
 
 // A launch always opens its own session (UI_API.md §8a).
-const launched = values.resume === undefined
-  ? await sessionOp(command, workspace, "launch")
-  : values.resume
-    ? await sessionOp(command, workspace, "switch", values.resume)
-    : { ok: true }
+const launched = await openSession(command, workspace, values.resume, values.session)
 if (!launched.ok) {
   console.error(`session launch failed: ${launched.error ?? "unknown error"}`)
   process.exit(2)
 }
+
+const restored = launched.restored ? (await sessionHistory(command, workspace, launched.restored)).events : undefined
 
 // Both skins print into the terminal's scrollback and leave the mouse to the terminal, except `claude-full`:
 // the alternate screen, where the app scrolls and selects itself.
@@ -120,7 +120,8 @@ const app = renderWithRawInput(process.stdin, () => render(
     role={values.role ?? "auto"}
     approvalMode={values["approval-mode"] ?? "ask"}
     skin={skin}
-    starters={values.resume === undefined ? starterSet(workspace) : null}
+    restored={restored}
+    starters={values.resume === undefined && !launched.restored ? starterSet(workspace) : null}
     pointer={pointer}
     onSession={(name, russian) => {
       lastSession = name
@@ -141,7 +142,7 @@ if (skin === "claude") {
   const listed = lastSession ? await sessionOp(command, workspace, "list") : null
   const used = listed?.session_items?.find((item) => item.name === lastSession)
   const resumable = used && (used.journal_bytes > 0 || used.has_checkpoint) ? lastSession : null
-  process.stdout.write(farewellText(resumable, lastRussian))
+  process.stdout.write(farewellFor(process.exitCode, resumable, lastRussian))
 }
 // exitCode is set by /tui so the launcher can tell a switch from a normal quit.
 process.exit()

@@ -1122,6 +1122,15 @@ the person chose.** A frontend that runs under the launcher (Ink, OpenCode, Glas
 a frontend that cannot (JetBrains, the pixel app, Electron, ACP) shows the command's message, which says how to start Kvist there.
 `switch` is `@local`, `@machine<TAB>name<TAB>folder<TAB>session`, or `host<TAB>folder`, and a frontend passes it on untouched.
 
+**`/restart`** (start Kvist again in the same session, on the version installed by now) is answered the same way, with
+`effects.restart = {switch}` where `switch` is `@restart<TAB>session`. A frontend under the launcher treats it exactly as a relaunch:
+`<its own id>\n\n<switch>` into `KVIST_SWITCH_FILE`, exit code 64, and no goodbye on the way out. The launcher then replaces itself
+with the installed program and starts the frontend with `--session NAME`: the frontend runs `--session-op switch` for that session
+instead of `launch` (a fresh launch if it is gone), draws its history and waits; no turn is started. The key is not `relaunch` so
+that a frontend which is its own launcher does not read it as a move to another machine. The core refuses the command when nothing
+can start the interface again (no `KVIST_SWITCH_FILE`), with a message that says to close and reopen it; for a core on a server the
+proxy answers it, since the Kvist to start again is this computer's.
+
 **Saved machines.** `--machine NAME` stands for a machine saved with `--machines` (address, key, folder); a frontend that
 starts a core passes the launcher's flags on, so nothing else changes. `--open-session NAME` asks the proxy to switch the
 daemon to that session once it is the driver and the log has been read; if it cannot, the frontend gets an `error` event.

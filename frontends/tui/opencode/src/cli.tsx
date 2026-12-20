@@ -8,8 +8,8 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { resolveCoreCommand } from "../../ink/core.js"
-import { farewellText } from "../../ink/farewell.js"
-import { sessionOp } from "../../ink/session.js"
+import { farewellFor } from "../../ink/farewell.js"
+import { openSession, sessionHistory, sessionOp } from "../../ink/session.js"
 import { routeWarningsToLog } from "../../ink/warnings.js"
 import { App } from "./app.js"
 
@@ -17,6 +17,8 @@ const { values } = parseArgs({
   options: {
     workspace: { type: "string" },
     resume: { type: "string" },
+    // After `/restart`: the session to open as it was, idle (not a resume turn).
+    session: { type: "string" },
     role: { type: "string", default: "auto" },
     provider: { type: "string" },
     "fast-model": { type: "string" },
@@ -36,15 +38,13 @@ const command = resolveCoreCommand()
 const models = values["fast-model"] && values["smart-model"] ? { fast: values["fast-model"], smart: values["smart-model"] } : undefined
 
 // A launch always opens its own session (UI_API.md §8a).
-const launched = values.resume === undefined
-  ? await sessionOp(command, workspace, "launch")
-  : values.resume
-    ? await sessionOp(command, workspace, "switch", values.resume)
-    : { ok: true }
+const launched = await openSession(command, workspace, values.resume, values.session)
 if (!launched.ok) {
   console.error(`session launch failed: ${launched.error ?? "unknown error"}`)
   process.exit(2)
 }
+
+const restored = launched.restored ? (await sessionHistory(command, workspace, launched.restored)).events : undefined
 
 const renderer = await createCliRenderer({
   exitOnCtrlC: false,
@@ -70,6 +70,7 @@ await render(
       options={{
         command,
         frontend: "opencode",
+        restored,
         core: {
           workspace,
           role: values.role ?? "auto",
@@ -97,5 +98,5 @@ await renderer.closed.catch(() => {})
 const listed = lastSession ? await sessionOp(command, workspace, "list") : null
 const used = listed?.session_items?.find((item) => item.name === lastSession)
 const resumable = used && (used.journal_bytes > 0 || used.has_checkpoint) ? lastSession : null
-process.stdout.write(farewellText(resumable))
+process.stdout.write(farewellFor(exitCode, resumable))
 process.exit(exitCode)

@@ -80,7 +80,7 @@ class Proxy:
         self._fresh_session_due = not (open_session or resume)
         self._swallow_failed_new = False
         self._driver = False
-        self._local = LocalCommands(self._write_event)
+        self._local = LocalCommands(self._write_event, lambda: self._sessions.session)
         self._ever_connected = False
         self._first_attempt_failed = False
         # When the ChatGPT access token lent to the daemon runs out (None: none was lent).

@@ -96,7 +96,8 @@ def resolve_machine(args: argparse.Namespace) -> None:
     ``--local`` wins over everything. The main machine is only for starting a frontend, never for a headless operation.
     """
     if args.local:
-        apply_choice(args, None)
+        # The session to open is this computer's (a launch that /restart asked for names it).
+        apply_choice(args, None, None, args.open_session)
         return
     if args.machine:
         machine = machines.get_machine(args.machine)

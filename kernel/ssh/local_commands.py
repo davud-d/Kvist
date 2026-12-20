@@ -3,7 +3,8 @@
 
 ``/machines`` and ``/remote`` are about this computer's saved machines and ssh, so the proxy, which stands between the
 frontend and the server's core, runs them itself with the same dialogs a local core would use: the frontend sees input
-requests and a ``command_result``, exactly as for any command, and never learns the difference.
+requests and a ``command_result``, exactly as for any command, and never learns the difference. ``/restart`` starts this
+computer's Kvist again (the daemon on the server stays as it is), so it is answered here too.
 """
 from __future__ import annotations
 
@@ -14,15 +15,18 @@ from kernel.protocol.event_stdio import CommandResultEvent
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.frontend_protocol import FrontendChannel, InputResponse
 from kernel.session.durable_json import JsonStorageError
+from kernel.restart import restart_outcome
 from kernel.ssh.commands import NAMES, Outcome, local_outcome, machines_command, remote_command
+from kernel.ssh.messages import ui_language
 from kernel.ssh.paths import RemoteError
 
 _PUMP_SECONDS = 0.1
 
 
 class LocalCommands:
-    def __init__(self, write_event: Callable[[dict], None]) -> None:
+    def __init__(self, write_event: Callable[[dict], None], session_on_screen: Callable[[], str | None]) -> None:
         self._write_event = write_event
+        self._session_on_screen = session_on_screen
         self._channel = FrontendChannel()
         self._ui = EventStreamUI(self._channel)
         self._pump_started = threading.Lock()
@@ -69,9 +73,16 @@ class LocalCommands:
             if event is not None:
                 self._write_event(event.to_dict())
 
+    def _outcome(self, name: str, args: list[str]) -> Outcome | None:
+        if name == "machines":
+            return machines_command(self._ui, args)
+        if name == "remote":
+            return remote_command(self._ui, args)
+        return Outcome(*restart_outcome(self._session_on_screen() or "", ui_language() == "ru"))
+
     def _run(self, name: str, args: list[str]) -> None:
         try:
-            outcome = machines_command(self._ui, args) if name == "machines" else remote_command(self._ui, args)
+            outcome = self._outcome(name, args)
         except (RemoteError, OSError, JsonStorageError) as error:
             outcome = Outcome(False, str(error), {})
         if outcome is None:

@@ -17,6 +17,8 @@ const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
 pub enum Message {
     Event(Value),
+    /// The journal of the session this run opened (`--session-op history`), oldest first.
+    History(Vec<Value>),
     /// The workspace's earlier inputs arrived (`--session-op input-history`).
     InputHistory(Vec<String>),
     /// The core's stdout closed; the text says how it ended.
@@ -63,12 +65,47 @@ pub fn session_command(env_value: Option<&str>, core: &[String]) -> Vec<String> 
 
 /// Each app launch owns a fresh session; earlier conversations remain in the store.
 fn prepare_session(argv: &[String], workspace: &Path) -> io::Result<()> {
-    let output = Command::new(&argv[0])
-        .args(&argv[1..])
-        .args(["--workspace", &workspace.display().to_string(), "--session-op", "launch"])
-        .stdin(Stdio::null())
-        .output()?;
+    let output = session_op(argv, workspace, &["--session-op", "launch"])?;
     check_launch(output.status.success(), &String::from_utf8_lossy(&output.stdout))
+}
+
+fn session_op(argv: &[String], workspace: &Path, extra: &[&str]) -> io::Result<std::process::Output> {
+    Command::new(&argv[0])
+        .args(&argv[1..])
+        .args(["--workspace", &workspace.display().to_string()])
+        .args(extra)
+        .stdin(Stdio::null())
+        .output()
+}
+
+/// After a restart the session goes on instead of a new one. A session that is gone is not an
+/// error: the run starts fresh, as an ordinary launch does. Returns the journal to draw, if any.
+fn resume_session(argv: &[String], workspace: &Path, name: &str) -> io::Result<Option<Vec<Value>>> {
+    let switched = session_op(argv, workspace, &["--session-op", "switch", "--session-name", name])?;
+    if !reply_ok(&String::from_utf8_lossy(&switched.stdout), switched.status.success()) {
+        prepare_session(argv, workspace)?;
+        return Ok(None);
+    }
+    let history = session_op(argv, workspace, &["--session-op", "history", "--session-name", name, "--history-limit", HISTORY_LIMIT])?;
+    Ok(parse_history(&String::from_utf8_lossy(&history.stdout)).ok())
+}
+
+const HISTORY_LIMIT: &str = "500";
+
+fn reply_ok(stdout: &str, success: bool) -> bool {
+    let reply = stdout.trim().lines().next_back().and_then(|line| serde_json::from_str::<Value>(line).ok());
+    success && reply.is_some_and(|reply| reply["ok"].as_bool() == Some(true))
+}
+
+/// The reply of `--session-op history`: the `event` of each entry, oldest first.
+fn parse_history(stdout: &str) -> Result<Vec<Value>, String> {
+    let line = stdout.trim().lines().next_back().unwrap_or("");
+    let reply: Value = serde_json::from_str(line).map_err(|error| format!("unreadable session history ({error})"))?;
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(reply.get("error").and_then(Value::as_str).unwrap_or("no session history").to_string());
+    }
+    let entries = reply.get("events").and_then(Value::as_array);
+    Ok(entries.map(|all| all.iter().filter_map(|entry| entry.get("event").cloned()).collect()).unwrap_or_default())
 }
 
 fn check_launch(success: bool, stdout: &str) -> io::Result<()> {
@@ -81,9 +118,15 @@ fn check_launch(success: bool, stdout: &str) -> io::Result<()> {
 }
 
 impl Core {
-    pub fn spawn(argv: &[String], workspace: &Path) -> io::Result<(Core, UnboundedReceiver<Message>)> {
+    pub fn spawn(argv: &[String], workspace: &Path, session: Option<&str>) -> io::Result<(Core, UnboundedReceiver<Message>)> {
         let session_argv = session_command(std::env::var("KVIST_SESSION_CMD").ok().as_deref(), argv);
-        prepare_session(&session_argv, workspace)?;
+        let history = match session {
+            Some(name) => resume_session(&session_argv, workspace, name)?,
+            None => {
+                prepare_session(&session_argv, workspace)?;
+                None
+            }
+        };
         let log = std::env::temp_dir().join(format!("kvist-codex-core-{}.log", std::process::id()));
         let mut child = Command::new(&argv[0])
             .args(&argv[1..])
@@ -97,6 +140,10 @@ impl Core {
         let stdin = child.stdin.take().ok_or_else(|| io::Error::other("the core has no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| io::Error::other("the core has no stdout"))?;
         let (sender, messages) = unbounded_channel();
+        if let Some(events) = history.filter(|events| !events.is_empty()) {
+            // Queued before the reader starts, so the old conversation comes before anything new.
+            let _ = sender.send(Message::History(events));
+        }
         let reader = sender.clone();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -263,6 +310,21 @@ mod tests {
         assert!(check_launch(false, r#"{"ok":true}"#).is_err());
         assert!(check_launch(true, "").is_err());
         assert!(check_launch(true, r#"{"ok":false,"error":"storage unavailable"}"#).unwrap_err().to_string().contains("storage unavailable"));
+    }
+
+    #[test]
+    fn the_session_history_reply_gives_the_events_oldest_first() {
+        let reply = r#"{"ok": true, "events": [{"seq": 1, "event": {"type": "user", "text": "a"}}, {"seq": 2, "event": {"type": "turn_end"}}]}"#;
+        let events = parse_history(reply).unwrap();
+        assert_eq!(events.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "turn_end"]);
+        assert!(parse_history(r#"{"ok": false, "error": "Unknown session"}"#).is_err());
+    }
+
+    #[test]
+    fn a_switch_that_did_not_succeed_is_not_ok() {
+        assert!(reply_ok("{\"ok\":true}", true));
+        assert!(!reply_ok("{\"ok\":false,\"error\":\"Unknown session: 'x'\"}", false));
+        assert!(!reply_ok("", true));
     }
 
     #[test]

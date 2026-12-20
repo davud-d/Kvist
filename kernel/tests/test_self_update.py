@@ -104,25 +104,76 @@ def test_update_available_compares_digests_without_touching_the_file(core):
     assert core.read_bytes() == b"old"
 
 
-def test_background_check_only_announces(core, monkeypatch):
-    """It must never download or replace; it says to type /update and stops."""
+@pytest.fixture
+def one_pass(monkeypatch):
+    """The background loop with nothing to wait for; it ends by itself once it has spoken."""
     told = []
-    monkeypatch.setattr(self_update, "_listeners", (told.append, lambda message: None))
+    monkeypatch.setattr(self_update, "_listeners", (told.append, told.append))
     monkeypatch.setattr(self_update, "_last_check", lambda: 0.0)
     monkeypatch.setattr(self_update, "_remember_check", lambda: None)
+    monkeypatch.setattr(self_update, "_russian", lambda: False)
+    monkeypatch.setattr(self_update.restart, "in_process", True)
+    return told
+
+
+def test_background_update_installs_and_says_how_to_get_onto_it(core, monkeypatch, one_pass):
+    _serve(monkeypatch, b"new")
     monkeypatch.setattr(self_update.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(self_update, "fetch_release_digests", lambda: {"a": _digest(b"new")})
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("the background check must not download")
+    self_update._loop(core, "a")
 
-    monkeypatch.setattr(self_update, "_download", forbidden)
+    assert core.read_bytes() == b"new"
+    assert one_pass == [self_update.installed_notice(False)]
+    assert "/restart" in one_pass[0]
+
+
+def test_a_kvist_that_another_one_updated_says_so_without_downloading(core, monkeypatch, one_pass):
+    monkeypatch.setattr(self_update, "_last_check", lambda: self_update.time.time())
+
+    def another_kvist_installs(seconds):
+        replacement = core.with_name("replacement")
+        replacement.write_bytes(b"new")
+        replacement.replace(core)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the release was checked within the hour: no request is due")
+
+    monkeypatch.setattr(self_update.time, "sleep", another_kvist_installs)
+    monkeypatch.setattr(self_update, "fetch_release_digests", forbidden)
 
     self_update._loop(core, "a")
 
-    assert told == [self_update.available_notice()]
-    assert "/update" in told[0]
+    assert one_pass == [self_update.installed_notice(False)]
+
+
+def test_a_failed_background_update_is_a_debug_line_and_the_loop_goes_on(core, monkeypatch, one_pass):
+    _serve(monkeypatch, b"tampered")
+    passes = []
+
+    def sleep(seconds):
+        passes.append(seconds)
+        if len(passes) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(self_update.time, "sleep", sleep)
+    monkeypatch.setattr(self_update, "fetch_release_digests", lambda: {"a": _digest(b"new")})
+
+    with pytest.raises(KeyboardInterrupt):
+        self_update._loop(core, "a")
+
     assert core.read_bytes() == b"old"
+    assert len(one_pass) == 1 and "SHA-256" in one_pass[0], "one check, then the six-hour gap"
+
+
+def test_two_cores_updating_at_once_download_to_files_of_their_own(core, monkeypatch):
+    seen = []
+    monkeypatch.setattr(self_update, "_download", lambda asset, target: (seen.append(target.name), target.write_bytes(b"new")))
+    monkeypatch.setattr(self_update, "_runs", lambda binary: True)
+
+    self_update.update_core(core, "a", {"a": _digest(b"new")})
+
+    assert seen == [f".kvist-core.{self_update.os.getpid()}.update"]
 
 
 def test_run_update_installs_and_asks_for_a_restart(core, monkeypatch):
@@ -133,7 +184,7 @@ def test_run_update_installs_and_asks_for_a_restart(core, monkeypatch):
 
     ok, text = self_update.run_update(False)
 
-    assert ok and "Restart" in text
+    assert ok and text == self_update.installed_notice(False)
     assert core.read_bytes() == b"new"
     assert self_update.run_update(True) == (True, "Уже последняя версия.")
 

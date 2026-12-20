@@ -419,6 +419,28 @@ impl Chat {
 
     // --- The core's events ---
 
+    /// Draws an earlier conversation from the session's journal (`--session-op history`), the way the
+    /// events were drawn live, with no turn running afterwards and no notification for its end.
+    pub(crate) fn replay_history(&mut self, events: &[Value]) {
+        if self.turn_running {
+            return;
+        }
+        let mut answered = String::new();
+        for event in events {
+            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            let words = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("");
+            match kind {
+                "stream_commit" | "message" => answered = words(if kind == "message" { "markdown" } else { "text" }).to_string(),
+                // The journal keeps both the committed answer and the final; the screen shows it once.
+                "final" if flag(event, "shown") || words("message") == answered => continue,
+                "user" => answered.clear(),
+                _ => {}
+            }
+            self.on_core_event(event);
+        }
+        self.pending_notification = None;
+    }
+
     pub(crate) fn on_core_event(&mut self, event: &Value) {
         let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         let kind = text("type");
@@ -729,6 +751,11 @@ impl Chat {
 
     fn on_command_result(&mut self, event: &Value) {
         self.awaiting_command = false;
+        if let Some(switch) = relaunch_switch(event) {
+            // The program ends here; its words would only flash past.
+            self.app_event_tx.send(AppEvent::Relaunch(switch.to_string()));
+            return;
+        }
         let message = event.get("message").and_then(Value::as_str).unwrap_or("");
         let shown = localized(message, strings().ru).trim().to_string();
         if !shown.is_empty() {
@@ -875,6 +902,16 @@ fn status_line(model: &str, workspace: &std::path::Path, title: &str, nearby: &s
     ])
 }
 
+/// What the core asks the launcher to start again with: `effects.restart.switch` (`/restart`) or
+/// `effects.relaunch.switch` (another machine or folder).
+fn relaunch_switch(event: &Value) -> Option<&str> {
+    let effects = event.get("effects")?;
+    ["restart", "relaunch"]
+        .iter()
+        .filter_map(|key| effects.get(key)?.get("switch")?.as_str())
+        .find(|switch| !switch.is_empty())
+}
+
 fn flag(event: &Value, key: &str) -> bool {
     event.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -982,5 +1019,55 @@ mod tests {
         chat.on_core_event(&json!({"type": "manifest", "commands": []}));
         chat.on_core_event(&json!({"type": "session", "session": "real-1", "has_checkpoint": false}));
         assert!(chat.session_shown && !chat.turn_running);
+    }
+
+    #[test]
+    fn a_relaunch_effect_asks_the_app_to_leave_with_its_switch() {
+        use crate::app_event::AppEvent;
+        let restart = json!({"type": "command_result", "name": "restart", "ok": true, "message": "bye",
+            "effects": {"restart": {"switch": "@restart\twork"}}});
+        let relaunch = json!({"type": "command_result", "ok": true, "effects": {"relaunch": {"switch": "@machine\tw\t/srv\t"}}});
+        let empty = json!({"type": "command_result", "ok": true, "effects": {"restart": {"switch": ""}}});
+        assert_eq!(relaunch_switch(&restart), Some("@restart\twork"));
+        assert_eq!(relaunch_switch(&relaunch), Some("@machine\tw\t/srv\t"));
+        assert_eq!(relaunch_switch(&empty), None);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, false, PathBuf::from("/w"), false);
+        while rx.try_recv().is_ok() {}
+        chat.on_core_event(&restart);
+        let mut sent = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AppEvent::Relaunch(switch) => sent.push(switch),
+                AppEvent::InsertHistoryCell(_) => panic!("the farewell text must not be drawn"),
+                _ => {}
+            }
+        }
+        assert_eq!(sent, ["@restart\twork"]);
+    }
+
+    #[test]
+    fn a_replayed_journal_draws_the_conversation_once_and_leaves_the_chat_idle() {
+        use crate::app_event::AppEvent;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, false, PathBuf::from("/w"), false);
+        while rx.try_recv().is_ok() {}
+        chat.replay_history(&[
+            json!({"type": "user", "text": "hi"}),
+            json!({"type": "stream_commit", "text": "hello"}),
+            json!({"type": "final", "message": "hello", "outcome": "done"}),
+            json!({"type": "turn_end"}),
+        ]);
+        let mut cells = 0;
+        let mut sent = false;
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AppEvent::InsertHistoryCell(_) => cells += 1,
+                AppEvent::SendToCore(_) => sent = true,
+                _ => {}
+            }
+        }
+        assert_eq!(cells, 2, "the question and the answer, once");
+        assert!(!sent && !chat.turn_running && chat.take_notification().is_none());
     }
 }
