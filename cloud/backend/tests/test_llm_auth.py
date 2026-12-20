@@ -10,7 +10,7 @@ from conftest import make_machine, make_subscription, make_task, make_user
 from kvist_cloud import llm_auth, search
 from kvist_cloud.db import utcnow
 from kvist_cloud.llm_catalog import catalog
-from kvist_cloud.models import ApiKey, Subscription, SubscriptionStatus, TaskStatus
+from kvist_cloud.models import ApiKey, Subscription, SubscriptionStatus, TaskStatus, VendorKey
 
 LOOPBACK = "127.0.0.1"
 MODEL = "deepseek-flash"
@@ -164,12 +164,29 @@ def _key(db, user, **fields) -> str:
 
 
 @pytest.mark.parametrize("plan", ["start", "pro", "max"])
-def test_an_sdk_key_on_a_paid_plan_gets_the_sdk_models(db, settings, plan):
+def test_an_sdk_key_on_a_paid_plan_gets_the_models_of_vendors_with_a_key(db, settings, plan):
     user = _sdk_user(db, plan)
     raw = _key(db, user)
+    db.add(VendorKey(vendor="deepseek", key_enc="sealed"))
+    db.commit()
     caller = llm_auth.resolve(db, settings, raw, "8.8.8.8")  # SDK keys come from anywhere
     assert caller is not None and caller.is_sdk and caller.user_id == user.id and caller.task_id is None
-    assert caller.models == frozenset(s.id for s in catalog().models.values() if s.sdk and s.enabled)
+    assert caller.models == frozenset(s.id for s in catalog().models.values() if s.vendor == "deepseek")
+
+
+def test_no_model_is_open_to_personal_keys_before_the_operator_pastes_a_vendor_key(db, settings):
+    user = _sdk_user(db)
+    caller = llm_auth.resolve(db, settings, _key(db, user), "8.8.8.8")
+    assert caller is not None and caller.models == frozenset()
+
+
+def test_a_vendor_key_from_the_server_env_also_opens_its_models(db, settings):
+    import dataclasses
+
+    user = _sdk_user(db)
+    with_env = dataclasses.replace(settings, anthropic_api_key="sk-ant-env")
+    caller = llm_auth.resolve(db, with_env, _key(db, user), "8.8.8.8")
+    assert caller.models == frozenset(s.id for s in catalog().models.values() if s.vendor == "anthropic")
 
 
 def test_the_key_is_looked_up_by_hash_only(db, settings):

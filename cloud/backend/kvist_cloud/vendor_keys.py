@@ -88,6 +88,13 @@ def key_for(db: Session, vault, settings: Settings, vendor: str) -> str:
     return saved_key(db, vault, vendor) or env_key(settings, vendor)
 
 
+def has_key(db: Session, settings: Settings, vendor: str) -> bool:
+    """Whether a key for ``vendor`` is set at all, without decrypting it."""
+    if env_key(settings, vendor):
+        return True
+    return db.scalar(select(VendorKey.id).where(VendorKey.vendor == vendor)) is not None
+
+
 def tail(key: str) -> str:
     """At most four characters, and none of a key too short to hide them."""
     return last4(key) if len(key) >= 12 else ""

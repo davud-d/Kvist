@@ -127,8 +127,8 @@ def test_reservation_is_uncached_input_plus_max_output():
     assert reservation_micros(haiku, 100_001, 1000) == 50001 + 2500
 
 
-def test_no_model_is_open_to_the_raw_sdk_api_for_now():
-    """The vendors' terms forbid reselling raw API access; the owner turns a vendor back on by hand."""
+def test_every_model_may_be_opened_to_personal_keys():
+    """Whether it is open is decided by the vendor's key in the admin panel (llm_auth.sdk_models), not here."""
     from kvist_cloud.llm_catalog import catalog
 
-    assert not any(spec.sdk for spec in catalog().models.values())
+    assert all(spec.sdk for spec in catalog().models.values())

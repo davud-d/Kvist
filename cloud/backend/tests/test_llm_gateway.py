@@ -586,7 +586,6 @@ def test_a_frozen_task_gets_403_with_the_frozen_message_and_is_paused(client_fac
 
 
 def test_a_frozen_sdk_key_gets_403_not_401(client_factory, monkeypatch):
-    import dataclasses
     from datetime import timedelta
 
     from kvist_cloud.db import utcnow
@@ -595,12 +594,8 @@ def test_a_frozen_sdk_key_gets_403_not_401(client_factory, monkeypatch):
     vendor = VendorFake()
     client = client_factory(vendor)
     monkeypatch.setattr(vendor_keys, "key_for", lambda *a: "k")
-    # No model is open to personal keys in the shipped table (vendors' terms); open one so the key reaches the
-    # freeze check instead of being refused for having no model.
-    real = catalog()
-    flash = dataclasses.replace(real.models["deepseek-flash"], sdk=True)
-    opened = dataclasses.replace(real, models={**real.models, "deepseek-flash": flash})
-    monkeypatch.setattr(llm_auth, "catalog", lambda: opened)
+    # A vendor opens its models to personal keys once its key is pasted; say it is, so the key reaches the freeze check.
+    monkeypatch.setattr(vendor_keys, "has_key", lambda *a: True)
     raw = "kvk_" + "a" * 40
     with session_scope(client.app.state.session_factory) as db:
         user = make_user(db)

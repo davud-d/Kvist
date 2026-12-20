@@ -11,7 +11,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import ledger, plans
+from . import ledger, plans, vendor_keys
 from .auth import ban_active
 from .config import Settings
 from .db import utcnow
@@ -66,11 +66,17 @@ def account_open(db: Session, user_id: int) -> bool:
 def resolve(db: Session, settings: Settings, raw_token: str, peer_ip: str) -> Caller | None:
     """The caller behind a token, or None; malformed input never raises."""
     if raw_token.startswith(KEY_PREFIX):
-        return _sdk_caller(db, raw_token)
+        return _sdk_caller(db, settings, raw_token)
     return _task_caller(db, settings, raw_token, peer_ip)
 
 
-def _sdk_caller(db: Session, raw_key: str) -> Caller | None:
+def sdk_models(db: Session, settings: Settings) -> frozenset[str]:
+    """Models open to personal keys: the operator opens a vendor by pasting its key; until then none of its models."""
+    return frozenset(spec.id for spec in catalog().models.values()
+                     if spec.sdk and spec.enabled and vendor_keys.has_key(db, settings, spec.vendor))
+
+
+def _sdk_caller(db: Session, settings: Settings, raw_key: str) -> Caller | None:
     key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash(raw_key)))
     now = utcnow()
     if key is None or key.revoked_at is not None:
@@ -82,8 +88,7 @@ def _sdk_caller(db: Session, raw_key: str) -> Caller | None:
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_EVERY:
         key.last_used_at = now
         db.commit()
-    models = frozenset(spec.id for spec in catalog().models.values() if spec.sdk and spec.enabled)
-    return Caller(user_id=key.user_id, task_id=None, api_key_id=key.id, models=models)
+    return Caller(user_id=key.user_id, task_id=None, api_key_id=key.id, models=sdk_models(db, settings))
 
 
 def _task_caller(db: Session, settings: Settings, raw_token: str, peer_ip: str) -> Caller | None:
