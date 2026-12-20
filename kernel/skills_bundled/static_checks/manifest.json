@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "static_checks",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Static checks", "ru": "Статические проверки"},
@@ -12,7 +12,7 @@
   "instructions": "SKILL.md",
   "entrypoint": "plugin.py",
   "platforms": ["linux"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.1"},
   "capabilities": {
     "required": [
       {"name": "files.read", "reason": "to find which checkers the project configures"},
@@ -26,6 +26,7 @@
     {
       "name": "run",
       "summary": "Run the checkers the project configures (or the one named) and return findings per tool: file, line, column, code, severity, message, plus the exact command and a link to the full output.",
+      "view": {"name": {"en": "Run code checks", "ru": "Запуск проверок кода"}, "target": "{target}"},
       "readonly": false,
       "timeout_seconds": 900,
       "parameters": {"type": "object", "additionalProperties": false, "properties": {

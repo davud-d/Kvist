@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "project_overview",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Project overview", "ru": "Обзор проекта"},
@@ -12,7 +12,7 @@
   "instructions": "SKILL.md",
   "entrypoint": "plugin.py",
   "platforms": ["linux"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.1"},
   "capabilities": {
     "required": [{"name": "files.read", "reason": "to look at the project's folders, manifests and README"}]
   },
@@ -21,6 +21,7 @@
     {
       "name": "scan",
       "summary": "Describe the workspace: languages with file counts, manifests, top-level folders, test/lint/build commands taken from the project's own configuration, entry points and the head of the README. Reads only; nothing is changed.",
+      "view": {"name": {"en": "Scan project", "ru": "Обзор проекта"}},
       "readonly": true,
       "timeout_seconds": 90,
       "parameters": {"type": "object", "additionalProperties": false, "properties": {}},

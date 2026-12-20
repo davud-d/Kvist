@@ -161,6 +161,9 @@ def _static_checks(path: Path, manifest: Manifest, report: CheckReport) -> None:
         if request.scope.get("domains") == ["*"] and not request.optional:
             report.add("permissions", False, f"{request.name} asks for every internet address up front; ask per "
                        "address at run time (optional + permissions.request)", severity="warning")
+    unnamed = [tool.name for tool in manifest.tools if tool.view is None]
+    report.add("tool_names", not unnamed, "give each tool a view: the name a person reads for it, in English and "
+               f"Russian, and what it touches (docs/TOOL_VIEW.md): {', '.join(unnamed)}" if unnamed else "")
     report.add("permissions_listed", True, ", ".join(request.name for request in manifest.capabilities) or "none")
     if egress:
         report.add("egress", True, f"sends data off the machine through: {', '.join(egress)}", severity="warning")

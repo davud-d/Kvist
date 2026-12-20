@@ -1,7 +1,10 @@
 """The core's independent package checks catch contract breaks the author's own tests miss."""
 from __future__ import annotations
 
+import pytest
+
 from kernel.plugins.checks import check_package
+from kernel.plugins.manifest import ManifestError, load_manifest
 from kernel.tests.skill_fixtures import ECHO_TOOL, requires_runner, write_skill
 
 GREEN_AUTHOR_TEST = '''
@@ -193,3 +196,22 @@ def test_bundled_reference_pages_match_what_their_instructions_name():
         assert named == shipped, f"{package.name}: named {sorted(named - shipped)}, unnamed {sorted(shipped - named)}"
         for page in shipped:
             assert (package / page).stat().st_size <= MAX_INSTRUCTIONS_BYTES, f"{package.name}/{page} is too large"
+
+
+def test_a_tool_without_the_name_a_person_reads_does_not_pass(tmp_path):
+    bare = {key: value for key, value in ECHO_TOOL.items() if key != "view"}
+    report = check_package(write_skill(tmp_path / "src", tools=[bare]), run_sandbox=False)
+    assert not report.ok
+    assert any(item.check == "tool_names" and not item.ok and "say" in item.detail for item in report.findings)
+
+
+@pytest.mark.parametrize("view, problem", [
+    ({"name": {"en": "Echo"}}, "en and ru"),
+    ({"name": {"en": "Echo", "ru": " "}}, "en and ru"),
+    ({"name": {"en": "E" * 41, "ru": "Эхо"}}, "en and ru"),
+    ({"name": {"en": "Echo", "ru": "Эхо"}, "target": "{url}"}, "does not declare: url"),
+    ({"name": {"en": "Echo", "ru": "Эхо"}, "icon": "x"}, "name and, optionally, target"),
+])
+def test_a_malformed_view_is_refused_with_the_reason(tmp_path, view, problem):
+    with pytest.raises(ManifestError, match=problem):
+        load_manifest(write_skill(tmp_path / "src", tools=[{**ECHO_TOOL, "view": view}]))

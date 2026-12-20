@@ -244,7 +244,9 @@ def scaffold_files(skill_id: str, name: str, summary: str) -> dict[str, str]:
         "name": {"en": name}, "summary": {"en": summary}, "instructions": "SKILL.md", "entrypoint": "plugin.py",
         "platforms": ["linux"], "source": {"origin": "builder"},
         "capabilities": {"required": [], "optional": []},
-        "tools": [{"name": tool, "summary": "Describe what this tool does.", "readonly": True,
+        # The view is what the person reads for a call (docs/TOOL_VIEW.md): rename it with the tool.
+        "tools": [{"name": tool, "summary": "Describe what this tool does.",
+                   "view": {"name": {"en": "Run", "ru": "Запуск"}, "target": "{text}"}, "readonly": True,
                    "parameters": {"type": "object", "properties": {"text": {"type": "string"}},
                                   "required": ["text"], "additionalProperties": False}}],
     }

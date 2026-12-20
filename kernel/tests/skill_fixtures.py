@@ -24,6 +24,7 @@ requires_skill_platform = pytest.mark.skipif(
 ECHO_TOOL = {
     "name": "say",
     "summary": "Echo the text back.",
+    "view": {"name": {"en": "Echo", "ru": "Эхо"}, "target": "{text}"},
     "readonly": True,
     "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"],
                    "additionalProperties": False},

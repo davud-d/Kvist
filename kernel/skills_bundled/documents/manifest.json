@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "documents",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Documents", "ru": "Документы"},
@@ -12,7 +12,7 @@
   "instructions": "SKILL.md",
   "entrypoint": "plugin.py",
   "platforms": ["linux"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.1"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.2"},
   "dependencies": {"python": ["pypdf==6.20.0", "openpyxl==3.1.5", "et_xmlfile==2.0.0", "defusedxml==0.7.1"]},
   "capabilities": {
     "required": [{"name": "files.read", "reason": "to read the document from the workspace"}]
@@ -22,6 +22,7 @@
     {
       "name": "info",
       "summary": "What a document holds: its type, pages, sheets with their used ranges, paragraph or row count.",
+      "view": {"name": {"en": "Document details", "ru": "Сведения о документе"}, "target": "{path}"},
       "readonly": true,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["path"], "properties": {
         "path": {"type": "string", "maxLength": 1000}
@@ -30,6 +31,7 @@
     {
       "name": "read",
       "summary": "Read part of a document with references: PDF pages ('1-3,7'), a sheet and A1 range ('B2:F40'), CSV rows ('1-100') or DOCX paragraphs ('10-30').",
+      "view": {"name": {"en": "Read document", "ru": "Чтение документа"}, "target": "{path}"},
       "readonly": true,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["path"], "properties": {
         "path": {"type": "string", "maxLength": 1000},

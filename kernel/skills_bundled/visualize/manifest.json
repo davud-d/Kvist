@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "visualize",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Visual explanations", "ru": "Наглядные объяснения"},
@@ -12,16 +12,16 @@
   "instructions": "SKILL.md",
   "core_group": "visualize",
   "platforms": ["linux", "darwin", "win32"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.1"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.2"},
   "capabilities": {"required": [
     {"name": "artifacts", "reason": "to save the visualization as an offline HTML file you can keep"},
     {"name": "host.open", "reason": "to open the generated page in the cloud workspace preview or your local default browser"}
   ]},
   "limits": {"call_timeout_seconds": 30, "max_result_bytes": 65536, "model_calls_per_task": 0, "model_tokens_per_task": 0},
   "tools": [
-    {"name": "validate", "summary": "Check a page description without saving or opening anything. Returns valid and errors with field paths. Read references/format.md for section schemas.", "readonly": true,
+    {"name": "validate", "view": {"name": {"en": "Validate visualization", "ru": "Проверка визуализации"}}, "summary": "Check a page description without saving or opening anything. Returns valid and errors with field paths. Read references/format.md for section schemas.", "readonly": true,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["page"], "properties": {"page": {"type": "object", "description": "Page with title, summary, language (en/ru), theme (dark/light), demo and sections. Sections: text, metrics, diagram, chart, table, scene3d. Read references/format.md first."}}}},
-    {"name": "show", "summary": "Validate, generate and save an offline HTML page; show it in the cloud workspace preview or the local default browser. Invalid descriptions create no file and open nothing. Returns artifact, opened, and any open_error.", "readonly": false,
+    {"name": "show", "view": {"name": {"en": "Show visualization", "ru": "Показ визуализации"}}, "summary": "Validate, generate and save an offline HTML page; show it in the cloud workspace preview or the local default browser. Invalid descriptions create no file and open nothing. Returns artifact, opened, and any open_error.", "readonly": false,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["page"], "properties": {"page": {"type": "object", "description": "The same structured page as validate; follow references/format.md."}, "open_browser": {"type": "boolean", "default": true, "description": "False only when the person wants a file without opening it."}}}}
   ]
 }

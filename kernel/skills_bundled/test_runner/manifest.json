@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "test_runner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Test runner", "ru": "Запуск тестов"},
@@ -12,7 +12,7 @@
   "instructions": "SKILL.md",
   "entrypoint": "plugin.py",
   "platforms": ["linux"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.1"},
   "capabilities": {
     "required": [
       {"name": "files.read", "reason": "to find which test tool the project uses"},
@@ -26,6 +26,7 @@
     {
       "name": "run",
       "summary": "Run tests and return a structured result: status (passed, failed, error, timeout), counts, failing tests with messages, the command and a link to the full log.",
+      "view": {"name": {"en": "Run tests", "ru": "Запуск тестов"}, "target": "{target}"},
       "readonly": false,
       "timeout_seconds": 330,
       "parameters": {"type": "object", "additionalProperties": false, "properties": {

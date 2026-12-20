@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "app_screen",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "plugin_api": 1,
   "kind": "tools",
   "name": {
@@ -20,7 +20,7 @@
   "source": {
     "origin": "bundled",
     "author": "Kvist",
-    "revision": "0.2.0"
+    "revision": "0.2.1"
   },
   "dependencies": {
     "system": [
@@ -67,6 +67,7 @@
     {
       "name": "launch",
       "summary": "Start a program on the screen. The project's permission rules decide whether it may start; otherwise the person (or auto mode's classifier) is asked, and an 'always allow' answer is saved in permissions.json. Returns the new windows. A terminal or other OpenGL program needs gl=true.",
+      "view": {"name": {"en": "Start program", "ru": "Запуск программы"}, "target": "{command}"},
       "readonly": false,
       "timeout_seconds": 90,
       "parameters": {
@@ -100,6 +101,7 @@
     {
       "name": "screenshot",
       "summary": "Save a screenshot of the whole screen with the real pointer drawn on it. With question, the Vision model describes it: you do not see the picture yourself, so ask about the thing you need.",
+      "view": {"name": {"en": "Take screenshot", "ru": "Снимок экрана"}},
       "readonly": true,
       "timeout_seconds": 60,
       "parameters": {
@@ -116,6 +118,7 @@
     {
       "name": "record",
       "summary": "Record the screen to an MP4 (H.264, 1920x1080, 60 fps, no sound). op start with path (a new .mp4 in the project) begins; op stop finishes the file. Do the actions you want in the video between the two.",
+      "view": {"name": {"en": "Record screen", "ru": "Запись экрана"}, "target": "{path}"},
       "readonly": false,
       "timeout_seconds": 60,
       "parameters": {
@@ -148,6 +151,7 @@
     {
       "name": "mouse",
       "summary": "Move the real pointer along a natural curved path to the exact point, then act. Actions: move, click, double_click, press, release, drag (needs to_x, to_y), scroll (dx, dy in steps; dy>0 down). Omit x and y to act where the pointer is.",
+      "view": {"name": {"en": "Use mouse", "ru": "Управление мышью"}},
       "readonly": false,
       "timeout_seconds": 60,
       "parameters": {
@@ -216,6 +220,7 @@
     {
       "name": "keyboard",
       "summary": "Type text (any Unicode) and/or press a key combination such as ctrl+shift+v, Return, alt+F4. paste=true puts the text on the clipboard and presses paste_keys (default ctrl+v; terminals use ctrl+shift+v) for text key presses cannot carry.",
+      "view": {"name": {"en": "Type on keyboard", "ru": "Ввод с клавиатуры"}, "target": "{keys}"},
       "readonly": false,
       "timeout_seconds": 60,
       "parameters": {
@@ -243,6 +248,7 @@
     {
       "name": "windows",
       "summary": "List the windows (id, title, class, position, size, minimized) or act on one: focus, move (x, y), resize (width, height), minimize, close.",
+      "view": {"name": {"en": "Manage windows", "ru": "Управление окнами"}},
       "readonly": false,
       "timeout_seconds": 60,
       "parameters": {
@@ -289,6 +295,7 @@
     {
       "name": "apps",
       "summary": "List the programs started here, or stop them all (stop_all).",
+      "view": {"name": {"en": "Manage programs", "ru": "Управление программами"}},
       "readonly": false,
       "timeout_seconds": 60,
       "parameters": {
@@ -304,6 +311,7 @@
     {
       "name": "status",
       "summary": "Memory of the screen itself (server, window manager, this skill's process) in MiB of proportional set size, against its 65 MiB budget. Programs you started are not counted.",
+      "view": {"name": {"en": "Screen memory use", "ru": "Расход памяти экрана"}},
       "readonly": true,
       "timeout_seconds": 60,
       "parameters": {

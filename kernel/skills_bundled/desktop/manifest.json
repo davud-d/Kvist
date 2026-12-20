@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "desktop",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "plugin_api": 1,
   "kind": "tools",
   "name": {"en": "Desktop", "ru": "Рабочий стол"},
@@ -12,7 +12,7 @@
   "instructions": "SKILL.md",
   "core_group": "host",
   "platforms": ["linux", "darwin", "win32"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.2.2"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.2.3"},
   "capabilities": {
     "required": [
       {"name": "host.open", "reason": "to open web addresses in your own browser, where you are signed in, and to start applications you have installed"},
@@ -24,6 +24,7 @@
     {
       "name": "open_url",
       "summary": "Open an http(s) address in a new tab of the person's own browser and return at once. This is the way to show the person any page: a site, a search or map page, a document, one exact video; nothing is read back from the page.",
+      "view": {"name": {"en": "Open link", "ru": "Открытие ссылки"}, "target": "{url}"},
       "readonly": false,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["url"], "properties": {
         "url": {"type": "string", "maxLength": 2000, "description": "A full http or https address, without a login inside it."}
@@ -33,6 +34,7 @@
     {
       "name": "open_app",
       "summary": "Start an installed application by its name (for example \"Telegram\" or \"Firefox\"). Only applications that have a desktop entry can be started; an ambiguous name is answered with the candidates.",
+      "view": {"name": {"en": "Open app", "ru": "Запуск приложения"}, "target": "{name}"},
       "readonly": false,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 200}
@@ -42,12 +44,14 @@
     {
       "name": "windows",
       "summary": "List the person's open windows: id, application, title, workspace and which one has focus. A browser window's title is its active tab's title.",
+      "view": {"name": {"en": "List windows", "ru": "Список окон"}},
       "readonly": true,
       "parameters": {"type": "object", "additionalProperties": false, "properties": {}}
     },
     {
       "name": "focus",
       "summary": "Bring a window to the front, by the id from windows.",
+      "view": {"name": {"en": "Switch to window", "ru": "Переход к окну"}, "target": "{window}"},
       "readonly": false,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["window"], "properties": {
         "window": {"type": "string", "maxLength": 40}
@@ -57,6 +61,7 @@
     {
       "name": "close",
       "summary": "Close a window, by the id from windows. The person is asked first and may refuse. Closing a browser window closes every tab in it.",
+      "view": {"name": {"en": "Close window", "ru": "Закрытие окна"}, "target": "{window}"},
       "readonly": false,
       "parameters": {"type": "object", "additionalProperties": false, "required": ["window"], "properties": {
         "window": {"type": "string", "maxLength": 40}

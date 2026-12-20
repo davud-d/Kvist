@@ -64,7 +64,12 @@ _TOP_LEVEL_KEYS = frozenset({
 # Core tool groups a bundled skill may name: its tools are run by the core itself (CoreServices methods
 # "<group>.<tool>"), so there is no package code and no sandbox. Never available to a package the person installs.
 CORE_GROUPS = frozenset({"host", "visualize"})
-_TOOL_KEYS = frozenset({"name", "summary", "parameters", "result", "readonly", "timeout_seconds", "max_result_bytes"})
+_TOOL_KEYS = frozenset({"name", "summary", "parameters", "result", "readonly", "timeout_seconds", "max_result_bytes",
+                        "view"})
+# A tool's name for the person stays short enough to read at a glance in a one-line card.
+MAX_VIEW_NAME = 40
+MAX_VIEW_TARGET = 200
+VIEW_PLACEHOLDER_RE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 
 class ManifestError(ValueError):
@@ -80,6 +85,9 @@ class ToolDef:
     readonly: bool
     timeout_seconds: float
     max_result_bytes: int
+    # How the person sees a call (docs/TOOL_VIEW.md): {"name": {"en", "ru"}, "target": "{arg} template"}.
+    # None for a skill written before views existed; `check` asks every new one for it.
+    view: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,8 +504,29 @@ def _tools(value: Any, kind: str) -> tuple[ToolDef, ...]:
         readonly = item.get("readonly", False)
         if not isinstance(readonly, bool):
             raise ManifestError(f"tool {name} readonly must be true or false")
-        tools.append(ToolDef(name, " ".join(summary.split()), parameters, result, readonly, float(timeout), max_bytes))
+        view = _view(item.get("view"), name, parameters)
+        tools.append(ToolDef(name, " ".join(summary.split()), parameters, result, readonly, float(timeout), max_bytes,
+                             view))
     return tuple(tools)
+
+
+def _view(value: Any, tool: str, parameters: dict[str, Any]) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"name", "target"} or "name" not in value:
+        raise ManifestError(f"tool {tool} view must be an object with name and, optionally, target")
+    name = value["name"]
+    if not isinstance(name, dict) or set(name) != {"en", "ru"} or not all(
+            isinstance(text, str) and text.strip() and len(text) <= MAX_VIEW_NAME for text in name.values()):
+        raise ManifestError(f"tool {tool} view.name needs en and ru, each at most {MAX_VIEW_NAME} characters")
+    target = value.get("target", "")
+    if not isinstance(target, str) or len(target) > MAX_VIEW_TARGET:
+        raise ManifestError(f"tool {tool} view.target must be a template of at most {MAX_VIEW_TARGET} characters")
+    declared = set(parameters.get("properties") or {})
+    unknown = sorted(set(VIEW_PLACEHOLDER_RE.findall(target)) - declared)
+    if unknown:
+        raise ManifestError(f"tool {tool} view.target names parameters it does not declare: {', '.join(unknown)}")
+    return {"name": {"en": name["en"].strip(), "ru": name["ru"].strip()}, "target": target}
 
 
 def _source(value: Any) -> dict[str, str]:
