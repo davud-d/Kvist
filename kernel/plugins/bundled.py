@@ -21,7 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
-from kernel.plugins.manifest import ManifestError, load_manifest
+from kernel.plugins.manifest import ManifestError, load_manifest, read_manifest
 from kernel.plugins.registry import RegistryError, SkillRegistry
 
 BUNDLED_ROOT = Path(__file__).resolve().parent.parent / "skills_bundled"
@@ -63,9 +63,11 @@ def sync_bundled(registry: SkillRegistry) -> list[str]:
         return [f"Bundled skills were not checked: {DECLINED_FILE} cannot be read ({error})"]
     for source in bundled_sources():
         try:
-            manifest = load_manifest(source)
+            # Only the manifest says what this skill is; the files it names are read for one that is put in.
+            manifest = read_manifest(source)
             if manifest.id in declined or not _wants(registry, manifest.id, manifest.version):
                 continue
+            load_manifest(source)
             result = registry.install(source, origin="bundled")
             registry.activate(result.skill_id, result.version, result.digest)
         except (ManifestError, RegistryError, JsonStorageError, OSError) as error:
@@ -74,10 +76,10 @@ def sync_bundled(registry: SkillRegistry) -> list[str]:
 
 
 def _wants(registry: SkillRegistry, skill_id: str, version: str) -> bool:
-    installed = registry.versions(skill_id)
+    installed, active_version = registry.installed_and_active(skill_id)
     if not installed:
         return True
-    active = installed.get(str(registry.active_version(skill_id) or ""), {})
+    active = installed.get(str(active_version or ""), {})
     return active.get("origin") == "bundled" and version not in installed
 
 

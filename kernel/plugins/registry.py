@@ -190,6 +190,12 @@ class SkillRegistry:
     def versions(self, skill_id: str) -> dict[str, Any]:
         return dict(self._active(skill_id).get("installed") or {})
 
+    def installed_and_active(self, skill_id: str) -> tuple[dict[str, Any], str | None]:
+        """``versions`` and ``active_version`` from one read of the pointer file."""
+        pointer = self._active(skill_id)
+        version = pointer.get("version")
+        return dict(pointer.get("installed") or {}), version if isinstance(version, str) else None
+
     def active_version(self, skill_id: str) -> str | None:
         version = self._active(skill_id).get("version")
         return version if isinstance(version, str) else None

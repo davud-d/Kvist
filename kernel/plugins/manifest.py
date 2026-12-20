@@ -129,14 +129,19 @@ class Manifest:
         return self.api_min <= PLUGIN_API_VERSION <= self.api_max
 
 
-def load_manifest(version_dir: Path) -> Manifest:
-    """Parse the manifest of one package directory without touching any other file."""
+def read_manifest(version_dir: Path) -> Manifest:
+    """Parse ``manifest.json`` of one package directory, and only that file."""
     raw = read_package_file(version_dir, MANIFEST_NAME, MAX_MANIFEST_BYTES)
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ManifestError(f"manifest.json is not valid JSON: {error}") from None
-    manifest = parse_manifest(data)
+    return parse_manifest(data)
+
+
+def load_manifest(version_dir: Path) -> Manifest:
+    """Parse the manifest of one package directory and check the files it names exist."""
+    manifest = read_manifest(version_dir)
     read_package_file(version_dir, manifest.instructions, MAX_INSTRUCTIONS_BYTES)
     if manifest.kind == KIND_TOOLS and not manifest.core_group:
         read_package_file(version_dir, manifest.entrypoint, MAX_PACKAGE_BYTES)
