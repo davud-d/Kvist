@@ -84,6 +84,11 @@ export function closeTop() {
   return true;
 }
 
+/** Closes every sheet (a flow that ends on another screen leaves nothing of the ones it came through). */
+export function closeAllSheets() {
+  while (closeTop());
+}
+
 export const sheetOpen = () => stack.length > 0;
 
 document.addEventListener("keydown", (event) => {

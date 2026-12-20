@@ -72,6 +72,10 @@ export function createDrawer({ onNew, onSession, onProject, onAddProject, onAcco
 
   function paint() {
     const items = account.tasks.map(listItem);
+    // Folders show up once there are two of them; before that every chat is in the one folder and the list is by day.
+    const several = account.projects.length >= 2;
+    if (!several) tab = "days";
+    tabs.hidden = !several;
     fill(tabs, [["days", "by day"], ["projects", "projects"]].map(([id, label]) =>
       h("button", { type: "button", class: tab === id ? "on" : "", onclick: () => {
         tab = id;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { banner, cannotRun, hoursLow, listItem, machineState, paymentProblem, setupSteps } from "../../js/rules.js";
+import { banner, cannotRun, hoursLow, listItem, machineState, paymentProblem } from "../../js/rules.js";
 
 const ready = () => ({
   ready: true,
@@ -26,17 +26,20 @@ test("the machine in one word", () => {
   assert.equal(machineState([{ display_status: "ready", updating: true }]), "updating");
 });
 
-test("setup is plan, then key, then project", () => {
-  assert.deepEqual(setupSteps({ sub: null, key: null, projects: [] }).map((s) => s.done), [false, false, false]);
-  assert.deepEqual(setupSteps(ready()).map((s) => s.done), [true, true, true]);
-});
-
-test("hours are low under half an hour or a tenth of the plan, never when out or unmetered", () => {
-  assert.equal(hoursLow({ status: "active", balance_seconds: 1500, plan_seconds: 180000 }), true);
+test("work is low under ten minutes of it, or a fifth of the trial, never when out or unmetered", () => {
+  assert.equal(hoursLow({ status: "active", balance_seconds: 500, plan_seconds: 180000 }), true);
   assert.equal(hoursLow({ status: "active", balance_seconds: 20000, plan_seconds: 180000 }), false);
   assert.equal(hoursLow({ status: "active", balance_seconds: 17000, plan_seconds: 180000 }), true);
+  assert.equal(hoursLow({ status: "trialing", balance_seconds: 3000, plan_seconds: 4500 }), false);
+  assert.equal(hoursLow({ status: "trialing", balance_seconds: 800, plan_seconds: 4500 }), true);
+  // Five minutes of wallet is one minute of work at five to one: low, though the wallet looks like plenty.
+  assert.equal(hoursLow({ status: "active", balance_seconds: 20 * 60, plan_seconds: 20 * 60, coef: 5 }), true);
   assert.equal(hoursLow({ status: "active", balance_seconds: 0, plan_seconds: 180000 }), false);
   assert.equal(hoursLow({ status: "active", balance_seconds: 5, plan_seconds: 0, unmetered: true }), false);
+});
+
+test("a built-in model is not a missing key", () => {
+  assert.equal(cannotRun({ sub: { status: "trialing", balance_seconds: 5 }, key: { set: false, builtin: true } }), null);
 });
 
 test("one banner, the most urgent", () => {

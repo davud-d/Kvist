@@ -157,7 +157,7 @@ both("a draft typed in one session, then another is opened", async (page, ui) =>
   await open(page, ui, a);
   await page.locator(ui.field).fill("only for session A");
   if (ui === UI.m) {
-    await page.getByLabel("Sessions").first().click();
+    await page.getByLabel("Chats").first().click();
     await page.locator(".drawer .session").filter({ hasText: "say" }).first().click();
   } else {
     await page.locator(".home-nav .rail-btn").focus();
@@ -284,7 +284,7 @@ only("m", "sending before the session has loaded", async (page, ui) => {
 only("m", "the browser's back with a sheet open", async (page, ui) => {
   const task = await make(page, "quick");
   await page.goto(page.base + ui.home);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer .session").first().click();
   await page.waitForURL(new RegExp(task.public_id));
   await page.getByLabel("More").click();

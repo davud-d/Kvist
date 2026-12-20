@@ -16,6 +16,33 @@ export function duration(seconds, language = lang.current) {
   return rest === 0 ? `${hours} ${h}` : `${hours} ${h} ${rest} ${m}`;
 }
 
+const WORK = {
+  en: { hours: (n) => `about ${n} h of work`, minutes: (n) => `about ${n} min of work`, under: "under 5 min of work", point: "." },
+  ru: { hours: (n) => `примерно ${n} ч работы`, minutes: (n) => `примерно ${n} минут работы`, under: "меньше 5 минут работы", point: "," },
+};
+
+/**
+ * How much work is left, in the words a person counts it by: "about 9 h of work", "about 40 min of work", "under 5 min of
+ * work". Hours go down to a whole hour (to half an hour below ten), minutes down to a whole minute. "About" because a very
+ * long context can cost more than the clock says.
+ */
+export function workTime(seconds, language = lang.current) {
+  const words = WORK[language] ?? WORK.en;
+  const minutes = wholeMinutes(seconds);
+  if (minutes < 5) return words.under;
+  if (minutes < 60) return words.minutes(minutes);
+  const halves = Math.floor(minutes / 30) / 2;
+  const hours = halves < 10 ? halves : Math.floor(halves);
+  return words.hours(String(hours).replace(".", words.point));
+}
+
+/** The work left on an account: what the server counted for the model in use, else the wallet over its rate (1 = own key). */
+export function workSeconds(sub) {
+  if (!sub || sub.status === "none") return 0;
+  if (Number.isFinite(sub.work_seconds_left)) return Math.max(0, sub.work_seconds_left);
+  return Math.floor(Math.max(0, sub.balance_seconds) / Math.max(1, sub.coef || 1));
+}
+
 /** "2:05" or "1:02:05" for a running clock. */
 export function clock(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));

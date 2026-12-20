@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { offers, LABELS } from "../../js/paymentpicker.js";
+import { offers, LABELS, startCountry } from "../../js/paymentpicker.js";
 
 for (const plan of ["start", "pro", "max", "hours", "searches", "remote"]) {
   test(`country and provider quotes for ${plan}`, () => {
@@ -22,6 +22,17 @@ test("both languages cover every payment tile and country", () => {
     for (const id of ["finik", 2, 3, 11, 12, 13, 14]) {
       assert.ok(labels[id][0] && labels[id][1]);
     }
-    assert.ok(labels.KG && labels.RU && labels.country && labels.method && labels.unavailable);
+    assert.ok(labels.KG && labels.RU && labels.OTHER && labels.country && labels.method && labels.unavailable);
   }
+});
+
+test("the picker opens on the country the server suggested, when it has a way to pay there", () => {
+  const charge = { methods: [2, 12], prices: { start: "450" }, currency: "RUB" };
+  const finik = { prices: { start: "500" }, currency: "KGS" };
+  assert.equal(startCountry({ charge, finik, suggested_country: "RU" }, "start"), "RU");
+  assert.equal(startCountry({ charge, finik, suggested_country: "KG" }, "start"), "KG");
+  assert.equal(startCountry({ charge, suggested_country: "KG" }, "start"), "RU", "no Finik: the first country with a way");
+  assert.equal(startCountry({ charge, finik }, "start"), "KG");
+  assert.deepEqual(offers({ charge }, "start", "OTHER").map(o => o.id), [12]);
+  assert.equal(startCountry({ charge: { methods: [12], prices: { start: "9" } } }, "start"), "RU", "12 is also in the Russian list");
 });

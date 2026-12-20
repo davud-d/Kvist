@@ -5,6 +5,7 @@ export const LABELS = {
     country: "Payment country",
     KG: "Kyrgyzstan",
     RU: "Russia",
+    OTHER: "Other",
     method: "Payment method",
     unavailable: "Unavailable",
     finik: ["Finik QR", "Kyrgyz banks"],
@@ -19,6 +20,7 @@ export const LABELS = {
     country: "Страна оплаты",
     KG: "Кыргызстан",
     RU: "Россия",
+    OTHER: "Другая",
     method: "Способ оплаты",
     unavailable: "Недоступно",
     finik: ["Finik QR", "Банки Кыргызстана"],
@@ -35,7 +37,9 @@ export const LABELS = {
 export function offers(config, plan, country) {
   const { charge, finik } = config;
   const methods = charge?.prices?.[plan] ? charge.methods : [];
-  const ids = country === "KG" ? ["finik", ...methods.filter(id => id === 13)] : methods;
+  // Another country pays by a foreign card (method 12); the cards of Freedom Pay have their own button under the picker.
+  const ids = country === "KG" ? ["finik", ...methods.filter(id => id === 13)]
+    : country === "OTHER" ? methods.filter(id => id === 12) : methods;
   return ids.map(id => {
     const provider = id === "finik" ? finik : charge;
     return { id, price: provider?.prices?.[plan], currency: provider?.currency };
@@ -76,6 +80,14 @@ function plate(h, id) {
     ...(logos ? logos.map(icon) : [h("b", {}, mark[id] || "QR")]));
 }
 
+/** The country to open on: the one the server guessed from the account's region when it has ways to pay, else the first that has. */
+export function startCountry(config, plan) {
+  const has = (code) => offers(config, plan, code).some(option => option.price);
+  const suggested = config.suggested_country;
+  if (suggested && has(suggested)) return suggested;
+  return ["KG", "RU", "OTHER"].find(has) ?? "KG";
+}
+
 export function paymentPicker(h, config, plan, language, change) {
   const labels = LABELS[language] ?? LABELS.en;
   const countries = h("div", { class: "pay-countries", role: "group", "aria-label": labels.country });
@@ -95,10 +107,11 @@ export function paymentPicker(h, config, plan, language, change) {
     }));
     choose(options.find(option => option.price));
   }
-  for (const code of ["KG", "RU"]) {
+  const codes = ["KG", "RU", "OTHER"];
+  for (const code of codes) {
     countries.append(h("button", { type: "button", "data-country": code, title: labels[code], "aria-label": labels[code],
-      disabled: !offers(config, plan, code).length, onclick: () => show(code) }, flag(code), code));
+      disabled: !offers(config, plan, code).length, onclick: () => show(code) }, code === "OTHER" ? labels.OTHER : [flag(code), code]));
   }
-  show("KG");
+  show(startCountry(config, plan));
   return h("div", { class: "pay-picker" }, h("div", { class: "pay-toolbar" }, labels.method, countries), tiles);
 }

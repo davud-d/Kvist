@@ -4,28 +4,47 @@
 import { account, refresh, walletToUse } from "../account.js";
 import { post } from "../api.js";
 import { h, icon } from "../dom.js";
-import { money } from "../format.js";
+import { duration, money, titleOf, workSeconds, workTime } from "../format.js";
 import { lang, t } from "../i18n.js";
 import * as native from "../native.js";
 import { paymentPicker } from "../paymentpicker.js";
-import { keySheet } from "./key.js";
-import { paymentProblem } from "../rules.js";
+import { firstPaid, paymentProblem } from "../rules.js";
 import { openSheet, toast } from "../sheet.js";
 import { walletButton } from "../walletbutton.js";
 
 const planName = (id) => t(`plan ${id}`);
 const hoursLabel = (hours) => t("n hours", { n: hours });
 
-function spec(plan) {
-  return [`${plan.vcpu} vCPU`, `${plan.memory_gb} GB`, `${plan.disk_gb} GB`, t("parallel", { n: plan.max_parallel_tasks })].join(", ");
+/** The coefficient of the model a new account works on (the catalog's default), or 0 until the models are read. */
+const defaultCoef = () => account.models?.find((m) => m.default)?.coef ?? 0;
+
+/** What a plan's hours are in work on the default model: "about 10 h of work a month". "" until the catalog is read. */
+function workOf(hours, monthly) {
+  const coef = defaultCoef();
+  if (!coef) return "";
+  const work = workTime(hours * 3600 / coef);
+  return monthly ? t("plan work", { work }) : work;
+}
+
+/** The plan's size in words, work first, its hours with an own connection second. */
+function planGives(plan, monthly = true) {
+  const work = workOf(plan.hours, monthly);
+  return work ? [work, t("own hours", { n: plan.hours })] : [`${hoursLabel(plan.hours)}, ${t("30 days")}`, ""];
 }
 
 /** What a purchase gives, one line, for the pay sheet. */
 function whatYouGet(kind) {
   if (kind === "searches") return t("searches pack gives", { n: account.billing.search_pack.searches });
-  if (kind === "hours") return t("hours pack gives", { n: account.billing.hour_pack.hours });
+  if (kind === "hours") return packGives();
   const plan = account.billing.plans.find((p) => p.id === kind);
-  return `${hoursLabel(plan.hours)}, ${spec(plan)}`;
+  return planGives(plan).filter(Boolean).join(". ");
+}
+
+/** The hour pack in work: "about 2 h of work, or 10 h with your own connection". */
+function packGives() {
+  const hours = account.billing.hour_pack.hours;
+  const work = workOf(hours, false);
+  return work ? t("pack gives work", { work, n: hours }) : t("hours pack gives", { n: hours });
 }
 
 /** The wallet price when the server offers a wallet here, else the card price the other methods charge. */
@@ -40,10 +59,14 @@ function priceOf(kind) {
   return money(plan.price_usd, "USD");
 }
 
+/** What was waiting for the money: a task the time ran out on. The server carries it on by itself once it is paid. */
+const waitingForTime = () => account.tasks.some((task) => task.status === "paused" && task.reason === "hours_exhausted");
+
 async function afterPaid(close) {
-  await refresh("sub", "machines", "searches");
+  const resumes = waitingForTime();
+  await refresh("sub", "machines", "searches", "tasks");
   native.haptic("success");
-  toast(t("pay done"));
+  toast(t(resumes ? "pay done resumed" : "pay done"));
   close();
 }
 
@@ -95,12 +118,16 @@ async function payOnPage(path, body, kind, say, closeAll) {
     const { redirect } = await post(path, body);
     await native.open(redirect);
     say("pay opened");
+    const resumes = waitingForTime();
     const settle = async () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", settle);
       await post("/api/billing/sync");
-      await refresh("sub", "searches");
-      if (account.sub?.plan === kind || kind === "hours" || kind === "searches") closeAll();
+      await refresh("sub", "searches", "tasks");
+      if (account.sub?.plan === kind || kind === "hours" || kind === "searches") {
+        toast(t(resumes ? "pay done resumed" : "pay done"));
+        closeAll();
+      }
     };
     document.addEventListener("visibilitychange", settle);
   } catch (error) {
@@ -191,9 +218,9 @@ export function paySheet(kind, parent) {
 export async function grantTrial() {
   try {
     // With billing off (a local run) the trial starts through the development path, as the web app's stub does.
-    await post(account.billing?.enabled || account.me?.google ? "/api/billing/checkout" : "/api/billing/dev/skip-checkout", { plan: "trial" });
+    await post(account.billing?.enabled || account.me?.preview ? "/api/billing/checkout" : "/api/billing/dev/skip-checkout", { plan: "trial" });
     await refresh("sub", "machines");
-    toast(t("trial started"));
+    toast(t("trial begun", { time: workTime(workSeconds(account.sub)) }));
     return true;
   } catch (error) {
     toast(error.localized, "error");
@@ -201,11 +228,9 @@ export async function grantTrial() {
   }
 }
 
-/** The trial taken from the plans sheet: the model key is what is still missing, so ask for it next. */
+/** The trial taken from the plans sheet. Nothing else is asked: the built-in model needs no key. */
 async function startTrial(close) {
-  if (!(await grantTrial())) return;
-  close();
-  if (!account.key?.set) keySheet();
+  if (await grantTrial()) close();
 }
 
 /** Connecting GitHub happens in this browser's own session, which the apps' web views do not share. */
@@ -214,7 +239,7 @@ export const linkGithubHref = `/auth/github/login?link=1&next=${encodeURICompone
 function trialNeedsGithub(trial) {
   return h("div", { class: "plan-card static" },
     h("div", { class: "plan-top" }, h("strong", {}, t("plan trial")), h("span", { class: "plan-price" }, t("free"))),
-    h("div", { class: "dim" }, `${hoursLabel(trial.hours)}, ${t("days n", { n: trial.trial_days })}`),
+    h("div", { class: "dim" }, `${workOf(trial.hours, false) || hoursLabel(trial.hours)}, ${t("days n", { n: trial.trial_days })}`),
     h("p", { class: "fine" }, t(native.inApp() ? "trial needs github app" : "trial needs github")),
     native.inApp() ? null : h("a", { class: "btn small", href: linkGithubHref }, icon("github", 16), t("connect github")));
 }
@@ -240,16 +265,15 @@ export function plansSheet() {
       } else if (sub.status === "none" && trial && (!account.me?.google || account.me.full_trial)) {
         items.push(h("button", { class: "plan-card", type: "button", onclick: () => startTrial(close) },
           h("div", { class: "plan-top" }, h("strong", {}, t("plan trial")), h("span", { class: "plan-price" }, t("free"))),
-          h("div", { class: "dim" }, `${hoursLabel(trial.hours)}, ${t("days n", { n: trial.trial_days })}`),
-          h("div", { class: "dim small" }, spec(trial))));
+          h("div", { class: "dim" }, `${workOf(trial.hours, false) || hoursLabel(trial.hours)}, ${t("days n", { n: trial.trial_days })}`)));
       }
       for (const plan of catalog.filter((p) => p.price_usd > 0)) {
         const current = sub.plan === plan.id && sub.status !== "none";
         items.push(h("button", { class: `plan-card${current ? " current" : ""}`, type: "button", disabled: !canBuyPlan,
           onclick: () => paySheet(plan.id, close) },
         h("div", { class: "plan-top" }, h("strong", {}, planName(plan.id)), h("span", { class: "plan-price" }, priceOf(plan.id))),
-        h("div", { class: "dim" }, `${hoursLabel(plan.hours)}, ${t("30 days")}`),
-        h("div", { class: "dim small" }, spec(plan)),
+        h("div", { class: "dim" }, planGives(plan)[0]),
+        planGives(plan)[1] ? h("div", { class: "dim small" }, planGives(plan)[1]) : null,
         current ? h("div", { class: "tag" }, t("current")) : null));
       }
       const note = !canBuyPlan && sub.period_end
@@ -261,7 +285,40 @@ export function plansSheet() {
         note,
         pack && sub.status !== "none" && !sub.unmetered ? h("button", { class: "plan-card pack", type: "button", onclick: () => paySheet("hours", close) },
           h("div", { class: "plan-top" }, h("strong", {}, t("buy hours")), h("span", { class: "plan-price" }, priceOf("hours"))),
-          h("div", { class: "dim" }, t("hours pack gives", { n: pack.hours }))) : null,
+          h("div", { class: "dim" }, packGives())) : null,
+      ];
+    },
+  });
+}
+
+/**
+ * The time ran out in the middle of a task: one recommended plan, the way to pay under it, and what Kvist did meanwhile.
+ * A store app sells nothing, so there it only says so. `task` is the paused one; its work continues by itself after paying.
+ */
+export function timeUpSheet(task) {
+  const trialing = account.sub?.status === "trialing";
+  const plan = firstPaid(account.billing?.plans ?? []);
+  const summary = account.sub?.trial_summary;
+  const saved = account.me?.estimated_saved_seconds ?? 0;
+  openSheet({
+    title: t(trialing ? "time up trial" : "time up"),
+    variant: "tall",
+    build: (close) => {
+      if (native.storeBuild() || !plan) return [h("p", { class: "lead" }, t("time up store"))];
+      const [work] = planGives(plan);
+      return [
+        trialing && summary ? h("p", { class: "lead" }, t("time up done", { tasks: summary.tasks_done, files: summary.files_made })) : null,
+        saved >= 600 ? h("p", { class: "dim" }, t("time up saved", { time: duration(saved) })) : null,
+        task ? h("p", { class: "lead" }, t("time up paused", { title: titleOf(task) || t("session") })) : null,
+        h("div", { class: "group" }, h("div", { class: "row static" },
+          h("span", { class: "row-main" }, h("span", {}, planName(plan.id)), h("small", { class: "dim" }, work)),
+          h("span", { class: "row-end" }, priceOf(plan.id)))),
+        payRows(plan.id, close),
+        h("button", { class: "link", type: "button", onclick: () => {
+          close();
+          plansSheet();
+        } }, t("other plans")),
+        h("p", { class: "fine" }, t("pay fine")),
       ];
     },
   });

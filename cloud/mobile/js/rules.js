@@ -1,17 +1,21 @@
 // What the account's state means for the person: can a message be sent, what is the machine doing, what to
 // say before it bites. Pure (no DOM, no fetch); the state is whatever account.js has loaded.
 
+import { workSeconds } from "./format.js";
+
 export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
 
-const LOW_SECONDS = 30 * 60;
+// Under ten minutes of work, or what is left of the trial under a fifth (a paid plan: a tenth), is "running out".
+const LOW_WORK_SECONDS = 10 * 60;
 const LOW_SHARE = 0.1;
+const LOW_TRIAL_SHARE = 0.2;
 
 /** The reason a message cannot be sent yet, from what the account looks like; null when it can. */
 export function cannotRun(account) {
   if (!account.sub || account.sub.status === "none") return "no_subscription";
   if (account.sub.balance_seconds <= 0) return "no_hours";
-  if (!account.key?.set) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
+  if (!account.key?.set && !account.key?.builtin) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
   return null;
 }
 
@@ -31,20 +35,13 @@ export function machineState(machines) {
   }
 }
 
-/** Setup the person still owes before the first task: a plan, a model key, a project. In this order. */
-export function setupSteps(account) {
-  return [
-    { id: "plan", done: Boolean(account.sub && account.sub.status !== "none") },
-    { id: "key", done: Boolean(account.key?.set) },
-    { id: "project", done: (account.projects?.length ?? 0) > 0 },
-  ];
-}
-
-/** Hours nearly gone: under half an hour, or a tenth of the plan. */
+/** Work nearly gone: under ten minutes of it, or under a fifth of the trial (a tenth of a paid plan's hours). */
 export function hoursLow(sub) {
   if (!sub || sub.status === "none" || sub.unmetered) return false;
   if (sub.balance_seconds <= 0) return false;
-  return sub.balance_seconds < LOW_SECONDS || sub.balance_seconds < (sub.plan_seconds || 0) * LOW_SHARE;
+  const total = sub.plan_seconds || 0;
+  const share = sub.status === "trialing" ? LOW_TRIAL_SHARE : LOW_SHARE;
+  return workSeconds(sub) < LOW_WORK_SECONDS || sub.balance_seconds < total * share;
 }
 
 /** A session as the list shows it. The id in the address is the opaque public one. */
@@ -103,7 +100,7 @@ export function banner({ account, task = null, link = "up" }) {
     const known = FAILED_REASONS.has(task.reason);
     return { id: "failed", level: "warn", text: known ? `banner failed ${task.reason}` : "banner failed", params: {}, action: null };
   }
-  if (hoursLow(account.sub)) return { id: "low", level: "warn", text: "banner low hours", params: { seconds: account.sub.balance_seconds }, action: "plans" };
+  if (hoursLow(account.sub)) return { id: "low", level: "warn", text: "banner low hours", params: { seconds: workSeconds(account.sub) }, action: "plans" };
   const machine = machineState(account.machines);
   if (machine === "waking" || machine === "creating") return { id: "machine", level: "info", text: `machine ${machine} long`, params: {}, action: null };
   if (machine === "suspended") return { id: "suspended", level: "warn", text: "machine suspended long", params: {}, action: null };
