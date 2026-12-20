@@ -119,6 +119,13 @@ packages:
   # browser skill: Chromium renders in software; Mesa gives app_screen's gl=true programs a software OpenGL.
   - chromium
   - libreoffice-impress
+  # The office work people bring (a statement in xlsx, a letter in docx): the agent writes and edits those files with
+  # openpyxl and python-docx, and LibreOffice turns Word into PDF and recalculates the formulas of a sheet it wrote.
+  # About 80 MB more on disk (writer + calc over the impress already here; the two python packages are ~5 MB).
+  - libreoffice-writer
+  - libreoffice-calc
+  - python3-openpyxl
+  - python3-docx
   - poppler-utils
   - libgl1-mesa-dri
   - libglx-mesa0

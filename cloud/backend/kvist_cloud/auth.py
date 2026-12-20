@@ -396,6 +396,8 @@ def _google_view(user):
 
 @router.get("/api/me")
 def me(request: Request, user: User = Depends(signed_user)) -> dict[str, object]:
+    from .tasks import estimated_saved_seconds
+
     settings = request.app.state.settings
     gmail_enabled = settings.google_client_id and settings.google_client_secret
     return {
@@ -415,6 +417,8 @@ def me(request: Request, user: User = Depends(signed_user)) -> dict[str, object]
         "apple": user.apple_sub is not None,
         # The field's rotating hints mark a year with Kvist from it.
         "created_at": user.created_at.isoformat(),
+        # The sum of the person's own answers to "how long would this have taken you", by lower bounds.
+        "estimated_saved_seconds": estimated_saved_seconds(object_session(user), user.id),
     }
 
 

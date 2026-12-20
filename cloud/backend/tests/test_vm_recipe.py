@@ -71,3 +71,8 @@ def test_sync_updates_running_vms_through_the_guest_agent_and_skips_stopped_ones
     command = json.loads(requests[0])["arguments"]["arg"][1]
     assert "apt-get" in command and " feh " in command and " python3-tk " in command
     assert "--skill code_nav --yes" in command
+
+
+@pytest.mark.parametrize("package", ["python3-openpyxl", "python3-docx", "libreoffice-writer", "libreoffice-calc"])
+def test_the_image_can_make_office_files(package):
+    assert re.search(rf"^  - {package}$", RECIPE, flags=re.MULTILINE)
