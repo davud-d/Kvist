@@ -152,6 +152,22 @@ def test_a_message_sent_again_is_stored_once(agent_factory, tmp_path, monkeypatc
     assert [call["messages"][1]["content"] for call in calls] == ["first", "second"]
 
 
+def test_a_message_sent_again_is_not_redacted_again(tmp_path, monkeypatch):
+    redacted = []
+    monkeypatch.setattr(trajectory, "redact_value", lambda value: redacted.append(value) or value)
+    recorder = trajectory.Trajectory("run1", tmp_path / "run1.jsonl", tmp_path)
+    system = {"role": "system", "content": "same system"}
+    records: list[dict] = []
+
+    first = recorder.intern(system, records)
+    again = recorder.intern(dict(system), records)
+    other = recorder.intern({"role": "user", "content": "new"}, records)
+
+    assert first == again != other
+    assert [value["content"] for value in redacted] == ["same system", "new"]
+    assert [record["id"] for record in records] == [first, other]
+
+
 def test_secrets_are_redacted_in_the_record(agent_factory, tmp_path, monkeypatch):
     agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=False, cache_enabled=False)
     agent.client = FakeLLMClient(content="ok")

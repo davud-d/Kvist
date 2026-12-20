@@ -54,9 +54,12 @@ def trajectory_dir() -> Path | None:
     return Path(raw).expanduser().resolve() if raw else None
 
 
+def _canonical(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
 def message_id(value: Any) -> str:
-    canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()[:20]
 
 
 @dataclass(slots=True)
@@ -67,6 +70,10 @@ class Trajectory:
     known: set[str] = field(default_factory=set)
     failed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # The id each value already interned got, by a hash of the value as given. A native step sends the whole
+    # conversation again, and redacting all of it on every step cost ~0.1 s per 800k characters; hashing it
+    # unredacted costs a tenth of that.
+    interned: dict[bytes, str] = field(default_factory=dict)
 
     def write(self, records: list[dict[str, Any]]) -> list[int]:
         """Append interned inputs and the event under the same lock and locate the event for replay."""
@@ -77,8 +84,13 @@ class Trajectory:
 
     def intern(self, value: Any, records: list[dict[str, Any]]) -> str:
         """The id of ``value``, adding its ``message`` record the first time it is seen."""
+        raw = hashlib.sha256(_canonical(value).encode("utf-8")).digest()
+        key = self.interned.get(raw)
+        if key is not None:
+            return key
         safe = redact_value(value)
         key = message_id(safe)
+        self.interned[raw] = key
         if key not in self.known:
             self.known.add(key)
             records.append({"type": "message", "id": key, "message": safe})
