@@ -21,7 +21,7 @@ from .errors import ApiError, not_found
 from .events import PIECES
 from .funnel import record_step
 from .keys import BUILTIN_PROVIDER, ensure_default, has_model_access
-from .models import Machine, MachineStatus, Task, TaskEvent, TaskStatus, User
+from .models import Machine, MachineStatus, Project, Task, TaskEvent, TaskStatus, User
 from .secrets import redact_obj
 from .validation import InputModel, Offset, RowId
 
@@ -309,10 +309,24 @@ class TaskIn(InputModel):
     # The id, or "default" for the person's everyday folder; none means the same.
     project_id: int | Literal["default"] | None = None
     repo_url: str = Field(default="", max_length=500)
+    # Paths the person uploaded into the task's project (uploads.py); the message names them as data.
+    files: list[str] = Field(default_factory=list, max_length=50)
 
 
 class MessageIn(InputModel):
     text: str = Field(min_length=1, max_length=images.MAX_MESSAGE_CHARS)
+    files: list[str] = Field(default_factory=list, max_length=50)
+
+
+def with_files(db: Session, user: User, project: Project | None, text: str, files: list[str]) -> str:
+    """The person's words, then the server's note naming their uploads; a file's content never enters the text."""
+    if not files:
+        return text
+    if project is None:
+        raise ApiError(400, "bad_files", "This task has no folder for files. / У этой задачи нет папки для файлов.")
+    from . import uploads
+
+    return text + "\n\n" + uploads.files_note(db, user, project, files, user.locale)
 
 
 class CommandIn(InputModel):
@@ -418,6 +432,8 @@ async def create_task(
         else:
             project = owned_project(db, user, payload.project_id)
         repo_url = project.repo_url
+    if payload.files:
+        prepared = prepare_text(with_files(db, user, project, payload.goal.strip(), payload.files))
     if repo_problem(repo_url, app.state.settings.allow_local_endpoints):
         raise ApiError(400, "bad_repo", "That is not a repository link. / Это не ссылка на репозиторий.")
     machine = _machine_for_task(app, db, user)
@@ -660,7 +676,8 @@ async def post_message(
     text = payload.text.strip()
     if not text:
         raise ApiError(400, "empty", "Write something first. / Сначала напишите что-нибудь.")
-    return await deliver(request.app, db, user, task, prepare_text(text))
+    project = db.get(Project, task.project_id) if task.project_id is not None else None
+    return await deliver(request.app, db, user, task, prepare_text(with_files(db, user, project, text, payload.files)))
 
 
 @router.post("/api/tasks/{task_id}/commands")
