@@ -18,6 +18,8 @@ dependencies = [
     "cryptography>=43",
     "httpx>=0.27",
     "itsdangerous>=2.2",
+    # Parses the upload form (uploads.py); Starlette refuses a multipart body without it.
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]

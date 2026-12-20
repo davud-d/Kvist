@@ -46,6 +46,7 @@ from . import (
     search,
     tasks,
     updates,
+    uploads,
     wallet,
     web,
 )
@@ -163,6 +164,7 @@ def create_app(
     app.include_router(gateway.router)
     app.include_router(updates.router)
     app.include_router(projects.router)
+    app.include_router(uploads.router)
     app.include_router(tasks.router)
     app.include_router(questions.router)
     app.include_router(commands.router)

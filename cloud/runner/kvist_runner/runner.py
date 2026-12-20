@@ -5,8 +5,8 @@ Messages to the server: hello, heartbeat, event (a Kvist event, unchanged, with 
 task_reason, task_exit, export_done, message_undelivered, screen_frame (a picture of the agent's screen, only
 while the owner watches). From the server: start_task, message, input_response, control, export, screen_watch,
 screen_input and screen_done (the owner's pointer, keys and "done" while Kvist handed them its browser),
-chatgpt_access. Updates in place (release.py): from the server update (stage a release) and apply_release; to
-it update_ready and update_failed.
+chatgpt_access, upload_chunk (a file the person uploaded; answered with upload_done). Updates in place
+(release.py): from the server update (stage a release) and apply_release; to it update_ready and update_failed.
 """
 from __future__ import annotations
 
@@ -23,11 +23,14 @@ from . import release, screens
 from .chatgpt import AccessError, lend
 from .config import RunnerConfig
 from .export import run_export
+from .incoming import Incoming
 from .task import Limits, TaskProcess
 from .workspace import WorkspaceError, prepare
 
 log = logging.getLogger("kvist_runner")
 VERSION = "0.1.0"
+# What this runner can do that older ones cannot; the server asks before it sends a message an old runner would drop.
+FEATURES = ["upload"]
 OUTBOX_LIMIT = 20_000
 FRAME_BACKLOG_LIMIT = 100
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
@@ -54,6 +57,7 @@ class Runner:
         self._switching = False
         self.preview_lock = asyncio.Lock()
         self.exporter = run_export
+        self.incoming = Incoming(config.work_dir)
 
     # -- outgoing -------------------------------------------------------------------------
 
@@ -122,6 +126,7 @@ class Runner:
                 {
                     "type": "hello",
                     "runner_version": VERSION,
+                    "features": FEATURES,
                     "release": release.current(self.config),
                     "tasks": [{"task_id": task_id, "running": task.running} for task_id, task in self.tasks.items()],
                 }
@@ -203,6 +208,10 @@ class Runner:
             await task.screens.send_input(str(message.get("screen_id", "")), message.get("events") or [])
         elif kind == "screen_done" and task is not None:
             await task.screens.send_done(str(message.get("screen_id", "")))
+        elif kind == "upload_chunk":
+            reply = await asyncio.to_thread(self.incoming.chunk, message)
+            if reply is not None:
+                self.emit(reply)
         elif kind == "export" and self.exporter is not None:
             self._spawn(self.exporter(self, message))
         elif kind == "control" and message.get("action") == "cancel":
