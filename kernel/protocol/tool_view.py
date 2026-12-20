@@ -55,10 +55,6 @@ def _query(a: dict, v: dict) -> str:
     return f'"{text}"' if text else ""
 
 
-def _skill(a: dict, v: dict) -> str:
-    return "" if v.get("skill") else _text(a.get("skill"))
-
-
 _TARGET_RULES: dict[str, Callable[[dict, dict], str]] = {
     "none": lambda a, v: "",
     "path": _arg("path"),
@@ -79,7 +75,6 @@ _TARGET_RULES: dict[str, Callable[[dict, dict], str]] = {
     "role": _arg("target_role"),
     "schedule_id": _arg("id"),
     "executor": _arg("executor_id"),
-    "skill": _skill,
 }
 
 _UNITS = ((3600, "h", "ч"), (60, "min", "мин"), (1, "s", "с"))
@@ -98,14 +93,25 @@ def _duration(seconds: Any, language: str) -> str:
     return " ".join(parts[:2]) or ("0 с" if language == "ru" else "0 s")
 
 
-def _named(name: dict, entry: dict, args: dict) -> dict:
+def _filled(text: str, placeholder: str, value: str) -> str:
+    """``placeholder`` replaced by ``value``, or taken out with the space before it when there is none."""
+    if placeholder not in text:
+        return text
+    return text.replace(placeholder, value) if value else text.replace(f" {placeholder}", "").replace(placeholder, "")
+
+
+def _skill_in(language: str, args: dict, view: dict) -> str:
+    """The skill a call is about, by its own name in ``language``, else by its id."""
+    names = view.get("skill")
+    shown = names.get(language) if isinstance(names, dict) else None
+    return shown.strip() if isinstance(shown, str) and shown.strip() else _text(args.get("skill"))
+
+
+def _named(name: dict, entry: dict, args: dict, view: dict) -> dict:
     result = {}
     for language in ("en", "ru"):
-        text = name[language]
-        if "{duration}" in text:
-            duration = _duration(args.get(entry.get("duration", "")), language)
-            text = text.replace("{duration}", duration) if duration else text.replace(" {duration}", "")
-        result[language] = text
+        text = _filled(name[language], "{duration}", _duration(args.get(entry.get("duration", "")), language))
+        result[language] = _filled(text, "{skill}", _skill_in(language, args, view))
     return result
 
 
@@ -134,8 +140,6 @@ def _skill_names(action_type: str, args: dict, view: dict, name: dict) -> tuple[
         if not skill and args.get("skill"):
             skill = {"en": _readable(args.get("skill")), "ru": _readable(args.get("skill"))}
         return tool_name, skill or None
-    if action_type == "skills":
-        return name, view.get("skill") or None
     return name, None
 
 
@@ -153,7 +157,7 @@ def _tool(action_type: str, args: dict, view: dict, purpose: Any, full: bool) ->
     rule = chosen.get("target", entry["target"]) if override else entry["target"]
     kind = entry["kind"]
     name, skill = _skill_names(action_type, args, view, name)
-    tool: dict[str, Any] = {"kind": kind, "name": _named(name, entry, args)}
+    tool: dict[str, Any] = {"kind": kind, "name": _named(name, entry, args, view)}
     if not full:
         return tool
     # The core may know better than the arguments what the call touches (a job's command, a skill tool's target).

@@ -165,20 +165,20 @@ def test_only_the_reviewers_role_prompt_offers_the_two_actions_to_the_model():
 
 
 @pytest.mark.parametrize(("arguments", "english", "russian"), [
-    ({"op": "status"}, "checks how the variants are doing", "смотрит итоги вариантов"),
-    ({"op": "wait"}, "waits for the variants", "ждёт варианты"),
-    ({"op": "wait", "executor_id": "e2"}, "waits for variant e2", "ждёт вариант e2"),
-    ({"op": "inspect", "executor_id": "e2"}, "looks at what variant e2 did", "смотрит, что делал вариант e2"),
-    ({"op": "message", "executor_id": "e2", "text": "x"}, "sends a note to variant e2", "пишет варианту e2"),
-    ({"op": "start", "executor_id": "e2", "instruction": "x"}, "gives variant e2 more work",
-     "даёт варианту e2 новую работу"),
-    ({"op": "diff", "executor_id": "e2"}, "reads the diff of variant e2", "читает diff варианта e2"),
-    ({"op": "check", "executor_id": "e2"}, "runs the check on variant e2", "запускает проверку варианта e2"),
-    ({"op": "set_check", "command": ["pytest"]}, "picks the check command", "выбирает команду проверки"),
-    ({"op": "eliminate", "executor_id": "e3", "reason": "x"}, "drops variant e3 from the comparison",
-     "убирает вариант e3 из сравнения"),
+    ({"op": "status"}, "Attempts' progress", "Ход попыток"),
+    ({"op": "wait"}, "Wait for attempts", "Ожидание попыток"),
+    ({"op": "wait", "executor_id": "e2"}, "Wait for attempts e2", "Ожидание попыток e2"),
+    ({"op": "inspect", "executor_id": "e2"}, "What the attempt did e2", "Действия попытки e2"),
+    ({"op": "message", "executor_id": "e2", "text": "x"}, "Note to attempt e2", "Записка попытке e2"),
+    ({"op": "start", "executor_id": "e2", "instruction": "x"}, "More work for attempt e2",
+     "Новая работа для попытки e2"),
+    ({"op": "diff", "executor_id": "e2"}, "Attempt's changes e2", "Изменения попытки e2"),
+    ({"op": "check", "executor_id": "e2"}, "Check attempt e2", "Проверка попытки e2"),
+    ({"op": "set_check", "command": ["pytest"]}, "Check command", "Команда проверки"),
+    ({"op": "eliminate", "executor_id": "e3", "reason": "x"}, "Drop attempt e3", "Отсев попытки e3"),
 ])
-def test_a_step_of_the_review_is_labelled_for_the_person_in_terms_of_variants(arguments, english, russian):
+def test_a_step_of_the_review_is_labelled_for_the_person_in_terms_of_attempts(arguments, english, russian):
+    """The person ran "attempts" (the best-of offer says so); the reviewer's executors are not their word."""
     assert build("executor", arguments).action.description == english
     built_ru = build_command(ToolCallRequest("c1", "executor", dict(arguments)), text="", batch_id="b",
                              plan_step="inspect", language="ru")
@@ -195,7 +195,7 @@ def test_the_verdict_has_a_label_and_no_label_names_the_reviewer_or_the_executor
             labels.append(call_label("executor", arguments, language))
         labels.append(call_label("verdict", verdict, language))
 
-    assert labels[0] == "gives the verdict" and call_label("verdict", verdict, "ru") == "выносит вердикт"
+    assert labels[0] == "Choose the best attempt" and call_label("verdict", verdict, "ru") == "Выбор лучшей попытки"
     for label in labels:
         assert label and not re.search(r"judge|executor|судь|исполнител", label, re.IGNORECASE), label
 

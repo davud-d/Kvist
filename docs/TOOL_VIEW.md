@@ -45,7 +45,7 @@ the core and by `--session-op history`, which translates what it returns.
 | `kind` | Which card to draw. One of the `kinds` of the table: `terminal`, `read`, `write`, `edit`, `delete`, `list`, `search`, `web`, `git`, `skill`, `plan`, `question`, `wait`, `helper`, `memory`, `conversations`, `schedule`, `image`, `variants`, `handoff`, `feedback`, `answer`, `other`. A frontend that does not know a kind draws it as `other`: name and target on one line. |
 | `name` | The call's name, `{"en", "ru"}`. Show the one of the interface's language. |
 | `target` | What the call touches, as plain text in no language: a path, a command, `"query"`, a URL. May be `""`. |
-| `skill` | Only for `kind: "skill"`: the skill's own name, `{"en", "ru"}` (Browser / Браузер). Absent when the call concerns no single skill. |
+| `skill` | Only for a skill's own tool: the skill's name, `{"en", "ru"}` (Browser / Браузер), shown before the tool's name. A call that is *about* a skill (loading it, reading its guide) names it in `name` instead: Load skill Browser / Подключение навыка Браузер. |
 | `purpose` | Only for `kind: "terminal"`: why the command runs, in the conversation's language, as the model gave it. Absent when none was given. |
 | `input` | The call's data a card needs, under the keys of the table's `input` maps (below). Absent keys were not given. |
 
@@ -93,6 +93,8 @@ Given an event's `action_type` *t*, arguments *a* (`action_args`, `{}` when abse
    *e*`.duration`, in seconds: whole seconds in at most the two largest units that are not zero
    (`1 min 30 s` / `1 мин 30 с`, `2 h 2 min` / `2 ч 2 мин`, `0 s` / `0 с`), never rounded. When that
    argument is not a number, is a flag or is negative, `{duration}` is taken out with the space before it.
+   A `{skill}` in a name is the skill the call is about: *v*`.skill` in the name's language when given, else
+   `a.skill` (its id, as an older journal has it), else taken out with the space before it.
 4. `target` is *v*`.target` when it is a non-empty string (stripped): the core knows some targets better
    than the arguments do (a background job's command, a skill tool's target). Otherwise it follows the rule
    named by (*o* or *e*)`.target`:
@@ -110,12 +112,11 @@ Given an event's `action_type` *t*, arguments *a* (`action_args`, `{}` when abse
    | `role` | `a.target_role` |
    | `schedule_id` | `a.id` |
    | `executor` | `a.executor_id` |
-   | `skill` | `""` when *v*`.skill` is given (the name is in `tool.skill`), else `a.skill` |
 
    A missing or non-string argument counts as `""`. Surrounding whitespace is stripped.
 5. For `skill_call`: `name` is *v*`.name`, or `a.tool` made readable (below); `skill` is *v*`.skill`, or
-   `a.skill` made readable, and absent when neither is given. For `skills`: `skill` is *v*`.skill` when
-   given. An empty *v* entry counts as absent.
+   `a.skill` made readable, and absent when neither is given. No other action has a `skill`. An empty *v*
+   entry counts as absent.
 6. `purpose` is set only when `kind` is `terminal` and *p* is a non-empty string.
 7. `input`: for each `source → key` of *e*`.input`, when `a[source]` exists and is not null,
    `input[key] = a[source]`; a `command` list becomes one string joined with `" "`. In `paths` and

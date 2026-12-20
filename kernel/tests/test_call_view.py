@@ -21,7 +21,8 @@ def _command(action_type: str, args: dict) -> AgentCommand:
 
 
 def _agent(skills: dict[str, dict[str, str]], jobs: BackgroundJobs | None = None) -> SimpleNamespace:
-    return SimpleNamespace(skills=SimpleNamespace(display_name=skills.get), executor=SimpleNamespace(jobs=jobs))
+    return SimpleNamespace(skills=SimpleNamespace(display_name=skills.get), executor=SimpleNamespace(jobs=jobs),
+                           _state=SimpleNamespace(response_language="ru"))
 
 
 def _open_page(view: dict | None) -> ResolvedTool:
@@ -34,6 +35,8 @@ def test_loading_a_skill_names_it_as_the_person_knows_it():
     command = _command("skills", {"op": "attach", "skill": "browser"})
     add_call_view(_agent({"browser": BROWSER}), command)
     assert command.action.view == {"skill": BROWSER}
+    # The status line says it in the same words as the card.
+    assert command.action.description == "Подключение навыка Браузер"
     unknown = _command("skills", {"op": "attach", "skill": "ghost"})
     add_call_view(_agent({}), unknown)
     assert unknown.action.view == {}
@@ -46,6 +49,7 @@ def test_a_background_job_is_named_by_its_command():
     command = _command("job_output", {"job_id": "job_1"})
     add_call_view(_agent({}, jobs), command)
     assert command.action.view == {"target": "npm run dev"}
+    assert command.action.description == "Вывод фоновой команды npm run dev"
     missing = _command("job_stop", {"job_id": "job_9"})
     add_call_view(_agent({}, jobs), missing)
     assert missing.action.view == {}

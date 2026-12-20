@@ -163,8 +163,8 @@ def test_calls_become_call_requests_in_order():
     assert [command.call_id for command in commands] == ["c1", "c2"]
     assert commands[0].text == "Reading the installer"
     assert [command.action.description for command in commands] == [
-        "reads installer/install.py",
-        'searches for "vsix"',
+        "Read file installer/install.py",
+        'Search in files "vsix"',
     ]
 
 

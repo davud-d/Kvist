@@ -10,20 +10,30 @@ from __future__ import annotations
 from typing import Any
 
 from kernel.agent.background_jobs import UnknownJobError
+from kernel.agent.call_labels import call_label
 from kernel.protocol.protocol import AgentCommand
 
 
 def add_call_view(agent: Any, command: AgentCommand) -> None:
+    """Add what only the agent knows to the call's view, and say the call in those words."""
     action = command.action
-    if action.type == "skills" and isinstance(action.args.get("skill"), str):
-        name = agent.skills.display_name(action.args["skill"])
-        if name is not None:
-            action.view = {**action.view, "skill": name}
+    known = _known(agent, action.type, action.args)
+    if not known:
         return
-    if action.type in {"job_output", "job_stop"}:
-        shown = _job_command(agent, action.args.get("job_id"))
-        if shown:
-            action.view = {**action.view, "target": shown}
+    action.view = {**action.view, **known}
+    # The label was made from the arguments alone; the person reads the skill's name, the job's command.
+    action.description = call_label(action.type, action.args, agent._state.response_language or "en",
+                                    action.purpose, action.view)
+
+
+def _known(agent: Any, action_type: str, args: dict[str, Any]) -> dict[str, Any]:
+    if action_type == "skills" and isinstance(args.get("skill"), str):
+        name = agent.skills.display_name(args["skill"])
+        return {"skill": name} if name is not None else {}
+    if action_type in {"job_output", "job_stop"}:
+        shown = _job_command(agent, args.get("job_id"))
+        return {"target": shown} if shown else {}
+    return {}
 
 
 def _job_command(agent: Any, job_id: Any) -> str:

@@ -196,14 +196,15 @@ def _skill_command(
     errors = validate(arguments, schema)
     if errors:
         raise CommandValidationError(f"{resolved.label}: " + "; ".join(errors[:5]))
-    verb = "скилл" if language == "ru" else "skill"
+    args = {"skill": resolved.skill_id, "tool": resolved.tool.name, "arguments": arguments}
+    view = resolved.view(arguments)
     return AgentCommand(
         plan_step=plan_step,
         action=Action(
             type=SKILL_CALL,  # type: ignore[arg-type]
-            args={"skill": resolved.skill_id, "tool": resolved.tool.name, "arguments": arguments},
-            description=f"{verb} {resolved.label}",
-            view=resolved.view(arguments),
+            args=args,
+            description=call_label(SKILL_CALL, args, language, view=view),
+            view=view,
         ),
         text=text,
         call_id=call.call_id,

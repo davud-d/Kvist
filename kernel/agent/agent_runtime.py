@@ -1752,7 +1752,7 @@ def _prepare_action(self, user_goal: str, step: int, command: AgentCommand) -> b
         self._state.presence.publish(self, command.action.type)
     _note_run_context(
         self,
-        action=command.action.description or command.action.type,
+        action=command.action.description,
         files_changed=len(self._state.files_changed),
         model_tier=self._state.selected_action_role or "fast",
         **_run_position(self),

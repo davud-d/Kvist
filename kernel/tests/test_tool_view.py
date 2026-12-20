@@ -197,10 +197,15 @@ def test_target_rules_task_session_agent_schedule():
     assert _tool("schedule", {"id": "i1"})["target"] == "i1"
 
 
-def test_skill_rule_target():
-    assert _tool("skills", {"op": "attach", "skill": "browser"})["target"] == "browser"
+def test_the_skill_a_call_is_about_is_named_in_the_calls_name():
     view = {"skill": _names("Browser", "Браузер")}
-    assert _tool("skills", {"op": "attach", "skill": "browser"}, view=view)["target"] == ""
+    tool = _tool("skills", {"op": "attach", "skill": "browser"}, view=view)
+    assert tool["name"] == _names("Load skill Browser", "Подключение навыка Браузер")
+    assert tool["target"] == "" and "skill" not in tool
+    # Before the core knows the skill's own name (an old journal), its id stands in.
+    assert _tool("skills", {"op": "attach", "skill": "browser"})["name"] == _names(
+        "Load skill browser", "Подключение навыка browser")
+    assert _tool("skills", {"op": "attach"})["name"] == _names("Load skill", "Подключение навыка")
 
 
 def test_ops_override_name_and_target():
@@ -213,9 +218,9 @@ def test_ops_override_name_and_target():
 
 
 def test_op_without_target_keeps_entry_rule():
-    tool = _tool("skills", {"op": "attach", "skill": "browser"})
-    assert tool["name"] == _names("Load skill", "Подключение навыка")
-    assert tool["target"] == "browser"
+    tool = _tool("helper", {"op": "stop", "agent_id": "h2"})
+    assert tool["name"] == _names("Stop helper", "Остановка помощницы")
+    assert tool["target"] == "h2"
 
 
 def test_unknown_op_falls_back_to_action():
@@ -260,10 +265,10 @@ def test_skills_attach_without_view_has_no_skill():
     assert "skill" not in _tool("skills", {"op": "attach", "skill": "browser"})
 
 
-def test_skills_attach_with_view_skill():
-    view = {"skill": _names("Browser", "Браузер")}
-    tool = _tool("skills", {"op": "attach", "skill": "browser"}, view=view)
-    assert tool["skill"] == _names("Browser", "Браузер")
+def test_only_a_skills_own_tool_carries_the_skill_apart():
+    view = {"skill": _names("Browser", "Браузер"), "name": _names("Open page", "Открытие страницы")}
+    assert _tool("skill_call", {"skill": "browser", "tool": "open_page"}, view=view)["skill"] == view["skill"]
+    assert "skill" not in _tool("skills", {"op": "detach", "skill": "browser"}, view={"skill": view["skill"]})
 
 
 def test_run_shell_with_and_without_purpose():

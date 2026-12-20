@@ -41,7 +41,7 @@ def test_build_command_returns_a_typed_command_carrying_the_batch():
     assert command.action.type == "read_file"
     assert command.action.args == {"path": "ui.py"}
     assert (command.text, command.call_id, command.batch_id) == ("Читаю ui.py", "call_1", "batch_1")
-    assert command.action.description == "reads ui.py"
+    assert command.action.description == "Read file ui.py"
     assert not hasattr(command, "thought") and not hasattr(command, "user_message")
 
 
@@ -123,7 +123,7 @@ def test_shell_purpose_becomes_the_label_and_never_reaches_the_executor():
 
 
 def test_shell_without_purpose_is_labelled_by_its_command():
-    assert command_for("run_shell", {"command": ["ls"]}, language="ru").action.description == "запускает ls"
+    assert command_for("run_shell", {"command": ["ls"]}, language="ru").action.description == "Терминал ls"
 
 
 @pytest.mark.parametrize(

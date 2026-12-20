@@ -1,6 +1,6 @@
 {
-  "_doc": "How each core action is shown to the person. Read by kernel/protocol/tool_view.py and kernel/session-rs/src/tool_view.rs, which must give the same answer (test_tool_view_native.py). 'kind' decides the card a frontend draws; 'target' names the rule that picks the thing the call touches; 'input' maps the call's argument keys to the keys a frontend reads; 'by' names the argument whose value picks an entry of 'ops' (default 'op'); 'hidden' marks a call the person never sees (what it says reaches them as the core's own messages); '{duration}' in a name is the argument named by 'duration', in seconds. Names say what the tool really does (see its description in kernel/agent/native_tools.py); Russian names are the words a person would use, not a word-for-word translation. See docs/TOOL_VIEW.md.",
-  "version": 3,
+  "_doc": "How each core action is shown to the person. Read by kernel/protocol/tool_view.py and kernel/session-rs/src/tool_view.rs, which must give the same answer (test_tool_view_native.py). 'kind' decides the card a frontend draws; 'target' names the rule that picks the thing the call touches; 'input' maps the call's argument keys to the keys a frontend reads; 'by' names the argument whose value picks an entry of 'ops' (default 'op'); 'hidden' marks a call the person never sees (what it says reaches them as the core's own messages); '{duration}' in a name is the argument named by 'duration', in seconds; '{skill}' in a name is the skill the call is about, by its own name. Names say what the tool really does (see its description in kernel/agent/native_tools.py); Russian names are the words a person would use, not a word-for-word translation. See docs/TOOL_VIEW.md.",
+  "version": 4,
   "kinds": ["terminal", "read", "write", "edit", "delete", "list", "search", "web", "git", "skill", "plan", "question", "wait", "helper", "memory", "conversations", "schedule", "image", "variants", "handoff", "feedback", "answer", "other"],
   "actions": {
     "run_shell": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "command", "input": {"command": "command", "background": "background"}, "by": "background", "ops": {
@@ -51,13 +51,13 @@
     "refuse": {"kind": "answer", "hidden": true, "name": {"en": "", "ru": ""}, "target": "none", "input": {}},
     "report_to_user": {"kind": "answer", "hidden": true, "name": {"en": "", "ru": ""}, "target": "none", "input": {}},
     "skill_call": {"kind": "skill", "name": {"en": "Skill", "ru": "Навык"}, "target": "none", "input": {}},
-    "skills": {"kind": "skill", "name": {"en": "Skills", "ru": "Навыки"}, "target": "skill", "input": {}, "ops": {
+    "skills": {"kind": "skill", "name": {"en": "Skills", "ru": "Навыки"}, "target": "none", "input": {}, "ops": {
       "list": {"name": {"en": "Browse skills", "ru": "Обзор навыков"}, "target": "query"},
-      "attach": {"name": {"en": "Load skill", "ru": "Подключение навыка"}},
-      "detach": {"name": {"en": "Unload skill", "ru": "Отключение навыка"}},
-      "read": {"name": {"en": "Skill guide", "ru": "Справка навыка"}, "target": "reference"},
-      "status": {"name": {"en": "Skills in use", "ru": "Подключённые навыки"}, "target": "none"},
-      "scaffold": {"name": {"en": "Skill draft", "ru": "Черновик навыка"}},
+      "attach": {"name": {"en": "Load skill {skill}", "ru": "Подключение навыка {skill}"}},
+      "detach": {"name": {"en": "Unload skill {skill}", "ru": "Отключение навыка {skill}"}},
+      "read": {"name": {"en": "Guide of skill {skill}", "ru": "Справка навыка {skill}"}, "target": "reference"},
+      "status": {"name": {"en": "Skills in use", "ru": "Подключённые навыки"}},
+      "scaffold": {"name": {"en": "Draft of skill {skill}", "ru": "Черновик навыка {skill}"}, "target": "path"},
       "check": {"name": {"en": "Check skill", "ru": "Проверка навыка"}, "target": "path"},
       "install": {"name": {"en": "Install skill", "ru": "Установка навыка"}, "target": "path"}
     }},

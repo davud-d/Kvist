@@ -1255,7 +1255,7 @@ def test_run_loop_shows_each_call_label_in_the_live_panel(agent_factory):
 
     agent._run_loop("Investigate files", start_step=1)
 
-    assert shown_actions == ["waiting for the model", "смотрит a", "смотрит b"]
+    assert shown_actions == ["waiting for the model", "Содержимое папки a", "Содержимое папки b"]
 
 
 def test_run_loop_records_a_batch_user_message_once(agent_factory):
@@ -1874,7 +1874,7 @@ def test_a_response_of_only_calls_leaves_their_labels_as_the_step_note(agent_fac
 
     agent._run_loop("Investigate files", start_step=1)
 
-    assert agent._state.rolling_summaries[1] == 'читает a.py · ищет "role" в src/'
+    assert agent._state.rolling_summaries[1] == 'Чтение файла a.py · Поиск по файлам "role"'
     assert agent._state.user_messages == []
 
 

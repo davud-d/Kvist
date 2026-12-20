@@ -143,13 +143,11 @@ fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full
     let view_text = |key: &str| view.and_then(|view| view.get(key)).filter(|value| value.is_truthy());
 
     let duration = entry.get("duration").and_then(Value::as_str).and_then(|key| args.get(key));
-    let mut name = pick("name").map(|name| named(name, duration)).unwrap_or(Value::Null);
+    let mut name = pick("name").map(|name| named(name, duration, args, view)).unwrap_or(Value::Null);
     let mut skill = None;
     if action == "skill_call" {
         name = view_text("name").map(pair).unwrap_or_else(|| both(&readable(args.get("tool"))));
         skill = view_text("skill").map(pair).or_else(|| args.get("skill").filter(|value| value.is_truthy()).map(|value| both(&readable(Some(value)))));
-    } else if action == "skills" {
-        skill = view_text("skill").map(pair);
     }
 
     let mut pairs = vec![("kind".to_string(), Value::from(kind)), ("name".to_string(), name)];
@@ -158,7 +156,7 @@ fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full
     }
     // The core may know better than the arguments what the call touches (a job's command, a skill tool's target).
     let given = view.map(|view| text(view, "target").trim().to_string()).unwrap_or_default();
-    let target = if given.is_empty() { target(rule, args, view) } else { given };
+    let target = if given.is_empty() { target(rule, args) } else { given };
     pairs.push(("target".to_string(), Value::from(target)));
     if let Some(skill) = skill {
         pairs.push(("skill".to_string(), skill));
@@ -170,7 +168,7 @@ fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full
     Object::from_pairs(pairs)
 }
 
-fn target(rule: &str, args: &Object, view: Option<&Object>) -> String {
+fn target(rule: &str, args: &Object) -> String {
     let found = match rule {
         "path" | "url" | "job_id" | "question" | "prompt" | "task" | "session" | "agent_id" | "pattern" | "title" | "reference" => {
             text(args, rule)
@@ -182,8 +180,6 @@ fn target(rule: &str, args: &Object, view: Option<&Object>) -> String {
         "role" => text(args, "target_role"),
         "schedule_id" => text(args, "id"),
         "executor" => text(args, "executor_id"),
-        "skill" if view.and_then(|view| view.get("skill")).is_some_and(Value::is_truthy) => String::new(),
-        "skill" => text(args, "skill"),
         _ => String::new(),
     };
     found.trim().to_string()
@@ -260,15 +256,32 @@ fn duration(seconds: Option<&Value>, russian: bool) -> String {
     parts.join(" ")
 }
 
-/// A `{en, ru}` name with its `{duration}` filled in, or taken out with its space when there is none.
-fn named(name: &Value, seconds: Option<&Value>) -> Value {
+/// `placeholder` replaced by `value`, or taken out with the space before it when there is none.
+fn filled(text: &str, placeholder: &str, value: &str) -> String {
+    if !text.contains(placeholder) {
+        return text.to_string();
+    }
+    if value.is_empty() {
+        return text.replace(&format!(" {placeholder}"), "").replace(placeholder, "");
+    }
+    text.replace(placeholder, value)
+}
+
+/// The skill a call is about, by its own name in `language`, else by its id.
+fn skill_in(language: &str, args: &Object, view: Option<&Object>) -> String {
+    let shown = view.and_then(|view| view.get("skill")).and_then(Value::as_object).and_then(|names| names.get(language)).and_then(Value::as_str);
+    match shown.map(str::trim) {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ => text(args, "skill").trim().to_string(),
+    }
+}
+
+/// A `{en, ru}` name with its `{duration}` and `{skill}` filled in.
+fn named(name: &Value, seconds: Option<&Value>, args: &Object, view: Option<&Object>) -> Value {
     let field = |key: &str, russian: bool| {
         let text = name.as_object().and_then(|object| object.get(key)).and_then(Value::as_str).unwrap_or("");
-        if !text.contains("{duration}") {
-            return Value::from(text);
-        }
-        let length = duration(seconds, russian);
-        Value::from(if length.is_empty() { text.replace(" {duration}", "") } else { text.replace("{duration}", &length) })
+        let text = if text.contains("{duration}") { filled(text, "{duration}", &duration(seconds, russian)) } else { text.to_string() };
+        Value::from(filled(&text, "{skill}", &skill_in(key, args, view)))
     };
     Value::Object(Object::from_pairs(vec![("en".to_string(), field("en", false)), ("ru".to_string(), field("ru", true))]))
 }
@@ -384,11 +397,11 @@ mod tests {
     fn an_op_names_the_call() {
         check(
             r#"{"type":"step","action_type":"skills","action_args":{"op":"attach","skill":"browser"},"view":{"skill":{"en":"Browser","ru":"Браузер"}}}"#,
-            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Load skill","ru":"Подключение навыка"},"target":"","skill":{"en":"Browser","ru":"Браузер"},"input":{}}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Load skill Browser","ru":"Подключение навыка Браузер"},"target":"","input":{}}}"#,
         );
         check(
             r#"{"type":"step","action_type":"skills","action_args":{"op":"attach","skill":"browser"}}"#,
-            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Load skill","ru":"Подключение навыка"},"target":"browser","input":{}}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Load skill browser","ru":"Подключение навыка browser"},"target":"","input":{}}}"#,
         );
         check(
             r#"{"type":"step","action_type":"memory","action_args":{"op":"dance"}}"#,
