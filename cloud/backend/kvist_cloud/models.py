@@ -17,6 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     event,
     false,
+    true,
 )
 from sqlalchemy.orm import Mapped, ORMExecuteState, Session, mapped_column, relationship
 
@@ -118,6 +119,8 @@ class User(Base):
     model_stream: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # How hard the model thinks (Kvist's /effort scale); empty means the core's own default.
     effort: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    # The built-in model was given by the service, not picked by the person: the interface keeps the choice away.
+    builtin_default: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     locale: Mapped[str] = mapped_column(String(5), default="en")
     # Admin rights given from the panel; the owners in ADMIN_GITHUB_LOGINS need no row.
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -266,6 +269,23 @@ class Project(Base):
     folder_key: Mapped[str] = mapped_column(String(60))
     # Set when the project is a clone of one of the person's repositories.
     repo_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    # The person's everyday folder ("My files"): a task started without a project works here, so it finds what the
+    # earlier ones left and the files the person uploaded.
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Upload(Base):
+    """A file the person put on their machine through the cloud; a task message may name only its own uploads."""
+
+    __tablename__ = "uploads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    # Where it landed, relative to the project folder (already made safe).
+    path: Mapped[str] = mapped_column(String(500))
+    size: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -317,6 +337,12 @@ class Task(Base):
     llm_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     llm_overage_seconds: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     llm_frozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # When the task last went into a pause: a pause for hours that ran out resumes by itself after a payment soon after.
+    paused_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # The person's own guess of how long the work would have taken them (10m | 1h | 4h | unknown); "" = not asked.
+    human_estimate: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    # Files the task created or changed, as of its last turn.
+    files_made: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -389,6 +415,8 @@ class FunnelEvent(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     # A random id from a first-party cookie, so steps before sign-in join the ones after it.
     visitor_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    # A short qualifier of the step (which starter line, which payment method), never personal data.
+    detail: Mapped[str] = mapped_column(String(40), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -527,6 +555,9 @@ class ApiKey(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # Set for the key the service gives a Remote machine: that machine belongs to the person, so its built-in model
+    # calls go the personal-key way (charged by what they cost, never by the machine's own clock).
+    machine_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(60), default="", server_default="")
     # The start of the key, shown to the person so they can tell their keys apart.
     prefix: Mapped[str] = mapped_column(String(12))
