@@ -54,7 +54,8 @@ sources:
 - **Everyday sessions.** Real work in Kvist, rated by hand with `/rate` as a good or a
   bad example.
 
-The teacher is DeepSeek V4.1 Flash, the strongest model of its family on the API
+The teacher is DeepSeek V4.1 Flash (until 2026-12-14, version 1017 was used; now
+1214 and newer), the strongest model of its family on the API
 (stronger than the Pro version, which the API no longer offers), cheap enough for
 thousands of runs, and one teacher gives one consistent style. A task it fails is
 attempted again, several times and at a higher reasoning effort, and the attempts that
@@ -93,3 +94,10 @@ kept for later: as preference pairs, and as a record of where the teacher itself
 Trajectories hold the workspace's code and paths. Secrets are redacted on recording,
 but a dataset made from everyday sessions is private data: it is checked before it
 leaves the machine and never published as it is.
+
+## Contributing
+
+If you want to contribute to the dataset or help with training, PLEASE read the rules
+below:
+- do not add private data to the dataset (passwords, tokens, keys, names, addresses)
+- do NOT use models whose providers forbid distillation / training on their outputs
