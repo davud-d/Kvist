@@ -4,7 +4,8 @@
 // the same two groups.
 
 import { diffLines, type DiffRow } from "../../ink/diff.js"
-import { actionTarget } from "../../ink/state.js"
+import type { ToolView } from "../../ink/protocol.js"
+import { toolLabel, toolLine } from "../../ink/toolview.js"
 
 export interface Inline {
   icon: string
@@ -15,101 +16,45 @@ export interface Inline {
 
 export const str = (value: unknown): string => (typeof value === "string" ? value : "")
 
-export function commandLine(args: Record<string, unknown>): string {
-  const command = args.command
-  return Array.isArray(command) ? command.map(String).join(" ") : str(command)
+export const commandLine = (input: Record<string, unknown>): string => str(input.command)
+
+// The marks OpenCode puts before a call's line, by what the call does; a kind not listed gets the generic one.
+const ICONS: Record<string, string> = {
+  read: "→", list: "→", git: "→", question: "→", plan: "→",
+  search: "✱",
+  write: "←", edit: "←", delete: "←",
+  web: "◈",
+  helper: "│", handoff: "│",
+  wait: "◷", schedule: "◷",
 }
 
-function lineRange(args: Record<string, unknown>): string {
-  const start = typeof args.start_line === "number" ? args.start_line : null
-  const end = typeof args.end_line === "number" ? args.end_line : null
+function lineRange(input: Record<string, unknown> | undefined): string {
+  const start = typeof input?.start_line === "number" ? input.start_line : null
+  const end = typeof input?.end_line === "number" ? input.end_line : null
   if (start === null && end === null) return ""
   return `:${start ?? 1}-${end ?? ""}`
 }
 
-function paths(args: Record<string, unknown>): string {
-  return Array.isArray(args.paths) ? args.paths.map(String).join(", ") : ""
-}
-
-const quote = (text: string) => `"${text}"`
-
-// One entry per action type; an action not listed falls back to its name and target.
-const INLINE: Record<string, (args: Record<string, unknown>) => Inline> = {
-  read_file: (a) => ({ icon: "→", text: `Read ${str(a.path)}${lineRange(a)}`, pending: "Reading file…" }),
-  read_multiple_files: (a) => ({ icon: "→", text: `Read ${paths(a)}`, pending: "Reading files…" }),
-  list_dir: (a) => ({ icon: "→", text: `List ${str(a.path) || "."}`, pending: "Listing directory…" }),
-  list_tree: (a) => ({ icon: "→", text: `Tree ${str(a.path) || "."}`, pending: "Listing tree…" }),
-  find_files: (a) => ({ icon: "✱", text: `Glob ${quote(str(a.pattern))}${a.path ? ` in ${str(a.path)}` : ""}`, pending: "Finding files…" }),
-  search_code: (a) => ({ icon: "✱", text: `Grep ${quote(str(a.query))}${a.path ? ` in ${str(a.path)}` : ""}`, pending: "Searching content…" }),
-  write_file: (a) => ({ icon: "←", text: `Write ${str(a.path)}`, pending: "Preparing write…" }),
-  append_file: (a) => ({ icon: "←", text: `Append ${str(a.path)}`, pending: "Preparing append…" }),
-  replace_in_file: (a) => ({ icon: "←", text: `Edit ${str(a.path)}`, pending: "Preparing edit…" }),
-  delete_file: (a) => ({ icon: "←", text: `Delete ${str(a.path)}`, pending: "Preparing deletion…" }),
-  git_status: () => ({ icon: "→", text: "Git status", pending: "Checking git status…" }),
-  git_diff: (a) => ({ icon: "→", text: `Git diff${actionTarget(a) ? ` ${actionTarget(a)}` : ""}`, pending: "Reading git diff…" }),
-  web_search: (a) => ({ icon: "◈", text: `Web Search ${quote(str(a.query))}`, pending: "Searching the web…" }),
-  fetch_url: (a) => ({ icon: "%", text: `WebFetch ${str(a.url)}`, pending: "Fetching from the web…" }),
-  delegate_task: (a) => ({ icon: "│", text: `Handoff ${str(a.target_role)}: ${str(a.task)}`, pending: "Recording handoff…" }),
-  job_output: (a) => ({ icon: "→", text: `Job output ${str(a.job_id)}`, pending: "Reading job output…" }),
-  job_stop: (a) => ({ icon: "■", text: `Stop job ${str(a.job_id)}`, pending: "Stopping job…" }),
-  helper: (a) => ({ icon: "│", text: `Helper ${str(a.op)}${a.task ? `: ${str(a.task)}` : a.agent_id ? ` ${str(a.agent_id)}` : ""}`, pending: "Talking to helper…" }),
-  skills: (a) => ({ icon: "⚙", text: `Skills ${str(a.op)}${a.skill ? ` ${str(a.skill)}` : ""}`, pending: "Working with skills…" }),
-  memory: (a) => ({ icon: "⚙", text: `Memory ${str(a.op)}${a.query ? ` ${quote(str(a.query))}` : ""}`, pending: "Working with memory…" }),
-  sessions: (a) => ({ icon: "⚙", text: `Sessions ${str(a.op)}${a.session ? ` ${str(a.session)}` : ""}`, pending: "Reading sessions…" }),
-  ask_user: (a) => ({ icon: "→", text: `Ask ${quote(str(a.question))}`, pending: "Asking…" }),
-  wait: (a) => ({ icon: "◷", text: `Wait ${typeof a.seconds === "number" ? `${a.seconds}s` : ""}${a.reason ? `: ${str(a.reason)}` : ""}`.trimEnd(), pending: "Setting a wait…" }),
-  schedule: (a) => ({ icon: "◷", text: `Schedule ${str(a.op)}${a.task ? `: ${str(a.task)}` : ""}`, pending: "Updating schedule…" }),
-  offer_plan: () => ({ icon: "→", text: "Offer a plan", pending: "Offering a plan…" }),
-  propose_plan: () => ({ icon: "→", text: "Propose a plan", pending: "Writing a plan…" }),
-  edit_plan: () => ({ icon: "→", text: "Revise the plan", pending: "Revising the plan…" }),
-  cancel_plan: () => ({ icon: "■", text: "Cancel the plan", pending: "Cancelling the plan…" }),
-  end_session: () => ({ icon: "■", text: "End session", pending: "Ending the session…" }),
-}
-
-export function inlineOf(action: string, args: Record<string, unknown>): Inline {
-  const make = INLINE[action]
-  if (make) return make(args)
-  const target = actionTarget(args)
-  return { icon: "⚙", text: `${action}${target ? ` ${target}` : ""}`, pending: `Running ${action}…` }
-}
-
-// The call that carries the final words: the answer follows it, so a line for the call would repeat it.
-const ANSWER_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"])
-
-export function isAnswerAction(action: string): boolean {
-  return ANSWER_ACTIONS.has(action)
+// A call's line is the core's own words for it: name, target (and a read's line range).
+export function inlineOf(tool: ToolView, russian: boolean): Inline {
+  return { icon: ICONS[tool.kind] ?? "⚙", text: toolLine(tool, russian) + lineRange(tool.input), pending: `${toolLabel(tool, russian)}…` }
 }
 
 export type BlockKind = "shell" | "write" | "append" | "edit"
 
 // Calls that carry content get a block once they have a result; the rest stay inline.
-export function blockOf(action: string): BlockKind | null {
-  switch (action) {
-    case "run_shell":
-      return "shell"
-    case "write_file":
+export function blockOf(tool: ToolView): BlockKind | null {
+  switch (tool.kind) {
+    case "terminal":
+      // A background job's output or stop names a job, not a command.
+      return tool.input?.job_id === undefined ? "shell" : null
+    case "write":
       return "write"
-    case "append_file":
-      return "append"
-    case "replace_in_file":
-      return "edit"
+    case "edit":
+      return tool.input?.old_text === undefined ? "append" : "edit"
     default:
       return null
   }
-}
-
-// A label such as "read_file  src/a.ts" (what the reducer keeps per explored step) turned
-// back into the inline line it came from.
-export function inlineFromLabel(label: string): Inline {
-  const [action = "", ...rest] = label.split("  ")
-  const target = rest.join("  ").trim()
-  const args: Record<string, unknown> =
-    action === "read_multiple_files" ? { paths: target.split(", ") }
-      : action === "find_files" ? { pattern: target }
-      : action === "search_code" ? { query: target }
-      : action === "git_status" ? {}
-      : { path: target }
-  return inlineOf(action, args)
 }
 
 export const HUNK_CONTEXT = 3

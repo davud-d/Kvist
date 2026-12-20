@@ -42,8 +42,8 @@ export function sidebarDocked(config: ReturnType<typeof useConfig>, columns: num
 export function changedFiles(items: readonly Item[]): string[] {
   const seen = new Set<string>()
   for (const item of items) {
-    if (item.kind !== "tool" || !item.result.ok || blockOf(item.action) === "shell" || blockOf(item.action) === null) continue
-    const path = item.result.path ?? str(item.args.path)
+    if (item.kind !== "tool" || !item.result.ok || blockOf(item.tool) === "shell" || blockOf(item.tool) === null) continue
+    const path = item.result.path ?? str(item.tool.input?.path)
     if (path) seen.add(path)
   }
   return [...seen]

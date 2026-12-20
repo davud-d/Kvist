@@ -4,7 +4,8 @@ import { useContext, type ReactNode } from "react"
 
 import { diffLines, numberWidth, pairRows, toLines, type DiffRow } from "../diff.js"
 import { clipLines, fit, outputLines } from "../format.js"
-import { actionTarget, type ActionResult, type Item } from "../state.js"
+import { type ActionResult, type Item } from "../state.js"
+import { inputText, toolLabel, toolName } from "../toolview.js"
 import { ViewContext } from "./context.js"
 import { jobsCopy } from "./jobs.js"
 import { color, planStepColor } from "./theme.js"
@@ -20,12 +21,7 @@ export const SPLIT_MIN_COLUMNS = 100
 const INDENT = 2
 const MARGIN = 3
 
-export const str = (value: unknown): string => (typeof value === "string" ? value : "")
-
-export function commandLine(args: Record<string, unknown>): string {
-  const command = args.command
-  return Array.isArray(command) ? command.map(String).join(" ") : str(command)
-}
+export const commandLine = (tool: ToolItem["tool"]): string => inputText(tool, "command")
 
 function Failure({ result }: { result: ActionResult }) {
   const detail = result.output.trim()
@@ -95,16 +91,16 @@ function Body({ children }: { children: ReactNode }) {
   )
 }
 
-function WriteCard({ item, width }: { item: ToolItem; width: number }) {
+function WriteCard({ item, width, label }: { item: ToolItem; width: number; label: string }) {
   const { result } = item
-  const path = result.path ?? str(item.args.path)
-  const lines = toLines(str(item.args.content))
+  const path = result.path ?? inputText(item.tool, "path")
+  const lines = toLines(inputText(item.tool, "content"))
   const first = result.first_line ?? 1
   const shown = lines.slice(0, WRITE_LINES)
   const numW = String(first + shown.length).length
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Header mark="#" label="Wrote" path={path} />
+      <Header mark="#" label={label} path={path} />
       <Body>
         {result.ok ? (
           <>
@@ -121,16 +117,16 @@ function WriteCard({ item, width }: { item: ToolItem; width: number }) {
   )
 }
 
-function AppendCard({ item, width }: { item: ToolItem; width: number }) {
+function AppendCard({ item, width, label }: { item: ToolItem; width: number; label: string }) {
   const { result } = item
-  const path = result.path ?? str(item.args.path)
-  const lines = toLines(str(item.args.content))
+  const path = result.path ?? inputText(item.tool, "path")
+  const lines = toLines(inputText(item.tool, "new_text"))
   const first = result.first_line ?? 1
   const shown = lines.slice(0, WRITE_LINES)
   const numW = String(first + shown.length).length
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Header mark="+" markColor={color.ok} label="Appended" path={path} />
+      <Header mark="+" markColor={color.ok} label={label} path={path} />
       <Body>
         {result.ok ? (
           <>
@@ -188,17 +184,15 @@ export function DiffBody({ rows, width, split, limit = DIFF_ROWS }: { rows: Diff
   )
 }
 
-function EditCard({ item, width, columns }: { item: ToolItem; width: number; columns: number }) {
-  const { result, args } = item
-  const path = result.path ?? str(args.path)
-  const rows = result.ok ? diffLines(str(args.old_text), str(args.new_text), result.first_line ?? 1) : []
-  const count = typeof args.count === "number" ? args.count : 1
+function EditCard({ item, width, columns, label }: { item: ToolItem; width: number; columns: number; label: string }) {
+  const { result } = item
+  const path = result.path ?? inputText(item.tool, "path")
+  const rows = result.ok ? diffLines(inputText(item.tool, "old_text"), inputText(item.tool, "new_text"), result.first_line ?? 1) : []
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Header mark="←" label="Edit" path={path} />
+      <Header mark="←" label={label} path={path} />
       <Body>
         {result.ok ? <DiffBody rows={rows} width={width} split={columns >= SPLIT_MIN_COLUMNS} /> : <Failure result={result} />}
-        {result.ok && count > 1 ? <Text color={color.dim}>{result.summary}</Text> : null}
       </Body>
     </Box>
   )
@@ -213,8 +207,8 @@ function ShellCard({ item }: { item: ToolItem }) {
     <Box flexDirection="column" marginTop={1}>
       <Text wrap="truncate-end">
         <Text color={color.dim}>$ </Text>
-        <Text>{commandLine(item.args)}</Text>
-        {item.args.background === true ? <Text color={color.dim}> ({jobsCopy(russian === true).background})</Text> : null}
+        <Text>{commandLine(item.tool)}</Text>
+        {item.tool.input?.background === true ? <Text color={color.dim}> ({jobsCopy(russian === true).background})</Text> : null}
       </Text>
       <Body>
         {result.output.trim() ? <Output text={result.output} /> : <Text color={color.faint}>(no output)</Text>}
@@ -232,15 +226,15 @@ export function diffLineColor(line: string): string | undefined {
   return undefined
 }
 
-function GitDiffCard({ item }: { item: ToolItem }) {
+function GitCard({ item, label }: { item: ToolItem; label: string }) {
   const { result } = item
   const { shown, more } = clipLines(outputLines(result.output), OUTPUT_LINES)
-  const target = actionTarget(item.args)
+  const { target } = item.tool
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text wrap="truncate-end">
         <Text color={color.dim}>$ </Text>
-        <Text>git diff{target ? ` ${target}` : ""}</Text>
+        <Text>{label}{target ? ` ${target}` : ""}</Text>
       </Text>
       <Body>
         {!result.ok ? <Text color={color.err} wrap="truncate-end">✗ {result.summary}</Text> : null}
@@ -254,25 +248,25 @@ function GitDiffCard({ item }: { item: ToolItem }) {
   )
 }
 
-const LINE_ACTIONS = new Set(["web_search", "fetch_url"])
-
-function LineCard({ item }: { item: ToolItem }) {
+// A web call's own line says what it found; every other call says what it touched.
+function LineCard({ item, label }: { item: ToolItem; label: string }) {
   const { result } = item
   const dot = result.ok ? (planStepColor[item.planStep] ?? color.dim) : color.err
-  const detail = LINE_ACTIONS.has(item.action) ? result.summary : actionTarget(item.args)
+  const isWeb = item.tool.kind === "web"
+  const detail = isWeb ? result.summary : item.tool.target
   return (
     <Box flexDirection="column">
       <Text wrap="truncate-end">
         <Text color={dot}>● </Text>
-        <Text bold>{item.action}</Text>
+        <Text bold>{label}</Text>
         {detail ? <Text color={result.ok ? color.dim : color.err}>  {detail}</Text> : null}
       </Text>
-      {!result.ok && !LINE_ACTIONS.has(item.action) ? (
+      {!result.ok && !isWeb ? (
         <Body>
           <Failure result={result} />
         </Body>
       ) : null}
-      {result.ok && item.action === "delegate_task" && result.output.trim() ? (
+      {result.ok && item.tool.kind === "handoff" && result.output.trim() ? (
         <Body>
           <Output text={result.output} />
         </Body>
@@ -320,19 +314,21 @@ export function TypedShellRunning({ output, spinner }: { output: string; spinner
 
 export function ToolCard({ item }: { item: ToolItem }) {
   const { columns } = useWindowSize()
+  const { russian } = useContext(ViewContext)
   const width = Math.max(20, columns - INDENT - MARGIN)
-  switch (item.action) {
-    case "write_file":
-      return <WriteCard item={item} width={width} />
-    case "append_file":
-      return <AppendCard item={item} width={width} />
-    case "replace_in_file":
-      return <EditCard item={item} width={width} columns={columns} />
-    case "run_shell":
+  switch (item.tool.kind) {
+    case "write":
+      return <WriteCard item={item} width={width} label={toolName(item.tool, russian === true)} />
+    case "edit":
+      // An append has no old text: it only adds lines.
+      return item.tool.input?.old_text === undefined
+        ? <AppendCard item={item} width={width} label={toolName(item.tool, russian === true)} />
+        : <EditCard item={item} width={width} columns={columns} label={toolName(item.tool, russian === true)} />
+    case "terminal":
       return <ShellCard item={item} />
-    case "git_diff":
-      return <GitDiffCard item={item} />
+    case "git":
+      return <GitCard item={item} label={toolName(item.tool, russian === true)} />
     default:
-      return <LineCard item={item} />
+      return <LineCard item={item} label={toolLabel(item.tool, russian === true)} />
   }
 }

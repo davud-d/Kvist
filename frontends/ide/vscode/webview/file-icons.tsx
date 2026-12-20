@@ -100,7 +100,7 @@ import latte47 from "./assets/catppuccin/latte/typescript-test.svg"
 import latte48 from "./assets/catppuccin/latte/vue.svg"
 import latte49 from "./assets/catppuccin/latte/xml.svg"
 import latte50 from "./assets/catppuccin/latte/yaml.svg"
-import { actionIconName } from "./file-icon-name"
+import { kindIconName } from "./file-icon-name"
 
 const mocha: Record<string, string> = {
   "_file": mocha0,
@@ -210,9 +210,9 @@ const latte: Record<string, string> = {
   "yaml": latte50,
 }
 
-export function FileIcon({ path = "", action = "read_file" }: { path?: string; action?: string }) {
+export function FileIcon({ path = "", kind = "read" }: { path?: string; kind?: string }) {
   if (document.getElementById("root")?.dataset.layout !== "workspace") return null
-  const name = actionIconName(action, path)
+  const name = kindIconName(kind, path)
   return <span class="catppuccin-icon" aria-hidden="true" data-icon={name}>
     <img class="cat-mocha" src={mocha[name] ?? mocha._file} alt="" />
     <img class="cat-latte" src={latte[name] ?? latte._file} alt="" />

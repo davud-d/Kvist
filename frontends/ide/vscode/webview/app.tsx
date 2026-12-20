@@ -5,7 +5,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks"
 
 import { ALL_COMMANDS, parseSlash, routeOf, sessionArgs, suggest } from "../../../tui/ink/commands"
 import { contextLabel, formatSeconds, formatTokens, outputLines } from "../../../tui/ink/format"
-import { actionTarget, exploreSummary, initialState, lastInflight, neighborsLabel, reduce, requestIsRussian } from "../../../tui/ink/state"
+import { exploreSummary, initialState, lastInflight, neighborsLabel, reduce, requestIsRussian } from "../../../tui/ink/state"
 import { relaunchOf, remoteNotice } from "../../../tui/ink/remote"
 import { findProvider, type ConfigInfo, type ProviderInfo, type SessionInfo, type ToWebview } from "../src/messages"
 import { Dialog, type Answer } from "./dialog"
@@ -24,8 +24,9 @@ import { RecentSessions } from "./sessions"
 import { Settings } from "./settings"
 import { SettingsPage } from "./settingsPage"
 import { ActivityGroup, isActivity, type ActivityItem } from "./activity"
-import { HIDDEN_STEPS, ShellCard, Thinking, TranscriptItem, Working, commandLine } from "./transcript"
-import { verbOf } from "./verbs"
+import { RussianContext } from "./lang"
+import { ShellCard, Thinking, TranscriptItem, Working, commandLine } from "./transcript"
+import { toolLabel, toolName } from "../../../tui/ink/toolview"
 
 // The terminal-only commands make no sense inside an editor panel.
 const PANEL_COMMANDS = ALL_COMMANDS.filter((command) => command.name !== "tui" && command.name !== "quit")
@@ -117,7 +118,7 @@ export function App() {
           const now = Date.now()
           setMetrics((current) => trackMetrics(current, core, (now - callStart.current) / 1000))
           if ((core.type === "usage" && !core.agent_id) || core.type === "action_result") callStart.current = now
-          if (core.type === "step" && core.action_type === "run_shell") shellStarts.current.set(core.step, now)
+          if (core.type === "step" && core.tool?.kind === "terminal") shellStarts.current.set(core.step, now)
           if (core.type === "action_output") setLiveOutput({ step: core.step, text: core.output })
           if (core.type === "action_result") setLiveOutput(null)
           if (core.type === "hello") setHelloEffort(core.effort ?? "")
@@ -316,12 +317,12 @@ export function App() {
     const visible = state.items.filter((item) => item.kind !== "note" || item.tone !== "debug" || state.showDebug)
     if (workspacePage) return groupedFeed(visible)
     const cards = visible.map((item) =>
-      item.kind === "tool" && item.action === "run_shell"
-        ? <ShellCard key={shellKey(item.step)} args={item.args} result={item.result} startedAt={startOf(item.step)} live="" />
+      item.kind === "tool" && item.tool.kind === "terminal"
+        ? <ShellCard key={shellKey(item.step)} command={commandLine(item.tool)} result={item.result} startedAt={startOf(item.step)} live="" />
         : <TranscriptItem key={`${state.epoch}-${item.id}`} uid={`${state.epoch}-${item.id}`} settled={item.id <= state.settledThrough} item={item} items={state.items} />)
-    if (running?.action === "run_shell") {
-      const { step, args } = running
-      cards.push(<ShellCard key={shellKey(step)} args={args} result={null} startedAt={startOf(step)} live={liveOutput?.step === step ? liveOutput.text : ""} />)
+    if (running?.tool.kind === "terminal") {
+      const { step, tool } = running
+      cards.push(<ShellCard key={shellKey(step)} command={commandLine(tool)} result={null} startedAt={startOf(step)} live={liveOutput?.step === step ? liveOutput.text : ""} />)
     }
     return cards
   }, [state.items, state.epoch, state.settledThrough, state.showDebug, state.running, running, liveOutput])
@@ -336,7 +337,6 @@ export function App() {
       group = []
     }
     for (const item of visible) {
-      if (item.kind === "step" && HIDDEN_STEPS.has(item.action)) continue
       // What the model was told about its background jobs is plumbing; it stays in the debug view.
       if (item.kind === "job_notice" && !state.showDebug) continue
       if (isActivity(item)) {
@@ -405,6 +405,7 @@ export function App() {
   }
 
   return (
+    <RussianContext.Provider value={requestIsRussian(state)}>
     <div class={`app ${workspacePage ? `workspace-app ${isEmpty ? "workspace-idle" : ""}` : ""}`}>
       <CursorGlow />
       <header class="header">
@@ -468,9 +469,9 @@ export function App() {
         ) : null}
         {feed}
         {state.exploring ? <Working label="Exploring" target={exploreSummary(state.exploring)} /> : null}
-        {state.queued.length > 0 && !running ? <Working action={state.queued.at(-1)?.action} label={`${state.queued.length} calls written`} target={state.queued.at(-1)?.target ?? ""} /> : null}
-        {running && running.action !== "run_shell" ? <Working action={running.action} label={verbOf(running.action)} target={actionTarget(running.args)} /> : null}
-        {workspacePage && running?.action === "run_shell" ? <Working action="run_shell" label="Running" target={commandLine(running.args)} hint={liveOutput?.step === running.step ? outputLines(liveOutput.text).filter((line) => line.trim()).at(-1) ?? "" : ""} /> : null}
+        {state.queued.length > 0 && !running ? <Working kind={state.queued.at(-1)?.tool.kind} label={`${state.queued.length} calls written`} target={state.queued.at(-1)?.tool.target ?? ""} /> : null}
+        {running && running.tool.kind !== "terminal" ? <Working kind={running.tool.kind} label={toolLabel(running.tool, requestIsRussian(state))} target={running.tool.target} /> : null}
+        {workspacePage && running?.tool.kind === "terminal" ? <Working kind="terminal" label={toolName(running.tool, requestIsRussian(state))} target={commandLine(running.tool)} hint={liveOutput?.step === running.step ? outputLines(liveOutput.text).filter((line) => line.trim()).at(-1) ?? "" : ""} /> : null}
         {thinking ? <Thinking reasoning={state.live?.reasoning ?? ""} since={state.live?.thinkingSince ?? null} /> : null}
         {state.live?.answer ? <Markdown text={state.live.answer} /> : null}
         {state.aside ? <div class="note aside">{state.aside.text}<span class="aside-tag"> · summary</span></div> : null}
@@ -570,5 +571,6 @@ export function App() {
         {workspacePage ? <div class="composer-hint">{russianUi ? "Enter — отправить" : "Enter to send"} <span>{russianUi ? "Shift + Enter — новая строка" : "Shift + Enter for a new line"}</span></div> : null}
       </footer>
     </div>
+    </RussianContext.Provider>
   )
 }

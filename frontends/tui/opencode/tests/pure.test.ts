@@ -13,10 +13,11 @@ import { DEFAULTS, loadConfig, resolve, saveConfig } from "../src/oc/tui/config"
 import { allThemes, parseTheme } from "../src/oc/tui/theme"
 import { discoverThemes } from "../src/oc/tui/theme/discovery"
 import { resolveThemeDocument, themeModes } from "@opencode/theme/tui"
-import { blockOf, commandLine, editPatch, filetypeOf, inlineFromLabel, inlineOf } from "../src/tools.js"
+import { blockOf, commandLine, editPatch, filetypeOf, inlineOf } from "../src/tools.js"
 import { rank, score } from "../src/ui/fuzzy.js"
 import { abbreviateHome, compact, pickTip, TIPS } from "../src/util.js"
-import type { Item } from "../../ink/state.js"
+import type { ToolView } from "../../ink/protocol.js"
+import { initialState, reduce, type Item } from "../../ink/state.js"
 
 function scratch(): string {
   return mkdtempSync(path.join(os.tmpdir(), "kvist-opencode-pure-"))
@@ -89,32 +90,45 @@ describe("settings", () => {
 })
 
 describe("tools", () => {
-  test("reads and searches are one-line rows", () => {
-    expect(inlineOf("read_file", { path: "a.py" }).text).toBe("Read a.py")
-    expect(inlineOf("read_file", { path: "a.py", start_line: 10, end_line: 20 }).text).toBe("Read a.py:10-20")
-    expect(inlineOf("search_code", { query: "main", path: "src" }).text).toBe('Grep "main" in src')
-    expect(inlineOf("find_files", { pattern: "*.ts" }).icon).toBe("✱")
-    expect(inlineOf("fetch_url", { url: "https://x.dev" }).text).toBe("WebFetch https://x.dev")
+  const view = (kind: string, en: string, target: string, input: Record<string, unknown> = {}, ru = en, skill?: { en: string; ru: string }): ToolView => ({ kind, name: { en, ru }, target, ...(skill ? { skill } : {}), input })
+
+  test("a call's row is the core's name and target, in the interface language", () => {
+    expect(inlineOf(view("read", "Read file", "a.py", { path: "a.py" }), false).text).toBe("Read file a.py")
+    expect(inlineOf(view("read", "Read file", "a.py", { path: "a.py", start_line: 10, end_line: 20 }), false).text).toBe("Read file a.py:10-20")
+    expect(inlineOf(view("search", "Search in files", '"main"'), false).icon).toBe("✱")
+    expect(inlineOf(view("web", "Read web page", "https://x.dev", {}, "Чтение страницы"), true).text).toBe("Чтение страницы https://x.dev")
+    expect(inlineOf(view("read", "Read file", "a.py"), false).pending).toBe("Read file…")
   })
 
-  test("an action with no entry still gets a row with its name and target", () => {
-    expect(inlineOf("brand_new_action", { path: "p" }).text).toBe("brand_new_action p")
+  test("a skill's call says whose it is before its own name", () => {
+    expect(inlineOf(view("skill", "Open page", "https://x.org", {}, "Открытие страницы", { en: "Browser", ru: "Браузер" }), false).text).toBe("Browser · Open page https://x.org")
   })
 
-  test("the reducer's explore labels turn back into rows", () => {
-    expect(inlineFromLabel("read_multiple_files  b.py, c.py").text).toBe("Read b.py, c.py")
-    expect(inlineFromLabel("search_code  needle").text).toBe('Grep "needle"')
-    expect(inlineFromLabel("git_status").text).toBe("Git status")
+  test("a kind nobody knows still gets a row with its name and target", () => {
+    const line = inlineOf(view("brand_new_kind", "Something", "p"), false)
+    expect(line.text).toBe("Something p")
+    expect(line.icon).toBe("⚙")
   })
 
   test("only calls that carry content get a block", () => {
-    expect(["run_shell", "write_file", "append_file", "replace_in_file"].map(blockOf)).toEqual(["shell", "write", "append", "edit"])
-    expect(blockOf("read_file")).toBeNull()
+    expect([
+      view("terminal", "Terminal", "ls", { command: "ls" }),
+      view("write", "Write file", "a", { path: "a", content: "" }),
+      view("edit", "Edit", "a", { path: "a", new_text: "x" }),
+      view("edit", "Edit", "a", { path: "a", old_text: "y", new_text: "x" }),
+    ].map(blockOf)).toEqual(["shell", "write", "append", "edit"])
+    expect(blockOf(view("read", "Read file", "a"))).toBeNull()
+    expect(blockOf(view("terminal", "Background command output", "j7", { job_id: "j7" }))).toBeNull()
   })
 
-  test("a command is its argv joined", () => {
-    expect(commandLine({ command: ["git", "status"] })).toBe("git status")
-    expect(commandLine({ command: "ls" })).toBe("ls")
+  test("a step without a tool is only the model's words: one line of text, no call row", () => {
+    const state = reduce(initialState(), { type: "event", event: { type: "step", step: 1, plan_step: "", thought: "", user_message: "All done.", reasoning_seconds: 0 }, now: 1 })
+    expect(visibleItems(state.items).map((shown) => shown.kind)).toEqual(["say"])
+  })
+
+  test("a command is its one string", () => {
+    expect(commandLine({ command: "git status" })).toBe("git status")
+    expect(commandLine({})).toBe("")
   })
 
   test("an edit becomes a unified patch with counted hunks", () => {
@@ -161,8 +175,8 @@ describe("prompt", () => {
 describe("transcript layout", () => {
   const item = (kind: string, extra: Record<string, unknown> = {}) => ({ id: 1, kind, ...extra }) as unknown as Item
 
-  test("the banner and the call line of the final answer are not drawn", () => {
-    const items = [item("banner"), item("step", { action: "final_answer" }), item("step", { action: "read_file" }), item("answer", { text: "x" })]
+  test("the welcome banner is not drawn, the calls and the answer are", () => {
+    const items = [item("banner"), item("step", { tool: { kind: "read", name: { en: "Read file", ru: "Чтение файла" }, target: "a" } }), item("answer", { text: "x" })]
     expect(visibleItems(items).map((shown) => shown.kind)).toEqual(["step", "answer"])
   })
 
@@ -183,8 +197,9 @@ describe("transcript layout", () => {
   })
 
   test("changed files are the ones a successful write, append or edit touched, once each", () => {
-    const tool = (action: string, path: string, ok = true) => item("tool", { action, args: { path }, result: { ok, path, summary: "", output: "", exit_code: null, first_line: null } })
-    expect(changedFiles([tool("write_file", "a.py"), tool("replace_in_file", "a.py"), tool("append_file", "b.py"), tool("write_file", "c.py", false), tool("read_file", "d.py"), tool("run_shell", "e")])).toEqual(["a.py", "b.py"])
+    const name = { en: "", ru: "" }
+    const tool = (kind: string, path: string, input: Record<string, unknown> = {}, ok = true) => item("tool", { tool: { kind, name, target: path, input: { path, ...input } }, result: { ok, path, summary: "", output: "", exit_code: null, first_line: null } })
+    expect(changedFiles([tool("write", "a.py"), tool("edit", "a.py", { old_text: "x" }), tool("edit", "b.py"), tool("write", "c.py", {}, false), tool("read", "d.py"), tool("terminal", "e", { command: "e" })])).toEqual(["a.py", "b.py"])
   })
 })
 

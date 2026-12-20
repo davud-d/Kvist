@@ -9,7 +9,9 @@ import { createMemo, createSignal, For, Match, Show, Switch, type Accessor, type
 
 import { formatSeconds } from "../../../ink/format"
 import { subjectOf } from "../../../ink/approval"
-import type { Item } from "../../../ink/state"
+import type { ToolView } from "../../../ink/protocol"
+import { requestIsRussian, type ExploredCall, type Item } from "../../../ink/state"
+import { toolName } from "../../../ink/toolview"
 import type { SessionMessageAssistant, SessionMessageAssistantReasoning, SessionMessageAssistantText, SessionMessageAssistantTool } from "@opencode/client"
 import { PatchDiff } from "../oc/tui/component/patch-diff"
 import { Spinner } from "../oc/tui/component/spinner"
@@ -23,7 +25,7 @@ import { filetype } from "../oc/tui/util/filetype"
 import { Locale } from "../oc/tui/util/locale"
 import { stringWidth } from "../oc/tui/util/string-width"
 import { useKvist } from "../kvist"
-import { commandLine, editPatch, inlineFromLabel, inlineOf, str } from "../tools"
+import { blockOf, commandLine, editPatch, inlineOf, str } from "../tools"
 import { roleColor, titlecase } from "./roles"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
@@ -35,7 +37,9 @@ export type ToolProps = {
   input: Record<string, unknown>
   metadata: Record<string, unknown>
   output?: string
-  tool: string
+  // What the core says the call is; the rows draw its words, never an internal name.
+  view: ToolView
+  russian: boolean
   part: SessionMessageAssistantTool
 }
 
@@ -44,17 +48,17 @@ let counter = 0
 // A finished call of the Kvist core as OpenCode's tool part.
 export function partOfTool(item: ToolItem): SessionMessageAssistantTool {
   const result = item.result
-  const base = { type: "tool" as const, id: `call-${item.id}`, name: item.action, time: { created: 0, completed: 1 } }
+  const base = { type: "tool" as const, id: `call-${item.id}`, name: item.tool.kind, time: { created: 0, completed: 1 } }
   const metadata = { path: result.path, first_line: result.first_line, exit_code: result.exit_code }
   return result.ok
-    ? { ...base, state: { status: "completed", input: item.args, metadata, content: [{ type: "text", text: result.output }] } }
-    : { ...base, state: { status: "error", input: item.args, metadata, error: { message: result.summary }, content: [{ type: "text", text: result.output }] } }
+    ? { ...base, state: { status: "completed", input: item.tool.input ?? {}, metadata, content: [{ type: "text", text: result.output }] } }
+    : { ...base, state: { status: "error", input: item.tool.input ?? {}, metadata, error: { message: result.summary }, content: [{ type: "text", text: result.output }] } }
 }
 
 // A call that has no result yet.
-export function partOfCall(call: { action: string; args: Record<string, unknown>; step: number }): SessionMessageAssistantTool {
+export function partOfCall(call: { tool: ToolView; step: number }): SessionMessageAssistantTool {
   counter += 1
-  return { type: "tool", id: `running-${call.step}-${counter}`, name: call.action, time: { created: 0 }, state: { status: "running", input: call.args, metadata: {} } }
+  return { type: "tool", id: `running-${call.step}-${counter}`, name: call.tool.kind, time: { created: 0 }, state: { status: "running", input: call.tool.input ?? {}, metadata: {} } }
 }
 
 function useToolPermission(part: () => SessionMessageAssistantTool | undefined) {
@@ -269,11 +273,11 @@ function Shell(props: ToolProps) {
   )
 }
 
-function Write(props: ToolProps & { label: string }) {
+function Write(props: ToolProps & { append: boolean }) {
   const theme = useTheme()
   const syntax = useThemes().currentSyntax
   const path = createMemo(() => str(props.metadata.path) || str(props.input.path))
-  const code = createMemo(() => str(props.input.content))
+  const code = createMemo(() => str(props.append ? props.input.new_text : props.input.content))
   const [expanded, setExpanded] = createSignal(false)
   const lines = createMemo(() => code().replace(/\n$/, "").split("\n"))
   const shown = createMemo(() => (expanded() ? lines() : lines().slice(0, 20)))
@@ -281,7 +285,7 @@ function Write(props: ToolProps & { label: string }) {
     <Switch>
       <Match when={props.part.state.status === "completed"}>
         <BlockTool
-          path={{ label: `# ${props.label}`, value: path() }}
+          path={{ label: `# ${toolName(props.view, props.russian)}`, value: path() }}
           part={props.part}
           onClick={lines().length > 20 ? () => setExpanded(!expanded()) : undefined}
         >
@@ -295,7 +299,7 @@ function Write(props: ToolProps & { label: string }) {
       </Match>
       <Match when={true}>
         <InlineTool icon="←" pending="Preparing write…" complete={path()} part={props.part}>
-          {`${props.label === "Wrote" ? "Write" : "Append"} ${path()}`}
+          {`${toolName(props.view, props.russian)} ${path()}`}
         </InlineTool>
       </Match>
     </Switch>
@@ -319,7 +323,7 @@ function Edit(props: ToolProps) {
   return (
     <Switch>
       <Match when={patch()}>
-        <BlockTool path={{ label: "← Edit", value: path() }} part={props.part}>
+        <BlockTool path={{ label: `← ${toolName(props.view, props.russian)}`, value: path() }} part={props.part}>
           <box paddingLeft={1}>
             <PatchDiff
               diff={patch()}
@@ -358,7 +362,7 @@ function Edit(props: ToolProps) {
 
 // Everything that is one line: reads, searches, listings, the web, the core's own tools.
 function Inline(props: ToolProps) {
-  const line = createMemo(() => inlineOf(props.tool, props.input))
+  const line = createMemo(() => inlineOf(props.view, props.russian))
   const loading = createMemo(() => props.part.state.status === "running")
   return (
     <InlineTool icon={line().icon} pending={line().pending} complete={props.part.state.status !== "running"} spinner={loading()} part={props.part}>
@@ -367,7 +371,8 @@ function Inline(props: ToolProps) {
   )
 }
 
-export function ToolPart(props: { part: SessionMessageAssistantTool }) {
+export function ToolPart(props: { part: SessionMessageAssistantTool; tool: ToolView }) {
+  const kvist = useKvist()
   const toolprops: ToolProps = {
     get metadata() {
       return props.part.state.status === "streaming" ? {} : props.part.state.metadata
@@ -380,8 +385,11 @@ export function ToolPart(props: { part: SessionMessageAssistantTool }) {
       if (state.status === "streaming" || state.status === "running") return undefined
       return (state.content ?? []).flatMap((content) => (content.type === "text" ? [content.text] : [])).join("\n")
     },
-    get tool() {
-      return props.part.name
+    get view() {
+      return props.tool
+    },
+    get russian() {
+      return requestIsRussian(kvist.state())
     },
     get part() {
       return props.part
@@ -389,16 +397,16 @@ export function ToolPart(props: { part: SessionMessageAssistantTool }) {
   }
   return (
     <Switch>
-      <Match when={props.part.name === "run_shell"}>
+      <Match when={blockOf(props.tool) === "shell"}>
         <Shell {...toolprops} />
       </Match>
-      <Match when={props.part.name === "write_file"}>
-        <Write {...toolprops} label="Wrote" />
+      <Match when={blockOf(props.tool) === "write"}>
+        <Write {...toolprops} append={false} />
       </Match>
-      <Match when={props.part.name === "append_file"}>
-        <Write {...toolprops} label="Appended" />
+      <Match when={blockOf(props.tool) === "append"}>
+        <Write {...toolprops} append />
       </Match>
-      <Match when={props.part.name === "replace_in_file"}>
+      <Match when={blockOf(props.tool) === "edit"}>
         <Edit {...toolprops} />
       </Match>
       <Match when={true}>
@@ -410,9 +418,11 @@ export function ToolPart(props: { part: SessionMessageAssistantTool }) {
 
 // The reads and searches of one stretch, folded into one line that opens to the calls, like
 // OpenCode's "Explored" group.
-export function ExploredGroup(props: { names: readonly string[]; counts: Record<string, number>; completed: boolean }) {
+export function ExploredGroup(props: { calls: readonly ExploredCall[]; counts: Record<string, number>; completed: boolean }) {
   const theme = useTheme()
   const ctx = use()
+  const kvist = useKvist()
+  const russian = () => requestIsRussian(kvist.state())
   const [expanded, setExpanded] = createSignal(false)
   const [hover, setHover] = createSignal(false)
   const label = createMemo(() => {
@@ -425,9 +435,9 @@ export function ExploredGroup(props: { names: readonly string[]; counts: Record<
     <Show
       when={grouped()}
       fallback={
-        <For each={props.names}>
-          {(name) => {
-            const line = inlineFromLabel(name)
+        <For each={props.calls}>
+          {(call) => {
+            const line = inlineOf(call.tool, russian())
             return (
               <InlineToolRow icon={line.icon} color={theme.text.muted} complete={true} pending={line.pending}>
                 {line.text}
@@ -450,9 +460,9 @@ export function ExploredGroup(props: { names: readonly string[]; counts: Record<
         {label()}
       </InlineToolRow>
       <Show when={expanded()}>
-        <For each={props.names}>
-          {(name) => {
-            const line = inlineFromLabel(name)
+        <For each={props.calls}>
+          {(call) => {
+            const line = inlineOf(call.tool, russian())
             return (
               <InlineToolRow icon={line.icon} color={theme.text.muted} complete={true} pending={line.pending}>
                 {line.text}

@@ -2,10 +2,12 @@ import type { ComponentChildren } from "preact"
 
 import { diffLines, toLines } from "../../../tui/ink/diff"
 import { formatThought, outputLines } from "../../../tui/ink/format"
-import { actionTarget, type Item } from "../../../tui/ink/state"
+import type { ToolView } from "../../../tui/ink/protocol"
+import { type Item } from "../../../tui/ink/state"
+import { inputText, toolLabel, toolName } from "../../../tui/ink/toolview"
 import { Icon, type IconName } from "./icons"
+import { useRussian } from "./lang"
 import { CodeBlock, Failure, OUTPUT_LINES, Output, commandLine, diffLineKind, diffRows, fileLines, tailLines, type CodeLine } from "./transcript"
-import { verbOf } from "./verbs"
 
 type ToolItem = Extract<Item, { kind: "tool" }>
 export type ActivityItem = Extract<Item, { kind: "step" | "tool" | "thought" | "explored" }>
@@ -17,20 +19,14 @@ export const isActivity = (item: Item): item is ActivityItem =>
 type Category = "read" | "search" | "list" | "edit" | "run" | "other"
 
 const CATEGORY: Record<string, Category> = {
-  read_file: "read",
-  read_multiple_files: "read",
-  search_code: "search",
-  find_files: "search",
-  web_search: "search",
-  list_dir: "list",
-  list_tree: "list",
-  write_file: "edit",
-  append_file: "edit",
-  replace_in_file: "edit",
-  delete_file: "edit",
-  run_shell: "run",
-  git_status: "run",
-  git_diff: "run",
+  read: "read",
+  search: "search",
+  list: "list",
+  write: "edit",
+  edit: "edit",
+  delete: "edit",
+  terminal: "run",
+  git: "run",
 }
 
 const ICON: Record<Category, IconName> = {
@@ -61,8 +57,10 @@ interface Row {
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "")
 
-function categoryOf(action: string): Category {
-  return CATEGORY[action] ?? "other"
+// Looking a page up on the web is a search; reading one is not.
+function categoryOf(tool: ToolView): Category {
+  if (tool.kind === "web") return tool.input?.query !== undefined ? "search" : "other"
+  return CATEGORY[tool.kind] ?? "other"
 }
 
 function Name({ path }: { path: string }) {
@@ -76,18 +74,17 @@ function Name({ path }: { path: string }) {
   )
 }
 
-function subjectOf(action: string, args: Record<string, unknown>, detail: string): ComponentChildren {
-  if (action === "read_multiple_files" && Array.isArray(args.paths) && args.paths.length > 0) {
-    const paths = args.paths.map(String)
-    return <><Name path={paths[0]} />{paths.length > 1 ? <span class="act-dir">and {paths.length - 1} more</span> : null}</>
+function subjectOf(tool: ToolView, detail: string): ComponentChildren {
+  const paths = tool.input?.paths
+  if (Array.isArray(paths) && paths.length > 0) {
+    const names = paths.map(String)
+    return <><Name path={names[0]} />{names.length > 1 ? <span class="act-dir">and {names.length - 1} more</span> : null}</>
   }
-  if (action === "search_code" || action === "find_files" || action === "web_search") return <span class="act-query">{detail}</span>
+  if (tool.kind === "search" || categoryOf(tool) === "search") return <span class="act-query">{detail}</span>
   // A background command is named by an id nobody typed; the verb already says which kind of step this is.
-  if (action === "job_output" || action === "job_stop") return null
+  if (tool.input?.job_id !== undefined) return null
   return <Name path={detail} />
 }
-
-const DETAIL_IS_SUMMARY = new Set(["web_search", "fetch_url"])
 
 function failedRun(item: ToolItem): boolean {
   const { result } = item
@@ -95,8 +92,8 @@ function failedRun(item: ToolItem): boolean {
 }
 
 function shellRow(item: ToolItem): Row {
-  const { result, args } = item
-  const command = commandLine(args)
+  const { result, tool } = item
+  const command = commandLine(tool)
   const { shown, earlier } = tailLines(result.output, OUTPUT_LINES)
   const code = result.exit_code ?? null
   const failed = failedRun(item)
@@ -117,13 +114,13 @@ function shellRow(item: ToolItem): Row {
   }
 }
 
-function gitDiffRow(item: ToolItem): Row {
+function gitRow(item: ToolItem, russian: boolean): Row {
   const { result } = item
   const { lines, more } = diffLinesOf(result.output)
-  const target = actionTarget(item.args)
+  const { target } = item.tool
   return {
     key: `tool-${item.id}`, category: "run", weight: 1, path: "", icon: "terminal", verb: "",
-    subject: <span class="act-command">{`git diff${target ? ` ${target}` : ""}`}</span>,
+    subject: <span class="act-command">{`${toolName(item.tool, russian)}${target ? ` ${target}` : ""}`}</span>,
     meta: result.ok && lines.length === 0 ? <span class="act-meta-text">no changes</span> : null,
     body: !result.ok ? <Failure result={result} /> : lines.length > 0 ? <CodeBlock lines={lines} more={more} /> : null,
     failed: !result.ok,
@@ -142,10 +139,12 @@ function diffLinesOf(output: string): { lines: CodeLine[]; more: number } {
   return { lines, more: all.length - shown.length }
 }
 
-function writeRow(item: ToolItem, verb: string, sign: string, kind: "plain" | "add"): Row {
-  const { result, args } = item
-  const path = result.path ?? text(args.path)
-  const content = text(args.content)
+function writeRow(item: ToolItem, russian: boolean, sign: string, kind: "plain" | "add"): Row {
+  const { result, tool } = item
+  const verb = toolName(tool, russian)
+  const path = result.path ?? inputText(tool, "path")
+  // An edit with no old text appends its new text.
+  const content = inputText(tool, tool.kind === "edit" ? "new_text" : "content")
   const { lines, more } = fileLines(content, result.first_line ?? 1, sign, kind)
   return {
     key: `tool-${item.id}`, category: "edit", weight: 1, path, icon: "arrowUpRight", verb,
@@ -156,73 +155,68 @@ function writeRow(item: ToolItem, verb: string, sign: string, kind: "plain" | "a
   }
 }
 
-function editRow(item: ToolItem): Row {
-  const { result, args } = item
-  const path = result.path ?? text(args.path)
-  const rows = result.ok ? diffLines(text(args.old_text), text(args.new_text), result.first_line ?? 1) : []
+function editRow(item: ToolItem, russian: boolean): Row {
+  const { result, tool } = item
+  const path = result.path ?? inputText(tool, "path")
+  const rows = result.ok ? diffLines(inputText(tool, "old_text"), inputText(tool, "new_text"), result.first_line ?? 1) : []
   const added = rows.filter((row) => row.kind === "add").length
   const removed = rows.filter((row) => row.kind === "del").length
   const { lines, more } = diffRows(rows)
-  const count = typeof args.count === "number" ? args.count : 1
   return {
-    key: `tool-${item.id}`, category: "edit", weight: 1, path, icon: "arrowUpRight", verb: "Edited",
+    key: `tool-${item.id}`, category: "edit", weight: 1, path, icon: "arrowUpRight", verb: toolName(tool, russian),
     subject: <Name path={path} />,
     meta: result.ok ? <span class="act-meta-text"><span class="plus">+{added}</span> <span class="minus">−{removed}</span></span> : null,
-    body: result.ok
-      ? <><CodeBlock lines={lines} more={more} />{count > 1 ? <div class="act-note">{result.summary}</div> : null}</>
-      : <Failure result={result} />,
+    body: result.ok ? <CodeBlock lines={lines} more={more} /> : <Failure result={result} />,
     failed: !result.ok,
   }
 }
 
-function lineRow(item: ToolItem): Row {
-  const { result, action, args } = item
-  const detail = DETAIL_IS_SUMMARY.has(action) ? result.summary : actionTarget(args)
-  const category = categoryOf(action)
-  const weight = action === "read_multiple_files" && Array.isArray(args.paths) && args.paths.length > 0 ? args.paths.length : 1
-  const body = !result.ok ? <Failure result={result} /> : action === "delegate_task" && result.output.trim() ? <Output text={result.output} /> : null
+function lineRow(item: ToolItem, russian: boolean): Row {
+  const { result, tool } = item
+  const isWeb = tool.kind === "web"
+  const detail = isWeb ? result.summary : tool.target
+  const category = categoryOf(tool)
+  const paths = tool.input?.paths
+  const weight = Array.isArray(paths) && paths.length > 0 ? paths.length : 1
+  const body = !result.ok ? <Failure result={result} /> : tool.kind === "handoff" && result.output.trim() ? <Output text={result.output} /> : null
   return {
-    key: `tool-${item.id}`, category, weight, path: "", icon: ICON[category], verb: verbOf(action),
-    subject: subjectOf(action, args, detail),
-    meta: result.ok && !DETAIL_IS_SUMMARY.has(action) && !action.startsWith("job_") && result.summary ? <span class="act-meta-text">{result.summary}</span> : null,
+    key: `tool-${item.id}`, category, weight, path: "", icon: ICON[category], verb: toolLabel(tool, russian),
+    subject: subjectOf(tool, detail),
+    meta: result.ok && !isWeb && tool.input?.job_id === undefined && result.summary ? <span class="act-meta-text">{result.summary}</span> : null,
     body,
     failed: !result.ok,
   }
 }
 
-function toolRow(item: ToolItem): Row {
-  switch (item.action) {
-    case "write_file": return writeRow(item, "Wrote", "", "plain")
-    case "append_file": return writeRow(item, "Appended", "+", "add")
-    case "replace_in_file": return editRow(item)
-    case "run_shell": return shellRow(item)
-    case "git_diff": return gitDiffRow(item)
-    default: return lineRow(item)
+function toolRow(item: ToolItem, russian: boolean): Row {
+  switch (item.tool.kind) {
+    case "write": return writeRow(item, russian, "", "plain")
+    case "edit": return item.tool.input?.old_text === undefined ? writeRow(item, russian, "+", "add") : editRow(item, russian)
+    case "terminal": return item.tool.input?.job_id === undefined ? shellRow(item) : lineRow(item, russian)
+    case "git": return gitRow(item, russian)
+    default: return lineRow(item, russian)
   }
 }
 
-// An explored label is "action  target", as the reducer builds it.
-function exploredRows(item: Extract<Item, { kind: "explored" }>): Row[] {
-  return item.names.map((label, index) => {
-    const [action = "", ...rest] = label.split(/\s{2,}/)
-    const target = rest.join("  ")
-    const category = categoryOf(action)
+function exploredRows(item: Extract<Item, { kind: "explored" }>, russian: boolean): Row[] {
+  return (item.calls ?? []).map((call, index) => {
+    const category = categoryOf(call.tool)
     return {
-      key: `explored-${item.id}-${index}`, category, weight: 1, path: "", icon: ICON[category], verb: verbOf(action),
-      subject: subjectOf(action, {}, target), meta: null, body: null, failed: false,
+      key: `explored-${item.id}-${index}`, category, weight: 1, path: "", icon: ICON[category], verb: toolLabel(call.tool, russian),
+      subject: subjectOf(call.tool, call.tool.target), meta: null, body: null, failed: false,
     }
   })
 }
 
-function rowsOf(item: ActivityItem): Row[] {
+function rowsOf(item: ActivityItem, russian: boolean): Row[] {
   switch (item.kind) {
-    case "tool": return [toolRow(item)]
-    case "explored": return exploredRows(item)
+    case "tool": return [toolRow(item, russian)]
+    case "explored": return exploredRows(item, russian)
     case "step": {
-      const category = categoryOf(item.action)
+      const category = categoryOf(item.tool)
       return [{
-        key: `step-${item.id}`, category, weight: 1, path: "", icon: ICON[category], verb: verbOf(item.action),
-        subject: subjectOf(item.action, {}, item.target), meta: null, body: null, failed: false,
+        key: `step-${item.id}`, category, weight: 1, path: "", icon: ICON[category], verb: toolLabel(item.tool, russian),
+        subject: subjectOf(item.tool, item.tool.target), meta: null, body: null, failed: false,
       }]
     }
     case "thought": return []
@@ -286,8 +280,9 @@ function Thoughts({ thoughts }: { thoughts: Extract<Item, { kind: "thought" }>[]
 // A run of the agent's work as one quiet line. One action shows as itself, several as a
 // count that grows; a click opens what is behind it.
 export function ActivityGroup({ items, live }: { items: ActivityItem[]; live: boolean }) {
+  const russian = useRussian()
   const thoughts = items.filter((item): item is Extract<Item, { kind: "thought" }> => item.kind === "thought")
-  const rows = items.flatMap(rowsOf)
+  const rows = items.flatMap((item) => rowsOf(item, russian))
   const failed = rows.filter((row) => row.failed).length
   const seconds = thoughts.reduce((sum, thought) => sum + thought.seconds, 0)
   const hasThoughts = thoughts.some((thought) => thought.text.trim().length > 0)

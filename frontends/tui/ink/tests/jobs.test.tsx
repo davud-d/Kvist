@@ -11,6 +11,7 @@ import { JobStrip } from "../ui/jobs.js"
 import { ItemView } from "../ui/skins/kvist/items.js"
 import { ClaudeItemView } from "../ui/skins/claude-code/items.js"
 import { applySkin } from "../ui/theme.js"
+import { presented, toolOf } from "./fixtures/tool-view.mjs"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
 const view = { workspace: "/w", info: { provider: "", model: "", role: "", session: "" }, effort: "" }
@@ -56,7 +57,7 @@ test("job_finished closes the job and appends one card with the capped output", 
 test("a finished job arriving while a call is pending does not settle the call", () => {
   const state = feed(
     initialState(),
-    { type: "step", step: 1, plan_step: "edit", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["ls"] }, reasoning_seconds: 0, call_id: "c9" },
+    presented({ type: "step", step: 1, plan_step: "edit", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["ls"] }, reasoning_seconds: 0, call_id: "c9" }),
     started("j1"),
     finished("j1", { status: "stopped", exit_code: null }),
   )
@@ -161,8 +162,8 @@ test("both skins show a notice as a dim 'model was told' line with a short previ
 })
 
 test("a background run_shell call is labelled in both skins", () => {
-  const call: Item = { id: 3, kind: "tool", step: 1, planStep: "edit", action: "run_shell", args: { command: ["npm", "run", "dev"], background: true }, result: { ok: true, summary: "started", output: "", exit_code: null, path: null, first_line: null }, batchIndex: 0 }
+  const call: Item = { id: 3, kind: "tool", step: 1, planStep: "edit", tool: toolOf("run_shell", { command: ["npm", "run", "dev"], background: true }), result: { ok: true, summary: "started", output: "", exit_code: null, path: null, first_line: null }, batchIndex: 0 }
   assert.match(frame(createElement(ItemView, { item: call, showDebug: false })), /\$ npm run dev \(background\)/)
   applySkin("claude")
-  assert.match(frame(createElement(ClaudeItemView, { item: call, showDebug: false })), /Bash\(npm run dev\) \(background\)/)
+  assert.match(frame(createElement(ClaudeItemView, { item: call, showDebug: false })), /Background command\(npm run dev\)/)
 })

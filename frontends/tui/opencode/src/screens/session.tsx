@@ -5,7 +5,8 @@ import { type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js"
 
-import type { Item } from "../../../ink/state"
+import { requestIsRussian, type Item } from "../../../ink/state"
+import { toolLine } from "../../../ink/toolview"
 import { useConfig } from "../oc/tui/config"
 import type { KeymapCommand } from "../oc/tui/context/keymap"
 import { useTheme } from "../oc/tui/context/theme"
@@ -13,7 +14,6 @@ import { context as renderContext } from "../oc/tui/routes/session/render-contex
 import { SESSION_SIDEBAR_WIDTH } from "../oc/tui/ui/layout"
 import { getScrollAcceleration } from "../oc/tui/util/scroll"
 import { useKvist } from "../kvist"
-import { isAnswerAction } from "../tools"
 import { PromptFooter } from "./footers"
 import { Prompt, type PromptRef } from "./prompt"
 import { Sidebar, SidebarOverlay, sidebarDocked } from "./sidebar"
@@ -54,7 +54,7 @@ export function visibleItems(items: readonly Item[], showDebug = false): Item[] 
     if (item.kind === "banner" || isEmptyItem(item)) return false
     if (item.kind === "note" && item.tone === "debug") return showDebug
     if (item.kind === "note" && item.tone !== "error") return false
-    return !((item.kind === "step" || item.kind === "tool") && isAnswerAction(item.action))
+    return true
   })
 }
 
@@ -72,20 +72,22 @@ function ItemRow(props: { item: Item }) {
         <Thought text={(item() as Extract<Item, { kind: "thought" }>).text} seconds={(item() as Extract<Item, { kind: "thought" }>).seconds} />
       </Match>
       <Match when={item().kind === "tool"}>
-        <ToolPart part={partOfTool(item() as Extract<Item, { kind: "tool" }>)} />
+        <ToolPart part={partOfTool(item() as Extract<Item, { kind: "tool" }>)} tool={(item() as Extract<Item, { kind: "tool" }>).tool} />
       </Match>
       {/* A command the person typed after "!": the card a command of the model gets. */}
       <Match when={item().kind === "shell"}>
         {(() => {
           const typed = item() as Extract<Item, { kind: "shell" }>
-          return <ToolPart part={partOfTool({ id: typed.id, kind: "tool", step: 0, planStep: "", action: "run_shell", args: { command: typed.command }, result: typed.result, batchIndex: 0 })} />
+          // The person's own command has no call of the model: it gets the card a terminal call gets.
+          const tool = { kind: "terminal", name: { en: "Terminal", ru: "Терминал" }, target: typed.command, input: { command: typed.command } }
+          return <ToolPart part={partOfTool({ id: typed.id, kind: "tool", step: 0, planStep: "", tool, result: typed.result, batchIndex: 0 })} tool={tool} />
         })()}
       </Match>
       <Match when={item().kind === "step"}>
-        <ToolPart part={partOfCall({ action: (item() as Extract<Item, { kind: "step" }>).action, args: {}, step: item().id })} />
+        <ToolPart part={partOfCall({ tool: (item() as Extract<Item, { kind: "step" }>).tool, step: item().id })} tool={(item() as Extract<Item, { kind: "step" }>).tool} />
       </Match>
       <Match when={item().kind === "explored"}>
-        <ExploredGroup names={(item() as Extract<Item, { kind: "explored" }>).names} counts={(item() as Extract<Item, { kind: "explored" }>).counts as unknown as Record<string, number>} completed={true} />
+        <ExploredGroup calls={(item() as Extract<Item, { kind: "explored" }>).calls ?? []} counts={(item() as Extract<Item, { kind: "explored" }>).counts as unknown as Record<string, number>} completed={true} />
       </Match>
       <Match when={item().kind === "note"}>
         <Notice tone={(item() as Extract<Item, { kind: "note" }>).tone} text={(item() as Extract<Item, { kind: "note" }>).text} />
@@ -122,7 +124,7 @@ function LiveRows() {
   const kvist = useKvist()
   const state = kvist.state
   const counts = createMemo(() => (state().exploring ?? {}) as unknown as Record<string, number>)
-  const calls = createMemo(() => state().inflight.filter((call) => !isAnswerAction(call.action)))
+  const calls = createMemo(() => state().inflight)
   const theme = useTheme()
   const queued = createMemo(() => state().queued.at(-1))
   return (
@@ -130,19 +132,19 @@ function LiveRows() {
       <Show when={queued() && !calls().length}>
         <box marginTop={1} flexShrink={0}>
           <text fg={theme.text.muted}>
-            {state().queued.length} calls written · {queued()?.action} {queued()?.target}
+            {state().queued.length} calls written · {queued() ? toolLine(queued()!.tool, requestIsRussian(state())) : ""}
           </text>
         </box>
       </Show>
-      <Show when={state().exploringNames.length}>
+      <Show when={state().exploringCalls.length}>
         <box marginTop={1} flexShrink={0}>
-          <ExploredGroup names={state().exploringNames} counts={counts()} completed={false} />
+          <ExploredGroup calls={state().exploringCalls} counts={counts()} completed={false} />
         </box>
       </Show>
       <For each={calls()}>
         {(call) => (
           <box marginTop={1} flexShrink={0}>
-            <ToolPart part={partOfCall(call)} />
+            <ToolPart part={partOfCall(call)} tool={call.tool} />
           </box>
         )}
       </For>

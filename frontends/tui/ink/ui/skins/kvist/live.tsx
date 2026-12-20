@@ -3,7 +3,8 @@ import { useWindowSize } from "../../window-size.js"
 import { useEffect, useState } from "react"
 
 import { clip, formatSeconds, lastLines } from "../../../format.js"
-import { actionTarget, exploreSummary, lastInflight, neighborsLabel, requestIsRussian, type State } from "../../../state.js"
+import { exploreSummary, lastInflight, neighborsLabel, requestIsRussian, type State } from "../../../state.js"
+import { toolLabel } from "../../../toolview.js"
 import { Markdown, renderInline } from "../../markdown.js"
 import { BAR, color, planStepColor, SPINNER } from "../../theme.js"
 import { TypedShellRunning } from "../../tools.js"
@@ -37,18 +38,19 @@ export function Live({ state }: { state: State }) {
   const { rows } = useWindowSize()
   const spinner = SPINNER[Math.floor(now / 120) % SPINNER.length] ?? ""
   const exploring = state.exploring ? <Text color={color.dim}>⋮ Exploring – {exploreSummary(state.exploring)}</Text> : null
+  const russian = requestIsRussian(state)
   const inflight = lastInflight(state)
   const pendingAction = inflight ? (
     <Text wrap="truncate-end">
       <Text color={planStepColor[inflight.planStep] ?? color.dim}>{state.pending ? "●" : spinner} </Text>
-      <Text bold>{inflight.action}</Text>
-      <Text color={color.dim}>  {clip(actionTarget(inflight.args), 90)}</Text>
+      <Text bold>{toolLabel(inflight.tool, russian)}</Text>
+      <Text color={color.dim}>  {clip(inflight.tool.target, 90)}</Text>
     </Text>
   ) : null
   const queued = state.queued.at(-1)
   const written = queued ? (
     <Text color={color.dim} wrap="truncate-end">
-      {spinner} {state.queued.length} calls written so far · {queued.action}  {clip(queued.target, 70)}
+      {spinner} {state.queued.length} calls written so far · {toolLabel(queued.tool, russian)}  {clip(queued.tool.target, 70)}
     </Text>
   ) : null
   if (state.command && !state.pending) {

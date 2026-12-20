@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { CoreEvent, JournalEvent } from "../protocol.js"
-import { actionTarget, answerFromEnd, exploreSummary, initialState, neighborsLabel, reduce, type State } from "../state.js"
+import { answerFromEnd, exploreSummary, initialState, neighborsLabel, reduce, type State } from "../state.js"
+import { toolLine } from "../toolview.js"
+import { presented, toolOf } from "./fixtures/tool-view.mjs"
 
 // Stands in for the translation half of the core's bilingual messages, written
 // with escapes so no Russian text lives in this file.
@@ -360,21 +362,14 @@ test("an unexpected core exit is reported; an expected one is silent", () => {
   assert.equal(reduce(initialState(), { type: "core_exit", expected: true, code: 0 }).items.length, 0)
 })
 
-test("actionTarget picks the argument that names the subject", () => {
-  assert.equal(actionTarget({ path: "a.py" }), "a.py")
-  assert.equal(actionTarget({ command: ["git", "status"] }), "git status")
-  assert.equal(actionTarget({ paths: ["a", "b"] }), "a, b")
-  assert.equal(actionTarget({}), "")
-})
-
 test("clear empties the transcript and bumps the epoch so Static remounts", () => {
   const state = reduce(feed(hello), { type: "clear" })
   assert.equal(state.items.length, 0)
   assert.equal(state.epoch, 1)
 })
 
-function stepEvent(action_type: string, action_args: Record<string, unknown>, extra: Partial<Extract<CoreEvent, { type: "step" }>> = {}): CoreEvent {
-  return { type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type, action_args, reasoning_seconds: 0, ...extra }
+function stepEvent(action_type: string, action_args: Record<string, unknown>, extra: Partial<Extract<CoreEvent, { type: "step" }>> & { action_description?: string } = {}): CoreEvent {
+  return presented({ type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type, action_args, reasoning_seconds: 0, ...extra }) as CoreEvent
 }
 
 test("read-only steps grow one live group instead of printing a line each", () => {
@@ -383,10 +378,9 @@ test("read-only steps grow one live group instead of printing a line each", () =
     stepEvent("search_code", { query: "x" }),
     stepEvent("read_multiple_files", { paths: ["b", "c"] }),
     stepEvent("list_tree", { dir: "." }),
-    stepEvent("git_status", {}),
   )
   assert.deepEqual(state.items, [])
-  assert.deepEqual(state.exploring, { reads: 3, searches: 1, lists: 1, git: 1 })
+  assert.deepEqual(state.exploring, { reads: 3, searches: 1, lists: 1, git: 0 })
 })
 
 test("any other item commits the group as a single explored item, in order", () => {
@@ -442,19 +436,19 @@ test("route sets the turn's role; a new submit or a new core clears it", () => {
 })
 
 function result(step: number, action_type: string, fields: Partial<Extract<CoreEvent, { type: "action_result" }>> = {}): CoreEvent {
-  return { type: "action_result", step, action_type, ok: true, summary: "", output: "", exit_code: null, path: null, first_line: null, ...fields }
+  return presented({ type: "action_result", step, action_type, ok: true, summary: "", output: "", exit_code: null, path: null, first_line: null, ...fields }) as CoreEvent
 }
 
 test("a running action waits in the live area and commits once, with its result", () => {
   const started = feed(stepEvent("run_shell", { command: ["npm", "test"] }, { step: 3, plan_step: "verify" }))
   assert.deepEqual(started.items, [])
-  assert.equal(started.inflight[0]?.action, "run_shell")
+  assert.equal(started.inflight[0]?.tool.kind, "terminal")
   const done = reduce(started, { type: "event", event: result(3, "run_shell", { summary: "Command exited with code 0", output: "ok", exit_code: 0 }) })
   assert.deepEqual(done.inflight, [])
   assert.deepEqual(done.items.map((i) => i.kind), ["tool"])
   const card = done.items[0]
   assert.equal(card?.kind === "tool" && card.result.output, "ok")
-  assert.deepEqual(card?.kind === "tool" && card.args.command, ["npm", "test"])
+  assert.deepEqual(card?.kind === "tool" && card.tool.input?.command, "npm test")
 })
 
 test("a step that never gets a result is committed as a plain step line", () => {
@@ -506,7 +500,7 @@ test("a failed read with nothing before it leaves no empty group", () => {
   assert.deepEqual(state.items.map((i) => i.kind), ["note"])
 })
 
-test("git_diff is a card, not part of the explored group", () => {
+test("a git call is a card, not part of the explored group", () => {
   const state = feed(stepEvent("git_diff", {}), result(1, "git_diff", { output: "+x" }))
   assert.deepEqual(state.items.map((i) => i.kind), ["tool"])
   assert.equal(state.exploring, null)
@@ -641,8 +635,8 @@ test("restoring a journal redraws the turns in order and leaves the input free",
   const state = journal(
     { type: "user", text: "fix the test" },
     { type: "route", role: "coder", source: "llm" },
-    { type: "step", step: 1, plan_step: "edit", thought: "", user_message: "", action_type: "write_file", action_args: { path: "a.py", content: "x = 1\n" }, reasoning_seconds: 0 },
-    { type: "action_result", step: 1, action_type: "write_file", ok: true, summary: "Wrote 1 line", output: "", exit_code: null, path: "a.py", first_line: 1 },
+    presented({ type: "step", step: 1, plan_step: "edit", thought: "", user_message: "", action_type: "write_file", action_args: { path: "a.py", content: "x = 1\n" }, reasoning_seconds: 0 }) as JournalEvent,
+    presented({ type: "action_result", step: 1, action_type: "write_file", ok: true, summary: "Wrote 1 line", output: "", exit_code: null, path: "a.py", first_line: 1 }) as JournalEvent,
     { type: "final", message: "Done.", user_messages: [] },
     { type: "usage", input_tokens: 5, output_tokens: 5, context_tokens: 5, context_limit: 10, model: "m", kind: "turn", step: 0 },
     { type: "turn_end" },
@@ -672,7 +666,7 @@ test("restoring replaces what was on screen, and later live items are not histor
 test("a journal without its closing turn_end still leaves nothing running", () => {
   const state = journal(
     { type: "user", text: "long job" },
-    { type: "step", step: 1, plan_step: "verify", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["make"] }, reasoning_seconds: 0 },
+    presented({ type: "step", step: 1, plan_step: "verify", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["make"] }, reasoning_seconds: 0 }) as JournalEvent,
   )
   assert.equal(state.running, false)
   assert.deepEqual(state.inflight, [])
@@ -787,7 +781,7 @@ test("parallel reads each find their own failure", () => {
   )
   assert.deepEqual(state.items.map((i) => i.kind), ["say", "explored", "note"])
   const note = state.items.find((i) => i.kind === "note")
-  assert.equal(note?.kind === "note" && note.text, "read_file  a: Failed: missing")
+  assert.equal(note?.kind === "note" && note.text, "Read file a: Failed: missing")
 })
 
 test("thinking time shows once per response, not on every call of it", () => {
@@ -937,10 +931,10 @@ test("streamed deltas add up to the live answer, and an answer that ends empty i
 })
 
 test("calls the model has finished writing are counted until their step arrives", () => {
-  const begin = (id: string, tool: string, path: string): CoreEvent => ({ type: "call_begin", call_id: id, tool, path, description: "" })
+  const begin = (id: string, action: string, path: string): CoreEvent => ({ type: "call_begin", call_id: id, tool: toolOf(action, path ? { path } : {}) })
   const written = feed(begin("c1", "read_file", "a.py"), begin("c2", "run_shell", ""), begin("c1", "read_file", "a.py"))
   assert.deepEqual(written.queued.map((call) => call.callId), ["c1", "c2"])
-  const step: CoreEvent = { type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type: "read_file", action_args: { path: "a.py" }, reasoning_seconds: 0, call_id: "c1" }
+  const step = stepEvent("read_file", { path: "a.py" }, { call_id: "c1" })
   const after = reduce(written, { type: "event", event: step, now: 1000 })
   assert.deepEqual(after.queued.map((call) => call.callId), ["c2"])
   const over = reduce(after, { type: "event", event: { type: "turn_end" } as CoreEvent, now: 1000 })
@@ -948,11 +942,11 @@ test("calls the model has finished writing are counted until their step arrives"
 })
 
 test("a command typed after ! gets no card: its output grows live and settles under the person's line", () => {
-  const step: CoreEvent = { type: "step", step: 0, plan_step: "", thought: "", user_message: "", action_type: "run_shell", action_args: { command: "ls" }, reasoning_seconds: 0, action_description: "", call_id: "shell-1", batch_id: "shell-1" }
+  const step = stepEvent("run_shell", { command: "ls" }, { step: 0, plan_step: "", call_id: "shell-1", batch_id: "shell-1" })
   const running = feed(step, { type: "action_output", step: 0, output: "a\nb", call_id: "shell-1" })
   assert.deepEqual(running.inflight, [])
   assert.deepEqual(running.shell, { callId: "shell-1", command: "ls", output: "a\nb" })
-  const done = reduce(running, { type: "event", event: { type: "action_result", step: 0, action_type: "run_shell", ok: true, summary: "", output: "a\nb\nc", exit_code: 0, path: null, first_line: null, call_id: "shell-1" } })
+  const done = reduce(running, { type: "event", event: result(0, "run_shell", { output: "a\nb\nc", exit_code: 0, call_id: "shell-1" }) })
   assert.equal(done.shell, null)
   const last = done.items.at(-1)
   assert.equal(last?.kind, "shell")
@@ -969,4 +963,21 @@ test("the early hello of a foreign .kvist names no session; the session event na
   state = reduce(state, { type: "event", event: { type: "session", session: "chat-real", has_checkpoint: false } })
   assert.equal(state.info.session, "chat-real")
   assert.equal(state.pending, null)
+})
+
+
+test("a step without a tool is the model's words only: they are said, no card or call waits", () => {
+  const state = feed({ type: "step", step: 1, plan_step: "", thought: "", user_message: "Done, the tests pass.", reasoning_seconds: 0, call_id: "c1" })
+  assert.deepEqual(state.items.map((item) => item.kind), ["say"])
+  assert.deepEqual(state.inflight, [])
+  assert.equal(state.exploring, null)
+})
+
+test("a skill call keeps the skill's name and its own, in the interface language", () => {
+  const skill = { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, target: "https://x.org", skill: { en: "Browser", ru: "Браузер" }, input: {} }
+  const state = feed({ type: "step", step: 1, plan_step: "", thought: "", user_message: "", tool: skill, reasoning_seconds: 0, call_id: "c1" } as CoreEvent)
+  assert.deepEqual(state.inflight[0]?.tool, skill)
+  assert.equal(toolLine(skill, false), "Browser · Open page https://x.org")
+  assert.equal(toolLine(skill, true), "Браузер · Открытие страницы https://x.org")
+  assert.equal(toolLine({ ...skill, skill: undefined, target: "" }, false), "Open page")
 })

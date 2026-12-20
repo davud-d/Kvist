@@ -6,13 +6,14 @@ import { useContext, useEffect, useState } from "react"
 
 import { clip, formatSeconds } from "../../../format.js"
 import { type ExploreCounts, type State } from "../../../state.js"
+import { inputText } from "../../../toolview.js"
 import { ViewContext } from "../../context.js"
 import { markdownRows, RowText } from "./markdown.js"
 import { cc } from "./palette.js"
 import { sweepColor } from "./shimmer.js"
 import { tipFor } from "./tips.js"
 import { oneWordVerbAt } from "./verbs.js"
-import { Aside, FoldLine, NumberedText, Result, UserBlock, WidthContext, commandLine, exploreProgress, isTerminalAction, toolHeader, type Fold } from "./items.js"
+import { Aside, FoldLine, NumberedText, Result, UserBlock, WidthContext, exploreProgress, runsCommand, toolHeader, type Fold } from "./items.js"
 
 const REASONING_LINES = 8
 const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
@@ -56,19 +57,18 @@ function Blinking({ now }: { now: number }) {
 }
 
 function RunningCall({ call, now, russian }: { call: State["inflight"][number]; now: number; russian: boolean }) {
-  const { name, target, suffix } = toolHeader(call.action, call.args, russian)
+  const { name, target } = toolHeader(call.tool, russian)
   return (
     <Box marginTop={1}>
       <Blinking now={now} />
       <Text bold>{name}</Text>
       {target ? <Text>({clip(target, 100)})</Text> : null}
-      {suffix ? <Text color={cc.dim}>{suffix}</Text> : null}
     </Box>
   )
 }
 
 function RunningShell({ call, now, russian, label }: { call: State["inflight"][number]; now: number; russian: boolean; label: string }) {
-  const lines = commandLine(call.args).split("\n")
+  const lines = inputText(call.tool, "command").split("\n")
   const shown = lines.slice(0, COMMAND_LINES)
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -181,13 +181,13 @@ export function ClaudeLive({ state, held, queued, rows, effort, paused, pinned =
   const now = useNow(busy || state.inflight.length > 0, 120)
   const room = Math.max(4, rows - RESERVED_ROWS)
 
-  const calls = state.inflight.filter((call) => !isTerminalAction(call.action))
-  const shell = calls.findLast((call) => call.action === "run_shell") ?? null
+  const calls = state.inflight
+  const shell = calls.findLast((call) => runsCommand(call.tool)) ?? null
   const others = calls.filter((call) => call !== shell)
   const counts = addCounts(held?.counts ?? NONE, state.exploring)
   const grouped = counts.reads + counts.searches + counts.lists + counts.git > 0
   const waiting = state.exploreSteps.length > 0
-  const latestRead = state.exploringCalls.at(-1)?.target ?? ""
+  const latestRead = state.exploringCalls.at(-1)?.tool.target ?? ""
   const shells = held?.shells ?? 0
 
   const live = state.live
@@ -204,7 +204,7 @@ export function ClaudeLive({ state, held, queued, rows, effort, paused, pinned =
     <Box flexDirection="column">
       {folded && !running ? <FoldLine fold={{ counts, shells: held?.shells ?? 0, others: heldOthers }} /> : null}
       {waiting && !shell ? <Reading now={now} text={exploreProgress(addCounts(NONE, state.exploring), 0, russian)} target={latestRead} /> : null}
-      {shell ? <RunningShell call={shell} now={now} russian={russian} label={runningLabel(shell.note, russian)} /> : null}
+      {shell ? <RunningShell call={shell} now={now} russian={russian} label={runningLabel(shell.tool.purpose ?? "", russian)} /> : null}
       {others.map((call) => <RunningCall key={call.callId || call.step} call={call} now={now} russian={russian} />)}
       {state.aside ? <Aside text={state.aside.text} /> : null}
       {thought ? <Reasoning header={`Thought for ${formatSeconds(thought.seconds)}`} text={thought.text} /> : null}

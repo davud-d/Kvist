@@ -1,8 +1,10 @@
 import { Box, Text } from "ink"
-import type { ReactNode } from "react"
+import { useContext, type ReactNode } from "react"
 
 import { clip, formatSeconds, formatThought, lastLines } from "../../../format.js"
 import { exploreSummary, type Item } from "../../../state.js"
+import { toolLabel } from "../../../toolview.js"
+import { ViewContext } from "../../context.js"
 import { jobFailed, jobLabel, jobsCopy, jobTail } from "../../jobs.js"
 import { Markdown, renderInline } from "../../markdown.js"
 import { BAR, color, planStepColor } from "../../theme.js"
@@ -38,13 +40,14 @@ function InBatch({ index, children }: { index: number; children: ReactNode }) {
 }
 
 function Step({ item }: { item: Extract<Item, { kind: "step" }> }) {
+  const { russian } = useContext(ViewContext)
   const dot = planStepColor[item.planStep] ?? color.dim
   return (
     <Box flexDirection="column">
       <Text wrap="truncate-end">
         <Text color={dot}>● </Text>
-        <Text bold>{item.action}</Text>
-        {item.target ? <Text color={color.dim}>  {clip(item.target, 90)}</Text> : null}
+        <Text bold>{toolLabel(item.tool, russian === true)}</Text>
+        {item.tool.target ? <Text color={color.dim}>  {clip(item.tool.target, 90)}</Text> : null}
       </Text>
     </Box>
   )

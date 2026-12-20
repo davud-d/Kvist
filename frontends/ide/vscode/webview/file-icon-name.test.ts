@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionIconName, fileIconName } from './file-icon-name'
+import { kindIconName, fileIconName } from './file-icon-name'
 
 test('file icons resolve names, language extensions and Windows paths', () => {
   assert.equal(fileIconName('kernel/agent.py'), 'python')
@@ -12,8 +12,8 @@ test('file icons resolve names, language extensions and Windows paths', () => {
   assert.equal(fileIconName('unknown.custom'), '_file')
 })
 test('directory and terminal actions take priority over path suffixes', () => {
-  assert.equal(actionIconName('list_dir', 'folder.py'), '_folder_open')
-  assert.equal(actionIconName('run_shell', 'npm test'), 'bash')
-  assert.equal(actionIconName('search_code', '*.py'), 'search')
-  assert.equal(actionIconName('read_file', 'agent.py'), 'python')
+  assert.equal(kindIconName('list', 'folder.py'), '_folder_open')
+  assert.equal(kindIconName('terminal', 'npm test'), 'bash')
+  assert.equal(kindIconName('search', '*.py'), 'search')
+  assert.equal(kindIconName('read', 'agent.py'), 'python')
 })

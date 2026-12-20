@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "preact/hooks"
 
 import { diffLines, numberWidth, toLines, type DiffRow } from "../../../tui/ink/diff"
 import { clipLines, formatSeconds, formatThought, lastLines, outputLines } from "../../../tui/ink/format"
-import { actionTarget, exploreSummary, type ActionResult, type Item } from "../../../tui/ink/state"
+import type { ToolView } from "../../../tui/ink/protocol"
+import { exploreSummary, type ActionResult, type ExploredCall, type Item } from "../../../tui/ink/state"
+import { inputText, toolLabel, toolName } from "../../../tui/ink/toolview"
 import { post } from "./host"
 import { Icon } from "./icons"
 import { FileIcon } from "./file-icons"
@@ -11,7 +13,7 @@ import { turnSlice, turnToText } from "./export"
 import { classifyRun, worseOf, type Tone } from "./outcome"
 import { jobFailed, jobLabel, jobsCopy } from "./jobs"
 import { gistOf, jobOutcome } from "./jobText"
-import { verbOf } from "./verbs"
+import { useRussian } from "./lang"
 
 type ToolItem = Extract<Item, { kind: "tool" }>
 
@@ -20,12 +22,11 @@ const WRITE_LINES = 12
 const DIFF_ROWS = 30
 // How long a finished thought stays open before it folds itself away.
 const FOLD_AFTER_MS = 1400
-export const HIDDEN_STEPS = new Set(["final_answer", "report_to_user", "refuse"])
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "")
 
-// The action names are the core's vocabulary; a person reads what was done.
-export const FILE_SUBJECT = new Set(["read_file", "write_file", "append_file", "replace_in_file", "delete_file"])
+// The kinds of call whose target is a file.
+export const FILE_KINDS = new Set(["read", "write", "edit", "delete"])
 
 // The file name carries the meaning, so it leads and its folder recedes.
 function FilePath({ path, open }: { path: string; open?: number | null }) {
@@ -47,20 +48,19 @@ function FilePath({ path, open }: { path: string; open?: number | null }) {
   )
 }
 
-function Subject({ action, args, detail }: { action: string; args: Record<string, unknown>; detail: string }) {
-  if (FILE_SUBJECT.has(action) && text(args.path)) return <FilePath path={text(args.path)} open={null} />
-  if (action === "read_multiple_files" && Array.isArray(args.paths)) {
-    const paths = args.paths.map(String)
-    return <span class="file"><FileIcon path={paths[0]} /><span class="file-name">{paths[0]}</span><span class="file-dir">{paths.length > 1 ? ` and ${paths.length - 1} more` : ""}</span></span>
+function Subject({ tool, detail }: { tool: ToolView; detail: string }) {
+  const path = inputText(tool, "path")
+  if (FILE_KINDS.has(tool.kind) && path) return <FilePath path={path} open={null} />
+  const paths = tool.input?.paths
+  if (Array.isArray(paths) && paths.length > 0) {
+    const names = paths.map(String)
+    return <span class="file"><FileIcon path={names[0]} /><span class="file-name">{names[0]}</span><span class="file-dir">{names.length > 1 ? ` and ${names.length - 1} more` : ""}</span></span>
   }
-  if (action === "search_code" || action === "find_files") return <span class="query"><FileIcon action={action} />{detail}</span>
-  return <span class="file"><FileIcon action={action} path={detail} /><span class="file-name">{detail}</span></span>
+  if (tool.kind === "search") return <span class="query"><FileIcon kind={tool.kind} />{detail}</span>
+  return <span class="file"><FileIcon kind={tool.kind} path={detail} /><span class="file-name">{detail}</span></span>
 }
 
-export function commandLine(args: Record<string, unknown>): string {
-  const command = args.command
-  return Array.isArray(command) ? command.map(String).join(" ") : text(command)
-}
+export const commandLine = (tool: ToolView): string => inputText(tool, "command")
 
 function Node({ kind }: { kind: "ok" | "warn" | "bad" | "idle" | "run" }) {
   return (
@@ -140,14 +140,16 @@ function Head({ result, verb, path, children }: { result: ActionResult; verb: st
   )
 }
 
-function WriteCard({ item, verb, sign, kind }: { item: ToolItem; verb: string; sign: string; kind: CodeLine["kind"] }) {
-  const { result, args } = item
-  const path = result.path ?? text(args.path)
-  const content = text(args.content)
+function WriteCard({ item, sign, kind }: { item: ToolItem; sign: string; kind: CodeLine["kind"] }) {
+  const russian = useRussian()
+  const { result, tool } = item
+  const path = result.path ?? inputText(tool, "path")
+  // An edit with no old text appends its new text.
+  const content = inputText(tool, tool.kind === "edit" ? "new_text" : "content")
   const { lines, more } = fileLines(content, result.first_line ?? 1, sign, kind)
   return (
     <details class="work" open>
-      <Head result={result} verb={verb} path={path}>
+      <Head result={result} verb={toolName(tool, russian)} path={path}>
         {result.ok ? <span class="count">{toLines(content).length} lines</span> : null}
       </Head>
       {result.ok ? <CodeBlock lines={lines} more={more} /> : <Failure result={result} />}
@@ -156,20 +158,19 @@ function WriteCard({ item, verb, sign, kind }: { item: ToolItem; verb: string; s
 }
 
 function EditCard({ item }: { item: ToolItem }) {
-  const { result, args } = item
-  const path = result.path ?? text(args.path)
-  const rows = result.ok ? diffLines(text(args.old_text), text(args.new_text), result.first_line ?? 1) : []
+  const russian = useRussian()
+  const { result, tool } = item
+  const path = result.path ?? inputText(tool, "path")
+  const rows = result.ok ? diffLines(inputText(tool, "old_text"), inputText(tool, "new_text"), result.first_line ?? 1) : []
   const added = rows.filter((row) => row.kind === "add").length
   const removed = rows.filter((row) => row.kind === "del").length
   const { lines, more } = diffRows(rows)
-  const count = typeof args.count === "number" ? args.count : 1
   return (
     <details class="work" open>
-      <Head result={result} verb="Edited" path={path}>
+      <Head result={result} verb={toolName(tool, russian)} path={path}>
         {result.ok ? <span class="count"><span class="plus">+{added}</span> <span class="minus">−{removed}</span></span> : null}
       </Head>
       {result.ok ? <CodeBlock lines={lines} more={more} /> : <Failure result={result} />}
-      {result.ok && count > 1 ? <div class="summary">{result.summary}</div> : null}
     </details>
   )
 }
@@ -189,7 +190,7 @@ export function tailLines(value: string, count: number): { shown: string[]; earl
 }
 
 interface ShellProps {
-  args: Record<string, unknown>
+  command: string
   result: ActionResult | null
   // When the command started; 0 means it is not being watched live, so no ring.
   startedAt: number
@@ -198,7 +199,7 @@ interface ShellProps {
 
 // One component for the running and the finished command, so the ring that was
 // circling keeps its element and hands over to the finishing animation.
-export function ShellCard({ args, result, startedAt, live }: ShellProps) {
+export function ShellCard({ command, result, startedAt, live }: ShellProps) {
   const [phase, setPhase] = useState<RingPhase>("idle")
   const worst = useRef<Tone>("ok")
   const finished = result !== null
@@ -227,8 +228,8 @@ export function ShellCard({ args, result, startedAt, live }: ShellProps) {
       <Node kind={!result ? "run" : tone} />
       <div class={`term tone-${tone} ${phase === "idle" ? "" : `ring-${phase}`}`}>
         <div class="term-head">
-          <span class="prompt">{document.getElementById("root")?.dataset.layout === "workspace" ? <FileIcon action="run_shell" /> : "$"}</span>
-          <span class="term-cmd">{commandLine(args)}</span>
+          <span class="prompt">{document.getElementById("root")?.dataset.layout === "workspace" ? <FileIcon kind="terminal" /> : "$"}</span>
+          <span class="term-cmd">{command}</span>
           {code !== null ? <span class={`exit ${tone}`}>exit {code}</span> : null}
         </div>
         {shown.length > 0 ? (
@@ -273,7 +274,7 @@ function JobCard({ item }: { item: Extract<Item, { kind: "job" }> }) {
       <Node kind={failed ? "bad" : "ok"} />
       <div class={`term tone-${failed ? "bad" : "ok"}`}>
         <div class="term-head">
-          <span class="prompt">{document.getElementById("root")?.dataset.layout === "workspace" ? <FileIcon action="run_shell" /> : "$"}</span>
+          <span class="prompt">{document.getElementById("root")?.dataset.layout === "workspace" ? <FileIcon kind="terminal" /> : "$"}</span>
           <span class="term-cmd" title={item.command.join(" ")}>{jobLabel(item)}</span>
           <span class="exit">{copy.background}</span>
           <span class={`exit ${failed ? "bad" : ""}`}>{copy.ended(item.status, item.exitCode)} · {formatSeconds(item.seconds)}</span>
@@ -296,16 +297,17 @@ export function diffLineKind(line: string): string {
   return ""
 }
 
-function GitDiffCard({ item }: { item: ToolItem }) {
+function GitCard({ item }: { item: ToolItem }) {
+  const russian = useRussian()
   const { result } = item
   const { shown, more } = clipLines(outputLines(result.output), OUTPUT_LINES * 2)
-  const target = actionTarget(item.args)
+  const { target } = item.tool
   return (
     <details class="work" open={shown.length > 0}>
       <summary>
         <Node kind={result.ok ? "ok" : "bad"} />
-        <span class="prompt">{document.getElementById("root")?.dataset.layout === "workspace" ? <FileIcon action="run_shell" /> : "$"}</span>
-        <span class="target cmd">git diff{target ? ` ${target}` : ""}</span>
+        <span class="prompt">{document.getElementById("root")?.dataset.layout === "workspace" ? <FileIcon kind="terminal" /> : "$"}</span>
+        <span class="target cmd">{toolName(item.tool, russian)}{target ? ` ${target}` : ""}</span>
       </summary>
       {!result.ok ? <Failure result={result} /> : null}
       {result.ok && shown.length === 0 ? <div class="summary">No changes</div> : null}
@@ -319,19 +321,20 @@ function GitDiffCard({ item }: { item: ToolItem }) {
   )
 }
 
-const DETAIL_IS_SUMMARY = new Set(["web_search", "fetch_url"])
-
+// A web call's own line says what it found; every other call says what it touched.
 function LineCard({ item }: { item: ToolItem }) {
-  const { result, action, args } = item
-  const detail = DETAIL_IS_SUMMARY.has(action) ? result.summary : actionTarget(args)
-  const body = !result.ok ? <Failure result={result} /> : action === "delegate_task" ? <Output text={result.output} /> : null
+  const russian = useRussian()
+  const { result, tool } = item
+  const isWeb = tool.kind === "web"
+  const detail = isWeb ? result.summary : tool.target
+  const body = !result.ok ? <Failure result={result} /> : tool.kind === "handoff" ? <Output text={result.output} /> : null
   return (
     <details class="work" open={!result.ok}>
       <summary>
         <Node kind={result.ok ? "ok" : "bad"} />
-        <span class="verb">{verbOf(action)}</span>
-        <span class="grow"><Subject action={action} args={args} detail={detail} /></span>
-        {result.ok && !DETAIL_IS_SUMMARY.has(action) && result.summary ? <span class="count">{result.summary}</span> : null}
+        <span class="verb">{toolLabel(tool, russian)}</span>
+        <span class="grow"><Subject tool={tool} detail={detail} /></span>
+        {result.ok && !isWeb && result.summary ? <span class="count">{result.summary}</span> : null}
       </summary>
       {body}
     </details>
@@ -339,17 +342,15 @@ function LineCard({ item }: { item: ToolItem }) {
 }
 
 function Tool({ item }: { item: ToolItem }) {
-  switch (item.action) {
-    case "write_file":
-      return <WriteCard item={item} verb="Wrote" sign="" kind="plain" />
-    case "append_file":
-      return <WriteCard item={item} verb="Appended" sign="+" kind="add" />
-    case "replace_in_file":
-      return <EditCard item={item} />
-    case "run_shell":
-      return <ShellCard args={item.args} result={item.result} startedAt={0} live="" />
-    case "git_diff":
-      return <GitDiffCard item={item} />
+  switch (item.tool.kind) {
+    case "write":
+      return <WriteCard item={item} sign="" kind="plain" />
+    case "edit":
+      return item.tool.input?.old_text === undefined ? <WriteCard item={item} sign="+" kind="add" /> : <EditCard item={item} />
+    case "terminal":
+      return <ShellCard command={commandLine(item.tool)} result={item.result} startedAt={0} live="" />
+    case "git":
+      return <GitCard item={item} />
     default:
       return <LineCard item={item} />
   }
@@ -426,32 +427,31 @@ export function Thinking({ reasoning, since }: { reasoning: string; since: numbe
   )
 }
 
-export function Working({ label, target, action = "list_dir", hint = "" }: { label: string; target: string; action?: string; hint?: string }) {
+export function Working({ label, target, kind = "list", hint = "" }: { label: string; target: string; kind?: string; hint?: string }) {
   return (
     <div class="work live">
       <span class="node run" />
       <span class="verb">{label}</span>
-      {target ? <span class="file"><FileIcon action={action} path={target} /><span class="file-name">{target}</span></span> : null}
+      {target ? <span class="file"><FileIcon kind={kind} path={target} /><span class="file-name">{target}</span></span> : null}
       {hint ? <span class="live-hint">{hint}</span> : null}
     </div>
   )
 }
 
-// A label is "action  target", as the reducer builds it.
-function ExploredName({ label }: { label: string }) {
-  const [action = "", ...rest] = label.split(/\s{2,}/)
-  const target = rest.join("  ")
+function ExploredName({ call }: { call: ExploredCall }) {
+  const russian = useRussian()
+  const { tool } = call
   return (
     <>
-      <span class="verb">{verbOf(action)}</span>
-      {FILE_SUBJECT.has(action) && target ? <FilePath path={target} /> : <span class="file"><FileIcon action={action} path={target} /><span class="file-name">{target}</span></span>}
+      <span class="verb">{toolLabel(tool, russian)}</span>
+      {FILE_KINDS.has(tool.kind) && tool.target ? <FilePath path={tool.target} /> : <span class="file"><FileIcon kind={tool.kind} path={tool.target} /><span class="file-name">{tool.target}</span></span>}
     </>
   )
 }
 
 function Explored({ item }: { item: Extract<Item, { kind: "explored" }> }) {
-  const names = item.names ?? []
-  if (names.length === 0) {
+  const calls = item.calls ?? []
+  if (calls.length === 0) {
     return (
       <div class="work quiet">
         <Node kind="idle" />
@@ -466,7 +466,7 @@ function Explored({ item }: { item: Extract<Item, { kind: "explored" }> }) {
         <span>Explored {exploreSummary(item.counts)}</span>
         <span class="fold-chevron"><Icon name="chevron" size={14} /></span>
       </summary>
-      <ul class="names">{names.map((name, i) => <li key={i}><ExploredName label={name} /></li>)}</ul>
+      <ul class="names">{calls.map((call, i) => <li key={i}><ExploredName call={call} /></li>)}</ul>
     </details>
   )
 }
@@ -568,7 +568,7 @@ export function isInterim(items: readonly Item[], id: number): boolean {
   const start = items.findIndex((item) => item.id === id)
   for (const item of items.slice(start + 1)) {
     if (item.kind === "tool" || item.kind === "explored" || item.kind === "job") return true
-    if (item.kind === "step") return !HIDDEN_STEPS.has(item.action)
+    if (item.kind === "step") return true
     if (item.kind === "thought" || item.kind === "note" || item.kind === "aside" || item.kind === "say") continue
     return false
   }
@@ -576,12 +576,26 @@ export function isInterim(items: readonly Item[], id: number): boolean {
 }
 
 function Answer({ item, items }: { item: Extract<Item, { kind: "answer" }>; items: Item[] }) {
+  const russian = useRussian()
   return (
     <div class="answer-block">
       <Markdown text={item.text} />
       <div class="answer-actions">
-        <CopyMenu answerText={item.text.trim()} turnText={() => turnToText(turnSlice(items, item.id))} />
+        <CopyMenu answerText={item.text.trim()} turnText={() => turnToText(turnSlice(items, item.id), russian)} />
       </div>
+    </div>
+  )
+}
+
+// A call that never got a result (blocked, or the turn ended first).
+function StepLine({ item }: { item: Extract<Item, { kind: "step" }> }) {
+  const russian = useRussian()
+  const { tool } = item
+  return (
+    <div class="work quiet">
+      <Node kind="idle" />
+      <span class="verb">{toolLabel(tool, russian)}</span>
+      <span class="file"><FileIcon kind={tool.kind} path={tool.target} /><span class="file-name">{tool.target}</span></span>
     </div>
   )
 }
@@ -600,14 +614,7 @@ export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid:
         </div>
       )
     case "step":
-      if (HIDDEN_STEPS.has(item.action)) return null
-      return (
-        <div class="work quiet">
-          <Node kind="idle" />
-          <span class="verb">{verbOf(item.action)}</span>
-          <span class="file"><FileIcon action={item.action} path={item.target} /><span class="file-name">{item.target}</span></span>
-        </div>
-      )
+      return <StepLine item={item} />
     case "tool":
       // The later calls of one model response sit under the first as one group.
       return item.batchIndex > 0 ? <div class="in-batch"><Tool item={item} /></div> : <Tool item={item} />
@@ -626,7 +633,7 @@ export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid:
       return <div class={`note ${item.tone}`}>{item.text}</div>
     // A command the person typed after "!": the card a command of the model gets.
     case "shell":
-      return <ShellCard args={{ command: item.command }} result={item.result} startedAt={0} live="" />
+      return <ShellCard command={item.command} result={item.result} startedAt={0} live="" />
     case "job":
       return <JobCard item={item} />
     case "job_notice":

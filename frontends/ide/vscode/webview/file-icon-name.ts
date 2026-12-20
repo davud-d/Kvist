@@ -26,10 +26,11 @@ export function fileIconName(path: string): string {
   return extensions[name.split('.').at(-1) ?? ''] ?? '_file'
 }
 
-export function actionIconName(action: string, path: string): string {
-  if (['list_dir', 'list_tree'].includes(action)) return '_folder_open'
-  if (action === 'run_shell') return 'bash'
-  if (action === 'git_status' || action === 'git_diff') return 'git'
-  if (action === 'find_files' || action === 'search_code') return 'search'
+// The icon of a call by its kind (the core's public contract); anything with a path takes the file's own.
+export function kindIconName(kind: string, path: string): string {
+  if (kind === 'list') return '_folder_open'
+  if (kind === 'terminal') return 'bash'
+  if (kind === 'git') return 'git'
+  if (kind === 'search') return 'search'
   return fileIconName(path)
 }

@@ -6,13 +6,14 @@ import { createElement } from "react"
 
 import type { ActionResult, Item } from "../state.js"
 import { ToolCard } from "../ui/tools.js"
+import { toolOf } from "./fixtures/tool-view.mjs"
 
 type Tool = Extract<Item, { kind: "tool" }>
 
 const ok: ActionResult = { ok: true, summary: "", output: "", exit_code: null, path: null, first_line: null }
 
 function frame(action: string, args: Record<string, unknown>, result: Partial<ActionResult>): string {
-  const item: Tool = { id: 1, kind: "tool", step: 1, planStep: "edit", action, args, result: { ...ok, ...result } }
+  const item: Tool = { id: 1, kind: "tool", step: 1, planStep: "edit", tool: toolOf(action, args), result: { ...ok, ...result } }
   const out = render(createElement(ToolCard, { item })).lastFrame() ?? ""
   return out.replace(/\x1b\[[0-9;]*m/g, "")
 }
@@ -20,7 +21,7 @@ function frame(action: string, args: Record<string, unknown>, result: Partial<Ac
 test("write_file lists numbered lines and counts the rest", () => {
   const content = Array.from({ length: 20 }, (_, i) => `row${i + 1}`).join("\n")
   const out = frame("write_file", { path: "a.py", content }, { path: "a.py", first_line: 1 })
-  assert.match(out, /# Wrote a\.py/)
+  assert.match(out, /# Write file a\.py/)
   assert.match(out, /\b12 row12/)
   assert.doesNotMatch(out, /row13/)
   assert.match(out, /… 8 more lines/)
@@ -56,5 +57,5 @@ test("run_shell output is cut to 15 lines", () => {
 })
 
 test("web_search is one line with its summary", () => {
-  assert.match(frame("web_search", { query: "q" }, { summary: "5 results" }), /● web_search\s+5 results/)
+  assert.match(frame("web_search", { query: "q" }, { summary: "5 results" }), /● Web search\s+5 results/)
 })

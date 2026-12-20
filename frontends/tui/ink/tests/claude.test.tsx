@@ -24,6 +24,7 @@ import { pagerFrame, transcriptLines } from "../ui/skins/claude-code/pager.js"
 import { cc } from "../ui/skins/claude-code/palette.js"
 import { ONE_WORD_DONE, doneLine } from "../ui/skins/claude-code/verbs.js"
 import { applySkin } from "../ui/theme.js"
+import { presented, toolOf } from "./fixtures/tool-view.mjs"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
 const ok = { ok: true, summary: "Read 120 lines", output: "", exit_code: null, path: null, first_line: null }
@@ -39,7 +40,9 @@ function frame(element: ReactElement, columns = 100): string {
   return out
 }
 
-const tool = (action: string, args: Record<string, unknown>, result: Partial<typeof ok> = {}, step = 1): Item => ({ id: step, kind: "tool", step, planStep: "inspect", action, args, result: { ...ok, ...result }, batchIndex: 0 })
+const tool = (action: string, args: Record<string, unknown>, result: Partial<typeof ok> = {}, step = 1): Item => ({ id: step, kind: "tool", step, planStep: "inspect", tool: toolOf(action, args), result: { ...ok, ...result }, batchIndex: 0 })
+// A call of the skill Design, as the core describes it: the skill's own name rides along.
+const skillCall = (name: string, step: number): Item => ({ ...tool("web_search", {}, {}, step), tool: { kind: "skill", name: { en: name, ru: name }, target: "", skill: { en: "Design", ru: "Дизайн" }, input: {} } } as Item)
 const explored = (reads: number, id = 1): Item => ({ id, kind: "explored", counts: { reads, searches: 0, lists: 0, git: 0 }, names: [] })
 const shellItem = (id: number, command: string, result: Partial<typeof ok> = {}): Item => tool("run_shell", { command }, { output: "5", ...result }, id)
 
@@ -367,14 +370,14 @@ test("an aside is the agent's line with a grey '· summary' after it, as Space d
 
 test("a call is ● Name(target) with the result under ⎿, numbers in the summary bold", () => {
   const out = frame(createElement(ClaudeItemView, { item: tool("fetch_url", { url: "https://x.test" }, { summary: "Fetched 2 pages" }) }))
-  assert.match(out, /^● Fetch\(https:\/\/x\.test\)\n {2}⎿ {2}Fetched 2 pages$/m)
-  assert.deepEqual(toolHeader("run_shell", { command: ["npm", "test"], background: true }), { name: "Bash", target: "npm test", suffix: " (background)" })
+  assert.match(out, /^● Read web page\(https:\/\/x\.test\)\n {2}⎿ {2}Fetched 2 pages$/m)
+  assert.deepEqual(toolHeader(toolOf("run_shell", { command: ["npm", "test"], background: true }), false), { name: "Background command", target: "npm test" })
 })
 
 test("an edit counts the lines, numbers the rows and marks added and removed ones", () => {
   const edit = tool("replace_in_file", { path: "app.py", old_text: "def a():\n    return 1\n", new_text: "def a():\n    return 2\n" }, { path: "app.py", first_line: 4 })
   const out = frame(createElement(ClaudeItemView, { item: edit }))
-  assert.match(out, /● Update\(app\.py\)/)
+  assert.match(out, /● Edit\(app\.py\)/)
   assert.match(out, /⎿ {2}Added 1 line, removed 1 line/)
   assert.match(out, /^ {5} 4 {2}def a\(\):$/m)
   assert.match(out, /^ {5} 5 -    return 1$/m)
@@ -391,10 +394,10 @@ test("an edit's diff keeps its colours: red and green backgrounds across the row
 
 test("a failing command shows its exit code and output; a denied call says so", () => {
   const failing = frame(createElement(ClaudeItemView, { item: shellItem(1, "make", { ok: false, exit_code: 2, output: "boom\nline 2" }) }))
-  assert.match(failing, /● Bash\(make\)/)
+  assert.match(failing, /● Terminal\(make\)/)
   assert.match(failing, /⎿ {2}Error: Exit code 2/)
   assert.match(failing, /boom/)
-  const denied = frame(createElement(ViewContext.Provider, { value: { ...view, denied: new Set([3]) } }, createElement(ClaudeItemView, { item: { id: 3, kind: "step", step: 3, planStep: "edit", action: "run_shell", target: "rm x", note: "", batchIndex: 0 } })))
+  const denied = frame(createElement(ViewContext.Provider, { value: { ...view, denied: new Set([3]) } }, createElement(ClaudeItemView, { item: { id: 3, kind: "step", step: 3, planStep: "edit", tool: toolOf("run_shell", { command: "rm x" }), batchIndex: 0 } })))
   assert.match(denied, /⎿ {2}Denied/)
 })
 
@@ -654,9 +657,9 @@ test("thinking says so in the parentheses, with the effort", () => {
 
 test("a read in flight is 'Reading 1 file…' with the file under it, a shell call its command", () => {
   let state = running()
-  state = reduce(state, { type: "event", event: { type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type: "read_file", action_args: { path: "app.py" }, reasoning_seconds: 0, call_id: "c1", batch_id: "b" } })
+  state = reduce(state, { type: "event", event: presented({ type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type: "read_file", action_args: { path: "app.py" }, reasoning_seconds: 0, call_id: "c1", batch_id: "b" }) })
   assert.match(live(state), /Reading 1 file…\n {2}⎿ {2}app\.py/)
-  state = reduce(state, { type: "event", event: { type: "step", step: 2, plan_step: "inspect", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["python3", "app.py"] }, reasoning_seconds: 0, call_id: "c2", batch_id: "b", action_description: "Run app.py" } })
+  state = reduce(state, { type: "event", event: presented({ type: "step", step: 2, plan_step: "inspect", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["python3", "app.py"] }, reasoning_seconds: 0, call_id: "c2", batch_id: "b", action_description: "Run app.py" }) })
   const trailing = collapse(state.items).at(-1)
   const out = live(state, { held: trailing && "fold" in trailing ? trailing.fold : null })
   // Only the call that runs: its description and its command, not a count of the run so far.
@@ -674,7 +677,7 @@ test("a finished thought stays under 'Thought for 5s' until the model says a wor
   assert.match(live(state), /∴ Thought for 5s\n {2}Check the tests first\./)
   const after = reduce(state, { type: "event", event: { type: "stream_chunk", stream_id: "s", text: "Here" } })
   assert.doesNotMatch(live(after), /Thought for/)
-  const called = reduce(state, { type: "event", event: { type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["ls"] }, reasoning_seconds: 0, call_id: "c1", batch_id: "b", action_description: "List files" } })
+  const called = reduce(state, { type: "event", event: presented({ type: "step", step: 1, plan_step: "inspect", thought: "", user_message: "", action_type: "run_shell", action_args: { command: ["ls"] }, reasoning_seconds: 0, call_id: "c1", batch_id: "b", action_description: "List files" }) })
   assert.doesNotMatch(live(called), /Thought for/)
 })
 
@@ -682,8 +685,8 @@ test("everything but file edits and helpers folds into one line: shell commands,
   const items: Item[] = [
     explored(2, 1),
     shellItem(2, "ls"),
-    tool("skills", { op: "attach", skill: "design" }, {}, 3),
-    tool("skills", { op: "read", skill: "design", reference: "a.md" }, {}, 3),
+    skillCall("Open page", 3),
+    skillCall("Take screenshot", 3),
     tool("web_search", { query: "ink" }, {}, 4),
     shellItem(5, "pwd"),
     tool("replace_in_file", { path: "app.py" }, {}, 6),
@@ -692,7 +695,7 @@ test("everything but file edits and helpers folds into one line: shell commands,
   assert.equal(entries.length, 2)
   const first = entries[0]!
   assert.ok("fold" in first)
-  assert.equal(exploreLine(first.fold.counts, first.fold.shells, false, first.fold.others), "Read 2 files, ran 2 shell commands, called design ×2, searched the web 1 time")
+  assert.equal(exploreLine(first.fold.counts, first.fold.shells, false, first.fold.others), "Read 2 files, ran 2 shell commands, called Design ×2, searched the web 1 time")
   assert.ok("item" in entries[1]!)
 })
 
@@ -719,7 +722,7 @@ test("a long-running turn keeps the live part short: tool calls in flight are on
 test("the detailed transcript lists every call on its own, announces the answer and closes with the hint row", () => {
   const items: Item[] = [
     { id: 1, kind: "user", text: "read it" },
-    { id: 2, kind: "explored", counts: { reads: 1, searches: 0, lists: 0, git: 0 }, names: ["read_file  app.py"], calls: [{ callId: "c", step: 1, action: "read_file", target: "app.py", summary: "Read 10 lines" }] },
+    { id: 2, kind: "explored", counts: { reads: 1, searches: 0, lists: 0, git: 0 }, names: ["Read file app.py"], calls: [{ callId: "c", step: 1, tool: toolOf("read_file", { path: "app.py" }), summary: "Read 10 lines" }] },
     shellItem(3, "python3 app.py"),
     { id: 4, kind: "thought", seconds: 2, text: "thinking it over" },
     { id: 5, kind: "answer", text: "All **good**", done: true },
@@ -727,8 +730,8 @@ test("the detailed transcript lists every call on its own, announces the answer 
   ]
   const lines = transcriptLines(items, view, { info: view.info }, 80).map(plain)
   const text = lines.join("\n")
-  assert.match(text, /● Read\(\/work\/project\/app\.py\)\n {2}⎿ {2}Read 10 lines/)
-  assert.match(text, /● Bash\(python3 app\.py\)\n {2}⎿ {2}5/)
+  assert.match(text, /● Read file\(\/work\/project\/app\.py\)\n {2}⎿ {2}Read 10 lines/)
+  assert.match(text, /● Terminal\(python3 app\.py\)\n {2}⎿ {2}5/)
   assert.match(text, /thinking it over/)
   assert.match(text, / {10,}03:18 AM sonnet\n● All good/)
   const shown = pagerFrame(lines, 0, 10, 80, false)
@@ -753,4 +756,9 @@ test("full screen: a short transcript sits at the top and the input is pinned to
 test("a paragraph keeps its line breaks; a list item's next line goes on with the item", () => {
   assert.deepEqual(markdownRows("1\n2\n3", 40).map(rowString), ["1", "2", "3"])
   assert.deepEqual(markdownRows("- one\n  more", 40).map(rowString), ["- one more"])
+})
+
+test("a skill call reads 'skill · name' and then what it touches", () => {
+  const item: Item = { ...tool("web_search", {}), tool: { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, target: "https://x.org", skill: { en: "Browser", ru: "Браузер" }, input: {} } } as Item
+  assert.match(frame(createElement(ClaudeItemView, { item })), /● Browser · Open page\(https:\/\/x\.org\)/)
 })

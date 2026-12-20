@@ -8,7 +8,9 @@ import { createContext, useContext, type ReactNode } from "react"
 import { diffLines, toLines } from "../../../diff.js"
 import { clip, clipLines, formatSeconds, outputLines } from "../../../format.js"
 import { isShell } from "../../../shell.js"
-import { actionTarget, type ActionResult, type ExploreCounts, type Item, type State } from "../../../state.js"
+import { type ActionResult, type ExploreCounts, type Item, type State } from "../../../state.js"
+import type { ToolView as ToolInfo } from "../../../protocol.js"
+import { inputText, toolLabel } from "../../../toolview.js"
 import { ViewContext } from "../../context.js"
 import { jobFailed, jobLabel, jobsCopy, jobTail } from "../../jobs.js"
 import { DiffRows, diffSummary } from "./diff.js"
@@ -30,45 +32,18 @@ const JOB_LINES = 3
 const JOB_LINES_DETAILED = 12
 // "  ⎿  ": the body of a result starts this many cells in.
 const RESULT_INDENT = 5
-// Claude Code's own rewording of what Kvist's actions are.
-const TOOL_NAMES: Record<string, string> = {
-  read_file: "Read",
-  read_multiple_files: "Read",
-  write_file: "Write",
-  append_file: "Update",
-  replace_in_file: "Update",
-  delete_file: "Delete",
-  list_dir: "List",
-  list_tree: "List",
-  find_files: "Search",
-  search_code: "Search",
-  git_status: "Bash",
-  git_diff: "Bash",
-  run_shell: "Bash",
-  web_search: "Web Search",
-  fetch_url: "Fetch",
-  delegate_task: "Task",
-  job_output: "Job output",
-  job_stop: "Stop job",
-}
-const FILE_TARGETS = new Set(["read_file", "write_file", "append_file", "replace_in_file", "delete_file"])
-const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user"])
+// The kinds of call whose target is a file: it opens when the terminal knows hyperlinks.
+const FILE_KINDS = new Set(["read", "write", "edit", "delete"])
+// Calls that stay a line of their own: a changed file shows its diff, a helper is work of its own.
+const UNFOLDED_KINDS = new Set(["write", "edit", "delete", "handoff"])
 
-export const str = (value: unknown): string => (typeof value === "string" ? value : "")
-
-export function commandLine(args: Record<string, unknown>): string {
-  const command = args.command
-  return Array.isArray(command) ? command.map(String).join(" ") : str(command)
+// A command that runs in the background says so in its name ("Background command"), so nothing is added.
+export function toolHeader(tool: ToolInfo, russian = false): { name: string; target: string } {
+  return { name: toolLabel(tool, russian), target: tool.target }
 }
 
-// `suffix` follows the closing parenthesis: a command that runs in the background says so there.
-export function toolHeader(action: string, args: Record<string, unknown>, russian = false): { name: string; target: string; suffix: string } {
-  const name = TOOL_NAMES[action] ?? action
-  if (action === "run_shell") return { name, target: commandLine(args), suffix: args.background === true ? ` (${jobsCopy(russian).background})` : "" }
-  if (action === "git_status") return { name, target: "git status", suffix: "" }
-  if (action === "git_diff") return { name, target: `git diff ${actionTarget(args)}`.trim(), suffix: "" }
-  return { name, target: actionTarget(args), suffix: "" }
-}
+// A call that runs a shell command, as opposed to the other calls about background jobs.
+export const runsCommand = (tool: ToolInfo): boolean => tool.kind === "terminal" && tool.input?.command !== undefined
 
 // A path that opens the file when the terminal knows hyperlinks (OSC 8).
 export function fileLink(path: string, workspace: string, label = path): string {
@@ -94,10 +69,10 @@ function pluralRu(count: number, one: string, few: string, many: string): string
 function otherParts(others: Readonly<Record<string, number>>): string[] {
   let rest = 0
   const parts: string[] = []
-  for (const [action, count] of Object.entries(others)) {
-    if (action.startsWith("skill:")) parts.push(`called ${action.slice("skill:".length)} ×${count}`)
-    else if (action === "web_search") parts.push(`searched the web ${plural(count, "time", "times")}`)
-    else if (action === "fetch_url") parts.push(`fetched ${plural(count, "page", "pages")}`)
+  for (const [key, count] of Object.entries(others)) {
+    if (key.startsWith("skill:")) parts.push(`called ${key.slice("skill:".length)} ×${count}`)
+    else if (key === "web:search") parts.push(`searched the web ${plural(count, "time", "times")}`)
+    else if (key === "web:fetch") parts.push(`fetched ${plural(count, "page", "pages")}`)
     else rest += count
   }
   if (rest > 0) parts.push(`made ${plural(rest, "other call", "other calls")}`)
@@ -225,11 +200,11 @@ function ShellResult({ result, limit, russian }: { result: ActionResult; limit: 
 }
 
 function FileResult({ item, width, russian }: { item: ToolItem; width: number; russian: boolean }) {
-  const { result, args } = item
-  const path = result.path ?? str(args.path)
+  const { result, tool } = item
+  const path = result.path ?? inputText(tool, "path")
   const first = result.first_line ?? 1
-  if (item.action === "replace_in_file") {
-    const rows = diffLines(str(args.old_text), str(args.new_text), first)
+  if (tool.kind === "edit" && tool.input?.old_text !== undefined) {
+    const rows = diffLines(inputText(tool, "old_text"), inputText(tool, "new_text"), first)
     const added = rows.filter((row) => row.kind === "add").length
     const removed = rows.filter((row) => row.kind === "del").length
     return (
@@ -239,9 +214,9 @@ function FileResult({ item, width, russian }: { item: ToolItem; width: number; r
       </>
     )
   }
-  const content = str(args.content)
-  const lines = toLines(content)
-  const appended = item.action === "append_file"
+  // An edit without old text appends its new text; a write creates the file from its content.
+  const appended = tool.kind === "edit"
+  const lines = toLines(inputText(tool, appended ? "new_text" : "content"))
   const rows = lines.map((text, index) => ({ kind: "add" as const, text, oldNo: null, newNo: first + index }))
   return (
     <>
@@ -266,28 +241,27 @@ function Plain({ result, tone }: { result: ActionResult; tone?: string }) {
 function ToolBody({ item, detailed, width, denied, russian }: { item: ToolItem; detailed: boolean; width: number; denied: boolean; russian: boolean }) {
   const { result } = item
   if (denied) return <Result><Text color={cc.dim}>{russian ? "Отклонено" : "Denied"}</Text></Result>
-  if (item.action === "run_shell") return <ShellResult result={result} limit={detailed ? DETAILED_LINES : FOLDED_LINES} russian={russian} />
+  if (item.tool.kind === "terminal") return <ShellResult result={result} limit={detailed ? DETAILED_LINES : FOLDED_LINES} russian={russian} />
   if (!result.ok) return <Result><Text color={cc.err} wrap="truncate-end">{result.summary}</Text></Result>
-  switch (item.action) {
-    case "write_file":
-    case "append_file":
-    case "replace_in_file":
+  switch (item.tool.kind) {
+    case "write":
+    case "edit":
       return <FileResult item={item} width={width} russian={russian} />
-    case "git_diff":
+    case "git":
       return (
         <Result>
           {result.output.trim() ? <OutputLines text={result.output} limit={detailed ? DETAILED_LINES : FOLDED_LINES} /> : <Text color={cc.dim}>(No changes)</Text>}
         </Result>
       )
-    case "delegate_task":
+    case "handoff":
       return <Result>{result.output.trim() ? <OutputLines text={result.output} tone={cc.dim} limit={detailed ? DETAILED_LINES : FOLDED_LINES} /> : <Text color={cc.dim}>{result.summary}</Text>}</Result>
     default:
       return <Plain result={result} />
   }
 }
 
-function Target({ action, target, workspace, detailed }: { action: string; target: string; workspace: string; detailed: boolean }) {
-  if (!FILE_TARGETS.has(action) || !target) return <>{clip(target, 100)}</>
+function Target({ kind, target, workspace, detailed }: { kind: string; target: string; workspace: string; detailed: boolean }) {
+  if (!FILE_KINDS.has(kind) || !target) return <>{clip(target, 100)}</>
   const absolute = target.startsWith("/") ? target : `${workspace.replace(/\/$/, "")}/${target}`
   return <>{fileLink(target, workspace, detailed ? absolute : target)}</>
 }
@@ -295,11 +269,11 @@ function Target({ action, target, workspace, detailed }: { action: string; targe
 export function ToolView({ item, detailed = false }: { item: ToolItem; detailed?: boolean }) {
   const { workspace, russian, denied } = useContext(ViewContext)
   const width = useContext(WidthContext)
-  const { name, target, suffix } = toolHeader(item.action, item.args, russian === true)
+  const { name, target } = toolHeader(item.tool, russian === true)
   const wasDenied = denied?.has(item.step) === true || /denied by (the )?user|declined by (the )?user|отклонен/i.test(item.result.summary)
-  const failed = !item.result.ok || (item.action === "run_shell" && (item.result.exit_code ?? 0) !== 0)
+  const failed = !item.result.ok || (item.tool.kind === "terminal" && (item.result.exit_code ?? 0) !== 0)
   return (
-    <Call tone={failed || wasDenied ? (wasDenied ? cc.dim : cc.err) : cc.ok} name={name} target={target ? <Target action={item.action} target={target} workspace={workspace} detailed={detailed} /> : ""} extra={suffix ? <Text color={cc.dim}>{suffix}</Text> : undefined}>
+    <Call tone={failed || wasDenied ? (wasDenied ? cc.dim : cc.err) : cc.ok} name={name} target={target ? <Target kind={item.tool.kind} target={target} workspace={workspace} detailed={detailed} /> : ""}>
       <ToolBody item={item} detailed={detailed} width={width} denied={wasDenied} russian={russian === true} />
     </Call>
   )
@@ -453,9 +427,7 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
     case "plan":
       return <Said text={`**${item.russian ? "Предложенный план" : "Proposed plan"}**\n\n${item.markdown}`} />
     case "step": {
-      // The answer itself follows; a "final_answer" call line would only repeat it.
-      if (TERMINAL_ACTIONS.has(item.action)) return null
-      const { name, target } = toolHeader(item.action, { path: item.target })
+      const { name, target } = toolHeader(item.tool, russian === true)
       const wasDenied = denied?.has(item.step) === true
       return (
         <Call tone={cc.dim} name={name} target={clip(target, 100)}>
@@ -501,15 +473,15 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
 
 // The transcript view of a group of reads: each call on its own, with its result line.
 function ExploredCalls({ item }: { item: Extract<Item, { kind: "explored" }> }) {
-  const { workspace } = useContext(ViewContext)
+  const { workspace, russian } = useContext(ViewContext)
   const calls = item.calls ?? []
   if (calls.length === 0) return <FoldLine fold={{ counts: item.counts, shells: 0 }} />
   return (
     <>
       {calls.map((call, index) => {
-        const { name, target } = toolHeader(call.action, { path: call.target, pattern: call.target })
+        const { name, target } = toolHeader(call.tool, russian === true)
         return (
-          <Call key={index} tone={cc.ok} name={name} target={target ? <Target action={call.action} target={target} workspace={workspace} detailed /> : ""}>
+          <Call key={index} tone={cc.ok} name={name} target={target ? <Target kind={call.tool.kind} target={target} workspace={workspace} detailed /> : ""}>
             {call.summary ? <Result><NumberedText text={call.summary} /></Result> : null}
           </Call>
         )
@@ -527,25 +499,20 @@ export interface Fold {
   others?: Readonly<Record<string, number>>
 }
 
-// Calls that stay a line of their own: a changed file shows its diff, a helper is work of its own.
-const UNFOLDED_ACTIONS = new Set(["write_file", "append_file", "replace_in_file", "delete_file", "delegate_task"])
-
 export type Entry = { key: number; item: Item } | { key: number; fold: Fold }
 
 // A shell command that succeeded, or a run of reads: what the person needs to know is that they
 // happened, and ctrl+o shows the detail. A failed command is never folded away.
 function quiet(item: Item): boolean {
   if (item.kind === "explored") return true
-  if (item.kind !== "tool" || UNFOLDED_ACTIONS.has(item.action) || TERMINAL_ACTIONS.has(item.action)) return false
-  return item.result.ok && (item.action !== "run_shell" || (item.result.exit_code ?? 0) === 0)
+  if (item.kind !== "tool" || UNFOLDED_KINDS.has(item.tool.kind)) return false
+  return item.result.ok && (item.tool.kind !== "terminal" || (item.result.exit_code ?? 0) === 0)
 }
 
-// Items that add nothing between two folded ones: reasoning is not printed, a hidden debug note or a terminal
-// step draws nothing. Left in place they would split one run into a line per call.
+// Items that add nothing between two folded ones: reasoning is not printed, a hidden debug note draws nothing. Left in place they would split one run into a line per call.
 function inconsequential(item: Item, showDebug: boolean): boolean {
   if (item.kind === "thought") return true
-  if (item.kind === "note") return item.tone === "debug" && !showDebug
-  return item.kind === "step" && TERMINAL_ACTIONS.has(item.action)
+  return item.kind === "note" && item.tone === "debug" && !showDebug
 }
 
 function quietRunEnd(items: readonly Item[], start: number, showDebug: boolean): number {
@@ -585,10 +552,9 @@ export function collapse(items: readonly Item[], showDebug = false): Entry[] {
     let shells = 0
     for (const item of run) {
       if (item.kind !== "tool") continue
-      if (item.action === "run_shell") shells++
+      if (item.tool.kind === "terminal") shells++
       else {
-        // A skill counts under its own id: "called design ×2".
-        const key = item.action === "skills" ? `skill:${str(item.args.skill) || str(item.args.op) || "skills"}` : item.action
+        const key = foldKey(item.tool)
         others[key] = (others[key] ?? 0) + 1
       }
     }
@@ -597,8 +563,11 @@ export function collapse(items: readonly Item[], showDebug = false): Entry[] {
   return entries
 }
 
-export function isTerminalAction(action: string): boolean {
-  return TERMINAL_ACTIONS.has(action)
+// What a folded call is counted under: a skill by its own name ("called design ×2"), a web call by what it did.
+function foldKey(tool: ToolInfo): string {
+  if (tool.kind === "skill") return `skill:${tool.skill?.en || tool.target || tool.name.en}`
+  if (tool.kind === "web") return tool.input?.url !== undefined ? "web:fetch" : "web:search"
+  return tool.kind
 }
 
 export type { State }

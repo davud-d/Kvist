@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { ActionResult, Item } from "../../../tui/ink/state"
+import { toolOf } from "../../../tui/ink/tests/fixtures/tool-view.mjs"
 import { answerToText, turnSlice, turnToText } from "./export"
 
 let nextId = 1
@@ -23,8 +24,7 @@ const tool = (action: string, args: Record<string, unknown>, res: Partial<Action
   kind: "tool",
   step: 1,
   planStep: "edit",
-  action,
-  args,
+  tool: toolOf(action, args),
   result: result(res),
 })
 
@@ -63,7 +63,7 @@ test("turnToText renders the request, a write, and the answer as readable markdo
   ]
   const text = turnToText(items)
   assert.match(text, /\*\*You:\*\* add a helper/)
-  assert.match(text, /\*\*Wrote `a\.py`\*\*/)
+  assert.match(text, /\*\*Write file `a\.py`\*\*/)
   assert.match(text, /```diff\nx = 1\n```/)
   assert.match(text, /Done\.$/)
 })
@@ -126,4 +126,16 @@ test("turnToText writes a finished background job as a fenced command with its e
   assert.match(text, /\$ npm run dev \(background\)\nready/)
   assert.match(text, /\nstopped$/)
   assert.doesNotMatch(text, /printed ready/)
+})
+
+test("turnToText names a call in the language of the turn, a skill's by its own name first", () => {
+  const skill = { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, target: "https://x.org", skill: { en: "Browser", ru: "Браузер" }, input: {} }
+  const call = { ...tool("web_search", {}), tool: skill } as Item
+  assert.match(turnToText([call]), /^Browser · Open page https:\/\/x\.org/)
+  assert.match(turnToText([call], true), /^Браузер · Открытие страницы https:\/\/x\.org/)
+})
+
+test("a step without a result still reads as the call that was made", () => {
+  const step = { id: id(), kind: "step", step: 1, planStep: "", tool: toolOf("read_file", { path: "a.py" }), batchIndex: 0 } as Item
+  assert.equal(turnToText([step]), "Read file a.py (no result)")
 })

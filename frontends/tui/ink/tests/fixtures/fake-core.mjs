@@ -2,11 +2,13 @@
 import fs from "node:fs"
 import readline from "node:readline"
 
+import { presented } from "./tool-view.mjs"
+
 // Stands in for the translation half of the core's bilingual messages, written
 // with escapes so no Russian text lives in this file.
 const TR = "\u043f\u0435\u0440\u0435\u0432\u043e\u0434"
 
-const out = (event) => process.stdout.write(JSON.stringify(event) + "\n")
+const out = (event) => process.stdout.write(JSON.stringify(presented(event)) + "\n")
 const args = process.argv.slice(2)
 
 if (args.includes("--session-op")) {
@@ -35,7 +37,6 @@ if (process.env.FAKE_MANIFEST) {
     providers: [{ value: "fake", label: "Fake Provider" }, { value: "other", label: "Other Provider" }],
     model_roles: ["fast", "smart"],
     default_models: {},
-    action_types: [],
     // What the real core lists: the commands it carries out say so (`via`), the launcher's are marked, a classic-only one has none.
     slash_commands: [
       ...["memory", "permissions", "resume", "doctor", "update", "provider", "web-search-provider", "change-api", "strime", "full-reset", "del-provider", "style", "context", "changes", "export", "verbose", "settings-api", "machines", "remote", "council", "best-of"]

@@ -1,9 +1,10 @@
 import { routeOf } from "./commands.js"
 import { clipText, englishOnly } from "./format.js"
-import type { CoreEvent, InputRequest, JournalEvent } from "./protocol.js"
+import type { CoreEvent, InputRequest, JournalEvent, ToolView } from "./protocol.js"
 import type { RemoteLink } from "./remote.js"
+import { inputText, toolLine } from "./toolview.js"
 
-export type ActionResult = Omit<Extract<CoreEvent, { type: "action_result" }>, "type" | "step" | "action_type">
+export type ActionResult = Omit<Extract<CoreEvent, { type: "action_result" }>, "type" | "step" | "tool">
 
 export type Tone = "info" | "warn" | "error" | "debug"
 
@@ -15,8 +16,8 @@ export type Item =
   | { id: number; kind: "plan"; markdown: string; russian: boolean }
   // batchIndex: the call's place in its model response (0 = the first call), so a UI can
   // show the calls of one response as a group.
-  | { id: number; kind: "step"; step: number; planStep: string; action: string; target: string; note: string; batchIndex: number }
-  | { id: number; kind: "tool"; step: number; planStep: string; action: string; args: Record<string, unknown>; result: ActionResult; batchIndex: number }
+  | { id: number; kind: "step"; step: number; planStep: string; tool: ToolView; batchIndex: number }
+  | { id: number; kind: "tool"; step: number; planStep: string; tool: ToolView; result: ActionResult; batchIndex: number }
   | { id: number; kind: "thought"; seconds: number; text: string }
   // `calls` keeps each read-only call with its own result line, for a view that lists them one by one.
   | { id: number; kind: "explored"; counts: ExploreCounts; names: string[]; calls?: ExploredCall[] }
@@ -58,8 +59,7 @@ export type JobView = {
 export interface ExploredCall {
   callId: string
   step: number
-  action: string
-  target: string
+  tool: ToolView
   summary: string
 }
 
@@ -78,9 +78,7 @@ export interface Inflight {
   step: number
   callId: string
   planStep: string
-  action: string
-  args: Record<string, unknown>
-  note: string
+  tool: ToolView
   batchIndex: number
   // When the call started, for "Running … · 25s".
   at: number
@@ -90,8 +88,7 @@ export interface Inflight {
 // the step that follows takes it off this list. Only for a UI to say how far the response has got.
 export interface Queued {
   callId: string
-  action: string
-  target: string
+  tool: ToolView
 }
 
 // A read-only step that may still fail; its result arrives after it, possibly
@@ -249,28 +246,12 @@ export function initialState(effort = "", banner = false): State {
   }
 }
 
-const TARGET_KEYS = ["path", "command", "query", "pattern", "url", "dir", "directory", "job_id"] as const
-
-// The one argument that says what an action is about, shown next to its name.
-export function actionTarget(args: Record<string, unknown>): string {
-  for (const key of TARGET_KEYS) {
-    const value = args[key]
-    if (typeof value === "string" && value) return value
-    if (Array.isArray(value) && value.length) return value.join(" ")
-  }
-  const paths = args.paths
-  if (Array.isArray(paths) && paths.length) return paths.map(String).join(", ")
-  return ""
-}
-
+// The kinds of call that only look: a run of them folds into one "explored" group. A git call is not one:
+// the core's view does not tell a diff from a status, and a diff's output is worth a card.
 const EXPLORE_KIND: Record<string, keyof ExploreCounts> = {
-  read_file: "reads",
-  read_multiple_files: "reads",
-  search_code: "searches",
-  find_files: "searches",
-  list_dir: "lists",
-  list_tree: "lists",
-  git_status: "git",
+  read: "reads",
+  search: "searches",
+  list: "lists",
 }
 
 const EXPLORE_WORDS: readonly [keyof ExploreCounts, string, string][] = [
@@ -286,8 +267,9 @@ export function exploreSummary(counts: ExploreCounts): string {
     .join(", ")
 }
 
-function exploreWeight(kind: keyof ExploreCounts, args: Record<string, unknown>): number {
-  return kind === "reads" && Array.isArray(args.paths) && args.paths.length ? args.paths.length : 1
+function exploreWeight(kind: keyof ExploreCounts, tool: ToolView): number {
+  const paths = tool.input?.paths
+  return kind === "reads" && Array.isArray(paths) && paths.length ? paths.length : 1
 }
 
 function explore(state: State, kind: keyof ExploreCounts, weight: number, label: string, call: ExploredCall): State {
@@ -322,9 +304,7 @@ function commitInflight(state: State): State {
     kind: "step",
     step: call.step,
     planStep: call.planStep,
-    action: call.action,
-    target: actionTarget(call.args),
-    note: call.note,
+    tool: call.tool,
     batchIndex: call.batchIndex,
   }))
   if (!items.length) return state
@@ -393,7 +373,7 @@ function onActionResult(state: State, event: Extract<CoreEvent, { type: "action_
     // The other calls of the response may still be running: only the read group
     // before this card settles, never they.
     const done = flushExploring({ ...state, inflight: state.inflight.filter((waiting) => waiting !== call) })
-    return append(done, (id) => ({ id, kind: "tool", step: call.step, planStep: call.planStep, action: call.action, args: call.args, result, batchIndex: call.batchIndex }))
+    return append(done, (id) => ({ id, kind: "tool", step: call.step, planStep: call.planStep, tool: call.tool, result, batchIndex: call.batchIndex }))
   }
   const read = state.exploreSteps.find((waiting) => answers(waiting, event))
   if (!read) return state
@@ -614,18 +594,17 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       return event.role ? { ...state, info: { ...state.info, routedRole: event.role } } : state
     case "call_begin": {
       if (!event.call_id || state.queued.some((call) => call.callId === event.call_id)) return state
-      const target = event.path || event.description
-      return { ...state, queued: [...state.queued, { callId: event.call_id, action: event.tool, target }] }
+      return { ...state, queued: [...state.queued, { callId: event.call_id, tool: event.tool }] }
     }
     case "step": {
       // The person's own command is no call of the model: it gets no card, only its output under their line.
       if (isTypedShell(event.call_id)) {
-        const command = typeof event.action_args?.command === "string" ? event.action_args.command : ""
+        const command = event.tool ? inputText(event.tool, "command") : ""
         return { ...state, shell: { callId: event.call_id ?? "", command, output: "" } }
       }
       state = withoutQueued(state, event.call_id)
-      const args = event.action_args ?? {}
-      const kind = EXPLORE_KIND[event.action_type]
+      const tool = event.tool
+      const kind = tool ? EXPLORE_KIND[tool.kind] : undefined
       const seconds = event.reasoning_seconds || 0
       const text = (event.thought ?? "").trim()
       const callId = event.call_id ?? ""
@@ -650,16 +629,18 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       const said = event.user_message.trim()
       const words = said && said !== lastSaidText(withThought) ? said : ""
       const next = words ? push(withThought, (id) => ({ id, kind: "say", text: words })) : withThought
+      // The model's words alone: shown above, no card to draw.
+      if (!tool) return { ...next, batch, justReasoned: false }
       if (kind) {
-        const weight = exploreWeight(kind, args)
-        const label = `${event.action_type}  ${actionTarget(args)}`.trim()
+        const weight = exploreWeight(kind, tool)
+        const label = toolLine(tool, requestIsRussian(state))
         const read: ExploreStep = { step: event.step, callId, kind, weight, label }
-        const call: ExploredCall = { callId, step: event.step, action: event.action_type, target: actionTarget(args), summary: "" }
+        const call: ExploredCall = { callId, step: event.step, tool, summary: "" }
         return { ...explore(next, kind, weight, label, call), exploreSteps: [...next.exploreSteps, read], batch, justReasoned: false }
       }
       // A writing call runs alone, so the read group before it is complete.
       const flushed = flushExploring(next)
-      const call: Inflight = { step: event.step, callId, planStep: event.plan_step, action: event.action_type, args, note: event.action_description ?? "", batchIndex, at: now }
+      const call: Inflight = { step: event.step, callId, planStep: event.plan_step, tool, batchIndex, at: now }
       return { ...flushed, inflight: [...flushed.inflight, call], batch, justReasoned: false }
     }
     case "action_output":

@@ -15,7 +15,7 @@ import type { Starters } from "../starters.js"
 import { ClaudePrompt } from "./skins/claude-code/dialogs.js"
 import { ClaudeFooter, NoticeLine, nextMode, modeOf, type Mode } from "./skins/claude-code/chrome.js"
 import { ClaudeScreen } from "./skins/claude-code/screen.js"
-import { ClaudeItemView, FoldLine, WidthContext, collapse, isTerminalAction, type Entry } from "./skins/claude-code/items.js"
+import { ClaudeItemView, FoldLine, WidthContext, collapse, type Entry } from "./skins/claude-code/items.js"
 import { ClaudeLive, ClaudeLiveBottom } from "./skins/claude-code/live.js"
 import { Pager, transcriptLines } from "./skins/claude-code/pager.js"
 import { useWindowSize } from "./window-size.js"
@@ -555,7 +555,7 @@ export function App(props: AppProps) {
           request={state.pending}
           onAnswer={answer}
           onMode={(next) => setWantedMode(next)}
-          description={state.inflight.at(-1)?.note}
+          description={state.inflight.at(-1)?.tool.purpose}
           russian={russian}
         />
       </>
@@ -703,5 +703,5 @@ function printed(entry: Entry, showDebug: boolean): boolean {
   const { item } = entry
   if (item.kind === "thought") return false
   if (item.kind === "note") return item.skill !== true && (item.tone !== "debug" || showDebug)
-  return !(item.kind === "step" && isTerminalAction(item.action))
+  return true
 }
