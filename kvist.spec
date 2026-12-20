@@ -160,6 +160,8 @@ a = Analysis(
         ('kernel/prompts', 'kernel/prompts'),
         ('kernel/llm/model_prices.json', 'kernel/llm'),
         ('kernel/llm/catalog.json', 'kernel/llm'),
+        # Read by kernel/protocol/tool_view.py at import: without it the frozen core does not start.
+        ('kernel/protocol/tool_view.json', 'kernel/protocol'),
         ('kernel/themes', 'kernel/themes'),
         # Mounted into skill sandboxes as files, run by the system python3.
         ('kernel/plugins/runner', 'kernel/plugins/runner'),
