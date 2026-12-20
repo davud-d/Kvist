@@ -14,12 +14,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from starlette.status import WS_1008_POLICY_VIOLATION
 
-from . import ledger, plans
+from . import ledger, llm_auth, plans
 from .auth import ban_active, current_user
+from .config import Settings
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
 from .funnel import record_step
-from .models import Export, Machine, MachineStatus, Task, TaskStatus, User
+from .keys import BUILTIN_WIRES, builtin_environment_for
+from .llm_catalog import ModelSpec
+from .models import ApiKey, Export, Machine, MachineStatus, Task, TaskStatus, User
 from .providers import MachineProvider, MachineSpec, ProviderError, ProviderState
 from .validation import RowId
 
@@ -254,6 +257,7 @@ async def sweep_once(app: FastAPI) -> None:
     now = utcnow()
     to_sleep: list[int] = []
     with session_scope(app.state.session_factory) as db:
+        _revoke_ended_machine_keys(db)
         machines = db.scalars(select(Machine).where(Machine.status.in_((MachineStatus.AWAKE, MachineStatus.WAKING))))
         for machine in machines:
             if machine.migration_ref:
@@ -274,6 +278,32 @@ async def sweep_once(app: FastAPI) -> None:
                 to_sleep.append(machine.id)
     for machine_id in to_sleep:
         await put_to_sleep(app, machine_id)
+
+
+def remote_builtin_environment(db: Session, settings: Settings, task: Task, spec: ModelSpec,
+                               user: User) -> dict[str, str] | None:
+    """The environment for a built-in model on the person's own machine, or None when it may not run.
+
+    Never the task token: the person controls that machine and can fake its clock and read any token on it, so its
+    calls go the personal-key way (charged by real cost x the SDK penalty), and only models open to such keys.
+    """
+    machine = db.get(Machine, task.machine_id)
+    if machine is None or machine.user_id != user.id or not llm_auth.remote_balance_open(db, user.id):
+        return None
+    if not {spec.id, spec.fast_model} <= llm_auth.sdk_models(db, settings):
+        return None
+    env = builtin_environment_for(settings, task, spec, user)
+    env[BUILTIN_WIRES[spec.vendor].key_env] = llm_auth.issue_machine_key(db, settings, machine)
+    return env
+
+
+def _revoke_ended_machine_keys(db: Session) -> None:
+    """A Remote plan that ended takes its machines' keys with it."""
+    for machine_id, user_id in db.execute(select(ApiKey.machine_id, ApiKey.user_id).where(
+            ApiKey.machine_id.is_not(None), ApiKey.revoked_at.is_(None)).distinct()):
+        subscription = ledger.current_subscription(db, user_id)
+        if subscription is None or not plans.get_plan(subscription.plan).own_machine:
+            llm_auth.revoke_machine_keys(db, machine_id)
 
 
 async def sweep_forever(app: FastAPI) -> None:
@@ -368,6 +398,8 @@ async def connect_remote_machine(request: Request, user: User = Depends(current_
         db.add(machine)
     else:
         machine.token_hash = hash_token(token)
+        # A leaked config is cured by connecting again; the model key goes with the old one and is reissued.
+        llm_auth.revoke_machine_keys(db, machine.id)
     db.commit()
     old = request.app.state.gateway.sockets.get(machine.id)
     if old is not None:

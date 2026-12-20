@@ -565,9 +565,6 @@ def _check_purchase_allowed(db: Session, user: User, plan: str) -> None:
         current = ledger.current_subscription(db, user.id)
         if current is None:
             raise ApiError(402, "no_subscription", "An active plan is required. / Нужен активный тариф.")
-        if not plans.get_plan(current.plan).metered:
-            raise ApiError(409, "hours_not_counted",
-                           "Your plan has no hours to add. / В вашем тарифе часы не считаются.")
     elif plan_start(db, user.id, now) is None:
         raise ApiError(409, "already_subscribed", "A subscription already exists. / Подписка уже есть.")
 
