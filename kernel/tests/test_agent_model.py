@@ -947,3 +947,21 @@ def test_cancelling_during_the_usage_wait_stops_the_run():
     from kernel.agent.agent_state import RunCancelled
     with pytest.raises(RunCancelled):
         agent_model.wait_out_usage_limit(_WaitingAgent(cancelled=True), _limit(3600, 300))
+
+
+def test_a_long_text_is_counted_once(agent_factory):
+    agent = agent_factory()
+    counted = []
+
+    class Encoding:
+        def encode(self, text, disallowed_special=()):
+            counted.append(text)
+            return list(text.split())
+
+    agent._encoding = Encoding()
+    long_text = "word " * 100
+    short_text = "word " * 3
+
+    assert agent._count_tokens(long_text) == agent._count_tokens(long_text) == 100
+    assert agent._count_tokens(short_text) == agent._count_tokens(short_text) == 3
+    assert counted == [long_text, short_text, short_text]

@@ -106,6 +106,33 @@ except ImportError:
     tiktoken = None  # type: ignore[assignment]
 
 _TOKEN_ENCODING_UNINITIALIZED = object()
+# A text this short is cheaper to count again than to look up.
+_MEMO_MIN_CHARS = 256
+# Characters of text the counts are remembered for; the oldest go first.
+_MEMO_MAX_CHARS = 8_000_000
+
+
+class _TokenMemo:
+    """Token counts by text: a native step counts the whole conversation again, and most of it is unchanged."""
+
+    def __init__(self) -> None:
+        self._counts: dict[str, int] = {}
+        self._chars = 0
+        self._lock = threading.Lock()
+
+    def get(self, text: str) -> int | None:
+        return self._counts.get(text)
+
+    def put(self, text: str, tokens: int) -> None:
+        with self._lock:
+            if text in self._counts:
+                return
+            self._counts[text] = tokens
+            self._chars += len(text)
+            while self._chars > _MEMO_MAX_CHARS and self._counts:
+                oldest = next(iter(self._counts))
+                self._chars -= len(oldest)
+                del self._counts[oldest]
 # Direct official-API providers (OpenAI, ChatGPT, Anthropic, DeepSeek),
 # AnyModel and Codex Relay are never paced by default. Other relay and
 # aggregator providers (OpenRouter, FreeFlow, OmniRoute, custom endpoints) are
@@ -2083,7 +2110,16 @@ def count_tokens(self, text: str) -> int:
         encoding = None
     if encoding is None:
         return len(text) // 4
-    return len(encoding.encode(text, disallowed_special=()))
+    if len(text) < _MEMO_MIN_CHARS:
+        return len(encoding.encode(text, disallowed_special=()))
+    memo = getattr(self, "_token_memo", None)
+    if memo is None:
+        memo = self._token_memo = _TokenMemo()
+    tokens = memo.get(text)
+    if tokens is None:
+        tokens = len(encoding.encode(text, disallowed_special=()))
+        memo.put(text, tokens)
+    return tokens
 
 
 def trim_prompt_to_token_limit(self, system_prompt: str, user_prompt: str) -> str:
