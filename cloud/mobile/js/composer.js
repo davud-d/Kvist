@@ -10,10 +10,11 @@ import * as native from "./native.js";
 import { mountAttachments } from "./attachments.js";
 import { joinDrafts, keepDraft, readDraft } from "/workspace/js/drafts.js";
 import { arrive } from "/workspace/js/states.js";
+import { bracketSpan } from "./starters.js";
 
 const MAX_ROWS_PX = 160;
 
-export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints }) {
+export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints, projectId, onAttach }) {
   const field = h("textarea", {
     class: "composer-input", rows: "1", enterkeyhint: "enter", autocapitalize: "sentences",
     "aria-label": t("message"), placeholder: t("composer placeholder"),
@@ -23,12 +24,13 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
   const action = h("button", { class: "round", type: "button" });
   const plus = h("button", { class: "plus", type: "button", aria: { label: t("attach") }, onclick: () => onPlus(plus) }, icon("plus", 22));
   const box = h("div", { class: "composer" }, field, h("div", { class: "composer-foot" }, plus, chips, action));
-  const attachments = mountAttachments({ box, field, onChange: () => paint() });
+  const attachments = mountAttachments({ box, field, projectId, onChange: () => { paint(); onAttach(); } });
+  const nothing = () => ({ images: [], files: [] });
   let mode = "send";
   let busy = false;
   // Where the words in the box belong: a session's id, or the start screen.
   let place = "";
-  const photos = new Map();
+  const held = new Map();
   let starting = false;
   let asked = false;
 
@@ -59,7 +61,7 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
     }
     action.setAttribute("aria-label", mode === "stop" ? t("pause") : t("send"));
     action.classList.toggle("stop", mode === "stop");
-    action.disabled = mode === "send" && !hasText;
+    action.disabled = mode === "send" && (!hasText || attachments.uploading);
   };
 
   const write = (text) => {
@@ -86,9 +88,9 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
       return;
     }
     const text = field.value.trim();
-    if (!text && !attachments.images.length) return;
+    if ((!text && !attachments.images.length) || attachments.uploading) return;
     native.haptic("tick");
-    onSend(text, attachments.images);
+    onSend(text, attachments.hold());
   });
   paint();
 
@@ -115,9 +117,9 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
     /** The box now belongs to `next`: what was being written there is in it again. */
     open(next) {
       if (next === place) return;
-      photos.set(place, attachments.images);
+      held.set(place, attachments.hold());
       place = next;
-      attachments.set(photos.get(next) ?? []);
+      attachments.set(held.get(next) ?? nothing());
       write(readDraft(next));
     },
     /** What was being written at `from` belongs to `to` from now on: the session has got its address. */
@@ -125,8 +127,8 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
       const words = place === from ? field.value : readDraft(from);
       keepDraft(from, "");
       keepDraft(to, words);
-      photos.set(to, photos.get(from) ?? []);
-      photos.delete(from);
+      held.set(to, held.get(from) ?? nothing());
+      held.delete(from);
       if (place === from) place = to;
     },
     clear,
@@ -134,18 +136,25 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints 
     forget(from) {
       if (place === from) return clear();
       keepDraft(from, "");
-      photos.delete(from);
+      held.delete(from);
       return undefined;
     },
     /** A message that could not be sent goes back to where it was written. */
-    giveBack(from, text, images) {
+    giveBack(from, text, back) {
       if (place === from) {
-        attachments.set([...images, ...attachments.images]);
+        attachments.set({ images: [...back.images, ...attachments.images], files: [...back.files, ...attachments.files] });
         write(joinDrafts(text, field.value));
         return;
       }
+      const there = held.get(from) ?? nothing();
       keepDraft(from, joinDrafts(text, readDraft(from)));
-      photos.set(from, [...images, ...(photos.get(from) ?? [])]);
+      held.set(from, { images: [...back.images, ...there.images], files: [...back.files, ...there.files] });
+    },
+    /** Puts words in the box (a starter line) and selects the first [bracketed] part for the person to replace. */
+    insert(text) {
+      write(text);
+      field.focus();
+      field.setSelectionRange(...bracketSpan(text));
     },
     /** Where the typed words stand: the first message leaves from here (js/flight.js). */
     fieldBox: () => field.getBoundingClientRect(),

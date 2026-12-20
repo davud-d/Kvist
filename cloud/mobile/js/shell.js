@@ -1,7 +1,7 @@
 // The app's one screen: a bar, the conversation (or the start of a new one), a dock with the composer, and the
 // drawer. It decides what the rest do: open a session, send a message, pause, and which sheet a problem needs.
 
-import { account, changed, onAccount, refresh } from "./account.js";
+import { account, changed, defaultProject, onAccount, refresh } from "./account.js";
 import { api, post } from "./api.js";
 import { createChat } from "./chat.js";
 import { setPictureTask } from "./web/pictures.js";
@@ -17,7 +17,7 @@ import { openModelMenu, pickedLabel } from "./modelmenu.js";
 import { effortOf, effortWord, openDial } from "./dial.js";
 import { imageGoal } from "./attachments.js";
 import { openPopover } from "./popover.js";
-import { clock, titleOf } from "./format.js";
+import { duration, titleOf, workSeconds, workTime } from "./format.js";
 import { homeView } from "./home.js";
 import { lang, t } from "./i18n.js";
 import { mountHints } from "./hints.js";
@@ -26,7 +26,7 @@ import { banner, cannotRun, machineState, WORKING } from "./rules.js";
 import { openSheet, toast } from "./sheet.js";
 import { openStream } from "./session.js";
 import { accountSheet } from "./sheets/account.js";
-import { plansSheet } from "./sheets/billing.js";
+import { plansSheet, timeUpSheet } from "./sheets/billing.js";
 import { keySheet } from "./sheets/key.js";
 import { projectSheet } from "./sheets/project.js";
 import { reloadIfOutdated } from "./update.js";
@@ -43,11 +43,14 @@ const START = "new";
 // A session the server is still making: what is typed into it meanwhile moves to its address.
 const MAKING = "making";
 // In a store app the plans are not on offer, so "pick a plan" would point nowhere.
+// A time-up sheet opens once for each pause that ran out of time, not on every repaint (and not again after a reload).
+const TIMEUP_SEEN = "kvist.timeup.seen";
 const STORE_TEXT = { "banner no plan": "banner no plan store", "banner no hours": "banner no hours store" };
 
 /** What a problem sending needs from the person: the sheet that fixes it. */
-function fixFor(code) {
-  if (code === "no_subscription" || code === "no_hours") return native.storeBuild() ? null : plansSheet;
+function fixFor(code, task) {
+  if (code === "no_hours") return () => timeUpSheet(task);
+  if (code === "no_subscription") return native.storeBuild() ? null : plansSheet;
   if (code === "no_key" || code === "chatgpt_login") return () => keySheet();
   return null;
 }
@@ -71,13 +74,18 @@ export function startShell(root, { go, onAuth }) {
   let catalog;
   const mentions = () => view.feed?.mentions ?? (catalog ??= api("/api/commands")
     .then(data => data.manifest?.mentions ?? []).catch(error => { console.warn(error.message); return []; }));
-  const composer = createComposer({ mentions, onSend: (text, images) => send(text, images), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), hints });
+  const composer = createComposer({ mentions, onSend: (text, held) => send(text, held), onStop: () => pause(), chips, onPlus: (anchor) => plusMenu(anchor), hints,
+    projectId: () => currentProject(), onAttach: () => paintHome() });
   const bannerEl = h("div", { class: "banner-slot" });
   const dialogEl = h("div", { class: "dialog-slot" });
   const note = h("p", { class: "dock-note" });
-  const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, composer.node, note);
+  // What the finished task did, and (after a few) one question about how long it would have taken the person.
+  const doneEl = h("div", { class: "done-slot" });
+  const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, doneEl, composer.node, note);
 
   const title = h("div", { class: "t1" });
+  const chevron = icon("chevron-down", 16);
+  const titleBtn = h("button", { class: "title-btn", type: "button", "aria-haspopup": "menu", onclick: (event) => projectMenu(event.currentTarget) }, title, chevron);
   const menuDot = h("i", { class: "dot", hidden: true });
   // New session and more: only once there is a session to leave or to act on; an empty start has neither.
   const pill = h("div", { class: "glass-pill", hidden: true },
@@ -85,7 +93,7 @@ export function startShell(root, { go, onAuth }) {
     h("button", { type: "button", aria: { label: t("more") }, onclick: () => sessionMenu() }, icon("more", 20)));
   const bar = h("header", { class: "bar" },
     h("button", { class: "glass-btn", type: "button", aria: { label: t("sessions") }, onclick: () => drawer.open() }, icon("menu", 20), menuDot),
-    h("div", { class: "bar-title" }, h("button", { class: "title-btn", type: "button", "aria-haspopup": "menu", onclick: (event) => projectMenu(event.currentTarget) }, title, icon("chevron-down", 16))),
+    h("div", { class: "bar-title" }, titleBtn),
     pill);
 
   const drawer = createDrawer({
@@ -93,7 +101,7 @@ export function startShell(root, { go, onAuth }) {
     onSession: (publicId) => go(`/m/s/${publicId}`),
     onProject: (id) => go(`/m/p/${id}`),
     onAddProject: () => projectSheet((project) => go(`/m/p/${project.id}`)),
-    onAccount: accountSheet,
+    onAccount: () => accountSheet({ go }),
   });
 
   root.replaceChildren(bar, homeEl, feedEl, jump, dock, drawer.node);
@@ -115,7 +123,12 @@ export function startShell(root, { go, onAuth }) {
   function paintBar() {
     const task = view.task;
     const projectId = task ? task.project_id : view.projectId;
-    title.textContent = account.projects.find((p) => String(p.id) === String(projectId))?.name || t("no project");
+    // Until there are two projects there is nothing to choose between: the bar names the chat, not a folder.
+    const several = account.projects.length >= 2;
+    title.textContent = several ? account.projects.find((p) => String(p.id) === String(projectId))?.name || t("no project")
+      : task ? titleOf(task) : "Kvist";
+    titleBtn.disabled = !several;
+    titleBtn.classList.toggle("plain", !several);
     if (task?.delivery) title.textContent = "→ " + (task.delivery.includes("@") ? task.delivery : "Telegram " + task.delivery);
     // The dot on the menu: another session is waiting for an answer.
     pill.hidden = view.kind !== "session";
@@ -128,15 +141,19 @@ export function startShell(root, { go, onAuth }) {
     openPopover(anchor, [
       { icon: icon("camera", 20), label: t("camera"), onSelect: () => composer.attachments.takePhoto() },
       { icon: icon("image", 20), label: t("photo"), onSelect: () => composer.attachments.pickPhoto() },
+      { icon: icon("file", 20), label: t("file"), onSelect: () => composer.attachments.pickFile() },
     ]);
   }
 
   function paintChips() {
     const key = account.key;
+    // The model and the depth are for people who chose them: until then Kvist works on her own model and says nothing.
+    chips.hidden = key?.builtin_default === true;
+    if (chips.hidden) return fill(chips);
     const level = effortWord(effortOf());
-    fill(chips,
+    return fill(chips,
       h("button", { class: "chip small", type: "button", "aria-haspopup": "dialog", onclick: openModelMenu },
-        key?.set ? providerMark(key.provider, key.label, 16) : null,
+        key?.set && !key.builtin ? providerMark(key.provider, key.label, 16) : null,
         h("span", { class: "model-label" }, pickedLabel()), icon("chevron-down", 14)),
       key?.set ? h("button", { class: "gauge-btn", type: "button", "aria-haspopup": "dialog",
         aria: { label: `${t("effort")}, ${level}` }, onclick: openDial }, icon("gauge", 18), h("span", {}, level)) : null);
@@ -151,10 +168,10 @@ export function startShell(root, { go, onAuth }) {
     }
     // A store app says what is missing and stops there: no plans to open, no hint to buy elsewhere.
     const store = native.storeBuild() && found.action === "plans";
-    const action = found.action === "plans" ? (store ? null : plansSheet) : found.action === "key" ? () => keySheet() : null;
+    const action = found.action === "plans" ? (store ? null : found.id === "hours" ? () => timeUpSheet(view.task) : plansSheet) : found.action === "key" ? () => keySheet() : null;
     fill(bannerEl, h("div", { class: `banner ${found.level}` },
-      h("span", {}, t(store ? STORE_TEXT[found.text] ?? found.text : found.text, found.params.seconds === undefined ? {} : { time: clock(found.params.seconds).replace(/^0:/, "0:") })),
-      action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.action === "plans" ? "see plans" : "add key")) : null));
+      h("span", {}, t(store ? STORE_TEXT[found.text] ?? found.text : found.text, found.params.seconds === undefined ? {} : { left: workTime(found.params.seconds) })),
+      action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.id === "low" ? "extend" : found.action === "plans" ? "see plans" : "add key")) : null));
     if (appears) arrive(bannerEl.firstElementChild, "translateY(8px)");
     return undefined;
   }
@@ -184,6 +201,49 @@ export function startShell(root, { go, onAuth }) {
       if (dialog) rise(dock, dock.offsetHeight - was, composer.node.hidden ? null : composer.node);
     }
     status.update(feed);
+    paintDone(dialog);
+  }
+
+  const baseName = (path) => path.split("/").pop();
+  const ESTIMATES = [["10m", "est 10m"], ["1h", "est 1h"], ["4h", "est 4h"], ["unknown", "est unknown"]];
+
+  /** Under a finished task: what it made, how long Kvist worked, how much work is left. Real numbers only. */
+  function paintDone(dialog) {
+    const task = view.task;
+    const shows = view.kind === "session" && task?.status === "done" && !dialog;
+    if (!shows) return fill(doneEl);
+    const made = [...(view.feed?.made ?? [])].map(baseName);
+    const names = made.length > 2 ? t("files and more", { list: made.slice(0, 2).join(", "), n: made.length - 2 }) : made.join(", ");
+    const left = account.sub?.unmetered ? "" : t("left of work", { left: workTime(workSeconds(account.sub)) });
+    const sentence = [t(names ? "done files" : "done plain", { files: names }),
+      task.used_seconds > 0 ? t("kvist worked", { time: duration(task.used_seconds) }) : "", left].filter(Boolean).join(" ");
+    // Asked after the third finished task, once for each, and only where the server keeps the answer.
+    const finished = account.tasks.filter((item) => item.status === "done").length;
+    const asks = finished >= 3 && task.human_estimate === "";
+    return fill(doneEl, h("p", { class: "done-line" }, sentence),
+      asks ? h("div", { class: "estimate" }, h("span", { class: "estimate-q" }, t("est question")),
+        h("div", { class: "estimate-row" }, ESTIMATES.map(([bucket, label]) => h("button", { type: "button", onclick: async () => {
+          task.human_estimate = bucket;
+          paintDone(dialog);
+          try {
+            await post(`/api/tasks/${task.id}/estimate`, { bucket });
+            refresh("tasks");
+          } catch (error) {
+            task.human_estimate = "";
+            paintDone(dialog);
+            toast(error.localized, "error");
+          }
+        } }, t(label))))) : null);
+  }
+
+  /** The time ran out under a task: the sheet comes up by itself, once for this pause. */
+  function sayTimeUp(task) {
+    if (task?.status !== "paused" || task.reason !== "hours_exhausted" || cannotRun(account) !== "no_hours") return;
+    const key = `${task.id}:${task.paused_at ?? task.finished_at ?? task.started_at ?? ""}`;
+    const seen = JSON.parse(localStorage.getItem(TIMEUP_SEEN) ?? "[]");
+    if (seen.includes(key)) return;
+    localStorage.setItem(TIMEUP_SEEN, JSON.stringify([...seen, key].slice(-50)));
+    if (!native.storeBuild()) timeUpSheet(task);
   }
 
   function paint() {
@@ -218,6 +278,18 @@ export function startShell(root, { go, onAuth }) {
     return known ? String(known.id) : "";
   }
 
+  /** The start screen: the question, and while the person has no task yet, first tasks to start from. */
+  function paintHome() {
+    if (view.kind !== "new") return;
+    homeEl.replaceChildren(homeView({ starters: account.tasks.length === 0, files: composer.attachments.files.length > 0, onPick: pickStarter }));
+  }
+
+  function pickStarter(line, role) {
+    composer.insert(line[lang.current] ?? line.en);
+    if (line.photo) composer.attachments.pickPhoto();
+    paintHome();
+  }
+
   function showNew(projectId = "") {
     stop();
     projectId = projectId || rememberedProject();
@@ -230,7 +302,7 @@ export function startShell(root, { go, onAuth }) {
     feedEl.hidden = true;
     // A new heading: the lines start over on it, from its own words.
     composer.setStarting(false);
-    homeEl.replaceChildren(homeView());
+    paintHome();
     paint();
     arrive(homeEl);
     lookForQuestions();
@@ -289,6 +361,7 @@ export function startShell(root, { go, onAuth }) {
         if (!live()) return;
         const finished = view.task?.status !== next.status;
         view.task = next;
+        if (finished) sayTimeUp(next);
         const listed = account.tasks.find((item) => item.id === next.id);
         if (listed && listed.title !== next.title) {
           listed.title = next.title;
@@ -309,17 +382,25 @@ export function startShell(root, { go, onAuth }) {
       },
     });
     view.stream = stream;
+    sayTimeUp(task);
   }
 
   // -- doing ---------------------------------------------------------------------------------------------------
 
   function guide(code) {
-    const fix = fixFor(code);
+    const fix = fixFor(code, view.task);
     if (fix) fix();
     return Boolean(fix);
   }
 
-  async function send(rawText, images = []) {
+  /** The project the next message belongs to, as the uploads name it: its id, or "default" for the server's own folder. */
+  function currentProject() {
+    const id = view.kind === "session" ? view.task?.project_id : view.projectId;
+    return String(id || defaultProject()?.id || "default");
+  }
+
+  async function send(rawText, held = { images: [], files: [] }) {
+    const { images } = held;
     const asked = view.feed?.dialogs[0];
     if (takesWords(asked) && !images.length) {
       composer.clear();
@@ -328,7 +409,7 @@ export function startShell(root, { go, onAuth }) {
     const blocked = cannotRun(account);
     if (blocked && guide(blocked)) return undefined;
     const text = imageGoal(rawText, images);
-    return view.kind === "new" ? startSession(text, rawText, images) : sendInto(view, text, rawText, images);
+    return view.kind === "new" ? startSession(text, rawText, held) : sendInto(view, text, rawText, held);
   }
 
   function sendFailed(error) {
@@ -346,8 +427,16 @@ export function startShell(root, { go, onAuth }) {
   }
 
   /** The first message opens the session on screen while the server is still making it. */
-  async function startSession(text, rawText, images) {
+  async function startSession(text, rawText, held) {
     const { projectId } = view;
+    const { images } = held;
+    const project = currentProject();
+    let files;
+    try {
+      files = await composer.attachments.pathsIn(project);
+    } catch {
+      return toast(t("file failed"), "error");
+    }
     // What the letter and the start screen's words leave from, measured before the page changes under them.
     const from = composer.fieldBox();
     const homeWords = homeEl.firstElementChild;
@@ -356,7 +445,7 @@ export function startShell(root, { go, onAuth }) {
     const mine = opening;
     const feed = createFeed();
     feed.task = { status: "starting" };
-    const making = post("/api/tasks", { goal: text, ...(projectId ? { project_id: Number(projectId) } : {}) });
+    const making = post("/api/tasks", { goal: text, ...(projectId ? { project_id: Number(projectId) } : {}), ...(files.length ? { files } : {}) });
     view = { kind: "session", publicId: "", projectId, feed, task: null, link: "up", making };
     composer.forget(START);
     composer.open(MAKING);
@@ -370,7 +459,7 @@ export function startShell(root, { go, onAuth }) {
       task = await making;
     } catch (error) {
       if (mine === opening) showNew(projectId);
-      composer.giveBack(START, rawText, images);
+      composer.giveBack(START, rawText, held);
       return sendFailed(error);
     }
     composer.move(MAKING, task.public_id);
@@ -384,21 +473,28 @@ export function startShell(root, { go, onAuth }) {
   }
 
   /** A later message leaves the box at once, so the next one can be typed while it is on its way. */
-  async function sendInto(here, text, rawText, images) {
+  async function sendInto(here, text, rawText, held) {
     const { publicId, feed } = here;
+    const { images } = held;
+    let files;
+    try {
+      files = await composer.attachments.pathsIn(currentProject());
+    } catch {
+      return toast(t("file failed"), "error");
+    }
     const from = composer.fieldBox();
     composer.clear();
     // Before the history is in, the message has no place to stand yet: it comes with the history.
     const item = here.task || here.making ? place(feed, rawText, images, from) : null;
     try {
       const { id } = here.task ?? await here.making ?? await api(`/api/sessions/${publicId}`);
-      await post(`/api/tasks/${id}/messages`, { text });
+      await post(`/api/tasks/${id}/messages`, { text, ...(files.length ? { files } : {}) });
       refresh("tasks");
     } catch (error) {
       if (item) dropPending(feed, item);
       if (view.feed === feed) chat.render(feed);
       // The session has its address by now, or was never made: then the words go to the start screen, as the first ones did.
-      composer.giveBack(publicId || (view.feed === feed && view.publicId) || START, rawText, images);
+      composer.giveBack(publicId || (view.feed === feed && view.publicId) || START, rawText, held);
       sendFailed(error);
     }
   }

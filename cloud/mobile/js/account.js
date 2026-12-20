@@ -8,6 +8,8 @@ export const account = {
   me: null,
   sub: null,
   key: null,
+  // The built-in models and what the time left buys on each (GET /api/models); [] until read or when the server has none.
+  models: [],
   machines: [],
   projects: [],
   tasks: [],
@@ -31,6 +33,7 @@ export const changed = () => listeners.forEach((fn) => fn(account));
 const loaders = {
   sub: () => api("/api/billing/subscription"),
   key: () => api("/api/model-key"),
+  models: () => api("/api/models").then((reply) => (Array.isArray(reply) ? reply : reply?.models ?? [])),
   machines: () => api("/api/machines"),
   projects: () => api("/api/projects"),
   tasks: () => api("/api/tasks"),
@@ -60,7 +63,7 @@ export async function load() {
     native.wallets(),
   ]);
   Object.assign(account, { billing, wallet, providers, wallets });
-  await refresh("sub", "key", "machines", "projects", "tasks", "searches");
+  await refresh("sub", "key", "models", "machines", "projects", "tasks", "searches");
   account.ready = true;
   changed();
 }
@@ -72,3 +75,9 @@ export function walletToUse() {
 }
 
 export const projectName = (id) => account.projects.find((p) => String(p.id) === String(id))?.name ?? "";
+
+/** The project every task goes to until the person makes a second one (the server's "My files"), or null. */
+export const defaultProject = () => account.projects.find((project) => project.default) ?? null;
+
+/** The model on offer that the account works on now, if the server named it. */
+export const currentModel = () => account.models.find((model) => model.id === account.key?.model_id) ?? account.models.find((model) => model.default) ?? null;

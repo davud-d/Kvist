@@ -100,6 +100,11 @@ const bridge = ({ platform, wallet, pay, signin, store }) => {
   };
 };
 
+const MODELS = [
+  { id: "deepseek-flash", label: "DeepSeek V4.1 Flash", vendor: "deepseek", vendor_label: "DeepSeek", coef: 5, default: true, vision: false, locked: false, lock: null, work_seconds_left: 5400, sdk_open: true },
+  { id: "sonnet-5.5", label: "Claude Sonnet 5.5", vendor: "anthropic", vendor_label: "Anthropic", coef: 40, default: false, vision: true, locked: true, lock: { reason: "region", vendor_label: "Anthropic", country: "RU" }, work_seconds_left: 675, sdk_open: false },
+];
+
 async function openPage(profile, server, { host = true, pay = "ok", signin = "app", locale = "en-US", viewport, store = false, platform } = {}) {
   const browser = await browserFor(profile);
   const context = await browser.newContext({ ...pw.devices[profile.device], locale, ...(viewport ? { viewport } : {}) });
@@ -114,6 +119,8 @@ async function openPage(profile, server, { host = true, pay = "ok", signin = "ap
   // Google's button script is the one thing fetched from outside; tests must not depend on the network.
   await page.route("https://pay.google.com/**", (route) => route.abort());
   await page.route("https://www.gstatic.com/**", (route) => route.abort());
+  // The built-in models: this stand's server has none of its own yet (the model streams land separately), so the page is given the contract's answer.
+  await page.route("**/api/models", (route) => route.fulfill({ json: MODELS }));
   page.problems = problems;
   page.base = server.url;
   return page;
@@ -124,15 +131,32 @@ const shot = async (page, name) => SHOTS && (await page.waitForTimeout(250), pag
 
 /** A new account is shown its next setup step at once; scenarios about something else put it away. */
 async function dismissSetup(page) {
-  await page.locator(".sheet.in:not(.leaving)").waitFor();
-  await page.keyboard.press("Escape");
+  // The first path opens nothing by itself now; a sheet that does come up is put away.
+  await page.waitForTimeout(400);
+  if (!(await page.locator(".sheet.in:not(.leaving)").count())) return;
+  await closeSheets(page);
+}
+
+async function closeSheets(page) {
+  for (let i = 0; i < 4 && (await page.locator(".sheet").count()); i += 1) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(350);
+  }
   await page.waitForFunction(() => !document.querySelector(".sheet"));
+}
+
+/** Account, then Advanced, then the row that opens the model key. */
+async function openKeySheet(page) {
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.locator(".sheet .row", { hasText: "Model key" }).click();
 }
 
 /** Sign in as the dev user and accept the terms; leaves the page on the start screen. */
 async function signIn(page, { keepSetup = false } = {}) {
   await page.goto(`${page.base}/m/`);
-  await page.getByText("Continue with GitHub").click();
+  await page.getByText("Sign in with GitHub").click();
   await visible(page, "#t1");
   await page.check("#t1");
   await page.check("#t2");
@@ -145,6 +169,8 @@ async function startTrial(page) {
   // What is missing is said once, above the field, with the button that fixes it; after the trial, the key.
   await page.locator(".banner-action").click();
   await page.locator(".plan-card", { hasText: "Trial" }).click();
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  await openKeySheet(page);
   await page.locator(".picker").waitFor();
 }
 
@@ -156,14 +182,17 @@ async function addKeyAndProject(page) {
   await page.locator("input[placeholder='Model name']").fill("fake-model");
   await page.locator("input[type=password]").fill("sk-test-12345678");
   await page.locator(".sheet .btn.primary").click();
-  await page.locator(".sheet").waitFor({ state: "detached" });
-  // The project is the bar's title; tapping it opens the projects and a way to make a new one.
-  await page.locator(".title-btn").click();
-  await page.locator(".pop-item", { hasText: "New project" }).click();
+  await page.waitForFunction(() => !document.querySelector(".sheet.in:not(.under) input[type=password]"));
+  await closeSheets(page);
+  // Projects live under Account, Advanced: the first one is made there, and its address opens.
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.locator(".sheet .row", { hasText: "Projects" }).click();
   await page.locator("input[placeholder='Project name']").fill("demo");
   await page.locator(".sheet .btn.primary").click();
-  await page.locator(".sheet").waitFor({ state: "detached" });
-  await page.locator(".title-btn", { hasText: "demo" }).waitFor();
+  await page.waitForURL(/\/m\/p\//);
+  await page.waitForFunction(() => !document.querySelector(".sheet.in"));
 }
 
 async function sendTask(page, text) {
@@ -185,7 +214,7 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   await page.goto(`${page.base}/m/`);
   await visible(page, ".gate h1");
   await shot(page, "gate");
-  await page.getByText("Continue with GitHub").click();
+  await page.getByText("Sign in with GitHub").click();
   await visible(page, "#t1");
   assert.equal(await page.locator(".gate .btn.primary").isDisabled(), true, "the button waits for both boxes");
   await page.check("#t1");
@@ -193,12 +222,24 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   await page.check("#t2");
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
-  await visible(page, ".plan-card");
+  // The first path opens nothing by itself: one plain question, the occupations, three first tasks, no sheet.
+  assert.equal((await page.locator(".home h1").innerText()).trim(), "What can I do for you?");
+  assert.equal(await page.locator(".sheet").count(), 0, "no sheet opens on its own");
+  assert.equal(await page.locator(".roles .role").count(), 4);
+  assert.equal(await page.locator(".starter").count(), 3);
+  assert.equal(await page.locator(".title-btn").isDisabled(), true, "no folders to pick from yet");
+  await shot(page, "home-first");
+  // A line puts its words in the box and selects what stands in brackets, ready to be typed over.
+  await page.locator(".roles .role", { hasText: "Business" }).click();
+  await page.locator(".starter").first().click();
+  const box = await page.locator(".composer-input").evaluate((el) => ({ value: el.value, picked: el.value.slice(el.selectionStart, el.selectionEnd) }));
+  assert.match(box.value, /^Compare 5 CRMs/);
+  assert.equal(box.picked, "[your country]");
+  await page.locator(".composer-input").fill("");
   assert.match(await page.locator(".banner").innerText(), /plan/i, "what is missing is said above the field");
   await shot(page, "home-setup");
-  // The plans are already open for a new account, and the model key is asked for right after the trial.
-  await page.locator(".plan-card", { hasText: "Trial" }).click();
-  await page.locator(".picker").waitFor();
+  // This server starts no trial with the terms, so the plan is picked here; the model key is asked for next.
+  await startTrial(page);
   await addKeyAndProject(page);
   assert.equal(await page.locator(".banner").count(), 0, "nothing left to say");
   await shot(page, "home-ready");
@@ -212,48 +253,21 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   await page.waitForFunction(() => document.querySelector(".item-call .call-label")?.innerText === "writes hello.txt");
   assert.equal(await page.locator(".item-work > .work-head").first().isVisible(), false);
   await shot(page, "chat");
-  assert.equal((await page.locator(".bar-title .t1").innerText()).trim(), "demo", "the bar says only the project");
-  // The title stands in the middle of the screen with the pen and dots beside it, and its menu opens centred under it.
-  const width = page.viewportSize().width;
-  const title = await page.locator(".title-btn").boundingBox();
-  assert.ok(Math.abs(title.x + title.width / 2 - width / 2) < 2, `title centred: ${title.x + title.width / 2} of ${width}`);
-  await page.locator(".title-btn").click();
-  await visible(page, ".popover.below.in");
-  await page.waitForTimeout(250);
-  const menu = await page.locator(".popover.below").boundingBox();
-  assert.ok(Math.abs(menu.x + menu.width / 2 - width / 2) < 2, `menu centred: ${menu.x + menu.width / 2} of ${width}`);
-  await shot(page, "project-menu");
-  await page.locator(".pop-scrim").click();
-  await page.locator(".popover").waitFor({ state: "detached" });
-  await page.locator(".title-btn").click();
-  assert.equal(await page.evaluate(() => window.kvistBack()), true, "back closes the popover");
-  await page.locator(".popover").waitFor({ state: "detached" });
-  await page.evaluate(() => {
-    const viewport = window.visualViewport;
-    const height = viewport.height;
-    Object.defineProperty(viewport, "height", { configurable: true, value: height - 200 });
-    viewport.dispatchEvent(new Event("resize"));
-  });
-  await page.locator(".title-btn").click();
-  await page.evaluate(() => {
-    delete window.visualViewport.height;
-    window.visualViewport.dispatchEvent(new Event("resize"));
-  });
-  await page.locator(".popover").waitFor({ state: "detached" });
+  assert.equal((await page.locator(".bar-title .t1").innerText()).trim(), "quick", "with one folder the bar names the chat");
   assert.equal(await page.locator(".glass-pill").isVisible(), true, "a session has its new-session and more buttons");
   // The address is the session: a reload comes back to it with its history.
   await page.reload();
   await page.getByText("Done: wrote hello.txt.").waitFor({ timeout: 15000 });
   assert.ok(await page.locator(".item-user").count() === 1);
   // The drawer lists it and the hours left show at its foot.
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await visible(page, ".session.on");
-  assert.match(await page.locator(".drawer-account").innerText(), /left/);
+  assert.match(await page.locator(".drawer-account").innerText(), /work/);
   await shot(page, "drawer");
   assert.deepEqual(page.problems, []);
 });
 
-scenario("a Google preview starts by itself and the model key is asked for next", async (page) => {
+scenario("a Google preview starts by itself and nothing is asked", async (page) => {
   await page.route("**/api/me", async (route) => {
     const response = await route.fetch();
     const me = await response.json();
@@ -264,15 +278,103 @@ scenario("a Google preview starts by itself and the model key is asked for next"
     await route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/checkout", "/dev/skip-checkout") }) });
   });
   await signIn(page, { keepSetup: true });
-  await page.locator(".picker").waitFor();
-  assert.equal(await page.locator(".plan-card").count(), 0, "the plan is already there");
+  await page.getByText(/Your trial has started/).waitFor();
+  assert.equal(await page.locator(".sheet").count(), 0, "nothing is asked: not a plan, not a key");
+  // (This stand has no built-in model yet, so the banner may still ask for a key; it never asks for a plan.)
+  assert.doesNotMatch(await page.locator(".banner").allInnerTexts().then((all) => all.join(" ")), /plan/i);
+});
+
+const BUILTIN_KEY = { set: true, builtin: true, builtin_default: true, provider: "kvist", model_id: "deepseek-flash", label: "DeepSeek V4.1 Flash", last4: "", saved: [], model: "", effort: "" };
+
+scenario("built-in model: nothing about models on the first screen; the list says what the time buys and why a model is locked", async (page) => {
+  let chosen = null;
+  await page.route("**/api/model-key", (route) => route.fulfill({ json: chosen ? { ...BUILTIN_KEY, ...chosen, builtin_default: false } : BUILTIN_KEY }));
+  await page.route("**/api/model", async (route) => {
+    chosen = { model_id: "deepseek-flash" };
+    await route.fulfill({ json: { ok: true, code: "", key: { ...BUILTIN_KEY, builtin_default: false } } });
+    assert.deepEqual(JSON.parse(route.request().postData()), { builtin: "deepseek-flash" });
+  });
+  await signIn(page);
+  assert.equal(await page.locator(".chips button").count(), 0, "no model and no depth until the person chose one");
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.locator(".sheet .row", { hasText: "Model" }).first().click();
+  const menu = page.locator(".model-menu");
+  await menu.waitFor();
+  assert.match(await menu.innerText(), /DeepSeek V4\.1 Flash\s+enough for about 1 h 30 min of work\s+×5/);
+  assert.match(await menu.innerText(), /Not available in your country/);
+  await menu.getByText("Claude Sonnet 5.5").click();
+  assert.match(await menu.innerText(), /Anthropic does not allow its models to be used from Russia/);
+  assert.equal(chosen, null, "tapping a locked model chooses nothing");
+  await menu.getByText("DeepSeek V4.1 Flash").click();
+  await page.waitForFunction(() => !document.querySelector(".model-menu"));
+  await closeSheets(page);
+  await visible(page, ".chips .chip");
+  assert.match(await page.locator(".chips .model-label").innerText(), /DeepSeek V4\.1 Flash/);
+  assert.deepEqual(page.problems, []);
+});
+
+scenario("a document is sent into the project at once and named in the message; a refused one says why", async (page) => {
+  await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
+  const uploads = [];
+  await page.route("**/api/projects/*/files", async (route) => {
+    const body = route.request().postData() ?? "";
+    uploads.push(body.includes("bad.xlsx") ? "bad" : "ok");
+    if (body.includes("bad.xlsx")) return route.fulfill({ status: 415, json: { error: { code: "unsupported_type", message: "No. / Нет." } } });
+    return route.fulfill({ json: { path: "Incoming/statement.xlsx", size: 2048 } });
+  });
+  let task = null;
+  await page.route("**/api/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    task = JSON.parse(route.request().postData());
+    // This stand's server does not know the field yet (the upload stream lands separately).
+    const { files, ...rest } = task;
+    return route.continue({ postData: JSON.stringify(rest) });
+  });
+  await page.locator(".plus").click();
+  await page.locator(".pop-item", { hasText: "File" }).click();
+  const input = page.locator("input[type=file][accept*='.xlsx']");
+  await input.setInputFiles({ name: "bad.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
+  await page.locator(".toast.error", { hasText: "Excel, Word, PDF" }).waitFor();
+  assert.equal(await page.locator(".filechip").count(), 0, "a refused file leaves no chip");
+  await input.setInputFiles({ name: "statement.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("PK\x03\x04 fake") });
+  await page.locator(".filechip", { hasText: "statement.xlsx" }).waitFor();
+  await page.locator(".filechip small", { hasText: /KB/ }).waitFor();
+  await page.locator(".composer-input").fill("check this");
+  await page.locator(".composer .round").click();
+  await page.waitForURL(/\/m\/s\//);
+  assert.deepEqual(task.files, ["Incoming/statement.xlsx"]);
+  assert.equal(await page.locator(".filechip").count(), 0, "the tray is empty once it is sent");
+  assert.deepEqual(page.problems.filter((p) => !/415/.test(p)), []);
+});
+
+scenario("the time ran out: one sheet with the work done, the plan to take and a way to pay", async (page) => {
+  await page.route("**/api/billing/subscription", async (route) => {
+    const response = await route.fetch();
+    const sub = await response.json();
+    await route.fulfill({ response, json: { ...sub, status: "trialing", plan: "trial", balance_seconds: 0, plan_seconds: 4500, coef: 5,
+      trial_summary: { tasks_done: 3, files_made: 4, work_seconds: 900 } } });
+  });
+  await signIn(page);
+  await page.locator(".composer-input").fill("one more thing");
+  await page.locator(".composer .round").click();
+  const sheet = page.locator(".sheet.in");
+  await sheet.waitFor();
+  assert.match(await sheet.innerText(), /Your trial time is up/);
+  assert.match(await sheet.innerText(), /Kvist did 3 tasks and made 4 files/);
+  assert.match(await sheet.innerText(), /Nothing renews by itself/);
+  assert.equal(await page.locator(".composer-input").inputValue(), "one more thing", "the words are still in the box");
+  await shot(page, "time-up");
 });
 
 scenario("in the app, signing in is handed to the app (GitHub's page will not run in a web view)", async (page) => {
   await page.goto(`${page.base}/m/`);
-  await page.getByText("Continue with GitHub").click();
+  await page.getByText("Sign in with GitHub").click();
   await page.waitForTimeout(800);
-  await page.getByText("Continue with Google").click();
+  await page.getByText("Try it free with Google").click();
   await page.waitForTimeout(100);
   assert.deepEqual((await hostCalls(page, "signIn")).map((c) => c.args.provider), ["github", "google"], "each button names its provider");
   assert.match(page.url(), /\/m\/$/, "the web view itself did not go to GitHub");
@@ -281,7 +383,7 @@ scenario("in the app, signing in is handed to the app (GitHub's page will not ru
 
 scenario("a host that cannot sign in falls back to the ordinary redirect", async (page) => {
   await page.goto(`${page.base}/m/`);
-  await page.getByText("Continue with GitHub").click();
+  await page.getByText("Sign in with GitHub").click();
   // The host answered "cannot": the page went the ordinary way, and signing in worked (the terms follow).
   await visible(page, "#t1");
 });
@@ -375,7 +477,7 @@ scenario("the start screen's heading types out a line letter by letter and stand
   const heading = async () => (await page.locator(".home h1").boundingBox()).y;
   const top = await heading();
   const [{ texts: typing, times }, { texts: boxWords }] = await Promise.all([watch(5000, true), watch(5000, false, true)]);
-  assert.deepEqual(boxWords, ["A task for Kvist"], "the box at the bottom keeps its own words");
+  assert.deepEqual(boxWords, ["Describe the task in your own words"], "the box at the bottom keeps its own words");
   assert.equal(await heading(), top, "the heading does not move while lines change");
   const cut = typing.findIndex((text) => text === "");
   assert.ok(cut > 0, `the old line is erased first: ${JSON.stringify(typing)}`);
@@ -551,7 +653,7 @@ scenario("a late chat title reaches the phone drawer and the web workspace", asy
   await addKeyAndProject(page);
   await sendTask(page, "title");
   await page.getByText("A bright galactic nucleus.").waitFor();
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".session.on .session-title", { hasText: "About quasars" }).waitFor({ timeout: 6000 });
 
   const publicId = new URL(page.url()).pathname.split("/").at(-1);
@@ -686,7 +788,7 @@ for (const kind of ["google_pay", "apple_pay"]) {
     await signIn(page);
     await startTrial(page);
     await dismissSetup(page);
-    await page.getByLabel("Sessions").first().click();
+    await page.getByLabel("Chats").first().click();
     await page.locator(".drawer-account").click();
     await page.getByText("Plans", { exact: true }).first().click();
     await page.locator(".plan-card", { hasText: "Start" }).click();
@@ -719,7 +821,7 @@ scenario("a declined card says so and charges nothing; closing the sheet is not 
   await signIn(page);
   await startTrial(page);
   await dismissSetup(page);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Plans", { exact: true }).first().click();
   await page.locator(".plan-card", { hasText: "Pro" }).click();
@@ -734,7 +836,7 @@ scenario("a declined card says so and charges nothing; closing the sheet is not 
   await shot(page, "pay-declined");
   // The person closes the sheet instead: nothing is said, nothing is charged.
   await page.reload();
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Plans", { exact: true }).first().click();
   await page.locator(".plan-card", { hasText: "Pro" }).click();
@@ -754,7 +856,7 @@ scenario("a plain browser has no wallet and says nothing false about it", async 
   await signIn(page);
   await startTrial(page);
   await dismissSetup(page);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Plans", { exact: true }).first().click();
   await page.locator(".plan-card", { hasText: "Start" }).click();
@@ -765,7 +867,7 @@ scenario("a plain browser has no wallet and says nothing false about it", async 
 
 scenario("deleting the account asks twice, signs out, and signing in again cancels it", async (page) => {
   await signIn(page);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.locator(".link-danger").click();
   await visible(page, ".sheet .btn.danger");
@@ -775,7 +877,7 @@ scenario("deleting the account asks twice, signs out, and signing in again cance
   assert.equal(await page.evaluate(async () => (await fetch("/api/me")).status), 401);
   await page.locator(".sheet .btn.primary.wide").click();
   // Back on the sign-in screen; signing in brings the account back and says so.
-  await page.getByText("Continue with GitHub").click();
+  await page.getByText("Sign in with GitHub").click();
   await visible(page, ".home");
   await page.getByText("Deletion cancelled").waitFor();
 });
@@ -783,7 +885,7 @@ scenario("deleting the account asks twice, signs out, and signing in again cance
 scenario("the iOS app signs in with Apple's sheet; without GitHub the trial waits and a plan can be bought at once", async (page) => {
   await page.goto(`${page.base}/m/`);
   // Both ways in, the same size: Apple's rules for its button.
-  const [apple, github] = [page.locator(".btn.apple"), page.getByText("Continue with GitHub")];
+  const [apple, github] = [page.locator(".btn.apple"), page.locator(".btn.google")];
   await apple.waitFor();
   assert.equal((await apple.boundingBox()).height, (await github.boundingBox()).height);
   await shot(page, "sign-in-ios");
@@ -795,10 +897,13 @@ scenario("the iOS app signs in with Apple's sheet; without GitHub the trial wait
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
   await dismissSetup(page);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Ada Lovelace").first().waitFor();
-  assert.match(await page.locator(".sheet").innerText(), /Not connected/);
+  await page.getByText("Advanced", { exact: true }).click();
+  assert.match(await page.locator(".sheet.in:not(.under)").innerText(), /Not connected/);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(350);
   await page.locator(".card.hours .btn.primary").click();
   // The trial asks for GitHub; the paid plans below are there to buy without it.
   await page.getByText(/needs a GitHub account older than a month/).waitFor();
@@ -826,7 +931,7 @@ scenario("the store app sells nothing and points nowhere to buy, but shows the h
   await signIn(page);
   await page.getByText("This account has no plan yet.").waitFor();
   assert.equal(await page.locator(".banner-action").count(), 0);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await visible(page, ".card.hours");
   const noPlan = await page.locator(".sheet").innerText();
@@ -836,11 +941,11 @@ scenario("the store app sells nothing and points nowhere to buy, but shows the h
   await page.evaluate(() => fetch("/api/billing/dev/skip-checkout", { method: "POST", headers: { "X-Kvist-Client": "1" } }));
   await page.reload();
   await visible(page, ".home");
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.locator(".card.hours .hours-big").waitFor();
   const withPlan = await page.locator(".sheet").innerText();
-  assert.match(withPlan, /left/);
+  assert.match(withPlan, /work/);
   assert.doesNotMatch(withPlan, /Plans|Buy|\$/);
   assert.equal(await page.locator(".plan-card").count(), 0);
   await shot(page, "store-account");
@@ -850,14 +955,14 @@ scenario("Russian: every word is Russian and nothing is left unfilled", async (p
   await signIn(page);
   await startTrial(page);
   await addKeyAndProject(page);
-  await page.getByLabel("Sessions").first().click();
+  await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("RU", { exact: true }).click();
   // The page reloads itself in the new language; WebKit is slower to get there than Chromium.
   // The heading speaks its own lines, so the box's words say the language has changed.
-  await page.locator(".composer-input[placeholder='Задача для Kvist']").waitFor({ timeout: 15000 });
+  await page.locator(".composer-input[placeholder='Опишите задачу своими словами']").waitFor({ timeout: 15000 });
   const text = await page.locator("body").innerText();
-  assert.match(text, /Новая сессия/);
+  assert.match(text, /Новый чат/);
   assert.doesNotMatch(text, /undefined|\{\w+\}|\[object/);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".gauge-btn", { hasText: "Среднее" }).waitFor();
@@ -880,7 +985,7 @@ scenario("large text on a short phone: the first screen scrolls to its button an
     const box = await locator.boundingBox();
     return box.y >= 0 && box.y + box.height <= 480;
   };
-  const button = page.getByText("Continue with GitHub");
+  const button = page.getByText("Sign in with GitHub");
   await button.scrollIntoViewIfNeeded();
   await shot(page, "gate-large");
   // scrollIntoView also moves a clipped box, so ask that a finger could have done it.
@@ -900,7 +1005,7 @@ scenario("it fits every phone: no sideways scroll, nothing wider than the screen
     await page.setViewportSize({ width, height });
     for (const view of ["home", "plans", "account"]) {
       if (view === "plans") {
-        await page.getByLabel("Sessions").first().click();
+        await page.getByLabel("Chats").first().click();
         await page.locator(".drawer-account").click();
         await page.getByText("Plans", { exact: true }).first().click();
       }

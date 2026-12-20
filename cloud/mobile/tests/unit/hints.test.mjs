@@ -22,7 +22,7 @@ test("every line has both languages and every condition three of its own", () =>
     assert.ok(item.en.trim() && item.ru.trim(), JSON.stringify(item));
   }
   for (const condition of CONDITIONS) assert.equal(condition.lines.length, 3, condition.id);
-  assert.equal(CONDITIONS.length, 27);
+  assert.equal(CONDITIONS.length, 26);
   const all = [...GENERAL, ...CONDITIONS.flatMap((condition) => condition.lines)].map((item) => item.ru);
   assert.equal(new Set(all).size, all.length, "no line is said by two conditions");
 });
@@ -72,7 +72,6 @@ test("what the person did: tasks, the account, the page", () => {
   assert.deepEqual(live({ now, createdAt: new Date(2026, 5, 10, 8).toISOString() }), [], "the day of sign-up is not an anniversary");
   assert.deepEqual(live({ now, sub: { status: "trialing", trial_ends_at: at(-5) } }), ["trial ends"]);
   assert.deepEqual(live({ now, sub: { status: "trialing", trial_ends_at: at(-50) } }), []);
-  assert.deepEqual(live({ now, firstVisit: true }), ["first visit"]);
   assert.deepEqual(live({ now, awayDays: 8 }), ["back after a week"]);
   assert.deepEqual(live({ now, phone: true }), ["phone"]);
   assert.deepEqual(live({ now, typed: true, erasedAt: new Date(now - 60_000) }), ["typed and erased"]);

@@ -8,8 +8,8 @@ import { lang, t } from "./i18n.js";
 import * as native from "./native.js";
 import { closePopover } from "./popover.js";
 import { closeTop, toast } from "./sheet.js";
-import { grantTrial, plansSheet } from "./sheets/billing.js";
-import { keySheet } from "./sheets/key.js";
+import { grantTrial } from "./sheets/billing.js";
+import { workSeconds, workTime } from "./format.js";
 import { startShell } from "./shell.js";
 import { showSky, startStars } from "./stars.js";
 import { watchViewport } from "./viewport.js";
@@ -133,23 +133,26 @@ async function signIn() {
     h("p", { class: "lead" }, t("gate lead")),
     apple,
     config?.google ? h("a", { class: "btn google wide", ...signInWay("google") }, googleMark(), t("continue google")) : null,
-    h("a", { class: `btn wide${config?.google ? "" : " primary"}`, ...signInWay("github") }, icon("github", 20), t("continue github")),
-    config?.google ? h("p", { class: "fine" }, t("google note")) : null,
-    h("p", { class: "fine" }, t("gate fine")));
+    config?.google ? h("p", { class: "fine" }, t(Number.isFinite(config.trial_work_minutes) ? "google note n" : "google note",
+      { n: config.trial_work_minutes })) : null,
+    h("p", { class: "fine" }, t("gate fine")),
+    // The people this is for rarely have a GitHub account, so it is a quiet link under the main way in.
+    h("a", { class: config?.google ? "link github-link" : "btn wide primary", ...signInWay("github") }, config?.google ? null : icon("github", 20),
+      t("continue github")));
 }
 
 function terms(then) {
   const a = h("input", { type: "checkbox", id: "t1" });
   const b = h("input", { type: "checkbox", id: "t2" });
-  const accept = h("button", { class: "btn primary wide", type: "button", disabled: true }, t("accept"));
+  const accept = h("button", { class: "btn primary wide", type: "button", disabled: true }, t("begin"));
   const sync = () => (accept.disabled = !(a.checked && b.checked));
   a.addEventListener("change", sync);
   b.addEventListener("change", sync);
   accept.addEventListener("click", async () => {
     accept.disabled = true;
     try {
-      await post("/api/me/terms", { terms: true, privacy: true });
-      then();
+      const reply = await post("/api/me/terms", { terms: true, privacy: true });
+      then(Boolean(reply?.trial_started));
     } catch (error) {
       toast(error.localized, "error");
       sync();
@@ -176,7 +179,7 @@ function problem(titleKey, bodyKey, retry) {
 
 // -- boot ---------------------------------------------------------------------------------------------------------------
 
-async function boot({ firstRun = false } = {}) {
+async function boot({ trialStarted = false } = {}) {
   let me;
   try {
     me = await api("/api/me");
@@ -187,10 +190,10 @@ async function boot({ firstRun = false } = {}) {
   account.me = me;
   lang.adopt(me.locale);
   if (me.ban) return problem("banned title", "banned body", boot);
-  if (!me.terms_accepted) return terms(() => boot({ firstRun: true }));
+  if (!me.terms_accepted) return terms((started) => boot({ trialStarted: started }));
   try {
     await load();
-    // Signing in with Google promises the preview, so nobody has to go looking for it.
+    // An account that accepted the terms before the trial started with them still gets what sign-in promised.
     if (me.preview && account.sub?.status === "none") await grantTrial();
   } catch (error) {
     if (error.status === 401) return signIn();
@@ -200,16 +203,9 @@ async function boot({ firstRun = false } = {}) {
   shell = startShell(screen, { go, onAuth: signIn });
   route();
   sayIfDeletionCancelled();
-  if (firstRun) askForSetup();
+  // The trial began with the terms: nothing is asked of the person now, only said once what they have.
+  if (trialStarted && account.sub?.status === "trialing") toast(t("trial begun", { time: workTime(workSeconds(account.sub)) }));
   return undefined;
-}
-
-/** Right after a new account: what the first task still needs, the plan before the model key. */
-function askForSetup() {
-  const noPlan = !account.sub || account.sub.status === "none";
-  // A store app sells nothing, so it opens no plans.
-  if (noPlan && !native.storeBuild()) plansSheet();
-  else if (!account.key?.set) keySheet();
 }
 
 // Signing in again during the grace period cancels a deletion (the server leaves a notice); say so once, here.

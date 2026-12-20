@@ -21,8 +21,10 @@ export async function api(path, { method = "GET", body, signal } = {}) {
       method,
       credentials: "same-origin",
       signal,
-      headers: { "X-Kvist-Client": "1", "X-Time-Zone": Intl.DateTimeFormat().resolvedOptions().timeZone, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // A file goes as a form: the browser writes its own Content-Type, with the boundary.
+      headers: { "X-Kvist-Client": "1", "X-Time-Zone": Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(body === undefined || body instanceof FormData ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     });
   } catch (error) {
     if (error.name === "AbortError") throw error;
