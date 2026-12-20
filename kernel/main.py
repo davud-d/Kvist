@@ -818,6 +818,7 @@ from kernel.launcher import (
     core_command as _core_command,
     find_space,
     frontend_environment as _frontend_environment,
+    space_core_command,
     installed_executable,
     take_pending_switch,
 )
@@ -1427,7 +1428,7 @@ def launch_space(args: argparse.Namespace) -> int | None:
     command = [program, "--workspace", str(_launch_workspace(args)), *_take_session_args(args)]
     with tempfile.TemporaryDirectory(prefix="kvist-switch-") as scratch:
         switch_file = Path(scratch) / "frontend"
-        env = _frontend_environment(args, _core_command(args), KVIST_SWITCH_FILE=str(switch_file))
+        env = _frontend_environment(args, space_core_command(args, _core_command(args)), KVIST_SWITCH_FILE=str(switch_file))
         try:
             code = subprocess.call(command, env=env)
         except KeyboardInterrupt:

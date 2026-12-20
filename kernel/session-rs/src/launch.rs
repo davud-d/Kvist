@@ -194,6 +194,18 @@ fn json_list(items: &[&Path]) -> String {
     path_list(items).to_compact()
 }
 
+/// What Space runs as its core: the core behind the gateway when the session program is there
+/// (`launcher.space_core_command`).
+fn space_core_command(plan: &Plan) -> Value {
+    let Some(session) = &plan.session else { return path_list(&[&plan.core]) };
+    Value::from(vec![
+        Value::from(session.to_string_lossy().into_owned()),
+        Value::from("--gateway"),
+        Value::from("--core-cmd"),
+        Value::from(json_list(&[&plan.core])),
+    ])
+}
+
 /// Everything a plain launch needs, found out before anything is started.
 struct Plan {
     core: PathBuf,
@@ -235,7 +247,7 @@ fn dry_run_report(plan: Option<&Plan>) -> Object {
         ("open".to_string(), Value::Bool(true)),
         ("workspace".to_string(), text(&plan.workspace)),
         ("program".to_string(), text(&plan.space)),
-        ("core_cmd".to_string(), path_list(&[&plan.core])),
+        ("core_cmd".to_string(), space_core_command(plan)),
         ("session_cmd".to_string(), session),
     ])
 }
@@ -375,7 +387,7 @@ fn open_space(plan: Plan, options: &Options) -> Option<ExitCode> {
     let mut command = Command::new(&plan.space);
     command.arg("--workspace").arg(&plan.workspace);
     command.env(TRAY_HOST_ENV, "1");
-    command.env(CORE_CMD_ENV, json_list(&[&plan.core]));
+    command.env(CORE_CMD_ENV, space_core_command(&plan).to_compact());
     command.env(SWITCH_FILE_ENV, &switch_file);
     command.env_remove(SESSION_CMD_ENV);
     if let Some(session) = &plan.session {

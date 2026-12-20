@@ -63,9 +63,28 @@ def test_a_plain_launch_runs_space_with_this_core(space, tmp_path):
     assert run("--workspace", str(tmp_path)) == 0
     command, env = space.launches[0]
     assert command[1:] == ["--workspace", str(tmp_path.resolve())]
-    assert json.loads(env["KVIST_CORE_CMD"]) == launcher.local_core_command()
+    command = json.loads(env["KVIST_CORE_CMD"])
+    if command[1:3] == ["--gateway", "--core-cmd"]:
+        assert command[0] == json.loads(env["KVIST_SESSION_CMD"])[0]
+        command = json.loads(command[3])
+    assert command == launcher.local_core_command()
     assert env["KVIST_TRAY_HOST"] == "1"
     assert not Path(env["KVIST_SWITCH_FILE"]).parent.exists(), "the scratch folder is removed afterwards"
+
+
+def test_space_gets_its_core_behind_the_gateway_only_for_a_local_core(monkeypatch, tmp_path):
+    import argparse
+
+    program = tmp_path / "kvist-session"
+    program.write_text("")
+    program.chmod(0o755)
+    monkeypatch.setenv("KVIST_SESSION_BIN", str(program))
+    core = ["/x/kvist-core", "--flag"]
+    local = launcher.space_core_command(argparse.Namespace(remote=None), core)
+    assert local[:3] == [str(program), "--gateway", "--core-cmd"] and json.loads(local[3]) == core
+    assert launcher.space_core_command(argparse.Namespace(remote="user@host"), core) == core
+    monkeypatch.setenv("KVIST_SESSION_BIN", str(tmp_path / "none"))
+    assert launcher.space_core_command(argparse.Namespace(remote=None), core) == core
 
 
 def test_space_asked_for_on_the_command_line_runs_even_when_another_is_saved(space, tmp_path):

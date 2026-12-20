@@ -73,9 +73,8 @@ def write_config(world, **values) -> None:
 
 
 def environment(world, **extra: str) -> dict[str, str]:
-    return clean_environment(
-        world["config"], KVIST_SPACE=str(world["space"]), KVIST_SESSION_BIN=str(world["session"]), **extra
-    )
+    chosen = {"KVIST_SPACE": str(world["space"]), "KVIST_SESSION_BIN": str(world["session"]), **extra}
+    return clean_environment(world["config"], **chosen)
 
 
 class FakePopen:
@@ -88,7 +87,15 @@ class FakePopen:
         return 0
 
 
-def python_decision(monkeypatch, env: dict[str, str], argv: list[str]) -> dict:
+def core_behind_gateway(raw: str) -> dict:
+    """KVIST_CORE_CMD as ``{"gateway": session program or None, "core": the core's command}``."""
+    command = json.loads(raw)
+    if command[1:3] != ["--gateway", "--core-cmd"]:
+        return {"gateway": None, "core": command}
+    return {"gateway": command[0], "core": json.loads(command[3])}
+
+
+def python_decision(monkeypatch, env: dict[str, str], argv: list[str], core: Path) -> dict:
     """What ``open_space_directly`` does with this command line, in this environment."""
     with monkeypatch.context() as patch:
         for key in [key for key in os.environ if key.startswith(("AGENT_", "KVIST_"))]:
@@ -102,6 +109,7 @@ def python_decision(monkeypatch, env: dict[str, str], argv: list[str]) -> dict:
         patch.setattr(subprocess, "Popen", FakePopen)
         # The status bar is the part the native launcher does through the core, afterwards; it is not the decision.
         patch.setattr(launcher, "_install_tray_module", lambda: "")
+        patch.setattr(launcher, "local_core_command", lambda: [str(core.resolve())])
         try:
             launcher.open_space_directly(argv)
         except SystemExit:
@@ -115,6 +123,7 @@ def python_decision(monkeypatch, env: dict[str, str], argv: list[str]) -> dict:
         "workspace": command[2],
         "program": command[0],
         "session_cmd": json.loads(session) if session else None,
+        "core_cmd": core_behind_gateway(started_with["KVIST_CORE_CMD"]),
     }
 
 
@@ -123,13 +132,14 @@ def native_decision(binary: str, world, env: dict[str, str], argv: list[str]) ->
     done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)
     assert done.returncode == 0, done.stderr
     answer = json.loads(done.stdout)
-    answer.pop("core_cmd", None)
+    if "core_cmd" in answer:
+        answer["core_cmd"] = core_behind_gateway(json.dumps(answer["core_cmd"]))
     return answer
 
 
 def check(binary, monkeypatch, world, argv, **extra_env):
     env = environment(world, **extra_env)
-    wanted = python_decision(monkeypatch, env, argv)
+    wanted = python_decision(monkeypatch, env, argv, world["core"])
     assert native_decision(binary, world, env, argv) == wanted
     return wanted
 
@@ -143,6 +153,15 @@ def test_a_plain_launch_opens_space(binary, monkeypatch, world):
     answer = check(binary, monkeypatch, world, plain(world))
     assert answer["open"] and answer["workspace"] == str(world["workspace"].resolve())
     assert answer["session_cmd"] == [str(world["session"])]
+    # Space talks to the core through the gateway of the session program.
+    assert answer["core_cmd"] == {"gateway": str(world["session"]), "core": [str(world["core"].resolve())]}
+
+
+def test_without_a_session_program_space_runs_the_core_itself(binary, monkeypatch, world):
+    write_config(world, frontend="space", llm_provider="deepseek")
+    answer = check(binary, monkeypatch, world, plain(world), KVIST_SESSION_BIN=str(world["tmp"] / "no-program"))
+    assert answer["session_cmd"] is None
+    assert answer["core_cmd"] == {"gateway": None, "core": [str(world["core"].resolve())]}
 
 
 def test_no_config_at_all(binary, monkeypatch, world):
@@ -342,7 +361,7 @@ def test_it_runs_space_with_its_environment_and_passes_its_status_on(binary, wor
     record = json.loads(seen.read_text())
     env = record["env"]
     assert record["argv"] == ["--workspace", str(world["workspace"].resolve())]
-    assert json.loads(env["KVIST_CORE_CMD"]) == [str(world["core"].resolve())]
+    assert core_behind_gateway(env["KVIST_CORE_CMD"]) == {"gateway": str(world["session"]), "core": [str(world["core"].resolve())]}
     assert json.loads(env["KVIST_SESSION_CMD"]) == [str(world["session"])]
     assert env["KVIST_TRAY_HOST"] == "1"
     switch = Path(env["KVIST_SWITCH_FILE"])

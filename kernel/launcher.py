@@ -110,6 +110,20 @@ def frontend_environment(args: argparse.Namespace, core: list[str], **extra: str
     return env
 
 
+def space_core_command(args: argparse.Namespace, core: list[str]) -> list[str]:
+    """What Space runs as its core: ``core`` behind the native gateway when the session program is there.
+
+    The gateway answers ``hello`` and ``manifest`` from the last start while the core imports; it is for a
+    core on this machine only, and for Space only (the others take a second ``hello`` badly).
+    """
+    from kernel.session.native import find_session_binary
+
+    binary = None if args.remote else find_session_binary()
+    if binary is None:
+        return core
+    return [binary, "--gateway", "--core-cmd", json.dumps(core, separators=(",", ":"))]
+
+
 def take_pending_switch() -> Path | None:
     """The switch file Space left when it asked for another interface; ``kernel.main`` applies it."""
     global _pending_switch
@@ -187,7 +201,8 @@ def _run_space(program: str, workspace: Path, switch_file: Path) -> int:
     from kernel.tray.tray_link import mark_terminal_host
 
     mark_terminal_host()
-    env = frontend_environment(argparse.Namespace(remote=None), local_core_command(), KVIST_SWITCH_FILE=str(switch_file))
+    args = argparse.Namespace(remote=None)
+    env = frontend_environment(args, space_core_command(args, local_core_command()), KVIST_SWITCH_FILE=str(switch_file))
     process = subprocess.Popen([program, "--workspace", str(workspace)], env=env)
     try:
         # After Space is on its way: nothing the person waits for. Its complaint waits until the screen is gone.
