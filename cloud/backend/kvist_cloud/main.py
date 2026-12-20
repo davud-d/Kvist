@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from . import (
     account,
     admin,
+    api_keys,
     appauth,
     apple,
     auth,
@@ -32,6 +33,7 @@ from . import (
     health,
     keys,
     ledger,
+    llm_gateway,
     machines,
     mail,
     notifications,
@@ -171,6 +173,8 @@ def create_app(
     app.include_router(notifications.router)
     app.include_router(exports.router)
     app.include_router(search.router)
+    app.include_router(api_keys.router)
+    app.include_router(llm_gateway.router)
     web.install(app)
     app.include_router(web.router)
     return app

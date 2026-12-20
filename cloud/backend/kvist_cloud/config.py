@@ -6,6 +6,7 @@ object never carries them.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -33,6 +34,9 @@ WALLET_KINDS = ("start", "pro", "max", "hours")
 # The search pack: sold where its price is set, so a server configured before it existed still starts.
 OPTIONAL_PRICE_KEY = "searches"
 WALLET_CURRENCIES = frozenset({"USD", "EUR", "GBP"})
+
+
+DEFAULT_LLM_TASK_NETWORKS = ("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 
 
 class ConfigError(RuntimeError):
@@ -151,6 +155,16 @@ class Settings:
     search_daily_cap: int = 2500
     # Dev only: lets a model endpoint or a repository live on this computer.
     allow_local_endpoints: bool = False
+    # Vendor keys behind the built-in models (llm_gateway.py). Empty: that vendor's models are not served.
+    anthropic_api_key: str = field(default="", repr=False)
+    deepseek_api_key: str = field(default="", repr=False)
+    # Source addresses a task's own token is accepted from: the machines' networks, so a leaked token is useless
+    # from anywhere else.
+    llm_task_networks: tuple[str, ...] = DEFAULT_LLM_TASK_NETWORKS
+    # What all built-in model calls together may cost in one hour: the global kill switch.
+    llm_hourly_spend_cap_usd: float = 50.0
+    # A MaxMind-format country database (regions.py). Empty: no address is placed.
+    geoip_db_path: str = ""
     frontend_dist: Path = CLOUD_ROOT / "frontend" / "dist"
 
     def secret_values(self) -> list[str]:
@@ -224,6 +238,20 @@ def _argv(env: Mapping[str, str], name: str, default: tuple[str, ...]) -> tuple[
             raise ConfigError(f"{name} must be an array of strings")
         return tuple(parsed)
     return tuple(shlex.split(raw))
+
+
+def _networks(env: Mapping[str, str], name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """Comma-separated CIDR blocks; one bad entry is an error, not a skipped entry (a skipped block widens trust)."""
+    raw = env.get(name, "").strip()
+    if not raw:
+        return default
+    blocks = []
+    for item in raw.split(","):
+        try:
+            blocks.append(str(ipaddress.ip_network(item.strip(), strict=True)))
+        except ValueError as error:
+            raise ConfigError(f"{name} must be comma-separated CIDR blocks, got {item.strip()!r}") from error
+    return tuple(blocks)
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -501,5 +529,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         exa_api_key=env.get("EXA_API_KEY", "").strip(),
         search_daily_cap=int(_number(env, "SEARCH_DAILY_CAP", 2500)),
         allow_local_endpoints=allow_local,
+        anthropic_api_key=env.get("KVIST_CLOUD_ANTHROPIC_KEY", "").strip(),
+        deepseek_api_key=env.get("KVIST_CLOUD_DEEPSEEK_KEY", "").strip(),
+        llm_task_networks=_networks(env, "KVIST_CLOUD_LLM_TASK_NETWORKS", DEFAULT_LLM_TASK_NETWORKS),
+        llm_hourly_spend_cap_usd=_number(env, "KVIST_CLOUD_LLM_HOURLY_CAP_USD", 50.0),
+        geoip_db_path=env.get("KVIST_CLOUD_GEOIP_DB", "").strip(),
         frontend_dist=Path(env.get("FRONTEND_DIST", "") or CLOUD_ROOT / "frontend" / "dist"),
     )

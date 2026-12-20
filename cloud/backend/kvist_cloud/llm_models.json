@@ -1,0 +1,235 @@
+{
+  "_comment": "Built-in models of Kvist Cloud. Prices: USD per 1M tokens at the vendor's list (DeepSeek: peak). coef: base seconds charged per second a task runs. See docs/CLOUD_MODELS_COEF.md (private).",
+  "anchor_usd_per_base_hour": 0.175,
+  "overage_plain_ratio": 1.5,
+  "sdk_penalty": 3,
+  "vendors": {
+    "anthropic": {
+      "wire": "anthropic",
+      "base_url": "https://api.anthropic.com"
+    },
+    "deepseek": {
+      "wire": "openai",
+      "base_url": "https://api.deepseek.com"
+    }
+  },
+  "models": [
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-fable-5-2",
+      "label": "Claude Fable 5.2",
+      "coef": 150,
+      "prices": {
+        "input": 8,
+        "cache_read": 0.2,
+        "cache_write": 10,
+        "output": 40
+      },
+      "upstream": "claude-fable-5-2",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-fable-5-1",
+      "label": "Claude Fable 5.1",
+      "coef": 200,
+      "prices": {
+        "input": 10,
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "output": 50
+      },
+      "upstream": "claude-fable-5-1",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-opus-5-5",
+      "label": "Claude Opus 5.5",
+      "coef": 75,
+      "prices": {
+        "input": 4,
+        "cache_read": 0.2,
+        "cache_write": 5,
+        "output": 20
+      },
+      "upstream": "claude-opus-5-5",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-opus-5",
+      "label": "Claude Opus 5",
+      "coef": 120,
+      "prices": {
+        "input": 5,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "output": 25
+      },
+      "upstream": "claude-opus-5",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-sonnet-5-5",
+      "label": "Claude Sonnet 5.5",
+      "coef": 40,
+      "prices": {
+        "input": 2,
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "output": 10
+      },
+      "upstream": "claude-sonnet-5-5",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-sonnet-5",
+      "label": "Claude Sonnet 5",
+      "coef": 50,
+      "prices": {
+        "input": 2,
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "output": 10
+      },
+      "upstream": "claude-sonnet-5",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 256000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-sonnet-4-6",
+      "label": "Claude Sonnet 4.6",
+      "coef": 75,
+      "prices": {
+        "input": 3,
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "output": 15
+      },
+      "upstream": "claude-sonnet-4-6",
+      "long_context": null
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 128000,
+      "context_cap": 100000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-haiku-5-5",
+      "label": "Claude Haiku 5.5",
+      "coef": 2,
+      "prices": {
+        "input": 0.1,
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "output": 0.5
+      },
+      "long_context": {
+        "above": 100000,
+        "prices": {
+          "input": 0.5,
+          "cache_read": 0.05,
+          "cache_write": 0.625,
+          "output": 2.5
+        }
+      },
+      "upstream": "claude-haiku-5-5"
+    },
+    {
+      "vendor": "anthropic",
+      "sdk": true,
+      "enabled": true,
+      "max_output": 64000,
+      "context_cap": 200000,
+      "fast_model": "claude-haiku-5-5",
+      "id": "claude-haiku-4-5",
+      "label": "Claude Haiku 4.5",
+      "coef": 25,
+      "prices": {
+        "input": 1,
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "output": 5
+      },
+      "upstream": "claude-haiku-4-5",
+      "long_context": null
+    },
+    {
+      "vendor": "deepseek",
+      "id": "deepseek-flash",
+      "label": "DeepSeek V4.1 Flash",
+      "coef": 5,
+      "fast_model": "deepseek-flash",
+      "context_cap": 256000,
+      "max_output": 128000,
+      "sdk": true,
+      "enabled": true,
+      "prices": {
+        "input": 0.3,
+        "cache_read": 0.006,
+        "cache_write": 0.3,
+        "output": 1.2
+      },
+      "upstream": "deepseek-flash",
+      "long_context": null
+    },
+    {
+      "vendor": "deepseek",
+      "id": "deepseek-v4-pro",
+      "label": "DeepSeek V4 Pro",
+      "coef": 20,
+      "fast_model": "deepseek-flash",
+      "context_cap": 256000,
+      "max_output": 128000,
+      "sdk": true,
+      "enabled": true,
+      "prices": {
+        "input": 1.32,
+        "cache_read": 0.044,
+        "cache_write": 1.32,
+        "output": 3.96
+      },
+      "upstream": "deepseek-v4-pro",
+      "long_context": null
+    }
+  ]
+}

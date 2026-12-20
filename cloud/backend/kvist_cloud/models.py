@@ -65,6 +65,10 @@ class LedgerKind:
     REVERSAL = "reversal"
     # An operator's correction, signed: the one kind that may be negative without being usage.
     ADJUSTMENT = "adjustment"
+    # A task's vendor cost above its allowance, converted to base seconds (ledger.py).
+    MODEL_OVERAGE = "model_overage"
+    # A call made with a personal API key, not from a task (llm_billing.py).
+    SDK = "sdk"
 
 
 class User(Base):
@@ -136,6 +140,8 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="", server_default="")
     # Bought web searches left (search.py), spent only once the free quota is used up.
     search_credits: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # An operator's own limit of parallel tasks for this person; None = the plan's.
+    max_parallel_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # Navigation only, not a schema change: the link is machines.user_id.
     machines: Mapped[list[Machine]] = relationship(back_populates="user")
@@ -288,6 +294,14 @@ class Task(Base):
     # Written while the agent was still starting: [{"text", "command"}], oldest first (tasks.send_held).
     held_messages: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     next_seq: Mapped[int] = mapped_column(Integer, default=1)
+    # The built-in model the task runs on ("" = the person's own key or ChatGPT) and the coefficient it was
+    # started with: base seconds charged per second of running.
+    model_id: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    model_coef: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # What the task's calls really cost the vendor, and the part of it above the allowance already charged.
+    llm_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    llm_overage_seconds: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    llm_frozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -450,6 +464,80 @@ class SearchUse(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     # Paid with a bought search: it does not count against the free quota.
     paid: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class ModelCall(Base):
+    """One call to a built-in model through the cloud's gateway, with what it really cost."""
+
+    __tablename__ = "model_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    api_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    model_id: Mapped[str] = mapped_column(String(60))
+    vendor: Mapped[str] = mapped_column(String(40))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    # Base seconds taken from the wallet for this call; SDK calls only, a task's time is charged by the clock.
+    charged_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # ok | cut | upstream_error | refused
+    status: Mapped[str] = mapped_column(String(20), default="ok", server_default="ok")
+    prefix_hash: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    client_ip: Mapped[str] = mapped_column(String(45), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class LlmReservation(Base):
+    """Worst-case cost held before an upstream call; rows older than 15 minutes are dead."""
+
+    __tablename__ = "llm_reservations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    api_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seconds: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ApiKey(Base):
+    """A personal key (kvk_...) for the cloud's models from the person's own tools; only its hash is kept."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    # The start of the key, shown to the person so they can tell their keys apart.
+    prefix: Mapped[str] = mapped_column(String(12))
+    # sha256 hex of the whole key.
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    frozen_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    frozen_reason: Mapped[str] = mapped_column(String(200), default="", server_default="")
+
+
+class RegionSignal(Base):
+    """A hint of where a person is: the country of a sign-in address or of a payment."""
+
+    __tablename__ = "region_signals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # ip | payment
+    kind: Mapped[str] = mapped_column(String(10))
+    # ISO 3166-1 alpha-2, upper case
+    country: Mapped[str] = mapped_column(String(2))
+    # login, platega, finik, stripe, ...
+    source: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
 @event.listens_for(LedgerEntry, "before_update")

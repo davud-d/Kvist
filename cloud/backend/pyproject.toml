@@ -28,6 +28,9 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6", "websockets>=13"]
 [tool.setuptools.packages.find]
 include = ["kvist_cloud*"]
 
+[tool.setuptools.package-data]
+kvist_cloud = ["llm_models.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
