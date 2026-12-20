@@ -1,0 +1,351 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+
+from kernel.protocol import tool_view
+from kernel.protocol.tool_view import present
+
+
+def _step(action_type: str, args: dict | None = None, **extra) -> dict:
+    event = {"type": "step", "call_id": "c1", "action_type": action_type}
+    if args is not None:
+        event["action_args"] = args
+    event.update(extra)
+    return event
+
+
+def _tool(action_type: str, args: dict | None = None, **extra) -> dict:
+    return present(_step(action_type, args, **extra))["tool"]
+
+
+def _names(en: str, ru: str) -> dict:
+    return {"en": en, "ru": ru}
+
+
+CASES: list[dict] = [
+    _step("run_shell", {"command": "ls -la", "background": True}, purpose="list files"),
+    _step("run_shell", {"command": ["git", "status"]}),
+    _step("run_shell", {"command": "  echo hi  "}, purpose=""),
+    _step("run_shell", {}),
+    _step("job_output", {"job_id": "j7"}),
+    _step("job_stop", {"job_id": "j7"}, purpose="stop it"),
+    _step("read_file", {"path": "a.py", "start_line": 1, "end_line": 20}),
+    _step("read_file", {"path": "a.py", "start_line": None}),
+    _step("read_multiple_files", {"paths": ["a.py", "b.py"]}),
+    _step("write_file", {"path": "n.txt", "content": "hello"}),
+    _step("append_file", {"path": "n.txt", "content": "more"}),
+    _step("replace_in_file", {"path": "n.txt", "old_text": "a", "new_text": "b"}),
+    _step("delete_file", {"path": "old.txt"}),
+    _step("list_dir", {"path": "src"}),
+    _step("list_dir", {"path": ""}),
+    _step("list_tree", {}),
+    _step("find_files", {"pattern": "*.py", "path": "src"}),
+    _step("search_code", {"query": "TODO", "path": "src"}),
+    _step("search_code", {"query": ""}),
+    _step("git_status", {}),
+    _step("git_diff", {"path": "a.py"}),
+    _step("web_search", {"query": "rust serde"}),
+    _step("fetch_url", {"url": "https://example.com"}),
+    _step("delegate_task", {"target_role": "coder", "task": "x"}),
+    _step("generate_image", {"prompt": "a squirrel"}),
+    _step("ask_user", {"question": "Which one?"}),
+    _step("wait", {"seconds": 5}),
+    _step("feedback", {"text": "hm"}),
+    _step("offer_plan", {}),
+    _step("propose_plan", {"plan": "p"}),
+    _step("edit_plan", {}),
+    _step("cancel_plan", {}),
+    _step("offer_best_of", {}),
+    _step("executor", {"executor_id": "ex1"}),
+    _step("verdict", {}),
+    _step("end_session", {}),
+    _step("final_answer", {"text": "done"}),
+    _step("refuse", {}),
+    _step("skill_call", {"skill": "browser", "tool": "open_page", "url": "u"}),
+    _step(
+        "skill_call",
+        {"skill": "browser", "tool": "open_page"},
+        view={"name": _names("Open page", "Открытие страницы"), "target": " https://x.org ",
+              "skill": _names("Browser", "Браузер")},
+    ),
+    _step("skills", {"op": "attach", "skill": "browser"}),
+    _step("skills", {"op": "attach", "skill": "browser"}, view={"skill": _names("Browser", "Браузер")}),
+    _step("skills", {"op": "list", "query": "video"}),
+    _step("skills", {"op": "status"}),
+    _step("skills", {"op": "bogus", "skill": "x"}),
+    _step("memory", {"op": "search", "query": "cats"}),
+    _step("memory", {"op": "forget", "id": "m1"}),
+    _step("memory", {}),
+    _step("sessions", {"op": "read", "session": "s1"}),
+    _step("sessions", {"op": "search", "query": "bug"}),
+    _step("helper", {"op": "start", "task": "build it"}),
+    _step("helper", {"op": "stop", "agent_id": "h2"}),
+    _step("helper", {"op": "status"}),
+    _step("schedule", {"op": "add", "task": "daily"}),
+    _step("schedule", {"op": "cancel", "id": "sch1"}),
+    _step("schedule", {"op": "list"}),
+    _step("unknown_action", {"path": "x"}),
+    _step("write_file", None, action_description="d", label="l"),
+    {"type": "action_result", "call_id": "c1", "action_type": "replace_in_file", "ok": True},
+    {"type": "action_result", "call_id": "c2", "action_type": "nope"},
+    {"type": "helper_activity", "agent_id": "h1", "action_type": "read_file",
+     "action_args": {"path": "z.py"}, "label": "Reading"},
+    {"type": "helper_activity", "agent_id": "h1", "action_type": "run_shell", "label": "Running"},
+    {"type": "executor_activity", "executor_id": "e1", "action_type": "search_code",
+     "action_args": {"query": "q"}, "label": "Searching"},
+    {"type": "manifest", "name": "kvist", "action_types": ["run_shell"], "version": 3},
+    {"type": "message", "text": "hi"},
+    {"type": "step", "call_id": "c9"},
+]
+
+
+def test_every_kind_in_table_is_listed():
+    table = tool_view._TABLE
+    kinds = set(table["kinds"])
+    used = {entry["kind"] for entry in table["actions"].values()} | {table["fallback"]["kind"]}
+    assert used <= kinds
+
+
+def test_every_target_rule_in_table_is_implemented():
+    table = tool_view._TABLE
+    entries = list(table["actions"].values()) + [table["fallback"]]
+    rules = {entry["target"] for entry in entries}
+    for entry in entries:
+        rules |= {op["target"] for op in entry.get("ops", {}).values() if "target" in op}
+    assert rules <= set(tool_view._TARGET_RULES)
+
+
+@pytest.mark.parametrize(
+    ("action_type", "args", "target"),
+    [
+        ("git_status", {"path": "x"}, ""),
+        ("read_file", {"path": "  a.py \n"}, "a.py"),
+        ("list_dir", {"path": "src"}, "src"),
+        ("list_dir", {"path": "  "}, "."),
+        ("list_dir", {}, "."),
+        ("read_multiple_files", {"paths": ["a", "b"]}, "a, b"),
+        ("run_shell", {"command": ["git", "log"]}, "git log"),
+        ("run_shell", {"command": "  make  "}, "make"),
+        ("search_code", {"query": " foo "}, '"foo"'),
+        ("search_code", {"query": ""}, ""),
+        ("find_files", {"pattern": "*.rs"}, "*.rs"),
+        ("fetch_url", {"url": "http://a"}, "http://a"),
+        ("job_output", {"job_id": "j1"}, "j1"),
+        ("ask_user", {"question": "Why?"}, "Why?"),
+        ("generate_image", {"prompt": "cat"}, "cat"),
+        ("delegate_task", {"target_role": "coder"}, "coder"),
+        ("executor", {"executor_id": "e3"}, "e3"),
+        ("read_file", {"path": 5}, ""),
+        ("read_file", {}, ""),
+    ],
+)
+def test_target_rules(action_type, args, target):
+    assert _tool(action_type, args)["target"] == target
+
+
+def test_target_rules_task_session_agent_schedule():
+    assert _tool("helper", {"op": "start", "task": "t"})["target"] == "t"
+    assert _tool("helper", {"agent_id": "h1"})["target"] == "h1"
+    assert _tool("sessions", {"op": "read", "session": "s9"})["target"] == "s9"
+    assert _tool("schedule", {"id": "i1"})["target"] == "i1"
+
+
+def test_skill_rule_target():
+    assert _tool("skills", {"op": "attach", "skill": "browser"})["target"] == "browser"
+    view = {"skill": _names("Browser", "Браузер")}
+    assert _tool("skills", {"op": "attach", "skill": "browser"}, view=view)["target"] == ""
+
+
+def test_ops_override_name_and_target():
+    tool = _tool("memory", {"op": "search", "query": "cats"})
+    assert tool["name"] == _names("Recall", "Поиск в памяти")
+    assert tool["target"] == '"cats"'
+    tool = _tool("memory", {"op": "forget", "query": "cats"})
+    assert tool["name"] == _names("Forget", "Забывание")
+    assert tool["target"] == ""
+
+
+def test_op_without_target_keeps_entry_rule():
+    tool = _tool("skills", {"op": "attach", "skill": "browser"})
+    assert tool["name"] == _names("Load skill", "Подключение навыка")
+    assert tool["target"] == "browser"
+
+
+def test_unknown_op_falls_back_to_action():
+    tool = _tool("schedule", {"op": "bogus", "id": "s1"})
+    assert tool["name"] == _names("Schedule", "Расписание")
+    assert tool["target"] == "s1"
+    assert _tool("memory", {"op": 5})["name"] == _names("Memory", "Память")
+
+
+def test_op_overrides_target_to_none():
+    assert _tool("helper", {"op": "status", "agent_id": "h"})["target"] == ""
+
+
+def test_skill_call_without_view():
+    tool = _tool("skill_call", {"skill": "browser", "tool": "open_page"})
+    assert tool["name"] == _names("Open page", "Open page")
+    assert tool["skill"] == _names("Browser", "Browser")
+    assert tool["target"] == ""
+    assert tool["input"] == {}
+
+
+def test_skill_call_made_readable():
+    tool = _tool("skill_call", {"skill": "app-screen", "tool": "take_shot"})
+    assert tool["name"]["en"] == "Take shot"
+    assert tool["skill"]["en"] == "App screen"
+
+
+def test_skill_call_with_view():
+    view = {"name": _names("Open page", "Открытие страницы"), "target": "  https://x.org ",
+            "skill": _names("Browser", "Браузер")}
+    tool = _tool("skill_call", {"skill": "browser", "tool": "open_page"}, view=view)
+    assert tool["name"] == _names("Open page", "Открытие страницы")
+    assert tool["skill"] == _names("Browser", "Браузер")
+    assert tool["target"] == "https://x.org"
+
+
+def test_skill_call_without_skill_has_no_skill_key():
+    assert "skill" not in _tool("skill_call", {"tool": "t"})
+
+
+def test_skills_attach_without_view_has_no_skill():
+    assert "skill" not in _tool("skills", {"op": "attach", "skill": "browser"})
+
+
+def test_skills_attach_with_view_skill():
+    view = {"skill": _names("Browser", "Браузер")}
+    tool = _tool("skills", {"op": "attach", "skill": "browser"}, view=view)
+    assert tool["skill"] == _names("Browser", "Браузер")
+
+
+def test_run_shell_with_and_without_purpose():
+    args = {"command": "ls"}
+    assert _tool("run_shell", args, purpose="why")["purpose"] == "why"
+    assert "purpose" not in _tool("run_shell", args)
+    assert "purpose" not in _tool("run_shell", args, purpose="")
+    assert "purpose" not in _tool("run_shell", args, purpose=None)
+
+
+def test_purpose_ignored_for_non_terminal_kinds():
+    assert "purpose" not in _tool("read_file", {"path": "a"}, purpose="why")
+    assert _tool("job_stop", {"job_id": "1"}, purpose="why")["purpose"] == "why"
+
+
+def test_append_file_maps_content_to_new_text():
+    tool = _tool("append_file", {"path": "a", "content": "tail"})
+    assert tool["kind"] == "edit"
+    assert tool["input"] == {"path": "a", "new_text": "tail"}
+
+
+def test_replace_in_file_input():
+    tool = _tool("replace_in_file", {"path": "a", "old_text": "x", "new_text": "y", "extra": 1})
+    assert tool["input"] == {"path": "a", "old_text": "x", "new_text": "y"}
+
+
+def test_input_skips_missing_and_null_but_keeps_falsy():
+    tool = _tool("read_file", {"path": "a", "start_line": None, "end_line": 0})
+    assert tool["input"] == {"path": "a", "end_line": 0}
+    assert _tool("git_status", {"x": 1})["input"] == {}
+    assert _tool("run_shell", {"command": "x", "background": False})["input"] == {
+        "command": "x", "background": False}
+
+
+def test_command_list_joined_in_input():
+    tool = _tool("run_shell", {"command": ["npm", "test"]})
+    assert tool["input"]["command"] == "npm test"
+
+
+def test_unknown_action_uses_fallback():
+    tool = _tool("mystery", {"path": "x"})
+    assert tool == {"kind": "other", "name": _names("Action", "Действие"), "target": "", "input": {}}
+
+
+def test_missing_action_args_is_empty():
+    tool = _tool("read_file")
+    assert tool["target"] == ""
+    assert tool["input"] == {}
+
+
+def test_action_result_trimmed_to_kind_and_name():
+    event = {"type": "action_result", "call_id": "c", "action_type": "run_shell", "ok": True}
+    out = present(event)
+    assert out == {"type": "action_result", "call_id": "c",
+                   "tool": {"kind": "terminal", "name": _names("Terminal", "Терминал")}, "ok": True}
+    assert list(out["tool"]) == ["kind", "name"]
+
+
+def test_helper_activity_with_and_without_args():
+    event = {"type": "helper_activity", "agent_id": "h", "action_type": "read_file",
+             "action_args": {"path": "z.py"}, "label": "Reading z.py"}
+    out = present(event)
+    assert out["tool"]["target"] == "z.py"
+    assert "label" not in out
+    assert "action_args" not in out
+    event = {"type": "helper_activity", "agent_id": "h", "action_type": "read_file", "label": "L"}
+    assert present(event)["tool"]["target"] == ""
+
+
+def test_executor_activity_removes_internal_fields():
+    event = {"type": "executor_activity", "action_type": "search_code",
+             "action_args": {"query": "q"}, "label": "L", "n": 1}
+    out = present(event)
+    assert out == {"type": "executor_activity", "tool": out["tool"], "n": 1}
+    assert out["tool"]["target"] == '"q"'
+
+
+def test_step_removes_internal_fields():
+    event = _step("run_shell", {"command": "ls"}, action_description="d", purpose="p", view={"a": 1}, extra=2)
+    out = present(event)
+    for gone in ("action_type", "action_args", "action_description", "purpose", "view"):
+        assert gone not in out
+    assert out["extra"] == 2
+
+
+def test_manifest_drops_action_types():
+    event = {"type": "manifest", "name": "k", "action_types": ["a"], "v": 1}
+    out = present(event)
+    assert out == {"type": "manifest", "name": "k", "v": 1}
+    assert "action_types" in event
+
+
+def test_other_events_unchanged_but_new_dict():
+    event = {"type": "message", "action_type": "x", "text": "t"}
+    out = present(event)
+    assert out == event
+    assert out is not event
+    no_type = {"type": "step", "call_id": "1"}
+    assert present(no_type) == no_type
+
+
+def test_tool_replaces_action_type_in_place():
+    event = {"type": "step", "a": 1, "action_type": "wait", "action_args": {}, "b": 2, "purpose": "p", "c": 3}
+    assert list(present(event)) == ["type", "a", "tool", "b", "c"]
+
+
+def test_tool_key_order():
+    full = _tool("run_shell", {"command": "ls"}, purpose="p")
+    assert list(full) == ["kind", "name", "target", "purpose", "input"]
+    skill = _tool("skill_call", {"skill": "a", "tool": "b"})
+    assert list(skill) == ["kind", "name", "target", "skill", "input"]
+    assert list(skill["name"]) == ["en", "ru"]
+    assert list(skill["skill"]) == ["en", "ru"]
+    assert list(_tool("write_file", {"path": "p", "content": "c"})["input"]) == ["path", "content"]
+
+
+@pytest.mark.parametrize("event", CASES, ids=range(len(CASES)))
+def test_cases_idempotent_and_input_untouched(event):
+    snapshot = copy.deepcopy(event)
+    once = present(event)
+    assert event == snapshot
+    assert present(once) == once
+    assert json.dumps(present(copy.deepcopy(event))) == json.dumps(once)
+
+
+def test_cases_cover_every_action():
+    seen = {case.get("action_type") for case in CASES}
+    assert set(tool_view._TABLE["actions"]) <= seen

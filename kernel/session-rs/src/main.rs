@@ -25,6 +25,9 @@
 //! `--gateway --core-cmd <JSON argv> <core arguments>` runs in front of a `stdio-multi` core
 //! (`gateway.rs`): it answers a start at once with the `hello` and `manifest` the core sent last
 //! time in that folder and passes everything else through.
+//!
+//! `--tool-view` reads the core's events, one per line on stdin, and prints each as a frontend gets it
+//! (`tool_view.rs`); `test_tool_view_native.py` compares it with `kernel/protocol/tool_view.py`.
 
 mod attachments;
 mod catalog;
@@ -50,6 +53,7 @@ mod secret_walk;
 mod sessions;
 mod store;
 mod sys;
+mod tool_view;
 mod usage;
 mod user_config;
 
@@ -178,6 +182,15 @@ fn main() -> ExitCode {
             }
             None => ExitCode::from(SERVED_BY_PYTHON),
         };
+    }
+    if arguments.len() == 1 && arguments[0] == "--tool-view" {
+        let mut out = std::io::stdout().lock();
+        for line in std::io::BufRead::lines(std::io::stdin().lock()).map_while(std::result::Result::ok) {
+            if std::io::Write::write_all(&mut out, format!("{}\n", tool_view::present_line(&line)).as_bytes()).is_err() {
+                return ExitCode::FAILURE;
+            }
+        }
+        return ExitCode::SUCCESS;
     }
     if let Some((flag, rest)) = arguments.split_first()
         && flag == "--gateway"

@@ -1,0 +1,272 @@
+//! How a tool call is shown to the person: an event's internal action becomes a `tool` object.
+//!
+//! The core speaks of `replace_in_file`, `run_shell` and `skill_call`; the person sees Edit, Terminal and
+//! Browser · Open page. `present` turns one event of the core into the event a frontend gets, by the table
+//! of `kernel/protocol/tool_view.json` and the rules of docs/TOOL_VIEW.md. `kernel/protocol/tool_view.py`
+//! does the same for the paths that do not run through this program; `test_tool_view_native.py` holds
+//! the two together. An event that is not about a call, or was already translated, comes back unchanged.
+
+use std::sync::LazyLock;
+
+use crate::json::{self, Object, Value};
+
+static TABLE: LazyLock<Object> = LazyLock::new(|| match json::parse(include_str!("../../protocol/tool_view.json")) {
+    Some(Value::Object(object)) => object,
+    _ => panic!("kernel/protocol/tool_view.json is not a JSON object"),
+});
+
+/// Fields of the core's own form that never reach a frontend, by event type.
+fn internal_fields(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "step" => &["action_type", "action_args", "action_description", "purpose", "view"],
+        "action_result" => &["action_type"],
+        "helper_activity" | "executor_activity" => &["action_type", "action_args", "label"],
+        _ => &[],
+    }
+}
+
+/// The event a frontend gets for one event of the core.
+pub fn present(event: &Object) -> Object {
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind == "manifest" {
+        return without(event, &["action_types"], None);
+    }
+    let removed = internal_fields(kind);
+    let Some(action) = event.get("action_type").and_then(Value::as_str) else { return event.clone() };
+    if removed.is_empty() {
+        return event.clone();
+    }
+    let empty = Object::new();
+    let args = event.get("action_args").and_then(Value::as_object).unwrap_or(&empty);
+    let view = event.get("view").and_then(Value::as_object);
+    let purpose = event.get("purpose").and_then(Value::as_str).unwrap_or("");
+    let tool = build(action, args, view, purpose, kind != "action_result");
+    without(event, removed, Some(tool))
+}
+
+/// The event without `removed`; `tool` takes the place `action_type` had.
+fn without(event: &Object, removed: &[&str], tool: Option<Object>) -> Object {
+    let mut tool = tool;
+    let mut pairs = Vec::new();
+    for (key, value) in event.iter() {
+        if key == "action_type"
+            && let Some(tool) = tool.take()
+        {
+            pairs.push(("tool".to_string(), Value::Object(tool)));
+        }
+        if !removed.contains(&key.as_str()) {
+            pairs.push((key.clone(), value.clone()));
+        }
+    }
+    Object::from_pairs(pairs)
+}
+
+fn build(action: &str, args: &Object, view: Option<&Object>, purpose: &str, full: bool) -> Object {
+    let actions = TABLE.get("actions").and_then(Value::as_object).expect("tool_view.json has no actions");
+    let entry = actions
+        .get(action)
+        .and_then(Value::as_object)
+        .or_else(|| TABLE.get("fallback").and_then(Value::as_object))
+        .expect("tool_view.json has no fallback");
+    let op = text(args, "op");
+    let op_entry = entry.get("ops").and_then(Value::as_object).and_then(|ops| ops.get(&op)).and_then(Value::as_object);
+    let pick = |key: &str| op_entry.and_then(|entry| entry.get(key)).or_else(|| entry.get(key));
+    let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("other");
+    let rule = pick("target").and_then(Value::as_str).unwrap_or("none");
+    // An empty `view` entry counts as absent, as it does for the Python twin.
+    let view_text = |key: &str| view.and_then(|view| view.get(key)).filter(|value| value.is_truthy());
+
+    let mut name = pick("name").map(pair).unwrap_or(Value::Null);
+    let mut skill = None;
+    if action == "skill_call" {
+        name = view_text("name").map(pair).unwrap_or_else(|| both(&readable(args.get("tool"))));
+        skill = view_text("skill").map(pair).or_else(|| args.get("skill").filter(|value| value.is_truthy()).map(|value| both(&readable(Some(value)))));
+    } else if action == "skills" {
+        skill = view_text("skill").map(pair);
+    }
+
+    let mut pairs = vec![("kind".to_string(), Value::from(kind)), ("name".to_string(), name)];
+    if !full {
+        return Object::from_pairs(pairs);
+    }
+    pairs.push(("target".to_string(), Value::from(target(rule, args, view))));
+    if let Some(skill) = skill {
+        pairs.push(("skill".to_string(), skill));
+    }
+    if kind == "terminal" && !purpose.is_empty() {
+        pairs.push(("purpose".to_string(), Value::from(purpose)));
+    }
+    pairs.push(("input".to_string(), Value::Object(input(entry, args))));
+    Object::from_pairs(pairs)
+}
+
+fn target(rule: &str, args: &Object, view: Option<&Object>) -> String {
+    let found = match rule {
+        "path" | "url" | "job_id" | "question" | "prompt" | "task" | "session" | "agent_id" | "pattern" => text(args, rule),
+        "folder" => Some(text(args, "path")).filter(|path| !path.is_empty()).unwrap_or_else(|| ".".to_string()),
+        "paths" => joined(args.get("paths"), ", "),
+        "command" => joined(args.get("command"), " "),
+        "query" => Some(text(args, "query")).filter(|query| !query.is_empty()).map(|query| format!("\"{query}\"")).unwrap_or_default(),
+        "role" => text(args, "target_role"),
+        "schedule_id" => text(args, "id"),
+        "executor" => text(args, "executor_id"),
+        "skill" if view.and_then(|view| view.get("skill")).is_some_and(Value::is_truthy) => String::new(),
+        "skill" => text(args, "skill"),
+        "skill_call" => view.map(|view| text(view, "target")).unwrap_or_default(),
+        _ => String::new(),
+    };
+    found.trim().to_string()
+}
+
+fn input(entry: &Object, args: &Object) -> Object {
+    let Some(map) = entry.get("input").and_then(Value::as_object) else { return Object::new() };
+    let mut pairs = Vec::new();
+    for (source, key) in map.iter() {
+        let (Some(value), Some(key)) = (args.get(source), key.as_str()) else { continue };
+        if matches!(value, Value::Null) {
+            continue;
+        }
+        let value = if source == "command" && value.as_array().is_some() { Value::from(joined(Some(value), " ")) } else { value.clone() };
+        pairs.push((key.to_string(), value));
+    }
+    Object::from_pairs(pairs)
+}
+
+/// A string argument, `""` for anything else.
+fn text(object: &Object, key: &str) -> String {
+    object.get(key).and_then(Value::as_str).map(str::to_string).unwrap_or_default()
+}
+
+/// A string as it is, or the strings of a list joined (anything else in the list is left out).
+fn joined(value: Option<&Value>, separator: &str) -> String {
+    match value {
+        Some(Value::String(text)) => text.trim().to_string(),
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(separator).trim().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// `open_page` → `Open page`; anything but a string is `""`.
+fn readable(name: Option<&Value>) -> String {
+    let spaced = name.and_then(Value::as_str).unwrap_or("").replace(['_', '-'], " ");
+    let mut characters = spaced.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    }
+}
+
+/// A `{en, ru}` name in that order.
+fn pair(value: &Value) -> Value {
+    let field = |key: &str| value.as_object().and_then(|object| object.get(key)).cloned().unwrap_or(Value::Null);
+    Value::Object(Object::from_pairs(vec![("en".to_string(), field("en")), ("ru".to_string(), field("ru"))]))
+}
+
+fn both(text: &str) -> Value {
+    Value::Object(Object::from_pairs(vec![("en".to_string(), Value::from(text)), ("ru".to_string(), Value::from(text))]))
+}
+
+/// One line of the core, translated; a line that is not a JSON object passes as it is.
+pub fn present_line(line: &str) -> String {
+    match json::parse(line.trim_end_matches(['\r', '\n'])) {
+        Some(Value::Object(event)) if event.get("action_type").is_some() || event.get("type").and_then(Value::as_str) == Some("manifest") => {
+            Value::Object(present(&event)).to_compact()
+        }
+        _ => line.trim_end_matches(['\r', '\n']).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(text: &str) -> Object {
+        match json::parse(text) {
+            Some(Value::Object(object)) => object,
+            _ => panic!("bad test event {text}"),
+        }
+    }
+
+    /// `input` translated equals `expected`, key order included.
+    fn check(input: &str, expected: &str) {
+        let got = Value::Object(present(&event(input))).to_compact();
+        assert_eq!(got, Value::Object(event(expected)).to_compact());
+    }
+
+    #[test]
+    fn every_kind_is_listed() {
+        let kinds: Vec<&str> = TABLE.get("kinds").and_then(Value::as_array).unwrap().iter().filter_map(Value::as_str).collect();
+        let actions = TABLE.get("actions").and_then(Value::as_object).unwrap();
+        for (name, entry) in actions.iter() {
+            let kind = entry.as_object().and_then(|entry| entry.get("kind")).and_then(Value::as_str).unwrap();
+            assert!(kinds.contains(&kind), "{name}: kind {kind} is not listed");
+        }
+    }
+
+    #[test]
+    fn an_edit_is_named_and_loses_its_internal_fields() {
+        check(
+            r#"{"type":"step","step":1,"action_type":"replace_in_file","action_args":{"path":" a.py ","old_text":"x","new_text":"y","count":2},"action_description":"edits a.py","call_id":"c1"}"#,
+            r#"{"type":"step","step":1,"tool":{"kind":"edit","name":{"en":"Edit","ru":"Изменения"},"target":"a.py","input":{"path":" a.py ","old_text":"x","new_text":"y"}},"call_id":"c1"}"#,
+        );
+    }
+
+    #[test]
+    fn a_command_is_one_string_with_its_purpose() {
+        check(
+            r#"{"type":"step","action_type":"run_shell","action_args":{"command":["npm",1,"test"]},"purpose":"run the tests"}"#,
+            r#"{"type":"step","tool":{"kind":"terminal","name":{"en":"Terminal","ru":"Терминал"},"target":"npm test","purpose":"run the tests","input":{"command":"npm test"}}}"#,
+        );
+    }
+
+    #[test]
+    fn a_skill_tool_takes_its_manifest_view_or_a_readable_name() {
+        check(
+            r#"{"type":"step","action_type":"skill_call","action_args":{"skill":"browser","tool":"open_page"},"view":{"skill":{"ru":"Браузер","en":"Browser"},"name":{"en":"Open page","ru":"Открытие страницы"},"target":" https://x.org "}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Open page","ru":"Открытие страницы"},"target":"https://x.org","skill":{"en":"Browser","ru":"Браузер"},"input":{}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"skill_call","action_args":{"skill":"mcp:files","tool":"read_text-file"},"view":{}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Read text file","ru":"Read text file"},"target":"","skill":{"en":"Mcp:files","ru":"Mcp:files"},"input":{}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"skill_call","action_args":{}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"","ru":""},"target":"","input":{}}}"#,
+        );
+    }
+
+    #[test]
+    fn an_op_names_the_call() {
+        check(
+            r#"{"type":"step","action_type":"skills","action_args":{"op":"attach","skill":"browser"},"view":{"skill":{"en":"Browser","ru":"Браузер"}}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Load skill","ru":"Подключение навыка"},"target":"","skill":{"en":"Browser","ru":"Браузер"},"input":{}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"skills","action_args":{"op":"attach","skill":"browser"}}"#,
+            r#"{"type":"step","tool":{"kind":"skill","name":{"en":"Load skill","ru":"Подключение навыка"},"target":"browser","input":{}}}"#,
+        );
+        check(
+            r#"{"type":"step","action_type":"memory","action_args":{"op":"dance"}}"#,
+            r#"{"type":"step","tool":{"kind":"memory","name":{"en":"Memory","ru":"Память"},"target":"","input":{}}}"#,
+        );
+    }
+
+    #[test]
+    fn a_result_keeps_kind_and_name_and_others_pass() {
+        check(
+            r#"{"type":"action_result","action_type":"write_file","ok":true,"path":"a"}"#,
+            r#"{"type":"action_result","tool":{"kind":"write","name":{"en":"Write","ru":"Создание файла"}},"ok":true,"path":"a"}"#,
+        );
+        check(r#"{"type":"message","markdown":"hi"}"#, r#"{"type":"message","markdown":"hi"}"#);
+        check(r#"{"type":"manifest","action_types":["x"],"roles":[]}"#, r#"{"type":"manifest","roles":[]}"#);
+    }
+
+    #[test]
+    fn an_unknown_action_falls_back_and_translating_twice_changes_nothing() {
+        let raw = r#"{"type":"helper_activity","action_type":"teleport","label":"x","phase":"step"}"#;
+        check(raw, r#"{"type":"helper_activity","tool":{"kind":"other","name":{"en":"Action","ru":"Действие"},"target":"","input":{}},"phase":"step"}"#);
+        let once = present_line(raw);
+        assert_eq!(present_line(&once), once);
+        assert_eq!(present_line("not json\n"), "not json");
+    }
+}
