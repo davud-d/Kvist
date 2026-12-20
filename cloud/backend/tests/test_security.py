@@ -135,6 +135,7 @@ FIELDS = [
     *[("POST", "/api/model-key", {"provider": "deepseek", "key": "test-key-12345678"}, k)
       for k in ("provider", "key", "base_url", "model", "headers", "stream")],
     ("PUT", "/api/effort", {"level": "medium"}, "level"),
+    ("POST", "/api/builtin-model", {"model_id": "deepseek-flash"}, "model_id"),
     ("PUT", "/api/model", {"model": "m1"}, "model"),
     ("PUT", "/api/model", {"model": "m1"}, "provider"),
     ("PATCH", "/api/tasks/1", {"title": "safe"}, "title"),

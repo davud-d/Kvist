@@ -60,7 +60,10 @@ def test_a_task_needs_a_subscription_and_a_key(client_factory, engine):
     client = signed_in(client_factory, engine, subscription=False, key=False)
     assert client.post("/api/tasks", json={"goal": "x"}).json()["error"]["code"] == "no_subscription"
     with session_scope(make_session_factory(engine)) as db:
-        make_subscription(db, db.scalars(select(User)).one(), "trial")
+        user = db.scalars(select(User)).one()
+        make_subscription(db, user, "trial")
+        # An account that chose a provider but has no key; one that chose nothing runs on the built-in model.
+        user.model_provider = "deepseek"
     assert client.post("/api/tasks", json={"goal": "x"}).json()["error"]["code"] == "no_key"
 
 

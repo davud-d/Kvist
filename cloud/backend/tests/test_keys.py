@@ -192,7 +192,8 @@ def test_invalid_key_is_not_saved(client_factory):
     assert client.post("/api/model-key", json={"provider": "openai", "key": KEY}).json() == {
         "ok": False, "code": "invalid_key",
     }
-    assert client.get("/api/model-key").json()["set"] is False
+    # Nothing was saved, so the account stays on the built-in default.
+    assert client.get("/api/model-key").json()["provider"] == "kvist"
 
 
 # -- extra headers for the customer's own gateway ------------------------------------------------------------
@@ -458,7 +459,7 @@ def test_switching_providers_reuses_the_saved_keys(client_factory, engine):
         "ok": False, "code": "model_fixed"}
 
     removed = client.delete("/api/model-key").json()
-    assert removed["set"] is False
+    assert removed["provider"] == "kvist"
     assert [entry["provider"] for entry in removed["saved"]] == ["other"], "only the key in use is forgotten"
 
 
