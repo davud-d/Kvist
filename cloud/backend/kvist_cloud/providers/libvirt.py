@@ -50,14 +50,17 @@ class LibvirtProvider:
         except OSError as error:
             raise ProviderError(f"cannot reach the VM helper: {error.strerror or type(error).__name__}") from error
 
-    async def _exchange(self, request: dict) -> str:
+    async def _send(self, request: dict) -> bytes:
         reader, writer = await asyncio.open_unix_connection(str(self.socket_path))
         try:
             writer.write(json.dumps(request).encode("utf-8") + b"\n")
             await writer.drain()
-            line = await reader.readline()
+            return await reader.readline()
         finally:
             writer.close()
+
+    async def _exchange(self, request: dict) -> str:
+        line = await self._send(request)
         try:
             answer = json.loads(line[:MAX_ANSWER_BYTES])
         except json.JSONDecodeError as error:

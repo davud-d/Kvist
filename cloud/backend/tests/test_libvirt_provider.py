@@ -211,3 +211,11 @@ def test_state_tells_missing_from_stopped_from_running(helper, monkeypatch):
     assert helper.handle('{"op": "state", "machine_id": 7}')["state"] == "stopped"
     listing["state"] = "running"
     assert helper.handle('{"op": "state", "machine_id": 7}')["state"] == "running"
+
+
+def test_check_before_creation_detects_late_resource_pressure(helper, monkeypatch):
+    monkeypatch.setattr(helper, "state_of", lambda domain: "missing")
+    monkeypatch.setattr(helper, "resources", lambda: [8, 16, 100, 4, 20])
+    for ram, disk, expected in [(4, 20, "missing"), (5, 20, "full"), (4, 21, "full")]:
+        request = {"op": "check", "machine_id": 1, "memory_gb": ram, "disk_gb": disk}
+        assert helper.handle(json.dumps(request)) == {"ok": True, "state": expected}

@@ -110,7 +110,7 @@ def create_app(
     app.state.session_factory = make_session_factory(engine)
     app.state.http_transport = http_transport
     app.state.vault = Vault(settings.master_key)
-    app.state.provider = provider or make_provider(settings)
+    app.state.provider = provider or make_provider(settings, app.state.session_factory)
     app.state.remote_provider = RemoteProvider()
     app.state.background = set()
     app.state.on_signed_in = machines.on_signed_in

@@ -116,6 +116,33 @@ needs `/dev/kvm`: bare metal, or a VPS with nested virtualization. Set `MACHINE_
 - **Ceilings** are the largest plan (4 vCPU, 8 GB, 150 GB), checked again by `setup_vm.sh`, which also refuses when
   the host would be left with less than 2 GB of memory or 20 GB of disk.
 
+## Adding a KVM worker
+
+Deploy this release to the control server first with `MACHINE_PROVIDER=libvirt`. It keeps serving the website,
+database and gateway. From the repository root on your computer, run the following command for each new host.
+
+```bash
+cloud/scripts/add_worker.sh worker02 kvcloud
+```
+
+The first argument is the new host's SSH alias. The second is the control server alias (default `kvcloud`).
+Both hosts must already be trusted by SSH and allow non-interactive SSH and `sudo -n`. Use a dedicated Debian 12/13
+x86-64 host with /dev/kvm, an Ed25519 host key, internet access and no existing workloads. The installer manages
+the default libvirt network, firewall, guest images and wheel directory. The control server must reach the worker
+directly on the HostName and Port resolved by `ssh -G`. A jump host on your computer alone is insufficient.
+
+The script copies the live VM tools and wheels, builds the guest image and tests the helper through a dedicated
+SSH key restricted to its socket. Registration is automatic after that check. Repeat with the same alias after
+updating the VM tools or wheels. Keep aliases stable and securely back up `/etc/kvist-cloud/workers` separately.
+The database backup does not include the keys or VM disks.
+
+Placement uses the lowest projected maximum utilization of CPU, RAM and disk. Sleeping machines retain reservations.
+One vCPU counts as one logical CPU. Hosts reserve 2 GiB RAM and 20 GiB disk outside the VM budget.
+For example, 50 Start machines alone reserve 100 vCPUs, 200 GiB RAM and 1000 GiB disk.
+If no host fits, creation fails without starting another machine. An unreachable worker is skipped before creation.
+After dispatch, an ambiguous result stays pinned to the selected host. Check its domain and disk before resetting.
+Existing VMs stay on their original host. Adding a worker provides neither live migration nor control server failover.
+
 ## Rotating the master key
 
 ```bash

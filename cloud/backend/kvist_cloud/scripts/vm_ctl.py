@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -31,7 +32,7 @@ SHUTDOWN_WAIT_SECONDS = 60
 VIRSH_TIMEOUT_SECONDS = 60
 # The same ceilings as setup_vm.sh: this is a second line, in case the server is ever wrong.
 MAX_VCPU, MAX_MEMORY_GB, MAX_DISK_GB = 4, 8, 150
-OPS = ("create", "start", "stop", "delete", "state")
+OPS = ("capacity", "check", "create", "start", "stop", "delete", "state")
 
 
 class Refused(Exception):
@@ -129,7 +130,34 @@ def state(request: dict) -> str:
     return state_of(domain_of(request))
 
 
-HANDLERS = {"create": create, "start": start, "stop": stop, "delete": delete, "state": state}
+def resources() -> list[int]:
+    """Total budgets and current headroom in GiB, keeping space for the host and image builds."""
+    memory = {line.split(":")[0]: int(line.split()[1]) // 1048576
+              for line in Path("/proc/meminfo").read_text().splitlines()
+              if line.startswith(("MemTotal:", "MemAvailable:"))}
+    disk = shutil.disk_usage(IMAGES_DIR)
+    return [len(os.sched_getaffinity(0)), memory["MemTotal"] - 2, disk.total // 2**30 - 20,
+            memory["MemAvailable"] - 2, disk.free // 2**30 - 20]
+
+
+def capacity(request: dict) -> str:
+    virsh("list", "--name")
+    return json.dumps(resources())
+
+
+def check(request: dict) -> str:
+    """Recheck free space after waiting for a create slot, before any disk is touched."""
+    current = state(request)
+    if current != "missing":
+        return current
+    *_, ram, disk = resources()
+    if ram < number(request, "memory_gb", MAX_MEMORY_GB) or disk < number(request, "disk_gb", MAX_DISK_GB):
+        return "full"
+    return current
+
+
+HANDLERS = {"capacity": capacity, "check": check, "create": create, "start": start, "stop": stop,
+            "delete": delete, "state": state}
 
 
 def handle(line: str) -> dict:
