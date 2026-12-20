@@ -8,14 +8,14 @@ customer (screens.py keeps those for the owner), and a customer's own machine (R
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Request
 from pydantic import Field, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import billing, ledger, machines, plans, search, tasks
+from . import billing, ledger, limits, machines, plans, search, tasks
 from .auth import admin_user, ban_view, is_admin, is_owner
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
@@ -45,6 +45,11 @@ class SearchesIn(InputModel):
     # Positive gives bought web searches (search.py), negative takes them back.
     searches: int = Field(ge=-100_000, le=100_000)
     note: str = Field(min_length=3, max_length=300)
+
+
+class ParallelIn(InputModel):
+    # The tasks this person may run at once; null clears the override and the plan's limit applies again.
+    max_parallel: Annotated[int, Field(ge=1, le=1000)] | None
 
 
 class AdminRightsIn(InputModel):
@@ -197,6 +202,19 @@ def give_searches(user_id: RowId, payload: SearchesIn, admin: User = Depends(adm
     _record(db, admin, user, "searches", searches=payload.searches, note=note)
     db.commit()
     return {"ok": True, "search_credits": db.get(User, user.id).search_credits}
+
+
+@router.post("/api/admin/users/{user_id}/parallel")
+async def set_parallel(user_id: RowId, payload: ParallelIn, request: Request, background: BackgroundTasks,
+                       admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
+    user = _target(db, user_id)
+    lock_account(db, user.id)
+    user.max_parallel_override = payload.max_parallel
+    _record(db, admin, user, "parallel", max_parallel=payload.max_parallel)
+    db.commit()
+    # A raised limit may let queued tasks start: they go out after the response, as the plan and hours grants do.
+    background.add_task(limits.start_queued, request.app, user.id)
+    return {"ok": True, "max_parallel": payload.max_parallel}
 
 
 @router.post("/api/admin/users/{user_id}/admin")

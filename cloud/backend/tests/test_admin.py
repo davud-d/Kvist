@@ -8,7 +8,7 @@ import pytest
 from conftest import dev_login, make_machine, make_subscription, make_task, make_user, settle
 from sqlalchemy import func, select
 
-from kvist_cloud import auth
+from kvist_cloud import auth, limits
 from kvist_cloud.db import session_scope, utcnow
 from kvist_cloud.models import AdminAction, Machine, MachineStatus, Notification, Task, TaskStatus, User
 
@@ -257,3 +257,49 @@ def test_every_change_is_written_to_the_audit_trail(admin):
         rows = list(db.scalars(select(AdminAction).where(AdminAction.user_id == user_id).order_by(AdminAction.id)))
     assert [row.action for row in rows] == ["hours", "ban", "unban"]
     assert rows[1].detail["reason"] == "spam"
+
+
+def parallel_of(admin, user_id):
+    return admin.get(f"/api/admin/users/{user_id}").json()
+
+
+def test_only_admins_set_the_parallel_override(client_factory, admin):
+    user_id, _ = customer(admin)
+    plain = as_user(client_factory, admin, user_id)
+    assert plain.post(f"/api/admin/users/{user_id}/parallel", json={"max_parallel": 5}).status_code == 403
+    with session_scope(admin.app.state.session_factory) as db:
+        assert db.get(User, user_id).max_parallel_override is None
+
+
+@pytest.mark.parametrize("body", [{"max_parallel": 0}, {"max_parallel": 1001}, {"max_parallel": 2.5},
+                                  {}, {"max_parallel": 5, "note": "extra"}])
+def test_parallel_override_is_validated(admin, body):
+    user_id, _ = customer(admin)
+    assert admin.post(f"/api/admin/users/{user_id}/parallel", json=body).status_code == 422
+    with session_scope(admin.app.state.session_factory) as db:
+        assert db.get(User, user_id).max_parallel_override is None
+
+
+@pytest.mark.parametrize("value", [1, 1000])
+def test_parallel_override_accepts_the_edges(admin, value):
+    user_id, _ = customer(admin)
+    assert admin.post(f"/api/admin/users/{user_id}/parallel", json={"max_parallel": value}).status_code == 200
+
+
+def test_parallel_override_is_set_recorded_and_cleared(admin):
+    user_id, _ = customer(admin, plan="max")
+    assert admin.post(f"/api/admin/users/{user_id}/parallel", json={"max_parallel": 40}).json() == {
+        "ok": True, "max_parallel": 40}
+    with session_scope(admin.app.state.session_factory) as db:
+        assert db.get(User, user_id).max_parallel_override == 40
+        assert limits.parallel_limit(db, user_id) == 40
+        action = db.scalars(select(AdminAction).where(AdminAction.action == "parallel")).one()
+        assert (action.user_id, action.detail) == (user_id, {"max_parallel": 40})
+    assert admin.post(f"/api/admin/users/{user_id}/parallel", json={"max_parallel": None}).json()["ok"] is True
+    with session_scope(admin.app.state.session_factory) as db:
+        assert db.get(User, user_id).max_parallel_override is None
+        assert limits.parallel_limit(db, user_id) == 10  # back to the new-payer cap of a fresh Max account
+
+
+def test_parallel_override_for_a_missing_user_is_not_found(admin):
+    assert admin.post("/api/admin/users/9999/parallel", json={"max_parallel": 5}).status_code == 404

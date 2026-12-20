@@ -35,9 +35,9 @@ class Plan:
 
 
 TRIAL = Plan("trial", 0, 5, 2, 4, 10, 1, 30, 0, trial_days=7, converts_to="start")
-START = Plan("start", 15, 50, 2, 4, 20, 1, 30, 30)
-PRO = Plan("pro", 39, 150, 4, 8, 50, 3, 120, 120)
-MAX = Plan("max", 99, 450, 4, 8, 150, 5, 360, 480)
+START = Plan("start", 15, 50, 2, 4, 20, 10, 30, 30)
+PRO = Plan("pro", 39, 150, 4, 8, 50, 10, 120, 120)
+MAX = Plan("max", 99, 450, 4, 8, 150, 100, 360, 480)
 
 # Remote: the customer's own machine, a year at a time. Their hardware sets its limits, so ours are the roomy ones.
 REMOTE = Plan("remote", 48, 0, 0, 0, 0, 1, 360, 480, period_days=365, own_machine=True)

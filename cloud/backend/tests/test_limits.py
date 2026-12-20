@@ -2,6 +2,8 @@
 """Plan limits: the parallel-task queue, the limits sent to the runner, hours running out."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from conftest import dev_login, eventually, make_machine, make_subscription, make_task, make_user, settle
 from sqlalchemy import select
@@ -10,7 +12,7 @@ from test_tasks_api import deepseek_ok, relay, runner, status
 from kvist_cloud import ledger, limits
 from kvist_cloud.db import make_session_factory, session_scope
 from kvist_cloud.gateway import start_message
-from kvist_cloud.models import Task, TaskStatus, User
+from kvist_cloud.models import Subscription, Task, TaskStatus, User
 
 KEY = "sk-limits-canary-0123456789abcdef"
 
@@ -41,21 +43,21 @@ def test_trial_runs_one_task_at_a_time(client_factory, engine, fake_provider):
         assert status(engine, second["id"]) == TaskStatus.STARTING
 
 
-def test_pro_runs_three_and_queues_the_fourth(client_factory, engine, fake_provider):
+def test_pro_runs_ten_and_queues_the_eleventh(client_factory, engine, fake_provider):
     client = account(client_factory, engine, plan="pro")
     with runner(client, fake_provider) as ws:
         ws.send_json({"type": "hello", "tasks": []})
-        created = [client.post("/api/tasks", json={"goal": f"task {n}"}).json() for n in range(4)]
-        assert [task["status"] for task in created] == ["starting", "starting", "starting", "queued"]
-        assert sorted(ws.receive_json()["task_id"] for _ in range(3)) == [task["id"] for task in created[:3]]
+        created = [client.post("/api/tasks", json={"goal": f"task {n}"}).json() for n in range(11)]
+        assert [task["status"] for task in created] == ["starting"] * 10 + ["queued"]
+        assert sorted(ws.receive_json()["task_id"] for _ in range(10)) == [task["id"] for task in created[:10]]
         client.post(f"/api/tasks/{created[0]['id']}/cancel")
         assert ws.receive_json()["action"] == "cancel"
         relay(ws, created[0]["id"], {"type": "task_state", "state": "cancelled", "reason": ""})
-        assert ws.receive_json()["task_id"] == created[3]["id"]
+        assert ws.receive_json()["task_id"] == created[10]["id"]
 
 
 def test_a_question_left_unanswered_does_not_hold_the_slot(client_factory, engine, fake_provider):
-    client = account(client_factory, engine, plan="start")
+    client = account(client_factory, engine, plan="trial")
     with runner(client, fake_provider) as ws:
         ws.send_json({"type": "hello", "tasks": []})
         asking = client.post("/api/tasks", json={"goal": "ask me"}).json()
@@ -149,3 +151,88 @@ def test_promote_takes_the_oldest_first(db):
     assert limits.promote(db, user.id) == [machine.id]
     assert (older.status, newer.status) == (TaskStatus.STARTING, TaskStatus.QUEUED)
     assert db.scalar(select(Task).where(Task.status == TaskStatus.STARTING)).id == older.id
+
+
+def _set_override(db, user, value):
+    user.max_parallel_override = value
+    db.flush()
+
+
+def _backdate(db, user, plan_id, days_ago):
+    """Moves the account's subscription of this plan that many days into the past (the clock is real)."""
+    subscription = db.scalars(select(Subscription).where(Subscription.user_id == user.id,
+                                                        Subscription.plan == plan_id)).all()[-1]
+    shift = timedelta(days=days_ago)
+    subscription.current_period_start = subscription.current_period_start - shift
+    subscription.current_period_end = subscription.current_period_end - shift
+    db.flush()
+
+
+def test_override_sets_the_slots_in_admit(db):
+    user = make_user(db)
+    make_subscription(db, user, "trial")
+    machine = make_machine(db, user)
+    for _ in range(3):
+        make_task(db, user, machine, status=TaskStatus.STARTING)
+    _set_override(db, user, 4)
+    fourth = make_task(db, user, machine, status=TaskStatus.QUEUED)
+    limits.admit(db, fourth)
+    assert fourth.status == TaskStatus.STARTING
+    _set_override(db, user, 3)
+    fifth = make_task(db, user, machine, status=TaskStatus.QUEUED)
+    limits.admit(db, fifth)
+    assert fifth.status == TaskStatus.QUEUED
+
+
+def test_override_can_lower_a_plan_limit(db):
+    user = make_user(db)
+    make_subscription(db, user, "pro")
+    _set_override(db, user, 1)
+    assert limits.parallel_limit(db, user.id) == 1
+
+
+def test_override_sets_the_slots_in_promote(db):
+    user = make_user(db)
+    make_subscription(db, user, "trial")
+    machine = make_machine(db, user)
+    _set_override(db, user, 2)
+    queued = [make_task(db, user, machine, status=TaskStatus.QUEUED) for _ in range(3)]
+    assert limits.promote(db, user.id) == [machine.id]
+    assert [task.status for task in queued] == [TaskStatus.STARTING, TaskStatus.STARTING, TaskStatus.QUEUED]
+
+
+def test_clearing_the_override_falls_back_to_the_plan(db):
+    user = make_user(db)
+    make_subscription(db, user, "pro")
+    _set_override(db, user, 50)
+    assert limits.parallel_limit(db, user.id) == 50
+    _set_override(db, user, None)
+    assert limits.parallel_limit(db, user.id) == 10
+
+
+def test_a_new_payer_is_capped_at_ten_for_three_days(db):
+    user = make_user(db)
+    make_subscription(db, user, "max")
+    assert limits.parallel_limit(db, user.id) == 10
+    _backdate(db, user, "max", 2)
+    assert limits.parallel_limit(db, user.id) == 10
+    _backdate(db, user, "max", 1.5)
+    assert limits.parallel_limit(db, user.id) == 100
+
+
+def test_the_override_beats_the_new_payer_cap(db):
+    user = make_user(db)
+    make_subscription(db, user, "max")
+    _set_override(db, user, 60)
+    assert limits.parallel_limit(db, user.id) == 60
+
+
+def test_a_trial_does_not_start_the_payer_window(db):
+    user = make_user(db)
+    make_subscription(db, user, "trial")
+    assert limits.first_paid_start(db, user.id) is None
+    assert limits.parallel_limit(db, user.id) == 1
+    make_subscription(db, user, "max")
+    _backdate(db, user, "trial", 10)
+    _backdate(db, user, "max", 4)
+    assert limits.parallel_limit(db, user.id) == 100
