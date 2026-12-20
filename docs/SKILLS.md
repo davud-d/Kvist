@@ -27,7 +27,8 @@ What the model sees:
   never imports a package.
 * After `skills attach <id>` and the person's approval: the skill's instructions (bounded,
   quoted as untrusted package text that cannot override the system rules, the reader role or
-  granted permissions) and its tools under wire names `<skill>__<tool>`. A skill cannot claim a
+  granted permissions) and its tools. The model calls a tool by its wire name `<skill>__<tool>`; the
+  person never sees that name, only the tool's `view` ([below](#manifest)). A skill cannot claim a
   built-in name or another skill's name; collisions are refused.
   With native tools the request's tool list never changes: the model reads the argument schemas in
   the attach answer and calls through the one fixed `skill_tool(name, arguments)`, so attaching and
@@ -105,6 +106,7 @@ symlinks, no files outside the package.
     "name": "build",
     "summary": "Build the report from a log file.",
     "readonly": true,
+    "view": {"name": {"en": "Build report", "ru": "Составление отчёта"}, "target": "{path}"},
     "parameters": {"type": "object", "additionalProperties": false,
                    "properties": {"path": {"type": "string", "maxLength": 500}}, "required": ["path"]},
     "result": {"type": "object", "properties": {"report": {"type": "string"}}}
@@ -133,6 +135,15 @@ Rules:
   only tools that are `readonly`, and the core enforces this again on every nested service
   call: a `readonly` tool that tries `ctx.files.write` is refused at the call with
   `Denied`, and so is any write while the plan is not accepted or the run is read-only.
+* `tools[].view` is how the person sees a call of the tool, and `kvist --skill-op check` refuses a
+  tool without it. Shape: `{"name": {"en": ..., "ru": ...}, "target": "{path}"}`. `name` is the tool's
+  name in both languages, at most 40 characters each, for what the tool really does, not its id
+  translated; the Russian one is a natural noun phrase (`Открытие страницы`, `Заполнение формы`).
+  `target` is a template over the tool's own declared `parameters` (`{url}`, `{path}`); the core renders
+  it when the call is made and a missing argument is empty. A target never shows text that was typed
+  (it can be a password): name the field or the key instead (`{label}`, `{keys}`) or leave `target`
+  out. A skill installed before views existed still loads; its tools are named by their ids made
+  readable. See [TOOL_VIEW.md](TOOL_VIEW.md).
 * `describe()` in `plugin.py` may narrow the tool list, never widen it or change a tool's
   parameters, and it cannot add capabilities.
 
