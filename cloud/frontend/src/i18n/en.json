@@ -238,7 +238,7 @@
     "month": "month",
     "kicker": "Step 3 of 4",
     "title": "Start your trial",
-    "terms": "7 days and 5 hours, free, no card. One trial per GitHub account older than one month. Or skip it and pay for a plan: you pay on Platega's page, and a plan lasts 30 days without renewing by itself.",
+    "terms": "7 days and 5 hours, free, no card. One trial per GitHub account older than one month. Or skip it and pay for a plan: you pay on the provider's page, and a plan lasts 30 days without renewing by itself.",
     "addCard": "Start the free trial",
     "opening": "Opening the payment page…",
     "confirming": "Waiting for the payment to be confirmed. You can return to this page later.",
@@ -445,7 +445,12 @@
     "ruIp": "To pay from Russia, use a Russian IP address (or turn your VPN off): payments through Russian banks often fail otherwise.",
     "go": "Go to payment",
     "note": "You pay on Platega's page. Access appears as soon as the payment is confirmed.",
+    "finikNote": "Scan the QR code or choose a banking app on the Finik page. Access starts after confirmation.",
     "methods": {
+      "finik": {
+        "name": "Finik QR",
+        "sub": "Kyrgyzstan · KGS"
+      },
       "2": {
         "name": "SBP",
         "sub": "SBP · QR"

@@ -284,6 +284,7 @@ const EN = {
   "method intl": "International card",
   "method crypto": "Crypto",
   "method sber": "SberPay",
+  "method finik": "Finik QR · Kyrgyzstan",
   "method freedom": "Freedom Pay (cards, Apple Pay, Google Pay)",
 };
 
@@ -559,6 +560,7 @@ const RU = {
   "method intl": "Международная карта",
   "method crypto": "Криптовалюта",
   "method sber": "SberPay",
+  "method finik": "Finik QR · Кыргызстан",
   "method freedom": "Freedom Pay (карты, Apple Pay, Google Pay)",
 };
 

@@ -17,6 +17,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
 
+from cryptography.hazmat.primitives.asymmetric import rsa
+
 CLOUD_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = CLOUD_ROOT.parent
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -55,6 +57,15 @@ class WalletSettings:
     google_merchant_id: str = ""
     # The Merchant ID made in the Apple developer account, e.g. merchant.site.kvist.cloud. Empty: no Apple Pay.
     apple_merchant_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FinikSettings:
+    account_id: str
+    api_key: str = field(repr=False)
+    private_key: rsa.RSAPrivateKey = field(repr=False)
+    prices: Mapping[str, Decimal]
+    beta: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +124,7 @@ class Settings:
     # What each purchase costs in ``platega_currency``; the server alone decides amounts.
     platega_prices: Mapping[str, Decimal] = field(default_factory=dict)
     wallet: WalletSettings | None = None
+    finik: FinikSettings | None = None
     freedompay: FreedomPaySettings | None = None
     apple: AppleSettings | None = None
     machine_provider: str = "local"
@@ -147,7 +159,7 @@ class Settings:
         The marker is the one source of truth: a new secret field is scrubbed by being declared like the others.
         """
         values: list[str] = []
-        for owner in (self, self.wallet, self.freedompay, self.apple):
+        for owner in (self, self.wallet, self.finik, self.freedompay, self.apple):
             if owner is None:
                 continue
             for item in fields(owner):
@@ -329,6 +341,45 @@ def _wallet(env: Mapping[str, str]) -> WalletSettings | None:
     )
 
 
+def _hosted_prices(env: Mapping[str, str], provider: str) -> dict[str, Decimal]:
+    prices: dict[str, Decimal] = {}
+    for key in (*WALLET_KINDS, OPTIONAL_PRICE_KEY):
+        raw = env.get(f"{provider}_PRICE_{key.upper()}", "").strip()
+        if not raw and key == OPTIONAL_PRICE_KEY:
+            continue
+        if not raw:
+            raise ConfigError(f"{provider}_ENABLED needs {provider}_PRICE_{key.upper()}")
+        try:
+            amount = Decimal(raw)
+        except InvalidOperation as error:
+            raise ConfigError(f"{provider}_PRICE_{key.upper()} must be a number, got {raw!r}") from error
+        if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
+            raise ConfigError(f"{provider}_PRICE_{key.upper()} must be positive with at most 2 decimals")
+        prices[key] = amount.quantize(Decimal("0.01"))
+    return prices
+
+
+def _finik(env: Mapping[str, str], enabled: bool) -> FinikSettings | None:
+    if not _flag(env, "FINIK_ENABLED"):
+        return None
+    if not enabled:
+        raise ConfigError("FINIK_ENABLED requires BILLING_ENABLED")
+    from cryptography.hazmat.primitives import serialization
+
+    account = env.get("FINIK_ACCOUNT_ID", "").strip()
+    api_key = env.get("FINIK_API_KEY", "").strip()
+    if not account or not api_key or not api_key.isascii() or not api_key.isprintable():
+        raise ConfigError("FINIK_ACCOUNT_ID and FINIK_API_KEY are required")
+    pem = env.get("FINIK_PRIVATE_PEM", "").replace("\\n", "\n").strip()
+    try:
+        key = serialization.load_pem_private_key(pem.encode(), password=None)
+    except (ValueError, TypeError) as error:
+        raise ConfigError("Invalid FINIK_PRIVATE_PEM") from error
+    if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
+        raise ConfigError("FINIK_PRIVATE_PEM requires RSA 2048 or stronger")
+    return FinikSettings(account, api_key, key, _hosted_prices(env, "FINIK"), _flag(env, "FINIK_BETA"))
+
+
 def _freedompay(env: Mapping[str, str]) -> FreedomPaySettings | None:
     if not _flag(env, "FREEDOMPAY_ENABLED"):
         return None
@@ -343,20 +394,7 @@ def _freedompay(env: Mapping[str, str]) -> FreedomPaySettings | None:
     currency = (env.get("FREEDOMPAY_CURRENCY", "") or "KGS").strip().upper()
     if not re.fullmatch(r"[A-Z]{3}", currency):
         raise ConfigError("FREEDOMPAY_CURRENCY must be an ISO 4217 code")
-    prices: dict[str, Decimal] = {}
-    for key in (*WALLET_KINDS, OPTIONAL_PRICE_KEY):
-        raw = env.get(f"FREEDOMPAY_PRICE_{key.upper()}", "").strip()
-        if not raw and key == OPTIONAL_PRICE_KEY:
-            continue
-        if not raw:
-            raise ConfigError(f"FREEDOMPAY_ENABLED needs FREEDOMPAY_PRICE_{key.upper()}")
-        try:
-            amount = Decimal(raw)
-        except InvalidOperation as error:
-            raise ConfigError(f"FREEDOMPAY_PRICE_{key.upper()} must be a number, got {raw!r}") from error
-        if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
-            raise ConfigError(f"FREEDOMPAY_PRICE_{key.upper()} must be positive with at most 2 decimals")
-        prices[key] = amount.quantize(Decimal("0.01"))
+    prices = _hosted_prices(env, "FREEDOMPAY")
     return FreedomPaySettings(merchant_id=merchant, secret=secret, base_url=base_url, currency=currency,
                               prices=prices, testing=_flag(env, "FREEDOMPAY_TESTING"))
 
@@ -444,6 +482,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         platega_payment_methods=methods,
         platega_prices=prices,
         wallet=_wallet(env),
+        finik=_finik(env, billing_enabled),
         freedompay=_freedompay(env),
         apple=_apple(env),
         machine_provider=env.get("MACHINE_PROVIDER", "local"),

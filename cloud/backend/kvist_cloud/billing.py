@@ -72,6 +72,7 @@ SWEEP_SECONDS = 300.0
 WALLET_METHOD = 100
 # Freedom Pay's hosted page (freedompay.py): also never Platega's to look up.
 FREEDOMPAY_METHOD = 101
+FINIK_METHOD = 102
 
 
 class CheckoutIn(InputModel):
@@ -281,7 +282,7 @@ def admin_grant_plan(db: Session, user_id: int, plan_id: str, days: int | None, 
 
 
 def _source(checkout: BillingCheckout) -> str:
-    names = {WALLET_METHOD: "Apple Pay / Google Pay", FREEDOMPAY_METHOD: "Freedom Pay"}
+    names = {WALLET_METHOD: "Apple Pay / Google Pay", FREEDOMPAY_METHOD: "Freedom Pay", FINIK_METHOD: "Finik"}
     return names.get(checkout.payment_method, "Platega")
 
 
@@ -350,7 +351,8 @@ def apply_remote(db: Session, checkout: BillingCheckout, remote: dict, now: date
 async def sync_transaction(app: FastAPI, transaction_id: str) -> None:
     """Ask Platega what became of one of our transactions and apply the answer."""
     with session_scope(app.state.session_factory) as db:
-        checkout = db.scalar(select(BillingCheckout).where(BillingCheckout.transaction_id == transaction_id.lower()))
+        checkout = db.scalar(select(BillingCheckout).where(BillingCheckout.transaction_id == transaction_id.lower(),
+                                                    BillingCheckout.payment_method < WALLET_METHOD))
         if checkout is None:
             log.warning("billing: notification for a transaction we never created")
             return
@@ -511,6 +513,8 @@ def billing_config(request: Request) -> dict[str, object]:
         "hour_pack": {"hours": plans.HOUR_PACK_HOURS, "price_usd": plans.HOUR_PACK_PRICE_USD},
         "search_pack": {"searches": plans.SEARCH_PACK_SEARCHES, "price_usd": plans.SEARCH_PACK_PRICE_USD},
         "remote": plans.remote_offer(),
+        "finik": {"currency": "KGS", "prices": {k: str(v) for k, v in settings.finik.prices.items()}}
+        if settings.finik else None,
         "freedompay": freedompay_offer(settings),
     }
 

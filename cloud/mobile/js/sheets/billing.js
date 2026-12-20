@@ -110,8 +110,15 @@ async function payOnPage(path, body, kind, say, closeAll) {
 function otherWays(kind, say, closeAll) {
   const charge = account.billing?.enabled ? account.billing.charge : null;
   const freedom = account.billing?.freedompay;
-  if (!charge && !freedom) return null;
+  const finik = account.billing?.finik;
+  if (!charge && !freedom && !finik) return null;
   const rows = [];
+  if (finik?.prices?.[kind]) {
+    rows.push(h("button", { class: "row", type: "button",
+      onclick: () => payOnPage("/api/finik/checkout", { plan: kind, mobile: true }, kind, say, closeAll) },
+      icon("card", 20), h("span", { class: "row-main" }, t("method finik")),
+      h("span", { class: "row-end" }, money(finik.prices[kind], finik.currency))));
+  }
   // The search pack is optional on a server: offered only where its price is set.
   if (freedom && (kind !== "searches" || freedom.prices?.searches)) {
     // Freedom Pay's own page shows its cards and, where connected, Apple Pay and Google Pay.

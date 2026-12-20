@@ -143,6 +143,21 @@ photo to a JPEG of at most 2048 px before sending, which bakes in the camera's t
 server does not trust that. Kvist's core on the machine still decodes the rewritten file with its own library: that is the
 customer's own machine, and the file it meets is plainer than what came in.
 
+### Finik QR (KGS)
+
+Enable alongside Platega for the website and mobile page. For a Kyrgyz individual entrepreneur, [open the account](https://www.finik.kg/onboarding/)
+and use [Keys → Generate key → WEB](https://www.finik.kg/en/documentation/web-sdk/reference/).
+Upload only the public RSA key. Keep the private PEM (at least 2048 bits, literal \n between lines), API key and account ID
+in server secrets. Set the FINIK_* prices in env.example in som, then FINIK_ENABLED=true. The search pack is optional.
+International Visa acceptance needs separate approval.
+
+Use FINIK_BETA=true with beta credentials on an isolated test database only. Simulated payments grant real access there.
+Check that PUBLIC_URL is the external HTTPS origin and POST /billing/finik/result reaches the server with signature and
+x-api-* headers intact. Test /api/finik/checkout on web and mobile, verify that the signed event includes data.accountId,
+fields.paymentId and transactionId, and replay the event to confirm one grant. Redirects never grant access.
+Missing account details are rejected. Reconcile missing events and refunds in the merchant dashboard.
+Use separate production credentials and FINIK_BETA=false for live payments.
+
 ### Freedom Pay (freedompay.kg)
 
 Freedom Pay's **hosted payment page**, the Merchant API of [docs.freedompay.kz](https://docs.freedompay.kz) (the `.kg` host serves

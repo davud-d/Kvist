@@ -7,7 +7,7 @@ import { locale, t } from "./i18n.js";
 import { errorBox } from "./ui.js";
 
 // Platega's method ids without a logo set (see icons.js) get a short mark in the site's own type.
-const MARKS = { 3: "ЕРИП", 14: "СБ" };
+const MARKS = { 3: "ЕРИП", 14: "СБ", finik: "QR" };
 // Methods that run through Russian banks: they tend to fail from a foreign address or behind a VPN.
 const RUSSIAN_METHODS = new Set([2, 3, 11, 14]);
 
@@ -54,19 +54,26 @@ function whatRow(bought) {
 }
 
 export function choosePayment(config, plan) {
-  const { methods, currency } = config.charge;
+  const finik = config.finik?.prices?.[plan];
+  const methods = finik ? ["finik", ...config.charge.methods] : config.charge.methods;
   const bought = summary(config, plan);
   modal((close) => {
     let chosen = methods[0];
     const problem = h("div", { "aria-live": "polite" });
     const warning = h("p.banner.err.pay-warning", { role: "note", text: t("pay.ruIp") });
-    const showWarning = () => { warning.hidden = !RUSSIAN_METHODS.has(chosen); };
+    const total = h("p.pay-sum");
+    const note = h("p.hint");
+    const update = () => {
+      warning.hidden = !RUSSIAN_METHODS.has(chosen);
+      total.textContent = chosen === "finik" ? money(finik, config.finik.currency) : money(bought.price, config.charge.currency);
+      note.textContent = t(chosen === "finik" ? "pay.finikNote" : "pay.note");
+    };
     const go = h("button.btn.wide", { type: "button", text: t("pay.go") });
     const tiles = methods.map((id) => h("button.pay-tile", { type: "button", role: "radio", "data-method": id,
       "aria-checked": String(id === chosen), onclick: () => {
         chosen = id;
-        for (const tile of tiles) tile.setAttribute("aria-checked", String(Number(tile.dataset.method) === id));
-        showWarning();
+        for (const tile of tiles) tile.setAttribute("aria-checked", String(tile.dataset.method === String(id)));
+        update();
       } },
       plate(id),
       h("span.pay-name", { text: t(`pay.methods.${id}.name`) }),
@@ -81,7 +88,7 @@ export function choosePayment(config, plan) {
         replace(problem, errorBox(error));
       }
     });
-    showWarning();
+    update();
     return h("div.stack", {},
       h("h2.h3", {}, t("pay.title")),
       h("div.pay", {},
@@ -91,13 +98,13 @@ export function choosePayment(config, plan) {
           warning),
         h("div.pay-total", {},
           h("p.kicker", { text: t("pay.total") }),
-          h("p.pay-sum", { text: money(bought.price, currency) }),
+          total,
           h("div.pay-rows", {},
             h("div", {}, h("span", { text: t("pay.item") }), h("span", { text: bought.name })),
             whatRow(bought),
             h("div", {}, h("span", { text: t("pay.valid") }), h("span", { text: bought.period }))),
           go,
-          h("p.hint", { text: t("pay.note") }))),
+          note)),
       problem,
       h("div.row", {}, h("button.btn.ghost", { type: "button", onclick: close, text: t("common.cancel") })));
   });
