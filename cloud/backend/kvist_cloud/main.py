@@ -52,6 +52,8 @@ from .errors import ApiError, api_error_handler, unhandled_error_handler, valida
 from .events import EventHub
 from .gateway import Gateway
 from .providers import MachineProvider, RemoteProvider, make_provider
+from .providers.fleet import Fleet
+from .providers.rebalance import Rebalancer
 from .screens import ScreenStore
 from .secrets import Vault, install_log_scrubber
 
@@ -72,6 +74,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         asyncio.create_task(updates.sweep_forever(app)),
         asyncio.create_task(account.purge_forever(app)),
     ]
+    if isinstance(app.state.provider, Fleet):
+        loops.append(asyncio.create_task(Rebalancer(app.state.provider, app.state.gateway).run()))
     if app.state.settings.chatgpt_signin:
         # Off, the server makes no request to OpenAI for anyone's plan.
         loops += [

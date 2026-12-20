@@ -185,7 +185,10 @@ EOF
 # One name per recipe and per set of wheels: a change to either makes a new image.
 golden_name() {
     local hash
-    [ -d "$WHEELS_DIR" ] && ls "$WHEELS_DIR"/*.whl > /dev/null 2>&1 || { echo "No wheels in $WHEELS_DIR" >&2; exit 1; }
+    if ! compgen -G "$WHEELS_DIR/*.whl" >/dev/null; then
+        echo "No wheels in $WHEELS_DIR" >&2
+        exit 1
+    fi
     hash="$({ golden_user_data; echo "$IMAGE_NAME"; LC_ALL=C cat "$WHEELS_DIR"/*.whl; } | sha256sum | cut -c1-12)"
     echo "$IMAGES_DIR/kvist-golden-$hash.qcow2"
 }
@@ -433,7 +436,7 @@ trap 'cleanup_on_error' ERR
 umask 077
 cat > "$seed_dir/meta-data" << EOF
 instance-id: $DOMAIN
-# The machine id stays on the host side; `hostname` inside the VM does not reveal it.
+# The machine id stays on the host side; the hostname inside the VM does not reveal it.
 local-hostname: kvist
 EOF
 
@@ -480,8 +483,8 @@ qemu-img create -f qcow2 -F qcow2 -b "$GOLDEN" "$VM_DISK" "${DISK_GB}G" > /dev/n
 # invisible to the guest, cloud-init finds no datasource and switches itself off (no network, no runner).
 virt-install --name "$DOMAIN" --import \
     --vcpus "$VCPU" --memory "$((MEMORY_GB * 1024))" \
-    --disk "path=$VM_DISK" --disk "path=$SEED_ISO,device=disk,bus=virtio,format=raw,readonly=on" \
-    --os-variant debian12 --network network=default \
+    --disk "path=$VM_DISK,cache=none" --disk "path=$SEED_ISO,device=disk,bus=virtio,format=raw,readonly=on" \
+    --os-variant debian12 --network "network=${KVIST_VM_NETWORK:-default}" \
     --graphics none --noautoconsole
 virsh autostart "$DOMAIN" > /dev/null
 

@@ -174,6 +174,8 @@ def on_failed(app: FastAPI, machine_id: int, message: dict) -> None:
 
 def _due(app: FastAPI, db: Session, machine: Machine, release: Release, now) -> bool:
     state: UpdateState = app.state.updates
+    if machine.migration_ref:
+        return False
     if machine.runner_release in (release.id, LEGACY) or machine.provider == REMOTE_PROVIDER or machine.suspended:
         return False
     if machine.status not in (MachineStatus.AWAKE, MachineStatus.ASLEEP):

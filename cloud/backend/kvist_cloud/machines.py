@@ -256,6 +256,8 @@ async def sweep_once(app: FastAPI) -> None:
     with session_scope(app.state.session_factory) as db:
         machines = db.scalars(select(Machine).where(Machine.status.in_((MachineStatus.AWAKE, MachineStatus.WAKING))))
         for machine in machines:
+            if machine.migration_ref:
+                continue
             if _has_work(db, machine):
                 machine.last_active_at = now
                 continue

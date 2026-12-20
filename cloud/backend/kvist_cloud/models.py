@@ -209,6 +209,8 @@ class Machine(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     provider: Mapped[str] = mapped_column(String(40))
     provider_ref: Mapped[str] = mapped_column(String(200), default="")
+    migration_ref: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    migration_uuid: Mapped[str] = mapped_column(String(36), default="", server_default="")
     status: Mapped[str] = mapped_column(String(20), default=MachineStatus.CREATING)
     status_detail: Mapped[str] = mapped_column(String(300), default="")
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)

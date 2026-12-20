@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""KVM placement for the single control service. A host prefix belongs to a disk for its whole lifetime."""
+"""KVM placement for the single control service. The host prefix identifies the current disk owner."""
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +10,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select, text
 from starlette.concurrency import run_in_threadpool
@@ -75,6 +76,21 @@ def split_ref(ref: str) -> tuple[str, str]:
     return host, domain
 
 
+def reservations(db, exclude: int = 0):
+    used = defaultdict(lambda: [0, 0, 0])
+    rows = db.execute(select(Machine.provider_ref, Machine.migration_ref, Machine.vcpu,
+                             Machine.memory_gb, Machine.disk_gb).where(
+        Machine.provider == "libvirt", Machine.status != MachineStatus.DELETED,
+        Machine.provider_ref != "", Machine.id != exclude))
+    for ref, destination, cpu, ram, disk in rows:
+        for location in filter(None, (ref, destination)):
+            totals = used[split_ref(location)[0]]
+            totals[0] += cpu
+            totals[1] += ram
+            totals[2] += disk
+    return used
+
+
 class Fleet:
     name = "libvirt"
 
@@ -82,10 +98,12 @@ class Fleet:
         self.sessions = session_factory
         self.directory = directory
         self.local = LibvirtProvider()
+        self.operations = WeakValueDictionary()
         self.refresh = asyncio.Lock()
         self.placement = asyncio.Lock()
         self.slots = defaultdict(lambda: asyncio.Semaphore(3))
         self.budgets: dict[str, Capacity] = {}
+        self.hot: set[str] = set()
         self.expires = 0.0
 
     def _node(self, host: str) -> LibvirtProvider:
@@ -116,21 +134,13 @@ class Fleet:
             machine = db.get(Machine, spec.machine_id, with_for_update=True)
             if not machine or machine.status != MachineStatus.CREATING or machine.provider_ref != previous:
                 raise ProviderError("machine no longer awaiting placement")
-            used = defaultdict(lambda: [0, 0, 0])
-            rows = db.execute(select(Machine.provider_ref, Machine.vcpu, Machine.memory_gb, Machine.disk_gb).where(
-                Machine.provider == self.name, Machine.status != MachineStatus.DELETED,
-                Machine.provider_ref != "", Machine.id != spec.machine_id))
-            for ref, cpu, ram, disk in rows:
-                totals = used[split_ref(ref)[0]]
-                totals[0] += cpu
-                totals[1] += ram
-                totals[2] += disk
-            choices = [(score, host) for host, cap in budgets.items()
+            used = reservations(db, spec.machine_id)
+            choices = [(host in self.hot, score, host) for host, cap in budgets.items()
                        if (score := cap.score(used[host], spec)) is not None]
             if not choices:
                 machine.provider_ref = ""
                 return ""
-            host = min(choices)[1]
+            host = min(choices)[2]
             machine.provider_ref = (host + ":" if host else "") + reference(spec.machine_id)
             return machine.provider_ref
 
@@ -167,18 +177,34 @@ class Fleet:
             raise ProviderError("machine already exists")
         return True
 
+    def lock(self, machine_id: int) -> asyncio.Lock:
+        return self.operations.setdefault(machine_id, asyncio.Lock())
+
+    def _owner(self, machine_id: int, ref: str) -> str:
+        with session_scope(self.sessions) as db:
+            row = db.get(Machine, machine_id)
+            if row and row.migration_ref:
+                raise ProviderError("migration awaiting ownership confirmation")
+            if row and row.provider == self.name and row.provider_ref:
+                return row.provider_ref
+            return ref
+
+    async def _operate(self, ref: str, action: str):
+        machine_id = machine_id_of(split_ref(ref)[1])
+        async with self.lock(machine_id):
+            # The caller may have read the old location before it waited for the move.
+            owner = await run_in_threadpool(self._owner, machine_id, ref)
+            host, domain = split_ref(owner)
+            return await getattr(self._node(host), action)(domain)
+
     async def wake(self, ref: str) -> None:
-        host, domain = split_ref(ref)
-        await self._node(host).wake(domain)
+        await self._operate(ref, "wake")
 
     async def sleep(self, ref: str) -> None:
-        host, domain = split_ref(ref)
-        await self._node(host).sleep(domain)
+        await self._operate(ref, "sleep")
 
     async def delete(self, ref: str) -> None:
-        host, domain = split_ref(ref)
-        await self._node(host).delete(domain)
+        await self._operate(ref, "delete")
 
     async def status(self, ref: str) -> str:
-        host, domain = split_ref(ref)
-        return await self._node(host).status(domain)
+        return await self._operate(ref, "status")

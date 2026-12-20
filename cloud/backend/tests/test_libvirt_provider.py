@@ -219,3 +219,78 @@ def test_check_before_creation_detects_late_resource_pressure(helper, monkeypatc
     for ram, disk, expected in [(4, 20, "missing"), (5, 20, "full"), (4, 21, "full")]:
         request = {"op": "check", "machine_id": 1, "memory_gb": ram, "disk_gb": disk}
         assert helper.handle(json.dumps(request)) == {"ok": True, "state": expected}
+
+
+def test_migration_restricts_target_and_skips_nat(helper, monkeypatch):
+    monkeypatch.setattr(helper, "peers", lambda: {"east": "east.example"})
+    monkeypatch.setattr(helper, "state_of", lambda _: "running")
+    monkeypatch.setattr(helper, "virsh", lambda *args: subprocess.CompletedProcess(args, 0, "running", ""))
+    monkeypatch.setattr(helper, "xml", lambda *args: helper.ET.fromstring(
+        '<domain><devices><interface><source network="default"/></interface></devices></domain>'))
+    result = helper.handle(json.dumps({"op": "migrate", "machine_id": 1, "target": "east", "hostname": "another"}))
+    assert result == {"ok": False, "error": "unapproved destination"}
+    assert not helper.handle('{"op":"identity","machine_id":1}')["ok"]
+
+
+def test_migration_uses_live_precopy_and_small_downtime_target(helper, monkeypatch):
+    commands = []
+
+    class Copy:
+        done = False
+
+        def poll(self):
+            return 0 if self.done else None
+
+        def wait(self):
+            return 0
+
+    copy = Copy()
+
+    def set_target(*args, **kwargs):
+        commands.append(args)
+        copy.done = True
+        return subprocess.CompletedProcess(args, 0)
+
+    def start(args, **kwargs):
+        from contextlib import nullcontext
+
+        commands.append(args)
+        return nullcontext(copy)
+
+    monkeypatch.setattr(helper.subprocess, "Popen", start)
+    monkeypatch.setattr(helper, "virsh", set_target)
+    monkeypatch.setattr(helper.time, "sleep", lambda _: None)
+    assert helper.live_copy("kvist-1", "qemu+tls://east.example/system")
+    assert {"--live", "--tls", "--persistent", "--copy-storage-all", "--undefinesource"} <= set(commands[0])
+    assert not {"--timeout", "--unsafe", "--suspend", "--postcopy"}.intersection(commands[0])
+    assert commands[1] == ("migrate-setmaxdowntime", "kvist-1", "500")
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_source_disks_retired_only_after_destination_check(helper, monkeypatch, tmp_path, success):
+    uuid = "550e8400-e29b-41d4-a716-446655440000"
+    monkeypatch.setattr(helper, "IMAGES_DIR", tmp_path)
+    for name in ("kvist-1.qcow2", "kvist-1-seed.iso"):
+        (tmp_path / name).write_bytes(b"guest")
+    commands = []
+
+    def call(*args, **kwargs):
+        commands.append(args)
+        remote = args[0] == "--connect"
+        op = args[2] if remote else args[0]
+        answer = {"hostname": "east.example" if remote else "home.example",
+                  "pool-dumpxml": f'<pool type="dir"><target><path>{tmp_path}</path></target></pool>',
+                  "domuuid": uuid if success else "different", "domstate": "running"}
+        return subprocess.CompletedProcess(args, 0, answer.get(op, ""), "")
+
+    monkeypatch.setattr(helper, "virsh", call)
+    monkeypatch.setattr(helper, "peers", lambda: {"east": "east.example"})
+    monkeypatch.setattr(helper, "check_network", lambda: None)
+    monkeypatch.setattr(helper, "identity", lambda _: uuid)
+    monkeypatch.setattr(helper, "state_of", lambda _: "missing")
+    monkeypatch.setattr(helper, "live_copy", lambda *args: True)
+    result = helper.handle(json.dumps({"op": "migrate", "target": "east", "hostname": "east.example",
+                                      "machine_id": 1, "uuid": uuid}))
+    assert result["ok"] is success
+    assert any("vol-upload" in args for args in commands)
+    assert len(list(tmp_path.iterdir())) == (0 if success else 2)

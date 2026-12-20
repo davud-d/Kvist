@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import secrets
 
 from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -54,6 +55,21 @@ class Gateway:
         self._locks: dict[int, asyncio.Lock] = {}
         # The ChatGPT access token each machine was last given, so only a changed one is sent again.
         self.lent: dict[int, str] = {}
+        self.probes: dict[int, tuple[str, asyncio.Event]] = {}
+
+    async def responsive(self, machine_id: int) -> bool:
+        nonce, reply = secrets.token_hex(12), asyncio.Event()
+        self.probes[machine_id] = nonce, reply
+        try:
+            async with asyncio.timeout(5):
+                if not await self.send(machine_id, {"type": "migration_ping", "nonce": nonce}):
+                    return False
+                await reply.wait()
+                return True
+        except TimeoutError:
+            return False
+        finally:
+            self.probes.pop(machine_id, None)
 
     def attach(self, machine_id: int, socket: WebSocket) -> WebSocket | None:
         previous = self.sockets.get(machine_id)
@@ -434,7 +450,11 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> None:
 
 async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
     kind = message.get("type")
-    if kind == "hello":
+    if kind == "migration_pong":
+        probe = app.state.gateway.probes.get(machine_id)
+        if probe and probe[0] == message.get("nonce"):
+            probe[1].set()
+    elif kind == "hello":
         await _hello(app, machine_id, message)
     elif kind == "heartbeat":
         result = _heartbeat(app, machine_id, message)

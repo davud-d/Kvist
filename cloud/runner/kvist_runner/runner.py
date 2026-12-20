@@ -173,7 +173,9 @@ class Runner:
     async def handle(self, message: dict) -> None:
         kind = message.get("type")
         task = self.tasks.get(int(message.get("task_id") or 0))
-        if kind == "start_task":
+        if kind == "migration_ping":
+            self.emit({"type": "migration_pong", "nonce": message.get("nonce")})
+        elif kind == "start_task":
             access = message.pop("chatgpt", None)
             if isinstance(access, dict):
                 self._lend_chatgpt(access)

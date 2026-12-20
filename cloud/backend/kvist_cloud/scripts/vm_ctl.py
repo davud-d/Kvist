@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,7 +34,7 @@ SHUTDOWN_WAIT_SECONDS = 60
 VIRSH_TIMEOUT_SECONDS = 60
 # The same ceilings as setup_vm.sh: this is a second line, in case the server is ever wrong.
 MAX_VCPU, MAX_MEMORY_GB, MAX_DISK_GB = 4, 8, 150
-OPS = ("capacity", "check", "create", "start", "stop", "delete", "state")
+OPS = ("pressure", "identity", "migrate", "capacity", "check", "create", "start", "stop", "delete", "state")
 
 
 class Refused(Exception):
@@ -81,6 +83,9 @@ def create(request: dict) -> str:
             str(number(request, "disk_gb", MAX_DISK_GB)), gateway]
     # The token travels in the environment, never in argv (setup_vm.sh's own rule).
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "KVIST_MACHINE_TOKEN": token}
+    if MIGRATION.exists():
+        check_network()
+        env["KVIST_VM_NETWORK"] = NETWORK
     for name in ("WHEELS_DIR", "SKEL_DIR"):
         if name in os.environ:
             env[name] = os.environ[name]
@@ -156,7 +161,124 @@ def check(request: dict) -> str:
     return current
 
 
-HANDLERS = {"capacity": capacity, "check": check, "create": create, "start": start, "stop": stop,
+MIGRATION = Path("/etc/kvist-cloud/migration.json")
+NETWORK = "kvist-roaming"
+
+
+def peers() -> dict:
+    try:
+        names = json.loads(MIGRATION.read_text())
+    except ValueError as error:
+        raise Refused("invalid migration configuration") from error
+    if not isinstance(names, dict) or not all(isinstance(v, str) and re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) for v in names.values()):
+        raise Refused("invalid migration hosts")
+    if len(set(names.values())) != len(names):
+        raise Refused("duplicate migration hostname")
+    return names
+
+
+def xml(*args: str) -> ET.Element:
+    try:
+        return ET.fromstring(virsh(*args).stdout)
+    except ET.ParseError as error:
+        raise Refused("invalid libvirt XML") from error
+
+
+def check_network() -> None:
+    if xml("net-dumpxml", NETWORK).find("forward[@mode='bridge']") is None:
+        raise Refused("live migration needs a roaming guest network")
+
+
+def pressure(request: dict) -> str:
+    names = peers()
+    hostname = virsh("hostname").stdout.strip()
+    if not isinstance(request.get("host"), str) or hostname != names.get(request["host"]):
+        raise Refused("migration host identity mismatch")
+    check_network()
+    return json.dumps([hostname, os.getloadavg()[0] / len(os.sched_getaffinity(0))])
+
+
+def identity(request: dict) -> str:
+    domain = domain_of(request)
+    current = state_of(domain)
+    if current == "missing":
+        return current
+    if current != "running" or virsh("domstate", domain).stdout.strip() != "running":
+        raise Refused("not running")
+    tree = xml("dumpxml", domain)
+    interfaces = tree.findall("./devices/interface")
+    if len(interfaces) != 1 or interfaces[0].find(f"source[@network='{NETWORK}']") is None:
+        raise Refused("guest uses a host-local network")
+    return tree.findtext("uuid", "")
+
+
+def prepare_seed(remote: list[str], domain: str) -> None:
+    # libvirt's full copy covers writable disks only. The cloud-init ISO contains a runner credential.
+    pool = xml(*remote, "pool-dumpxml", "default")
+    if pool.get("type") != "dir" or pool.findtext("target/path") != str(IMAGES_DIR):
+        raise Refused("unexpected destination storage pool")
+    virsh(*remote, "pool-refresh", "default")
+    existing = virsh(*remote, "vol-list", "--pool", "default").stdout.split()
+    seed = IMAGES_DIR / f"{domain}-seed.iso"
+    if seed.name in existing or f"{domain}.qcow2" in existing or seed.is_symlink() or not seed.is_file():
+        raise Refused("unexpected disk or seed")
+    virsh(*remote, "vol-create-as", "default", seed.name, str(seed.stat().st_size), "--format", "raw")
+    virsh(*remote, "vol-upload", seed.name, str(seed), "--pool", "default")
+
+
+def live_copy(domain: str, uri: str) -> bool:
+    # virsh --timeout alone suspends the guest. Abort a stalled pre-copy instead.
+    command = ["virsh", "migrate", "--live", "--persistent", "--undefinesource", "--copy-storage-all",
+               "--tls", "--abort-on-error", "--change-protection", domain, uri]
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=sys.stderr) as job:
+        limit = time.monotonic() + 900
+        tuned = False
+        while job.poll() is None:
+            if time.monotonic() >= limit:
+                virsh("domjobabort", domain, check=False)
+                break
+            time.sleep(0.25 if not tuned else 1)
+            if not tuned and job.poll() is None:
+                tuned = virsh("migrate-setmaxdowntime", domain, "500", check=False).returncode == 0
+        return job.wait() == 0
+
+
+def migrate(request: dict) -> str:
+    domain = domain_of(request)
+    target = request.get("target")
+    names = peers()
+    if not isinstance(target, str) or target not in names or names[target] != request.get("hostname"):
+        raise Refused("unapproved destination")
+    hostname = names[target]
+    uri = f"qemu+tls://{hostname}/system"
+    remote = ["--connect", uri]
+    if not re.fullmatch("[a-f0-9-]{36}", str(request.get("uuid"))):
+        raise Refused("invalid UUID")
+    try:
+        if hostname == virsh("hostname").stdout.strip() or virsh(*remote, "hostname").stdout.strip() != hostname:
+            raise Refused("wrong destination")
+        if identity(request) != request["uuid"] or domain in virsh(*remote, "list", "--all", "--name").stdout.split():
+            raise Refused("domain identity mismatch")
+        check_network()
+        prepare_seed(remote, domain)
+    except (Refused, OSError, subprocess.SubprocessError) as error:
+        print(f"{domain}: preflight declined: {error}", file=sys.stderr)
+        return "declined"
+    if not live_copy(domain, uri):
+        return "failed"
+    if state_of(domain) != "missing" or virsh(*remote, "domuuid", domain).stdout.strip() != request["uuid"]:
+        raise Refused("unconfirmed ownership")
+    if virsh(*remote, "domstate", domain).stdout.strip() != "running":
+        raise Refused("destination is not running")
+    virsh(*remote, "autostart", domain)
+    for suffix in (".qcow2", "-seed.iso"):
+        (IMAGES_DIR / f"{domain}{suffix}").unlink(missing_ok=True)
+    return "moved"
+
+
+HANDLERS = {"pressure": pressure, "identity": identity, "migrate": migrate,
+            "capacity": capacity, "check": check, "create": create, "start": start, "stop": stop,
             "delete": delete, "state": state}
 
 

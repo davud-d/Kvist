@@ -141,7 +141,42 @@ One vCPU counts as one logical CPU. Hosts reserve 2 GiB RAM and 20 GiB disk outs
 For example, 50 Start machines alone reserve 100 vCPUs, 200 GiB RAM and 1000 GiB disk.
 If no host fits, creation fails without starting another machine. An unreachable worker is skipped before creation.
 After dispatch, an ambiguous result stays pinned to the selected host. Check its domain and disk before resetting.
-Existing VMs stay on their original host. Adding a worker provides neither live migration nor control server failover.
+Adding a worker alone leaves existing VMs in place. The control server remains a single instance.
+
+## Automatic live migration (opt-in)
+
+Deploy schema 0029, the backend and runner, then refresh every worker with `add_worker.sh`. Test with a disposable
+VM and a continuous task first. Use compatible CPUs, QEMU and libvirt on both hosts. Each needs an active directory
+pool called `default` at `/var/lib/libvirt/images` on **local** storage. Leave room for the entire writable disk.
+Set up mutually authenticated libvirt TLS between trusted hypervisors, QEMU migration TLS and a private migration
+network. Verify `virsh -c qemu+tls://east.example/system hostname` from each source as root in both directions.
+Follow [libvirt migration](https://libvirt.org/migration.html) and [virsh](https://libvirt.org/manpages/virsh.html).
+
+Provision a libvirt network called `kvist-roaming` with bridge forwarding on each participating host. It needs
+the same isolated guest segment, DHCP and upstream gateway preserving active connections across a MAC move.
+Enforce tenant, host, metadata and private-network isolation on this network before enabling it. The stock
+virbr0 firewall and per-host NAT cannot provide these guarantees on an external bridge.
+Existing guests on `default` are skipped. Move their network during planned maintenance before enrolling them.
+
+On every participating machine, install the same root-owned `/etc/kvist-cloud/migration.json`
+(mode 0640, group kvist-cloud), control server last. Map aliases to the exact names returned by `virsh hostname`.
+The control host uses `@local`. New guests on configured hosts use the roaming network.
+
+```json
+{"@local":"home.example","east":"east.example"}
+```
+
+Every 30 seconds, a one-minute load average per logical CPU of at least 0.90 or exhausted free RAM above
+the host reserve triggers selection. A destination must be below 0.60 and fit the VM. One move runs at a time
+with ten minutes between attempts for a VM. Disk and RAM copy while the guest runs. The target pause is 500 ms.
+After 15 minutes a stalled copy is asked to abort. A runner round trip over five seconds or lost contact pauses
+future moves until backend restart. Sampled latency is logged and is not a hard bound on user-visible downtime.
+
+If the outcome is unknown, both hosts stay reserved. Check the domain UUID, state, active jobs and storage on
+both hosts. Never start a second copy. A confirmed move is reconciled on the next sweep. An ambiguous failure
+requires operator review of `migration_ref` and `migration_uuid` before releasing the reservation. Inspect any
+partial disk and credential-bearing seed ISO on the destination before retrying. Keep them private. Do not roll
+back to a backend without migration support while a move is pending.
 
 ## Rotating the master key
 

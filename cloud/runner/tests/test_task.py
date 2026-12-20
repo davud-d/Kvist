@@ -391,3 +391,12 @@ async def test_the_end_of_a_thought_carries_its_words_for_the_history(tmp_path):
     commits = recorder.events("reasoning_commit")
     assert [commit.get("text") for commit in commits] == ["Which file?", "one two", None]
     assert task._thoughts == {}
+
+
+async def test_migration_probe_does_not_start_or_stop_a_task(tmp_path):
+    from kvist_runner.runner import Runner
+
+    runner = Runner(config(tmp_path))
+    await runner.handle({"type": "migration_ping", "nonce": "round-trip"})
+    assert list(runner._outbox) == [{"type": "migration_pong", "nonce": "round-trip"}]
+    assert not runner.tasks
