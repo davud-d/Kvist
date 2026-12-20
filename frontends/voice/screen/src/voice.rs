@@ -122,8 +122,6 @@ const DEMO_WORK_SECONDS: u64 = 10;
 fn demo_seconds(state: OrbState) -> u64 {
     if state == OrbState::Working { DEMO_WORK_SECONDS } else { DEMO_SECONDS }
 }
-/// Steps that end a turn rather than work (their words arrive with `final`).
-const ENDINGS: [&str; 4] = ["final_answer", "report_to_user", "refuse", "end_session"];
 
 // ───────────────────────────── state, without any process ─────────────────────────────
 
@@ -195,7 +193,8 @@ struct Demo {
 /// What `--demo` plays while it shows the working state, so the modules can be seen without
 /// a core: (milliseconds into the state, the event the core would send).
 fn demo_work() -> Vec<(u64, Value)> {
-    let skill = |call: &str, label: &str| json!({"type": "step", "batch_id": call, "call_id": call, "action_type": "skill_call", "action_args": {"skill": "browser"}, "action_description": label});
+    let skill = |call: &str, target: &str| json!({"type": "step", "batch_id": call, "call_id": call, "tool": {"kind": "skill",
+        "name": {"en": "Open page", "ru": "Открытие страницы"}, "skill": {"en": "Browser", "ru": "Браузер"}, "target": target, "input": {}}});
     let done = |call: &str, summary: &str| json!({"type": "action_result", "call_id": call, "ok": true, "summary": summary});
     // The model's thinking arrives in pieces to append, as the core sends it.
     let piece = |text: &str| json!({"type": "reasoning_chunk", "stream_id": "demo", "text": text, "append": true});
@@ -208,10 +207,10 @@ fn demo_work() -> Vec<(u64, Value)> {
         (2000, piece("- проверить длительность перед запуском\n- не пересказывать описание под видео")),
         (2500, piece("\nИ последнее: сказать пользователю, как оно называется и сколько идёт.")),
         (3300, json!({"type": "reasoning_commit", "stream_id": "demo", "duration_seconds": 3.2})),
-        (3500, json!({"type": "step", "batch_id": "e", "call_id": "d1", "action_type": "write_file", "action_description": "games/rules.py",
-            "action_args": {"path": "games/rules.py", "content": "from dataclasses import dataclass\n\n\n@dataclass\nclass Move:\n    row: int\n    col: int\n\n\ndef legal(board, move):\n    if board[move.row][move.col] != 0:\n        return False\n    return True\n"}})),
-        (4000, json!({"type": "step", "batch_id": "s", "call_id": "d2", "action_type": "run_shell", "action_description": "прогнать тесты правил игры",
-            "action_args": {"command": ["python", "-m", "pytest", "-q", "tests/test_rules.py"]}})),
+        (3500, json!({"type": "step", "batch_id": "e", "call_id": "d1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}, "target": "games/rules.py",
+            "input": {"path": "games/rules.py", "content": "from dataclasses import dataclass\n\n\n@dataclass\nclass Move:\n    row: int\n    col: int\n\n\ndef legal(board, move):\n    if board[move.row][move.col] != 0:\n        return False\n    return True\n"}}})),
+        (4000, json!({"type": "step", "batch_id": "s", "call_id": "d2", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"},
+            "target": "python -m pytest -q tests/test_rules.py", "purpose": "прогнать тесты правил игры", "input": {"command": "python -m pytest -q tests/test_rules.py"}}})),
         (4400, skill("d3", "youtube.com")),
         (5000, json!({"type": "action_result", "call_id": "d1", "ok": true, "summary": "Wrote 13 lines", "path": "games/rules.py", "lines_added": 13, "lines_removed": 0,
             "patch": "--- /dev/null\n+++ b/games/rules.py\n@@ -0,0 +1,13 @@\n+from dataclasses import dataclass\n+\n+\n+@dataclass\n+class Move:\n+    row: int\n+    col: int\n+\n+\n+def legal(board, move):\n+    if board[move.row][move.col] != 0:\n+        return False\n+    return True\n"})),
@@ -531,21 +530,21 @@ impl Voice {
                     self.modules.set_preview(call, Preview { path: text("path").to_string(), patch: patch.to_string(), added, removed });
                 }
             }
-            kind @ ("step" | "call_begin") => {
-                let action = if kind == "step" { text("action_type") } else { text("tool") };
-                let Some(module) = modules::kind(action) else { return };
-                let skill = event.pointer("/action_args/skill").and_then(Value::as_str).unwrap_or("");
-                let label = if kind == "step" { text("action_description") } else { text("description") };
+            "step" | "call_begin" => {
+                // A step without a tool is the model's words only: nothing to show as work.
+                let Some(tool) = event.get("tool") else { return };
+                let Some(module) = modules::kind(tool) else { return };
+                let (title, label) = card_words(tool, crate::strings::russian());
                 // A step without a call id (an older core) is told apart by its number.
                 let call = if call.is_empty() { format!("step-{}", event.get("step").and_then(Value::as_i64).unwrap_or(0)) } else { call.to_string() };
-                self.modules.begin(text("batch_id"), &call, module, skill, label);
+                self.modules.begin(text("batch_id"), &call, module, &title, &label);
                 // A write shows what it puts in the file as soon as it is known.
-                if let Some(preview) = event.get("action_args").and_then(|args| preview_from_args(action, args)) {
+                if let Some(preview) = preview_from_tool(tool) {
                     self.edit_generation += 1;
                     self.modules.set_preview(&call, preview);
                 }
                 // A command shows as a terminal does.
-                if let Some(command) = event.get("action_args").and_then(|args| shell_command(action, args)) {
+                if let Some(command) = shell_command(tool) {
                     self.edit_generation += 1;
                     self.modules.set_shell(&call, &command);
                 }
@@ -768,7 +767,7 @@ impl Voice {
                 self.on_work(event, now);
             }
             "reasoning_commit" => self.on_work(event, now),
-            "step" if !ENDINGS.contains(&text("action_type")) => {
+            "step" if event.get("tool").is_some() => {
                 self.turn = Turn::Working;
                 self.on_work(event, now);
             }
@@ -1441,38 +1440,41 @@ fn shown_rows(head: usize, total: usize, since_result: Option<f32>, terminal: bo
     head + ((since * speed) as usize).min(output)
 }
 
-/// The command line of a `run_shell` call as a person would type it: the words of the argv list,
-/// those with spaces in quotes. `None` for any other action.
-fn shell_command(action: &str, args: &Value) -> Option<String> {
-    if action != "run_shell" {
+/// What a card says for a call: the heading (the tool's name in the interface language, led by the skill's
+/// own name for a skill's call) and the line under it (why a command runs, else what the call touches).
+fn card_words(tool: &Value, ru: bool) -> (String, String) {
+    let lang = if ru { "ru" } else { "en" };
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let name = text(tool.pointer(&format!("/name/{lang}")));
+    let skill = text(tool.pointer(&format!("/skill/{lang}")));
+    let target = text(tool.get("target"));
+    let purpose = text(tool.get("purpose"));
+    let heading = if skill.is_empty() { name } else { format!("{skill} · {name}") };
+    (heading, if purpose.is_empty() { target } else { purpose })
+}
+
+/// The command of a terminal call, as the model wrote it. `None` for any other call and for a
+/// background command's output or stop (they have a job, not a command).
+fn shell_command(tool: &Value) -> Option<String> {
+    if tool.get("kind").and_then(Value::as_str) != Some("terminal") {
         return None;
     }
-    match args.get("command")? {
-        Value::String(line) => Some(line.clone()),
-        Value::Array(words) => Some(
-            words
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|word| if word.is_empty() || word.contains(char::is_whitespace) { format!("'{word}'") } else { word.to_string() })
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        _ => None,
-    }
+    tool.pointer("/input/command").and_then(Value::as_str).map(str::to_string)
 }
 
 /// How many lines of a write the card gets at most to parse: the rest is not shown.
 const PREVIEW_LINES: usize = 150;
 
-/// The diff of a write as its arguments say it will go: all of `content` is added (to a file that
-/// may exist: the real diff replaces this one when the result comes), and an exact fragment is
-/// swapped for another. `None` for any other action.
-fn preview_from_args(action: &str, args: &Value) -> Option<Preview> {
-    let word = |key: &str| args.get(key).and_then(Value::as_str);
+/// The diff of a write as its input says it will go: all of `content` is added (to a file that
+/// may exist: the real diff replaces this one when the result comes), an exact fragment is
+/// swapped for another, and an edit without `old_text` only adds. `None` for any other call.
+fn preview_from_tool(tool: &Value) -> Option<Preview> {
+    let input = tool.get("input")?;
+    let word = |key: &str| input.get(key).and_then(Value::as_str);
     let path = word("path")?.to_string();
-    let (old, new) = match action {
-        "write_file" | "append_file" => ("", word("content")?),
-        "replace_in_file" => (word("old_text")?, word("new_text")?),
+    let (old, new) = match tool.get("kind").and_then(Value::as_str)? {
+        "write" => ("", word("content")?),
+        "edit" => (word("old_text").unwrap_or(""), word("new_text")?),
         _ => return None,
     };
     let (removed, added) = (old.lines().count(), new.lines().count());
@@ -1531,7 +1533,6 @@ fn module_face(module: &Module) -> (&'static str, String, ratatui::style::Color)
         ModuleKind::Shell => (theme::I_TERMINAL, s.module_shell, theme::SYN_TYPE),
         ModuleKind::Git => (theme::I_BRANCH, s.module_git, theme::SYN_NUMBER),
         ModuleKind::Helper => (theme::I_HELPER, s.module_helper, theme::SYN_KEYWORD),
-        ModuleKind::Skill if module.title == "browser" => (theme::I_GLOBE, s.module_browser, theme::LINK),
         ModuleKind::Skill => (icons::I_TOOLS, s.module_skill, theme::SYN_FUNCTION),
         ModuleKind::Memory => (icons::I_DATABASE, s.module_memory, theme::SYN_KEYWORD),
         ModuleKind::Picture => (icons::I_PICTURE, s.module_picture, theme::SYN_NUMBER),
@@ -1540,9 +1541,8 @@ fn module_face(module: &Module) -> (&'static str, String, ratatui::style::Color)
         ModuleKind::Thoughts => (icons::I_SPARKLE, s.module_thoughts, theme::SYN_KEYWORD),
         ModuleKind::Other => (icons::I_TOOLS, s.module_other, theme::MIST),
     };
-    // A skill is known by its own name, except the browser, which has a word of its own.
-    let own_name = module.kind == ModuleKind::Skill && !module.title.is_empty() && module.title != "browser";
-    (icon, if own_name { module.title.clone() } else { name.to_string() }, colour)
+    // The heading is the tool's own name from the core; the kind's word is for a card that has none.
+    (icon, if module.title.is_empty() { name.to_string() } else { module.title.clone() }, colour)
 }
 
 // ───────────────────────────── processes ─────────────────────────────
@@ -3321,9 +3321,9 @@ mod tests {
         assert_eq!((voice.provider.as_str(), voice.model.as_str()), ("deepseek", "flash"));
         voice.on_core(&json!({"type": "reasoning_start", "stream_id": "s"}), now);
         assert_eq!(voice.turn, Turn::Thinking);
-        voice.on_core(&json!({"type": "step", "action_type": "read_file"}), now);
+        voice.on_core(&json!({"type": "step", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.py", "input": {}}}), now);
         assert_eq!(voice.turn, Turn::Working);
-        voice.on_core(&json!({"type": "step", "action_type": "final_answer"}), now);
+        voice.on_core(&json!({"type": "step", "user_message": "Готово"}), now);
         assert_eq!(voice.turn, Turn::Working);
         voice.on_core(&json!({"type": "usage", "model": "pro", "context_tokens": 25_000, "context_limit": 100_000}), now);
         assert_eq!(voice.model, "pro");
@@ -3399,17 +3399,28 @@ mod tests {
         assert!((spot.width as f32 / spot.height as f32 - cells_w / cells_h).abs() < 0.005);
     }
 
+    fn skill_tool(skill: &str, name: &str, target: &str) -> Value {
+        json!({"kind": "skill", "name": {"en": name, "ru": name}, "skill": {"en": skill, "ru": skill}, "target": target, "input": {}})
+    }
+
+    /// A tool's name in the language of the machine the tests run on.
+    fn name_of(en: &str) -> String {
+        if crate::strings::russian() { "Терминал".to_string() } else { en.to_string() }
+    }
+
     #[test]
     fn the_tools_of_a_turn_become_modules_and_the_turn_s_end_ends_them() {
         let now = Instant::now();
         let mut voice = voice();
-        voice.on_core(&json!({"type": "step", "batch_id": "b", "call_id": "c1", "action_type": "skill_call", "action_args": {"skill": "browser"}, "action_description": "youtube.com"}), now);
-        voice.on_core(&json!({"type": "step", "batch_id": "b", "call_id": "c2", "action_type": "run_shell", "action_description": "runs the tests"}), now);
-        // The words that end a turn are spoken, not shown as work.
-        voice.on_core(&json!({"type": "step", "batch_id": "b", "call_id": "c3", "action_type": "final_answer"}), now);
+        voice.on_core(&json!({"type": "step", "batch_id": "b", "call_id": "c1", "tool": skill_tool("Browser", "Open page", "youtube.com")}), now);
+        voice.on_core(&json!({"type": "step", "batch_id": "b", "call_id": "c2", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"},
+            "target": "pytest", "purpose": "runs the tests", "input": {"command": "pytest"}}}), now);
+        // A step without a tool is the model's words: spoken, not shown as work.
+        voice.on_core(&json!({"type": "step", "batch_id": "b", "call_id": "c3", "user_message": "Готово"}), now);
         voice.tick(now, 0.016, 0.0);
         let shown: Vec<(String, Status)> = voice.modules.shown().iter().map(|m| (module_face(m).1, m.status())).collect();
-        assert_eq!(shown, [(strings().module_browser.to_string(), Status::Running), (strings().module_shell.to_string(), Status::Running)]);
+        assert_eq!(shown, [("Browser · Open page".to_string(), Status::Running), (name_of("Terminal"), Status::Running)]);
+        assert_eq!(voice.modules.shown()[1].detail, "runs the tests");
 
         voice.on_core(&json!({"type": "action_result", "call_id": "c2", "ok": false, "summary": "Command exited with code 1"}), now);
         let shell = &voice.modules.shown()[1];
@@ -3422,9 +3433,10 @@ mod tests {
     fn a_skill_is_named_by_itself_and_a_new_session_has_no_modules() {
         let now = Instant::now();
         let mut voice = voice();
-        voice.on_core(&json!({"type": "step", "call_id": "c1", "action_type": "skill_call", "action_args": {"skill": "calendar"}, "action_description": "adds an interview"}), now);
+        voice.on_core(&json!({"type": "step", "call_id": "c1", "tool": skill_tool("Calendar", "Add event", "interview")}), now);
         voice.tick(now, 0.016, 0.0);
-        assert_eq!(module_face(&voice.modules.shown()[0]).1, "calendar");
+        assert_eq!(module_face(&voice.modules.shown()[0]).1, "Calendar · Add event");
+        assert_eq!(voice.modules.shown()[0].detail, "interview");
         voice.reset_conversation();
         assert!(voice.modules.shown().is_empty());
     }
@@ -3434,7 +3446,7 @@ mod tests {
         let now = Instant::now();
         let grid = Grid { cols: 213, rows: 54, cw: 9, ch: 20 };
         let mut voice = voice();
-        voice.on_core(&json!({"type": "step", "call_id": "c1", "action_type": "fetch_url", "action_description": "youtube.com"}), now);
+        voice.on_core(&json!({"type": "step", "call_id": "c1", "tool": {"kind": "web", "name": {"en": "Read web page", "ru": "Чтение страницы"}, "target": "youtube.com", "input": {"url": "youtube.com"}}}), now);
         voice.tick(now, 0.016, 0.0);
         let orb = orb_box(grid);
         let centre = (orb.col as f32 + orb.cols as f32 / 2.0) * 9.0;
@@ -3546,8 +3558,8 @@ mod tests {
     fn a_write_shows_its_diff_first_from_its_arguments_and_then_as_the_core_made_it() {
         let now = Instant::now();
         let mut voice = voice();
-        voice.on_core(&json!({"type": "step", "call_id": "w1", "batch_id": "b", "action_type": "write_file", "action_description": "writes a.py",
-            "action_args": {"path": "src/a.py", "content": "import os\nprint(os.getcwd())\n"}}), now);
+        voice.on_core(&json!({"type": "step", "call_id": "w1", "batch_id": "b", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}, "target": "src/a.py",
+            "input": {"path": "src/a.py", "content": "import os\nprint(os.getcwd())\n"}}}), now);
         voice.tick(now, 0.016, 0.0);
         let card = &voice.modules.shown()[0];
         assert_eq!((card.kind, card.slot), (ModuleKind::Edit, modules::TALL_SLOT + modules::TALL_EDITS));
@@ -3556,8 +3568,8 @@ mod tests {
         assert!(preview.patch.contains("+import os\n+print(os.getcwd())"));
 
         // A replacement: the old fragment goes, the new one comes.
-        voice.on_core(&json!({"type": "step", "call_id": "w2", "batch_id": "b", "action_type": "replace_in_file",
-            "action_args": {"path": "src/a.py", "old_text": "a\nb", "new_text": "c"}}), now);
+        voice.on_core(&json!({"type": "step", "call_id": "w2", "batch_id": "b", "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}, "target": "src/a.py",
+            "input": {"path": "src/a.py", "old_text": "a\nb", "new_text": "c"}}}), now);
         let replaced = &voice.modules.shown()[0];
         assert_eq!(replaced.progress().1, 2, "two writes of a response share the card, which shows the newest");
         assert!(replaced.preview.as_ref().unwrap().patch.contains("-a\n-b\n+c"));
@@ -3575,8 +3587,8 @@ mod tests {
     fn a_command_shows_as_a_terminal_and_its_output_comes_line_by_line() {
         let now = Instant::now();
         let mut voice = voice();
-        voice.on_core(&json!({"type": "step", "call_id": "s1", "batch_id": "b", "action_type": "run_shell", "action_description": "run the tests",
-            "action_args": {"command": ["python", "-m", "pytest", "-q", "my tests"]}}), now);
+        voice.on_core(&json!({"type": "step", "call_id": "s1", "batch_id": "b", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"},
+            "target": "python -m pytest -q 'my tests'", "purpose": "run the tests", "input": {"command": "python -m pytest -q 'my tests'"}}}), now);
         voice.tick(now, 0.016, 0.0);
         let card = &voice.modules.shown()[0];
         assert_eq!(card.slot, modules::TALL_SLOT + modules::TALL_SHELL);
@@ -3598,8 +3610,10 @@ mod tests {
 
     #[test]
     fn a_tool_that_is_not_a_write_has_no_diff() {
-        assert!(preview_from_args("read_file", &json!({"path": "a.py"})).is_none());
-        assert!(preview_from_args("write_file", &json!({"content": "x"})).is_none(), "no path");
+        assert!(preview_from_tool(&json!({"kind": "read", "input": {"path": "a.py"}})).is_none());
+        assert!(preview_from_tool(&json!({"kind": "write", "input": {"content": "x"}})).is_none(), "no path");
+        let append = preview_from_tool(&json!({"kind": "edit", "input": {"path": "a.py", "new_text": "x\n"}})).unwrap();
+        assert_eq!((append.added, append.removed), (1, 0), "an append has no old text");
     }
 
     #[test]
@@ -3610,8 +3624,8 @@ mod tests {
         let orb = orb_box(grid).cells();
         voice.tall[modules::TALL_EDITS].rect = modules::tall_place(grid, orb, modules::TALL_EDITS);
         let content: String = (0..40).map(|n| format!("line {n}\n")).collect();
-        voice.on_core(&json!({"type": "step", "call_id": "w1", "batch_id": "b", "action_type": "write_file",
-            "action_args": {"path": "a.py", "content": content}}), now);
+        voice.on_core(&json!({"type": "step", "call_id": "w1", "batch_id": "b", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}, "target": "a.py",
+            "input": {"path": "a.py", "content": content}}}), now);
         for _ in 0..200 {
             voice.tick(now, 0.016, 0.0);
         }

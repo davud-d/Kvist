@@ -9,11 +9,12 @@ use crate::arena::{
 };
 use crate::model::{CoreEvent, HelperState, ToolKind};
 
-/// Steps that are the turn's ending rather than work; their words arrive
-/// with `final`.
-const ENDINGS: [&str; 4] = ["final_answer", "report_to_user", "refuse", "end_session"];
-
 pub fn translate(event: &Value) -> Vec<CoreEvent> {
+    translate_in(event, crate::strings::russian())
+}
+
+/// `translate` for a given interface language: the tool's name is read in it.
+fn translate_in(event: &Value, ru: bool) -> Vec<CoreEvent> {
     let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     match event.get("type").and_then(Value::as_str).unwrap_or("") {
         "wake" => vec![CoreEvent::TurnStarted],
@@ -41,17 +42,16 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
         // `shown`: the stream already drew the answer, so only the turn's end is news.
         "final" if event.get("shown").and_then(Value::as_bool) == Some(true) => Vec::new(),
         "final" => vec![CoreEvent::Say(text("message"))],
-        "step" => step(event),
+        "step" => step(event, ru),
         "action_result" => result(event),
         "action_output" => vec![CoreEvent::Output { call: call_id(event), output: text("output") }],
-        "call_begin" if !ENDINGS.contains(&text("tool").as_str()) => {
-            let tool = text("tool");
-            let label = Some(text("description")).filter(|d| !d.trim().is_empty()).unwrap_or_else(|| tool.clone());
-            vec![CoreEvent::CallBegin { call: text("call_id"), kind: kind(&tool), label }]
-        }
+        "call_begin" => match event.get("tool") {
+            Some(tool) => vec![CoreEvent::CallBegin { call: text("call_id"), kind: kind(tool), label: label(tool, ru) }],
+            None => Vec::new(),
+        },
         "call_stream" => vec![CoreEvent::CallStream {
             call: text("call_id"),
-            tool: text("tool"),
+            tool: event.pointer("/tool/kind").and_then(Value::as_str).unwrap_or("").to_string(),
             path: text("path"),
             field: text("field"),
             line: event.get("line").and_then(Value::as_u64).unwrap_or(0) as u32,
@@ -65,7 +65,7 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
             state: helper_state(&text("state")),
             summary: text("summary"),
         }],
-        "helper_activity" => helper_activity(event),
+        "helper_activity" => helper_activity(event, ru),
         "neighbors" => vec![CoreEvent::Neighbors { count: number64(event, "count"), overlap: number64(event, "overlap") }],
         "screen" => match text("state").as_str() {
             "closed" | "unavailable" => vec![CoreEvent::ScreenClosed { screen_id: text("screen_id") }],
@@ -108,7 +108,7 @@ pub fn translate(event: &Value) -> Vec<CoreEvent> {
         "tool_mode" if !text("mode").is_empty() => vec![CoreEvent::ToolMode(text("mode"))],
         "bestof_started" => vec![CoreEvent::BestofStarted(started(event))],
         "bestof_status" => vec![CoreEvent::BestofStatus(status(event))],
-        "executor_activity" => executor_activity(event),
+        "executor_activity" => executor_activity(event, ru),
         "bestof_eliminated" => {
             vec![CoreEvent::BestofEliminated { run_id: text("run_id"), id: text("executor_id"), reason: text("reason") }]
         }
@@ -258,13 +258,15 @@ fn dissent(entry: &Value) -> Dissent {
     Dissent { who: if angle.is_empty() { field(entry, "executor_id") } else { angle }, why: field(entry, "why") }
 }
 
-fn executor_activity(event: &Value) -> Vec<CoreEvent> {
+fn executor_activity(event: &Value, ru: bool) -> Vec<CoreEvent> {
     let run_id = field(event, "run_id");
     let id = field(event, "executor_id");
     let call = field(event, "call_id");
-    let action = field(event, "action_type");
     match field(event, "phase").as_str() {
-        "step" => vec![CoreEvent::ExecutorStep { run_id, id, call, kind: kind(&action), label: label(event, &action) }],
+        "step" => match event.get("tool") {
+            Some(tool) => vec![CoreEvent::ExecutorStep { run_id, id, call, kind: kind(tool), label: label(tool, ru) }],
+            None => Vec::new(),
+        },
         "result" => vec![CoreEvent::ExecutorResult {
             run_id,
             id,
@@ -276,30 +278,27 @@ fn executor_activity(event: &Value) -> Vec<CoreEvent> {
     }
 }
 
-fn step(event: &Value) -> Vec<CoreEvent> {
-    let action = event.get("action_type").and_then(Value::as_str).unwrap_or("");
+fn step(event: &Value, ru: bool) -> Vec<CoreEvent> {
     let words = event.get("user_message").and_then(Value::as_str).unwrap_or("");
     let mut out = Vec::new();
     if !words.trim().is_empty() {
         out.push(CoreEvent::Say(words.to_string()));
     }
-    if ENDINGS.contains(&action) {
-        return out;
+    // A step without `tool` is the model's words only.
+    if let Some(tool) = event.get("tool") {
+        out.push(CoreEvent::Step { call: call_id(event), kind: kind(tool), label: label(tool, ru), input: input_text(tool) });
     }
-    let input = input_text(action, event.get("action_args"));
-    out.push(CoreEvent::Step { call: call_id(event), kind: kind(action), label: label(event, action), input });
     out
 }
 
-/// What the model sent with a call, as text to read: a command as it is, other arguments as `name: value` lines.
-fn input_text(action: &str, args: Option<&Value>) -> String {
-    let Some(Value::Object(args)) = args else { return String::new() };
-    if action == "run_shell"
-        && let Some(command) = args.get("command").and_then(Value::as_str)
-    {
+/// What the model sent with a call, as text to read: a command as it is, other input as `name: value` lines.
+fn input_text(tool: &Value) -> String {
+    let Some(Value::Object(input)) = tool.get("input") else { return String::new() };
+    if let Some(command) = input.get("command").and_then(Value::as_str) {
         return command.to_string();
     }
-    args.iter()
+    input
+        .iter()
         .map(|(name, value)| match value {
             Value::String(text) => format!("{name}: {text}"),
             other => format!("{name}: {other}"),
@@ -329,13 +328,15 @@ fn line_counts(event: &Value) -> Option<(u32, u32)> {
     Some((count("lines_added")?, count("lines_removed")?))
 }
 
-fn helper_activity(event: &Value) -> Vec<CoreEvent> {
+fn helper_activity(event: &Value, ru: bool) -> Vec<CoreEvent> {
     let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    let action = text("action_type");
     let id = text("agent_id");
     let call = text("call_id");
     match text("phase").as_str() {
-        "step" => vec![CoreEvent::HelperStep { id, call, kind: kind(&action), label: label(event, &action) }],
+        "step" => match event.get("tool") {
+            Some(tool) => vec![CoreEvent::HelperStep { id, call, kind: kind(tool), label: label(tool, ru) }],
+            None => Vec::new(),
+        },
         "result" => vec![CoreEvent::HelperResult {
             id,
             call,
@@ -347,17 +348,21 @@ fn helper_activity(event: &Value) -> Vec<CoreEvent> {
     }
 }
 
-/// What a call says it does; a command that says nothing (the person's own, typed after "!") is named by
-/// itself; anything else by its action's name.
-fn label(event: &Value, action: &str) -> String {
-    let command = event.pointer("/action_args/command").and_then(Value::as_str).filter(|_| action == "run_shell");
-    ["action_description", "label"]
-        .iter()
-        .filter_map(|key| event.get(*key).and_then(Value::as_str))
-        .find(|text| !text.trim().is_empty())
-        .or(command.filter(|text| !text.trim().is_empty()))
-        .unwrap_or(action)
-        .to_string()
+/// The line a call is shown by. A terminal call says why it runs (`purpose`), else its command; a skill's call
+/// reads `skill · name target`; anything else `name target`.
+fn label(tool: &Value, ru: bool) -> String {
+    let lang = if ru { "ru" } else { "en" };
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let name = text(tool.pointer(&format!("/name/{lang}")));
+    let target = text(tool.get("target"));
+    if tool.get("kind").and_then(Value::as_str) == Some("terminal") {
+        let purpose = text(tool.get("purpose"));
+        let said = if purpose.is_empty() { target } else { purpose };
+        return if said.is_empty() { name } else { said };
+    }
+    let skill = text(tool.pointer(&format!("/skill/{lang}")));
+    let line = [name, target].iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+    if skill.is_empty() { line } else { format!("{skill} · {line}") }
 }
 
 /// A call's id, or its step number for a core that sends none.
@@ -368,15 +373,13 @@ fn call_id(event: &Value) -> String {
     }
 }
 
-fn kind(action: &str) -> ToolKind {
-    match action {
-        "read_file" | "read_multiple_files" | "list_dir" | "list_tree" | "find_files" | "git_status" | "git_diff" => {
-            ToolKind::Read
-        }
-        "search_code" | "web_search" => ToolKind::Search,
-        "write_file" | "append_file" | "replace_in_file" | "delete_file" => ToolKind::Write,
-        "run_shell" | "job_output" | "job_stop" => ToolKind::Shell,
-        "fetch_url" => ToolKind::Web,
+fn kind(tool: &Value) -> ToolKind {
+    match tool.get("kind").and_then(Value::as_str).unwrap_or("") {
+        "read" | "list" | "git" => ToolKind::Read,
+        "search" => ToolKind::Search,
+        "write" | "edit" | "delete" => ToolKind::Write,
+        "terminal" => ToolKind::Shell,
+        "web" => ToolKind::Web,
         _ => ToolKind::Other,
     }
 }
@@ -392,14 +395,23 @@ fn helper_state(state: &str) -> HelperState {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_call_begin_is_a_card_unless_it_is_the_answer() {
-        let begin = |tool: &str| json!({"type": "call_begin", "call_id": "c1", "tool": tool, "path": "a.py", "description": "reads a.py"});
-        assert_eq!(translate(&begin("read_file")).len(), 1);
-        assert!(translate(&begin("final_answer")).is_empty());
+    fn a_call_begin_is_a_card_named_by_its_tool() {
+        let begin = json!({"type": "call_begin", "call_id": "c1", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.py", "input": {"path": "a.py"}}});
+        assert_eq!(translate(&begin), vec![CoreEvent::CallBegin { call: "c1".into(), kind: ToolKind::Read, label: "Read file a.py".into() }]);
+        assert!(translate(&json!({"type": "call_begin", "call_id": "c1"})).is_empty());
     }
 
     use super::*;
     use serde_json::json;
+
+    /// The tests read names in English whatever the machine's language is.
+    fn translate(event: &Value) -> Vec<CoreEvent> {
+        translate_in(event, false)
+    }
+
+    fn terminal(command: &str, purpose: &str) -> Value {
+        json!({"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": command, "purpose": purpose, "input": {"command": command}})
+    }
 
     #[test]
     fn thinking_events_carry_their_text_and_duration() {
@@ -413,13 +425,13 @@ mod tests {
 
     #[test]
     fn a_call_carries_what_the_model_sent_and_what_came_back() {
-        let step = json!({"type": "step", "step": 1, "call_id": "c1", "action_type": "run_shell",
-            "action_args": {"command": "cargo --version"}, "action_description": "version", "user_message": ""});
+        let step = json!({"type": "step", "step": 1, "call_id": "c1", "user_message": "",
+            "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "cargo --version", "purpose": "version", "input": {"command": "cargo --version"}}});
         assert_eq!(
             translate(&step),
             vec![CoreEvent::Step { call: "c1".into(), kind: ToolKind::Shell, label: "version".into(), input: "cargo --version".into() }]
         );
-        let read = json!({"type": "step", "step": 2, "call_id": "c2", "action_type": "read_file", "action_args": {"path": "a.py"}});
+        let read = json!({"type": "step", "step": 2, "call_id": "c2", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.py", "input": {"path": "a.py"}}});
         assert!(matches!(&translate(&read)[0], CoreEvent::Step { input, .. } if input == "path: a.py"));
         let result = json!({"type": "action_result", "call_id": "c1", "ok": true, "summary": "exit 0", "output": "cargo 1.80\n"});
         assert!(matches!(&translate(&result)[0], CoreEvent::Result { output, .. } if output == "cargo 1.80\n"));
@@ -427,9 +439,9 @@ mod tests {
 
     #[test]
     fn a_write_carries_the_cores_line_counts_to_its_file() {
-        let step = json!({"type": "step", "step": 3, "call_id": "c3", "action_type": "replace_in_file",
-            "action_description": "edits a.py", "user_message": ""});
-        assert_eq!(translate(&step), vec![CoreEvent::Step { call: "c3".into(), kind: ToolKind::Write, label: "edits a.py".into(), input: String::new() }]);
+        let step = json!({"type": "step", "step": 3, "call_id": "c3", "user_message": "",
+            "tool": {"kind": "edit", "name": {"en": "Edit", "ru": "Изменения"}, "target": "a.py", "input": {}}});
+        assert_eq!(translate(&step), vec![CoreEvent::Step { call: "c3".into(), kind: ToolKind::Write, label: "Edit a.py".into(), input: String::new() }]);
         let result = json!({"type": "action_result", "call_id": "c3", "ok": true, "summary": "Replaced",
             "path": "a.py", "lines_added": 3, "lines_removed": 2, "patch": "@@ -1 +1 @@\n-x\n+y"});
         assert_eq!(
@@ -466,20 +478,32 @@ mod tests {
     }
 
     #[test]
-    fn the_models_words_come_before_its_call_and_endings_are_not_calls() {
-        let out = translate(&json!({"type": "step", "call_id": "c", "action_type": "final_answer", "user_message": "Готово"}));
+    fn the_models_words_come_before_its_call_and_a_step_without_a_tool_is_only_words() {
+        let out = translate(&json!({"type": "step", "call_id": "c", "user_message": "Готово"}));
         assert_eq!(out, vec![CoreEvent::Say("Готово".into())]);
-        let out = translate(&json!({"type": "step", "step": 2, "action_type": "run_shell", "user_message": "Запускаю", "action_description": ""}));
-        assert_eq!(out, vec![CoreEvent::Say("Запускаю".into()), CoreEvent::Step { call: "step-2".into(), kind: ToolKind::Shell, label: "run_shell".into(), input: String::new() }]);
+        let out = translate(&json!({"type": "step", "step": 2, "user_message": "Запускаю", "tool": terminal("ls", "")}));
+        assert_eq!(out, vec![CoreEvent::Say("Запускаю".into()), CoreEvent::Step { call: "step-2".into(), kind: ToolKind::Shell, label: "ls".into(), input: "ls".into() }]);
+    }
+
+    #[test]
+    fn a_skills_call_reads_skill_name_and_target() {
+        let step = json!({"type": "step", "call_id": "c1", "tool": {"kind": "skill", "name": {"en": "Open page", "ru": "Открытие страницы"},
+            "target": "https://x.org", "skill": {"en": "Browser", "ru": "Браузер"}, "input": {}}});
+        let label = |ru| match &translate_in(&step, ru)[..] {
+            [CoreEvent::Step { label, kind, .. }] => (label.clone(), *kind),
+            other => panic!("one step, got {other:?}"),
+        };
+        assert_eq!(label(false), ("Browser · Open page https://x.org".to_string(), ToolKind::Other));
+        assert_eq!(label(true).0, "Браузер · Открытие страницы https://x.org");
     }
 
     #[test]
     fn a_helpers_calls_arrive_as_they_start_and_end() {
         let step = json!({"type": "helper_activity", "agent_id": "h1", "phase": "step", "call_id": "x",
-            "action_type": "run_shell", "label": "runs the tests"});
+            "tool": terminal("pytest", "runs the tests")});
         assert_eq!(translate(&step), vec![CoreEvent::HelperStep { id: "h1".into(), call: "x".into(), kind: ToolKind::Shell, label: "runs the tests".into() }]);
         let done = json!({"type": "helper_activity", "agent_id": "h1", "phase": "result", "call_id": "x",
-            "action_type": "run_shell", "ok": true, "summary": "exit 0", "output": "48 passed"});
+            "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}}, "ok": true, "summary": "exit 0", "output": "48 passed"});
         assert_eq!(translate(&done), vec![CoreEvent::HelperResult { id: "h1".into(), call: "x".into(), ok: true, summary: "exit 0".into(), output: "48 passed".into() }]);
     }
 
@@ -523,13 +547,13 @@ mod tests {
 
     #[test]
     fn the_lines_of_a_call_being_written_are_passed_on() {
-        let piece = json!({"type": "call_stream", "call_id": "c1", "tool": "write_file", "path": "a.py",
+        let piece = json!({"type": "call_stream", "call_id": "c1", "tool": {"kind": "write", "name": {"en": "Write file", "ru": "Создание файла"}}, "path": "a.py",
             "field": "content", "line": 4, "text": "x = 1\n", "done": false});
         assert_eq!(
             translate(&piece),
             vec![CoreEvent::CallStream {
                 call: "c1".into(),
-                tool: "write_file".into(),
+                tool: "write".into(),
                 path: "a.py".into(),
                 field: "content".into(),
                 line: 4,
@@ -583,18 +607,18 @@ mod tests {
     #[test]
     fn an_executors_calls_arrive_as_they_start_and_end_and_a_result_without_ok_is_not_ok() {
         let step = json!({"type": "executor_activity", "run_id": "r1", "executor_id": "e1", "phase": "step", "call_id": "c1",
-            "action_type": "run_shell", "label": "runs the tests", "summary": "", "output": ""});
+            "tool": terminal("pytest", "runs the tests"), "summary": "", "output": ""});
         assert_eq!(
             translate(&step),
             vec![CoreEvent::ExecutorStep { run_id: "r1".into(), id: "e1".into(), call: "c1".into(), kind: ToolKind::Shell, label: "runs the tests".into() }]
         );
         let done = json!({"type": "executor_activity", "run_id": "r1", "executor_id": "e1", "phase": "result", "call_id": "c1",
-            "action_type": "run_shell", "label": "runs the tests", "ok": true, "summary": "exit 0", "output": "48 passed"});
+            "ok": true, "summary": "exit 0", "output": "48 passed"});
         assert_eq!(
             translate(&done),
             vec![CoreEvent::ExecutorResult { run_id: "r1".into(), id: "e1".into(), call: "c1".into(), ok: true, summary: "exit 0".into() }]
         );
-        let no_ok = json!({"type": "executor_activity", "run_id": "r1", "executor_id": "e1", "phase": "result", "call_id": "c1", "action_type": "run_shell"});
+        let no_ok = json!({"type": "executor_activity", "run_id": "r1", "executor_id": "e1", "phase": "result", "call_id": "c1"});
         assert!(matches!(&translate(&no_ok)[..], [CoreEvent::ExecutorResult { ok: false, .. }]));
         assert!(translate(&json!({"type": "executor_activity", "phase": "later"})).is_empty());
     }

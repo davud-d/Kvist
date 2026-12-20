@@ -84,9 +84,9 @@ mod tests {
         log.state = LogState::Loading;
         let events = [
             json!({"type": "user", "text": "fix it"}),
-            json!({"type": "step", "step": 1, "call_id": "c1", "action_type": "run_shell", "action_description": "runs the tests", "user_message": ""}),
+            json!({"type": "step", "step": 1, "call_id": "c1", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "pytest", "purpose": "runs the tests", "input": {}}, "user_message": ""}),
             json!({"type": "action_result", "call_id": "c1", "ok": true, "summary": "exit 0"}),
-            json!({"type": "step", "step": 2, "call_id": "c2", "action_type": "read_file", "user_message": ""}),
+            json!({"type": "step", "step": 2, "call_id": "c2", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.py", "input": {}}, "user_message": ""}),
         ];
         sender.send(Ok(History { events: events.to_vec(), has_more: true })).unwrap();
         log.poll(Instant::now());

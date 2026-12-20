@@ -84,7 +84,7 @@ impl CodeBlock {
     #[cfg(test)]
     pub fn counts(&self) -> (u32, u32) {
         let lines = |text: &str| text.lines().count() as u32;
-        if self.tool == "replace_in_file" {
+        if self.tool == "edit" {
             (lines(self.text_of("new_text")), lines(self.text_of("old_text")))
         } else {
             (lines(self.text_of("content")), 0)
@@ -107,7 +107,7 @@ impl CodeBlock {
         let inner = width.saturating_sub(2 * PAD).max(8);
         let language = diff::language(&self.path).to_string();
         let mut rows = Vec::new();
-        if self.tool == "replace_in_file" {
+        if self.tool == "edit" {
             rows.extend(side_rows(self.text_of("old_text"), &language, inner, Some(('−', ROSEHIP, DIFF_DEL))));
             rows.extend(side_rows(self.text_of("new_text"), &language, inner, Some(('+', MOSS, DIFF_ADD))));
         } else {
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn a_write_fills_the_block_and_a_retry_starts_it_over() {
         let now = Instant::now();
-        let mut block = CodeBlock::new("c1", "write_file", "app/main.py");
+        let mut block = CodeBlock::new("c1", "write", "app/main.py");
         block.feed("content", 0, "import os\nx = 1\n");
         block.feed("content", 2, "y = 2\n");
         block.feed("content", 9, "skipped\n");
@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn words_of_the_first_line_add_up_instead_of_starting_over() {
         let now = Instant::now();
-        let mut block = CodeBlock::new("c1", "write_file", "notes.md");
+        let mut block = CodeBlock::new("c1", "write", "notes.md");
         block.feed("content", 0, "# Cloud ");
         block.feed("content", 0, "notes\n\nFirst ");
         block.feed("content", 2, "line\n");
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn a_long_write_shows_the_end_with_a_fading_edge_and_the_wheel_goes_back() {
         let now = Instant::now();
-        let mut block = CodeBlock::new("c1", "write_file", "a.py");
+        let mut block = CodeBlock::new("c1", "write", "a.py");
         let code: String = (1..=40).map(|n| format!("line_{n} = {n}\n")).collect();
         block.feed("content", 0, &code);
         open(&mut block, now);
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn a_replacement_marks_what_goes_out_and_what_comes_in() {
         let now = Instant::now();
-        let mut block = CodeBlock::new("c2", "replace_in_file", "a.py");
+        let mut block = CodeBlock::new("c2", "edit", "a.py");
         block.feed("old_text", 0, "x = 1\n");
         block.feed("new_text", 0, "x = 2\ny = 3\n");
         open(&mut block, now);
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn a_folding_block_loses_its_rows_from_the_bottom() {
         let now = Instant::now();
-        let mut block = CodeBlock::new("c1", "write_file", "a.py");
+        let mut block = CodeBlock::new("c1", "write", "a.py");
         block.feed("content", 0, "a\nb\nc\n");
         open(&mut block, now);
         assert_eq!(block.lines(60, now).len(), 5);

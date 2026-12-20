@@ -11,13 +11,26 @@ from PIL import Image
 class DiveTest(unittest.TestCase):
     def test_activity_groups_steps_and_tracks_completion(self):
         activity = dive.Activity()
-        activity.update(dict(type="call_begin", call_id="a", tool="observe"))
-        activity.update(dict(type="step", call_id="a", action_description="Inspect"))
+        tool = dict(kind="terminal", name=dict(en="Terminal", ru="Терминал"), target="ls", purpose="Inspect")
+        activity.update(dict(type="call_begin", call_id="a", tool=tool))
+        activity.update(dict(type="step", call_id="a", tool=tool))
         activity.update(dict(type="action_result", call_id="a", ok=False))
-        activity.update(dict(type="step", action_type="final_answer"))
+        activity.update(dict(type="step", call_id="b", user_message="Done"))
         self.assertEqual(
             [(r.kind, r.text) for r in activity.rows], [("failed", "Inspect")]
         )
+
+    def test_a_skill_call_reads_skill_name_and_target(self):
+        tool = dict(
+            kind="skill",
+            name=dict(en="Open page", ru="Открытие страницы"),
+            skill=dict(en="Browser", ru="Браузер"),
+            target="x.org",
+        )
+        for ru, text in ((False, "Browser · Open page x.org"), (True, "Браузер · Открытие страницы x.org")):
+            activity = dive.Activity(ru=ru)
+            activity.update(dict(type="step", call_id="a", tool=tool))
+            self.assertEqual([r.text for r in activity.rows], [text])
 
     def test_interleaved_reasoning_streams(self):
         activity = dive.Activity()

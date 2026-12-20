@@ -105,24 +105,26 @@ pub enum Kind {
     Other,
 }
 
-/// The module a call belongs to; `None` for a call that is not work to show (a question
-/// to the person is a dialog, and the words that end a turn are spoken).
-pub fn kind(action_type: &str) -> Option<Kind> {
-    Some(match action_type {
-        "read_file" | "read_multiple_files" | "list_dir" | "list_tree" | "find_files" => Kind::Files,
-        "search_code" => Kind::Search,
-        "web_search" => Kind::WebSearch,
-        "fetch_url" => Kind::Page,
-        "write_file" | "append_file" | "replace_in_file" | "delete_file" => Kind::Edit,
-        "run_shell" | "job_output" | "job_stop" => Kind::Shell,
-        "git_status" | "git_diff" => Kind::Git,
-        "delegate_task" | "helper" => Kind::Helper,
-        "skill_call" | "skills" => Kind::Skill,
-        "memory" | "sessions" => Kind::Memory,
-        "generate_image" => Kind::Picture,
-        "offer_plan" | "propose_plan" | "edit_plan" | "cancel_plan" => Kind::Plan,
+/// The module a call belongs to, by the kind of its `tool`; `None` for a call that is not work to show
+/// (a question to the person is a dialog).
+pub fn kind(tool: &serde_json::Value) -> Option<Kind> {
+    let text = |key: &str| tool.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
+    Some(match text("kind") {
+        "read" | "list" => Kind::Files,
+        "search" => Kind::Search,
+        // A web call is a page when it has a url, a search otherwise.
+        "web" if tool.pointer("/input/url").is_some() => Kind::Page,
+        "web" => Kind::WebSearch,
+        "write" | "edit" | "delete" => Kind::Edit,
+        "terminal" => Kind::Shell,
+        "git" => Kind::Git,
+        "helper" => Kind::Helper,
+        "skill" => Kind::Skill,
+        "memory" | "conversations" => Kind::Memory,
+        "image" => Kind::Picture,
+        "plan" => Kind::Plan,
         "wait" | "schedule" => Kind::Timer,
-        "ask_user" | "final_answer" | "report_to_user" | "refuse" | "end_session" => return None,
+        "question" => return None,
         _ => Kind::Other,
     })
 }
@@ -248,9 +250,11 @@ impl Modules {
             return;
         }
         let group = if batch.is_empty() { call } else { batch };
-        let key = format!("{group}/{kind:?}/{title}");
+        // Calls of one kind share a card; a skill's calls are told apart by its heading.
+        let key = if kind == Kind::Skill { format!("{group}/{kind:?}/{title}") } else { format!("{group}/{kind:?}") };
         if let Some(module) = self.find(|module| module.key == key && !module.leaving) {
             module.calls.push((call.to_string(), None));
+            module.title = title.to_string();
             module.detail = detail.to_string();
             module.ended = None;
             return;
@@ -481,16 +485,15 @@ mod tests {
     }
 
     #[test]
-    fn every_action_the_core_names_has_a_module_or_is_left_to_speech() {
-        assert_eq!(kind("run_shell"), Some(Kind::Shell));
-        assert_eq!(kind("fetch_url"), Some(Kind::Page));
-        assert_eq!(kind("web_search"), Some(Kind::WebSearch));
-        assert_eq!(kind("skill_call"), Some(Kind::Skill));
-        assert_eq!(kind("replace_in_file"), Some(Kind::Edit));
-        assert_eq!(kind("something_new"), Some(Kind::Other));
-        for spoken in ["final_answer", "report_to_user", "refuse", "end_session", "ask_user"] {
-            assert_eq!(kind(spoken), None, "{spoken}");
-        }
+    fn every_kind_the_core_names_has_a_module_or_is_left_to_the_dialog() {
+        let of = |name: &str| kind(&serde_json::json!({"kind": name, "input": {}}));
+        assert_eq!(of("terminal"), Some(Kind::Shell));
+        assert_eq!(of("web"), Some(Kind::WebSearch));
+        assert_eq!(kind(&serde_json::json!({"kind": "web", "input": {"url": "https://x.org"}})), Some(Kind::Page));
+        assert_eq!(of("skill"), Some(Kind::Skill));
+        assert_eq!(of("edit"), Some(Kind::Edit));
+        assert_eq!(of("something_new"), Some(Kind::Other));
+        assert_eq!(of("question"), None);
     }
 
     #[test]

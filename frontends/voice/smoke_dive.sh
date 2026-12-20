@@ -152,8 +152,9 @@ send(type="reasoning_chunk",stream_id="r",text=" Even more."*40,append=True)
 pause("rolled")
 send(type="reasoning_commit",stream_id="r",duration_seconds=1.2)
 for i in range(2):
-    send(type="call_begin",call_id=str(i),description="Reading")
-    send(type="step",call_id=str(i),step=i,action_description="Checking the window")
+    tool={"kind":"read","name":{"en":"Read file","ru":"Чтение файла"},"target":"window.py","input":{}}
+    send(type="call_begin",call_id=str(i),tool=tool)
+    send(type="step",call_id=str(i),step=i,tool=tool)
     send(type="action_result",call_id=str(i),ok=True)
 send(type="stream_chunk",text="Ready")
 pause("folded")

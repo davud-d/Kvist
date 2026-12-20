@@ -2886,7 +2886,7 @@ mod tests {
         let events = [
             json!({"type": "user", "text": "fix it"}),
             json!({"type": "usage", "kind": "turn"}),
-            json!({"type": "step", "step": 1, "call_id": "c1", "action_type": "read_file", "user_message": ""}),
+            json!({"type": "step", "step": 1, "call_id": "c1", "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.py", "input": {}}, "user_message": ""}),
             json!({"type": "final", "message": "Done."}),
         ];
         History { events: events.to_vec(), has_more: false }
@@ -3099,7 +3099,7 @@ mod tests {
     }
 
     fn piece(call: &str, line: u32, text: &str) -> CoreEvent {
-        CoreEvent::CallStream { call: call.into(), tool: "write_file".into(), path: "app/main.py".into(), field: "content".into(), line, text: text.into() }
+        CoreEvent::CallStream { call: call.into(), tool: "write".into(), path: "app/main.py".into(), field: "content".into(), line, text: text.into() }
     }
 
     fn screen_text(app: &mut App, now: Instant) -> String {
@@ -3609,7 +3609,7 @@ mod tests {
                 status("e1", "finished", 8, json!({"state": "passed", "summary": "12 passed"}), json!({"input_tokens": 1000, "output_tokens": 100, "cost_usd": 0.25, "cost_approx": false})),
                 status("e2", "finished", 6, json!({"state": "passed", "summary": "12 passed"}), json!({"input_tokens": 900, "output_tokens": 90, "cost_usd": 0.125, "cost_approx": false})),
                 status("e3", "running", 3, json!({"state": "failed", "summary": "2 failed"}), json!({"input_tokens": 500, "output_tokens": 50, "cost_approx": false})),
-                json!({"type": "executor_activity", "run_id": "r1", "executor_id": "e3", "phase": "step", "call_id": "c1", "action_type": "run_shell", "label": "runs pytest"}),
+                json!({"type": "executor_activity", "run_id": "r1", "executor_id": "e3", "phase": "step", "call_id": "c1", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "pytest", "purpose": "runs pytest", "input": {}}}),
                 json!({"type": "bestof_eliminated", "run_id": "r1", "executor_id": "e3", "reason": "tests keep failing"}),
                 verdict(),
                 decision_request(),

@@ -14,8 +14,9 @@ class Row:
 
 
 class Activity:
-    def __init__(self, goal=""):
+    def __init__(self, goal="", ru=False):
         self.goal = goal
+        self.lang = "ru" if ru else "en"
         self.rows = []
         self.calls = {}
         self.thoughts = {}
@@ -51,9 +52,6 @@ class Activity:
             return True
         if kind not in ("call_begin", "step", "action_result"):
             return False
-        tool = event.get("action_type") or event.get("tool")
-        if tool in ("final_answer", "report_to_user", "refuse", "end_session"):
-            return False
         key = event.get("call_id") or event.get("step")
         row = self.calls.get(key)
         if kind == "action_result":
@@ -61,12 +59,11 @@ class Activity:
                 return False
             row.kind = "done" if event.get("ok") else "failed"
             return True
-        label = (
-            event.get("action_description")
-            or event.get("description")
-            or event.get("user_message")
-            or tool
-        )
+        # A step without a tool is the model's words only: nothing to draw as work.
+        tool = event.get("tool")
+        if not tool:
+            return False
+        label = self.label(tool)
         if not label:
             return False
         if not row:
@@ -76,3 +73,13 @@ class Activity:
                 self.calls[key] = row
         row.text = label
         return True
+
+    def label(self, tool):
+        """What a call is shown as: why a command runs, else `skill · name target`."""
+        name = tool.get("name", {}).get(self.lang, "").strip()
+        target = (tool.get("target") or "").strip()
+        if tool.get("kind") == "terminal":
+            return (tool.get("purpose") or "").strip() or target or name
+        line = " ".join(part for part in (name, target) if part)
+        skill = (tool.get("skill") or {}).get(self.lang, "").strip()
+        return f"{skill} · {line}" if skill and line else line

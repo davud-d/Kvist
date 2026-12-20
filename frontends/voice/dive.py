@@ -199,7 +199,7 @@ class Dive:
         self.busy = False
         self.observed = None
         self.reply = ""
-        self.activity = Activity()
+        self.activity = Activity(ru=RU)
         self.pointer = self.overlay = self.live = self.typing = None
         self.next_check = 0
         self.generation = 0
@@ -530,7 +530,7 @@ class Dive:
     def send_goal(self):
         self.busy = True
         self.reply = ""
-        self.activity = Activity()
+        self.activity = Activity(ru=RU)
         self.core.send(type="goal", text=self.draft)
         self.palette.clear_input()
         self.draft = None
@@ -544,7 +544,7 @@ class Dive:
         self.busy = False
         self.observed = None
         self.reply = ""
-        self.activity = Activity()
+        self.activity = Activity(ru=RU)
 
     def on_core(self, event):
         kind = event.get("type")
