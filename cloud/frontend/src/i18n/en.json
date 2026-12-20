@@ -84,6 +84,8 @@
   "reason": {
     "hours_exhausted": "Your hours ran out. Buy more and press Continue: the task picks up where it stopped.",
     "provider_unavailable": "The model provider did not answer for 5 minutes. The meter stopped. Press Continue when it is back.",
+    "region_locked": "This model is not available in your region under its provider's rules. Choose another model in Settings and press Continue.",
+    "task_frozen": "Kvist Cloud paused this task to check how its model access was used. If this is a mistake, write to support.",
     "invalid_key": "The model provider did not accept the key or the ChatGPT sign-in. Change the key in Workspace or sign in again, then press Continue.",
     "command_time_limit": "A command ran longer than your plan allows, so the task was stopped. Press Continue to go on.",
     "machine_restarted": "The machine restarted. Nothing is lost: press Continue.",
