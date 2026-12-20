@@ -20,7 +20,7 @@ from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
 from .events import PIECES
 from .funnel import record_step
-from .keys import has_model_access
+from .keys import BUILTIN_PROVIDER, ensure_default, has_model_access
 from .models import Machine, MachineStatus, Task, TaskEvent, TaskStatus, User
 from .secrets import redact_obj
 from .validation import InputModel, Offset, RowId
@@ -339,7 +339,11 @@ def can_run(db: Session, user: User) -> None:
         raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начните пробный период.")
     if not ledger.has_hours(db, user.id):
         raise ApiError(402, "no_hours", "Your hours are used up. / Часы закончились.")
+    ensure_default(user)
     if not has_model_access(user):
+        if user.model_provider == BUILTIN_PROVIDER:
+            raise ApiError(400, "model_unavailable", "This model is not available now; pick another. "
+                           "/ Эта модель сейчас недоступна, выберите другую.")
         if user.model_provider == "chatgpt":
             raise ApiError(400, "chatgpt_login", "Sign in with ChatGPT again. / Войдите через ChatGPT снова.")
         raise ApiError(400, "no_key", "Add your model key first. / Сначала добавьте ключ модели.")

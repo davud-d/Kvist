@@ -20,13 +20,16 @@ from kernel.llm.provider_registry import MANUAL_OPENAI_PROVIDERS
 from pydantic import Field
 from sqlalchemy.orm import Session
 
+from . import ledger, regions
 from .auth import current_user, http_client
 from .chatgpt import require_enabled
 from .config import Settings
-from .db import get_db
+from .db import get_db, utcnow
 from .errors import ApiError
 from .funnel import record_step
-from .models import ModelKey, User
+from .llm_auth import task_token
+from .llm_catalog import ModelSpec, catalog
+from .models import ModelKey, Task, User
 from .outbound import PublicEndpointTransport
 from .secrets import Vault, last4, remember
 from .validation import InputModel
@@ -94,6 +97,10 @@ PROVIDERS: dict[str, ModelProvider] = {
 }
 
 router = APIRouter()
+
+# The built-in models are a provider of their own next to the customer's key and ChatGPT: the model is a catalog id.
+BUILTIN_PROVIDER = "kvist"
+DEFAULT_BUILTIN_MODEL = "deepseek-flash"
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +259,15 @@ async def check_key(
     return KeyCheck(False, "unknown_provider")
 
 
+def _user_environment(user: User) -> dict[str, str]:
+    env = {}
+    if user.effort:
+        env["KVIST_REASONING_EFFORT"] = user.effort
+    if user.timezone:
+        env["KVIST_USER_TZ"] = user.timezone
+    return env
+
+
 def kvist_environment(user: User, key: str, headers: dict[str, str] | None = None) -> dict[str, str]:
     """What Kvist needs in its environment to talk to the customer's model."""
     provider = PROVIDERS[user.model_provider]
@@ -267,21 +283,63 @@ def kvist_environment(user: User, key: str, headers: dict[str, str] | None = Non
     if user.model_name:
         env["AGENT_FAST_MODEL"] = user.model_name
         env["AGENT_SMART_MODEL"] = user.model_name
-    if user.effort:
-        env["KVIST_REASONING_EFFORT"] = user.effort
-    if user.timezone:
-        env["KVIST_USER_TZ"] = user.timezone
-    return env
+    return {**env, **_user_environment(user)}
+
+
+@dataclass(frozen=True, slots=True)
+class BuiltinWire:
+    """How the core reaches a vendor's wire: its provider, the env names, and the path the gateway serves."""
+    provider: str
+    key_env: str
+    base_env: str
+    # The core appends /v1/messages (Anthropic SDK) or /chat/completions (the OpenAI client; its base ends in /v1).
+    path: str
+
+
+BUILTIN_WIRES: dict[str, BuiltinWire] = {
+    "anthropic": BuiltinWire("anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "anthropic"),
+    "deepseek": BuiltinWire("deepseek", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "openai/v1"),
+}
+
+
+def builtin_environment(settings: Settings, task: Task, spec: ModelSpec) -> dict[str, str]:
+    """Kvist talks only to our gateway; the vendor's own key never leaves the server."""
+    wire = BUILTIN_WIRES[spec.vendor]
+    return {
+        "AGENT_LLM_PROVIDER": wire.provider,
+        wire.base_env: f"{settings.public_url}/gateway/llm/{wire.path}",
+        # Named *_API_KEY so the runner scrubs it from everything the task prints.
+        wire.key_env: task_token(settings, task.id, task.machine_id),
+        "AGENT_SMART_MODEL": spec.id,
+        "AGENT_FAST_MODEL": spec.fast_model,
+        "AGENT_MAX_CONTEXT_TOKENS": str(spec.context_cap),
+    }
+
+
+def builtin_environment_for(settings: Settings, task: Task, spec: ModelSpec, user: User) -> dict[str, str]:
+    return {**builtin_environment(settings, task, spec), **_user_environment(user)}
+
+
+def ensure_default(user: User) -> None:
+    """A person with neither a key nor ChatGPT starts on the built-in model, with nothing to choose or paste."""
+    if user.model_provider or user.model_key_enc or user.chatgpt_state == "connected":
+        return
+    user.model_provider = BUILTIN_PROVIDER
+    user.model_name = DEFAULT_BUILTIN_MODEL
 
 
 def has_model_access(user: User) -> bool:
-    """A key is saved, or the customer's ChatGPT sign-in is chosen and still good."""
+    """A key is saved, the ChatGPT sign-in is chosen and still good, or a built-in model is chosen and served."""
+    if user.model_provider == BUILTIN_PROVIDER:
+        return catalog().model(user.model_name) is not None
     if user.model_provider == "chatgpt":
         return user.chatgpt_state == "connected"
     return bool(user.model_key_enc)
 
 
 def _label(provider_id: str) -> str:
+    if provider_id == BUILTIN_PROVIDER:
+        return "Kvist"
     known = PROVIDERS.get(provider_id)
     return known.label if known else ""
 
@@ -324,6 +382,7 @@ def _saved_list(user: User) -> list[dict[str, str]]:
 
 
 def key_summary(user: User) -> dict[str, object]:
+    ensure_default(user)
     return {
         "provider": user.model_provider,
         "label": _label(user.model_provider),
@@ -547,6 +606,45 @@ async def save_key(
     record_step(db, "key_valid", user_id=user.id)
     db.commit()
     return {"ok": True, "code": "", "key": key_summary(user)}
+
+
+@router.get("/api/builtin-models")
+def list_builtin_models(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    balance = ledger.balance_seconds(db, user.id)
+    now = utcnow()
+    models = [
+        {"id": spec.id, "label": spec.label, "vendor": spec.vendor, "coef": spec.coef,
+         "context_cap": spec.context_cap, "locked": regions.locked(db, user.id, spec.vendor, now),
+         "hours_left": round(balance / spec.coef / 3600, 1)}
+        for spec in catalog().models.values() if spec.enabled
+    ]
+    ensure_default(user)
+    selected = user.model_name if user.model_provider == BUILTIN_PROVIDER else ""
+    return {"models": models, "selected": selected}
+
+
+class BuiltinModelIn(InputModel):
+    model_id: str = Field(max_length=60)
+
+
+@router.post("/api/builtin-model")
+def select_builtin_model(
+    payload: BuiltinModelIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    """Switches to a built-in model; the saved keys stay, so switching back is one tap."""
+    spec = catalog().model(payload.model_id)
+    if spec is None:
+        raise ApiError(404, "model_not_found", "No such model. / Такой модели нет.")
+    if regions.locked(db, user.id, spec.vendor, utcnow()):
+        raise ApiError(403, "region_locked", "This model is not available in your region. "
+                       "/ Эта модель недоступна в вашем регионе.")
+    _deactivate(user)
+    user.model_provider = BUILTIN_PROVIDER
+    user.model_name = spec.id
+    db.commit()
+    return key_summary(user)
 
 
 @router.put("/api/effort")

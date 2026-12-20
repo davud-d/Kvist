@@ -26,6 +26,7 @@ from . import (
     mail,
     plans,
     projects,
+    regions,
     screens,
     search,
     tasks,
@@ -33,7 +34,15 @@ from . import (
 )
 from .chatgpt import ChatGPTError
 from .db import lock_account, session_scope, utcnow
-from .keys import has_model_access, kvist_environment
+from .keys import (
+    BUILTIN_PROVIDER,
+    BUILTIN_WIRES,
+    builtin_environment_for,
+    ensure_default,
+    has_model_access,
+    kvist_environment,
+)
+from .llm_catalog import catalog
 from .machines import is_blocked, spawn, wake
 from .models import Machine, MachineStatus, Project, Task, TaskStatus, User
 from .secrets import SecretError
@@ -106,11 +115,20 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
     pasting a key; without it such a task cannot start.
     """
     user = db.get(User, task.user_id)
-    if user is None or not has_model_access(user):
+    if user is None:
+        return None
+    ensure_default(user)
+    if not has_model_access(user):
         return None
     key = ""
     headers: dict[str, str] = {}
-    if user.model_provider == chatgpt.PROVIDER_ID:
+    builtin = None
+    if user.model_provider == BUILTIN_PROVIDER:
+        builtin = catalog().model(user.model_name)
+        if builtin.vendor not in BUILTIN_WIRES or regions.locked(db, user.id, builtin.vendor, utcnow()):
+            log.warning("task %s: built-in model %s is not served to this account", task.id, builtin.id)
+            return None
+    elif user.model_provider == chatgpt.PROVIDER_ID:
         if chatgpt_access is None:
             return None
     else:
@@ -126,6 +144,9 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
     if subscription is None or not ledger.has_hours(db, user.id):
         return None
     plan = plans.get_plan(subscription.plan)
+    # What the task will be charged by, fixed at its start (llm_auth reads it; later model switches do not move it).
+    task.model_id = builtin.id if builtin else ""
+    task.model_coef = builtin.coef if builtin else 1
     project = db.get(Project, task.project_id) if task.project_id else None
     if project is not None:
         # A project's tasks share its folder, so each keeps its conversation in a session of its own, named
@@ -149,7 +170,8 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
         "github_token": app.state.vault.decrypt(user.github_token_enc) if user.github_token_enc else "",
         "resume": task.resume_requested,
         "env": {
-            **kvist_environment(user, key, headers),
+            **(builtin_environment_for(settings, task, builtin, user) if builtin
+               else kvist_environment(user, key, headers)),
             **search.task_environment(settings, task.machine_id),
             **mail.task_environment(settings, user, task),
         },

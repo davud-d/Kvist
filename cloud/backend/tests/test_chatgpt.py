@@ -399,7 +399,7 @@ def test_signing_in_makes_chatgpt_the_model_and_drops_the_key(client, openai):
     assert (summary["provider"], summary["set"], summary["last4"]) == ("chatgpt", True, "")
     assert (summary["chatgpt_state"], summary["chatgpt_email"]) == ("connected", "me@example.com")
     client.delete("/api/chatgpt")
-    assert client.get("/api/model-key").json()["provider"] == ""
+    assert client.get("/api/model-key").json()["provider"] == "kvist"  # the built-in default
 
 
 def test_the_key_endpoint_does_not_take_chatgpt(client):
