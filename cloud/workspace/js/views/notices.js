@@ -6,6 +6,7 @@ import { fill, frameThrottle, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { toast } from "./toast.js";
 import { active, subscribe } from "../store.js";
+import { openModelDialog } from "./builtin-models.js";
 import { openProjectDialog } from "./project-dialog.js";
 import { openKeyDialog } from "./settings-dialogs.js";
 
@@ -21,14 +22,15 @@ export function setNotices(list) {
 
 const ACTIONS = {
   key: ["warn fix key", () => openKeyDialog()],
-  plan: ["manage plan", () => location.assign("/dashboard")],
+  plan: ["extend", () => location.assign("/start")],
+  model: ["details", () => openModelDialog()],
   start: ["start trial", () => location.assign("/start")],
   project: ["add project", () => openProjectDialog()],
   machine: ["retry machine", () => retryMachine().catch((error) => toast(error.localized ?? String(error), "error"))],
 };
 
 function bar(item) {
-  const text = [t(item.text).replace("{value}", item.value ?? ""), item.reason ? `(${t(item.reason)})` : "", item.value && !t(item.text).includes("{value}") ? `: ${item.value}` : ""].filter(Boolean).join(" ");
+  const text = [t(item.text).replace("{value}", item.value ?? "").replace("{to}", item.to ?? ""), item.reason ? `(${t(item.reason)})` : "", item.value && !t(item.text).includes("{value}") && !item.to ? `: ${item.value}` : ""].filter(Boolean).join(" ");
   const [label, run] = ACTIONS[item.action] ?? [];
   return h(
     "div",

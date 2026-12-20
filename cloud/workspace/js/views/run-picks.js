@@ -62,7 +62,10 @@ export function runPicks(composer, menus) {
     return built;
   }));
   const redraw = () => {
-    model.title = account.key?.model || t("model");
+    // Until the person has chosen something of their own, the answer is Kvist's: no model to name, no dial to turn.
+    const plain = account.key?.builtin_default === true;
+    model.hidden = effort.hidden = plain;
+    model.title = account.key?.builtin ? account.key.label : account.key?.model || t("model");
     fill(model, account.key?.set ? providerMark(account.key.provider, account.key.label) : icon("plus", 16), h("span", {}, pickedLabel()), icon("chev", 14));
     const level = effortWord(effortNow());
     effort.setAttribute("aria-label", `${t("effort")} · ${level}`);

@@ -23,6 +23,23 @@ export function duration(seconds, language = lang.current) {
   return rest === 0 ? `${hours} ${h}` : `${hours} ${h} ${rest} ${m}`;
 }
 
+/**
+ * What is left, as a person reads it: "about 40 min", "about 2.5 h", "under 5 min". Down, never up: the cloud may
+ * spend more than the estimate when the context is huge, so the number must not promise more than there is.
+ */
+export function workTime(seconds, language = lang.current) {
+  const minutes = wholeMinutes(seconds);
+  const ru = language === "ru";
+  if (minutes < 5) return ru ? "меньше 5 мин" : "under 5 min";
+  if (minutes < 60) return ru ? `примерно ${minutes} мин` : `about ${minutes} min`;
+  const hours = minutes < 600 ? Math.floor(minutes / 30) / 2 : Math.floor(minutes / 60);
+  const shown = ru ? String(hours).replace(".", ",") : String(hours);
+  return ru ? `примерно ${shown} ч` : `about ${shown} h`;
+}
+
+/** The seconds of work left on the model the account runs on; an older server sends only the wallet. */
+export const workLeft = (sub) => sub?.work_seconds_left ?? sub?.balance_seconds ?? 0;
+
 export function share(balance, total) {
   if (!total) return 0;
   return Math.max(0, Math.min(1, Math.max(0, balance) / total));
@@ -120,10 +137,10 @@ export const isPlumbing = (event, announced) =>
 
 // -- warnings ---------------------------------------------------------------------------------------------------
 
-const LOW_SECONDS = 30 * 60;
-const LOW_SHARE = 0.1;
+const LOW_SECONDS = 10 * 60;
+const LOW_SHARE = 0.2;
 const MACHINE_REASONS = ["create_failed", "wake_failed", "wake_timeout", "sleep_failed", "delete_failed"];
-const PAUSE_REASONS = ["hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping"];
+const PAUSE_REASONS = ["hours_exhausted", "region_locked", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping"];
 
 /**
  * What the person should be told before it bites: nothing to run on, hours nearly gone, the server in trouble, a
@@ -137,13 +154,13 @@ export function warnings(state, agent = null, extra = []) {
   if (state.updating) return [{ id: "updating", level: "warn", text: "warn updating" }, ...found];
   // Before the account has loaded there is no plan, key or machine yet; showing "none" would flash false alarms.
   if (!state.ready) return withTask(found, agent);
-  if (!state.projects?.length) found.push({ id: "no-projects", level: "warn", text: "warn no projects", action: "project" });
   if (!sub || sub.status === "none") found.push({ id: "no-plan", level: "warn", text: "warn no plan", action: "start" });
   else if (sub.balance_seconds <= 0) found.push({ id: "no-hours", level: "error", text: "warn no hours", action: "plan" });
-  else if (sub.balance_seconds < LOW_SECONDS || share(sub.balance_seconds, sub.plan_seconds) < LOW_SHARE) {
-    found.push({ id: "low-hours", level: "warn", text: "warn low hours", action: "plan", value: duration(sub.balance_seconds) });
+  else if (workLeft(sub) < LOW_SECONDS || share(sub.balance_seconds, sub.plan_seconds) < LOW_SHARE) {
+    found.push({ id: "low-hours", level: "warn", text: "warn low hours", action: "plan", value: workTime(workLeft(sub)) });
   }
   if (!key?.set) found.push({ id: "no-key", level: "warn", text: "warn no key", action: "key" });
+  if (state.regionSwitch) found.push({ id: `region-${state.regionSwitch.vendor}`, level: "warn", text: "warn region switched", value: state.regionSwitch.vendor, to: state.regionSwitch.to, action: "model" });
   if (machine?.display_status === "creating") {
     found.push({ id: "machine-preparing", level: "warn", text: "warn machine preparing" });
   }
@@ -162,15 +179,25 @@ export function warnings(state, agent = null, extra = []) {
 function withTask(found, agent) {
   const cloud = agent?.cloud;
   if (cloud?.status === "paused" && PAUSE_REASONS.includes(cloud.reason)) {
-    found.push({ id: `paused-${cloud.reason}`, level: "warn", text: "warn paused", reason: `pause: ${cloud.reason}`, action: cloud.reason === "invalid_key" ? "key" : cloud.reason === "hours_exhausted" ? "plan" : undefined });
+    found.push({ id: `paused-${cloud.reason}`, level: "warn", text: "warn paused", reason: `pause: ${cloud.reason}`, action: cloud.reason === "invalid_key" ? "key" : cloud.reason === "hours_exhausted" ? "plan" : cloud.reason === "region_locked" ? "model" : undefined });
   }
   if (cloud?.status === "failed") found.push({ id: "failed", level: "error", text: "warn failed", reason: cloud.reason ? `pause: ${cloud.reason}` : "" });
   return found;
 }
 
+/**
+ * The model the account ran on last time is locked now and the server has moved the account to another: said once.
+ * `before` is the id kept from the last visit, `models` what GET /api/models says now.
+ */
+export function regionSwitch(before, key, models) {
+  if (!before || !key?.builtin || key.model_id === before) return null;
+  const left = models.find((model) => model.id === before);
+  return left?.locked ? { vendor: left.lock?.vendor_label || left.vendor_label || left.label, to: key.label } : null;
+}
+
 // -- the account ----------------------------------------------------------------------------
 
-export const account = { me: null, machine: null, sub: null, feed: [], key: { set: false }, providers: [], tasks: [], projects: [], ready: false, updating: false,
+export const account = { me: null, machine: null, sub: null, feed: [], key: { set: false }, providers: [], models: [], tasks: [], projects: [], ready: false, updating: false, regionSwitch: null,
   // What "/" offers: Kvist's own list (its last manifest the cloud kept) and what the cloud takes away from it.
   commands: { hidden: [], manifest: null } };
 
@@ -309,6 +336,17 @@ export async function refreshCommands() {
   if (commands) account.commands = { hidden: commands.hidden ?? [], manifest: commands.manifest ?? null };
 }
 
+/** The built-in models: what each lasts for on the wallet, which are locked for the person's country, which serve SDK keys. */
+export async function refreshModels() {
+  const reply = await quietly("/api/models");
+  if (reply) account.models = Array.isArray(reply) ? reply : reply.models ?? [];
+  changed();
+  return account.models;
+}
+
+/** The project a task goes to when none was picked: the default one. */
+export const defaultProject = () => account.projects.find((project) => project.default) ?? null;
+
 export async function refreshKey() {
   const key = await quietly("/api/model-key");
   if (key) account.key = key;
@@ -323,10 +361,24 @@ export async function loadAccount() {
   account.me = await api("/api/me");
   const providers = await quietly("/api/model-providers");
   if (providers) account.providers = providers;
-  await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands()]);
+  await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands(), refreshModels()]);
+  noteRegionSwitch();
   account.ready = true;
   loaded();
   changed();
+}
+
+const MODEL_SEEN = "kvist.model.seen";
+
+// The last built-in model this browser saw the account on: when it is locked now and the account is on another, say so once.
+function noteRegionSwitch() {
+  try {
+    account.regionSwitch = regionSwitch(localStorage.getItem(MODEL_SEEN), account.key, account.models);
+    if (account.key?.builtin) localStorage.setItem(MODEL_SEEN, account.key.model_id);
+  } catch (error) {
+    // Storage blocked: the notice is a courtesy.
+    if (!(error instanceof DOMException)) throw error;
+  }
 }
 
 const SETTLED = new Set(["ready", "working", "waiting_for_you", "error", "asleep"]);

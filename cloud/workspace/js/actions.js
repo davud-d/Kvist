@@ -8,19 +8,15 @@ import { addNote, addPending, beginTurn, clearFeed, createAgent, dropPending, re
 import { parseImageGoal } from "./views/attachments.js";
 import { askToNotify } from "./notify.js";
 import { addAgent, announce, dispatch, removeAgent, setActive, setMode, setPref, store } from "./store.js";
+import { openPaySheet } from "./views/pay-sheet.js";
 import { toast } from "./views/toast.js";
 
 const ready = new Map();
 let openKeyDialog = () => {};
-let openProjectDialog = () => {};
 
 /** The dialogs live in views; this is how an action asks for one without importing the view. */
 export function onNeedKey(open) {
   openKeyDialog = open;
-}
-
-export function onNeedProject(open) {
-  openProjectDialog = open;
 }
 
 function newId() {
@@ -164,13 +160,10 @@ export function goHome() {
 
 /**
  * A new task from the home screen: a draft in the chosen project gets the words and comes into focus. False
- * (and the words stay where they were typed) when the account cannot run it yet or there is no project.
+ * (and the words stay where they were typed) when the account cannot run it yet. No project is a project too: the
+ * cloud puts such a task in the default one. `files` are the paths the person uploaded for it.
  */
-export async function startTask(workspace, text) {
-  if (!workspace) {
-    explain("no_project");
-    return false;
-  }
+export async function startTask(workspace, text, files = []) {
   askToNotify();
   const problem = cannotRun(account);
   if (problem) {
@@ -180,7 +173,7 @@ export async function startTask(workspace, text) {
   const draft = [...store.agents.values()].find((agent) => agent.workspace === workspace && !agent.session && !agent.items.length);
   const agent = draft ?? newAgent(workspace);
   await activate(agent.id);
-  const sent = await sendGoal(agent, text);
+  const sent = await sendGoal(agent, text, files);
   if (sent) refreshTasks();
   // The words go back into the home field, so that is the screen to be on, unless the person has already left.
   else if (store.activeId === agent.id && !agent.session) setMode("home");
@@ -196,10 +189,10 @@ export async function closeTab(id) {
 
 // What the account lacks, said in the person's words, with the way to fix it.
 function explain(problem) {
-  toast(t(problem), "error");
-  if (problem === "no_project") openProjectDialog();
-  else if (problem === "no_key" || problem === "chatgpt_login") openKeyDialog();
-  else location.assign(problem === "no_subscription" ? "/start" : "/dashboard");
+  if (problem === "no_key" || problem === "chatgpt_login") {
+    toast(t(problem), "error");
+    openKeyDialog();
+  } else openPaySheet();
 }
 
 // Commands of Kvist's that the page runs itself: the cloud owns what they change (the model key and the model, the
@@ -251,7 +244,7 @@ function kvistCommand(agent, name) {
  * again if it had stopped, or queues the message if it is busy). The person's words reach the feed from the
  * task's own history, the way they do after a reload. True when the message was sent.
  */
-export async function sendGoal(agent, text) {
+export async function sendGoal(agent, text, files = []) {
   const line = text.trim();
   if (!line || agent.state === "gone") return false;
   // Still inside the person's click or key: the only moment a browser lets a page ask.
@@ -259,8 +252,7 @@ export async function sendGoal(agent, text) {
   if (await pageCommand(line, agent)) return true;
   const command = parseCommand(line);
   if (command && kvistCommand(agent, command.name)) return runKvistCommand(agent, command);
-  // A task lives in a project (a folder on the server); a draft with none cannot start.
-  const problem = !agent.session && !agent.workspace ? "no_project" : cannotRun(account);
+  const problem = cannotRun(account);
   if (problem) {
     explain(problem);
     return false;
@@ -269,14 +261,13 @@ export async function sendGoal(agent, text) {
   const item = addPending(agent, goal.text, goal.images);
   announce({ kind: "agent", id: agent.id });
   try {
-    await bridge.sendToAgent(agent.id, { type: "goal", text: line });
+    await bridge.sendToAgent(agent.id, { type: "goal", text: line, files });
   } catch (error) {
     dropPending(agent, item);
     announce({ kind: "agent", id: agent.id });
     toast(error.localized ?? String(error), "error");
     if (error.code === "no_key" || error.code === "chatgpt_login") openKeyDialog();
-    else if (error.code === "no_hours") location.assign("/dashboard");
-    else if (error.code === "no_subscription") location.assign("/start");
+    else if (error.code === "no_hours" || error.code === "no_subscription") openPaySheet();
     return false;
   }
   // The cloud's own "task started" news can mark the task running first; the turn's clock starts here all the same.

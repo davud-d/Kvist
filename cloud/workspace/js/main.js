@@ -2,10 +2,10 @@
 // Two screens share the stage: home (start work, see what changed) and one task in focus; the rail is the only
 // thing always there, and details open in the side sheet on request.
 
-import { activate, goHome, onNeedKey, onNeedProject, openTask, startListening, syncAddress } from "./actions.js";
+import { activate, goHome, onNeedKey, openTask, startListening, syncAddress } from "./actions.js";
 import { markSeen } from "./attention.js";
 import { openExternal } from "./bridge.js";
-import { account, api, keepFresh, loadAccount, onAccount, parseLocation, resolveSession } from "./cloud.js";
+import { account, api, keepFresh, loadAccount, onAccount, parseLocation, refreshHours, refreshTasks, resolveSession } from "./cloud.js";
 import { $ } from "./dom.js";
 import { detectLanguage, setLanguage, t } from "./i18n.js";
 import { setMathRenderer } from "./markdown.js";
@@ -17,10 +17,10 @@ import { mountChat } from "./views/chat.js";
 import { mountHome } from "./views/home.js";
 import { setNotices } from "./views/notices.js";
 import { openPalette } from "./views/palette.js";
-import { openProjectDialog } from "./views/project-dialog.js";
 import { mountRail } from "./views/rail.js";
 import { openKeyDialog } from "./views/settings-dialogs.js";
 import { mountSheet } from "./views/sheet.js";
+import { watchPause } from "./views/pay-sheet.js";
 import { toast } from "./views/toast.js";
 
 function mountMath() {
@@ -97,7 +97,6 @@ async function boot() {
   wireGlobalKeys(home, chat);
   startListening();
   onNeedKey(openKeyDialog);
-  onNeedProject(openProjectDialog);
   // The address bar follows the task in focus, and back/forward move between tasks and home.
   let settled = false;
   subscribe((change) => {
@@ -115,6 +114,9 @@ async function boot() {
   await loadAccount();
   sayHowSignInWent();
   keepFresh();
+  // Back from paying in another tab: the time and the paused tasks are looked at again at once.
+  document.addEventListener("visibilitychange", () => !document.hidden && Promise.all([refreshHours(), refreshTasks()]));
+  watchPause();
   watchTasks(openTask);
   const left = watchLeftQuestions({
     draw: noticeDrawer($("#left-questions")),
