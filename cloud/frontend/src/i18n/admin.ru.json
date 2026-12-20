@@ -75,7 +75,24 @@
     "ban": "Заблокирован",
     "unban": "Блокировка снята",
     "suspend": "Машина остановлена",
-    "resume": "Машина отпущена"
+    "resume": "Машина отпущена",
+    "vendor_key": "Ключ вендора модели изменён"
   },
-  "banDays": "Дней"
+  "banDays": "Дней",
+  "vendorsTitle": "Вендоры моделей",
+  "vendorsHint": "API-ключи, с которыми работают встроенные модели. Ключ хранится зашифрованным и больше не показывается: только последние четыре символа. Ключ, сохранённый здесь, главнее настройки сервера.",
+  "vendorKeyLabel": "API-ключ",
+  "vendorSave": "Сохранить",
+  "vendorSaveAll": "Сохранить все",
+  "vendorCheck": "Проверить",
+  "vendorDelete": "Убрать",
+  "vendorSourcePanel": "сохранён здесь",
+  "vendorSourceEnv": "из настроек сервера",
+  "vendorSourceNone": "ключа нет",
+  "vendorChecked": "Проверка: {result}",
+  "vendorCheckOk": "работает",
+  "vendorCheckBad": "не прошла",
+  "vendorSaved": "Сохранено.",
+  "vendorNothing": "Нечего сохранять: заполните хотя бы один ключ.",
+  "vendorChecking": "Проверяю…"
 }
