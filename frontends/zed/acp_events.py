@@ -495,15 +495,15 @@ class AcpEventTranslator:
         batch = str(getattr(event, "batch_id", "") or "")
         return f"kvist-step-{step}-{batch or 'single'}"
 
-    def _locations(self, action_args: Any) -> list[schema.ToolCallLocation]:
-        if not isinstance(action_args, dict):
+    def _locations(self, tool_input: Any) -> list[schema.ToolCallLocation]:
+        if not isinstance(tool_input, dict):
             return []
         locations: list[schema.ToolCallLocation] = []
         for key in ("path", "file_path", "target", "destination"):
-            value = action_args.get(key)
+            value = tool_input.get(key)
             if isinstance(value, str) and value:
                 locations.append(helpers.ToolCallLocation(path=self._safe_location(value)))
-        paths = action_args.get("paths")
+        paths = tool_input.get("paths")
         if isinstance(paths, list):
             for value in paths:
                 if isinstance(value, str) and value:
