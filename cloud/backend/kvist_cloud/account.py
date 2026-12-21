@@ -126,8 +126,8 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
     db.execute(update(Task).where(Task.user_id == user_id).values(
         goal="", title="", repo_url="", final_message="", pending_text="", start_envelope="",
         pending_command=False, resume_requested=False, held_messages=[]))
-    for export_id in db.scalars(select(Export.id).where(Export.user_id == user_id)):
-        archive_path(app, export_id).unlink(missing_ok=True)
+    for export in db.scalars(select(Export).where(Export.user_id == user_id)):
+        archive_path(app, export).unlink(missing_ok=True)
     for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey, ApiKey, RegionSignal):
         db.execute(delete(table).where(table.user_id == user_id))
     # The calls stay for the vendors' bills; the address and the prompt fingerprint were the person's own.
@@ -184,7 +184,11 @@ async def purge_due(app: FastAPI) -> None:
         due = list(db.scalars(select(User.id).where(User.deleted_at.is_(None),
                                                     User.delete_requested_at < cutoff)))
     for user_id in due:
-        await purge(app, user_id)
+        try:
+            await purge(app, user_id)
+        except Exception as error:  # noqa: BLE001 - one account that fails must not keep the rest from being erased
+            # The type only: the message of a database error carries the row's personal data.
+            log.error("account %s could not be erased: %s", user_id, type(error).__name__)
 
 
 async def purge_forever(app: FastAPI) -> None:
