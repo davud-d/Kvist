@@ -10,12 +10,14 @@ import sys
 import threading
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from kernel.tests.conftest import AllowAllApprovals, adopt_kvist, requires_posix
+from kernel.tests.conftest import AllowAllApprovals, adopt_kvist, make_command, requires_posix
 
 from kernel.sandbox import executor as executor_module
+from kernel.sandbox import terminal as terminal_module
 from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError, SafeExecutor
 from kernel.sandbox.terminal import TerminalError, TerminalResult
 
@@ -1582,3 +1584,35 @@ def test_a_redirect_to_another_spelling_of_a_local_address_is_refused():
 
     with pytest.raises(ExecutorError, match="another host"):
         handler.redirect_request(request, None, 302, "Found", {}, "http://127.1/")
+
+
+@pytest.mark.parametrize("mode", ["workspace", "bubblewrap"])
+def test_a_delegated_command_runs_the_way_run_shell_runs_it(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("AGENT_SANDBOX_MODE", mode)
+    monkeypatch.setenv("AGENT_SANDBOX_NET", "allow")
+    started: list[list[str]] = []
+    monkeypatch.setattr(terminal_module, "run_supervised", lambda argv, **kwargs: started.append(argv) or SimpleNamespace(
+        stdout=b"", stderr=b"", stdout_truncated=False, stderr_truncated=False, timed_out=False, returncode=0))
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    looked: list[Path] = []
+    monkeypatch.setattr(executor._git_guard, "inspect", lambda workspace: looked.append(workspace) or [])
+    executor.execute(make_command("run_shell", {"command": ["ls"]}))
+    once = len(looked)
+
+    result = executor.execute(make_command("delegate_task", {"target_role": "coder", "task": "t", "commands": ["ls"]}))
+
+    assert result.ok and result.data["results"][0]["command"] == "ls"
+    # The sandbox's HOME is new for every run, so argv is compared without the paths under /tmp.
+    shape = lambda argv: [item for item in argv if "kvist-home-" not in item]
+    assert shape(started[1]) == shape(started[0])
+    assert len(looked) == 2 * once
+
+
+def test_a_delegated_command_may_not_name_an_env_file(tmp_path):
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+
+    result = executor.execute(make_command(
+        "delegate_task", {"target_role": "coder", "task": "t", "commands": ["cat prod.env"]}))
+
+    assert not result.ok
+    assert "env file" in result.data["results"][0]["error"]

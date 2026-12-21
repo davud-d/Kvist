@@ -791,8 +791,8 @@ class SafeExecutor:
         """Handle delegate_task: execute delegated commands in current runtime.
 
         This runs commands from the delegation within the same runtime loop,
-        collecting results. Commands go through the standard terminal
-        validation (including HITL approval for dangerous ones).
+        collecting results. Each command goes the way of ``run_shell`` without
+        network access (including HITL approval for dangerous ones).
         """
         target_role = str(args["target_role"]).strip()
         task = str(args["task"]).strip()
@@ -827,22 +827,13 @@ class SafeExecutor:
                 })
                 continue
 
+            # The network rule, the env-file check and the Git guard are run_shell's, so this is run_shell.
             try:
-                terminal_result = self._terminal.run(parts, role=self.active_role)
-                results.append({
-                    "command": command_str,
-                    "ok": terminal_result.returncode == 0,
-                    "returncode": terminal_result.returncode,
-                    "stdout": terminal_result.stdout,
-                    "stderr": terminal_result.stderr,
-                    "denied": terminal_result.denied,
-                })
-            except TerminalError as error:
-                results.append({
-                    "command": command_str,
-                    "ok": False,
-                    "error": str(error),
-                })
+                outcome = self._run_shell(parts)
+            except ExecutorError as error:
+                results.append({"command": command_str, "ok": False, "error": str(error)})
+                continue
+            results.append({**outcome.data, "command": command_str, "ok": outcome.ok})
 
         all_ok = all(r.get("ok", False) for r in results)
 
