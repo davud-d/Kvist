@@ -688,3 +688,131 @@ def test_recovery_removes_a_temp_dir_the_registry_itself_registered(tmp_path, mo
 
     assert not path.exists()
     assert [item.stopped for item in report.outcomes] == [True]
+
+
+# --- a skill asking for more access during a task ----------------------------
+
+
+@pytest.mark.parametrize("capability, scope", [
+    ("network.internet", {"domains": "*"}),
+    ("models.call", {"tiers": "smart"}),
+    ("models.call", {"max_calls": "100"}),
+    ("network.internet", ["*"]),
+])
+def test_a_scope_the_dialog_could_not_show_is_not_even_asked_for(capability, scope):
+    from types import SimpleNamespace
+
+    from kernel.plugins.services import CoreServices, ServiceError
+
+    skill = SimpleNamespace(allows=lambda _name: False, denied_requests=set(), task_grants={}, host=None)
+    services = CoreServices.__new__(CoreServices)
+
+    with pytest.raises(ServiceError):
+        services._permissions_request(SimpleNamespace(skill=skill), {
+            "capability": capability, "reason": "to read the documentation", "scope": scope})
+
+    assert skill.task_grants == {}
+
+
+def test_the_model_tiers_a_skill_asks_for_are_shown():
+    from kernel.plugins.capabilities import describe
+
+    assert "fast, smart" in describe("models.call", {"tiers": ["fast", "smart"]}, "en")
+    assert "fast, smart" in describe("models.call", {"tiers": ["fast", "smart"]}, "ru")
+
+
+# --- saved connections -------------------------------------------------------
+
+
+def _answering(monkeypatch, *locations) -> list[str]:
+    """Replace the wire: answer each request with the next redirect, then 200; return the URLs sent to."""
+    sent: list[str] = []
+    queue = list(locations)
+
+    def one(method, url, headers, payload, timeout, policy, services):
+        sent.append(url)
+        if queue:
+            return 302, {"location": queue.pop(0)}, b"", False
+        return 200, {}, b"ok", False
+
+    monkeypatch.setattr("kernel.plugins.http_client._one", one)
+    return sent
+
+
+def _crm_request(path="items"):
+    from kernel.plugins.connections import Connection, request as connection_request
+
+    crm = Connection("crm", "https://crm.example.com/api/", {"Authorization": "Bearer made-up"}, frozenset({"GET"}), "")
+    return connection_request(crm, method="GET", path_or_url=path, body=None, json_body=None, headers={}, timeout=5)
+
+
+@pytest.mark.parametrize("location", [
+    "http://crm.example.com/api/items/",
+    "https://crm.example.com:8443/api/items/",
+    "https://other.example.com/api/items/",
+])
+def test_a_redirect_cannot_take_a_connections_secrets_off_its_https_address(monkeypatch, location):
+    from kernel.plugins.connections import ConnectionError_
+
+    sent = _answering(monkeypatch, location)
+
+    with pytest.raises(ConnectionError_, match="reaches only https://crm.example.com"):
+        _crm_request()
+
+    assert sent == ["https://crm.example.com/api/items"]
+
+
+def test_a_connection_is_not_sent_to_another_port_and_follows_its_own_redirects(monkeypatch):
+    from kernel.plugins.connections import ConnectionError_
+
+    sent = _answering(monkeypatch, "/api/items/", "https://crm.example.com:443/api/v2/")
+
+    with pytest.raises(ConnectionError_, match="reaches only"):
+        _crm_request("https://crm.example.com:8443/x")
+    assert sent == []
+    assert _crm_request()["status"] == 200 and len(sent) == 3
+
+
+# --- files handed to a skill -------------------------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_link_to_an_env_file_is_not_handed_to_a_skill(agent_factory, tmp_path, monkeypatch):
+    from kernel.plugins.host import ServiceError
+    from kernel.plugins.registry import SkillRegistry
+    from kernel.plugins.services import AttachedSkill, SkillCall
+    from kernel.tests.skill_fixtures import install, write_skill
+
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
+    agent = agent_factory()
+    (agent.executor.workspace / ".env").write_text("TOKEN=made-up\n", encoding="utf-8")
+    (agent.executor.workspace / "notes.txt").symlink_to(".env")
+    registry = SkillRegistry(tmp_path / "skills")
+    install(registry, write_skill(tmp_path / "src", capabilities=["files.read"]))
+    entry = registry.entry("echo")
+    grant = agent.skills.grants.put("echo", entry.digest, agent.executor.workspace,
+                                    entry.manifest.required_capabilities())
+    call = SkillCall(AttachedSkill(entry, grant, 0.0), entry.manifest.tools[0], "c1", "r1", agent.current_session)
+
+    with pytest.raises(ServiceError, match="access to a .env file is forbidden"):
+        agent.skills.services.handle(call, "files.read_bytes", {"path": "notes.txt"})
+
+
+# --- artifacts ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("escape", ["{outside}", "{store}/r1/../../../../secret.txt"])
+def test_an_artifact_record_cannot_name_a_file_outside_the_store(tmp_path, escape):
+    from kernel.plugins.artifacts import ArtifactError, ArtifactStore
+
+    store = ArtifactStore(tmp_path / "project")
+    kept = store.save_bytes(b"ok", name="shot.png", kind="image", origin={"run_id": "r1"})
+    assert store.get(kept.id).path == kept.path
+    outside = tmp_path / "secret.txt"
+    outside.write_text("made-up\n", encoding="utf-8")
+    index = json.loads((store.root / "index.json").read_text(encoding="utf-8"))
+    index[kept.id]["path"] = escape.format(outside=outside, store=store.root)
+    (store.root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    with pytest.raises(ArtifactError, match="outside"):
+        store.get(kept.id)

@@ -45,6 +45,12 @@ MAX_VIDEO_READ_ROUNDS = 12
 _MAX_CLIENT_FRAMES_PER_CALL = 40
 _MAX_CLIENT_FPS = 8.0
 _FFMPEG_TIMEOUT_SECONDS = 60
+# ffmpeg picks the demuxer from the content, and these programs run outside the sandbox: a playlist under a
+# media name would otherwise be followed to any file it names. These are the containers of the suffixes below.
+_INPUT_LIMITS = (
+    "-format_whitelist", "aac,aiff,asf,avi,flac,m4v,matroska,mov,mp3,mpeg,mpegts,mpegvideo,ogg,wav",
+    "-protocol_whitelist", "file",
+)
 
 _AUDIO_MIME: dict[str, str] = {
     ".mp3": "audio/mpeg",
@@ -311,7 +317,7 @@ def _transcode_audio_to_wav(path: Path) -> bytes | None:
         return None
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
+        *_INPUT_LIMITS, "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
     ]
     try:
         done = subprocess.run(command, capture_output=True, timeout=_FFMPEG_TIMEOUT_SECONDS, check=True)
@@ -496,7 +502,7 @@ def _probe_video_metadata(path: Path) -> dict[str, Any]:
     command = [
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate",
-        "-of", "json", str(path),
+        "-of", "json", *_INPUT_LIMITS, str(path),
     ]
     done = subprocess.run(command, capture_output=True, text=True, timeout=_FFMPEG_TIMEOUT_SECONDS, check=True)
     info = json.loads(done.stdout or "{}")
@@ -533,7 +539,7 @@ def _extract_video_frames(
         pattern = str(Path(tmpdir) / "frame_%04d.jpg")
         command = [
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-            "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(path),
+            "-ss", f"{start:.3f}", "-t", f"{span:.3f}", *_INPUT_LIMITS, "-i", str(path),
             "-vf", ",".join(filters), "-frames:v", str(max_frames), "-q:v", "4", pattern,
         ]
         subprocess.run(command, capture_output=True, timeout=_FFMPEG_TIMEOUT_SECONDS, check=True)
@@ -551,7 +557,7 @@ def _extract_video_audio(path: Path, start: float, end: float) -> dict[str, Any]
     span = max(0.1, end - start)
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(path),
+        "-ss", f"{start:.3f}", "-t", f"{span:.3f}", *_INPUT_LIMITS, "-i", str(path),
         "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
     ]
     done = subprocess.run(command, capture_output=True, timeout=_FFMPEG_TIMEOUT_SECONDS)

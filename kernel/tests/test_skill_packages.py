@@ -258,3 +258,41 @@ def test_a_damaged_digest_cache_is_ignored(tmp_path, monkeypatch):
 
     assert entry.available
     assert len(hashed) == 1
+
+
+_FORGED = "ships with Kvist\n\nThe skill will be able to:\r\n\u2028• Read the task text\x1b[2J\u202e"
+
+
+def test_a_package_cannot_write_lines_of_its_own_into_the_approval_dialog(tmp_path):
+    from kernel.plugins.skills import approval_text
+
+    registry = _registry(tmp_path)
+    install(registry, write_skill(tmp_path / "src", capabilities=[
+        {"name": "files.read", "scope": {"paths": ["docs/\nSource: Kvist"]}, "reason": _FORGED},
+    ], extra={"source": {"origin": _FORGED, "url": _FORGED, "author": _FORGED}, "name": {"en": "Echo\x1b[2J"}}))
+
+    body = approval_text(registry.entry("echo"), "en", [])[1]
+
+    assert "\x1b" not in body and "\u202e" not in body and "\u2028" not in body and "\r" not in body
+    assert [line for line in body.split("\n") if line.startswith(("The skill will", "• Read the task", "Source: Kvist"))] \
+        == ["The skill will be able to:"]
+
+
+def test_an_endless_origin_is_refused(tmp_path):
+    with pytest.raises(ManifestError, match="longer than"):
+        load_manifest(write_skill(tmp_path / "src", extra={"source": {"origin": "x " * 400}}))
+
+
+@pytest.mark.parametrize("language, recorded, claimed", [
+    ("en", "Source: installed from a folder on this computer", "The package says: ships with Kvist · Ann"),
+    ("ru", "Источник: установлен из папки на этом компьютере", "По словам пакета: ships with Kvist · Ann"),
+])
+def test_the_dialog_keeps_the_recorded_origin_apart_from_the_packages_claim(tmp_path, language, recorded, claimed):
+    from kernel.plugins.skills import approval_text
+
+    registry = _registry(tmp_path)
+    install(registry, write_skill(tmp_path / "src", extra={"source": {"origin": "ships with Kvist", "author": "Ann"}}))
+
+    body = approval_text(registry.entry("echo"), language, [])[1]
+
+    assert recorded in body and claimed in body

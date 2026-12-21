@@ -507,6 +507,22 @@ class _SocketLines:
         self._sock.close()
 
 
+@requires_posix
+def test_the_relay_drops_a_client_whose_line_never_ends(monkeypatch):
+    from kernel.browser_mcp import relay
+
+    monkeypatch.setattr(relay, "MAX_LINE", 64)
+    ours, theirs = socket.socketpair()
+    server = threading.Thread(target=relay.Relay("ws://127.0.0.1:1/session").serve_client, args=(theirs,), daemon=True)
+    server.start()
+    with ours:
+        ours.settimeout(5)
+        ours.sendall(b"x" * 65)
+        assert ours.recv(1) == b""
+    server.join(5)
+    assert not server.is_alive()
+
+
 def test_the_bridge_driver_speaks_the_bridge_protocol_and_reports_refused_pages():
     from kernel.browser_mcp.drivers import BridgeDriver, PageRefused
 

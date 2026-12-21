@@ -236,8 +236,12 @@ class Relay:
         with self._lock:
             self._clients.add(client)
         try:
-            for line in conn.makefile("rb"):
-                self._handle(client, line)
+            # Closed with the block: the socket stays open while its reader does.
+            with conn.makefile("rb") as reader:
+                # Bounded: without a limit one line could take all of the relay's memory. A part without
+                # its newline is an over-long line or a cut one, and ends the client.
+                while (line := reader.readline(MAX_LINE)).endswith(b"\n"):
+                    self._handle(client, line)
         except OSError:
             pass  # the client is gone; the cleanup below runs either way
         finally:

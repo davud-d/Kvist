@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel.plugins.capabilities import CAPABILITIES
+from kernel.plugins.capabilities import CAPABILITIES, one_line
 from kernel.plugins.schema import SchemaError, check_schema
 
 MANIFEST_NAME = "manifest.json"
@@ -34,6 +34,7 @@ MAX_PACKAGE_FILES = 500
 MAX_PACKAGE_BYTES = 20 * 1024 * 1024
 MAX_TOOLS = 40
 MAX_SUMMARY_CHARS = 300
+MAX_SOURCE_CHARS = 300
 
 # Ids and tool names become provider wire names (``<id>__<tool>``), so they keep
 # to characters every provider accepts and never contain the "__" separator.
@@ -331,7 +332,7 @@ def _localized(value: Any, key: str, limit: int) -> dict[str, str]:
         value = {"en": value}
     if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
         raise ManifestError(f"{key} must be a string or an object of language → string")
-    cleaned = {lang: " ".join(text.split()) for lang, text in value.items() if text.strip()}
+    cleaned = {lang: one_line(text) for lang, text in value.items() if text.strip()}
     if any(len(text) > limit for text in cleaned.values()):
         raise ManifestError(f"{key} is longer than {limit} characters")
     return cleaned
@@ -401,6 +402,15 @@ def _capability(item: Any, optional: bool) -> CapabilityRequest:
     if name not in CAPABILITIES:
         raise ManifestError(f"unknown capability {name!r}")
     scope = item.get("scope", {})
+    check_scope(name, scope)
+    reason = item.get("reason", "")
+    if not isinstance(reason, str) or len(reason) > 300:
+        raise ManifestError(f"capability {name} reason must be a string of at most 300 characters")
+    return CapabilityRequest(name=name, scope=scope, reason=one_line(reason), optional=optional)
+
+
+def check_scope(name: str, scope: Any) -> None:
+    """The shape a scope of capability ``name`` must have, in a manifest and in a request during a task."""
     if not isinstance(scope, dict) or set(scope) - CAPABILITIES[name].scope_keys:
         allowed = sorted(CAPABILITIES[name].scope_keys) or "none"
         raise ManifestError(f"capability {name} scope may only have: {allowed}")
@@ -410,10 +420,6 @@ def _capability(item: Any, optional: bool) -> CapabilityRequest:
                 raise ManifestError(f"capability {name} scope.{key} must be a list of strings")
         elif not (isinstance(entries, int) and not isinstance(entries, bool) and entries >= 0):
             raise ManifestError(f"capability {name} scope.{key} must be a non-negative integer")
-    reason = item.get("reason", "")
-    if not isinstance(reason, str) or len(reason) > 300:
-        raise ManifestError(f"capability {name} reason must be a string of at most 300 characters")
-    return CapabilityRequest(name=name, scope=scope, reason=reason.strip(), optional=optional)
 
 
 _SCREEN_MANAGERS = frozenset({"i3", "jwm"})
@@ -536,7 +542,10 @@ def _source(value: Any) -> dict[str, str]:
         raise ManifestError("source must be an object of strings (origin, url, revision)")
     if set(value) - {"origin", "url", "revision", "author"}:
         raise ManifestError("source may only have origin, url, revision, author")
-    return dict(value)
+    cleaned = {key: one_line(text) for key, text in value.items()}
+    if any(len(text) > MAX_SOURCE_CHARS for text in cleaned.values()):
+        raise ManifestError(f"a source value is longer than {MAX_SOURCE_CHARS} characters")
+    return cleaned
 
 
 def _settings(value: Any) -> dict[str, Any] | None:

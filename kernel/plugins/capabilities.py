@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from kernel.sandbox.redaction import escape_terminal_controls
+
 
 @dataclass(frozen=True, slots=True)
 class Capability:
@@ -92,6 +94,11 @@ CAPABILITIES: dict[str, Capability] = {item.name: item for item in _CATALOG}
 WRITE_CAPABILITIES = frozenset(item.name for item in _CATALOG if item.writes)
 
 
+def one_line(text: str) -> str:
+    """A package's string as part of one dialog line: it must not be able to start lines or move the cursor."""
+    return escape_terminal_controls(" ".join(text.split()))
+
+
 def describe(name: str, scope: dict[str, Any] | None, language: str) -> str:
     """One line for the approval dialog: what the capability lets the skill do, with its scope."""
     capability = CAPABILITIES[name]
@@ -105,7 +112,9 @@ def _scope_text(scope: dict[str, Any], language: str) -> str:
     for key in ("domains", "paths", "connections"):
         values = scope.get(key)
         if isinstance(values, list) and values:
-            parts.append(", ".join(str(item) for item in values))
+            parts.append(", ".join(one_line(str(item)) for item in values))
+    if scope.get("tiers"):
+        parts.append(f"{'уровни моделей' if language == 'ru' else 'model tiers'}: {one_line(', '.join(scope['tiers']))}")
     if "max_calls" in scope:
         parts.append(f"{'до' if language == 'ru' else 'up to'} {scope['max_calls']} "
                      f"{'запросов' if language == 'ru' else 'requests'}")

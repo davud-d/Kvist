@@ -18,6 +18,7 @@ installations. A helper cannot build or install: it has no person to ask.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import time
@@ -30,6 +31,7 @@ from kernel.plugins.checks import CheckReport, check_package
 from kernel.plugins.manifest import MAX_PACKAGE_BYTES, ManifestError, load_manifest, package_digest, package_files, read_package_file
 from kernel.plugins.registry import RegistryError, SkillRegistry
 from kernel.sandbox.auto_approval import refusal_note
+from kernel.session.change_journal import JournalUnavailableError, load_baseline
 
 MAX_CHECKS_PER_TASK = 10
 MAX_DRAFTS_PER_TASK = 3
@@ -127,7 +129,12 @@ def install_draft(agent: Any, ledger: BuildLedger, relative: str) -> dict[str, A
         if digest != checked.digest:
             raise BuildError(f"{relative} changed after its check; check it again before installing")
         manifest = load_manifest(package)
-        title, body = install_text(manifest, registry, checked.report, agent._state.response_language or "en")
+        language = agent._state.response_language or "en"
+        origin = ("Создан Kvist в этой задаче." if language == "ru" else "Built by the agent in this task.")
+        if not _written_by_this_task(agent, folder, package):
+            origin = (f"Пакет взят из папки проекта {caps.one_line(relative)}." if language == "ru" else
+                      f"The package comes from this project's folder {caps.one_line(relative)}.")
+        title, body = install_text(manifest, registry, checked.report, language, origin)
         agent.control.awaiting_input(True)
         try:
             approved = agent.confirm_action(title, body)
@@ -166,12 +173,32 @@ def install_draft(agent: Any, ledger: BuildLedger, relative: str) -> dict[str, A
                     "available after Kvist is restarted. Tell the person that."}
 
 
-def install_text(manifest, registry: SkillRegistry, report: CheckReport, language: str) -> tuple[str, str]:
+def _written_by_this_task(agent: Any, folder: Path, package: Path) -> bool:
+    """Whether this task created every file of ``package`` and each still holds what the task wrote."""
+    executor = agent.executor
+    try:
+        baseline = load_baseline(Path(executor.workspace))
+    except JournalUnavailableError:
+        return False
+    written = {executor.journal_key(executor.workspace / path) for path in agent._state.files_changed}
+    for relative, path in package_files(package):
+        key = executor.journal_key(folder / relative)
+        entry = baseline.get(key) or {}
+        # "turn" is what the path held before the request that last wrote it, which for a path in
+        # files_changed is this one.
+        if key not in written or (entry.get("turn") or {}).get("existed") is not False:
+            return False
+        if entry.get("last_digest") != hashlib.sha256(path.read_bytes()).hexdigest():
+            return False
+    return True
+
+
+def install_text(manifest, registry: SkillRegistry, report: CheckReport, language: str, origin: str) -> tuple[str, str]:
     """The install dialog: the package, what changes against what is installed, permissions, checks, dependencies."""
     ru = language == "ru"
     current = registry.entry(manifest.id)
     lines = [f"{manifest.label(language)} {manifest.version} — {manifest.short(language)}",
-             ("Создан Kvist в этой задаче." if ru else "Built by the agent in this task.")]
+             origin]
     if current is not None and current.manifest is not None:
         before = set(current.manifest.required_capabilities())
         after = set(manifest.required_capabilities())
