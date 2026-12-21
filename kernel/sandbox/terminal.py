@@ -992,6 +992,14 @@ class TerminalExecutor(
             return "allow"
         return None
 
+    def program_rule(self, command: list[str]) -> str | None:
+        """``deny``, ``ask``, ``allow`` or None for a program started outside ``run``, judged as ``run`` judges a command."""
+        self._refresh_policy()
+        decision = self._policy_decision(command)
+        if decision == "allow" and self._assess_risk(command, "coder").risk is RiskLevel.DANGEROUS:
+            return None
+        return decision
+
     def _runs_on_host(self, command: list[str]) -> bool:
         """True when every pipe segment is named by a ``host`` rule."""
         try:

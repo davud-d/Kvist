@@ -1495,14 +1495,12 @@ class CoreServices:
     def _display_authorize(self, call: SkillCall, params: dict[str, Any]) -> dict[str, Any]:
         """May this program start on the skill's screen? The project's command rules decide, else the person
         (or auto mode's classifier) is asked, and "always allow" is saved in permissions.json as for a shell command."""
-        from kernel.sandbox.permission_policy import load_policy
         from kernel.sandbox.auto_approval import refusal_note
 
         command = _str_list(params, "command", limit=64)
         if not command:
             raise _bad("command must not be empty")
-        policy, _ = load_policy(Path(self._agent.executor.workspace))
-        decision = policy.decide(command)
+        decision = self._agent.executor.program_rule(command)
         if decision == "deny":
             return {"allowed": False, "reason": "the project's permissions.json denies this command"}
         if decision == "allow":

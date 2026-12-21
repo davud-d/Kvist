@@ -617,6 +617,10 @@ class SafeExecutor:
         """
         return self._terminal.explain_command(command, role=role)
 
+    def program_rule(self, command: list[str]) -> str | None:
+        """What the project's rules say about starting this program somewhere other than run_shell."""
+        return self._terminal.program_rule(command)
+
     def shell_folder(self, cwd: object) -> str:
         """The folder an approval of a ``run_shell`` with this ``cwd`` names; "" for the workspace root."""
         return self._terminal.folder_label(cwd)
