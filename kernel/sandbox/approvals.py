@@ -195,9 +195,9 @@ class TerminalApprovalGate:
         from kernel.sandbox.terminal import (
             ApprovalRequiredError,
             TerminalExecutor,
-            _alt_screen,
             _enter_hitl,
             _exit_hitl,
+            ask_in_window,
             input_before_deadline,
             sanitize_display_text,
         )
@@ -220,7 +220,11 @@ class TerminalApprovalGate:
                 json.dumps(command, ensure_ascii=False)
             )
             parts = (command_text, sanitize_display_text(folder) if folder else "", sanitize_display_text(reason))
-            panel, cut = _command_panel(console, *parts, fit=True)
+
+            def show(fit: bool) -> bool:
+                panel, cut = _command_panel(console, *parts, fit=fit)
+                console.print(panel)
+                return cut
 
             def ask(prompt: str) -> str:
                 try:
@@ -228,14 +232,7 @@ class TerminalApprovalGate:
                 except EOFError:
                     raise ApprovalRequiredError(reason)
 
-            question = "Allow execution? [y/N]: "
-            with _alt_screen(console):
-                console.print(panel)
-                choice = ask("Allow execution? [y/N, f = show it whole / показать целиком]: " if cut else question)
-            if cut and choice == "f":
-                # On the main screen: the alternate one has no scrollback.
-                console.print(_command_panel(console, *parts, fit=False)[0])
-                choice = ask(question)
+            choice = ask_in_window(console, show, "Allow execution? [y/N]", ask)
 
             return choice in ("y", "yes")
         finally:
@@ -250,7 +247,8 @@ def _command_panel(console, command: str, folder: str, reason: str, fit: bool):
     from rich.panel import Panel
     from rich.text import Text
 
-    from kernel.protocol.unified_diff import FRAME_ROWS, cut_rows
+    from kernel.protocol.unified_diff import FRAME_ROWS
+    from kernel.sandbox.terminal import cut_text
 
     width = console.width - 6
 
@@ -276,13 +274,9 @@ def _command_panel(console, command: str, folder: str, reason: str, fit: bool):
 
         def head(text, rows: int):
             nonlocal cut
-            kept, dropped = cut_rows(wrapped(text), rows)
-            if not dropped:
-                return text
-            cut = True
-            hidden = len(text.plain) - sum(len(line.plain) for line in kept)
-            mark = f"\n… {hidden} more characters not shown / ещё не показано знаков: {hidden}"
-            return Text.assemble(Text("\n").join(kept), (mark, "bold red"))
+            fitted, dropped = cut_text(console, text, width, rows)
+            cut = cut or dropped
+            return fitted
 
         argv = head(argv, max(2, room - why_room - where_room))
         where = head(where, where_room) if where else None

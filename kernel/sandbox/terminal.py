@@ -1767,6 +1767,50 @@ def _stdin_ready(timeout: float) -> bool:
     return bool(select.select([sys.stdin], [], [], timeout)[0])
 
 
+def cut_text(console, text, width: int, rows: int):
+    """``text`` cut to ``rows`` screen rows, the last saying how many characters are left out; and whether it was."""
+    from rich.text import Text
+
+    from kernel.protocol.unified_diff import cut_rows
+
+    kept, dropped = cut_rows(list(text.wrap(console, width, overflow="fold")), rows)
+    if not dropped:
+        return text, False
+    hidden = len(text.plain) - sum(len(line.plain) for line in kept)
+    mark = f"\n… {hidden} more characters not shown / ещё не показано знаков: {hidden}"
+    return Text.assemble(Text("\n").join(kept), (mark, "bold red")), True
+
+
+def _fit_body(console, text, width: int, room: int):
+    """A plain body in ``room`` rows. The longest lines give way first, so the beginning of each stays in view."""
+    from rich.text import Text
+
+    lines = text.split("\n", allow_blank=True)
+    rows = [len(line.wrap(console, width, overflow="fold")) for line in lines]
+    if sum(rows) <= room:
+        return text, False
+    for cap in range(room, 1, -1):
+        if sum(min(count, cap) for count in rows) <= room:
+            return Text("\n").join(cut_text(console, line, width, cap)[0] for line in lines), True
+    # Too many lines for each to keep a row of its own.
+    return cut_text(console, text, width, room)
+
+
+def ask_in_window(console, show: Callable[[bool], bool], prompt: str, ask: Callable[[str], str]) -> str:
+    """Ask under a panel on the alternate screen, which has no scrollback, so the panel must fit it.
+
+    ``show(fit)`` prints the panel and says whether it left anything out; then ``f`` prints the whole.
+    """
+    with _alt_screen(console):
+        cut = show(True)
+        answer = ask(f"{prompt} (f = show it whole / показать целиком): " if cut else f"{prompt}: ")
+    if cut and answer == "f":
+        # On the main screen, which scrolls.
+        show(False)
+        answer = ask(f"{prompt}: ")
+    return answer
+
+
 def request_user_answer(title: str, body: str, prompt: str, timeout: float | None = None) -> str:
     """Show ``body`` in a panel and return the lowercased typed answer ("" on EOF).
 
@@ -1780,27 +1824,42 @@ def request_user_answer(title: str, body: str, prompt: str, timeout: float | Non
     from rich.panel import Panel
     from rich.text import Text
 
-    from kernel.protocol.unified_diff import confirmation_renderable
+    from kernel.protocol.unified_diff import FRAME_ROWS, confirmation_renderable
 
     if TerminalExecutor._hitl_suspend_fn is not None:
         TerminalExecutor._hitl_suspend_fn()
     _enter_hitl()
     try:
         console = Console()
-        with _alt_screen(console):
+        prompt = sanitize_display_text(prompt)
+
+        def show(fit: bool) -> bool:
+            content = confirmation_renderable(body, console.width - 6, fit=fit)
+            cut = False
+            if fit and isinstance(content, Text):
+                # The frame, the deadline and the question with its hint need their rows.
+                question = Text(f"{prompt} (f = show it whole / показать целиком): ")
+                room = console.height - FRAME_ROWS - len(question.wrap(console, console.width))
+                content, cut = _fit_body(console, content, console.width - 6, max(2, room))
             console.print(
                 Panel(
-                    confirmation_renderable(body, console.width - 6),
+                    content,
                     border_style="yellow",
                     title=Text(sanitize_display_text(title)),
                     title_align="left",
                     padding=(1, 2),
                 )
             )
+            # A diff is cut as it is drawn, and says so afterwards.
+            return cut or getattr(content, "cut", False)
+
+        def ask(question: str) -> str:
             try:
-                return input_before_deadline(f"{sanitize_display_text(prompt)}: ", timeout).strip().lower()
+                return input_before_deadline(question, timeout).strip().lower()
             except EOFError:
                 return ""
+
+        return ask_in_window(console, show, prompt, ask)
     finally:
         _exit_hitl()
         if TerminalExecutor._hitl_resume_fn is not None:

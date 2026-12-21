@@ -156,6 +156,82 @@ def test_the_command_question_fits_the_window_and_shows_the_rest_on_request(monk
     assert "TAILMARK" in whole and "more characters" not in whole
 
 
+def _sized_terminal(monkeypatch, capsys, answers, columns=80, lines=24):
+    """A window of a fixed size; returns what was on screen at each question, and the questions."""
+    screens: list[str] = []
+    prompts: list[str] = []
+    replies = iter(answers)
+
+    def answer(prompt):
+        screens.append(capsys.readouterr().out)
+        prompts.append(prompt)
+        return next(replies)
+
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setenv("LINES", str(lines))
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setattr(terminal_module.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(TerminalExecutor, "_hitl_suspend_fn", None)
+    monkeypatch.setattr(TerminalExecutor, "_hitl_resume_fn", None)
+    return screens, prompts
+
+
+_HOST_BODY = (
+    'Argv: ["python3", "-c", "HEADMARK = 1; ' + "word " * 390 + 'TAILMARK"]\n'
+    "Directory / Каталог: /home/person/project\n"
+    "Reason / Причина: needs the host\n"
+    + "This command can access and change host files with your permissions. " * 3
+)
+
+
+def test_a_long_host_question_keeps_its_beginning_and_shows_the_rest_on_request(monkeypatch, capsys):
+    screens, prompts = _sized_terminal(monkeypatch, capsys, ["f", "y"])
+
+    approved = TerminalApprovalGate().confirm("Host execution", _HOST_BODY, "Allow this host command once?")
+
+    shown = screens[0]
+    assert len(shown.splitlines()) <= 22, shown
+    for part in ("Host execution", "HEADMARK", "Directory", "needs the host", "host files"):
+        assert part in shown, part
+    assert "TAILMARK" not in shown and "more characters not shown" in shown
+    assert "f =" in prompts[0] and "f =" not in prompts[1]
+    assert "TAILMARK" in screens[1] and "more characters" not in screens[1]
+    assert approved is True
+
+
+def test_a_long_question_with_other_answers_keeps_them(monkeypatch, capsys):
+    screens, prompts = _sized_terminal(monkeypatch, capsys, ["f", "a"])
+
+    decision = TerminalApprovalGate().confirm_fetch_domain("example.com", "https://example.com/" + "x" * 3000)
+
+    assert decision == "always"
+    assert len(screens[0].splitlines()) <= 22 and "f =" in prompts[0]
+    assert "[a] always" in prompts[1]
+
+
+def test_a_body_of_many_lines_and_a_long_diff_can_be_read_whole(monkeypatch, capsys):
+    preview = "The agent wants to delete notes.txt:\n\n" + "".join(f"line {i}\n" for i in range(60)) + "TAILMARK"
+    diff = ("The agent wants to overwrite a.py:\n\n@@ -0,0 +1,61 @@"
+            + "".join(f"\n+line {i}" for i in range(60)) + "\n+TAILMARK")
+    for body in (preview, diff):
+        screens, prompts = _sized_terminal(monkeypatch, capsys, ["f", "n"])
+
+        assert TerminalApprovalGate().confirm("Delete", body, "Allow?") is False
+
+        assert len(screens[0].splitlines()) <= 22 and "TAILMARK" not in screens[0]
+        assert "TAILMARK" in screens[1]
+
+
+def test_a_question_that_fits_is_asked_as_before(monkeypatch, capsys):
+    screens, prompts = _sized_terminal(monkeypatch, capsys, ["f"])
+
+    assert TerminalApprovalGate().confirm("Delete", "a short body", "Allow?") is False
+
+    assert prompts == ["Allow? [y/N]: "]
+    assert "a short body" in screens[0] and "not shown" not in screens[0]
+
+
 # ── Pipe segment validation ─────────────────────────────────────────
 
 @requires_posix

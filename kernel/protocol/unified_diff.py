@@ -101,11 +101,11 @@ def cut_rows(lines: list, room: int, more: bool = False) -> tuple[list, int]:
     return kept, len(lines) - len(kept)
 
 
-def confirmation_renderable(body: str, columns: int):
+def confirmation_renderable(body: str, columns: int, fit: bool = True):
     """Rich renderable for an approval body: the diff as removed/added columns, else plain text.
 
     ``body`` is "<intro>\\n\\n<unified diff>" as built by ``_confirm_overwrite``;
-    a body without hunks is shown as it is.
+    a body without hunks is shown as it is. ``fit`` cuts the diff to the window's height.
     """
     from rich.console import Group
     from rich.text import Text
@@ -118,7 +118,7 @@ def confirmation_renderable(body: str, columns: int):
         return Text(sanitize_display_text(body))
 
     split = columns >= SPLIT_MIN_COLUMNS
-    return _FittedDiff(sanitize_display_text(intro), pair_rows(rows) if split else rows, rows, split)
+    return _FittedDiff(sanitize_display_text(intro), pair_rows(rows) if split else rows, rows, split, fit)
 
 
 @dataclass(slots=True)
@@ -129,6 +129,8 @@ class _FittedDiff:
     shown: list  # DiffRow, or a (left, right) pair of them in the split layout
     rows: list[DiffRow]
     split: bool
+    fit: bool
+    cut: bool = False  # set while drawing: whether rows were left out
 
     def __rich_console__(self, console, options):
         from rich.segment import Segment
@@ -137,12 +139,15 @@ class _FittedDiff:
         free = options.update(height=None)
         head = console.render_lines(Text(self.intro + "\n"), free, pad=False)
         # The question under the panel names the file as the intro does, so it takes about as many rows.
-        room = max(2, console.height - FRAME_ROWS - len(head) - (len(head) - 1))
+        room = max(2, console.height - FRAME_ROWS - len(head) - (len(head) - 1)) if self.fit else None
         # A diff row takes at least one screen row, so no more than ``room`` of them can fit.
         body = console.render_lines(self._table(self.shown[:room]), free, pad=False)
-        hidden = max(0, len(self.shown) - room)
-        body, dropped = cut_rows(body, room, more=hidden > 0)
-        hidden += dropped
+        hidden = 0
+        if room is not None:
+            hidden = max(0, len(self.shown) - room)
+            body, dropped = cut_rows(body, room, more=hidden > 0)
+            hidden += dropped
+        self.cut = hidden > 0
         for line in head + body:
             yield from line
             yield Segment.line()
