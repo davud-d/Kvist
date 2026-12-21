@@ -135,8 +135,10 @@ class PatchFilter:
         text = _ANSI.sub("", raw.decode("utf-8", errors="replace")).rstrip("\r\n")
         bare = text.lstrip("\0").removeprefix(self._line_prefix)
         header = (_GRAPH_HEADER if self._graph else _HEADER).match(bare)
-        # Behind a graph a context line can look like a header; the real ones of a commit share one prefix.
-        if header is not None and not (self._hiding and header.group(1) != self._header_prefix):
+        # Behind a graph a context line can look like a header: it sits deeper than the section's own header.
+        deeper = header is not None and self._hiding and header.group(1) != self._header_prefix \
+            and header.group(1).startswith(self._header_prefix)
+        if header is not None and not deeper:
             kept += self._blank
             self._blank = []
             self._binary = False

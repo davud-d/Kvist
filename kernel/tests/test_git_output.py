@@ -232,3 +232,12 @@ def test_random_repositories_show_every_open_line_and_no_protected_one(tmp_path)
             assert not re.findall(r"PROT\d{6}", out), (form, out)
             want = set(re.findall(r"(?:OPEN|MSG)\d{6}", plain))
             assert want <= set(re.findall(r"(?:OPEN|MSG)\d{6}", out)), (form, out)
+
+
+def test_a_header_quoted_in_a_commit_message_does_not_open_the_diff_after_it(tmp_path):
+    text = (
+        b"* commit 1234567\n| \n|     diff --git a/.env b/.env\n| \n| diff --git a/.env b/.env\n"
+        b"| new file mode 100644\n| +PLACEHOLDER\n"
+    )
+
+    assert "PLACEHOLDER" not in _filtered(tmp_path, ["git", "log", "-p", "--graph"], text)
