@@ -152,7 +152,7 @@ class _FittedDiff:
             yield from line
             yield Segment.line()
         if hidden:
-            yield Text(f"… {hidden} more lines", style="dim")
+            yield Text(f"… {hidden} more lines, f = all / f — всё", style="dim")
 
     def _table(self, shown: list):
         from rich.table import Table

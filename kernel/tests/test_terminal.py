@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import venv
 from types import SimpleNamespace
 
 import pytest
+from rich.cells import cell_len
 from rich.text import Text
 
 from kernel.tests.conftest import AllowAllApprovals, requires_posix
@@ -151,7 +153,7 @@ def test_the_command_question_fits_the_window_and_shows_the_rest_on_request(monk
     for part in ("Security Check", "HEADMARK", "Directory", "very-long-folder-name", "Reason", "runs arbitrary code"):
         assert part in shown, part
     assert "TAILMARK" not in shown and "more characters not shown" in shown
-    assert "f =" in prompts[0] and "f =" not in prompts[1]
+    assert "f = all" in shown and prompts[0] == prompts[1] == "Allow execution? [y/N]: "
     whole = screens[1]
     assert "TAILMARK" in whole and "more characters" not in whole
 
@@ -195,7 +197,7 @@ def test_a_long_host_question_keeps_its_beginning_and_shows_the_rest_on_request(
     for part in ("Host execution", "HEADMARK", "Directory", "needs the host", "host files"):
         assert part in shown, part
     assert "TAILMARK" not in shown and "more characters not shown" in shown
-    assert "f =" in prompts[0] and "f =" not in prompts[1]
+    assert "f = all" in shown and prompts[0] == prompts[1] == "Allow this host command once? [y/N]: "
     assert "TAILMARK" in screens[1] and "more characters" not in screens[1]
     assert approved is True
 
@@ -206,8 +208,8 @@ def test_a_long_question_with_other_answers_keeps_them(monkeypatch, capsys):
     decision = TerminalApprovalGate().confirm_fetch_domain("example.com", "https://example.com/" + "x" * 3000)
 
     assert decision == "always"
-    assert len(screens[0].splitlines()) <= 22 and "f =" in prompts[0]
-    assert "[a] always" in prompts[1]
+    assert len(screens[0].splitlines()) <= 22 and "f = all" in screens[0]
+    assert prompts[0] == prompts[1] and "[a] always" in prompts[1]
 
 
 def test_a_body_of_many_lines_and_a_long_diff_can_be_read_whole(monkeypatch, capsys):
@@ -219,7 +221,7 @@ def test_a_body_of_many_lines_and_a_long_diff_can_be_read_whole(monkeypatch, cap
 
         assert TerminalApprovalGate().confirm("Delete", body, "Allow?") is False
 
-        assert len(screens[0].splitlines()) <= 22 and "TAILMARK" not in screens[0]
+        assert len(screens[0].splitlines()) <= 22 and "TAILMARK" not in screens[0] and "f = " in screens[0]
         assert "TAILMARK" in screens[1]
 
 
@@ -230,6 +232,55 @@ def test_a_question_that_fits_is_asked_as_before(monkeypatch, capsys):
 
     assert prompts == ["Allow? [y/N]: "]
     assert "a short body" in screens[0] and "not shown" not in screens[0]
+
+
+def _screen(output: str, width: int) -> list[str]:
+    """What a terminal ``width`` cells wide shows after ``output``: wrapping, cursor moves, line clears."""
+    rows: list[list[str]] = [[]]
+    row = column = 0
+    saved = (0, 0)
+    for token in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]|.", output, re.S):
+        if token == "\x1b7":
+            saved = (row, column)
+        elif token == "\x1b8":
+            row, column = saved
+        elif token.startswith("\x1b"):
+            if token.endswith("A"):
+                row = max(0, row - int(token[2:-1] or 1))
+            elif token.endswith("K"):
+                rows[row] = []
+        elif token in "\r\n":
+            row, column = row + (token == "\n"), 0
+        else:
+            if column + cell_len(token) > width:
+                row, column = row + 1, 0
+            rows.extend([] for _ in range(row + 1 - len(rows)))
+            rows[row] += [" "] * (column - len(rows[row]))
+            rows[row][column:column + cell_len(token)] = [token] + [""] * (cell_len(token) - 1)
+            column += cell_len(token)
+        rows.extend([] for _ in range(row + 1 - len(rows)))
+    return ["".join(cells) for cells in rows]
+
+
+@pytest.mark.parametrize("question", [
+    "Allow this host command once? / Разрешить этот запуск вне песочницы?",
+    "Allow these paths for this command once? / Разрешить эти пути для этой команды один раз?",
+])
+def test_the_clock_of_a_question_with_a_deadline_leaves_the_question_and_its_answers(monkeypatch, capsys, question):
+    ticks = iter([False, True])
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setattr(terminal_module.sys, "stdin", SimpleNamespace(isatty=lambda: True, readline=lambda: "n\n"))
+    monkeypatch.setattr(terminal_module, "_stdin_ready", lambda timeout: next(ticks))
+    monkeypatch.setattr(TerminalExecutor, "_hitl_suspend_fn", None)
+    monkeypatch.setattr(TerminalExecutor, "_hitl_resume_fn", None)
+
+    assert TerminalApprovalGate().confirm("Host execution", _HOST_BODY, question, timeout=120) is False
+
+    shown = _screen(capsys.readouterr().out, 80)
+    assert f"{question} [y/N]: " in "".join(shown), shown[-4:]
+    assert "f = all" in "\n".join(shown) and any("no answer counts as no" in row for row in shown)
 
 
 # ── Pipe segment validation ─────────────────────────────────────────
