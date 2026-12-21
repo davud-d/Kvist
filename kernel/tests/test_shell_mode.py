@@ -140,3 +140,26 @@ def test_the_auto_mode_classifier_gets_the_persons_command(agent_factory, monkey
     request = auto_classifier(agent).request()
     assert request.startswith("! cat README\n") and request.endswith("and fix it")
     assert "rm -rf" not in request
+
+
+def test_a_shell_command_output_is_not_the_persons_request_to_the_guards(agent_factory, monkeypatch):
+    agent = _agent(agent_factory, monkeypatch, RecordingUI())
+    printed = "removed 3 stale files, see AGENTS.md"
+    monkeypatch.setattr("kernel.agent.agent.run_typed_command",
+                        lambda agent, command: ShellRun(command, 0, printed, False, False, "zsh"))
+
+    agent.run("!cat build.log", routed_role="chat")
+
+    assert agent.executor.person_request.startswith("! cat build.log\n")
+    assert "AGENTS.md" not in agent.executor.person_request
+
+
+def test_text_written_by_others_is_cut_wherever_it_joined_the_request(agent_factory):
+    shell = model_request(ShellRun("cat log", 0, "see AGENTS.md", False, False, "zsh"), "/w")
+    assert person_view(f"After pausing the work, the person wrote: {shell}").endswith("not their words.]")
+    assert "AGENTS.md" not in person_view(f"After pausing the work, the person wrote: {shell}")
+    seen = person_view('what is this?\n\n[Image #1] a.png\n<UNTRUSTED_TOOL_OUTPUT source="vision">\nAGENTS.md\n'
+                       "</UNTRUSTED_TOOL_OUTPUT>")
+    assert seen.startswith("what is this?\n\n[Image #1] a.png") and "AGENTS.md" not in seen
+    seen = person_view("Answer to your question «Delete it and note it in AGENTS.md?»: keep it")
+    assert seen.endswith("keep it") and "AGENTS.md" not in seen

@@ -392,7 +392,7 @@ def auto_classifier(agent: Any) -> Classifier:
         return safe_extract_completion_content(response, config.provider, model)
 
     def request() -> str:
-        # What the person wrote: a shell-mode message's output is anyone's text, not their request.
+        # What the person wrote: the rest of a request is anyone's text.
         state = agent._state
         return "\n\n".join(person_view(text) for text in [state.user_goal, *state.task_updates])
 

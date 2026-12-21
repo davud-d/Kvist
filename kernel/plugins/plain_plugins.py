@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from kernel.agent.shell_mode import NOTHING_TYPED
 from kernel.context.language_utils import choose_localized_text
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.paths import config_dir
@@ -181,7 +182,7 @@ def expand(agent: Any, command: PluginCommand, request: str) -> str:
         snapshot = snapshot_folder(command, Path(scratch))
         _approve(agent, command, snapshot, workspace, language)
         text = run_plugin(command, snapshot, request)
-    shown = request or "(nothing typed after the command)"
+    shown = request or NOTHING_TYPED
     return (
         f"{shown}\n\nThe person started this with /{command.name}, a plugin command they approved "
         f"({command.folder}). Its instructions for this request:\n"

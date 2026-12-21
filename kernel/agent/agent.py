@@ -110,7 +110,13 @@ from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
 from kernel.agent.image_generation import ImageJobs
 from kernel.agent.prompt_commands import expand_prompt_command
-from kernel.agent.shell_mode import model_request, person_view, run_typed_command, shell_command
+from kernel.agent.shell_mode import (
+    model_request,
+    person_view,
+    run_typed_command,
+    shell_command,
+    without_shell_output,
+)
 from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
 from kernel.agent.scheduler import Scheduler
 from kernel.plugins.skills import SkillManager
@@ -1065,7 +1071,7 @@ class LocalAgent:
         )
         self._last_response_language = self._state.response_language
         # A deletion that cannot be undone needs the person's own words for it (delete_intent).
-        self.executor.person_request = "" if woken else user_goal
+        self.executor.person_request = "" if woken else person_view(user_goal)
         self._state.mention_context = mentions.context(self, language_text or "")
         self._warm_token_encoding()
 
@@ -1075,8 +1081,8 @@ class LocalAgent:
         # thought. The facts finish before the executor learns the role.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="kvist-facts") as pool:
             facts = pool.submit(self._set_environment_facts)
-            # The router reads the person's words; a shell-mode message's output is not theirs.
-            self._state.current_agent_role = self._choose_role(person_view(user_goal), routed_role)
+            # A shell command's output must not pick the role; a plugin's instructions may.
+            self._state.current_agent_role = self._choose_role(without_shell_output(user_goal), routed_role)
             facts.result()
         # Shell risk assessment (command_policy) is role-aware; keep it in
         # sync with the routed role for this run.
