@@ -60,9 +60,9 @@ from kernel.session.native import bundled_session_binary
 from kernel.sandbox.ignore_file import DENIED_MESSAGE, IGNORE_FILE_NAME, IgnoreFileError, is_ignored, is_list_file
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
-    count_workspace_inode_aliases,
     is_env_name,
     is_secret_path,
+    workspace_inode_names,
 )
 from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
 from kernel.sandbox.delete_intent import asks_to_delete
@@ -980,7 +980,7 @@ class SafeExecutor:
         info: os.stat_result,
         name: str,
     ) -> None:
-        """Reject an inode whose extra names may live outside the workspace.
+        """Reject an inode whose extra names may live outside the workspace, or name a closed file.
 
         Only *extra* names can alias foreign content, and only when some of
         them are unreachable from the workspace.  A count below one is an inode
@@ -992,7 +992,7 @@ class SafeExecutor:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink <= 1:
             return
         try:
-            aliases = count_workspace_inode_aliases(
+            aliases = workspace_inode_names(
                 self.workspace,
                 (info.st_dev, info.st_ino),
             )
@@ -1001,11 +1001,18 @@ class SafeExecutor:
                 "Access denied: the workspace cannot be scanned to prove the "
                 f"hard links of '{name}' stay inside it"
             ) from error
-        if aliases < info.st_nlink:
+        if len(aliases) < info.st_nlink:
             raise ExecutorError(
                 "Access denied: files with multiple hard links cannot be "
                 "proven to stay inside the workspace"
             )
+        # Another name of an env file or of a file the person closed is that file.
+        for alias in aliases:
+            alias_name = alias.relative_to(self.workspace)
+            if is_env_name(alias.name) or self._closed_by_list(alias_name.as_posix()):
+                raise ExecutorError(
+                    f"Access denied: '{name}' is a hard link of a file that is closed to Kvist ({alias_name})"
+                )
 
     def _read_boundary_for(self, target: Path) -> Path | None:
         """Return the boundary that contains ``target``, or None if none does."""
@@ -1345,6 +1352,13 @@ class SafeExecutor:
         base = self.workspace / (cwd or "")
         values = (re.split(r"[=:]", word)[-1] for word in words[1:])
         return any(value.casefold().endswith(".env") and os.path.isfile(base / value) for value in values)
+
+    def _closed_by_list(self, path: str) -> bool:
+        """True when KVIST-IGNORE.md closes ``path``, or cannot be read."""
+        try:
+            return is_ignored(self.workspace, path)
+        except IgnoreFileError:
+            return True
 
     def _check_ignored(self, path: str | Path) -> None:
         """Refuses a path the person closed in KVIST-IGNORE.md (or the list file itself)."""

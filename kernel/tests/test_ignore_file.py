@@ -509,3 +509,29 @@ def test_a_nested_projects_kvist_folder_is_closed_and_masked(tmp_path, monkeypat
 
     assert {workspace / "sub" / ".kvist", workspace / "deep" / "er" / ".KVIST"} <= set(dirs)
     assert workspace / ".kvist" not in dirs  # the sandbox covers the top one itself
+
+
+@requires_posix
+@pytest.mark.parametrize("original", [".env", "vault/deep.txt", "private/notes.txt"])
+def test_a_second_name_of_a_closed_file_is_closed(workspace, original):
+    (workspace / ".env").write_text("PLACEHOLDER\n", encoding="utf-8")
+    load_ignore_list(workspace)
+    if original == "private/notes.txt":
+        # Saved again after the list was read: another inode than the list remembers.
+        (workspace / original).unlink()
+        (workspace / original).write_text("PLACEHOLDER\n", encoding="utf-8")
+    os.link(workspace / original, workspace / "innocent.txt")
+    executor = SafeExecutor(workspace, approvals=AllowAllApprovals())
+
+    with pytest.raises(ExecutorError, match="closed|hard link"):
+        executor._read_file("innocent.txt")
+    assert "innocent" not in str(executor._search_code("PLACEHOLDER|deep|secret").data["results"])
+
+
+@requires_posix
+def test_hard_linked_open_files_stay_readable(workspace):
+    (workspace / "node_modules").mkdir()
+    (workspace / "bundle.pem").write_text("public certificate\n", encoding="utf-8")
+    os.link(workspace / "main.py", workspace / "node_modules" / "main.py")
+
+    assert SafeExecutor(workspace)._read_file("main.py").ok
