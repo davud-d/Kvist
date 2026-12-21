@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -548,3 +549,18 @@ def test_a_dangling_list_link_closes_everything(workspace):
         SafeExecutor(workspace)._read_file("main.py")
     with pytest.raises(UnsafeSecretPathError):
         enumerate_secret_targets(workspace)
+
+
+@pytest.mark.parametrize(("listed_form", "stored_form"), [("NFC", "NFD"), ("NFD", "NFC")])
+def test_a_name_is_closed_in_either_unicode_form(tmp_path, monkeypatch, listed_form, stored_form):
+    workspace = tmp_path.resolve()
+    name = "Отчёт-май/зарплата.txt"
+    folder = unicodedata.normalize(listed_form, "Отчёт-май")
+    (workspace / "KVIST-IGNORE.md").write_text(f"{folder}\n", encoding="utf-8")
+    stored = workspace / unicodedata.normalize(stored_form, name)
+    stored.parent.mkdir()
+    stored.write_text("PLACEHOLDER\n", encoding="utf-8")
+
+    assert is_ignored(workspace, stored)
+    _files, dirs = enumerate_secret_targets(workspace)
+    assert stored.parent in dirs

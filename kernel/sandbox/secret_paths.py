@@ -17,7 +17,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel.sandbox.ignore_file import IgnoreFileError, has_ignore_file, load_ignore_list
+from kernel.sandbox.ignore_file import IgnoreFileError, fold_path, has_ignore_file, load_ignore_list
 from kernel.session.native import bundled_session_binary
 
 # Basenames whose whole name marks a secret regardless of extension.
@@ -266,7 +266,7 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
     closed = _closed_by_person(workspace)
 
     def _is_closed(entry: str) -> bool:
-        return bool(closed) and entry[len(root) + 1:].replace(os.sep, "/").casefold() in closed
+        return bool(closed) and fold_path(entry[len(root) + 1:].replace(os.sep, "/")) in closed
 
     secret_files: list[Path] = []
     secret_dirs: list[Path] = []
