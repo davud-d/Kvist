@@ -6,8 +6,10 @@ import { api } from "./api.js";
 import { fill, h, icon } from "./dom.js";
 import { lang, t } from "./i18n.js";
 import { providerMark } from "./mark.js";
+import { lockCountry } from "./rules.js";
 import { openSheet, toast } from "./sheet.js";
 import { keySheet } from "./sheets/key.js";
+import { supportSentence } from "./support.js";
 import { modelName } from "./web/models.js";
 
 const labelOf = (provider) => (provider.id === "other" ? t("other") : provider.label);
@@ -58,9 +60,6 @@ async function switchModel(provider, model, close) {
   return close();
 }
 
-// The country a lock names, in a word a person says ("not allowed from Russia"); an unknown code gives the general phrase.
-const COUNTRIES = { RU: { en: "Russia", ru: "России" }, BY: { en: "Belarus", ru: "Беларуси" }, IR: { en: "Iran", ru: "Ирана" } };
-
 async function pickBuiltin(model, close) {
   // Picking the model already in use still counts when the person never chose: from now on the choice is theirs and shows.
   if (account.key?.builtin && account.key.model_id === model.id && !account.key.builtin_default) return close();
@@ -78,15 +77,18 @@ async function pickBuiltin(model, close) {
 /** The models Kvist works on by herself: what the time left buys on each, then (muted, at the end) those the country locks. */
 function builtinRows(query, close, redraw, unfolded) {
   const found = account.models.filter((m) => !query || m.label.toLowerCase().includes(query) || m.id.toLowerCase().includes(query));
-  const open = found.filter((m) => !m.locked);
-  const locked = found.filter((m) => m.locked);
+  // "available: false" (a Remote machine the model is not open to) reads like a lock, with its own plain reason.
+  const shut = (m) => m.locked || m.available === false;
+  const open = found.filter((m) => !shut(m));
+  const locked = found.filter(shut);
   const current = (m) => account.key?.builtin && account.key.model_id === m.id;
   const rows = open.map((m) => h("button", { class: `model-row${current(m) ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => pickBuiltin(m, close) },
     h("span", { class: "model-names" }, h("span", {}, m.label), h("small", {}, t("model lasts", { time: duration(m.work_seconds_left) }))),
     h("span", { class: "model-rate" }, `×${m.coef}`), current(m) ? icon("check", 16) : null));
   const lockedRows = locked.flatMap((m) => {
-    const country = COUNTRIES[m.lock?.country]?.[lang.current];
-    const why = h("p", { class: "model-note" }, t(country ? "lock why" : "lock why plain", { vendor: m.lock?.vendor_label || m.vendor_label, country }), " ", t("lock moved"));
+    // The server names the country by its name in the person's language, never by its code.
+    const country = lockCountry(m.lock, lang.current);
+    const why = !m.locked ? h("p", { class: "model-note" }, t("model unavailable")) : h("p", { class: "model-note" }, t(country ? "lock why" : "lock why plain", { vendor: m.lock?.vendor_label || m.vendor_label, country }), " ", supportSentence(t("lock moved"), t("write to support")));
     return [h("button", { class: "model-row locked", type: "button", role: "treeitem", aria: { expanded: String(unfolded.has(m.id)) }, onclick: () => {
       unfolded.has(m.id) ? unfolded.delete(m.id) : unfolded.add(m.id);
       redraw();

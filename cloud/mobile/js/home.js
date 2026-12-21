@@ -4,6 +4,7 @@
 
 import { h, icon } from "./dom.js";
 import { lang, t } from "./i18n.js";
+import { visibleStarters } from "./rules.js";
 import { AFTER_UPLOAD, STARTERS } from "./starters.js";
 
 const ROLE_KEY = "kvist.role";
@@ -18,7 +19,7 @@ export const chosenRole = () => {
  * `starters` false (the person has done tasks before) leaves only the question. `onPick(line, roleId, index)` is called
  * with the line the person tapped; the occupation chosen is remembered in this browser.
  */
-export function homeView({ starters = false, files = false, onPick = () => {} } = {}) {
+export function homeView({ starters = false, files = false, vision = false, onPick = () => {} } = {}) {
   const title = h("h1", {}, t("home title"));
   if (!starters) return h("section", { class: "home" }, title);
   let role = chosenRole();
@@ -41,7 +42,7 @@ export function homeView({ starters = false, files = false, onPick = () => {} } 
       return;
     }
     lines.replaceChildren(h("div", { class: "starters-label" }, t("try this")),
-      ...group.lines.map((line, index) => h("button", { class: "starter", type: "button", onclick: () => onPick(line, role, index) },
+      ...visibleStarters(group.lines.map((line, index) => ({ ...line, index })), { vision }).map((line) => h("button", { class: "starter", type: "button", onclick: () => onPick(line, role, line.index) },
         h("span", {}, line[lang.current] ?? line.en), icon("chevron-right", 16))));
   };
   paint();

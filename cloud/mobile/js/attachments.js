@@ -5,7 +5,7 @@
 import { fill, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import { toast } from "./sheet.js";
-import { FILE_ACCEPT, MAX_FILES, MAX_FILE_BYTES, isDocument, uploadFile, uploadProblem } from "./uploads.js";
+import { FILE_ACCEPT, MAX_FILES, MAX_FILE_BYTES, isDocument, refusedFile, uploadFile, uploadProblem } from "./uploads.js";
 
 export { imageGoal, parseImageGoal } from "./envelope.js";
 
@@ -179,7 +179,7 @@ export function mountAttachments({ box, field, onChange, projectId }) {
         item.state = "done";
       } catch (error) {
         files = files.filter((f) => f !== item);
-        toast(t(uploadProblem(error)), "error");
+        toast(refusedFile(item.name, t(uploadProblem(error))), "error");
       }
       paint();
     })();
@@ -190,7 +190,8 @@ export function mountAttachments({ box, field, onChange, projectId }) {
     const chosen = list.filter(isDocument);
     if (!chosen.length) return;
     if (files.length + chosen.length > MAX_FILES) return toast(t("files max", { n: MAX_FILES }), "error");
-    if (chosen.some((f) => f.size > MAX_FILE_BYTES)) return toast(t("file big"), "error");
+    const big = chosen.find((f) => f.size > MAX_FILE_BYTES);
+    if (big) return toast(refusedFile(big.name, t("file big")), "error");
     const added = chosen.map((file) => ({ name: file.name, size: file.size, file, state: "uploading", project: "", path: "" }));
     files = [...files, ...added];
     paint();

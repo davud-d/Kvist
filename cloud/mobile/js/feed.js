@@ -151,6 +151,16 @@ function showMade(feed, presentations) {
   feed.made = new Set();
 }
 
+/** The files the latest turn made, from the cards that turn ended with ([] when it made none). */
+export function madeThisTurn(feed) {
+  for (let at = feed.items.length - 1; at >= 0; at -= 1) {
+    const item = feed.items[at];
+    if (item.kind === "user") return [];
+    if (item.kind === "files") return item.files;
+  }
+  return [];
+}
+
 /**
  * The person's message, in its place the moment it is sent. The server's own copy of it, when it comes, is this item
  * (the history may have masked a secret in it); one that could not be sent is taken back.

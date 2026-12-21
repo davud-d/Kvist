@@ -27,6 +27,20 @@ export function uploadProblem(error) {
     case 413: return "file big";
     case 415: return "file type";
     case 429: return "file many";
-    default: return error?.code === "runner_update_needed" ? "file update" : "file failed";
+    default: break;
   }
+  switch (error?.code) {
+    case "runner_update_needed": return "file update";
+    // The computer is still being made or woken (the first minutes of a new account): say so, do not call it a failure of the file.
+    case "no_machine": case "machine_waking": return "file machine waking";
+    default: return "file failed";
+  }
+}
+
+/** The refusal said about one file: a name that is long keeps its beginning and its extension. */
+export function refusedFile(name, message, room = 32) {
+  const text = String(name);
+  const dot = text.lastIndexOf(".");
+  const shown = text.length <= room || dot < 1 ? text : `${text.slice(0, room - (text.length - dot) - 1)}…${text.slice(dot)}`;
+  return `${shown}: ${message}`;
 }

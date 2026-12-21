@@ -10,6 +10,7 @@ import { closePopover } from "./popover.js";
 import { closeTop, toast } from "./sheet.js";
 import { grantTrial } from "./sheets/billing.js";
 import { workSeconds, workTime } from "./format.js";
+import { appleFirst } from "./rules.js";
 import { startShell } from "./shell.js";
 import { showSky, startStars } from "./stars.js";
 import { watchViewport } from "./viewport.js";
@@ -126,13 +127,13 @@ async function signIn() {
   // Apple's rules for its button: the Apple mark and "Continue with Apple", as large as the other ways in.
   const apple = way ? h("button", { class: "btn apple wide", type: "button", onclick: (event) => signInWithApple(way, event.currentTarget) },
     appleMark(), t("continue apple")) : null;
+  const google = config?.google ? h("a", { class: "btn google wide", ...signInWay("google") }, googleMark(), t("continue google")) : null;
   centered(
     h("img", { class: "mark", src: "/m/icon.svg", width: "56", height: "56", alt: "" }),
     h("div", { class: "wordmark big" }, "Kvist Cloud"),
     h("h1", {}, t("gate title")),
     h("p", { class: "lead" }, t("gate lead")),
-    apple,
-    config?.google ? h("a", { class: "btn google wide", ...signInWay("google") }, googleMark(), t("continue google")) : null,
+    ...(appleFirst(native.platform(), navigator.userAgent) ? [apple, google] : [google, apple]),
     config?.google ? h("p", { class: "fine" }, t(Number.isFinite(config.trial_work_minutes) ? "google note n" : "google note",
       { n: config.trial_work_minutes })) : null,
     h("p", { class: "fine" }, t("gate fine")),

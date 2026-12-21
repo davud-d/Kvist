@@ -466,8 +466,9 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 /* -- the first path: occupations and first tasks, documents in the tray, what a finished task says ------------------------ */
 
 /* Plain words in a row and plain lines under them: no boxes, no outlines. The one chosen is the one in full colour. */
-.roles { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 4px; margin-top: 8px; }
-.role { min-height: 44px; padding: 0 10px; color: var(--text3); font-size: 15px; transition: color .14s; }
+/* One row on the narrowest phones too: the words share the width and shrink a little before they would wrap. */
+.roles { display: flex; justify-content: center; gap: 0 2px; margin-top: 8px; }
+.role { min-height: 44px; flex: 0 1 auto; min-width: 0; padding: 0 8px; color: var(--text3); font-size: clamp(13px, 4vw, 15px); white-space: nowrap; transition: color .14s; }
 .role[aria-pressed="true"] { color: var(--text); font-weight: 600; }
 .starters { display: grid; margin-top: 8px; text-align: left; }
 .starters-label { padding: 0 4px 4px; color: var(--text3); font-size: 13px; }
@@ -496,8 +497,8 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 .done-line { margin: 0; color: var(--text2); font-size: 14px; line-height: 1.4; }
 .estimate { display: grid; gap: 2px; }
 .estimate-q { color: var(--text2); font-size: 14px; }
-.estimate-row { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 -10px; }
-.estimate-row button { min-height: 44px; padding: 0 10px; color: var(--text); font-size: 14px; }
+.estimate-row { display: flex; gap: 0 2px; margin: 0 -8px; }
+.estimate-row button { min-height: 44px; flex: 0 1 auto; min-width: 0; padding: 0 8px; color: var(--text); font-size: clamp(12px, 3.6vw, 14px); white-space: nowrap; }
 .estimate-row button:active { color: var(--text3); }
 
 .model-rate { color: var(--text3); font-size: 12px; }

@@ -102,8 +102,11 @@ const bridge = ({ platform, wallet, pay, signin, store }) => {
 
 const MODELS = [
   { id: "deepseek-flash", label: "DeepSeek V4.1 Flash", vendor: "deepseek", vendor_label: "DeepSeek", coef: 5, default: true, vision: false, locked: false, lock: null, work_seconds_left: 5400, sdk_open: true },
-  { id: "sonnet-5.5", label: "Claude Sonnet 5.5", vendor: "anthropic", vendor_label: "Anthropic", coef: 40, default: false, vision: true, locked: true, lock: { reason: "region", vendor_label: "Anthropic", country: "RU" }, work_seconds_left: 675, sdk_open: false },
+  { id: "sonnet-5.5", label: "Claude Sonnet 5.5", vendor: "anthropic", vendor_label: "Anthropic", coef: 40, default: false, vision: true, locked: true, lock: { reason: "region", vendor_label: "Anthropic", country: "RU", country_name: { ru: "Россия", en: "Russia" } }, work_seconds_left: 675, sdk_open: false },
 ];
+
+const OLD_TASK = { id: 900, public_id: "oldtask900", status: "done", goal: "an old one", title: "an old one", project_id: null, created_at: "2026-12-01T10:00:00Z",
+  finished_at: "2026-12-01T10:05:00Z", used_seconds: 60, human_estimate: "10m" };
 
 async function openPage(profile, server, { host = true, pay = "ok", signin = "app", locale = "en-US", viewport, store = false, platform } = {}) {
   const browser = await browserFor(profile);
@@ -305,7 +308,7 @@ scenario("built-in model: nothing about models on the first screen; the list say
   assert.match(await menu.innerText(), /DeepSeek V4\.1 Flash\s+enough for about 1 h 30 min of work\s+×5/);
   assert.match(await menu.innerText(), /Not available in your country/);
   await menu.getByText("Claude Sonnet 5.5").click();
-  assert.match(await menu.innerText(), /Anthropic does not allow its models to be used from Russia/);
+  assert.match(await menu.innerText(), /Anthropic does not allow its models to be used in Russia/);
   assert.equal(chosen, null, "tapping a locked model chooses nothing");
   await menu.getByText("DeepSeek V4.1 Flash").click();
   await page.waitForFunction(() => !document.querySelector(".model-menu"));
@@ -338,7 +341,7 @@ scenario("a document is sent into the project at once and named in the message; 
   await page.locator(".pop-item", { hasText: "File" }).click();
   const input = page.locator("input[type=file][accept*='.xlsx']");
   await input.setInputFiles({ name: "bad.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
-  await page.locator(".toast.error", { hasText: "Excel, Word, PDF" }).waitFor();
+  await page.locator(".toast.error", { hasText: /bad\.xlsx: .*Excel, Word, PDF/ }).waitFor();
   assert.equal(await page.locator(".filechip").count(), 0, "a refused file leaves no chip");
   await input.setInputFiles({ name: "statement.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("PK\x03\x04 fake") });
   await page.locator(".filechip", { hasText: "statement.xlsx" }).waitFor();
@@ -368,6 +371,79 @@ scenario("the time ran out: one sheet with the work done, the plan to take and a
   assert.match(await sheet.innerText(), /Nothing renews by itself/);
   assert.equal(await page.locator(".composer-input").inputValue(), "one more thing", "the words are still in the box");
   await shot(page, "time-up");
+});
+
+scenario("before the first task the question stands still, even on a later visit", async (page) => {
+  await page.addInitScript(() => localStorage.setItem("kvist.hints.seen", String(Date.now() - 3 * 86_400_000)));
+  await signIn(page);
+  const seen = await page.evaluate(() => new Promise((resolve) => {
+    const texts = [document.querySelector(".home h1").textContent];
+    const timer = setInterval(() => {
+      const now = document.querySelector(".home h1")?.textContent;
+      if (now !== texts.at(-1)) texts.push(now);
+    }, 5);
+    setTimeout(() => (clearInterval(timer), resolve(texts)), 7000);
+  }));
+  assert.deepEqual(seen, ["What can I do for you?"]);
+});
+
+scenario("the time runs out under a running task: the sheet opens by itself, before any reload", async (page) => {
+  let reads = 0;
+  // The task says "paused for time" before the page's balance has caught up: the first reading still has time in it.
+  await page.route("**/api/billing/subscription", async (route) => {
+    const response = await route.fetch();
+    const sub = await response.json();
+    reads += 1;
+    await route.fulfill({ response, json: { ...sub, status: "active", plan: "start", coef: 5, plan_seconds: 180000, balance_seconds: reads === 1 ? 600 : 0 } });
+  });
+  await page.route("**/api/sessions/pausedtask1", (route) => route.fulfill({ json: { ...OLD_TASK, id: 901, public_id: "pausedtask1", status: "paused",
+    reason: "hours_exhausted", paused_at: "2026-12-20T10:00:00Z", finished_at: null } }));
+  await signIn(page);
+  await page.goto(`${page.base}/m/s/pausedtask1`);
+  await page.locator(".sheet.in").waitFor({ timeout: 8000 });
+  assert.match(await page.locator(".sheet.in").innerText(), /time is up|ran out|Your time/i);
+  await shot(page, "time-up-by-itself");
+});
+
+scenario("the server moved the model to the default one: said once, with a button, and not again", async (page) => {
+  const key = { ...BUILTIN_KEY, switched_from: { model_id: "sonnet-5.5", label: "Claude", reason: "region" } };
+  let told = 0;
+  await page.route("**/api/billing/subscription", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), status: "active", plan: "start", coef: 5, plan_seconds: 180000, balance_seconds: 90000 } });
+  });
+  await page.route("**/api/model-key", (route) => route.fulfill({ json: key }));
+  await page.route("**/api/model/switch-seen", (route) => (told += 1, route.fulfill({ json: BUILTIN_KEY })));
+  await signIn(page);
+  const banner = page.locator(".banner");
+  await banner.waitFor();
+  assert.match(await banner.innerText(), /Claude is not available in your region\. Kvist switched to DeepSeek V4\.1 Flash/);
+  await banner.getByRole("button", { name: "Got it" }).click();
+  await page.waitForFunction(() => !document.querySelector(".banner"));
+  await page.reload();
+  await visible(page, ".home");
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator(".banner").count(), 0, "told once");
+  assert.equal(told, 1, "the server was told it was seen");
+});
+
+scenario("a file sent while Kvist's computer is still being made says so", async (page) => {
+  await page.route("**/api/projects/*/files", (route) => route.fulfill({ status: 409, json: { error: { code: "machine_waking", message: "Waking. / Просыпается." } } }));
+  await signIn(page);
+  await page.locator(".plus").click();
+  await page.locator(".pop-item", { hasText: "File" }).click();
+  await page.locator("input[type=file][accept*='.xlsx']").setInputFiles({ name: "statement.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("PK\x03\x04 x") });
+  const toast = page.locator(".toast.error");
+  await toast.waitFor();
+  assert.match(await toast.innerText(), /statement\.xlsx: Kvist's computer is starting up\. Try again in a minute\./);
+  assert.deepEqual(page.problems.filter((p) => !/409/.test(p)), []);
+});
+
+scenario("the sign-in screen: Google first on Android, Apple first on an iPhone's browser", async (page) => {
+  await page.goto(`${page.base}/m/`);
+  await page.locator(".btn.google").waitFor();
+  const order = await page.locator(".gate .btn.google, .gate .btn.apple").evaluateAll((nodes) => nodes.map((n) => n.classList.contains("apple") ? "apple" : "google"));
+  assert.deepEqual(order.filter((x, i) => order.indexOf(x) === i)[0], "google");
 });
 
 scenario("in the app, signing in is handed to the app (GitHub's page will not run in a web view)", async (page) => {
@@ -448,6 +524,9 @@ scenario("the gauge shows the saved reasoning level and opens a slider", async (
 });
 
 scenario("the start screen's heading types out a line letter by letter and stands still when the box is touched; the box keeps its words", async (page) => {
+  // The lines change only for a person who has tasks (before the first one the question stands still): this one has a task.
+  await page.route("**/api/tasks", (route) => (route.request().method() === "GET"
+    ? route.fulfill({ json: [OLD_TASK] }) : route.continue()));
   await signIn(page);
   await startTrial(page);
   await addKeyAndProject(page);
@@ -896,18 +975,20 @@ scenario("the iOS app signs in with Apple's sheet; without GitHub the trial wait
   await page.check("#t2");
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
+  // An Apple account gets the preview at the consent boxes, as a Google one does: the trial does not wait for GitHub.
+  await page.locator(".toast", { hasText: "Your trial has started" }).waitFor();
   await dismissSetup(page);
   await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Ada Lovelace").first().waitFor();
+  assert.match(await page.locator(".card.hours").innerText(), /Trial/);
   await page.getByText("Advanced", { exact: true }).click();
   assert.match(await page.locator(".sheet.in:not(.under)").innerText(), /Not connected/);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(350);
-  await page.locator(".card.hours .btn.primary").click();
-  // The trial asks for GitHub; the paid plans below are there to buy without it.
-  await page.getByText(/needs a GitHub account older than a month/).waitFor();
-  assert.equal(await page.locator(".plan-card.static").count(), 1);
+  await page.locator(".card.hours .btn", { hasText: "Plans" }).click();
+  // A plan can be bought without GitHub, in the middle of the trial or after it.
+  assert.equal(await page.locator(".plan-card.static").count(), 0, "no card that waits for GitHub");
   const start = page.locator("button.plan-card", { hasText: "Start" });
   assert.equal(await start.isDisabled(), false);
   await start.click();
