@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { BinaryResolver } from './binaryResolver';
-import { execFile, spawn, ChildProcess } from 'child_process';
+import { spawn, ChildProcess } from 'child_process';
 import * as path from 'path';
+import { workingDiff } from './hostGit';
 
 interface CommitMessageResponse {
     ok: boolean;
@@ -93,7 +94,7 @@ export class CommitMessageGenerator {
     }
 
     private async buildPayload(repository: any): Promise<string> {
-        const diff = await this.getDiff(repository);
+        const diff = await workingDiff(repository.rootUri.fsPath);
         const history = await this.getCommitHistory(repository);
 
         const payload = {
@@ -102,16 +103,6 @@ export class CommitMessageGenerator {
         };
 
         return JSON.stringify(payload);
-    }
-
-    private async getDiff(repository: any): Promise<string> {
-        try {
-            const root = repository.rootUri.fsPath;
-            return await runGit(root, ['diff', '--no-ext-diff', '--binary', 'HEAD', '--']);
-        } catch (error) {
-            console.error('Failed to get diff:', error);
-            return '';
-        }
     }
 
     private async getCommitHistory(repository: any): Promise<string[]> {
@@ -187,18 +178,6 @@ export class CommitMessageGenerator {
 interface CommitFile {
     path: string;
     patch: string;
-}
-
-function runGit(cwd: string, args: string[]): Promise<string> {
-    return new Promise((resolve, reject) => {
-        execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-            if (error && error.code !== 1) {
-                reject(new Error(stderr.trim() || error.message));
-                return;
-            }
-            resolve(stdout);
-        });
-    });
 }
 
 function splitDiffIntoFiles(diff: string): CommitFile[] {
