@@ -42,7 +42,8 @@ _SECRET_SUFFIXES: tuple[str, ...] = (
 # do not carve them out here.
 _ENV_RE = re.compile(r"^\.env(?:\..*)?$", re.IGNORECASE)
 
-# ``.kvist`` is masked wholesale (tmpfs) and never descended into.  Dependency
+# The workspace's own ``.kvist`` is masked wholesale (tmpfs) by the sandbox; a ``.kvist`` further down
+# (a project opened separately) is returned here as a directory to mask.  Neither is descended into.  Dependency
 # trees (node_modules, venv, .venv, .git) are also skipped: they contain
 # thousands of files whose extensions happen to match secret patterns (.pem CA
 # bundles, .key type definitions) but hold no actual user secrets, and
@@ -381,7 +382,9 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                 continue
             if stat.S_ISDIR(info.st_mode):
                 hidden = not in_secret and (is_secret_dir_name(name) or _is_closed(entry))
-                if not in_secret and name in _MASKED_DIR_NAMES:
+                if not in_secret and name.casefold() in _MASKED_DIR_NAMES:
+                    if current != root or name not in _MASKED_DIR_NAMES:
+                        secret_dirs.append(Path(entry))
                     continue
                 if not hidden and not in_secret and name in _SKIPPED_DEPENDENCY_DIRS:
                     continue

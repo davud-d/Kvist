@@ -1263,10 +1263,12 @@ class SafeExecutor:
         return normalized.lstrip("/")
 
     def _is_internal_agent_path(self, value: str | Path) -> bool:
+        # Only what lies below the workspace counts: the workspace's own path may run through ".kvist".
+        if isinstance(value, str) and Path(value).is_relative_to(self.workspace):
+            value = Path(value)
         normalized = self._normalize_relative_like_path(value)
-        internal = self.internal_agent_dirname.casefold()
-        folded = normalized.casefold()
-        if folded == internal or folded.startswith(f"{internal}/"):
+        outside = Path(value).is_absolute() and (isinstance(value, str) or Path(normalized).is_absolute())
+        if not outside and self.internal_agent_dirname.casefold() in normalized.casefold().split("/"):
             return True
         return self._inside_kvist_config(value)
 
@@ -1338,9 +1340,13 @@ class SafeExecutor:
 
     def _hidden_by_person(self, path: str | Path) -> bool:
         """True for what a listing or a search must leave out: a closed path, any path while the list is
-        unreadable, or Kvist's own folders outside the workspace."""
+        unreadable, or Kvist's own folders, at any depth below the workspace or outside it."""
         target = self.workspace / path
-        if self._read_boundary_for(target) not in (None, self.workspace) and self._is_kvist_own_outside(target):
+        if target.is_relative_to(self.workspace):
+            internal = self.internal_agent_dirname.casefold()
+            if internal in (part.casefold() for part in target.relative_to(self.workspace).parts):
+                return True
+        elif self._read_boundary_for(target) is not None and self._is_kvist_own_outside(target):
             return True
         try:
             return is_ignored(self.workspace, path)

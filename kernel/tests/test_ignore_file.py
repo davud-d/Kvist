@@ -485,3 +485,27 @@ def test_the_scratchpad_stays_readable_below_a_kvist_folder(tmp_path, monkeypatc
 
     assert executor._write_file(str(scratchpad.path / "a.py"), "x = 1\n").ok
     assert executor._read_file(str(scratchpad.path / "a.py")).ok
+
+
+@requires_posix
+def test_a_nested_projects_kvist_folder_is_closed_and_masked(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    workspace = tmp_path.resolve()
+    for name in (".kvist/top.md", "sub/.kvist/x.md", "deep/er/.KVIST/y.md"):
+        (workspace / name).parent.mkdir(parents=True)
+        (workspace / name).write_text("PLACEHOLDER\n", encoding="utf-8")
+    executor = SafeExecutor(workspace, approvals=AllowAllApprovals())
+
+    for path in ("sub/.kvist/x.md", "deep/er/.KVIST/y.md"):
+        for action in (lambda: executor._read_file(path), lambda: executor._write_file(path, "x")):
+            with pytest.raises(ExecutorError, match="internal agent directory"):
+                action()
+        with pytest.raises(ExecutorError, match="internal agent directory"):
+            executor._list_dir(path.rsplit("/", 1)[0])
+    assert executor._list_dir("sub").data["items"] == []
+    assert "KVIST" not in executor._list_tree("deep").data["tree"]
+
+    _files, dirs = enumerate_secret_targets(workspace)
+
+    assert {workspace / "sub" / ".kvist", workspace / "deep" / "er" / ".KVIST"} <= set(dirs)
+    assert workspace / ".kvist" not in dirs  # the sandbox covers the top one itself
