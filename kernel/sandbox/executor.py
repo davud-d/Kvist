@@ -56,6 +56,7 @@ from kernel.config.env_utils import read_float_env, read_int_env
 from kernel.config.system_workspace import is_system_workspace_project
 from kernel.protocol.protocol import AgentCommand
 from kernel.session.native import bundled_session_binary
+from kernel.sandbox.ignore_file import DENIED_MESSAGE, IgnoreFileError, is_ignored
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
     count_workspace_inode_aliases,
@@ -913,6 +914,8 @@ class SafeExecutor:
                     ) from error
 
         self._guard_internal_agent_path(user_path, candidate)
+        self._check_ignored(user_path)
+        self._check_ignored(candidate)
         self._reject_unsafe_hardlink(candidate)
 
         return candidate
@@ -1203,6 +1206,8 @@ class SafeExecutor:
         ``search_code`` scan whole trees, and raising there would turn a single
         key file into a failure for the entire search.
         """
+        if self._hidden_by_person(path):
+            return True
         if self._read_boundary_for(path) == self.workspace:
             return False
         return is_secret_path(path)
@@ -1298,8 +1303,25 @@ class SafeExecutor:
 
         return any(self._ENV_PATTERN.search(candidate) for candidate in candidates)
 
+    def _check_ignored(self, path: str | Path) -> None:
+        """Refuses a path the person closed in KVIST-IGNORE.md (or the list file itself)."""
+        try:
+            closed = is_ignored(self.workspace, path)
+        except IgnoreFileError as error:
+            raise ExecutorError(f"{error}. File access stays closed until the person fixes it.") from error
+        if closed:
+            raise ExecutorError(DENIED_MESSAGE)
+
+    def _hidden_by_person(self, path: str | Path) -> bool:
+        """True for what a listing or a search must leave out: a closed path, or any path while the list is unreadable."""
+        try:
+            return is_ignored(self.workspace, path)
+        except IgnoreFileError:
+            return True
+
     def _check_env_file(self, path: str | Path) -> None:
-        """Blocks any access to .env files."""
+        """Blocks any access to .env files and to what the person closed in KVIST-IGNORE.md."""
+        self._check_ignored(path)
         if self._is_env_file_path(path):
             raise ExecutorError(
                 "\u26d4 SECURITY PROTOCOL VIOLATION: Attempted access to a .env file is forbidden. "
@@ -2656,7 +2678,10 @@ class SafeExecutor:
                     "Not a directory: " + self._path_error_details(path, target)
                 )
             entries = sorted(target.iterdir(), key=self._listing_sort_key)
-            entries = [entry for entry in entries if not self._is_internal_agent_path(entry)]
+            entries = [
+                entry for entry in entries
+                if not self._is_internal_agent_path(entry) and not self._hidden_by_person(entry)
+            ]
             items = [
                 {"name": item.name, "type": self._entry_kind(item)}
                 for item in entries
@@ -2724,7 +2749,7 @@ class SafeExecutor:
         except PermissionError:
             return
 
-        entries = [e for e in entries if e.name not in self.ignored_dirs]
+        entries = [e for e in entries if e.name not in self.ignored_dirs and not self._hidden_by_person(e)]
 
         for i, entry in enumerate(entries):
             if counter[0] >= limit:
@@ -2803,7 +2828,7 @@ class SafeExecutor:
             ) from error
 
         if native is not None:
-            matches = native
+            matches = [match for match in native if not self._hidden_by_person(match)]
         truncated = len(matches) > self.max_find_results
         return ExecutionResult(
             ok=True,

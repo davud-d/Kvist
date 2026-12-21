@@ -17,6 +17,7 @@ import stat
 import subprocess
 from pathlib import Path
 
+from kernel.sandbox.ignore_file import IgnoreFileError, has_ignore_file, load_ignore_list
 from kernel.session.native import bundled_session_binary
 
 # Basenames whose whole name marks a secret regardless of extension.
@@ -186,7 +187,8 @@ def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
             "Cannot build a complete secret mask because the workspace "
             "cannot be resolved"
         ) from error
-    native = _native_targets(workspace)
+    # The native walk knows nothing of the person's KVIST-IGNORE.md, so a workspace with one is walked here.
+    native = None if has_ignore_file(workspace) else _native_targets(workspace)
     return native if native is not None else _walk_secret_targets(workspace)
 
 
@@ -214,11 +216,52 @@ def _native_targets(workspace: Path) -> tuple[list[Path], list[Path]] | None:
     return sorted(map(Path, files)), sorted(map(Path, dirs))
 
 
+def _closed_by_person(workspace: Path) -> frozenset[str]:
+    """The folded workspace-relative paths KVIST-IGNORE.md closes; empty when the workspace has none."""
+    if not has_ignore_file(workspace):
+        return frozenset()
+    try:
+        return load_ignore_list(workspace).folded()
+    except IgnoreFileError as error:
+        raise UnsafeSecretPathError(str(error)) from error
+
+
+def _add_unreached_closed(
+    workspace: Path, secret_files: list[Path], secret_dirs: list[Path]
+) -> None:
+    """Mask a listed path the walk did not reach (it lies inside a skipped dependency folder)."""
+    if not has_ignore_file(workspace):
+        return
+    try:
+        listed = load_ignore_list(workspace).paths
+    except IgnoreFileError as error:
+        raise UnsafeSecretPathError(str(error)) from error
+    for rel in listed:
+        path = workspace / rel
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        if path in secret_files or any(_is_relative_to(path, folder) for folder in secret_dirs):
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            secret_dirs.append(path)
+        elif stat.S_ISREG(info.st_mode):
+            secret_files.append(path)
+
+
 def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
     # The walk runs on plain strings and makes a Path only for what it
     # returns: it visits every file of the workspace before each sandboxed
     # command, and a Path per entry cost seconds on a large tree.
     root = str(workspace)
+    closed = _closed_by_person(workspace)
+
+    def _is_closed(entry: str) -> bool:
+        return bool(closed) and entry[len(root) + 1:].replace(os.sep, "/").casefold() in closed
+
     secret_files: list[Path] = []
     secret_dirs: list[Path] = []
     secret_inodes: set[tuple[int, int]] = set()
@@ -285,7 +328,9 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                     "entry cannot be inspected"
                 ) from error
             if stat.S_ISLNK(info.st_mode):
-                lexically_secret = in_secret or is_secret_basename(name) or is_secret_dir_name(name)
+                lexically_secret = (
+                    in_secret or is_secret_basename(name) or is_secret_dir_name(name) or _is_closed(entry)
+                )
                 if not lexically_secret:
                     # A non-secret-named symlink holds no secret bytes; its
                     # target, if a real secret, is masked when the walk
@@ -335,11 +380,12 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                         secret_files.append(final_real)
                 continue
             if stat.S_ISDIR(info.st_mode):
+                hidden = not in_secret and (is_secret_dir_name(name) or _is_closed(entry))
                 if not in_secret and name in _MASKED_DIR_NAMES:
                     continue
-                if not in_secret and name in _SKIPPED_DEPENDENCY_DIRS:
+                if not hidden and not in_secret and name in _SKIPPED_DEPENDENCY_DIRS:
                     continue
-                if not in_secret and is_secret_dir_name(name):
+                if hidden:
                     secret_dirs.append(Path(entry))
                     visited_dir_inodes.add((info.st_dev, info.st_ino))
                     stack.append((entry, True, (info.st_dev, info.st_ino)))
@@ -349,7 +395,7 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
             if not stat.S_ISREG(info.st_mode):
                 continue
             key = (info.st_dev, info.st_ino)
-            is_secret = in_secret or is_secret_basename(name)
+            is_secret = in_secret or is_secret_basename(name) or _is_closed(entry)
             if is_secret:
                 secret_inodes.add(key)
                 if not in_secret:
@@ -375,6 +421,7 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                 masked.add(resolved)
                 secret_files.append(path)
 
+    _add_unreached_closed(workspace, secret_files, secret_dirs)
     secret_files.sort()
     secret_dirs.sort()
     return secret_files, secret_dirs

@@ -24,6 +24,7 @@ from kernel.sandbox.command_policy import (
 from kernel.sandbox.outside_paths import covered, grant_problem, grant_target, kvist_config_dir, visible_in_sandbox
 from kernel.sandbox.redaction import redact_text
 from kernel.sandbox.sandbox import SandboxMode
+from kernel.sandbox.ignore_file import IGNORE_FILE_NAME, IgnoreFileError, is_ignored
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, count_workspace_inode_aliases
 from kernel.sandbox.self_info import self_termination_denial
 from kernel.sandbox.terminal_limits import _MAX_COMMAND_CHARS, _MAX_COMMAND_ITEMS
@@ -588,6 +589,18 @@ class ArgumentValidationMixin:
     def _check_secret_token(self, token: str) -> None:
         if _SECRET_TOKEN_RE.search(token.replace("\\", "/")):
             raise HardDenyError("Hard security denial: access to secret files is forbidden")
+        # Read from the workspace root; a relative path from another folder is caught once it resolves.
+        for fragment in _argument_path_fragments(token):
+            self._check_not_closed(fragment)
+
+    def _check_not_closed(self, path: str | Path) -> None:
+        """Hard-denies a path the person closed in KVIST-IGNORE.md, or any path while that list is unreadable."""
+        try:
+            closed = is_ignored(self.workspace, path)
+        except IgnoreFileError as error:
+            raise HardDenyError(f"Hard security denial: {error}") from error
+        if closed:
+            raise HardDenyError(f"Hard security denial: the path is closed to Kvist in {IGNORE_FILE_NAME}")
 
     def _check_existing_sensitive_reference(self, token: str, work_dir: Path) -> None:
         """Re-check canonical targets for direct, attached, and response paths.
@@ -876,3 +889,4 @@ class ArgumentValidationMixin:
             raise HardDenyError(
                 f"Hard security denial: {kind} points into secret material"
             )
+        self._check_not_closed(candidate)

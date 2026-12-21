@@ -317,6 +317,26 @@ A rule is the start of a command: `npm run` also covers `npm run build`, and
 refused and never matches. Network access stays a separate permission for a
 `host` command, and an intrinsically dangerous command asks every time.
 
+### Closing files to Kvist (`KVIST-IGNORE.md`)
+
+Put a `KVIST-IGNORE.md` in the workspace root to close files to Kvist. Each line names one file or
+folder, relative to the workspace; a folder is closed with everything inside it. A heading (`#`), a
+`<!--` comment and a blank line are skipped, and a bullet marker or backticks around a path are
+dropped, so you can explain in the file why a path is there. A line that is plain prose names nothing
+that exists, so it closes nothing. Absolute paths, `..` and globs are not supported.
+
+A closed path cannot be read, changed, appended to, replaced in or deleted by the file tools, does not
+appear in `list_dir`, `list_tree`, `find_files`, `search_code` or the `@file:` menu, and is refused as
+an argument of any shell command. Inside the sandbox it is masked like a secret file: code that builds
+the path at run time reads a short "hidden by Kvist" note instead of the content, and a hardlink of a
+closed file under another name is masked too. The list file is closed in the same way, even when it does
+not exist yet, so the agent can neither edit nor create it. The list is read again on every access, so
+an edit applies at once. If it exists and cannot be read, file access stays closed until it can.
+
+Without a sandbox (Windows, Linux without bubblewrap) only the argument check and the file tools apply,
+as for other secret files. A closed file that does not exist yet can still be created by a shell command
+that names it from another folder than the workspace root.
+
 ### Auto mode (not safe)
 
 `/permissions auto on` (after a warning you must confirm) lets a second model, the

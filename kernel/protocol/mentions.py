@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
+from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored
 from kernel.sandbox.secret_paths import is_secret_path
 
 _TOKEN = re.compile(r"""(?<!\S)@(?:file:(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))|(skill|mcp-skill):([\w-]+)(?![\w-]))""")
@@ -17,6 +18,14 @@ _SKIP = {"node_modules", "target", "dist", "build", "__pycache__"}
 
 def _item(name: str) -> str:
     return f'@file:"{name}"' if re.search(r"[\s']|[.,;:!?)]$", name) else f"@file:{name}"
+
+
+def _closed(root: Path, path: Path) -> bool:
+    """A name the person closed in KVIST-IGNORE.md is not offered; an unreadable list offers nothing."""
+    try:
+        return is_ignored(root, path)
+    except IgnoreFileError:
+        return True
 
 
 def folder_choices(root: Path, folder: str) -> list[str]:
@@ -33,6 +42,8 @@ def folder_choices(root: Path, folder: str) -> list[str]:
     for path in entries:
         name = folder + path.name
         if not path.name.isprintable() or '"' in name or is_secret_path(path) or path.name == ".kvist":
+            continue
+        if _closed(root, path):
             continue
         items.append(_item(name + "/" if path.is_dir() else name))
     return items
@@ -51,7 +62,7 @@ def _files(root: Path):
         for path in entries:
             if path.name.startswith(".") or path.name in _SKIP or not path.name.isprintable():
                 continue
-            if path.is_symlink() or is_secret_path(path):
+            if path.is_symlink() or is_secret_path(path) or _closed(root, path):
                 continue
             name = path.relative_to(root).as_posix()
             if '"' in name:
