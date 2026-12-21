@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -54,4 +54,28 @@ test('the diff for a commit message starts no program the repository names', pos
         process.env.PATH = before;
     }
     assert.equal(existsSync(path.join(marks, 'ran-planted-git')), false);
+});
+
+test('opening the home folder or an ancestor of it keeps the account\'s own PATH', posix, async () => {
+    const above = mkdtempSync(path.join(tmpdir(), 'kvist-vscode-home-'));
+    const home = path.join(above, 'me');
+    const mark = path.join(above, 'ran-own-git');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    mkdirSync(path.join(home, 'bin'), { recursive: true });
+    writeFileSync(path.join(home, 'bin', 'git'), `#!/bin/sh\ntouch "${mark}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    git(home, 'init', '-q');
+
+    const before = { HOME: process.env.HOME, PATH: process.env.PATH };
+    process.env.HOME = home;
+    process.env.PATH = `${path.join(home, 'bin')}${path.delimiter}${before.PATH}`;
+    try {
+        for (const opened of [home, above]) {
+            rmSync(mark, { force: true });
+            // The folder above home is no repository: git says so, which is enough to see which git ran.
+            await workingDiff(opened).catch(() => undefined);
+            assert.equal(existsSync(mark), true, opened);
+        }
+    } finally {
+        Object.assign(process.env, before);
+    }
 });

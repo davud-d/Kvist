@@ -1,6 +1,6 @@
 import { execFile } from 'child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'fs';
-import { devNull } from 'os';
+import { devNull, homedir } from 'os';
 import * as path from 'path';
 
 // The opened folder may come from anywhere, and its repository config can name programs for git to run.
@@ -39,7 +39,9 @@ function isProgram(file: string): boolean {
 // git from a PATH without the opened folder's own directories (an activated project venv stands first there).
 function hostGit(folder: string) {
     const root = realPath(folder);
-    const outside = (target: string) => !isInside(path.resolve(folder), target) && !isInside(root, realPath(target));
+    // A folder that holds the home folder holds the account's own programs, not a project's: PATH stays whole then.
+    const wholeAccount = isInside(root, realPath(homedir()));
+    const outside = (target: string) => wholeAccount || (!isInside(path.resolve(folder), target) && !isInside(root, realPath(target)));
     const key = Object.keys(process.env).find(name => process.platform === 'win32' && name.toUpperCase() === 'PATH') ?? 'PATH';
     const entries = (process.env[key] ?? '').split(path.delimiter).filter(entry => path.isAbsolute(entry) && outside(entry));
     const name = process.platform === 'win32' ? 'git.exe' : 'git';

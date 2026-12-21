@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process"
 import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { readdir } from "node:fs/promises"
-import { devNull } from "node:os"
+import { devNull, homedir } from "node:os"
 import path from "node:path"
 
 const MAX_PATHS = 5000
@@ -38,7 +38,9 @@ function isProgram(file: string): boolean {
 // activated project venv stands first there), and the programs its repository config could name are switched off.
 function hostGit(workspace: string) {
   const root = realPath(workspace)
-  const outside = (target: string) => !isInside(path.resolve(workspace), target) && !isInside(root, realPath(target))
+  // A folder that holds the home folder holds the account's own programs, not a project's: PATH stays whole then.
+  const wholeAccount = isInside(root, realPath(homedir()))
+  const outside = (target: string) => wholeAccount || (!isInside(path.resolve(workspace), target) && !isInside(root, realPath(target)))
   const key = Object.keys(process.env).find((name) => process.platform === "win32" && name.toUpperCase() === "PATH") ?? "PATH"
   const folders = (process.env[key] ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && outside(folder))
   const name = process.platform === "win32" ? "git.exe" : "git"

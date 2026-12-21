@@ -46,7 +46,9 @@ function realPath(target) {
 // found on what is left.
 function hostGit(workspace) {
   const root = realPath(workspace)
-  const outside = (target) => !isInside(path.resolve(workspace), target) && !isInside(root, realPath(target))
+  // A folder that holds the home folder holds the account's own programs, not a project's: PATH stays whole then.
+  const wholeAccount = isInside(root, realPath(os.homedir()))
+  const outside = (target) => wholeAccount || (!isInside(path.resolve(workspace), target) && !isInside(root, realPath(target)))
   const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH" && process.platform === "win32") ?? "PATH"
   const folders = String(process.env[key] ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && outside(folder))
   const name = process.platform === "win32" ? "git.exe" : "git"

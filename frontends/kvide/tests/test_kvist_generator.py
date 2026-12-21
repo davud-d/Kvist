@@ -123,3 +123,18 @@ def test_reading_recent_subjects_starts_nothing_the_repository_names(tmp_path, m
 
     assert kvist_generator.recent_subjects() == ["Add the thing"]
     assert not list(tmp_path.glob("ran-*"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in git is a shell script")
+@pytest.mark.parametrize("opened", ["home", "above"])
+def test_opening_the_home_folder_or_above_keeps_the_accounts_own_path(tmp_path, monkeypatch, opened):
+    home = tmp_path / "me"
+    (home / "bin").mkdir(parents=True)
+    own_git = home / "bin" / "git"
+    own_git.write_text("#!/bin/sh\necho 'from the own git'\n", encoding="utf-8")
+    own_git.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(home / "bin"), prepend=os.pathsep)
+    monkeypatch.chdir(home if opened == "home" else tmp_path)
+
+    assert kvist_generator.recent_subjects() == ["from the own git"]

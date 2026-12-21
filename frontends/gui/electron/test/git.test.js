@@ -199,3 +199,24 @@ test("a git inside the opened folder is never started, in a submodule of it eith
     process.env.PATH = before
   }
 })
+
+test("opening the home folder or an ancestor of it keeps the account's own PATH", posix, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-home-"))
+  const mark = path.join(home, "ran-own-git")
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
+  fs.mkdirSync(path.join(home, "bin"))
+  fs.writeFileSync(path.join(home, "bin", "git"), `#!/bin/sh\ntouch "${mark}"\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  execFileSync("git", ["init", "-q"], { cwd: home })
+  const before = { HOME: process.env.HOME, PATH: process.env.PATH }
+  process.env.HOME = home
+  process.env.PATH = `${path.join(home, "bin")}${path.delimiter}${before.PATH}`
+  try {
+    for (const opened of [home, path.dirname(home), "/"]) {
+      fs.rmSync(mark, { force: true })
+      await git.git(opened, ["--version"])
+      assert.equal(fs.existsSync(mark), true, opened)
+    }
+  } finally {
+    Object.assign(process.env, before)
+  }
+})

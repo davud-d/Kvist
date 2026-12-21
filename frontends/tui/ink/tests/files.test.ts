@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -29,5 +29,28 @@ test("listing a project's files starts nothing the project names", { skip: proce
     assert.equal(existsSync(mark("fsmonitor")), false)
   } finally {
     process.env.PATH = before
+  }
+})
+
+test("opening the home folder or an ancestor of it keeps the account's own PATH", { skip: process.platform === "win32" }, async () => {
+  const above = mkdtempSync(path.join(tmpdir(), "kvist-ink-home-"))
+  const home = path.join(above, "me")
+  const mark = path.join(above, "ran-own-git")
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
+  mkdirSync(path.join(home, "bin"), { recursive: true })
+  writeFileSync(path.join(home, "bin", "git"), `#!/bin/sh\ntouch "${mark}"\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  execFileSync("git", ["init", "-q"], { cwd: home })
+
+  const before = { HOME: process.env.HOME, PATH: process.env.PATH }
+  process.env.HOME = home
+  process.env.PATH = `${path.join(home, "bin")}${path.delimiter}${before.PATH}`
+  try {
+    for (const opened of [home, above]) {
+      rmSync(mark, { force: true })
+      await workspacePaths(opened)
+      assert.equal(existsSync(mark), true, opened)
+    }
+  } finally {
+    Object.assign(process.env, before)
   }
 })
