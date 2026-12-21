@@ -15,7 +15,7 @@ import json
 import logging
 import math
 import re
-import shutil
+import shutil  # noqa: F401  tests patch shutil.which through this module
 import subprocess
 import tempfile
 import time
@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
 
 _log = logging.getLogger(__name__)
@@ -311,12 +312,20 @@ def _should_use_responses_audio(agent: Any, model: str) -> bool:
     return wire_protocol(agent, model) == RESPONSES
 
 
+def _media_program(name: str) -> str:
+    program = host_program(name)
+    if program is None:
+        raise FileNotFoundError(f"{name} is not found on PATH")
+    return program
+
+
 def _transcode_audio_to_wav(path: Path) -> bytes | None:
     """Convert non-MP3/WAV/M4A audio (e.g. OGG, FLAC, Opus) to 16 kHz mono WAV when ffmpeg is installed."""
-    if not shutil.which("ffmpeg"):
+    ffmpeg = host_program("ffmpeg")
+    if not ffmpeg:
         return None
     command = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
         *_INPUT_LIMITS, "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
     ]
     try:
@@ -500,7 +509,7 @@ def _parse_fps(raw: Any) -> float | None:
 
 def _probe_video_metadata(path: Path) -> dict[str, Any]:
     command = [
-        "ffprobe", "-v", "error",
+        _media_program("ffprobe"), "-v", "error",
         "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate",
         "-of", "json", *_INPUT_LIMITS, str(path),
     ]
@@ -538,7 +547,7 @@ def _extract_video_frames(
     with tempfile.TemporaryDirectory(prefix="kvist-vread-") as tmpdir:
         pattern = str(Path(tmpdir) / "frame_%04d.jpg")
         command = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+            _media_program("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
             "-ss", f"{start:.3f}", "-t", f"{span:.3f}", *_INPUT_LIMITS, "-i", str(path),
             "-vf", ",".join(filters), "-frames:v", str(max_frames), "-q:v", "4", pattern,
         ]
@@ -556,7 +565,7 @@ def _extract_video_frames(
 def _extract_video_audio(path: Path, start: float, end: float) -> dict[str, Any] | None:
     span = max(0.1, end - start)
     command = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        _media_program("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
         "-ss", f"{start:.3f}", "-t", f"{span:.3f}", *_INPUT_LIMITS, "-i", str(path),
         "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
     ]
@@ -665,7 +674,7 @@ def _ask_astra_video_client(
     """Client-side video_read loop: the video stays local and ffprobe/ffmpeg serve each model call."""
     from openai import APIError
 
-    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
+    if not host_program("ffprobe") or not host_program("ffmpeg"):
         return "", "ffmpeg and ffprobe are required for client-side video_read"
     video_id = f"kvist-{uuid.uuid4().hex[:12]}"
     tools = [{"type": "video_read", "execution": "client"}]
@@ -775,7 +784,7 @@ def _ask_video_model(agent: Any, model: str, path: Path, size: int, question: st
             text, failure, status = _ask_astra_video_server(agent, model, path, prompt, extra, started)
             if failure is None:
                 return text, None
-            if status not in _WIRE_REFUSAL_STATUSES or not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            if status not in _WIRE_REFUSAL_STATUSES or not (host_program("ffmpeg") and host_program("ffprobe")):
                 return "", failure
         if size > MAX_CLIENT_VIDEO_BYTES:
             limit_mb = MAX_CLIENT_VIDEO_BYTES // (1024 * 1024)

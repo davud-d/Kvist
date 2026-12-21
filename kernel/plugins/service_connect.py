@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 from kernel.plugins.mcp import save_server
 from kernel.plugins.paths import plugins_root
 from kernel.plugins.service_browser import LoginPage, launch, private_json
+from kernel.sandbox.host_programs import host_program, host_search_path
 
 GMAIL_PACKAGE = "@artymclabin/gmail-mcp@1.2.4"
 TELEGRAM_DEPS = ("Telethon==1.45.0", "qrcode==8.2")
@@ -52,6 +53,8 @@ def _launch(url: str) -> None:
 
 def _run(command: list[str], **kwargs) -> None:
     try:
+        # npm is `#!/usr/bin/env node` and both npm and pip start programs by name.
+        kwargs["env"] = {**os.environ, "PATH": host_search_path()}
         subprocess.run(command, check=True, stdout=sys.stderr, timeout=600, **kwargs)
     except (subprocess.SubprocessError, OSError):
         raise RuntimeError("Service setup failed. Check the installation output and retry /gmail or /telegram.") from None
@@ -151,7 +154,7 @@ def _gmail_profile_http_hint(exc: HTTPError) -> str:
 
 
 def _gmail(root: Path) -> dict:
-    node, npm = shutil.which("node"), shutil.which("npm")
+    node, npm = host_program("node"), host_program("npm")
     if not node or not npm:
         raise RuntimeError("Install Node.js (with npm), then enter /gmail again.")
     key_path = Path(_prompt("Google OAuth Desktop app JSON file path").strip().strip('"')).expanduser()
@@ -200,7 +203,7 @@ def _telegram(root: Path) -> dict:
     python = runtime / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     if not python.is_file():
         base_python = sys.executable if not getattr(sys, "frozen", False) else (
-            shutil.which("python3") or shutil.which("python"))
+            host_program("python3") or host_program("python"))
         if not base_python:
             raise RuntimeError("Install Python 3.11 or newer, then reconnect Telegram.")
         _run([base_python, "-m", "venv", str(runtime)])

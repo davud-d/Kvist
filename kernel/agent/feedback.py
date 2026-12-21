@@ -10,7 +10,8 @@ through the browser with the issue form already filled in.
 from __future__ import annotations
 
 import platform
-import shutil
+import shutil  # noqa: F401  tests patch shutil.which through this module
+import os
 import subprocess
 import webbrowser
 from pathlib import Path
@@ -19,6 +20,7 @@ from urllib.parse import quote
 
 from kernel.config.self_update import RELEASE_REPO
 from kernel.config.version import kvist_version
+from kernel.sandbox.host_programs import host_program, host_search_path
 from kernel.sandbox.redaction import redact_text
 from kernel.session.durable_json import (
     JsonStorageError,
@@ -116,13 +118,15 @@ def submit(draft: dict[str, Any]) -> str:
 
 def _create_with_gh(title: str, body: str) -> str:
     """The new issue's URL, or "" when gh is missing or not signed in (the browser form takes over)."""
-    gh = shutil.which("gh")
+    gh = host_program("gh")
     if gh is None:
         return ""
     try:
         done = subprocess.run(
             [gh, "issue", "create", "--repo", RELEASE_REPO, "--title", title, "--body-file", "-"],
             input=body, capture_output=True, text=True, timeout=GH_TIMEOUT_SECONDS, check=False,
+            # gh starts git by name.
+            env={**os.environ, "PATH": host_search_path()},
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""

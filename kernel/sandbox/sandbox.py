@@ -18,6 +18,7 @@ import tempfile
 from enum import Enum
 from pathlib import Path
 
+from kernel.sandbox.host_programs import user_home
 from kernel.sandbox.secret_paths import enumerate_secret_targets
 
 
@@ -361,21 +362,6 @@ def append_secret_masks(
     mask = secret_mask_file()
     for path in secret_files:
         wrapped.extend(("--ro-bind", mask, str(path)))
-
-
-def user_home() -> Path | None:
-    """The account's real home directory, not whatever $HOME says."""
-    if hasattr(os, "geteuid"):
-        try:
-            import pwd
-
-            return Path(pwd.getpwuid(os.geteuid()).pw_dir).resolve(strict=True)
-        except (KeyError, OSError):
-            pass
-    try:
-        return Path.home().resolve(strict=True)
-    except (OSError, RuntimeError):
-        return None
 
 
 def validated_external_tool_path(

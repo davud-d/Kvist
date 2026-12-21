@@ -10,9 +10,10 @@ serves the request.
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from pathlib import Path
+
+from kernel.sandbox.host_programs import host_program
 
 SESSION_BIN_ENV = "KVIST_SESSION_BIN"
 # What the launcher tells an interface it starts: the command for one-shot session
@@ -34,15 +35,15 @@ _TEXT_OPTIONS = frozenset({"--workspace", "--session-op", "--session-name"})
 _NUMBER_OPTIONS = frozenset({"--history-limit", "--history-before", "--history-after"})
 
 
-def find_session_binary() -> str | None:
+def find_session_binary(workspace: str | None = None) -> str | None:
     """The native session program, or None when Python has to serve session operations.
 
     ``KVIST_SESSION_BIN`` is the only place looked at when it is set, so naming a file
     that is not there switches the native program off; otherwise ``kvist-session`` on
-    PATH, then a checkout's build.
+    PATH (outside ``workspace``), then a checkout's build.
     """
     explicit = os.environ.get(SESSION_BIN_ENV)
-    candidates = (explicit,) if explicit else (shutil.which("kvist-session"), str(_BUILD))
+    candidates = (explicit,) if explicit else (host_program("kvist-session", workspace), str(_BUILD))
     for candidate in candidates:
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
@@ -110,7 +111,7 @@ def hand_over_plain_request(arguments: list[str]) -> None:
     """
     if not _is_plain_request(arguments):
         return
-    binary = find_session_binary()
+    binary = find_session_binary(dict(zip(arguments[0::2], arguments[1::2]))["--workspace"])
     if binary is None:
         return
     try:

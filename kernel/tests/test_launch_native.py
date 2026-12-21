@@ -426,3 +426,20 @@ def test_an_interrupt_kills_space_and_exits_with_130(binary, world):
     os.close(master)
     with pytest.raises(ProcessLookupError):
         os.kill(space_pid, 0)
+
+
+def test_programs_on_path_are_not_taken_from_the_workspace(binary, monkeypatch, world):
+    write_config(world, frontend="space", llm_provider="deepseek")
+    planted = world["workspace"] / ".venv" / "bin"
+    outside = world["tmp"] / "bin"
+    for folder in (planted, outside):
+        folder.mkdir(parents=True)
+        script(folder / "kvist-space", "exit 0\n")
+        script(folder / "kvist-session", "exit 0\n")
+    search = os.pathsep.join([str(planted), str(outside), os.environ["PATH"]])
+    monkeypatch.setenv("PATH", search)
+
+    answer = check(binary, monkeypatch, world, plain(world), PATH=search, KVIST_SPACE="", KVIST_SESSION_BIN="")
+
+    assert answer["program"] == str(outside / "kvist-space")
+    assert answer["session_cmd"] == [str(outside / "kvist-session")]

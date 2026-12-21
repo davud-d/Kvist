@@ -33,6 +33,7 @@ from typing import Iterator, Sequence
 
 from kernel.sandbox.ignore_file import IGNORE_FILE_NAME
 from kernel.sandbox.secret_paths import is_secret_path
+from kernel.sandbox.host_programs import host_program, host_search_path
 from kernel.sandbox.terminal_git import git_config_keys
 
 _logger = logging.getLogger(__name__)
@@ -184,6 +185,8 @@ def _git_environment(extra: dict[str, str] | None) -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items() if key not in _INHERITED_GIT_STATE}
     environment["LC_ALL"] = "C"
     environment["GIT_TERMINAL_PROMPT"] = "0"
+    # git starts gpg and hooks by name.
+    environment["PATH"] = host_search_path()
     if extra:
         environment.update(extra)
     return environment
@@ -216,10 +219,17 @@ def _subcommand(args: Sequence[str]) -> str:
     return args[position] if position < len(args) else ""
 
 
+def _git_program() -> str:
+    git = host_program("git")
+    if git is None:
+        raise BestOfRefused(_NO_GIT)
+    return git
+
+
 def _repository_config_paths(cwd: Path) -> list[Path]:
     """The repository-local config files git reads from `cwd`: common, per-gitdir and per-worktree ones."""
     done = subprocess.run(
-        ["git", "rev-parse", "--git-dir", "--git-common-dir"], cwd=cwd, env=_git_environment(None),
+        [_git_program(), "rev-parse", "--git-dir", "--git-common-dir"], cwd=cwd, env=_git_environment(None),
         stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT, check=False,
     )
     directories = _message(done.stdout).splitlines()
@@ -289,7 +299,7 @@ def _git(
     _refuse_repository_helpers(cwd, args)
     # fsmonitor and alternateRefsCommand are program names in the repository's own config: switch them off.
     command = [
-        "git", "-c", "core.quotepath=off", "-c", f"core.hooksPath={_no_hooks_dir()}",
+        _git_program(), "-c", "core.quotepath=off", "-c", f"core.hooksPath={_no_hooks_dir()}",
         "-c", "core.fsmonitor=false", "-c", "core.alternateRefsCommand=", *args,
     ]
     # Without input git must not inherit this process's stdin: on Windows the core's own thread is blocked
@@ -301,10 +311,6 @@ def _git(
             command, cwd=cwd, env=_git_environment(env), **feed,
             capture_output=True, timeout=GIT_TIMEOUT, check=False,
         )
-    except FileNotFoundError as error:
-        if shutil.which("git") is None:
-            raise BestOfRefused(_NO_GIT) from error
-        raise
     except subprocess.TimeoutExpired as error:
         raise GitError(f"git {args[0]} timed out after {GIT_TIMEOUT} s / git {args[0]} не ответил за {GIT_TIMEOUT} с") from error
     if check and done.returncode != 0:
@@ -372,7 +378,7 @@ def _in_progress_message(operation: str) -> str:
 
 
 def _find_repo_root(workspace: Path) -> Path | None:
-    if shutil.which("git") is None or not workspace.is_dir():
+    if host_program("git") is None or not workspace.is_dir():
         return None
     done = _git(workspace, "rev-parse", "--show-toplevel", check=False)
     if done.returncode != 0:
@@ -392,7 +398,7 @@ def _operation_in_progress(repo_root: Path) -> str | None:
 
 def preflight(workspace: Path) -> Preflight:
     """Check that best-of can run in this workspace; raises BestOfRefused with a bilingual reason."""
-    if shutil.which("git") is None:
+    if host_program("git") is None:
         raise BestOfRefused(_NO_GIT)
     workspace = Path(workspace)
     repo_root = _find_repo_root(workspace)

@@ -162,27 +162,34 @@ fn is_executable_file(path: &Path) -> bool {
     path.is_file() && unsafe { libc::access(c_path.as_ptr(), libc::X_OK) } == 0
 }
 
-/// `shutil.which`: the first executable file of that name on PATH.
-fn which(name: &str) -> Option<PathBuf> {
+/// `host_programs.host_program`: the first executable file of that name on PATH that is not in the
+/// workspace, which sandboxed commands can write. A workspace holding the home folder is not filtered.
+fn which(name: &str, workspace: &Path) -> Option<PathBuf> {
     let search = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
-    std::env::split_paths(&search).map(|folder| folder.join(name)).find(|candidate| is_executable_file(candidate))
+    let home = crate::config::expand_user(Path::new("~"));
+    let open = fs::canonicalize(&home).unwrap_or(home).starts_with(workspace);
+    let outside = |path: &Path| open || !fs::canonicalize(path).is_ok_and(|real| real.starts_with(workspace));
+    std::env::split_paths(&search)
+        .filter(|folder| open || (folder.is_absolute() && !folder.starts_with(workspace) && outside(folder)))
+        .map(|folder| folder.join(name))
+        .find(|candidate| is_executable_file(candidate) && outside(candidate))
 }
 
 /// `launcher.find_space`: `KVIST_SPACE`, then `kvist-space` on PATH, then the build inside the core's files.
-fn find_space(app_root: &Path) -> Option<PathBuf> {
+fn find_space(app_root: &Path, workspace: &Path) -> Option<PathBuf> {
     let explicit = std::env::var_os(SPACE_ENV).filter(|value| !value.is_empty()).map(PathBuf::from);
     let build = app_root.join("frontends/tui/space/target/release/kvist-space");
-    [explicit, which("kvist-space"), Some(build)].into_iter().flatten().find(|candidate| is_executable_file(candidate))
+    [explicit, which("kvist-space", workspace), Some(build)].into_iter().flatten().find(|candidate| is_executable_file(candidate))
 }
 
 /// `native.find_session_binary`: `KVIST_SESSION_BIN` alone when set, else PATH, else the core's own build.
-fn find_session_binary(app_root: &Path) -> Option<PathBuf> {
+fn find_session_binary(app_root: &Path, workspace: &Path) -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os(SESSION_BIN_ENV).filter(|value| !value.is_empty()) {
         let explicit = PathBuf::from(explicit);
         return is_executable_file(&explicit).then_some(explicit);
     }
     let build = app_root.join("kernel/session-rs/target/release/kvist-session");
-    [which("kvist-session"), Some(build)].into_iter().flatten().find(|candidate| is_executable_file(candidate))
+    [which("kvist-session", workspace), Some(build)].into_iter().flatten().find(|candidate| is_executable_file(candidate))
 }
 
 fn path_list(items: &[&Path]) -> Value {
@@ -232,8 +239,8 @@ fn decide(options: &Options) -> Option<Plan> {
     if !app_root.is_dir() {
         return None;
     }
-    let space = find_space(&app_root)?;
-    let session = find_session_binary(&app_root);
+    let space = find_space(&app_root, &workspace)?;
+    let session = find_session_binary(&app_root, &workspace);
     Some(Plan { core, workspace, space, session })
 }
 

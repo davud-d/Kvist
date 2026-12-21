@@ -79,6 +79,7 @@ from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
 from kernel.sandbox.git_output import patch_redactor
 from kernel.sandbox.gpu import describe_gpu_access
+from kernel.sandbox.host_programs import protect_workspace
 from kernel.sandbox.terminal_limits import (
     HEAVY_TIMEOUT_SECONDS,
     _MAX_COMMAND_CHARS,
@@ -204,6 +205,7 @@ class TerminalExecutor(
         # Set by the caller for a command that runs on a thread other than the one that gets Ctrl+C.
         self.cancel_event: threading.Event | None = None
         self.workspace = workspace.resolve()
+        protect_workspace(self.workspace)
         self.max_output_chars = max(1000, min(max_output_chars, 200_000))
         self._is_windows = os.name == "nt"
         normalized_profile = (profile or "dev").strip().lower()

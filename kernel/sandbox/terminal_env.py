@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from kernel.sandbox.command_policy import canonical_executable_name
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.sandbox import validated_external_tool_path
 from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_rules import split_chain
@@ -189,8 +189,8 @@ def git_identity_env(command: list[str], work_dir: Path, workspace: Path) -> dic
     if not authoring_dirs:
         return {}
     work_dir = authoring_dirs[0]
-    git = shutil.which("git")
-    if git is None or _is_relative_to(Path(git).resolve(), workspace):
+    git = host_program("git", workspace)
+    if git is None:
         return {}
     identity: dict[str, str] = {}
     for field_name, key in (("NAME", "user.name"), ("EMAIL", "user.email")):
