@@ -9,12 +9,15 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,8 +62,9 @@ from kernel.session.native import bundled_session_binary
 from kernel.sandbox.ignore_file import DENIED_MESSAGE, IGNORE_FILE_NAME, IgnoreFileError, is_ignored, is_list_file
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
-    count_workspace_inode_aliases,
+    is_env_name,
     is_secret_path,
+    workspace_inode_names,
 )
 from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
 from kernel.sandbox.delete_intent import asks_to_delete
@@ -72,7 +76,12 @@ from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_n
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
-from kernel.config.user_config import config_sibling, get_saved_edit_mode, get_web_search_settings
+from kernel.config.user_config import (
+    config_sibling,
+    get_saved_edit_mode,
+    get_user_config_path,
+    get_web_search_settings,
+)
 from kernel.context.system_context import AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE, SHARED_INSTRUCTIONS_FILE
 from kernel.sandbox.terminal import TerminalExecutor, TerminalError, _is_trusted_system_executable, is_hitl_active
 from kernel.sandbox.terminal_handoff import FOREGROUND_HANDOFF_SECONDS
@@ -973,7 +982,7 @@ class SafeExecutor:
         info: os.stat_result,
         name: str,
     ) -> None:
-        """Reject an inode whose extra names may live outside the workspace.
+        """Reject an inode whose extra names may live outside the workspace, or name a closed file.
 
         Only *extra* names can alias foreign content, and only when some of
         them are unreachable from the workspace.  A count below one is an inode
@@ -985,7 +994,7 @@ class SafeExecutor:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink <= 1:
             return
         try:
-            aliases = count_workspace_inode_aliases(
+            aliases = workspace_inode_names(
                 self.workspace,
                 (info.st_dev, info.st_ino),
             )
@@ -994,11 +1003,18 @@ class SafeExecutor:
                 "Access denied: the workspace cannot be scanned to prove the "
                 f"hard links of '{name}' stay inside it"
             ) from error
-        if aliases < info.st_nlink:
+        if len(aliases) < info.st_nlink:
             raise ExecutorError(
                 "Access denied: files with multiple hard links cannot be "
                 "proven to stay inside the workspace"
             )
+        # Another name of an env file or of a file the person closed is that file.
+        for alias in aliases:
+            alias_name = alias.relative_to(self.workspace)
+            if is_env_name(alias.name) or self._closed_by_list(alias_name.as_posix()):
+                raise ExecutorError(
+                    f"Access denied: '{name}' is a hard link of a file that is closed to Kvist ({alias_name})"
+                )
 
     def _read_boundary_for(self, target: Path) -> Path | None:
         """Return the boundary that contains ``target``, or None if none does."""
@@ -1055,7 +1071,23 @@ class SafeExecutor:
                 "(key, credential, or .env). Read roots do not lift this rule. "
                 "Do not retry; report it to the user."
             )
+        if self._is_kvist_own_outside(candidate):
+            raise ExecutorError("Access denied: the path is protected (Kvist's own folder)")
         return candidate
+
+    def _is_kvist_own_outside(self, target: Path) -> bool:
+        """Kvist's config folder (provider keys) or a ``.kvist`` folder, for a path outside the workspace.
+
+        Writes there are refused already. The scratchpad is Kvist's own to use wherever the temp folder is.
+        """
+        if self.scratchpad.owns(target):
+            return False
+        if any(part.casefold() == self.internal_agent_dirname for part in target.parts):
+            return True
+        try:
+            return target.is_relative_to(get_user_config_path().parent.resolve())
+        except (OSError, RuntimeError):
+            return True
 
     def _resolve_read_dir(self, user_path: str | None) -> Path:
         target = self._resolve_read_path(user_path)
@@ -1099,6 +1131,8 @@ class SafeExecutor:
             raise ExecutorError(
                 "Access denied: the path is classified as secret material"
             )
+        if self._is_kvist_own_outside(canonical):
+            raise ExecutorError("Access denied: the path is protected (Kvist's own folder)")
         return canonical
 
     def _canonical_workspace_read_target(self, target: Path, *, archive: bool = False, closing: bool = False) -> Path:
@@ -1240,10 +1274,12 @@ class SafeExecutor:
         return normalized.lstrip("/")
 
     def _is_internal_agent_path(self, value: str | Path) -> bool:
+        # Only what lies below the workspace counts: the workspace's own path may run through ".kvist".
+        if isinstance(value, str) and Path(value).is_relative_to(self.workspace):
+            value = Path(value)
         normalized = self._normalize_relative_like_path(value)
-        internal = self.internal_agent_dirname.casefold()
-        folded = normalized.casefold()
-        if folded == internal or folded.startswith(f"{internal}/"):
+        outside = Path(value).is_absolute() and (isinstance(value, str) or Path(normalized).is_absolute())
+        if not outside and self.internal_agent_dirname.casefold() in normalized.casefold().split("/"):
             return True
         return self._inside_kvist_config(value)
 
@@ -1302,7 +1338,29 @@ class SafeExecutor:
             normalized = path.replace("\\", "/")
             candidates = {path, normalized, normalized.rsplit("/", 1)[-1]}
 
-        return any(self._ENV_PATTERN.search(candidate) for candidate in candidates)
+        name = path.name if isinstance(path, Path) else path.replace("\\", "/").rsplit("/", 1)[-1]
+        return is_env_name(name) or any(self._ENV_PATTERN.search(candidate) for candidate in candidates)
+
+    def _names_an_env_file(self, command: list[str], cwd: str | None) -> bool:
+        """True when an argument anywhere in the command is an existing ``*.env`` file.
+
+        The whole-string test sees only the last one. Only an existing file counts here, so ``process.env``
+        as a search pattern or a commit message is not refused; ``.env*`` names are the terminal's own rule.
+        """
+        try:
+            words = shlex.split(command[0]) if len(command) == 1 else command
+        except ValueError:
+            words = command
+        base = self.workspace / (cwd or "")
+        values = (re.split(r"[=:]", word)[-1] for word in words[1:])
+        return any(value.casefold().endswith(".env") and os.path.isfile(base / value) for value in values)
+
+    def _closed_by_list(self, path: str) -> bool:
+        """True when KVIST-IGNORE.md closes ``path``, or cannot be read."""
+        try:
+            return is_ignored(self.workspace, path)
+        except IgnoreFileError:
+            return True
 
     def _check_ignored(self, path: str | Path) -> None:
         """Refuses a path the person closed in KVIST-IGNORE.md (or the list file itself)."""
@@ -1314,7 +1372,15 @@ class SafeExecutor:
             raise ExecutorError(DENIED_MESSAGE)
 
     def _hidden_by_person(self, path: str | Path) -> bool:
-        """True for what a listing or a search must leave out: a closed path, or any path while the list is unreadable."""
+        """True for what a listing or a search must leave out: a closed path, any path while the list is
+        unreadable, or Kvist's own folders, at any depth below the workspace or outside it."""
+        target = self.workspace / path
+        if target.is_relative_to(self.workspace):
+            internal = self.internal_agent_dirname.casefold()
+            if internal in (part.casefold() for part in target.relative_to(self.workspace).parts):
+                return True
+        elif self._read_boundary_for(target) is not None and self._is_kvist_own_outside(target):
+            return True
         try:
             return is_ignored(self.workspace, path)
         except IgnoreFileError:
@@ -1342,9 +1408,22 @@ class SafeExecutor:
         self._check_env_file(target, closing=closing)
         if not read_only:
             self._check_instruction_file_write(target)
-            if not target.is_relative_to(self.workspace) and ".git" in (part.casefold() for part in target.parts):
-                raise ExecutorError("Git's own files outside the workspace are not changed by file tools")
+            self._check_git_metadata_write(path, target)
         return target
+
+    def _check_git_metadata_write(self, path: str, target: Path) -> None:
+        """Hooks and config under ``.git`` run on the host and /revert does not restore them.
+
+        Only the part below the workspace counts, so a workspace that itself lies below a ``.git`` works;
+        the path as written is checked too, because it may be a link.
+        """
+        written = Path(self._normalize_user_path(path))
+        if written.is_absolute() and written.is_relative_to(self.workspace):
+            written = written.relative_to(self.workspace)
+        parts = [] if written.is_absolute() else list(written.parts)
+        parts += target.relative_to(self.workspace).parts if target.is_relative_to(self.workspace) else target.parts
+        if ".git" in (part.casefold() for part in parts):
+            raise ExecutorError("Git's own files are not changed by file tools")
 
     def _check_instruction_file_write(self, target: Path) -> None:
         # AGENTS.md is read by every agent on the project, some maybe working right now: Kvist
@@ -3011,7 +3090,7 @@ class SafeExecutor:
         model took that error for its own attempt to read outside; the caller
         counts it instead, so the result says the search did not cover everything.
         """
-        if self._ENV_PATTERN.search(file_path.name) or self._skip_during_walk(file_path):
+        if self._is_env_file_path(file_path.name) or self._skip_during_walk(file_path):
             return None
         return self._canonical_read_target(file_path)
 
@@ -3265,7 +3344,7 @@ class SafeExecutor:
 
         # Block shell commands that may read .env files
         cmd_str = " ".join(command)
-        if self._ENV_PATTERN.search(cmd_str):
+        if self._ENV_PATTERN.search(cmd_str) or self._names_an_env_file(command, cwd):
             raise ExecutorError(
                 "\u26d4 SECURITY PROTOCOL VIOLATION: Shell command is attempting to access a .env file. "
                 "Reading *.env files is strictly forbidden."
@@ -4031,13 +4110,17 @@ class SafeExecutor:
 
     @staticmethod
     def _is_local_host(host: str) -> bool:
-        if host == "localhost" or host.endswith(".localhost"):
+        # The forms urllib and the system resolver accept: percent escapes, full-width characters, a
+        # trailing dot, a zone id, and IPv4 written short, hexadecimal, octal or as one number.
+        name = unicodedata.normalize("NFKC", urllib.parse.unquote(host)).replace("\u3002", ".")
+        name = name.partition("%")[0].rstrip(".").casefold()
+        if name == "localhost" or name.endswith(".localhost"):
             return True
         try:
-            address = ipaddress.ip_address(host)
-        except ValueError:
+            address = ipaddress.ip_address(socket.inet_aton(name) if ":" not in name else name)
+        except (OSError, ValueError):
             return False
-        return not address.is_global
+        return not (getattr(address, "ipv4_mapped", None) or address).is_global
 
     def _normalize_http_url(self, raw_url: str) -> str | None:
         try:

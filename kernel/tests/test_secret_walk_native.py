@@ -32,6 +32,7 @@ def test_both_walks_find_the_same_targets(tmp_path):
     for name in (
         ".env", "a/.ENV.local", "a/env", "a/.environment", "a/key.PEM", "a/server.key", "a/x.keys",
         "a/id_rsa", "a/Credentials", "a/.git-credentials", ".ssh/config", ".ssh/deep/known", "b/.AWS/plain",
+        "a/.kvist/x.md", "a/b/.KVIST/y.md", ".Kvist/z.md",
         ".kvist/.env", "node_modules/c.pem", "a/.venv/d.pem", ".git/e.key", ".ssh/node_modules/f",
         "ключи/секрет.pem", "a/weekly\nreport.txt", "a/line\nbreak.key", "ключи/заметка.txt", "plain.txt",
     ):

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import posixpath
 import stat
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,7 +43,12 @@ class IgnoreList:
     inodes: frozenset[tuple[int, int]]
 
     def folded(self) -> frozenset[str]:
-        return frozenset(path.casefold() for path in self.paths)
+        return frozenset(fold_path(path) for path in self.paths)
+
+
+def fold_path(path: str) -> str:
+    """The form names are compared in: a file from macOS may store "й" as two code points, the list as one."""
+    return unicodedata.normalize("NFC", path).casefold()
 
 
 # One entry per workspace, valid while the file's mtime, size and inode stay the same.
@@ -87,7 +93,10 @@ def load_ignore_list(workspace: Path) -> IgnoreList:
     path = workspace / IGNORE_FILE_NAME
     try:
         info = os.stat(path)
-    except FileNotFoundError:
+    except FileNotFoundError as error:
+        # A link to nowhere is a list that exists and cannot be read.
+        if os.path.lexists(path):
+            raise IgnoreFileError(f"Cannot read {IGNORE_FILE_NAME}: its list of closed files is unknown") from error
         return IgnoreList((IGNORE_FILE_NAME,), _listed_inodes(workspace, [IGNORE_FILE_NAME]))
     except OSError as error:
         raise IgnoreFileError(f"Cannot read {IGNORE_FILE_NAME}: its list of closed files is unknown") from error
@@ -131,7 +140,7 @@ def _relative_parts(workspace: Path, path: str | Path) -> str | None:
 
 def covers(listed_folded: frozenset[str], rel: str) -> bool:
     """True when ``rel`` (workspace-relative, POSIX) is a listed path or lies inside a listed folder."""
-    folded = rel.casefold()
+    folded = fold_path(rel)
     if folded in listed_folded:
         return True
     parts = folded.split("/")
