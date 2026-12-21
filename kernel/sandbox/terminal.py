@@ -1754,6 +1754,11 @@ def input_before_deadline(prompt: str, timeout: float | None) -> str:
 
     # The clock lives above the prompt, so redrawing it never touches what is being typed.
     end = time.monotonic() + timeout
+    drawn = shutil.get_terminal_size().columns
+
+    def rows(columns: int) -> int:
+        return sum(math.ceil(cell_len(line) / columns) or 1 for line in (*prompt.split("\n"), _CLOCK_SAMPLE))
+
     sys.stdout.write(f"{deadline_text(timeout)}\n{prompt}")
     sys.stdout.flush()
     while True:
@@ -1763,9 +1768,9 @@ def input_before_deadline(prompt: str, timeout: float | None) -> str:
             raise ApprovalTimedOut(f"no answer in {int(timeout)} s")
         if _stdin_ready(min(1.0, left)):
             break
-        # A question or a clock wider than the window takes several rows; the clock starts above all of them.
-        columns = shutil.get_terminal_size().columns
-        up = sum(math.ceil(cell_len(line) / columns) or 1 for line in (*prompt.split("\n"), _CLOCK_SAMPLE))
+        # The cursor stands on the question's last row; the clock starts above all of its rows and its own.
+        # A widened window may keep the old wrapping, so the width at drawing time counts too.
+        up = max(rows(drawn), rows(shutil.get_terminal_size().columns)) - 1
         sys.stdout.write(f"\x1b7\x1b[{up}A\r\x1b[2K{deadline_text(left)}\x1b8")
         sys.stdout.flush()
     line = sys.stdin.readline()
