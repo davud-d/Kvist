@@ -267,7 +267,7 @@ def _screen(output: str, width: int) -> list[str]:
     "Allow these paths for this command once? / Разрешить эти пути для этой команды один раз?",
 ])
 def test_the_clock_of_a_question_with_a_deadline_leaves_the_question_and_its_answers(monkeypatch, capsys, question):
-    ticks = iter([False, True])
+    ticks = iter([False, False, True])
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("LINES", "24")
     monkeypatch.setenv("TERM", "xterm")
@@ -280,7 +280,12 @@ def test_the_clock_of_a_question_with_a_deadline_leaves_the_question_and_its_ans
 
     shown = _screen(capsys.readouterr().out, 80)
     assert f"{question} [y/N]: " in "".join(shown), shown[-4:]
-    assert "f = all" in "\n".join(shown) and any("no answer counts as no" in row for row in shown)
+    assert "f = all" in "\n".join(shown)
+    # One clock, under the whole of the panel and right above the question.
+    clocks = [number for number, row in enumerate(shown) if "no answer counts as no" in row]
+    assert len(clocks) == 1, shown[-5:]
+    assert shown[clocks[0] - 1].startswith("╰") and shown[clocks[0] - 1].endswith("╯"), shown[-5:]
+    assert question.startswith(shown[clocks[0] + 1][:40]), shown[-5:]
 
 
 # ── Pipe segment validation ─────────────────────────────────────────
