@@ -278,9 +278,18 @@ def test_a_package_cannot_write_lines_of_its_own_into_the_approval_dialog(tmp_pa
         == ["The skill will be able to:"]
 
 
-def test_an_endless_origin_is_refused(tmp_path):
-    with pytest.raises(ManifestError, match="longer than"):
-        load_manifest(write_skill(tmp_path / "src", extra={"source": {"origin": "x " * 400}}))
+def test_an_endless_origin_is_cut_and_the_package_still_loads(tmp_path):
+    manifest = load_manifest(write_skill(tmp_path / "src", extra={"source": {"url": "x" * 320}}))
+
+    assert manifest.source["url"] == "x" * 300 + "…"
+
+
+def test_marks_shown_as_escapes_do_not_make_an_installed_summary_too_long(tmp_path):
+    summary = "\u200f" * 3 + "x" * 287
+
+    manifest = load_manifest(write_skill(tmp_path / "src", extra={"summary": summary}))
+
+    assert "\u200f" not in manifest.short("en") and "\\u200f" in manifest.short("en")
 
 
 @pytest.mark.parametrize("language, recorded, claimed", [

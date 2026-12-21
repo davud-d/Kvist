@@ -332,10 +332,11 @@ def _localized(value: Any, key: str, limit: int) -> dict[str, str]:
         value = {"en": value}
     if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
         raise ManifestError(f"{key} must be a string or an object of language → string")
-    cleaned = {lang: one_line(text) for lang, text in value.items() if text.strip()}
-    if any(len(text) > limit for text in cleaned.values()):
+    texts = {lang: " ".join(text.split()) for lang, text in value.items() if text.strip()}
+    # Measured before escaping: a mark shown as "\u200f" must not make an installed package invalid.
+    if any(len(text) > limit for text in texts.values()):
         raise ManifestError(f"{key} is longer than {limit} characters")
-    return cleaned
+    return {lang: one_line(text) for lang, text in texts.items()}
 
 
 def supports_platform(platforms: tuple[str, ...]) -> bool:
@@ -542,10 +543,9 @@ def _source(value: Any) -> dict[str, str]:
         raise ManifestError("source must be an object of strings (origin, url, revision)")
     if set(value) - {"origin", "url", "revision", "author"}:
         raise ManifestError("source may only have origin, url, revision, author")
-    cleaned = {key: one_line(text) for key, text in value.items()}
-    if any(len(text) > MAX_SOURCE_CHARS for text in cleaned.values()):
-        raise ManifestError(f"a source value is longer than {MAX_SOURCE_CHARS} characters")
-    return cleaned
+    # Cut, not refused: the value is only shown, and packages installed before the limit must keep working.
+    shown = {key: one_line(text) for key, text in value.items()}
+    return {key: text if len(text) <= MAX_SOURCE_CHARS else text[:MAX_SOURCE_CHARS] + "…" for key, text in shown.items()}
 
 
 def _settings(value: Any) -> dict[str, Any] | None:
