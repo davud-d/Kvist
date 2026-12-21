@@ -1515,3 +1515,43 @@ def test_a_link_into_git_is_not_written_through(tmp_path, monkeypatch):
     with pytest.raises(ExecutorError, match="Git"):
         executor._write_file("meta/config", "x\n")
     assert not (tmp_path / ".git" / "config").exists()
+
+
+@pytest.mark.parametrize("name", [".env.local~", ".env.prod copy", "sub/.ENV.old#"])
+def test_file_tools_refuse_every_name_the_mask_treats_as_an_env_file(tmp_path, monkeypatch, name):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    (tmp_path / "sub").mkdir()
+    (tmp_path / name).write_text("PLACEHOLDER\n", encoding="utf-8")
+
+    for action in (lambda: executor._read_file(name), lambda: executor._write_file(name, "x")):
+        with pytest.raises(ExecutorError, match=".env"):
+            action()
+
+
+@pytest.mark.parametrize("command", [
+    ["cat", "prod.env", "main.py"], ["head", "--lines=3", "sub/PROD.env", "main.py"],
+    ["cat prod.env main.py"],
+])
+def test_run_shell_refuses_an_env_file_in_any_argument(tmp_path, command):
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    (tmp_path / "sub").mkdir()
+    for name in ("prod.env", "sub/PROD.env", "main.py"):
+        (tmp_path / name).write_text("PLACEHOLDER\n", encoding="utf-8")
+
+    with pytest.raises(ExecutorError, match=".env file"):
+        executor._run_shell(command)
+
+
+@requires_posix
+@pytest.mark.parametrize("command", [
+    ["echo", "printenv", "node.env.js", "--env", "x"],
+    ["grep", "process.env", "main.py"],
+    ["echo", "drop prod.env loading", "done"],
+])
+def test_run_shell_still_runs_what_only_mentions_env(tmp_path, command):
+    (tmp_path / "main.py").write_text("x\n", encoding="utf-8")
+
+    result = SafeExecutor(tmp_path, approvals=AllowAllApprovals())._run_shell(command)
+
+    assert result.data["returncode"] in (0, 1), result.data

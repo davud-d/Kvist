@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -60,6 +61,7 @@ from kernel.sandbox.ignore_file import DENIED_MESSAGE, IGNORE_FILE_NAME, IgnoreF
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
     count_workspace_inode_aliases,
+    is_env_name,
     is_secret_path,
 )
 from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
@@ -1327,7 +1329,22 @@ class SafeExecutor:
             normalized = path.replace("\\", "/")
             candidates = {path, normalized, normalized.rsplit("/", 1)[-1]}
 
-        return any(self._ENV_PATTERN.search(candidate) for candidate in candidates)
+        name = path.name if isinstance(path, Path) else path.replace("\\", "/").rsplit("/", 1)[-1]
+        return is_env_name(name) or any(self._ENV_PATTERN.search(candidate) for candidate in candidates)
+
+    def _names_an_env_file(self, command: list[str], cwd: str | None) -> bool:
+        """True when an argument anywhere in the command is an existing ``*.env`` file.
+
+        The whole-string test sees only the last one. Only an existing file counts here, so ``process.env``
+        as a search pattern or a commit message is not refused; ``.env*`` names are the terminal's own rule.
+        """
+        try:
+            words = shlex.split(command[0]) if len(command) == 1 else command
+        except ValueError:
+            words = command
+        base = self.workspace / (cwd or "")
+        values = (re.split(r"[=:]", word)[-1] for word in words[1:])
+        return any(value.casefold().endswith(".env") and os.path.isfile(base / value) for value in values)
 
     def _check_ignored(self, path: str | Path) -> None:
         """Refuses a path the person closed in KVIST-IGNORE.md (or the list file itself)."""
@@ -3057,7 +3074,7 @@ class SafeExecutor:
         model took that error for its own attempt to read outside; the caller
         counts it instead, so the result says the search did not cover everything.
         """
-        if self._ENV_PATTERN.search(file_path.name) or self._skip_during_walk(file_path):
+        if self._is_env_file_path(file_path.name) or self._skip_during_walk(file_path):
             return None
         return self._canonical_read_target(file_path)
 
@@ -3311,7 +3328,7 @@ class SafeExecutor:
 
         # Block shell commands that may read .env files
         cmd_str = " ".join(command)
-        if self._ENV_PATTERN.search(cmd_str):
+        if self._ENV_PATTERN.search(cmd_str) or self._names_an_env_file(command, cwd):
             raise ExecutorError(
                 "\u26d4 SECURITY PROTOCOL VIOLATION: Shell command is attempting to access a .env file. "
                 "Reading *.env files is strictly forbidden."

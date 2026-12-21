@@ -137,8 +137,13 @@ _SECRET_BASENAMES_FOLDED = frozenset(name.casefold() for name in _SECRET_BASENAM
 _SECRET_DIR_NAMES_FOLDED = frozenset(name.casefold() for name in _SECRET_DIR_NAMES)
 
 
+def is_env_name(name: str) -> bool:
+    """``.env`` and every dotted variant of it, whatever follows the dot."""
+    return _ENV_RE.match(name) is not None
+
+
 def is_secret_basename(name: str) -> bool:
-    if _ENV_RE.match(name):
+    if is_env_name(name):
         return True
     lowered = name.casefold()
     return lowered in _SECRET_BASENAMES_FOLDED or lowered.endswith(_SECRET_SUFFIXES)
