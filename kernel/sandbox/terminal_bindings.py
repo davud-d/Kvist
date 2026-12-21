@@ -363,6 +363,24 @@ class ExecutableBindingMixin:
             binding.trusted_system,
         )
 
+    def _interpreter_from_workspace(self, program: Path, work_dir: Path, env: dict[str, str]) -> bool:
+        """Whether the ``#!`` line of ``program`` starts a workspace file, directly or by name through ``env``."""
+        try:
+            with open(program, "rb") as handle:
+                parts = _parse_shebang(handle.read(256))
+        except OSError:
+            return False
+        if not parts:
+            return False
+        names = [parts[0]]
+        if os.path.basename(parts[0]) == "env":
+            name = _env_interpreter_name(parts[1:])
+            if not name:
+                return True  # what it starts cannot be told
+            names.append(name)
+        bindings = (self._resolve_executable_binding(name, work_dir, env, attest_shebang=False) for name in names)
+        return any(binding.lookup_in_workspace or binding.target_in_workspace for binding in bindings)
+
     def _validate_executable_boundaries(
         self,
         command: list[str],
