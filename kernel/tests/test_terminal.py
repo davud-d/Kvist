@@ -1143,3 +1143,27 @@ def test_a_sandboxed_commit_carries_the_persons_name_that_the_blank_home_hides(t
     assert git_identity_env(chained, workspace, workspace)["GIT_COMMITTER_NAME"] == "Repo Ann"
     assert git_identity_env(["git", "-C", ".", "commit"], workspace, workspace)["GIT_AUTHOR_NAME"] == "Repo Ann"
     assert git_identity_env(["git", "status", "&&", "git", "log"], workspace, workspace) == {}
+
+
+def test_the_approval_question_is_told_the_folder_a_command_runs_in(tmp_path, monkeypatch):
+    class Gate:
+        def __init__(self):
+            self.folders = []
+
+        def confirm_command(self, command, reason, timeout=None, folder=""):
+            self.folders.append(folder)
+            return False
+
+        def commit_remembered_rule(self):
+            pass
+
+    monkeypatch.setattr(TerminalExecutor, "_execute_validated", lambda *args, **kwargs: pytest.fail("ran"))
+    (tmp_path / "b").mkdir()
+    gate = Gate()
+    executor = TerminalExecutor(tmp_path, approvals=gate)
+
+    executor.run(["curl", "https://example.invalid/"], cwd="b")
+    executor.run(["curl", "https://example.invalid/"])
+
+    assert gate.folders == ["b", ""]
+    assert [executor.folder_label(cwd) for cwd in ("b", None, "missing", 7)] == ["b", "", "", ""]

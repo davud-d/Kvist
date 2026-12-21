@@ -118,6 +118,7 @@ from kernel.sandbox.terminal_trust import (
     venv_interpreter_links,
     venv_interpreter_roots,
 )
+from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_types import (
     ApprovalRequiredError,  # noqa: F401  re-exported
     CommandNotAllowedError,
@@ -234,6 +235,8 @@ class TerminalExecutor(
         # Set for the length of one sudo run.
         self._sudo_feed: AskpassFeed | None = None
         self._run_network: bool | None = None
+        # The subfolder of the run being approved; "" for the workspace root.
+        self._run_folder = ""
         # True while a command runs where nothing can cut it off the network.
         self._run_network_unenforced = False
         self._run_justification = ""
@@ -539,6 +542,7 @@ class TerminalExecutor(
             self._run_home = False
 
         work_dir = self._resolve_cwd(cwd)
+        self._run_folder = self._folder_of(work_dir)
         if self._sandbox_required_unavailable and self._run_sandbox != "host":
             raise HardDenyError(
                 "Hard security denial: mandatory Bubblewrap sandbox is unavailable"
@@ -1406,6 +1410,20 @@ class TerminalExecutor(
                     expose.on_ready(job.job_id, isolated_service)
         return TerminalResult(command=command, returncode=0, stdout="", stderr="", job_id=job.job_id)
 
+    def folder_label(self, cwd: object) -> str:
+        """How an approval names the folder of a run with this ``cwd``; "" for the root or for one that cannot run."""
+        if not isinstance(cwd, str):
+            return ""
+        try:
+            return self._folder_of(self._resolve_cwd(cwd))
+        except HardDenyError:
+            return ""
+
+    def _folder_of(self, work_dir: Path) -> str:
+        if work_dir == self.workspace:
+            return ""
+        return (work_dir.relative_to(self.workspace) if _is_relative_to(work_dir, self.workspace) else work_dir).as_posix()
+
     def _request_user_approval(self, command: list[str], reason: str) -> bool:
         """Dangerous-command HITL gate, delegated to the injected approval gate.
 
@@ -1419,7 +1437,8 @@ class TerminalExecutor(
         waiting_confirm = getattr(self._approvals, "waiting_confirm_command", None)
         notification_timer = waiting_confirm() if waiting_confirm is not None else None
         try:
-            return self._approvals.confirm_command(command, reason)
+            where = {"folder": self._run_folder} if self._run_folder else {}
+            return self._approvals.confirm_command(command, reason, **where)
         finally:
             if notification_timer is not None:
                 notification_timer.cancel()

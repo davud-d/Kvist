@@ -35,7 +35,7 @@ class Person:
         self.raises = raises
         self.asked: list[tuple] = []
 
-    def confirm_command(self, command, reason, timeout=None):
+    def confirm_command(self, command, reason, timeout=None, folder=""):
         self.asked.append(("command", command, timeout))
         if self.raises:
             raise self.raises
@@ -1309,6 +1309,28 @@ def test_a_command_allowed_afterwards_runs_once_and_only_as_it_was_shown():
     assert gate.confirm_command(["sudo", "systemctl", "restart", "db"], "danger") is False
     assert gate.confirm_command(["sudo", "systemctl", "restart", "web"], "danger") is True
     assert gate.confirm_command(["sudo", "systemctl", "restart", "web"], "danger") is False
+
+
+def test_the_same_line_in_another_folder_is_another_question():
+    gate, _person, calls = gate_with(verdicts(("allow", "a build")))
+
+    assert gate.confirm_command(["make", "all"], "r", folder="a") is True
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is True
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is True
+
+    assert len(calls) == 2
+    assert "in folder / в папке: b" in calls[1][-1]["content"]
+
+
+def test_a_command_allowed_afterwards_holds_only_in_the_folder_it_was_asked_about():
+    gate, _person, _ = gate_with(verdicts(("unsure", "?")), Person(answer=False))
+
+    gate.grant_command("make all")
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is False
+
+    gate.grant_command("make all  # in folder / в папке: b")
+    assert gate.confirm_command(["make", "all"], "r") is False
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is True
 
 
 def test_an_approved_goal_is_words_and_a_command_line():

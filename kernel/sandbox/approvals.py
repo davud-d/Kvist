@@ -75,7 +75,9 @@ class ApprovalGate(Protocol):
     ``ApprovalTimedOut`` when the deadline passes. Without it a question waits.
     """
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         """Dangerous-command gate. May raise to fail closed."""
         ...
 
@@ -166,7 +168,9 @@ class TerminalApprovalGate:
             if TerminalExecutor._hitl_resume_fn is not None:
                 TerminalExecutor._hitl_resume_fn()
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         """Interactive approval prompt (Human-in-the-Loop).
 
         Displays a warning panel via rich inside the terminal's alternate
@@ -224,6 +228,9 @@ class TerminalApprovalGate:
             )
             panel_content.append("Argv: ", style="bold")
             panel_content.append(command_text, style="yellow")
+            if folder:
+                panel_content.append("\nDirectory / Каталог: ", style="bold")
+                panel_content.append(sanitize_display_text(folder), style="yellow")
             panel_content.append("\nReason: ", style="bold")
             panel_content.append(
                 sanitize_display_text(reason)
@@ -287,7 +294,9 @@ class DenyApprovalGate:
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
         return False
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         return False
 
     def confirm_fetch_domain(self, host: str, url: str, timeout: float | None = None) -> FetchDecision:
@@ -328,7 +337,9 @@ class ContainerApprovalGate:
     def waiting_confirm_command(self) -> threading.Timer | None:
         return None
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         _log_container_approval(f"{json.dumps(command, ensure_ascii=False)}: {reason}")
         return True
 

@@ -75,6 +75,15 @@ def chain_line(command: list[str]) -> str:
     return " ".join(token if token in CHAIN_OPERATORS else shlex.quote(token) for token in command)
 
 
+def approval_line(command: list[str], folder: str) -> str:
+    """What one approval is for: the line, and the folder it runs in when that is not the workspace's root.
+
+    No argument can imitate the suffix: ``chain_line`` quotes a ``#``.
+    """
+    line = chain_line(command)
+    return f"{line}  # in folder / в папке: {shlex.quote(folder)}" if folder else line
+
+
 # ---------------------------------------------------------------------------
 # Executables that are unconditionally forbidden
 # ---------------------------------------------------------------------------

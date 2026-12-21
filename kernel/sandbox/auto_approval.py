@@ -45,7 +45,7 @@ from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
-from kernel.sandbox.terminal_rules import chain_line, split_chain
+from kernel.sandbox.terminal_rules import approval_line, split_chain
 from kernel.sandbox.terminal_types import TerminalError
 
 USER_DECISION_SECONDS = 120.0
@@ -601,25 +601,30 @@ class AutoApprovalGate:
         with self._lock:
             self._granted_command = line
 
-    def _take_grant(self, command: list[str]) -> bool:
+    def _take_grant(self, command: list[str], folder: str) -> bool:
+        line = approval_line(command, folder)
         with self._lock:
-            if not self._granted_command or self._granted_command != chain_line(command):
+            if not self._granted_command or self._granted_command != line:
                 return False
             self._granted_command = ""
-        self._note("command", "person_allowed", chain_line(command), "allowed when the person came back to the question")
+        self._note("command", "person_allowed", line, "allowed when the person came back to the question")
         return True
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
-        if self._take_grant(command):
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
+        if self._take_grant(command, folder):
             return True
+        # Named only for a subfolder, so a gate that knows nothing of folders still serves the root.
+        where = {"folder": folder} if folder else {}
         if self.classifier is None:
-            return self._inner.confirm_command(command, reason)
-        question = command_question(command, reason)
+            return self._inner.confirm_command(command, reason, **where)
+        question = command_question(command, reason, folder)
         outcome = self._screen(question, may_allow=not _is_dangerous(command))
         if outcome != "ask":
             return outcome == "allow"
         return self._ask_person(
-            question, lambda: self._inner.confirm_command(command, reason, timeout=USER_DECISION_SECONDS), False
+            question, lambda: self._inner.confirm_command(command, reason, timeout=USER_DECISION_SECONDS, **where), False
         )
 
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
@@ -790,8 +795,8 @@ class AutoApprovalGate:
             self.notify({"kind": kind, "decision": decision, "subject": subject, "reason": reason})
 
 
-def command_question(command: list[str], reason: str) -> Question:
-    line = chain_line(command)
+def command_question(command: list[str], reason: str, folder: str = "") -> Question:
+    line = approval_line(command, folder)
     return Question("command", f"{line}\n(stops for approval because: {reason})", key=line, argv=tuple(command))
 
 

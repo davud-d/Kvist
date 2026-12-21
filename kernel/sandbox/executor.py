@@ -617,6 +617,10 @@ class SafeExecutor:
         """
         return self._terminal.explain_command(command, role=role)
 
+    def shell_folder(self, cwd: object) -> str:
+        """The folder an approval of a ``run_shell`` with this ``cwd`` names; "" for the workspace root."""
+        return self._terminal.folder_label(cwd)
+
     def runs_alongside_others(self, command: AgentCommand) -> bool:
         """True for a foreground run_shell that needs no approval, so it may run on a thread of its own."""
         args = command.action.args
