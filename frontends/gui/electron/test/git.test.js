@@ -220,3 +220,34 @@ test("opening the home folder or an ancestor of it keeps the account's own PATH"
     Object.assign(process.env, before)
   }
 })
+
+test("an untracked link shows its target path, as git does, never the target's content", posix, async () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-outside-"))
+  fs.writeFileSync(path.join(outside, "private.txt"), "MARKER-WORD\n")
+  const dir = makeRepo()
+  fs.symlinkSync(path.join(outside, "private.txt"), path.join(dir, "link"))
+  fs.symlinkSync(outside, path.join(dir, "folder-link"))
+
+  const { patch } = await git.gitDiff(dir)
+
+  assert.doesNotMatch(patch, /MARKER-WORD/)
+  assert.match(patch, /new file mode 120000/)
+  for (const [name, target] of [["link", path.join(outside, "private.txt")], ["folder-link", outside]]) {
+    execFileSync("git", ["add", "--intent-to-add", name], { cwd: dir })
+    const own = execFileSync("git", ["diff", "--", name], { cwd: dir, encoding: "utf8" })
+    assert.ok(patch.includes(`+${target}\n\\ No newline at end of file`), name)
+    assert.match(own, /new file mode 120000/)
+    assert.ok(patch.includes(own.slice(own.indexOf(`+${target}`))), own)
+  }
+})
+
+test("an untracked path under a linked folder is not read", posix, async () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-outside-"))
+  fs.writeFileSync(path.join(outside, "private.txt"), "MARKER-WORD\n")
+  const dir = makeRepo()
+  fs.symlinkSync(outside, path.join(dir, "sub"))
+
+  const patches = await git.untrackedPatches(dir, [{ path: "sub/private.txt", untracked: true }])
+
+  assert.deepEqual(patches, [])
+})

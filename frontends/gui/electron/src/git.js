@@ -193,35 +193,47 @@ async function gitInfo(workspace) {
   return { isRepo: true, branch, files: parseStatus(statusRaw), added, removed }
 }
 
-function newFilePatch(relative, text) {
+function newFilePatch(relative, text, mode = "100644") {
   const lines = text.split("\n")
-  if (lines.at(-1) === "") lines.pop()
-  const body = lines.map((line) => `+${line}`).join("\n")
+  const ended = lines.at(-1) === ""
+  if (ended) lines.pop()
+  const body = lines.map((line) => `+${line}`)
+  // A link's target never ends with a newline, and git says so.
+  if (!ended && mode === "120000") body.push("\\ No newline at end of file")
   return [
     `diff --git a/${relative} b/${relative}`,
-    "new file mode 100644",
+    `new file mode ${mode}`,
     "--- /dev/null",
     `+++ b/${relative}`,
     `@@ -0,0 +1,${lines.length} @@`,
-    body,
+    ...body,
     "",
   ].join("\n")
+}
+
+// The patch of one untracked path, or null when there is nothing to show. A link is shown as git shows it, by its
+// target's path: following it would put a file from anywhere into the review and the commit-message request.
+async function untrackedPatch(workspace, relative) {
+  const absolute = path.join(workspace, relative)
+  try {
+    const expected = path.join(await fs.promises.realpath(workspace), path.dirname(relative))
+    if (path.relative(expected, await fs.promises.realpath(path.dirname(absolute)))) return null
+    const stats = await fs.promises.lstat(absolute)
+    if (stats.isSymbolicLink()) return newFilePatch(relative, await fs.promises.readlink(absolute), "120000")
+    if (!stats.isFile() || stats.size > MAX_UNTRACKED_BYTES) return null
+    // O_NOFOLLOW: the file may be swapped for a link after the look above.
+    const buffer = await fs.promises.readFile(absolute, { flag: fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) })
+    return buffer.includes(0) ? null : newFilePatch(relative, buffer.toString("utf8"))
+  } catch {
+    return null
+  }
 }
 
 async function untrackedPatches(workspace, entries) {
   const patches = []
   for (const entry of entries.filter((item) => item.untracked).slice(0, MAX_UNTRACKED_FILES)) {
-    const absolute = path.join(workspace, entry.path)
-    let stats
-    try {
-      stats = await fs.promises.stat(absolute)
-    } catch {
-      continue
-    }
-    if (!stats.isFile() || stats.size > MAX_UNTRACKED_BYTES) continue
-    const buffer = await fs.promises.readFile(absolute)
-    if (buffer.includes(0)) continue
-    patches.push(newFilePatch(entry.path, buffer.toString("utf8")))
+    const patch = await untrackedPatch(workspace, entry.path)
+    if (patch) patches.push(patch)
   }
   return patches
 }
@@ -286,4 +298,5 @@ module.exports = {
   checkedRelativePaths,
   parseStatus,
   newFilePatch,
+  untrackedPatches,
 }
