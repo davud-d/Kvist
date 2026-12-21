@@ -4,6 +4,7 @@ from __future__ import annotations
 from io import StringIO
 
 from rich.console import Console
+from rich.panel import Panel
 
 from kernel.protocol.unified_diff import confirmation_renderable, old_and_new_text, pair_rows, parse_unified_diff
 
@@ -63,3 +64,19 @@ def test_the_mark_of_a_cut_patch_is_a_row():
     rows = parse_unified_diff(DIFF + "\n\\ patch truncated")
     assert "patch truncated" in rows[-1].text and rows[-1].old_no is None
     assert parse_unified_diff(DIFF + "\n\\ No newline at end of file")[-1].text == "PORT = 1"
+
+
+def test_the_approval_preview_fits_the_window_and_says_what_is_left_out():
+    paragraph = "Kvist reads the project and asks before it changes a file. " * 6
+    added = "".join(f"\n+Paragraph {i}: {paragraph}" for i in range(8))
+    body = f"The agent wants to overwrite README.md:\n\n@@ -0,0 +1,8 @@{added}"
+    console = Console(file=StringIO(), width=100, height=30, force_terminal=False)
+
+    console.print(Panel(confirmation_renderable(body, 94), title="File overwrite", padding=(1, 2)))
+
+    rows = console.file.getvalue().splitlines()
+    # The question and the deadline under the panel need their rows too.
+    assert len(rows) <= 27, len(rows)
+    assert any("README.md" in row for row in rows[:5])
+    assert any("Paragraph 0" in row for row in rows)
+    assert any("more lines" in row for row in rows)
