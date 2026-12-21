@@ -195,9 +195,9 @@ class TerminalApprovalGate:
         from kernel.sandbox.terminal import (
             ApprovalRequiredError,
             TerminalExecutor,
-            _alt_screen,
             _enter_hitl,
             _exit_hitl,
+            ask_in_window,
             input_before_deadline,
             sanitize_display_text,
         )
@@ -206,8 +206,6 @@ class TerminalApprovalGate:
             raise ApprovalRequiredError(reason)
 
         from rich.console import Console
-        from rich.panel import Panel
-        from rich.text import Text
 
         # Pause background TUI rendering
         if TerminalExecutor._hitl_suspend_fn is not None:
@@ -221,42 +219,20 @@ class TerminalApprovalGate:
             command_text = sanitize_display_text(
                 json.dumps(command, ensure_ascii=False)
             )
-            panel_content = Text()
-            panel_content.append(
-                "⚠️  DANGEROUS COMMAND DETECTED\n\n",
-                style="bold red",
-            )
-            panel_content.append("Argv: ", style="bold")
-            panel_content.append(command_text, style="yellow")
-            if folder:
-                panel_content.append("\nDirectory / Каталог: ", style="bold")
-                panel_content.append(sanitize_display_text(folder), style="yellow")
-            panel_content.append("\nReason: ", style="bold")
-            panel_content.append(
-                sanitize_display_text(reason)
-            )
-            panel_content.append(
-                "\n\nThis command requires explicit authorization. "
-                "Proceed only if every argv element and the reason are expected.",
-                style="dim",
-            )
-            panel = Panel(
-                panel_content,
-                border_style="red",
-                title=Text(
-                    "Security Check — Human-in-the-Loop",
-                    style="bold",
-                ),
-                title_align="left",
-                padding=(1, 2),
-            )
+            parts = (command_text, sanitize_display_text(folder) if folder else "", sanitize_display_text(reason))
 
-            with _alt_screen(console):
+            def show(fit: bool) -> bool:
+                panel, cut = _command_panel(console, *parts, fit=fit)
                 console.print(panel)
+                return cut
+
+            def ask(prompt: str) -> str:
                 try:
-                    choice = input_before_deadline("Allow execution? [y/N]: ", timeout).strip().lower()
+                    return input_before_deadline(prompt, timeout).strip().lower()
                 except EOFError:
                     raise ApprovalRequiredError(reason)
+
+            choice = ask_in_window(console, show, "Allow execution? [y/N]", ask)
 
             return choice in ("y", "yes")
         finally:
@@ -264,6 +240,56 @@ class TerminalApprovalGate:
             # Resume background TUI rendering
             if TerminalExecutor._hitl_resume_fn is not None:
                 TerminalExecutor._hitl_resume_fn()
+
+
+def _command_panel(console, command: str, folder: str, reason: str, fit: bool):
+    """The command question's panel and whether anything was cut to fit it into the window."""
+    from rich.panel import Panel
+    from rich.text import Text
+
+    from kernel.protocol.unified_diff import FRAME_ROWS
+    from kernel.sandbox.terminal import cut_text
+
+    width = console.width - 6
+
+    def wrapped(text):
+        return list(text.wrap(console, width, overflow="fold"))
+
+    heading = Text("⚠️  DANGEROUS COMMAND DETECTED\n\n", style="bold red")
+    footer = Text(
+        "\n\nThis command requires explicit authorization. "
+        "Proceed only if every argv element and the reason are expected.",
+        style="dim",
+    )
+    argv = Text.assemble(("Argv: ", "bold"), (command, "yellow"))
+    where = Text.assemble(("Directory / Каталог: ", "bold"), (folder, "yellow")) if folder else None
+    why = Text.assemble(("Reason: ", "bold"), reason)
+    cut = False
+    if fit:
+        # The heading with its blank line, the footer with its own, and the line of the question.
+        room = console.height - FRAME_ROWS - 1 - 2 - len(wrapped(footer[1:]))
+        # The folder and the reason keep a share each; the command gets the rest, its beginning first.
+        why_room = min(len(wrapped(why)), max(2, room // 3))
+        where_room = min(len(wrapped(where)), max(2, room // 4)) if where else 0
+
+        def head(text, rows: int):
+            nonlocal cut
+            fitted, dropped = cut_text(console, text, width, rows)
+            cut = cut or dropped
+            return fitted
+
+        argv = head(argv, max(2, room - why_room - where_room))
+        where = head(where, where_room) if where else None
+        why = head(why, why_room)
+    body = Text("\n").join(part for part in (argv, where, why) if part is not None)
+    panel = Panel(
+        Text.assemble(heading, body, footer),
+        border_style="red",
+        title=Text("Security Check — Human-in-the-Loop", style="bold"),
+        title_align="left",
+        padding=(1, 2),
+    )
+    return panel, cut
 
 
 def nobody_answers(gate: object) -> bool:
