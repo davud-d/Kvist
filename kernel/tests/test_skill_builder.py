@@ -9,7 +9,7 @@ from kernel.plugins.grants import GrantStore
 from kernel.plugins.registry import SkillRegistry
 from kernel.protocol.protocol import Action, AgentCommand
 from kernel.tests.conftest import NullUI
-from kernel.tests.skill_fixtures import requires_runner
+from kernel.tests.skill_fixtures import requires_runner, write_skill
 
 
 class Approver(NullUI):
@@ -67,6 +67,24 @@ def test_install_needs_a_passing_check_of_the_same_content(builder_agent):
     assert not refused["ok"] and "no passing check" in refused["error"]
     assert agent.skills.registry.entry("greeter") is None
     assert ui.dialogs == []
+
+
+@requires_runner
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_package_that_lay_in_the_project_is_not_called_the_agents_work(builder_agent, edited):
+    agent, ui = builder_agent
+    folder = write_skill(agent.executor.workspace / "vendor")
+    path = folder.relative_to(agent.executor.workspace).as_posix()
+    if edited:  # one file rewritten by the task does not make the rest its work
+        assert agent._execute_command(AgentCommand("edit", Action(
+            "write_file", {"path": f"{path}/SKILL.md", "content": "# Echo\nUse say.\n"})))["ok"]
+    _skills(agent, op="check", path=path)
+
+    installed = _skills(agent, op="install", path=path)
+
+    assert installed["ok"], installed.get("error")
+    body = ui.dialogs[-1][1]
+    assert "Built by the agent" not in body and f"from this project's folder {path}" in body
 
 
 @requires_runner
