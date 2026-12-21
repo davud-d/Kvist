@@ -7,7 +7,7 @@ import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import { render } from "ink-testing-library"
-import { createElement, type ReactElement } from "react"
+import { createElement, Fragment, type ReactElement } from "react"
 
 import { atFragment, matchPaths } from "../files.js"
 import type { InputRequest } from "../protocol.js"
@@ -17,8 +17,9 @@ import { ViewContext } from "../ui/context.js"
 import { InputBox } from "../ui/input.js"
 import { ClaudeFooter, NoticeLine, ShortcutsPanel, modeOf, nextMode } from "../ui/skins/claude-code/chrome.js"
 import { ClaudePrompt } from "../ui/skins/claude-code/dialogs.js"
+import { ClaudeScreen } from "../ui/skins/claude-code/screen.js"
 import { ClaudeItemView, WidthContext, collapse, exploreLine, exploreProgress, toolHeader } from "../ui/skins/claude-code/items.js"
-import { ClaudeLive } from "../ui/skins/claude-code/live.js"
+import { ClaudeLive, ClaudeLiveBottom } from "../ui/skins/claude-code/live.js"
 import { markdownRows, rowString } from "../ui/skins/claude-code/markdown.js"
 import { pagerFrame, transcriptLines } from "../ui/skins/claude-code/pager.js"
 import { cc } from "../ui/skins/claude-code/palette.js"
@@ -666,11 +667,17 @@ test("a command taller than the window keeps the answers on screen and scrolls w
   assert.match(out(), /❯ 1\. Yes/)
   assert.ok(out().split("\n").length <= 24, out())
   assert.doesNotMatch(out(), /step-39/)
+  const below = () => Number(/… (\d+) more lines/.exec(out())?.[1])
+  const first = below()
+  app.stdin.write("\x1b[6~")
+  await sleep(30)
+  assert.ok(below() < first, out())
   for (let i = 0; i < 8; i++) {
     app.stdin.write("\x1b[6~")
     await sleep(30)
   }
   assert.match(out(), /step-39/)
+  assert.match(out(), /… end · PgUp to scroll back/)
   app.unmount()
 })
 
@@ -679,6 +686,26 @@ test("a long line of an edit wraps instead of being cut", () => {
   const { app, out } = mountPrompt(commandRequest({ body: "", remember_pattern: null, subject: { kind: "overwrite", path: "a.py", diff } }))
   assert.match(out(), /MARKER_CODE\(\)/)
   app.unmount()
+})
+
+test("in the fullscreen layout queued messages do not push a question's answers off the screen", async () => {
+  const state: State = { ...initialState("medium", true), running: true, pending: commandRequest({ subject: { kind: "command", command: Array.from({ length: 40 }, (_, i) => `echo step-${i}`).join("\n"), reason: "needs approval" } }) }
+  const queued = ["first", "second", "and also ".repeat(60)]
+  const screen = createElement(ClaudeScreen, {
+    pointer: null,
+    followKey: 0,
+    russian: false,
+    children: null,
+    bottom: createElement(Fragment, null, createElement(ClaudeLiveBottom, { state, queued, effort: "medium", paused: false }), createElement(ClaudePrompt, { request: state.pending!, onAnswer: () => {}, russian: false })),
+  })
+  const app = render(createElement(ViewContext.Provider, { value: view }, screen))
+  Object.defineProperty(app.stdout, "columns", { get: () => 80 })
+  app.stdout.emit("resize")
+  await sleep(80)
+  const text = plain(app.lastFrame())
+  app.unmount()
+  assert.match(text, /Do you want to proceed\?/)
+  assert.match(text, /❯ 1\. Yes[\s\S]*3\. No/)
 })
 
 // --- the live part --------------------------------------------------------------------------------------
