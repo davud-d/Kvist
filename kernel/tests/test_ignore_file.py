@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,8 @@ from kernel.protocol.mentions import folder_choices
 from kernel.sandbox.executor import ExecutorError, SafeExecutor
 from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored, load_ignore_list
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets, secret_mask_digest
-from kernel.tests.conftest import requires_posix
+from kernel.session.change_journal import build_diff_report
+from kernel.tests.conftest import AllowAllApprovals, requires_posix
 
 LIST = """# Closed to Kvist
 
@@ -337,3 +339,112 @@ def test_a_workspace_without_the_list_is_untouched(tmp_path):
 
     assert enumerate_secret_targets(tmp_path.resolve()) == ([], [])
     assert not is_ignored(tmp_path.resolve(), "a.txt")
+
+
+def _git(root, *args):
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True, capture_output=True,
+    )
+
+
+@pytest.fixture
+def repository(workspace):
+    """A repository whose history holds the closed files, secrets, a deleted one and a non-ASCII name."""
+    (workspace / "certs").mkdir()
+    for name in (".env", "certs/server.key", "private/ключ.pem", "certs/gone.key"):
+        (workspace / name).write_text(f"PLACEHOLDER-{Path(name).name}\n", encoding="utf-8")
+    _git(workspace, "init", "-q")
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "first commit")
+    _git(workspace, "rm", "-q", "certs/gone.key")
+    (workspace / "main.py").write_text("print('changed')\n", encoding="utf-8")
+    (workspace / "private" / "notes.txt").write_text("PLACEHOLDER-new notes\n", encoding="utf-8")
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "second commit")
+    (workspace / "main.py").write_text("print('again')\n", encoding="utf-8")
+    (workspace / "private" / "notes.txt").write_text("PLACEHOLDER-staged\n", encoding="utf-8")
+    _git(workspace, "add", "private/notes.txt")
+    # As the sandbox mask does: Git sees other content where the secret is.
+    (workspace / "certs" / "server.key").write_text("PLACEHOLDER-mask\n", encoding="utf-8")
+    (workspace / "private" / "notes.txt").write_text("PLACEHOLDER-unstaged\n", encoding="utf-8")
+    return workspace
+
+
+_HIDDEN_TEXTS = ("PLACEHOLDER", "secret notes", "roadmap", "deep\n")
+
+
+@requires_posix
+@pytest.mark.parametrize("args", [{}, {"path": "."}, {"staged": True}, {"ref": "HEAD~1"}])
+def test_git_diff_hides_the_text_of_closed_and_secret_files(repository, args):
+    result = SafeExecutor(repository)._git_diff(**args)
+
+    assert result.ok, result.data
+    out = result.data["stdout"]
+    assert "diff --git" in out and "hidden by Kvist" in out
+    assert not [text for text in _HIDDEN_TEXTS if text in out], out
+
+
+@requires_posix
+@pytest.mark.parametrize("command", [
+    ["git", "log", "-p"],
+    ["git", "log", "-p", "--oneline", "--no-prefix"],
+    ["git", "log", "-p", "--graph", "--color=always"],
+    ["git", "log", "-p", "--word-diff"],
+    ["git", "show", "HEAD~1"],
+    ["git", "show", "HEAD", "--src-prefix=before/", "--dst-prefix=after/"],
+])
+def test_git_history_in_the_shell_hides_those_files_too(repository, command):
+    data = SafeExecutor(repository, approvals=AllowAllApprovals())._run_shell(command).data
+
+    out = data["stdout"]
+    assert "hidden by Kvist" in out, data
+    assert not [text for text in _HIDDEN_TEXTS if text in out], out
+    if command[:3] == ["git", "log", "-p"]:
+        assert "first commit" in out and "second commit" in out and "print(" in out
+
+
+@requires_posix
+def test_a_background_git_command_hides_them_as_well(repository):
+    executor = SafeExecutor(repository, approvals=AllowAllApprovals())
+
+    started = executor._run_shell(["git", "log", "-p"], background=True)
+    job = executor.jobs.get(started.data["job_id"])
+    assert job.done.wait(30)
+    out, _ = executor.jobs.read(job)
+
+    assert "hidden by Kvist" in out and "first commit" in out
+    assert not [text for text in _HIDDEN_TEXTS if text in out], out
+
+
+def test_a_combined_diff_and_a_rename_from_a_closed_file_are_hidden(workspace):
+    from kernel.sandbox.git_output import patch_redactor
+
+    redact = patch_redactor(["git", "show"], workspace, workspace, ([], []))
+    text = (
+        "commit 1234567\n\n    merge\n\n"
+        "diff --cc private/notes.txt\nindex 1..2\n--- a/private/notes.txt\n+++ b/private/notes.txt\n"
+        "@@@ -1 -1 +1 @@@\n- one\n -two\n++PLACEHOLDER\n\n"
+        "diff --git a/plans/q3.md b/public.md\nsimilarity index 90%\nrename from plans/q3.md\n"
+        "rename to public.md\n@@ -1 +1 @@\n-PLACEHOLDER\n+PLACEHOLDER\n"
+        "diff --git a/main.py b/main.py\n@@ -1 +1 @@\n-old\n+new\n"
+    )
+
+    out = redact(text)
+
+    assert "PLACEHOLDER" not in out
+    assert "diff --cc private/notes.txt\n" in out and "    merge\n" in out
+    assert out.endswith("diff --git a/main.py b/main.py\n@@ -1 +1 @@\n-old\n+new\n")
+    assert patch_redactor(["cat", "a.patch"], workspace, workspace, ([], [])) is None
+
+
+def test_the_journal_diff_leaves_out_closed_files(workspace):
+    executor = SafeExecutor(workspace, approvals=AllowAllApprovals())
+    (workspace / "KVIST-IGNORE.md").write_text("", encoding="utf-8")
+    executor._write_file("plans/q3.md", "PLACEHOLDER\n")
+    executor._write_file("main.py", "visible\n")
+    (workspace / "KVIST-IGNORE.md").write_text("plans\n", encoding="utf-8")
+
+    report = build_diff_report(workspace)
+
+    assert "+visible" in report and "PLACEHOLDER" not in report

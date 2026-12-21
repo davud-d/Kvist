@@ -63,6 +63,7 @@ from kernel.session.durable_json import (
     update_json_object,
     validate_storage_path,
 )
+from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
     count_workspace_inode_aliases,
@@ -750,6 +751,14 @@ def _entry_label(relative_path: str, entry: dict[str, Any]) -> str:
     return relative_path
 
 
+def _closed_by_person(workspace: Path, relative_path: str) -> bool:
+    """A diff shows contents, so a path in KVIST-IGNORE.md (or an unreadable list) leaves it out."""
+    try:
+        return is_ignored(workspace, relative_path)
+    except IgnoreFileError:
+        return True
+
+
 def _render_diff_sections(
     workspace: Path,
     baseline: dict[str, dict[str, Any]],
@@ -758,6 +767,8 @@ def _render_diff_sections(
     sections: list[str] = []
     for relative_path in sorted(baseline):
         if journal_path_violation(workspace, relative_path) is not None:
+            continue
+        if _closed_by_person(workspace, relative_path):
             continue
         entry = baseline[relative_path]
         before = resolve_text(workspace, entry.get("content")) or "" if entry.get("existed") else ""
