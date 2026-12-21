@@ -106,6 +106,8 @@ def _scope_text(scope: dict[str, Any], language: str) -> str:
         values = scope.get(key)
         if isinstance(values, list) and values:
             parts.append(", ".join(str(item) for item in values))
+    if scope.get("tiers"):
+        parts.append(f"{'уровни моделей' if language == 'ru' else 'model tiers'}: {', '.join(scope['tiers'])}")
     if "max_calls" in scope:
         parts.append(f"{'до' if language == 'ru' else 'up to'} {scope['max_calls']} "
                      f"{'запросов' if language == 'ru' else 'requests'}")

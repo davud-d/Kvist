@@ -688,3 +688,34 @@ def test_recovery_removes_a_temp_dir_the_registry_itself_registered(tmp_path, mo
 
     assert not path.exists()
     assert [item.stopped for item in report.outcomes] == [True]
+
+
+# --- a skill asking for more access during a task ----------------------------
+
+
+@pytest.mark.parametrize("capability, scope", [
+    ("network.internet", {"domains": "*"}),
+    ("models.call", {"tiers": "smart"}),
+    ("models.call", {"max_calls": "100"}),
+    ("network.internet", ["*"]),
+])
+def test_a_scope_the_dialog_could_not_show_is_not_even_asked_for(capability, scope):
+    from types import SimpleNamespace
+
+    from kernel.plugins.services import CoreServices, ServiceError
+
+    skill = SimpleNamespace(allows=lambda _name: False, denied_requests=set(), task_grants={}, host=None)
+    services = CoreServices.__new__(CoreServices)
+
+    with pytest.raises(ServiceError):
+        services._permissions_request(SimpleNamespace(skill=skill), {
+            "capability": capability, "reason": "to read the documentation", "scope": scope})
+
+    assert skill.task_grants == {}
+
+
+def test_the_model_tiers_a_skill_asks_for_are_shown():
+    from kernel.plugins.capabilities import describe
+
+    assert "fast, smart" in describe("models.call", {"tiers": ["fast", "smart"]}, "en")
+    assert "fast, smart" in describe("models.call", {"tiers": ["fast", "smart"]}, "ru")

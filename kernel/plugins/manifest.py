@@ -401,6 +401,15 @@ def _capability(item: Any, optional: bool) -> CapabilityRequest:
     if name not in CAPABILITIES:
         raise ManifestError(f"unknown capability {name!r}")
     scope = item.get("scope", {})
+    check_scope(name, scope)
+    reason = item.get("reason", "")
+    if not isinstance(reason, str) or len(reason) > 300:
+        raise ManifestError(f"capability {name} reason must be a string of at most 300 characters")
+    return CapabilityRequest(name=name, scope=scope, reason=reason.strip(), optional=optional)
+
+
+def check_scope(name: str, scope: Any) -> None:
+    """The shape a scope of capability ``name`` must have, in a manifest and in a request during a task."""
     if not isinstance(scope, dict) or set(scope) - CAPABILITIES[name].scope_keys:
         allowed = sorted(CAPABILITIES[name].scope_keys) or "none"
         raise ManifestError(f"capability {name} scope may only have: {allowed}")
@@ -410,10 +419,6 @@ def _capability(item: Any, optional: bool) -> CapabilityRequest:
                 raise ManifestError(f"capability {name} scope.{key} must be a list of strings")
         elif not (isinstance(entries, int) and not isinstance(entries, bool) and entries >= 0):
             raise ManifestError(f"capability {name} scope.{key} must be a non-negative integer")
-    reason = item.get("reason", "")
-    if not isinstance(reason, str) or len(reason) > 300:
-        raise ManifestError(f"capability {name} reason must be a string of at most 300 characters")
-    return CapabilityRequest(name=name, scope=scope, reason=reason.strip(), optional=optional)
 
 
 _SCREEN_MANAGERS = frozenset({"i3", "jwm"})

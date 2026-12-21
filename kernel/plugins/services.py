@@ -39,7 +39,7 @@ from kernel.plugins import capabilities as caps
 from kernel.plugins import host_actions
 from kernel.plugins.grants import Grant
 from kernel.plugins.host import RunnerHost, ServiceError
-from kernel.plugins.manifest import ToolDef
+from kernel.plugins.manifest import ManifestError, ToolDef, check_scope
 from kernel.plugins.recorder import RecorderError, Recording, find_recorder
 from kernel.plugins.registry import CatalogEntry
 from kernel.plugins.schema import SchemaError, check_schema, validate
@@ -1267,9 +1267,11 @@ class CoreServices:
         if capability not in caps.CAPABILITIES:
             raise _bad(f"unknown capability {capability}")
         reason = redact_text(_str(params, "reason", limit=500))
-        scope = params.get("scope") if isinstance(params.get("scope"), dict) else {}
-        if set(scope) - caps.CAPABILITIES[capability].scope_keys:
-            raise _bad(f"{capability} scope may only have {sorted(caps.CAPABILITIES[capability].scope_keys)}")
+        scope = {} if params.get("scope") is None else params["scope"]
+        try:
+            check_scope(capability, scope)
+        except ManifestError as error:
+            raise _bad(str(error)) from None
         key = f"{capability}:{json.dumps(scope, sort_keys=True)}"
         if call.skill.allows(capability) and not scope:
             return {"granted": True, "status": "already_granted"}
