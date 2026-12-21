@@ -455,6 +455,7 @@ def _parse_verdicts(reply: str, count: int) -> list[Verdict]:
     if not isinstance(decisions, list):
         return [unclear] * count
     verdicts = [unclear] * count
+    said: dict[int, set[str]] = {}
     for item in decisions:
         if not isinstance(item, dict):
             continue
@@ -462,6 +463,10 @@ def _parse_verdicts(reply: str, count: int) -> list[Verdict]:
         if not isinstance(index, int) or not 0 <= index < count or decision not in _VERDICTS:
             continue
         reason = item.get("reason")
+        said.setdefault(index, set()).add(decision)
+        if len(said[index]) > 1:
+            verdicts[index] = Verdict("unsure", "the classifier gave two different verdicts")
+            continue
         verdicts[index] = Verdict(decision, reason.strip() if isinstance(reason, str) else "")
     return verdicts
 

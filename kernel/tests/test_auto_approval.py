@@ -1381,6 +1381,23 @@ def test_a_late_allow_in_a_new_process_covers_only_what_the_shown_text_pins_down
     assert gate.confirm_command(escape, "r") is False
 
 
+@pytest.mark.parametrize("given", [("deny", "allow"), ("allow", "deny"), ("allow", "unsure"), ("allow", "deny", "allow")])
+def test_two_different_verdicts_for_one_question_count_as_unsure(given):
+    reply = json.dumps({"decisions": [{"id": 0, "verdict": verdict} for verdict in given]})
+    gate, person, _ = gate_with(reply, Person(answer=False))
+
+    assert gate.confirm_command(["make", "all"], "r") is False
+    assert [entry[1] for entry in person.asked] == [["make", "all"]]
+
+
+def test_a_verdict_said_twice_still_holds():
+    reply = json.dumps({"decisions": [{"id": 0, "verdict": "allow"}, {"id": 0, "verdict": "allow"}]})
+    gate, person, _ = gate_with(reply)
+
+    assert gate.confirm_command(["make", "all"], "r") is True
+    assert person.asked == []
+
+
 def test_an_approved_goal_is_words_and_a_command_line():
     from kernel.protocol.approved_goal import unpack_approval
 
