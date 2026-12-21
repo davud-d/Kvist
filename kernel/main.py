@@ -5174,7 +5174,10 @@ def _stdio_commit_message(ctx: CommandContext) -> CommandResult:
             ),
         )
 
-    files = drop_protected_files(split_unified_diff(str(data.get("stdout") or "")))
+    try:
+        files = drop_protected_files(split_unified_diff(str(data.get("stdout") or "")), executor.workspace)
+    except CommitMessageError as error:
+        return CommandResult(False, sanitize_display_text(str(error)))
     if not files:
         return CommandResult(
             False,

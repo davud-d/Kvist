@@ -96,7 +96,7 @@ from kernel.protocol.parser import (
     plan_step_for_calls,
 )
 from kernel.protocol.protocol import Action, AgentCommand, ModelResponse, ToolCallRequest
-from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
+from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text, redact_text, redact_value
 from kernel.sandbox.terminal_rules import chain_line, split_chain
 from kernel.agent import aside, image_generation, trajectory
 from kernel.agent.feminine import feminine
@@ -2143,7 +2143,7 @@ def register_feedback(
                 "that does not involve .env files."
             )
         elif terminal_not_found:
-            service_name = _extract_service_name_from_not_found(error_text)
+            service_name = quote_outside_text(_extract_service_name_from_not_found(error_text))
             # Treat not-found as valid verification — the command DID answer the question
             self._state.consecutive_errors = 0
             self._push_unique(
@@ -2157,9 +2157,10 @@ def register_feedback(
                 "or repair request, decide what remains to do from the user's goal."
             )
         else:
+            # The error itself is anyone's text (a command's output, a server's answer): it stays in the
+            # call's result, quoted as untrusted, and is never repeated as an instruction.
             self._state.pending_instruction = (
-                "The previous action failed. "
-                f"normalized_error: {error_text}. Do not repeat the same step without a new idea."
+                "The previous action failed; its result says why. Do not repeat the same step without a new idea."
             )
 
     self._update_progress(command, ok)
@@ -2572,7 +2573,7 @@ def _ask_for_report_after_errors(self) -> None:
     if _REPORT_AFTER_ERRORS in pending:
         return
     note = (
-        f"{self._state.consecutive_errors} {_REPORT_AFTER_ERRORS} (last: {_summarize_recent_errors(self)}). "
+        f"{self._state.consecutive_errors} {_REPORT_AFTER_ERRORS}; their results say why. "
         "Stop trying further actions: your next response is your answer to the person — what you did, what "
         "failed or was declined and why, what stays undone, and what you need from them. Another action that "
         "fails stops the run here, and the person is left without your answer."

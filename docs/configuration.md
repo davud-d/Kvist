@@ -327,7 +327,9 @@ that exists, so it closes nothing. Absolute paths, `..` and globs are not suppor
 
 A closed path cannot be read, changed, appended to, replaced in or deleted by the file tools, does not
 appear in `list_dir`, `list_tree`, `find_files`, `search_code` or the `@file:` menu, and is refused as
-an argument of any shell command. Inside the sandbox it is masked like a secret file: code that builds
+an argument of any shell command. The IDE features apply it too: there is no inline completion in a
+closed file, its signatures are not sent as context for a file that imports it, and a commit message is
+written without its diff. Inside the sandbox it is masked like a secret file: code that builds
 the path at run time reads a short "hidden by Kvist" note instead of the content, and a hardlink of a
 closed file under another name is masked too. The list file is closed in the same way, with two exceptions that
 can only close more: the agent may append lines to it with `append_file` (when you ask it never to touch a file),

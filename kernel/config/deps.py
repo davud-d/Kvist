@@ -10,6 +10,18 @@ except ModuleNotFoundError:
     tomllib = None  # type: ignore[assignment]
 
 
+# The result is printed in the runtime's own part of the prompt, and the files are whatever the repository holds:
+# only what has the form of a package name and of a version constraint gets through.
+_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]*", re.IGNORECASE)
+_CLAUSE = r"(?:===|==|!=|<=|>=|~=|<|>|\^|~|=)?[ \t]*v?(?:\*|[0-9][A-Za-z0-9.*+!_-]*)"
+_SPEC_RE = re.compile(rf"{_CLAUSE}(?:(?:[ \t]*(?:,|\|\|?)[ \t]*|[ \t]+){_CLAUSE})*,?")
+_MAX_LENGTH = 100
+
+
+def _well_formed(pattern: re.Pattern[str], text: str) -> bool:
+    return len(text) <= _MAX_LENGTH and pattern.fullmatch(text) is not None
+
+
 def detect_dependency_versions(workspace: Path) -> dict[str, str]:
     versions: dict[str, str] = {}
 
@@ -21,7 +33,7 @@ def detect_dependency_versions(workspace: Path) -> dict[str, str]:
     ):
         try:
             for name, version in parser().items():
-                if name and version:
+                if _well_formed(_NAME_RE, name) and _well_formed(_SPEC_RE, version):
                     versions[name] = version
         except Exception:
             continue

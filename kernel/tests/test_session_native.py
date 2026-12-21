@@ -1150,3 +1150,12 @@ def test_a_session_python_wrote_with_a_sidecar_is_read_the_same_by_the_native_pr
     item = python_answer["session_items"][0]
     assert item["session_history"] == agent._session_history and item["has_checkpoint"]
     assert normalized(native_answer) == normalized(python_answer)
+
+
+def test_an_argument_list_is_redacted_identically(tmp_path, binary):
+    commands = [
+        ["mysql", "--password", "madeUpValue-Qx9"], ["x", "--token", "", "-api_key", "v", "--secret"],
+        ["password", "policy", "-u", "ann:pw", "--COOKIE", "a=b c", "--token", "--password", "v", "--kéy-token", "v"],
+        ["--token", 5, ["--auth-token", "v"]],
+    ]
+    assert_redacted_like_python(tmp_path, binary, [{"goal": command} for command in commands])

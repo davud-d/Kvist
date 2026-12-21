@@ -1080,3 +1080,79 @@ def test_a_repository_whose_config_cannot_be_located_is_refused(tmp_path):
         worktrees._refuse_repository_helpers(tmp_path, ("add",))
 
     assert_bilingual(str(refused.value))
+
+
+# ------------------------------------------------------------------ what a run must not take or trust
+
+def test_untracked_secret_files_stay_out_of_every_commit_and_accept_leaves_them_alone(repo):
+    (repo / "keys").mkdir()
+    secrets = {".env": "PLACEHOLDER=env\n", "keys/id_rsa": "placeholder key\n"}
+    for name, text in secrets.items():
+        (repo / name).write_text(text, encoding="utf-8")
+    (repo / "note.txt").write_text("untracked work\n", encoding="utf-8")
+
+    run = worktrees.create_run(repo, "run1", ["one", "two"])
+
+    def edit(workspace: Path) -> None:
+        assert (workspace / "note.txt").is_file()
+        assert not (workspace / ".env").exists() and not (workspace / "keys" / "id_rsa").exists()
+        replace_line(workspace / "a.txt", 1, "changed")
+        (workspace / ".env").write_text("written by the executor\n", encoding="utf-8")
+
+    finished(run, "one", edit)
+
+    in_commits = git(repo, "log", "--branches", "--name-only", "--format=")
+    assert ".env" not in in_commits and "id_rsa" not in in_commits and "note.txt" in in_commits
+    assert [change.path for change in worktrees.summary(run, "one").files] == ["a.txt"]
+    assert ".env" not in worktrees.full_diff(run, "one")
+    accepted = worktrees.accept(run, "one", "take one")
+    assert accepted.accepted and not accepted.conflict_paths
+    assert {name: (repo / name).read_text(encoding="utf-8") for name in secrets} == secrets
+    assert "?? .env" in git(repo, "status", "--porcelain")
+
+
+def test_discard_leaves_untracked_secret_files_alone(repo):
+    (repo / ".env").write_text("PLACEHOLDER=env\n", encoding="utf-8")
+    run = worktrees.create_run(repo, "run1", ["one"])
+
+    worktrees.discard(run)
+
+    assert (repo / ".env").read_text(encoding="utf-8") == "PLACEHOLDER=env\n"
+
+
+@pytest.mark.parametrize("change", [
+    {"run_id": "other"}, {"run_id": "../.."}, {"workspace_rel": "../outside"}, {"workspace_rel": "/tmp"},
+    {"head": "--output=x"}, {"snapshot": "main"}, {"accepted_commit": "HEAD~1"},
+    {"executors": [{"id": "../../..", "status": "ready", "result": None}]},
+    {"executors": [{"id": "/tmp/x", "status": "ready", "result": None}]},
+    {"executors": [{"id": "one", "status": "done", "result": "--all"}]},
+])
+def test_a_run_file_with_foreign_values_is_refused(repo, change):
+    run = worktrees.create_run(repo, "run1", ["one"])
+    run_file = run.run_dir / worktrees.RUN_FILE
+    data = json.loads(run_file.read_text(encoding="utf-8"))
+    run_file.write_text(json.dumps({**data, **change}), encoding="utf-8")
+
+    with pytest.raises(BestOfRefused):
+        worktrees.load_run(repo, "run1")
+    assert worktrees.recover(repo) == []
+
+
+@pytest.mark.parametrize("ignore_file", [".gitignore", ".git/info/exclude"])
+def test_every_executor_gets_the_persons_ignore_list_even_when_git_ignores_it(repo, ignore_file):
+    with (repo / ignore_file).open("a", encoding="utf-8") as handle:
+        handle.write("KVIST-IGNORE.md\n")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+
+    run = worktrees.create_run(repo / "sub", "run1", ["one", "two"])
+
+    for executor_id in ("one", "two"):
+        copy = worktrees.executor_workspace(run, executor_id) / "KVIST-IGNORE.md"
+        assert copy.read_text(encoding="utf-8") == "private.txt\n"
+    finished(run, "one", lambda workspace: (workspace / "new.txt").write_text("x\n", encoding="utf-8"))
+    assert [change.path for change in worktrees.summary(run, "one").files] == ["sub/new.txt"]
+
+    if ignore_file == ".gitignore":  # an executor that stops ignoring the copy does not make it its work
+        finished(run, "two", lambda workspace: (workspace.parent / ignore_file).write_text("", encoding="utf-8"))
+        assert [change.path for change in worktrees.summary(run, "two").files] == [ignore_file]

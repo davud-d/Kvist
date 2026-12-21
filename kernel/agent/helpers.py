@@ -36,7 +36,7 @@ from typing import Any
 
 from kernel.agent.agent_tools import HelperError
 from kernel.context.context_meter import context_usage
-from kernel.sandbox.redaction import GrowingTextRedaction, redact_text
+from kernel.sandbox.redaction import GrowingTextRedaction, quote_outside_text, redact_text
 from kernel.agent.task_control import TaskControl
 
 MAX_ACTIVE_HELPERS = 10
@@ -478,7 +478,7 @@ class HelperManager:
         notice = {"agent_id": helper.agent_id, "event": event, "state": helper.state, "at": time.time()}
         if event in (DONE, FAILED, STOPPED):
             text = helper.result or helper.error
-            notice["summary"] = redact_text(text)[:NOTICE_CHARS]
+            notice["summary"] = quote_outside_text(redact_text(text))[:NOTICE_CHARS]
         with self._cond:
             self._events.append(notice)
             self._cond.notify_all()

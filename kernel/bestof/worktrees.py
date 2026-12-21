@@ -7,7 +7,7 @@ Layout, all under the repository root that contains the workspace::
     .kvist/bestof/<run_id>/<executor_id>/    the executor's worktree, branch kvist/bestof/<run_id>/<executor_id>
 
 Every executor starts from a snapshot commit S (HEAD plus the user's uncommitted and untracked work, without
-``.kvist``) that is built in a temporary index, so the user's index and files are never touched before accept().
+``.kvist`` and untracked secret files) that is built in a temporary index, so the user's index and files are never touched before accept().
 Accepting replays the winner's change S..W on top of the user's *current* HEAD as one new commit and then syncs only
 the files of that change, which keeps the user's other uncommitted edits uncommitted.
 
@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
+from kernel.sandbox.ignore_file import IGNORE_FILE_NAME
+from kernel.sandbox.secret_paths import is_secret_path
 from kernel.sandbox.terminal_git import git_config_keys
 
 _logger = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ _EXCLUDE_KVIST = ":(exclude,glob)**/.kvist/**"
 _EXCLUDE_RUN_ARTIFACTS = (":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/.pytest_cache/**")
 _SERVICE_FILES = ("KVIST.md", "KVIST-CHAT.md")
 _ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40,64}")
 # Variables that move the repository or change what a pathspec means; each call that needs one sets it itself.
 _INHERITED_GIT_STATE = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
@@ -498,7 +501,7 @@ def _read_run(run_file: Path, repo_root: Path) -> RunInfo:
         executors = {
             item["id"]: ExecutorInfo(item["id"], item["status"], item["result"]) for item in data["executors"]
         }
-        return RunInfo(
+        run = RunInfo(
             run_id=data["run_id"],
             repo_root=repo_root,
             workspace_rel=Path(data["workspace_rel"]),
@@ -512,11 +515,29 @@ def _read_run(run_file: Path, repo_root: Path) -> RunInfo:
             executors=executors,
             accepted_commit=data["accepted_commit"],
         )
+        _check_run(run, run_file.parent.name)
+        return run
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise BestOfRefused(_both(
             f"The best-of state in {run_file} cannot be read: {error}",
             f"Состояние best-of в {run_file} не читается: {error}",
         )) from error
+
+
+def _check_run(run: RunInfo, folder_name: str) -> None:
+    """Raise ValueError unless run.json holds what Kvist writes: its values name folders to delete and git arguments."""
+    _check_id(run.run_id)
+    if run.run_id != folder_name:
+        raise ValueError(f"run_id {run.run_id!r} is not the name of the run's folder")
+    for executor_id in run.executors:
+        _check_id(executor_id)
+    results = [info.result for info in run.executors.values()]
+    commits = [run.head, run.snapshot, *(value for value in (*results, run.accepted_commit) if value is not None)]
+    for commit in commits:
+        if not _COMMIT_PATTERN.fullmatch(commit):
+            raise ValueError(f"{commit!r} is not a commit id")
+    if run.workspace_rel.anchor or ".." in run.workspace_rel.parts:
+        raise ValueError(f"workspace_rel {str(run.workspace_rel)!r} leads out of the repository")
 
 
 def load_run(workspace: Path, run_id: str) -> RunInfo:
@@ -552,11 +573,23 @@ def _service_commit(cwd: Path, tree: str, parent: str, message: str) -> str:
     return _out(cwd, "commit-tree", tree, "-p", parent, "-m", message, env=_SERVICE_IDENTITY)
 
 
+def _stage_all(cwd: Path, repo_root: Path, *excluded: str, env: dict[str, str] | None = None) -> None:
+    """`git add -A` of everything but Kvist's folder, `excluded` and the person's untracked secret files.
+
+    Staging a file writes it into the repository for good, so a key that was never committed must not be staged:
+    not into the snapshot, and not into a result, where an executor's own file of that name would replace it.
+    """
+    untracked = _paths(_git(repo_root, "ls-files", "--others", "--exclude-standard", "-z").stdout)
+    secrets = [f":(exclude,literal){path}" for path in untracked if is_secret_path(Path(path))]
+    specs = [".", _EXCLUDE_KVIST, *excluded, *secrets]
+    _git(cwd, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=_nul_joined(specs))
+
+
 def _make_snapshot(repo_root: Path, head: str) -> str:
     with tempfile.TemporaryDirectory(prefix="kvist-bestof-") as folder:
         env = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         _git(repo_root, "read-tree", head, env=env)
-        _git(repo_root, "add", "-A", "--", ".", _EXCLUDE_KVIST, env=env)
+        _stage_all(repo_root, repo_root, env=env)
         tree = _out(repo_root, "write-tree", env=env)
     return _service_commit(repo_root, tree, head, "Kvist best-of snapshot")
 
@@ -586,6 +619,13 @@ def _hide_from_git(bestof_dir: Path) -> None:
         ignore.write_text("*\n", encoding="utf-8")
 
 
+def _copy_ignore_list(workspace: Path, copy_in: Path) -> None:
+    """The snapshot lacks a list git ignores, and an executor without it would work on what the person closed."""
+    source = workspace / IGNORE_FILE_NAME
+    if os.path.lexists(source) and not os.path.lexists(copy_in / IGNORE_FILE_NAME):
+        shutil.copyfile(source, copy_in / IGNORE_FILE_NAME)
+
+
 def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> RunInfo:
     """Snapshot the user's work, give every executor a worktree and branch started from it, and write run.json."""
     _check_id(run_id)
@@ -613,6 +653,7 @@ def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> Run
                 _git(start.repo_root, "worktree", "add", "-b", run.executor_branch(executor_id),
                      str(run.worktree(executor_id)), run.snapshot)
                 executor_workspace(run, executor_id).mkdir(parents=True, exist_ok=True)
+                _copy_ignore_list(Path(workspace), executor_workspace(run, executor_id))
             _write_run(run)
             created = True
         finally:
@@ -662,7 +703,11 @@ def record_result(run: RunInfo, executor_id: str) -> str:
             f"The worktree of executor {executor_id} is gone", f"Worktree исполнителя {executor_id} пропал",
         ))
     branch = run.executor_branch(executor_id)
-    _git(worktree, "add", "-A", "--", ".", _EXCLUDE_KVIST, *_result_pathspecs(run))
+    _stage_all(worktree, run.repo_root, *_result_pathspecs(run))
+    # The copy of the ignore list is not the executor's work, even once an edit of .gitignore lets git see it.
+    # Not an exclude pathspec: git add fails when one names an ignored file.
+    copied = (run.workspace_rel / IGNORE_FILE_NAME).as_posix()
+    _git(worktree, "reset", "-q", "HEAD", "--", f":(literal){copied}")
     tree = _out(worktree, "write-tree")
     tip = _out(worktree, "rev-parse", "HEAD")
     result = _service_commit(worktree, tree, tip, f"Kvist best-of result of {executor_id}")
