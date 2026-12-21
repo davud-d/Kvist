@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import shutil
+import subprocess
 from types import SimpleNamespace as NS
 
 import pytest
@@ -396,3 +398,41 @@ def test_client_video_read_helpers_probe_and_slice_real_mp4(tmp_path):
     assert read_out["execution"] == "client"
     assert read_out["output"]["frames"][0]["image_url"].startswith("data:image/jpeg;base64,")
     assert read_out["output"]["audio"]["audio_url"].startswith("data:audio/wav;base64,")
+
+
+_needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg")
+
+
+def _make_sample(path, *args):
+    sources = ["-f", "lavfi", "-i", "sine=duration=0.5:sample_rate=48000"]
+    if path.suffix in media.VIDEO_SUFFIXES:
+        sources = ["-f", "lavfi", "-i", "testsrc=duration=0.5:size=128x96:rate=25", *sources]
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *sources, *args, str(path)],
+                   check=True, capture_output=True, timeout=60)
+
+
+@_needs_ffmpeg
+def test_every_accepted_suffix_is_still_read(tmp_path):
+    for suffix in sorted(media.AUDIO_SUFFIXES):
+        sample = tmp_path / f"sound{suffix}"
+        _make_sample(sample, *(["-f", "webm"] if suffix == ".weba" else []))
+        assert media._transcode_audio_to_wav(sample), suffix
+    for suffix in sorted(media.VIDEO_SUFFIXES):
+        sample = tmp_path / f"clip{suffix}"
+        _make_sample(sample)
+        assert media._probe_video_metadata(sample)["width"] == 128, suffix
+        assert media._extract_video_frames(sample, 0.0, 0.5, 2.0, None, None), suffix
+
+
+@_needs_ffmpeg
+def test_a_playlist_under_a_media_name_is_not_followed(tmp_path):
+    _make_sample(tmp_path / "other.mp4")
+    for name in ("clip.mp4", "sound.ogg"):
+        (tmp_path / name).write_text("ffconcat version 1.0\nfile other.mp4\n", encoding="utf-8")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        media._probe_video_metadata(tmp_path / "clip.mp4")
+    with pytest.raises(subprocess.CalledProcessError):
+        media._extract_video_frames(tmp_path / "clip.mp4", 0.0, 0.5, 2.0, None, None)
+    assert media._extract_video_audio(tmp_path / "clip.mp4", 0.0, 0.5) is None
+    assert media._transcode_audio_to_wav(tmp_path / "sound.ogg") is None
