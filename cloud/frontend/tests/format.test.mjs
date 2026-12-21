@@ -116,3 +116,14 @@ test("the task screen shows work time: wallet seconds divided by the model's coe
   assert.equal(workSeconds(3000, undefined), 3000);
   assert.equal(workSeconds(3000, 0), 3000);
 });
+
+test("after the consent boxes the person goes where sign-in was taking them, only inside this site", async () => {
+  const { nextPath } = await import("../src/js/format.js");
+  assert.equal(nextPath("?next=%2Fworkspace%2F%3Ftask%3D7"), "/workspace/?task=7");
+  assert.equal(nextPath("?next=/dashboard"), "/dashboard");
+  assert.equal(nextPath(""), "/workspace/");
+  assert.equal(nextPath("?next=https://evil.example/"), "/workspace/");
+  assert.equal(nextPath("?next=//evil.example/"), "/workspace/");
+  assert.equal(nextPath("?next=/\\evil.example"), "/workspace/");
+  assert.equal(nextPath("?next=/a%0Ab"), "/workspace/");
+});

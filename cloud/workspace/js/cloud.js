@@ -429,6 +429,8 @@ export async function loadAccount() {
   if (providers) account.providers = providers;
   await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands(), refreshModels()]);
   account.regionSwitch = regionSwitch(account.key);
+  // Shown in this visit; the server stops reporting it from now on, so the next visit does not repeat it.
+  if (account.regionSwitch) api("/api/model/switch-seen", { method: "POST" }).catch(() => {});
   account.ready = true;
   loaded();
   changed();

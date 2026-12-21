@@ -113,5 +113,15 @@ export function diffLines(patch) {
 /** The plans page is for a person with no plan and for one on a trial (who may buy Start, Pro or Max any time). */
 export const plansOpen = (subscription) => ["none", "trialing"].includes(subscription?.status);
 
+/**
+ * Where to go after the consent boxes or a plan: the `next` the server put in the address (sign-in keeps where the
+ * person was going), only a path of this site; anything else, or nothing, is the workspace.
+ */
+export function nextPath(search) {
+  const next = new URLSearchParams(search || "").get("next") || "";
+  const local = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !/[\u0000-\u001f]/.test(next);
+  return local ? next : "/workspace/";
+}
+
 /** Work seconds behind wallet seconds: one second of work costs `coef` wallet seconds on the account's model. */
 export const workSeconds = (walletSeconds, coef) => (Number(walletSeconds) || 0) / (coef > 0 ? coef : 1);

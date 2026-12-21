@@ -6,7 +6,7 @@ import { api } from "../api.js";
 import { fromBoot } from "../boot.js";
 import { h, replace, skeleton } from "../dom.js";
 import { t } from "../i18n.js";
-import { plansOpen } from "../format.js";
+import { nextPath, plansOpen } from "../format.js";
 import { workHours } from "../../work.mjs";
 import { errorBox, liveRegion, manualAccessBox } from "../ui.js";
 
@@ -41,7 +41,7 @@ export async function startScreen(root, { me }) {
   ]);
   if (!plansOpen(subscription)) {
     // A full load: the workspace is its own page, not a screen of this app.
-    location.replace("/workspace/");
+    location.replace(nextPath(location.search));
     return null;
   }
   const status = liveRegion();
@@ -54,7 +54,7 @@ export async function startScreen(root, { me }) {
       action,
       status));
 
-  const done = () => location.replace("/workspace/");
+  const done = () => location.replace(nextPath(location.search));
   const fail = (error) => replace(action, errorBox(error, () => location.reload()));
 
   if (!config.enabled && subscription.status === "none" && me?.google && (me.preview || me.full_trial)) {
