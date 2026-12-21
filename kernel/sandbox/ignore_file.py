@@ -159,6 +159,15 @@ def is_ignored(workspace: Path, path: str | Path) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_nlink > 1 and (info.st_dev, info.st_ino) in listing.inodes
 
 
+def is_list_file(workspace: Path, path: str | Path) -> bool:
+    """True when ``path`` names the list file itself, spelled exactly and not through a symlink.
+
+    The one path the file tools may still add to: appending only closes more, and a list that does not
+    exist yet may be created. A case variant or a symlinked list stays an ordinary closed path.
+    """
+    return _relative_parts(workspace, path) == IGNORE_FILE_NAME and not (workspace / IGNORE_FILE_NAME).is_symlink()
+
+
 def has_ignore_file(workspace: Path) -> bool:
     """True when the workspace has the list file, so the sandbox mask has a list to apply."""
     try:

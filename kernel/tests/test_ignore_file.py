@@ -128,11 +128,19 @@ def test_file_tools_refuse_to_read_a_closed_path(workspace, path):
 def test_file_tools_refuse_to_change_a_closed_path(workspace):
     executor = SafeExecutor(workspace)
 
-    for path in ("private/notes.txt", "vault/new.txt", "KVIST-IGNORE.md"):
+    for path in ("private/notes.txt", "vault/new.txt"):
         with pytest.raises(ExecutorError, match="closed this path"):
             executor._write_file(path, "x")
         with pytest.raises(ExecutorError, match="closed this path"):
             executor._append_file(path, "x")
+    with pytest.raises(ExecutorError, match="never overwritten"):
+        executor._write_file("KVIST-IGNORE.md", "x")
+    with pytest.raises(ExecutorError, match="closed this path"):
+        executor._replace_in_file("KVIST-IGNORE.md", "vault", "")
+    with pytest.raises(ExecutorError, match="closed this path"):
+        executor._delete_file("KVIST-IGNORE.md")
+    with pytest.raises(ExecutorError, match="closed this path"):
+        executor._read_file("KVIST-IGNORE.md")
     with pytest.raises(ExecutorError, match="closed this path"):
         executor._replace_in_file("private/notes.txt", "secret", "public")
     with pytest.raises(ExecutorError, match="closed this path"):
@@ -142,12 +150,69 @@ def test_file_tools_refuse_to_change_a_closed_path(workspace):
     assert not (workspace / "vault" / "new.txt").exists()
 
 
-def test_the_list_file_cannot_be_created_either(tmp_path, monkeypatch):
+def test_the_list_is_created_when_there_is_none_and_never_overwritten(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
     executor = SafeExecutor(tmp_path)
 
+    executor._write_file("KVIST-IGNORE.md", "main.py\n")
+
+    assert (tmp_path / "KVIST-IGNORE.md").read_text(encoding="utf-8") == "main.py\n"
+    assert is_ignored(tmp_path.resolve(), "main.py")
+    with pytest.raises(ExecutorError, match="never overwritten"):
+        executor._write_file("KVIST-IGNORE.md", "")
+
+
+def test_appending_closes_one_more_path_and_opens_nothing(workspace):
+    executor = SafeExecutor(workspace)
+
+    executor._append_file("KVIST-IGNORE.md", "main.py\n")
+
+    assert (workspace / "KVIST-IGNORE.md").read_text(encoding="utf-8") == LIST + "main.py\n"
+    assert is_ignored(workspace, "main.py") and is_ignored(workspace, "vault")
     with pytest.raises(ExecutorError, match="closed this path"):
-        executor._write_file("KVIST-IGNORE.md", "main.py\n")
+        executor._read_file("main.py")
+
+
+def test_an_append_does_not_show_the_model_the_list(workspace):
+    executor = SafeExecutor(workspace)
+
+    result = executor._append_file("KVIST-IGNORE.md", "main.py\n")
+
+    assert result.patch is None
+    assert "private/notes.txt" not in str(result.data)
+
+
+def test_an_append_never_glues_onto_the_last_line(workspace):
+    (workspace / "KVIST-IGNORE.md").write_text("private/notes.txt", encoding="utf-8")
+    executor = SafeExecutor(workspace)
+
+    executor._append_file("KVIST-IGNORE.md", "main.py\n")
+
+    assert is_ignored(workspace, "private/notes.txt") and is_ignored(workspace, "main.py")
+
+
+def test_appending_creates_a_missing_list(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    executor = SafeExecutor(tmp_path)
+
+    executor._append_file("KVIST-IGNORE.md", "main.py\n")
+
+    assert is_ignored(tmp_path.resolve(), "main.py")
+
+
+@requires_posix
+def test_a_symlinked_or_case_varied_list_is_not_appended_to(workspace, tmp_path_factory):
+    other = workspace / "other.txt"
+    other.write_text("plain\n", encoding="utf-8")
+    (workspace / "KVIST-IGNORE.md").unlink()
+    (workspace / "KVIST-IGNORE.md").symlink_to(other)
+    executor = SafeExecutor(workspace)
+
+    with pytest.raises(ExecutorError, match="closed this path"):
+        executor._append_file("KVIST-IGNORE.md", "x\n")
+    with pytest.raises(ExecutorError, match="closed this path"):
+        executor._append_file("kvist-ignore.md", "x\n")
+    assert other.read_text(encoding="utf-8") == "plain\n"
 
 
 def test_deleting_a_folder_that_holds_a_closed_file_is_refused(workspace):

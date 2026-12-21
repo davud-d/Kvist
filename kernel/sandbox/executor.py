@@ -56,7 +56,7 @@ from kernel.config.env_utils import read_float_env, read_int_env
 from kernel.config.system_workspace import is_system_workspace_project
 from kernel.protocol.protocol import AgentCommand
 from kernel.session.native import bundled_session_binary
-from kernel.sandbox.ignore_file import DENIED_MESSAGE, IgnoreFileError, is_ignored
+from kernel.sandbox.ignore_file import DENIED_MESSAGE, IGNORE_FILE_NAME, IgnoreFileError, is_ignored, is_list_file
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
     count_workspace_inode_aliases,
@@ -872,7 +872,7 @@ class SafeExecutor:
             parts.append(f"exception={type(error).__name__}: {error}")
         return ", ".join(parts)
 
-    def _resolve_path(self, user_path: str | None) -> Path:
+    def _resolve_path(self, user_path: str | None, *, closing: bool = False) -> Path:
         user_path = self._normalize_user_path(user_path)
         if not isinstance(user_path, str):
             raise ExecutorError("Path must be a string")
@@ -914,8 +914,9 @@ class SafeExecutor:
                     ) from error
 
         self._guard_internal_agent_path(user_path, candidate)
-        self._check_ignored(user_path)
-        self._check_ignored(candidate)
+        if not closing:
+            self._check_ignored(user_path)
+            self._check_ignored(candidate)
         self._reject_unsafe_hardlink(candidate)
 
         return candidate
@@ -1075,7 +1076,7 @@ class SafeExecutor:
             ) from error
         return target
 
-    def _canonical_read_target(self, target: Path, *, archive: bool = False) -> Path:
+    def _canonical_read_target(self, target: Path, *, archive: bool = False, closing: bool = False) -> Path:
         """Read-sink resolution that also accepts the configured read roots.
 
         ``archive`` is passed only by a read_file of a compaction archive; see ``_compaction_archive_file``.
@@ -1092,7 +1093,7 @@ class SafeExecutor:
                 "Access outside workspace is forbidden while reading a file"
             )
         if boundary == self.workspace:
-            return self._canonical_workspace_read_target(target, archive=archive)
+            return self._canonical_workspace_read_target(target, archive=archive, closing=closing)
         self._check_env_file(canonical)
         if is_secret_path(canonical):
             raise ExecutorError(
@@ -1100,7 +1101,7 @@ class SafeExecutor:
             )
         return canonical
 
-    def _canonical_workspace_read_target(self, target: Path, *, archive: bool = False) -> Path:
+    def _canonical_workspace_read_target(self, target: Path, *, archive: bool = False, closing: bool = False) -> Path:
         """Resolve a discovered file again at the read sink and enforce guards.
 
         With ``archive`` a file inside ``.kvist/compact/`` passes the internal-directory rule; every
@@ -1120,8 +1121,8 @@ class SafeExecutor:
             ) from error
         if not (archive and self._is_compaction_archive(canonical)):
             self._guard_internal_agent_path(target, canonical)
-        self._check_env_file(target)
-        self._check_env_file(canonical)
+        self._check_env_file(target, closing=closing)
+        self._check_env_file(canonical, closing=closing)
         self._reject_unsafe_hardlink(canonical)
         return canonical
 
@@ -1319,9 +1320,13 @@ class SafeExecutor:
         except IgnoreFileError:
             return True
 
-    def _check_env_file(self, path: str | Path) -> None:
-        """Blocks any access to .env files and to what the person closed in KVIST-IGNORE.md."""
-        self._check_ignored(path)
+    def _check_env_file(self, path: str | Path, *, closing: bool = False) -> None:
+        """Blocks any access to .env files and to what the person closed in KVIST-IGNORE.md.
+
+        ``closing`` is set only for the list file itself, when the person's list is being added to.
+        """
+        if not closing:
+            self._check_ignored(path)
         if self._is_env_file_path(path):
             raise ExecutorError(
                 "\u26d4 SECURITY PROTOCOL VIOLATION: Attempted access to a .env file is forbidden. "
@@ -1329,12 +1334,12 @@ class SafeExecutor:
                 "If you need to update environment variables, ask the user to do it manually."
             )
 
-    def _guard_env_file_access(self, path: str, *, read_only: bool = False) -> Path:
-        self._check_env_file(path)
+    def _guard_env_file_access(self, path: str, *, read_only: bool = False, closing: bool = False) -> Path:
+        self._check_env_file(path, closing=closing)
         target = (
-            self._resolve_read_path(path) if read_only else self._resolve_path(path)
+            self._resolve_read_path(path) if read_only else self._resolve_path(path, closing=closing)
         )
-        self._check_env_file(target)
+        self._check_env_file(target, closing=closing)
         if not read_only:
             self._check_instruction_file_write(target)
             if not target.is_relative_to(self.workspace) and ".git" in (part.casefold() for part in target.parts):
@@ -1574,7 +1579,8 @@ class SafeExecutor:
 
     def _read_existing_text_for_diff(self, target: Path) -> str:
         try:
-            canonical = self._canonical_read_target(target)
+            # Only a caller that already passed its own guard gets here, so the list file is read for an append.
+            canonical = self._canonical_read_target(target, closing=is_list_file(self.workspace, target))
             # newline="" disables universal-newline translation: text mode
             # otherwise silently turns every "\r\n"/"\r" into "\n" on read, so
             # appending to or diffing against a CRLF file would rewrite its
@@ -1647,7 +1653,8 @@ class SafeExecutor:
                 targets.add(parent / ".git" / "index")
                 break
         with self._source_locks(targets):
-            if self._guard_env_file_access(path) != target:
+            # The caller's own guard already refused every change of the list file but adding to it.
+            if self._guard_env_file_access(path, closing=is_list_file(self.workspace, path)) != target:
                 raise self._stale_file(path)
             yield
 
@@ -2020,8 +2027,12 @@ class SafeExecutor:
         path = args.get("path")
         if not isinstance(path, str):
             return None
+        adds_to_list = is_list_file(self.workspace, path) and (
+            action_type == "append_file"
+            or (action_type == "write_file" and not os.path.lexists(self.workspace / IGNORE_FILE_NAME))
+        )
         try:
-            target = self._guard_env_file_access(path)
+            target = self._guard_env_file_access(path, closing=adds_to_list)
             existed = target.is_file()
             pre_text = self._read_existing_text_for_diff(target) if existed else None
             if action_type == "delete_file":
@@ -2212,7 +2223,13 @@ class SafeExecutor:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
             return self._write_scratch("write_file", path, scratch_target, content)
-        target = self._guard_env_file_access(path)
+        closing = is_list_file(self.workspace, path)
+        if closing and os.path.lexists(self.workspace / IGNORE_FILE_NAME):
+            raise ExecutorError(
+                f"{IGNORE_FILE_NAME} is the person's list of files closed to Kvist and is never overwritten. "
+                "To close one more file at the person's request, add a line with append_file."
+            )
+        target = self._guard_env_file_access(path, closing=closing)
         content_bytes = content.encode("utf-8")
         if len(content_bytes) > self.max_file_size_bytes:
             raise ExecutorError(
@@ -2255,11 +2272,21 @@ class SafeExecutor:
                 f"File is too large for the append operation ({size} bytes, limit {self.max_writable_file_bytes})"
             )
 
+    def _list_line_start(self, target: Path) -> str:
+        """A newline when the list does not end with one: the first appended path must not glue onto the last."""
+        if not target.is_file():
+            return ""
+        existing = self._read_existing_text_for_diff(target)
+        return "\n" if existing and not existing.endswith("\n") else ""
+
     def _append_file(self, path: str, content: str) -> ExecutionResult:
         scratch_target = self._scratch_target(path)
         if scratch_target is not None:
             return self._write_scratch("append_file", path, scratch_target, content)
-        target = self._guard_env_file_access(path)
+        closing = is_list_file(self.workspace, path)
+        target = self._guard_env_file_access(path, closing=closing)
+        if closing and content:
+            content = self._list_line_start(target) + content
         # Unattended appends compose with other appends. A displayed diff, however,
         # applies only to the version the person saw.
         previewed = self.write_approval_enabled and bool(content)
@@ -2297,7 +2324,8 @@ class SafeExecutor:
                 "lines_added": len(content.splitlines()),
                 "lines_removed": 0,
             },
-            patch=unified_patch(path, old_text if existed else None, updated_text),
+            # The model may not read the list, and a diff's context lines would show it.
+            patch=None if closing else unified_patch(path, old_text if existed else None, updated_text),
         )
 
     def _replace_in_file(

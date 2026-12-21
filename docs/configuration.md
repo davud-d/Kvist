@@ -329,8 +329,10 @@ A closed path cannot be read, changed, appended to, replaced in or deleted by th
 appear in `list_dir`, `list_tree`, `find_files`, `search_code` or the `@file:` menu, and is refused as
 an argument of any shell command. Inside the sandbox it is masked like a secret file: code that builds
 the path at run time reads a short "hidden by Kvist" note instead of the content, and a hardlink of a
-closed file under another name is masked too. The list file is closed in the same way, even when it does
-not exist yet, so the agent can neither edit nor create it. The list is read again on every access, so
+closed file under another name is masked too. The list file is closed in the same way, with two exceptions that
+can only close more: the agent may append lines to it with `append_file` (when you ask it never to touch a file),
+and may create it with `write_file` when there is none. It can never read, overwrite, edit or delete it, and
+an append does not show it the list back. The list is read again on every access, so
 an edit applies at once. If it exists and cannot be read, file access stays closed until it can.
 
 Without a sandbox (Windows, Linux without bubblewrap) only the argument check and the file tools apply,
