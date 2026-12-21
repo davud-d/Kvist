@@ -1468,3 +1468,50 @@ def test_parallel_fetches_of_one_host_ask_once_when_the_answer_is_always(tmp_pat
 
     assert results == [True, True, True]
     assert gate.asked == ["docs.example.org"]
+
+
+@pytest.mark.parametrize("path", [".git/config", ".git/hooks/post-commit", ".git/commondir", "sub/.GIT/config",
+                                  "tree/.git"])
+def test_file_tools_do_not_change_the_repositorys_own_git_files(tmp_path, monkeypatch, path):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    target = tmp_path / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    with pytest.raises(ExecutorError, match="Git"):
+        executor._write_file(path, "x\n")
+    with pytest.raises(ExecutorError, match="Git"):
+        executor.create_binary_file(path, b"x")
+    assert not target.exists()
+    target.write_text("kept\n", encoding="utf-8")
+    for change in (
+        lambda: executor._append_file(path, "x\n"),
+        lambda: executor._replace_in_file(path, "kept", "x"),
+        lambda: executor._delete_file(path),
+    ):
+        with pytest.raises(ExecutorError, match="Git"):
+            change()
+    assert target.read_text(encoding="utf-8") == "kept\n"
+    assert executor._read_file(path).ok
+
+
+def test_git_named_files_and_a_workspace_below_git_stay_writable(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    workspace = tmp_path / ".git" / "work"
+    workspace.mkdir(parents=True)
+    executor = SafeExecutor(workspace, approvals=AllowAllApprovals())
+
+    for path in (".gitignore", ".gitattributes", ".github/ci.yml", str(workspace / "a.txt")):
+        assert executor._write_file(path, "x\n").ok
+
+
+@requires_posix
+def test_a_link_into_git_is_not_written_through(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "meta").symlink_to(tmp_path / ".git")
+
+    with pytest.raises(ExecutorError, match="Git"):
+        executor._write_file("meta/config", "x\n")
+    assert not (tmp_path / ".git" / "config").exists()

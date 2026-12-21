@@ -1342,9 +1342,22 @@ class SafeExecutor:
         self._check_env_file(target, closing=closing)
         if not read_only:
             self._check_instruction_file_write(target)
-            if not target.is_relative_to(self.workspace) and ".git" in (part.casefold() for part in target.parts):
-                raise ExecutorError("Git's own files outside the workspace are not changed by file tools")
+            self._check_git_metadata_write(path, target)
         return target
+
+    def _check_git_metadata_write(self, path: str, target: Path) -> None:
+        """Hooks and config under ``.git`` run on the host and /revert does not restore them.
+
+        Only the part below the workspace counts, so a workspace that itself lies below a ``.git`` works;
+        the path as written is checked too, because it may be a link.
+        """
+        written = Path(self._normalize_user_path(path))
+        if written.is_absolute() and written.is_relative_to(self.workspace):
+            written = written.relative_to(self.workspace)
+        parts = [] if written.is_absolute() else list(written.parts)
+        parts += target.relative_to(self.workspace).parts if target.is_relative_to(self.workspace) else target.parts
+        if ".git" in (part.casefold() for part in parts):
+            raise ExecutorError("Git's own files are not changed by file tools")
 
     def _check_instruction_file_write(self, target: Path) -> None:
         # AGENTS.md is read by every agent on the project, some maybe working right now: Kvist
