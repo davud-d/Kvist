@@ -5,7 +5,7 @@
 
 import { fill, h, icon } from "../dom.js";
 import { counted, t } from "../i18n.js";
-import { DOCUMENT_ACCEPT, entriesFromDrop, entriesFromInput, LIMITS, MiB, planUpload, uploadAll } from "../upload.js";
+import { DOCUMENT_ACCEPT, entriesFromDrop, entriesFromInput, LIMITS, MiB, planUpload, refusedLine, uploadAll } from "../upload.js";
 import { toast } from "./toast.js";
 
 export const MAX_IMAGES = 8;
@@ -173,7 +173,7 @@ export function mountAttachments({ composer, field, foot, menus, onChange }) {
       h("button", { class: "thumb-remove", type: "button", title: t("remove photo"), "aria-label": t("remove photo"), onclick: () => set(images.filter((i) => i !== item)) }, icon("close", 12)))),
     ...docs.map((doc) => h("div", { class: "thumb doc" },
       icon(doc.folder ? "folder" : "file", 18),
-      h("span", { class: "doc-name" }, doc.name),
+      h("span", { class: "doc-name", title: doc.name }, doc.name),
       doc.folder ? h("span", { class: "dim" }, counted(doc.entries.length, ["файл", "файла", "файлов"], ["file", "files"])) : null,
       h("button", { class: "thumb-remove", type: "button", title: t("remove file"), "aria-label": t("remove file"), onclick: () => { docs = docs.filter((d) => d !== doc); paint(); onChange(); } }, icon("close", 12)))),
     status);
@@ -270,7 +270,7 @@ export function mountAttachments({ composer, field, foot, menus, onChange }) {
       toast(t(result.stopped), "error");
       return null;
     }
-    if (result.skipped.length) toast(t("upload skipped type").replace("{n}", result.skipped.length), "error");
+    if (result.refused.length) toast(refusedLine(result.refused), "error");
     docs = [];
     paint();
     return result.paths;

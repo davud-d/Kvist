@@ -8,6 +8,8 @@ export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
 /** Sign in, then come back to exactly this address (a session's link works after signing in). */
 export const loginUrl = () => `/auth/choose?next=${encodeURIComponent(location.pathname)}`;
+/** Where an account that has not ticked the two consent boxes goes: the account app shows them before anything else. */
+export const TERMS_URL = "/start";
 
 // -- pure helpers -------------------------------------------------------------------------
 
@@ -23,13 +25,24 @@ export function duration(seconds, language = lang.current) {
   return rest === 0 ? `${hours} ${h}` : `${hours} ${h} ${rest} ${m}`;
 }
 
+/** The seconds of work behind wallet seconds: one work second costs `coef` wallet seconds on the account's model. */
+export const workSeconds = (walletSeconds, sub) => (Number(walletSeconds) || 0) / (sub?.coef > 0 ? sub.coef : 1);
+
+/** How long Kvist worked, from the wallet seconds a task cost: "under a minute" instead of "0 min". */
+export function workedFor(walletSeconds, sub, language = lang.current) {
+  const seconds = workSeconds(walletSeconds, sub);
+  if (seconds < 60) return language === "ru" ? "меньше минуты" : "under a minute";
+  return duration(seconds, language);
+}
+
 /**
- * What is left, as a person reads it: "about 40 min", "about 2.5 h", "under 5 min". Down, never up: the cloud may
+ * What is left, as a person reads it: "about 40 min", "about 2.5 h", "under 5 min"; nothing left says so. Down, never up: the cloud may
  * spend more than the estimate when the context is huge, so the number must not promise more than there is.
  */
 export function workTime(seconds, language = lang.current) {
   const minutes = wholeMinutes(seconds);
   const ru = language === "ru";
+  if (!(Number(seconds) > 0)) return ru ? "время закончилось" : "time is up";
   if (minutes < 5) return ru ? "меньше 5 мин" : "under 5 min";
   if (minutes < 60) return ru ? `примерно ${minutes} мин` : `about ${minutes} min`;
   const hours = minutes < 600 ? Math.floor(minutes / 30) / 2 : Math.floor(minutes / 60);
@@ -117,6 +130,60 @@ export function nameProblem(name, projects) {
 /** "owner/repo" or "repo" from a clone link, to suggest as a project name. */
 export const suggestedName = (repoName) => String(repoName).split("/").at(-1).replace(/\.git$/, "");
 
+/**
+ * Whether the model the next task runs on can read a picture. A built-in model says so in GET /api/models; a model on
+ * the person's own key is not listed, so it is taken as able (they chose it).
+ */
+export function seesPhotos(key, models) {
+  if (!key?.builtin) return true;
+  return models.find((model) => model.id === key.model_id)?.vision === true;
+}
+
+/** The starting lines this account can use: a line that needs a photo only where the model can see it. */
+export const usableLines = (lines, key, models) => (seesPhotos(key, models) ? lines : lines.filter((line) => !line.photo));
+
+/** The trial's welcome line is said once per browser, while the trial still has time. */
+export const trialToastDue = (sub, seen) => !seen && sub?.status === "trialing" && workLeft(sub) > 0;
+
+/** The country that closed a vendor, as a person reads it: the server's name for it (one string, or {ru, en}), never a bare ISO code. */
+export function lockCountry(lock, language = lang.current) {
+  const name = lock?.country_name;
+  const text = name && typeof name === "object" ? name[language] ?? name.en ?? "" : name ?? "";
+  return String(text).trim();
+}
+
+/** The rule's sentence with the vendor and the country filled in; with no country name the brackets go too. */
+export function lockSentence(template, vendor, lock, language = lang.current) {
+  const country = lockCountry(lock, language);
+  const filled = country ? template.replace("{country}", country) : template.replace(/\s*\(\{country\}\)/, "");
+  return filled.replaceAll("{vendor}", vendor);
+}
+
+/** How long a model lasts on the time left; at zero it is not "lasts 0 min". */
+export const lastsWords = (seconds, say) => (seconds > 0 ? say("model lasts").replace("{time}", workTime(seconds)) : say("model lasts none"));
+
+/** One pause of one task: the window opens again for a second pause of the same task, which has its own `paused_at`. */
+export const pauseMark = (task) => `${task.id}:${task.paused_at ?? task.finished_at ?? ""}`;
+
+const ESTIMATE_AFTER = 3;
+const ESTIMATE_ANSWERS = 3;
+
+/**
+ * Whether to ask how long this finished task would have taken the person: only after three finished tasks, never
+ * again once three answers are given, and once for each task (`asked` holds the ids that were already put to them).
+ */
+export function shouldAskEstimate(tasks, task, asked) {
+  if (task.human_estimate || asked.has(String(task.id))) return false;
+  if (tasks.filter((item) => item.status === "done").length < ESTIMATE_AFTER) return false;
+  return tasks.filter((item) => item.human_estimate).length < ESTIMATE_ANSWERS;
+}
+
+/** No task yet and the account known: the first path, where the plain question stays and the field says nothing funny. */
+export const isFirstTask = (state) => Boolean(state.ready) && state.tasks.length === 0;
+
+/** The field's running lines are for people who come back and already did something. */
+export const hintsAllowed = (state, returning) => returning && !isFirstTask(state);
+
 /** A paused task is continued by a button; any message continues it too, with the message. */
 export const canResume = (cloud) => cloud?.status === "paused";
 
@@ -185,14 +252,11 @@ function withTask(found, agent) {
   return found;
 }
 
-/**
- * The model the account ran on last time is locked now and the server has moved the account to another: said once.
- * `before` is the id kept from the last visit, `models` what GET /api/models says now.
- */
-export function regionSwitch(before, key, models) {
-  if (!before || !key?.builtin || key.model_id === before) return null;
-  const left = models.find((model) => model.id === before);
-  return left?.locked ? { vendor: left.lock?.vendor_label || left.vendor_label || left.label, to: key.label } : null;
+/** The server moved the account off a model that became locked in its region and says so once: `key.switched_from`. */
+export function regionSwitch(key) {
+  const from = key?.switched_from;
+  if (!from?.label || from.reason !== "region") return null;
+  return { vendor: from.label, to: key.label };
 }
 
 // -- the account ----------------------------------------------------------------------------
@@ -263,6 +327,8 @@ export async function api(path, { method = "GET", body } = {}) {
   }
   if (!response.ok) {
     const error = data?.error ?? {};
+    // Nothing on this page works before the consent boxes: send the person to them instead of showing "no key" banners.
+    if (response.status === 403 && error.code === "terms_required") location.assign(TERMS_URL);
     throw new ApiError(response.status, error.code ?? "fallback", error.message ?? "");
   }
   return data;
@@ -362,23 +428,10 @@ export async function loadAccount() {
   const providers = await quietly("/api/model-providers");
   if (providers) account.providers = providers;
   await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands(), refreshModels()]);
-  noteRegionSwitch();
+  account.regionSwitch = regionSwitch(account.key);
   account.ready = true;
   loaded();
   changed();
-}
-
-const MODEL_SEEN = "kvist.model.seen";
-
-// The last built-in model this browser saw the account on: when it is locked now and the account is on another, say so once.
-function noteRegionSwitch() {
-  try {
-    account.regionSwitch = regionSwitch(localStorage.getItem(MODEL_SEEN), account.key, account.models);
-    if (account.key?.builtin) localStorage.setItem(MODEL_SEEN, account.key.model_id);
-  } catch (error) {
-    // Storage blocked: the notice is a courtesy.
-    if (!(error instanceof DOMException)) throw error;
-  }
 }
 
 const SETTLED = new Set(["ready", "working", "waiting_for_you", "error", "asleep"]);

@@ -57,7 +57,7 @@
     "plan": "Your plan"
   },
   "units": { "min": "{m} min", "hm": "{h} h {m} min", "h": "{h} h",
-    "work": { "hours": "about {h} h of work", "minutes": "about {m} min of work", "under": "under 5 min of work" } },
+    "work": { "hours": "about {h} h of work", "minutes": "about {m} min of work", "under": "under 5 min of work", "none": "time is up" } },
   "taskStatus": {
     "queued": "Queued",
     "starting": "Starting",

@@ -7,7 +7,7 @@ import { mountMentions } from "../mentions.js";
 import { activate, answer, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
 import { nextEnd, questionCard, stillOpen, takesWords } from "../questions.js";
 import { sessionOp } from "../bridge.js";
-import { account, canResume, duration, onAccount, projectName } from "../cloud.js";
+import { account, canResume, onAccount, projectName, workedFor, workSeconds } from "../cloud.js";
 import { fill, frameThrottle, h, icon, keyedList } from "../dom.js";
 import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { feedBlocks } from "../feed.js";
@@ -134,7 +134,7 @@ export function mountChat(root) {
     const parts = [
       projectName(agent.workspace, account.projects, t("no project")),
       t(state),
-      agent.cloud?.used_seconds >= 60 ? `${t("worked")} ${duration(agent.cloud.used_seconds)}` : "",
+      workSeconds(agent.cloud?.used_seconds, account.sub) >= 60 ? `${t("worked")} ${workedFor(agent.cloud.used_seconds, account.sub)}` : "",
     ].filter(Boolean);
     fill(meta, parts.join(" · "), left < CONTEXT_WARN ? h("span", { class: "meta-warn", title: `${tokens.toLocaleString()} / ${limit.toLocaleString()} ${t("tokens")}` }, ` · ${t("context left")} ${Math.round(left * 100)}%`) : null);
 

@@ -6,13 +6,14 @@ import { api } from "../api.js";
 import { fromBoot } from "../boot.js";
 import { h, replace, skeleton } from "../dom.js";
 import { t } from "../i18n.js";
+import { plansOpen } from "../format.js";
 import { workHours } from "../../work.mjs";
 import { errorBox, liveRegion, manualAccessBox } from "../ui.js";
 
 async function waitForSubscription(tries = 60) {
   for (let i = 0; i < tries; i += 1) {
     const view = await syncPayments();
-    if (view.status !== "none") return view;
+    if (!plansOpen(view)) return view;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   throw Object.assign(new Error("timeout"), { code: "billing_unavailable" });
@@ -38,7 +39,7 @@ export async function startScreen(root, { me }) {
     fromBoot("billing", () => api("/api/billing/config")),
     fromBoot("subscription", () => api("/api/billing/subscription")),
   ]);
-  if (subscription.status !== "none") {
+  if (!plansOpen(subscription)) {
     // A full load: the workspace is its own page, not a screen of this app.
     location.replace("/workspace/");
     return null;
@@ -56,7 +57,7 @@ export async function startScreen(root, { me }) {
   const done = () => location.replace("/workspace/");
   const fail = (error) => replace(action, errorBox(error, () => location.reload()));
 
-  if (!config.enabled && me?.google && (me.preview || me.full_trial)) {
+  if (!config.enabled && subscription.status === "none" && me?.google && (me.preview || me.full_trial)) {
     replace(action, h("button.btn.wide", { type: "button", text: t("start.addCard"), onclick: async () => {
       try {
         if (await startCheckout("trial") === "started") done();
