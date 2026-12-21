@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-from kvist_web import config_sync
+from kvist_web import config_sync, security
 from kvist_web.logging_setup import JsonFormatter
 from kvist_web.protocol import ServerSpec
 from kvist_web.security import BrowserAuth, SecretStore, redact
@@ -18,6 +18,17 @@ def test_browser_csrf_and_secret_redaction():
     assert auth.verify_csrf(session, session.csrf) is True
     assert auth.verify_csrf(session, "wrong") is False
     assert "super-secret" not in redact("password=super-secret")
+
+
+def test_a_browser_session_older_than_a_week_does_not_resolve(monkeypatch):
+    now = [1_000_000.0]
+    monkeypatch.setattr(security.time, "time", lambda: now[0])
+    auth = BrowserAuth()
+    session = auth.create()
+    now[0] += 7 * 24 * 60 * 60 - 1
+    assert auth.resolve(session.cookie) is session
+    now[0] += 2
+    assert auth.resolve(session.cookie) is None
 
 
 def test_ssh_password_is_not_serialized_in_server_config():

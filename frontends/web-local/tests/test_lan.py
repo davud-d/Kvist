@@ -569,6 +569,27 @@ def test_the_live_stream_leaves_out_other_folders(scoped):
     assert seen == [1, 3]
 
 
+def test_the_live_stream_ends_with_its_browser_session(scoped):
+    # The page renews its session when the stream breaks, as it does after a server restart.
+    open_to_phones(scoped, scoped.here)
+    port = scoped.server_address[1]
+    host = f"192.168.1.20:{port}"
+    basic = "Basic " + base64.b64encode(f"kvist:{scoped.token}".encode()).decode()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    connection.request("GET", "/m/", headers={"Host": host, "Authorization": basic})
+    page = connection.getresponse()
+    page.read()
+    cookie = page.getheader("Set-Cookie").split(";")[0]
+    connection.request("GET", "/api/v1/events?after=0", headers={"Host": host, "Authorization": basic, "Cookie": cookie})
+    stream = connection.getresponse()
+    assert stream.fp.readline().startswith(b"id:")
+    scoped.auth.resolve(cookie.partition("=")[2]).created_at -= 8 * 24 * 60 * 60
+    deadline = time.monotonic() + 3
+    while stream.fp.readline():
+        assert time.monotonic() < deadline, "the server keeps the stream open"
+    connection.close()
+
+
 # ---- a controller that lost its interface files ----------------------------------------------------------------
 
 def test_lost_interface_files_answer_500_and_never_drop_the_connection(lan_server, monkeypatch):

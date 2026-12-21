@@ -402,8 +402,10 @@ class ControllerHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive")
         self._security_headers()
         self.end_headers()
+        # The stream ends with its session: the page's reconnect is then refused and it takes a new one.
+        self.close_connection = True
         try:
-            while True:
+            while self._browser_session() is not None:
                 replay = self.server.controller.events.read_after(
                     cursor, epoch=epoch, timeout=20
                 )
