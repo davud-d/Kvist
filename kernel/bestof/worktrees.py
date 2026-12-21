@@ -185,6 +185,9 @@ def _git_environment(extra: dict[str, str] | None) -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items() if key not in _INHERITED_GIT_STATE}
     environment["LC_ALL"] = "C"
     environment["GIT_TERMINAL_PROMPT"] = "0"
+    # In a repository that calls itself a partial clone a missing object is fetched from a remote its config
+    # names, with the program that config names.
+    environment["GIT_NO_LAZY_FETCH"] = "1"
     # git starts gpg and hooks by name.
     environment["PATH"] = host_search_path()
     if extra:
