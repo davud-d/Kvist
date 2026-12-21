@@ -15,6 +15,8 @@ const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 const MAX_UNTRACKED_BYTES = 200 * 1024
 const MAX_DIFF_BYTES = 4 * 1024 * 1024
 const MAX_UNTRACKED_FILES = 60
+// Each submodule costs a few git processes; past this, git is told not to enter any.
+const MAX_SUBMODULES = 500
 // Kvist keeps its own state in the project; it is never part of a review or commit.
 const NOT_KVIST = [":(exclude).kvist"]
 const NO_DIFF_PROGRAMS = ["--no-ext-diff", "--no-textconv"]
@@ -100,59 +102,89 @@ async function filterKeys(run, scope) {
     const raw = await run(["config", scope, "--includes", "-z", "--name-only", "--get-regexp", "^filter\\."])
     return raw.split("\0").filter(Boolean)
   } catch (error) {
-    // 1: no such key. --worktree also fails where git would not read a per-worktree config either.
-    if (error.code === 1 || scope === "--worktree") return []
+    if (error.code === 1) return [] // no such key
+    throw error
+  }
+}
+
+// git reads config.worktree only with this extension on; without it `config --worktree` may even refuse to run.
+async function hasWorktreeConfig(run) {
+  try {
+    return (await run(["config", "--local", "--bool", "extensions.worktreeConfig"])).trim() === "true"
+  } catch (error) {
+    if (error.code === 1) return false
+    throw error
+  }
+}
+
+// Bytes that are not UTF-8 are lost on the way here and back: what they name cannot be looked at or switched off.
+const isMangled = (text) => text.includes("\uFFFD")
+
+// Unpopulated means there is no .git. Any other failure (a path too long for us, say) may hide one git reaches.
+function isPopulated(module) {
+  try {
+    fs.statSync(path.join(module, ".git"))
+    return true
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false
     throw error
   }
 }
 
 // Status and diff run clean and process filters, in submodules too. Those the repositories' own configs define are
-// blanked; the person's global ones (Git LFS) keep working.
+// blanked (`filters`); the person's global ones (Git LFS) keep working. When a submodule cannot be looked at, for
+// whatever reason, git is told to enter none (`submodules`).
 async function filtersOff(workspace) {
-  const keys = new Set()
-  const seen = new Set()
-  // Config and index are read from the git dir that status and diff use in `folder`: core.worktree may put the top
-  // elsewhere, even into another repository. `asSubmodule` is how git itself enters a submodule.
-  const visit = async (folder, asSubmodule = []) => {
+  const names = new Set()
+  // Adds the filter names that apply in `folder` and returns its submodules. Config and index are read from the git
+  // dir that status and diff use there: core.worktree may put the top elsewhere, even into another repository.
+  // `asSubmodule` is how git itself enters a submodule.
+  const look = async (folder, asSubmodule = []) => {
     const run = (args, options) => git(folder, [...asSubmodule, ...args], { ...options, opened: workspace })
-    let places
-    try {
-      places = await run(["rev-parse", "--absolute-git-dir", "--show-toplevel"])
-    } catch (error) {
-      // git cannot work in such a submodule (its git folder is gone, say), so it runs none of its filters either.
-      if (asSubmodule.length && error.code === 128) return
-      throw error
-    }
-    // Submodules may share a git dir and still have tops of their own, with other submodules in them.
-    if (seen.has(places)) return
-    seen.add(places)
-    const [, top, ...rest] = places.split("\n")
-    if (rest.join("")) throw new Error("A folder name holds a line break / В имени папки есть перенос строки")
-    for (const scope of ["--local", "--worktree"]) {
-      for (const key of await filterKeys(run, scope)) keys.add(key)
+    const [top, ...rest] = (await run(["rev-parse", "--show-toplevel"])).split("\n")
+    const scopes = (await hasWorktreeConfig(run)) ? ["--local", "--worktree"] : ["--local"]
+    for (const scope of scopes) {
+      for (const key of await filterKeys(run, scope)) {
+        const name = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key)?.[1]
+        if (name === undefined) continue
+        // `-c` splits at the first "=", so such a filter cannot be switched off.
+        if (name.includes("=") || isMangled(name)) {
+          throw new Error(`The repository config defines a filter whose name cannot be switched off / Конфиг репозитория задаёт filter, имя которого нельзя отключить: ${name}`)
+        }
+        names.add(name)
+      }
     }
     const index = await run(["ls-files", "-s", "-z", "--full-name", "--", ":/"], { maxBuffer: 256 * 1024 * 1024 })
-    for (const entry of index.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue
-      const module = path.join(top, entry.slice(entry.indexOf("\t") + 1))
-      // An unpopulated submodule has no .git; git does not look into it.
-      if (fs.existsSync(path.join(module, ".git"))) await visit(module, ["--git-dir=.git"])
-    }
+    // A line break in the top's own name leaves more than the last, empty, line.
+    const unsure = isMangled(top) || rest.join("") !== ""
+    return index
+      .split("\0")
+      .filter((entry) => entry.startsWith("160000 "))
+      .map((entry) => ({ top, unsure, name: entry.slice(entry.indexOf("\t") + 1) }))
   }
-  await visit(workspace)
 
-  const names = new Set()
-  for (const key of keys) {
-    const match = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key)
-    if (match) names.add(match[1])
-  }
-  return [...names].flatMap((name) => {
-    // `-c` splits at the first "=", so such a filter cannot be switched off.
-    if (name.includes("=")) {
-      throw new Error(`The repository config defines a filter with "=" in its name / Конфиг репозитория задаёт filter с «=» в имени: ${name}`)
+  const queue = await look(workspace)
+  let submodules = []
+  try {
+    // By folder, not by git dir: includeIf "gitdir:" may give two folders of one git dir different filters.
+    const seen = new Set()
+    for (let index = 0; index < queue.length; index += 1) {
+      const { top, unsure, name } = queue[index]
+      if (unsure || isMangled(name)) throw new Error("unreadable submodule path")
+      const module = path.join(top, name)
+      if (seen.has(module) || !isPopulated(module)) continue
+      if (seen.size === MAX_SUBMODULES) throw new Error("too many submodules")
+      seen.add(module)
+      queue.push(...(await look(module, ["--git-dir=.git"])))
     }
-    return ["clean=", "smudge=", "process=", "required=false"].flatMap((setting) => ["-c", `filter.${name}.${setting}`])
-  })
+  } catch {
+    // Not an error of the person's: the review goes on, only without the changes inside submodules.
+    submodules = ["--ignore-submodules=dirty"]
+  }
+  const filters = [...names].flatMap((name) =>
+    ["clean=", "smudge=", "process=", "required=false"].flatMap((setting) => ["-c", `filter.${name}.${setting}`]),
+  )
+  return { filters, submodules }
 }
 
 async function isRepository(workspace) {
@@ -188,11 +220,11 @@ function parseStatus(raw) {
 
 async function gitInfo(workspace) {
   if (!(await isRepository(workspace))) return { isRepo: false }
-  const safe = await filtersOff(workspace)
+  const { filters, submodules } = await filtersOff(workspace)
   const [branchRaw, statusRaw, numstat] = await Promise.all([
     git(workspace, ["branch", "--show-current"], { allowFailure: true }),
-    git(workspace, [...safe, "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ...NOT_KVIST], { allowFailure: true }),
-    git(workspace, [...safe, "diff", await baseRevision(workspace), "--numstat", ...NO_DIFF_PROGRAMS, "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...filters, "status", "--porcelain", "-z", "--untracked-files=all", ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...filters, "diff", await baseRevision(workspace), "--numstat", ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
   ])
   let branch = branchRaw.trim()
   if (!branch) {
@@ -259,10 +291,10 @@ async function untrackedPatches(workspace, entries) {
 async function gitDiff(workspace) {
   if (!(await isRepository(workspace))) return { isRepo: false, patch: "" }
   const base = await baseRevision(workspace)
-  const safe = await filtersOff(workspace)
+  const { filters, submodules } = await filtersOff(workspace)
   const [tracked, statusRaw] = await Promise.all([
-    git(workspace, [...safe, "diff", base, "--no-color", ...NO_DIFF_PROGRAMS, "--", ".", ...NOT_KVIST], { allowFailure: true }),
-    git(workspace, [...safe, "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...filters, "diff", base, "--no-color", ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...filters, "status", "--porcelain", "-z", "--untracked-files=all", ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
   ])
   const extra = await untrackedPatches(workspace, parseStatus(statusRaw))
   const patch = [tracked, ...extra].join("\n")
