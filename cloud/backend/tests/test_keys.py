@@ -172,7 +172,8 @@ def test_saved_key_is_encrypted_and_shown_by_last4(client_factory, engine):
     response = client.post("/api/model-key", json={"provider": "deepseek", "key": KEY})
     assert response.json()["ok"] is True
     assert client.get("/api/model-key").json() == {
-        "provider": "deepseek", "label": "DeepSeek", "last4": "cdef", "base_url": "", "model": "", "headers": [],
+        "provider": "deepseek", "label": "DeepSeek", "builtin": False, "model_id": "", "builtin_default": False,
+        "last4": "cdef", "base_url": "", "model": "", "headers": [],
         "stream": True, "effort": "", "set": True, "chatgpt_state": "", "chatgpt_email": "",
         "saved": [{"provider": "deepseek", "label": "DeepSeek", "last4": "cdef", "model": "", "base_url": "",
                    "stream": True}],

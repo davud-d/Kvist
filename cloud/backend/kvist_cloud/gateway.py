@@ -34,6 +34,7 @@ from . import (
     uploads,
 )
 from .chatgpt import ChatGPTError
+from .config import Settings
 from .db import lock_account, session_scope, utcnow
 from .keys import (
     BUILTIN_PROVIDER,
@@ -42,9 +43,10 @@ from .keys import (
     ensure_default,
     has_model_access,
     kvist_environment,
+    settle_region,
 )
 from .llm_catalog import catalog
-from .machines import is_blocked, remote_builtin_environment, spawn, wake
+from .machines import is_blocked, remote_builtin_environment, remote_builtin_refusal, spawn, wake
 from .models import Machine, MachineStatus, Project, Task, TaskStatus, User
 from .secrets import SecretError
 
@@ -127,6 +129,7 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
     if user is None:
         return None
     ensure_default(user)
+    settle_region(db, user)
     if not has_model_access(user):
         return None
     key = ""
@@ -285,7 +288,7 @@ async def dispatch(app: FastAPI, machine_id: int, known: set[int] | None = None)
             if message is None:
                 # A ChatGPT sign-in that is gone pauses the task (the customer signs in and continues);
                 # a missing key fails it, as before.
-                tasks.apply_exit(task, _start_refusal_reason(db, task))
+                tasks.apply_exit(task, _start_refusal_reason(db, task, app.state.settings))
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
                 continue
             task.started_at = utcnow()
@@ -295,13 +298,16 @@ async def dispatch(app: FastAPI, machine_id: int, known: set[int] | None = None)
             log.warning("task %s: start not delivered, it goes again when the runner is back", message["task_id"])
 
 
-def _start_refusal_reason(db: Session, task: Task) -> str:
+def _start_refusal_reason(db: Session, task: Task, settings: Settings) -> str:
     """Why `start_message` said no: a lost ChatGPT sign-in, a built-in model locked for the region, or no key."""
     owner = db.get(User, task.user_id)
     if owner is None:
         return "no_key"
     if owner.model_provider == chatgpt.PROVIDER_ID:
         return "invalid_key"
+    remote = remote_builtin_refusal(db, settings, owner)
+    if remote:
+        return remote
     builtin = catalog().model(owner.model_name) if owner.model_provider == BUILTIN_PROVIDER else None
     if builtin is not None and regions.locked(db, owner.id, builtin.vendor, utcnow()):
         return "region_locked"
@@ -468,17 +474,18 @@ def _reason(app: FastAPI, machine_id: int, message: dict) -> None:
 # The runner's reasons for a task whose project folder could not be made (kvist_runner/workspace.py).
 WORKSPACE_REASONS = frozenset({"clone_failed", "repo_access", "repo_not_allowed", "bad_folder"})
 
-def _exit(app: FastAPI, machine_id: int, message: dict) -> None:
+def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
+    """Settles a task whose Kvist ended. The account to resume when it paused for hours it has since been paid."""
     with session_scope(app.state.session_factory) as db:
         task = _owned_task(db, machine_id, int(message.get("task_id") or 0))
         if task is None:
-            return
+            return None
         if (task.pending_text and task.status in (TaskStatus.QUEUED, TaskStatus.STARTING)
                 and message.get("reason") not in WORKSPACE_REASONS):
             # The previous run of this session ending: the next one is already waiting for the machine. A folder
             # that could not be prepared is never that: Kvist did not start, so it is this very run failing, and
             # waiting for it would leave the task starting for ever.
-            return
+            return None
         before = task.status
         if (message.get("reason") == "core_updated" and task.status in TaskStatus.ACTIVE
                 and updates.is_applying(app, machine_id)):
@@ -489,7 +496,7 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> None:
             task.status_reason = ""
             limits.admit(db, task)
             app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
-            return
+            return None
         if getattr(app.state, "shutting_down", False):
             reason = "machine_restarted"
         else:
@@ -499,6 +506,10 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> None:
             app.state.screens.forget_task(task.id)
         if task.status != before:
             app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
+        # A payment that landed while the pause was on its way found nothing paused to resume: do it now.
+        if task.status == TaskStatus.PAUSED and task.status_reason == "hours_exhausted":
+            return task.user_id
+    return None
 
 
 async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
@@ -526,7 +537,9 @@ async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
     elif kind == "task_reason":
         _reason(app, machine_id, message)
     elif kind == "task_exit":
-        _exit(app, machine_id, message)
+        paused_for_hours = _exit(app, machine_id, message)
+        if paused_for_hours is not None:
+            await limits.resume_after_payment(app, paused_for_hours)
         await limits.admit_queued(app, machine_id)
     elif kind == "export_done":
         exports.on_export_done(app, machine_id, message)

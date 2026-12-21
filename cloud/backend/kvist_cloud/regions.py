@@ -57,6 +57,48 @@ def locked(db: Session, user_id: int, vendor: str, now: datetime) -> bool:
     return found is not None
 
 
+def locking_country(db: Session, user_id: int, vendor: str, now: datetime) -> str:
+    """The country of the latest signal that closed this vendor to the person ("" when none did)."""
+    allowed = _allowed_lists().get(vendor)
+    if allowed is None:
+        return ""
+    return db.scalar(select(RegionSignal.country).where(
+        RegionSignal.user_id == user_id, RegionSignal.created_at >= now - LOCK_WINDOW,
+        RegionSignal.country.not_in(allowed)).order_by(RegionSignal.created_at.desc(), RegionSignal.id.desc())
+        .limit(1)) or ""
+
+
+# The countries a person is likely to be named after: the vendors' lists leave out Russia, Belarus, China, Iran and
+# the like, and a payment or a sign-in places people mostly in their neighbourhood. Anything else shows its code.
+COUNTRY_NAMES = {
+    "RU": ("Россия", "Russia"), "BY": ("Беларусь", "Belarus"), "KG": ("Киргизия", "Kyrgyzstan"),
+    "KZ": ("Казахстан", "Kazakhstan"), "UZ": ("Узбекистан", "Uzbekistan"), "TJ": ("Таджикистан", "Tajikistan"),
+    "TM": ("Туркменистан", "Turkmenistan"), "AM": ("Армения", "Armenia"), "AZ": ("Азербайджан", "Azerbaijan"),
+    "GE": ("Грузия", "Georgia"), "MD": ("Молдова", "Moldova"), "UA": ("Украина", "Ukraine"),
+    "CN": ("Китай", "China"), "HK": ("Гонконг", "Hong Kong"), "MO": ("Макао", "Macao"), "IR": ("Иран", "Iran"),
+    "KP": ("КНДР", "North Korea"), "SY": ("Сирия", "Syria"), "CU": ("Куба", "Cuba"),
+    "AF": ("Афганистан", "Afghanistan"),
+    "MM": ("Мьянма", "Myanmar"), "VE": ("Венесуэла", "Venezuela"), "SD": ("Судан", "Sudan"),
+    "TR": ("Турция", "Turkey"), "AE": ("ОАЭ", "United Arab Emirates"), "IN": ("Индия", "India"),
+    "US": ("США", "United States"), "GB": ("Великобритания", "United Kingdom"), "DE": ("Германия", "Germany"),
+    "FR": ("Франция", "France"), "IT": ("Италия", "Italy"), "ES": ("Испания", "Spain"), "PL": ("Польша", "Poland"),
+    "LV": ("Латвия", "Latvia"), "LT": ("Литва", "Lithuania"), "EE": ("Эстония", "Estonia"),
+    "FI": ("Финляндия", "Finland"), "SE": ("Швеция", "Sweden"), "NO": ("Норвегия", "Norway"),
+    "NL": ("Нидерланды", "Netherlands"), "CH": ("Швейцария", "Switzerland"), "CY": ("Кипр", "Cyprus"),
+    "RS": ("Сербия", "Serbia"), "IL": ("Израиль", "Israel"), "JP": ("Япония", "Japan"),
+    "KR": ("Южная Корея", "South Korea"), "VN": ("Вьетнам", "Vietnam"), "TH": ("Таиланд", "Thailand"),
+    "CA": ("Канада", "Canada"), "BR": ("Бразилия", "Brazil"), "EG": ("Египет", "Egypt"),
+}
+
+
+def country_name(code: str, locale: str) -> str:
+    """The name of a country in the person's language (Russian or English); the code itself when not listed."""
+    names = COUNTRY_NAMES.get(code)
+    if names is None:
+        return code
+    return names[0] if locale.lower().startswith("ru") else names[1]
+
+
 # -- GeoIP ------------------------------------------------------------------------------------------
 
 

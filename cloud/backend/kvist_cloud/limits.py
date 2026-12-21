@@ -136,6 +136,11 @@ def resume_paused_for_hours(db: Session, user_id: int) -> list[int]:
     waiting = list(db.scalars(select(Task).where(
         Task.user_id == user_id, Task.status == TaskStatus.PAUSED, Task.status_reason == "hours_exhausted",
         Task.paused_at >= utcnow() - RESUME_WINDOW).order_by(Task.id)))
+    if ledger.has_hours(db, user_id):
+        # A pause that was on its way when the payment landed is no longer owed: its mark would also stop the next one.
+        for task in db.scalars(select(Task).where(
+                Task.user_id == user_id, Task.status.in_(TaskStatus.ACTIVE), Task.status_reason == "hours_exhausted")):
+            task.status_reason = ""
     machines: set[int] = set()
     for task in waiting:
         try:

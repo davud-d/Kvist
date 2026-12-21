@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 from datetime import datetime
 from typing import Annotated, Literal
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import images, ledger
 from .auth import ban_active, current_user, session_value, user_from_cookie
+from .config import Settings
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
 from .events import PIECES
@@ -49,7 +51,8 @@ MANIFEST_KEPT = ("slash_commands", "plugin_commands")
 # Reasons the runner gives for stopping a task that can be continued later.
 PAUSE_REASONS = frozenset(
     {"hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted",
-     "machine_sleeping", "machine_suspended", "core_updated", "region_locked", "task_frozen"}
+     "machine_sleeping", "machine_suspended", "core_updated", "region_locked", "task_frozen",
+     "no_model_for_remote"}
 )
 # The core's own words when the model's provider answered with a client error (400-499) again and again.
 MODEL_REFUSED = re.compile(r"Failed to get model response: Error code: 4\d\d")
@@ -190,6 +193,8 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
         "status": task.status,
         "reason": task.status_reason,
         "files_made": task.files_made,
+        # When the task last stopped to wait for the person: a window that opens once per pause keys on it.
+        "paused_at": task.paused_at.isoformat() if task.paused_at else None,
         "human_estimate": task.human_estimate,
         "outcome": task.outcome,
         "final_message": task.final_message,
@@ -318,15 +323,30 @@ class MessageIn(InputModel):
     files: list[str] = Field(default_factory=list, max_length=50)
 
 
-def with_files(db: Session, user: User, project: Project | None, text: str, files: list[str]) -> str:
-    """The person's words, then the server's note naming their uploads; a file's content never enters the text."""
+def _append_to_words(text: str, extra: str) -> str:
+    """`extra` after the person's words; a message with photos is an envelope, so it goes into the envelope's text."""
+    envelope = images.envelope_of(text)
+    if envelope is None:
+        return f"{text}\n\n{extra}"
+    envelope["text"] = f"{envelope.get('text', '')}\n\n{extra}"
+    return json.dumps(envelope, separators=(",", ":"))
+
+
+def prepare_with_files(
+    db: Session, user: User, project: Project | None, text: str, files: list[str]
+) -> images.Prepared:
+    """The message for a person who attached uploads. Kvist gets the server's note naming them as data; the person's
+    own bubble, the history and the title get their words and a plain list of names (never the note, never a path)."""
     if not files:
-        return text
+        return prepare_text(text)
     if project is None:
         raise ApiError(400, "bad_files", "This task has no folder for files. / У этой задачи нет папки для файлов.")
     from . import uploads
 
-    return text + "\n\n" + uploads.files_note(db, user, project, files, user.locale)
+    note = uploads.files_note(db, user, project, files, user.locale)
+    sent = prepare_text(_append_to_words(text, note))
+    shown = prepare_text(_append_to_words(text, uploads.files_line(files, user.locale)))
+    return images.Prepared(sent.forward, shown.stored, shown.shown, shown.count)
 
 
 class CommandIn(InputModel):
@@ -363,7 +383,7 @@ def repo_problem(url: str, allow_local: bool) -> str:
     return "bad_repo"
 
 
-def can_run(db: Session, user: User) -> None:
+def can_run(db: Session, user: User, settings: Settings | None = None) -> None:
     """Raise the reason a task cannot start now, in words the person can act on."""
     if ledger.current_subscription(db, user.id) is None:
         raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начните пробный период.")
@@ -385,6 +405,16 @@ def can_run(db: Session, user: User) -> None:
     if machine is not None and machine.suspended:
         raise ApiError(409, "machine_suspended", "The machine is stopped by the administrator. "
                        "/ Машина остановлена администратором.")
+    if settings is None:
+        return
+    from .machines import remote_builtin_refusal
+
+    reason = remote_builtin_refusal(db, settings, user)
+    if reason == "no_model_for_remote":
+        raise ApiError(400, reason, "This model does not run on your own machine; pick another. "
+                       "/ Эта модель не работает на вашей машине, выберите другую.")
+    if reason:
+        raise ApiError(402, reason, "The hours you bought are used up. / Купленные часы закончились.")
 
 
 def _machine_for_task(app: FastAPI, db: Session, user: User) -> Machine:
@@ -420,7 +450,7 @@ async def create_task(
     # First of all and cheapest: a photo that is not one is refused before a machine is woken for it.
     prepared = prepare_text(payload.goal.strip())
     lock_account(db, user.id)
-    can_run(db, user)
+    can_run(db, user, app.state.settings)
     from .projects import default_project, owned_project
 
     if payload.project_id is None and payload.repo_url.strip():
@@ -433,7 +463,7 @@ async def create_task(
             project = owned_project(db, user, payload.project_id)
         repo_url = project.repo_url
     if payload.files:
-        prepared = prepare_text(with_files(db, user, project, payload.goal.strip(), payload.files))
+        prepared = prepare_with_files(db, user, project, payload.goal.strip(), payload.files)
     if repo_problem(repo_url, app.state.settings.allow_local_endpoints):
         raise ApiError(400, "bad_repo", "That is not a repository link. / Это не ссылка на репозиторий.")
     machine = _machine_for_task(app, db, user)
@@ -444,7 +474,7 @@ async def create_task(
         machine_id=machine.id,
         # What names the task: the words; with photos only, a word for the photos.
         goal=prepared.shown or "Photo",
-        start_envelope=prepared.forward if prepared.count else "",
+        start_envelope=prepared.forward if prepared.count or payload.files else "",
         repo_url=repo_url,
         project_id=project.id if project is not None else None,
     )
@@ -677,7 +707,7 @@ async def post_message(
     if not text:
         raise ApiError(400, "empty", "Write something first. / Сначала напишите что-нибудь.")
     project = db.get(Project, task.project_id) if task.project_id is not None else None
-    return await deliver(request.app, db, user, task, prepare_text(with_files(db, user, project, text, payload.files)))
+    return await deliver(request.app, db, user, task, prepare_with_files(db, user, project, text, payload.files))
 
 
 @router.post("/api/tasks/{task_id}/commands")
@@ -731,7 +761,7 @@ async def deliver(
     app: FastAPI, db: Session, user: User, task: Task, prepared: images.Prepared, command: bool = False
 ) -> dict[str, object]:
     """Gives the running Kvist the message (or command), or starts it again in the conversation to take it."""
-    can_run(db, user)
+    can_run(db, user, app.state.settings)
     # While older ones wait, a new one waits behind them.
     if task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) or (
         task.held_messages and task.status == TaskStatus.RUNNING

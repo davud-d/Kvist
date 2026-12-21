@@ -202,3 +202,56 @@ def test_connecting_again_revokes_the_machine_key(client_factory):
     client.post("/api/machines/remote/connect")
     with session_scope(client.app.state.session_factory) as db:
         assert all(key.revoked_at is not None for key in db.scalars(select(ApiKey)))
+
+
+def _remote_client(client_factory, vendor_key: bool, pack: bool):
+    from conftest import dev_login
+
+    from kvist_cloud.db import session_scope
+    from kvist_cloud.models import User
+
+    client = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    with session_scope(client.app.state.session_factory) as db:
+        user = db.get(User, 1)
+        make_subscription(db, user, "remote")
+        user.model_provider, user.model_name = "kvist", SPEC.id
+        if vendor_key:
+            db.add(VendorKey(vendor=SPEC.vendor, key_enc="sealed"))
+        if pack:
+            ledger.purchase(db, user.id, 36000, "Hour pack (test)")
+    assert client.post("/api/machines/remote/connect").status_code == 200
+    return client
+
+
+def test_a_remote_task_with_no_pack_answers_hours_exhausted_not_no_key(client_factory):
+    client = _remote_client(client_factory, vendor_key=True, pack=False)
+    answer = client.post("/api/tasks", json={"goal": "x"})
+    assert (answer.status_code, answer.json()["error"]["code"]) == (402, "hours_exhausted")
+
+
+def test_a_remote_task_on_a_model_its_key_does_not_reach_answers_no_model_for_remote(client_factory):
+    client = _remote_client(client_factory, vendor_key=False, pack=True)
+    answer = client.post("/api/tasks", json={"goal": "x"})
+    assert (answer.status_code, answer.json()["error"]["code"]) == (400, "no_model_for_remote")
+
+
+def test_remote_marks_unreachable_models_and_refuses_picking_them(client_factory):
+    client = _remote_client(client_factory, vendor_key=False, pack=True)
+    models = {m["id"]: m for m in client.get("/api/models").json()}
+    assert models[SPEC.id]["available"] is False
+    refused = client.put("/api/model", json={"builtin": SPEC.id})
+    assert (refused.status_code, refused.json()["error"]["code"]) == (403, "no_model_for_remote")
+
+
+def test_a_remote_task_refused_at_start_pauses_with_the_clear_reason(app, db, world):
+    from kvist_cloud.gateway import _start_refusal_reason
+
+    user, machine = world
+    task, message = start(app, db, user, machine)
+    assert message is None
+    assert _start_refusal_reason(db, task, app.state.settings) == "hours_exhausted"
+    buy_pack(db, user)
+    db.query(VendorKey).delete()
+    db.commit()
+    assert _start_refusal_reason(db, task, app.state.settings) == "no_model_for_remote"
