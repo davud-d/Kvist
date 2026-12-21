@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
+import distro
 import pytest
 
 from kernel.agent import feedback
@@ -158,3 +160,56 @@ def test_a_program_that_starts_others_gets_no_workspace_folder_on_its_path(plant
 def test_the_session_program_is_not_taken_from_the_workspace(planted):
     _workspace, outside = planted
     assert native.find_session_binary() == str(outside / "kvist-session")
+
+
+_FACTS = """
+import sys
+from pathlib import Path
+
+from kernel.sandbox.host_programs import protect_workspace
+
+protect_workspace(Path(sys.argv[1]))
+from kernel.config.bug_report import _environment_lines
+from kernel.context.system_context import current_os_context
+import kernel.llm.llm_clients
+import openai._base_client
+
+print(current_os_context())
+print(_environment_lines())
+print(openai._base_client.get_platform())
+"""
+
+
+def test_the_facts_about_the_system_start_no_program_from_the_workspace(tmp_path):
+    venv_bin = tmp_path / ".venv" / "bin"
+    marker = tmp_path / "ran"
+    venv_bin.mkdir(parents=True)
+    for name in ("uname", "lsb_release", "node", "ldconfig", "file"):
+        script = venv_bin / name
+        script.write_text(f"#!/bin/sh\necho {name} >> '{marker}'\n", encoding="utf-8")
+        script.chmod(0o755)
+    environment = {**os.environ, "PATH": os.pathsep.join([str(venv_bin), os.environ["PATH"]]),
+                   "KVIST_CONFIG_DIR": str(tmp_path / "config")}
+
+    done = subprocess.run([sys.executable, "-c", _FACTS, str(tmp_path)], cwd=Path(__file__).parents[2],
+                          env=environment, capture_output=True, text=True, timeout=60)
+
+    assert done.returncode == 0, done.stderr
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("release, text", [
+    ('NAME="Arch Linux"\nID=arch\nBUILD_ID=rolling\n', "Arch Linux rolling"),
+    ('NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID="24.04"\n', "Ubuntu 24.04"),
+    ('NAME="Debian GNU/Linux"\nID=debian\nVERSION_ID="12"\nVERSION="12 (bookworm)"\n', "Debian GNU/Linux 12"),
+    ('NAME="Fedora Linux"\nID=fedora\nVERSION_ID=41\n', "Fedora Linux 41"),
+])
+def test_the_distribution_is_named_from_its_release_file(tmp_path, monkeypatch, release, text):
+    (tmp_path / "os-release").write_text(release, encoding="utf-8")
+    monkeypatch.setattr(distro.distro, "_distro", distro.LinuxDistribution(
+        os_release_file=str(tmp_path / "os-release"), distro_release_file=str(tmp_path / "none"),
+        include_lsb=False, include_uname=False,
+    ))
+    monkeypatch.setattr(system_context.platform, "system", lambda: "Linux")
+
+    assert system_context.current_os_context() == text

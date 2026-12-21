@@ -622,8 +622,11 @@ class SafeExecutor:
         """What the project's rules say about starting this program somewhere other than run_shell."""
         return self._terminal.program_rule(command)
 
-    def shell_folder(self, cwd: object) -> str:
-        """The folder an approval of a ``run_shell`` with this ``cwd`` names; "" for the workspace root."""
+    def shell_folder(self, command: list[str], cwd: object) -> str:
+        """The folder an approval of this ``run_shell`` will name; "" for the workspace root."""
+        if isinstance(cwd, str) or cwd is None:
+            # As the run does first: the question fetched ahead must be the one it asks.
+            _command, cwd, _rewrites = self._relativize_workspace_paths(command, cwd)
         return self._terminal.folder_label(cwd)
 
     def runs_alongside_others(self, command: AgentCommand) -> bool:
@@ -834,7 +837,8 @@ class SafeExecutor:
 
             # The network rule, the env-file check and the Git guard are run_shell's, so this is run_shell.
             try:
-                outcome = self._run_shell(parts)
+                # Each command finishes before the next starts, so a long one is not moved to the background.
+                outcome = self._run_shell(parts, may_hand_off=False)
             except ExecutorError as error:
                 results.append({"command": command_str, "ok": False, "error": str(error)})
                 continue
@@ -3320,6 +3324,7 @@ class SafeExecutor:
         home: bool = False,
         heavy: bool = False,
         gpu: bool = False,
+        may_hand_off: bool = True,
     ) -> ExecutionResult:
         if not isinstance(network, bool):
             raise ExecutorError("run_shell.network must be a boolean")
@@ -3370,7 +3375,10 @@ class SafeExecutor:
             if background
             else None
         )
-        handoff = None if background else BackgroundLaunch(self.jobs, self._job_purpose, self._job_call_id)
+        handoff = (
+            BackgroundLaunch(self.jobs, self._job_purpose, self._job_call_id)
+            if may_hand_off and not background else None
+        )
         if background:
             # The model has no feel for durations: a job's limit is the profile
             # ceiling, and its end is job_stop or the end of the turn.

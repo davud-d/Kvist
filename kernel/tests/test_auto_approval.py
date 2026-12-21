@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from kernel.sandbox.executor import SafeExecutor
+from kernel.agent.agent_runtime import _prefetch_approvals
 from kernel.agent.agent_tools import auto_classifier, memory_service
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.protocol.event_session import EventApprovalGate
@@ -24,10 +25,12 @@ from kernel.sandbox.auto_approval import (
     vet_pattern,
     workspace_facts,
 )
+from kernel.sandbox.executor import SafeExecutor
 from kernel.sandbox.permission_policy import load_policy
 from kernel.sandbox.redaction import shown_text
 from kernel.sandbox.terminal import TerminalExecutor, TerminalResult
 from kernel.sandbox.terminal_rules import chain_line
+from kernel.tests.conftest import make_command
 
 
 class Person:
@@ -1447,3 +1450,82 @@ def test_the_classifier_reads_a_preview_of_a_large_diff_and_the_person_the_whole
     sent = calls[0][-1]["content"]
     assert "TAILMARK" not in sent and "showing first 4000 characters" in sent
     assert "+TAILMARK = run()" in bodies[0]
+
+
+# ── folders in approvals ─────────────────────────────────────────────
+
+def _planned(*calls):
+    from types import SimpleNamespace
+
+    return [SimpleNamespace(command=make_command("run_shell", args)) for args in calls]
+
+
+def _refuse_spawn(monkeypatch):
+    monkeypatch.setattr(TerminalExecutor, "_execute_validated", lambda self, command, *a, **k: TerminalResult(
+        command=command, returncode=0, stdout="", stderr=""))
+
+
+def test_commands_with_an_absolute_cwd_are_answered_by_the_verdicts_fetched_ahead(tmp_path, monkeypatch):
+    _refuse_spawn(monkeypatch)
+    (tmp_path / "b").mkdir()
+    (tmp_path / "c").mkdir()
+    gate, person, calls = gate_with(verdicts(("allow", "x"), ("allow", "y")))
+    executor = SafeExecutor(tmp_path, approvals=gate)
+    planned = _planned(*({"command": ["make", name], "cwd": str(executor.workspace / name)} for name in ("b", "c")))
+
+    _prefetch_approvals(SimpleNamespace(executor=executor), planned)
+    results = [executor.execute(item.command) for item in planned]
+
+    assert [result.ok for result in results] == [True, True]
+    assert len(calls) == 1 and person.asked == []
+
+
+@pytest.mark.parametrize("cwd", ["a\x00b", "a\ud800", "/a\x00b"])
+def test_a_cwd_that_cannot_be_a_path_does_not_end_the_turn_before_it_runs(tmp_path, cwd):
+    gate, _person, _calls = gate_with(verdicts(("deny", "x")))
+    executor = SafeExecutor(tmp_path, approvals=gate)
+
+    _prefetch_approvals(SimpleNamespace(executor=executor), _planned({"command": ["make", "all"], "cwd": cwd}))
+
+
+class _DocumentedGate:
+    """Written after docs/UI_API.md section 6 before there was a folder."""
+
+    def __init__(self):
+        self.reasons = []
+
+    def confirm_command(self, command, reason, timeout=None):
+        self.reasons.append(reason)
+        return False
+
+    def confirm(self, title, body, question, timeout=None):
+        return False
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_a_gate_without_a_folder_parameter_reads_the_folder_in_the_reason(tmp_path, monkeypatch, auto):
+    _refuse_spawn(monkeypatch)
+    (tmp_path / "b").mkdir()
+    inner = _DocumentedGate()
+    gate = gate_with(verdicts(("unsure", "?")), inner)[0] if auto else inner
+    executor = SafeExecutor(tmp_path, approvals=gate)
+
+    for args in ({"command": ["make", "all"], "cwd": "b"}, {"command": ["make", "all"]}):
+        assert not executor.execute(make_command("run_shell", args)).ok
+
+    assert inner.reasons[0].endswith("\nDirectory / Каталог: b")
+    assert "Directory" not in inner.reasons[1]
+
+
+def test_a_type_error_inside_a_gate_is_not_taken_for_a_missing_parameter(tmp_path):
+    calls = []
+
+    class Broken(_DocumentedGate):
+        def confirm_command(self, command, reason, timeout=None, folder=""):
+            calls.append(folder)
+            raise TypeError("broken gate")
+
+    with pytest.raises(TypeError, match="broken gate"):
+        AutoApprovalGate(Broken()).confirm_command(["make"], "r", folder="b")
+
+    assert calls == ["b"]

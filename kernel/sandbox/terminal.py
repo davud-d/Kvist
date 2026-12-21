@@ -34,7 +34,14 @@ from kernel.sandbox.command_policy import (
     is_exact_version_probe,
     unwrap_command,
 )
-from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate, nobody_answers, person_confirms
+from kernel.sandbox.approvals import (
+    ApprovalGate,
+    ApprovalTimedOut,
+    TerminalApprovalGate,
+    confirm_command_in,
+    nobody_answers,
+    person_confirms,
+)
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
@@ -556,7 +563,7 @@ class TerminalExecutor(
         environment = self._build_env(env_overrides)
         sandbox_mode, network_allowed, launcher = self._effective_sandbox()
         bindings = self._resolve_executable_bindings(command, work_dir, environment)
-        if self._host_by_rule and not self._host_rule_covers_programs(command, bindings):
+        if self._host_by_rule and not self._host_rule_covers_programs(command, bindings, work_dir, environment):
             # Still a host run, but the person is asked about this one as about any other.
             self._host_by_rule = False
             self._run_justification = (
@@ -941,6 +948,8 @@ class TerminalExecutor(
                 "executable origin is not eligible for trusted-name or "
                 "project-allow suppression"
             )
+        if decision == "allow" and self._runs_on_host(command) and self._host_run_will_ask(command, work_dir):
+            return _ask("a project host rule names this command, but its program is a file in the workspace")
         if decision == "allow":
             return _allow(
                 f"project allow rule matches (risk: {assessment.risk.value})",
@@ -1013,7 +1022,7 @@ class TerminalExecutor(
         )
 
     def _host_rule_covers_programs(
-        self, command: list[str], bindings: tuple[ExecutableBinding, ...]
+        self, command: list[str], bindings: tuple[ExecutableBinding, ...], work_dir: Path, env: dict[str, str],
     ) -> bool:
         """False when a ``host`` rule for a name would start a workspace file unasked.
 
@@ -1022,6 +1031,8 @@ class TerminalExecutor(
         """
         for segment, binding in zip(self._split_pipe_segments(command), bindings):
             if not (binding.lookup_in_workspace or binding.target_in_workspace):
+                if binding.resolved_path and self._interpreter_from_workspace(Path(binding.resolved_path), work_dir, env):
+                    return False
                 continue
             named = [
                 pattern.split()[0]
@@ -1035,6 +1046,19 @@ class TerminalExecutor(
             ):
                 return False
         return True
+
+    def _host_run_will_ask(self, command: list[str], work_dir: Path) -> bool:
+        """``_host_rule_covers_programs`` outside a run: the host run's own PATH decides what would start."""
+        with self._run_lock:
+            previous, self._run_sandbox = self._run_sandbox, "host"
+            try:
+                env = self._build_env(None)
+                bindings = self._resolve_executable_bindings(command, work_dir, env)
+                return not self._host_rule_covers_programs(command, bindings, work_dir, env)
+            except HardDenyError:
+                return True
+            finally:
+                self._run_sandbox = previous
 
     def _load_rules(self) -> tuple[PermissionPolicy, str]:
         if self._rules_from is None:
@@ -1449,7 +1473,8 @@ class TerminalExecutor(
             return ""
         try:
             return self._folder_of(self._resolve_cwd(cwd))
-        except HardDenyError:
+        # ValueError: a NUL or a lone surrogate is no path at all. The run itself will say so.
+        except (HardDenyError, ValueError):
             return ""
 
     def _folder_of(self, work_dir: Path) -> str:
@@ -1470,8 +1495,7 @@ class TerminalExecutor(
         waiting_confirm = getattr(self._approvals, "waiting_confirm_command", None)
         notification_timer = waiting_confirm() if waiting_confirm is not None else None
         try:
-            where = {"folder": self._run_folder} if self._run_folder else {}
-            return self._approvals.confirm_command(command, reason, **where)
+            return confirm_command_in(self._approvals, command, reason, self._run_folder)
         finally:
             if notification_timer is not None:
                 notification_timer.cancel()

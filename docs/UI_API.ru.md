@@ -157,8 +157,12 @@ kvist --workspace /path/to/project --frontend stdio \
 
 Структурный `Protocol` с двумя методами:
 
-- `confirm_command(command: list[str], reason: str) -> bool` — **опасная shell-команда**
-  (argv + причина).
+- `confirm_command(command: list[str], reason: str, timeout: float | None = None,
+  folder: str = "") -> bool` — **опасная shell-команда** (argv + причина). `folder` — папка
+  внутри рабочей, в которой запустится команда; передаётся, только если это не корень. Gate
+  без такого параметра получает её последней строкой `reason`. `timeout` (секунды) передаёт
+  только авторежим, когда его классификатор не может решить и спрашивает человека; получив
+  его, gate бросает `ApprovalTimedOut`, если за это время никто не ответил.
 - `confirm(title: str, body: str, question: str) -> bool` — **перезапись файла** или
   запрос политики.
 

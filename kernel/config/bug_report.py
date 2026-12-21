@@ -120,7 +120,8 @@ def _node_version() -> str:
 def _environment_lines() -> list[str]:
     return [
         f"Kvist version: {kvist_version()}",
-        f"OS: {platform.platform()}",
+        # Not platform.platform(): it starts `uname -p`.
+        f"OS: {platform.system()} {platform.release()} {platform.machine()}",
         f"Python: {platform.python_version()}",
         f"Node (TS TUI): {_node_version()}",
     ]

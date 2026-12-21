@@ -1443,7 +1443,7 @@ def _prefetch_approvals(self, planned: list[_PlannedCall]) -> None:
         explained = self.executor.explain_shell_command(argv, role=self.executor.active_role)
         if explained.get("verdict") != "ask":
             continue
-        folder = self.executor.shell_folder(item.command.action.args.get("cwd"))
+        folder = self.executor.shell_folder(argv, item.command.action.args.get("cwd"))
         question = command_question(argv, "; ".join(explained.get("reasons", [])), folder)
         if not gate.is_known(question):
             questions.append(question)

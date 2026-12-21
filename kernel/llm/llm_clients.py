@@ -30,9 +30,11 @@ from kernel.llm import model_facts, model_list_cache
 from kernel.llm.catalog import CATALOG
 from kernel.llm.prompt_prefix import split_style_tail
 from kernel.llm.provider_registry import ANYMODEL_PROVIDER, KIMI_PROVIDER, MANUAL_OPENAI_PROVIDERS
+from kernel.sandbox.host_programs import answer_processor_without_uname
 from kernel.sandbox.redaction import redact_text
 
-
+# The SDKs built here ask platform for the request headers.
+answer_processor_without_uname()
 
 # The SDKs are imported off the main thread (preload, first request, the approval and memory models) and
 # several of those can start at once. Two threads importing one package together can trip the interpreter's

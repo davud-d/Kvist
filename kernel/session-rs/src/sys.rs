@@ -134,6 +134,11 @@ mod imp {
         if let Some(home) = std::env::var_os("HOME") {
             return Some(PathBuf::from(home));
         }
+        account_home()
+    }
+
+    /// `host_programs.user_home`: the account's home folder, not whatever `HOME` says.
+    pub fn account_home() -> Option<PathBuf> {
         // SAFETY: getpwuid returns null or a record that stays valid until the next
         // lookup; this single-threaded program copies the folder out at once.
         let record = unsafe { libc::getpwuid(libc::getuid()) };

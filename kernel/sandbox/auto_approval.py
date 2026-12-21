@@ -41,7 +41,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision
+from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, confirm_command_in
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, shown_text
@@ -633,16 +633,14 @@ class AutoApprovalGate:
     ) -> bool:
         if self._take_grant(command, folder):
             return True
-        # Named only for a subfolder, so a gate that knows nothing of folders still serves the root.
-        where = {"folder": folder} if folder else {}
         if self.classifier is None:
-            return self._inner.confirm_command(command, reason, **where)
+            return confirm_command_in(self._inner, command, reason, folder)
         question = command_question(command, reason, folder)
         outcome = self._screen(question, may_allow=not _is_dangerous(command))
         if outcome != "ask":
             return outcome == "allow"
         return self._ask_person(
-            question, lambda: self._inner.confirm_command(command, reason, timeout=USER_DECISION_SECONDS, **where), False
+            question, lambda: confirm_command_in(self._inner, command, reason, folder, timeout=USER_DECISION_SECONDS), False
         )
 
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None,

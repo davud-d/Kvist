@@ -659,3 +659,43 @@ def test_no_rule_is_offered_when_none_can_name_the_argument(tmp_path, monkeypatc
     questions, policy = _offered(tmp_path, monkeypatch, command)
 
     assert questions == [] and policy.allow == ()
+
+
+@requires_posix
+def test_an_outside_script_asks_when_env_finds_its_interpreter_in_the_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    _workspace_program(workspace / ".venv" / "bin" / "kvist-test-helper")
+    outside = tmp_path / "bin"
+    _workspace_program(outside / "envtool", "#!/usr/bin/env kvist-test-helper\n")
+    monkeypatch.setenv("PATH", str(outside))
+    executor, gate, executed = _host_executor(workspace, monkeypatch, "envtool *")
+
+    result = executor.run(["envtool", "go"])
+
+    assert result.denied and executed == []
+    assert gate.asked == ["Host execution / Запуск вне песочницы"]
+
+
+@requires_posix
+def test_an_outside_script_with_an_outside_interpreter_still_runs_by_the_host_rule(tmp_path, monkeypatch):
+    outside = tmp_path / "bin"
+    _workspace_program(outside / "envtool", "#!/usr/bin/env kvist-test-helper\n")
+    _workspace_program(outside / "kvist-test-helper")
+    monkeypatch.setenv("PATH", str(outside))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    executor, gate, executed = _host_executor(workspace, monkeypatch, "envtool *")
+
+    executor.run(["envtool", "go"])
+
+    assert executed == [["envtool", "go"]] and gate.asked == []
+
+
+@requires_posix
+@pytest.mark.parametrize("folder, token", [(".", "./sometool"), (".venv/bin", "sometool")])
+def test_a_host_rule_that_will_ask_is_explained_as_ask(tmp_path, monkeypatch, folder, token):
+    _workspace_program(tmp_path / folder / "sometool")
+    executor, _gate, _executed = _host_executor(tmp_path, monkeypatch, "sometool *")
+
+    assert executor.explain_command([token, "show"])["verdict"] == "ask"
+    assert executor._run_sandbox == "default"
