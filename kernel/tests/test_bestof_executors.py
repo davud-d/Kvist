@@ -27,6 +27,7 @@ from kernel.bestof.executors import (
 )
 from kernel.bestof.styles import styles_for
 from kernel.protocol.protocol import Action, AgentCommand
+from kernel.sandbox.permission_policy import append_rule
 from kernel.sandbox.approvals import DenyApprovalGate
 from kernel.sandbox.executor import ExecutionResult, SafeExecutor
 from kernel.tests.conftest import NullUI, adopt_kvist
@@ -475,6 +476,23 @@ def test_a_dangerous_command_goes_to_the_main_gate_when_it_answers_from_any_thre
     assert isinstance(gate, DenyApprovalGate)
     assert gate.confirm_command(["rm", "-rf", "x"], "dangerous") is False
     assert pool2.wait(15)["done"]
+
+
+def test_the_projects_deny_and_ask_rules_hold_in_an_attempt_and_its_allow_and_host_rules_do_not(agent_factory, repo):
+    for kind, pattern in (("deny", "npm publish *"), ("ask", "git log *"), ("allow", "make *"), ("host", "docker *")):
+        append_rule(repo, kind, pattern)
+    main, _ = _main(agent_factory, StyledClient())
+    pool = _pool(main, repo)
+    pool.start()
+    assert pool.wait(15)["done"]
+
+    terminal = pool.get("e1").agent.executor._terminal
+    terminal._refresh_policy()
+
+    assert terminal._policy_decision(["npm", "publish", "--dry-run"]) == "deny"
+    assert terminal._policy_decision(["git", "log", "-1"]) == "ask"
+    assert terminal._policy_decision(["make", "all"]) is None
+    assert terminal._policy_decision(["docker", "ps"]) is None
 
 
 def test_a_git_command_of_an_executor_is_refused_and_the_executor_carries_on(agent_factory, repo):

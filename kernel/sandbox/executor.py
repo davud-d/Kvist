@@ -315,6 +315,7 @@ class SafeExecutor:
         workspace_inside_kvist: bool = False,
         protect_instruction_files: bool = False,
         mention_grants: MentionGrants | None = None,
+        rules_from: Path | None = None,
     ) -> None:
         """``workspace_inside_kvist``: the workspace is a throwaway folder that Kvist itself made under a
         ``.kvist`` directory (a best-of executor's git worktree). The ``.kvist`` rule then applies to
@@ -323,7 +324,10 @@ class SafeExecutor:
 
         ``protect_instruction_files``: KVIST.md and KVIST-CHAT.md belong to the person's own folder, not to the
         task, so writes to them are refused (a best-of executor works on a copy whose result is compared and
-        accepted, and those notes must not ride along)."""
+        accepted, and those notes must not ride along).
+
+        ``rules_from``: the project whose ``deny`` and ``ask`` rules hold here, when the workspace is a
+        copy of it that has no rules of its own."""
         self._approvals = approvals or TerminalApprovalGate()
         self.protect_instruction_files = protect_instruction_files
         # Helpers are handed the main agent's scratchpad, so they all share one.
@@ -419,6 +423,7 @@ class SafeExecutor:
             "workspace_inside_kvist": workspace_inside_kvist,
             "mentioned": lambda: self.mention_grants.paths(self._active_session),
             "git_review": self._review_git_write,
+            "rules_from": rules_from,
         }
         self._terminal = TerminalExecutor(approvals=self._approvals, **self._terminal_args)
         # A TerminalExecutor keeps one run's state on itself and serializes its runs under a lock, so

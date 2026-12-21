@@ -38,7 +38,7 @@ from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApp
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
-from kernel.sandbox.permission_policy import append_allow_rule, grants, load_policy
+from kernel.sandbox.permission_policy import PermissionPolicy, append_allow_rule, grants, load_policy
 from kernel.sandbox.process_tree import (
     ProcessSupervisionError,
     SupervisedResult,
@@ -191,8 +191,11 @@ class TerminalExecutor(
         workspace_inside_kvist: bool = False,
         mentioned: Callable[[], frozenset[Path]] = frozenset,
         git_review: Callable[[list[str], Path], GitReview | None] | None = None,
+        rules_from: Path | None = None,
     ) -> None:
         self._git_review = git_review
+        # A best-of attempt's worktree holds no rules of its own: it reads the project's.
+        self._rules_from = rules_from
         # Paths the person named with @file:, bound into every run without a question.
         self._mentioned = mentioned
         self._approvals = approvals or TerminalApprovalGate()
@@ -255,7 +258,7 @@ class TerminalExecutor(
 
         # Project permission policy (.kvist/permissions.json). A broken
         # file yields an empty policy plus a note surfaced by the UI layer.
-        self._policy, self._policy_note = load_policy(self.workspace)
+        self._policy, self._policy_note = self._load_rules()
 
         # Build allowlist: common + platform-specific + user-provided
         self._allowed = self._build_allowed_commands()
@@ -1015,8 +1018,16 @@ class TerminalExecutor(
                 return False
         return True
 
+    def _load_rules(self) -> tuple[PermissionPolicy, str]:
+        if self._rules_from is None:
+            return load_policy(self.workspace)
+        # An attempt runs unattended: what the project refuses or asks about holds there,
+        # what it lets through (allow, host) is not inherited.
+        policy, note = load_policy(self._rules_from)
+        return PermissionPolicy(deny=policy.deny, ask=policy.ask), note
+
     def _refresh_policy(self) -> None:
-        policy, note = load_policy(self.workspace)
+        policy, note = self._load_rules()
         self._policy = policy
         self._policy_note = note
 
@@ -1045,7 +1056,7 @@ class TerminalExecutor(
         except (OSError, ValueError) as error:
             print(f"Failed to save allow rule: {error}", file=sys.stderr)
             return
-        self._policy, self._policy_note = load_policy(self.workspace)
+        self._policy, self._policy_note = self._load_rules()
 
     def _assess_risk(self, command: list[str], role: str) -> CommandAssessment:
         """Risk-grade a validated command via command_policy.
