@@ -588,3 +588,27 @@ def test_print_usage_passes_the_plan_and_its_api_equivalent_on():
     EventStreamUI(ch).print_usage({"input_tokens": 5, "output_tokens": 1, "plan": "chatgpt", "api_equivalent_usd": 0.01})
     payload = ch.drain()[0].to_dict()
     assert (payload["plan"], payload["api_equivalent_usd"], payload["api_equivalent_approx"]) == ("chatgpt", 0.01, False)
+
+
+def test_dialogs_show_control_characters_and_keep_values_raw():
+    channel = FrontendChannel()
+    ui = EventStreamUI(channel)
+    hidden = "a\x1b[8m\u202eb"
+
+    def ask(call):
+        worker = threading.Thread(target=call, daemon=True)
+        worker.start()
+        request = channel.get(timeout=2.0)
+        channel.respond(request.request_id, approved=False)
+        worker.join(timeout=2.0)
+        return request
+
+    confirm = ask(lambda: ui.confirm(hidden, f"line\n\t{hidden}"))
+    choice = ask(lambda: ui.ask_choice(hidden, [(hidden, hidden)]))
+    text = ask(lambda: ui.prompt_text(hidden, current_value=hidden, help_text=hidden))
+
+    for shown in (confirm.title, confirm.body, choice.title, choice.options[0]["label"], text.title, text.help_text):
+        assert "\x1b" not in shown and "\u202e" not in shown and "\\x1b" in shown, repr(shown)
+    assert confirm.body.startswith("line\n\t")
+    assert choice.options[0]["value"] == hidden
+    assert text.current_value == hidden

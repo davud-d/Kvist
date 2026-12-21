@@ -464,6 +464,12 @@ def escape_terminal_controls(
     return "".join(escaped)
 
 
+def shown_text(text: str) -> str:
+    """Dialog text as a frontend draws it: a control character must not hide or reorder what is being approved."""
+    # A CRLF file's diff would otherwise end every line in "\x0d".
+    return escape_terminal_controls(text.replace("\r\n", "\n"))
+
+
 def sanitize_display_text(text: str) -> str:
     """Redact credentials and neutralize terminal presentation controls."""
     return escape_terminal_controls(redact_text(text))

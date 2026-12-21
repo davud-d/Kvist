@@ -69,7 +69,7 @@ from kernel.protocol.frontend_protocol import (
     ContextEvent,
     UsageEvent,
 )
-from kernel.sandbox.redaction import GrowingTextRedaction, redact_text, redact_value
+from kernel.sandbox.redaction import GrowingTextRedaction, redact_text, redact_value, shown_text
 
 
 _OUTPUT_TAIL_CHARS = 4000
@@ -736,13 +736,13 @@ class EventStreamUI:
         current_value: str = "",
         help_text: str = "",
     ) -> str | None:
-        normalized = [_normalize_option(option) for option in options]
+        normalized = [_shown_option(_normalize_option(option)) for option in options]
         resp = self._channel.request(
             "choice",
-            title,
+            shown_text(title),
             options=normalized,
             current_value=current_value,
-            help_text=help_text,
+            help_text=shown_text(help_text),
         )
         return resp.value
 
@@ -764,7 +764,10 @@ class EventStreamUI:
 
         Any value that is not one of ``options`` is that answer.
         """
-        return self._channel.request("choice", question, options=options, purpose=PURPOSE_QUESTION).value
+        return self._channel.request(
+            "choice", shown_text(question), options=[_shown_option(option) for option in options],
+            purpose=PURPOSE_QUESTION,
+        ).value
 
     def ask_decision(
         self,
@@ -783,9 +786,9 @@ class EventStreamUI:
         """
         return self._channel.request(
             "choice",
-            redact_text(title),
-            body=redact_text(body),
-            options=[{"value": value, "label": label} for value, label in options],
+            shown_text(redact_text(title)),
+            body=shown_text(redact_text(body)),
+            options=[_shown_option({"value": value, "label": label}) for value, label in options],
             purpose=purpose,
             run_id=run_id,
         ).value
@@ -803,9 +806,9 @@ class EventStreamUI:
     ) -> str | None:
         return self._channel.request(
             "text",
-            title,
+            shown_text(title),
             current_value=current_value,
-            help_text=help_text,
+            help_text=shown_text(help_text),
         ).value
 
     def prompt_secret(
@@ -817,12 +820,18 @@ class EventStreamUI:
         # current_value is intentionally not forwarded: a secret must never be
         # echoed back into the request event, and the returned value is not logged.
         _ = current_value
-        return self._channel.request("secret", title, help_text=help_text).value
+        return self._channel.request("secret", shown_text(title), help_text=shown_text(help_text)).value
 
     def confirm(self, title: str, body: str = "") -> bool:
         """Yes/no gate for a destructive step; anything but an explicit yes is no."""
-        response = self._channel.request("confirm", title, body=redact_text(body))
+        response = self._channel.request("confirm", shown_text(title), body=shown_text(redact_text(body)))
         return response.approved is True
+
+
+def _shown_option(option: dict[str, str]) -> dict[str, str]:
+    # The value is what comes back as the answer, so it stays as given.
+    return {key: value if key == "value" or not isinstance(value, str) else shown_text(value)
+            for key, value in option.items()}
 
 
 def _tests_of(raw: dict | None) -> dict:
