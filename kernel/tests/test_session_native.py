@@ -1158,4 +1158,10 @@ def test_an_argument_list_is_redacted_identically(tmp_path, binary):
         ["password", "policy", "-u", "ann:pw", "--COOKIE", "a=b c", "--token", "--password", "v", "--kéy-token", "v"],
         ["--token", 5, ["--auth-token", "v"]],
     ]
-    assert_redacted_like_python(tmp_path, binary, [{"goal": command} for command in commands])
+    goals: list[Any] = list(commands)
+    for command in [*commands, ["--token", 'a"b\\c\nd'], ["--api-key", "é ü"]]:
+        for indent in (None, 1):
+            text = json.dumps({"command": command}, ensure_ascii=False, indent=indent)
+            goals += [text, json.dumps({"arguments": text}), text[: len(text) * 2 // 3]]
+    goals += ['{"--token", "name": "x"}', '"--token", "unterminated', '\\"--token\\", \\"unterminated']
+    assert_redacted_like_python(tmp_path, binary, [{"goal": goal} for goal in goals])
