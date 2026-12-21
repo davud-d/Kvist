@@ -50,7 +50,9 @@ function hostGit(workspace) {
   const wholeAccount = isInside(root, realPath(os.homedir()))
   const outside = (target) => wholeAccount || (!isInside(path.resolve(workspace), target) && !isInside(root, realPath(target)))
   const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH" && process.platform === "win32") ?? "PATH"
-  const folders = String(process.env[key] ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && outside(folder))
+  // Windows allows an entry written in quotes.
+  const unquoted = (entry) => (process.platform === "win32" ? entry.replace(/^"(.*)"$/, "$1") : entry)
+  const folders = String(process.env[key] ?? "").split(path.delimiter).map(unquoted).filter((folder) => path.isAbsolute(folder) && outside(folder))
   const name = process.platform === "win32" ? "git.exe" : "git"
   const command = folders.map((folder) => path.join(folder, name)).find((file) => {
     try {
@@ -78,7 +80,8 @@ async function git(workspace, args, { allowFailure = false, byPerson = false, ma
       windowsHide: true,
       env: {
         ...process.env,
-        ...(byPerson ? {} : { ...searchPath, GIT_NO_LAZY_FETCH: "1" }),
+        // A look fetches nothing: no transport is allowed, also for a git that predates GIT_NO_LAZY_FETCH.
+        ...(byPerson ? {} : { ...searchPath, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }),
         GIT_OPTIONAL_LOCKS: "0",
         LC_ALL: "C",
       },
@@ -92,9 +95,9 @@ async function git(workspace, args, { allowFailure = false, byPerson = false, ma
   }
 }
 
-async function filterKeys(opened, folder, scope) {
+async function filterKeys(run, scope) {
   try {
-    const raw = await git(folder, ["config", scope, "--includes", "-z", "--name-only", "--get-regexp", "^filter\\."], { opened })
+    const raw = await run(["config", scope, "--includes", "-z", "--name-only", "--get-regexp", "^filter\\."])
     return raw.split("\0").filter(Boolean)
   } catch (error) {
     // 1: no such key. --worktree also fails where git would not read a per-worktree config either.
@@ -108,19 +111,32 @@ async function filterKeys(opened, folder, scope) {
 async function filtersOff(workspace) {
   const keys = new Set()
   const seen = new Set()
-  const visit = async (folder) => {
-    const top = (await git(folder, ["rev-parse", "--show-toplevel"], { opened: workspace })).trim()
-    if (seen.has(realPath(top))) return
-    seen.add(realPath(top))
-    for (const scope of ["--local", "--worktree"]) {
-      for (const key of await filterKeys(workspace, top, scope)) keys.add(key)
+  // Config and index are read from the git dir that status and diff use in `folder`: core.worktree may put the top
+  // elsewhere, even into another repository. `asSubmodule` is how git itself enters a submodule.
+  const visit = async (folder, asSubmodule = []) => {
+    const run = (args, options) => git(folder, [...asSubmodule, ...args], { ...options, opened: workspace })
+    let places
+    try {
+      places = await run(["rev-parse", "--absolute-git-dir", "--show-toplevel"])
+    } catch (error) {
+      // git cannot work in such a submodule (its git folder is gone, say), so it runs none of its filters either.
+      if (asSubmodule.length && error.code === 128) return
+      throw error
     }
-    const index = await git(top, ["ls-files", "-s", "-z"], { maxBuffer: 256 * 1024 * 1024, opened: workspace })
+    // Submodules may share a git dir and still have tops of their own, with other submodules in them.
+    if (seen.has(places)) return
+    seen.add(places)
+    const [, top, ...rest] = places.split("\n")
+    if (rest.join("")) throw new Error("A folder name holds a line break / В имени папки есть перенос строки")
+    for (const scope of ["--local", "--worktree"]) {
+      for (const key of await filterKeys(run, scope)) keys.add(key)
+    }
+    const index = await run(["ls-files", "-s", "-z", "--full-name", "--", ":/"], { maxBuffer: 256 * 1024 * 1024 })
     for (const entry of index.split("\0")) {
       if (!entry.startsWith("160000 ")) continue
       const module = path.join(top, entry.slice(entry.indexOf("\t") + 1))
       // An unpopulated submodule has no .git; git does not look into it.
-      if (fs.existsSync(path.join(module, ".git"))) await visit(module)
+      if (fs.existsSync(path.join(module, ".git"))) await visit(module, ["--git-dir=.git"])
     }
   }
   await visit(workspace)
@@ -217,7 +233,9 @@ async function untrackedPatch(workspace, relative) {
   const absolute = path.join(workspace, relative)
   try {
     const expected = path.join(await fs.promises.realpath(workspace), path.dirname(relative))
-    if (path.relative(expected, await fs.promises.realpath(path.dirname(absolute)))) return null
+    const actual = await fs.promises.realpath(path.dirname(absolute))
+    // macOS stores names decomposed and git gives them composed.
+    if (path.relative(expected.normalize("NFC"), actual.normalize("NFC"))) return null
     const stats = await fs.promises.lstat(absolute)
     if (stats.isSymbolicLink()) return newFilePatch(relative, await fs.promises.readlink(absolute), "120000")
     if (!stats.isFile() || stats.size > MAX_UNTRACKED_BYTES) return null
