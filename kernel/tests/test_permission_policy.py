@@ -624,3 +624,38 @@ def test_a_host_rule_naming_the_workspace_file_itself_holds(tmp_path, monkeypatc
     executor.run(["./app.sh", "now"])
 
     assert executed == [["./app.sh", "now"]] and gate.asked == []
+
+
+class _YesToEverything:
+    def __init__(self):
+        self.questions = []
+
+    def confirm(self, title, body, question, timeout=None):
+        self.questions.append(question)
+        return True
+
+
+def _offered(tmp_path, monkeypatch, command):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    gate = _YesToEverything()
+    TerminalExecutor(tmp_path, approvals=gate)._offer_allow_rule(command)
+    return gate.questions, load_policy(tmp_path)[0]
+
+
+@pytest.mark.parametrize("command, other", [
+    (["python3", "*"], ["python3", "other.py"]),
+    (["node", "a?.js"], ["node", "ab.js"]),
+    (["node", "[ab].js"], ["node", "a.js"]),
+])
+def test_the_offered_rule_reads_no_argument_as_a_glob(tmp_path, monkeypatch, command, other):
+    _questions, policy = _offered(tmp_path, monkeypatch, command)
+
+    assert policy.decide(command) == "allow"
+    assert policy.decide(other) is None
+
+
+@pytest.mark.parametrize("command", [["python3", "my script.py"], ["python3", ""]])
+def test_no_rule_is_offered_when_none_can_name_the_argument(tmp_path, monkeypatch, command):
+    questions, policy = _offered(tmp_path, monkeypatch, command)
+
+    assert questions == [] and policy.allow == ()

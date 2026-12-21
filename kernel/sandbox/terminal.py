@@ -38,7 +38,13 @@ from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApp
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
-from kernel.sandbox.permission_policy import PermissionPolicy, append_allow_rule, grants, load_policy
+from kernel.sandbox.permission_policy import (
+    PermissionPolicy,
+    append_allow_rule,
+    grants,
+    literal_pattern,
+    load_policy,
+)
 from kernel.sandbox.process_tree import (
     ProcessSupervisionError,
     SupervisedResult,
@@ -1042,6 +1048,8 @@ class TerminalExecutor(
         if not sys.stdin.isatty() or is_chain(command) or getattr(self._approvals, "auto_active", False):
             return
         pattern = _suggest_allow_pattern(command)
+        if pattern is None:
+            return
         try:
             accepted = self._approvals.confirm(
                 title="Permission policy",
@@ -1685,11 +1693,12 @@ def _risk_rank(risk: RiskLevel) -> int:
     return {RiskLevel.SAFE: 0, RiskLevel.MODERATE: 1, RiskLevel.DANGEROUS: 2}[risk]
 
 
-def _suggest_allow_pattern(command: list[str]) -> str:
-    """Derive the allow-rule pattern shown in the "always allow" prompt."""
+def _suggest_allow_pattern(command: list[str]) -> str | None:
+    """Derive the allow-rule pattern shown in the "always allow" prompt; None when no rule can say it."""
     if len(command) >= 2 and not command[1].startswith("-"):
-        return f"{command[0]} {command[1]}"
-    return f"{command[0]} *"
+        return literal_pattern(command[:2])
+    program = literal_pattern(command[:1])
+    return None if program is None else f"{program} *"
 
 
 def request_user_confirmation(title: str, body: str, question: str, timeout: float | None = None) -> bool:
