@@ -17,7 +17,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from kernel.sandbox.ignore_file import IgnoreFileError, has_ignore_file, load_ignore_list
+from kernel.sandbox.ignore_file import IgnoreFileError, fold_path, has_ignore_file, load_ignore_list
 from kernel.session.native import bundled_session_binary
 
 # Basenames whose whole name marks a secret regardless of extension.
@@ -42,7 +42,8 @@ _SECRET_SUFFIXES: tuple[str, ...] = (
 # do not carve them out here.
 _ENV_RE = re.compile(r"^\.env(?:\..*)?$", re.IGNORECASE)
 
-# ``.kvist`` is masked wholesale (tmpfs) and never descended into.  Dependency
+# The workspace's own ``.kvist`` is masked wholesale (tmpfs) by the sandbox; a ``.kvist`` further down
+# (a project opened separately) is returned here as a directory to mask.  Neither is descended into.  Dependency
 # trees (node_modules, venv, .venv, .git) are also skipped: they contain
 # thousands of files whose extensions happen to match secret patterns (.pem CA
 # bundles, .key type definitions) but hold no actual user secrets, and
@@ -136,8 +137,13 @@ _SECRET_BASENAMES_FOLDED = frozenset(name.casefold() for name in _SECRET_BASENAM
 _SECRET_DIR_NAMES_FOLDED = frozenset(name.casefold() for name in _SECRET_DIR_NAMES)
 
 
+def is_env_name(name: str) -> bool:
+    """``.env`` and every dotted variant of it, whatever follows the dot."""
+    return _ENV_RE.match(name) is not None
+
+
 def is_secret_basename(name: str) -> bool:
-    if _ENV_RE.match(name):
+    if is_env_name(name):
         return True
     lowered = name.casefold()
     return lowered in _SECRET_BASENAMES_FOLDED or lowered.endswith(_SECRET_SUFFIXES)
@@ -260,7 +266,7 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
     closed = _closed_by_person(workspace)
 
     def _is_closed(entry: str) -> bool:
-        return bool(closed) and entry[len(root) + 1:].replace(os.sep, "/").casefold() in closed
+        return bool(closed) and fold_path(entry[len(root) + 1:].replace(os.sep, "/")) in closed
 
     secret_files: list[Path] = []
     secret_dirs: list[Path] = []
@@ -381,7 +387,9 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
                 continue
             if stat.S_ISDIR(info.st_mode):
                 hidden = not in_secret and (is_secret_dir_name(name) or _is_closed(entry))
-                if not in_secret and name in _MASKED_DIR_NAMES:
+                if not in_secret and name.casefold() in _MASKED_DIR_NAMES:
+                    if current != root or name not in _MASKED_DIR_NAMES:
+                        secret_dirs.append(Path(entry))
                     continue
                 if not hidden and not in_secret and name in _SKIPPED_DEPENDENCY_DIRS:
                     continue
@@ -428,9 +436,14 @@ def _walk_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
 
 
 def count_workspace_inode_aliases(workspace: Path, key: tuple[int, int]) -> int:
-    """Count workspace names that share one ``(st_dev, st_ino)`` regular inode.
+    """How many names ``workspace_inode_names`` finds."""
+    return len(workspace_inode_names(workspace, key))
 
-    A caller compares the result with ``st_nlink`` to prove that every name of
+
+def workspace_inode_names(workspace: Path, key: tuple[int, int]) -> list[Path]:
+    """The workspace names that share one ``(st_dev, st_ino)`` regular inode, below the resolved root.
+
+    A caller compares their number with ``st_nlink`` to prove that every name of
     a multiply-linked file lives inside the workspace.  The whole workspace tree
     is descended into, dependency directories (``.git``, ``node_modules``,
     ``.venv``) included: a name there is still a workspace name the sandbox
@@ -446,7 +459,7 @@ def count_workspace_inode_aliases(workspace: Path, key: tuple[int, int]) -> int:
             "Cannot prove hardlink containment because the workspace cannot "
             "be resolved"
         ) from error
-    count = 0
+    names: list[Path] = []
     stack: list[Path] = [root]
     while stack:
         current = stack.pop()
@@ -478,8 +491,8 @@ def count_workspace_inode_aliases(workspace: Path, key: tuple[int, int]) -> int:
                     stack.append(entry)
                 continue
             if stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == key:
-                count += 1
-    return count
+                names.append(entry)
+    return names
 
 
 def secret_mask_digest(

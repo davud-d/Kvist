@@ -87,7 +87,14 @@ fn walk(root: &Path) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
             }
             let inode = (info.dev(), info.ino());
             if kind.is_dir() {
-                if !in_secret && (name == MASKED_DIR_NAME || SKIPPED_DEPENDENCY_DIRS.contains(&name)) {
+                if !in_secret && folded == MASKED_DIR_NAME {
+                    // The sandbox covers the workspace's own `.kvist` itself; a nested one is masked here.
+                    if current != root || name != MASKED_DIR_NAME {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                if !in_secret && SKIPPED_DEPENDENCY_DIRS.contains(&name) {
                     continue;
                 }
                 if !in_secret && secret_dir {
