@@ -338,7 +338,7 @@ class MemoryStore:
         twin = db.execute("SELECT * FROM records WHERE content_hash = ? AND status != 'superseded'",
                           (digest,)).fetchone()
         if twin is not None:
-            return "merged", self._merge(db, twin, record.trust, actor, record.sources, now)
+            return "merged", self._merge(db, twin, record, actor, now)
         if db.execute("SELECT COUNT(*) FROM records").fetchone()[0] >= MAX_RECORDS:
             raise MemoryQuotaExceeded(f"this memory already holds {MAX_RECORDS} records; forget or merge some first")
         record_id = f"{self.prefix}{uuid.uuid4().hex[:12]}"
@@ -576,9 +576,8 @@ class MemoryStore:
         privacy.check_text(reason, "reason")
         return reason
 
-    def _merge(self, db: sqlite3.Connection, twin: sqlite3.Row, trust: str, actor: str, sources: list[Source],
-               now: float) -> Record:
-        record_id = twin["id"]
+    def _merge(self, db: sqlite3.Connection, twin: sqlite3.Row, record: NewRecord, actor: str, now: float) -> Record:
+        record_id, trust = twin["id"], record.trust
         stronger = _TRUST_RANK[trust] > _TRUST_RANK[twin["trust"]]
         # Seen again is checked again: a stale record observed once more holds, a conflict stays for a decision.
         confirmed_again = twin["status"] == "stale" and trust != "inferred"
@@ -587,7 +586,10 @@ class MemoryStore:
                    (trust if stronger else twin["trust"], now, now if trust != "inferred" else None,
                     "active" if confirmed_again else twin["status"],
                     "" if confirmed_again else twin["status_reason"], record_id))
-        self._add_sources(db, record_id, sources or [Source(origin=actor)])
+        if stronger and trust == PERSON:
+            # The person confirmed what their question showed: an agent's earlier topic was not in it.
+            db.execute("UPDATE records SET topic = ? WHERE id = ?", (record.topic, record_id))
+        self._add_sources(db, record_id, record.sources or [Source(origin=actor)])
         _history(db, record_id, actor, "merged", f"the same content again ({trust})"
                  + ("; active again" if confirmed_again else ""))
         return self._row(db, record_id)
