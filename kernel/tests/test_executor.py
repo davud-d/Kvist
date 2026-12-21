@@ -8,6 +8,7 @@ import os
 import stat
 import sys
 import threading
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -1555,3 +1556,29 @@ def test_run_shell_still_runs_what_only_mentions_env(tmp_path, command):
     result = SafeExecutor(tmp_path, approvals=AllowAllApprovals())._run_shell(command)
 
     assert result.data["returncode"] in (0, 1), result.data
+
+
+@pytest.mark.parametrize("host", [
+    "localhost.", "127.0.0.1.", "127.1", "0x7f.1", "0x7f000001", "2130706433", "017700000001", "10.1", "0",
+    "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "[fe80::1%25eth0]", "[::1%25lo]", "%31%32%37.0.0.1",
+    "１２７.０.０.１", "127。0。0。1",
+])
+def test_fetch_url_refuses_every_spelling_of_a_local_address(tmp_path, monkeypatch, host):
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+    monkeypatch.setattr(executor, "_http_request", lambda *args, **kwargs: pytest.fail("a request was made"))
+
+    with pytest.raises(ExecutorError, match="local or private"):
+        executor._fetch_url(f"http://{host}/")
+
+
+@pytest.mark.parametrize("host", ["example.com", "example.com.", "8.8.8.8", "[2001:4860:4860::8888]", "1.example"])
+def test_public_hosts_are_not_taken_for_local_ones(host):
+    assert not SafeExecutor._is_local_host(host.strip("[]"))
+
+
+def test_a_redirect_to_another_spelling_of_a_local_address_is_refused():
+    handler = executor_module._SameHostRedirectHandler()
+    request = urllib.request.Request("http://example.com/")
+
+    with pytest.raises(ExecutorError, match="another host"):
+        handler.redirect_request(request, None, 302, "Found", {}, "http://127.1/")

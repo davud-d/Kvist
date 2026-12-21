@@ -11,11 +11,13 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -4108,13 +4110,17 @@ class SafeExecutor:
 
     @staticmethod
     def _is_local_host(host: str) -> bool:
-        if host == "localhost" or host.endswith(".localhost"):
+        # The forms urllib and the system resolver accept: percent escapes, full-width characters, a
+        # trailing dot, a zone id, and IPv4 written short, hexadecimal, octal or as one number.
+        name = unicodedata.normalize("NFKC", urllib.parse.unquote(host)).replace("\u3002", ".")
+        name = name.partition("%")[0].rstrip(".").casefold()
+        if name == "localhost" or name.endswith(".localhost"):
             return True
         try:
-            address = ipaddress.ip_address(host)
-        except ValueError:
+            address = ipaddress.ip_address(socket.inet_aton(name) if ":" not in name else name)
+        except (OSError, ValueError):
             return False
-        return not address.is_global
+        return not (getattr(address, "ipv4_mapped", None) or address).is_global
 
     def _normalize_http_url(self, raw_url: str) -> str | None:
         try:
