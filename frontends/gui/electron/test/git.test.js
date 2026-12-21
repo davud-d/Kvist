@@ -396,6 +396,8 @@ test("a PATH entry written in quotes is used on Windows", posix, async () => {
 
 test("a partial clone contacts no remote, even with a git that does not know GIT_NO_LAZY_FETCH", posix, async () => {
   const { script, ran } = marker()
+  // It answers nothing and does not wait, or a fetch that does start would hang the run.
+  fs.writeFileSync(script, fs.readFileSync(script, "utf8").replace("\ncat\n", "\nexit 1\n"))
   const origin = makeRepo()
   commitFile(origin, "a.txt")
   run(origin, "config", "uploadpack.allowFilter", "true")
