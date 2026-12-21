@@ -1073,8 +1073,11 @@ class LocalAgent:
         )
         self._last_response_language = self._state.response_language
         # A deletion that cannot be undone needs the person's own words for it (delete_intent).
-        said = person_view(user_goal) if self.person_source is None else self.person_source()
-        self.executor.person_request = "" if woken else said
+        if self.person_source is None:
+            said = person_view(user_goal)
+            self.executor.person_request = "" if woken else said
+        else:
+            said = self._take_persons_words()
         self._state.mention_context = mentions.context(self, language_text or "")
         self._warm_token_encoding()
 
@@ -1151,6 +1154,17 @@ class LocalAgent:
         result = self._run_loop(user_goal, start_step=1)
         self._record_run_turn(user_goal, result)
         return result
+
+    def _take_persons_words(self) -> str:
+        """The person's words for an agent whose goals a model writes.
+
+        Setting them says the person wrote again, which lifts what they declined: so only for words that differ,
+        and not for the empty ones of a turn the runtime woke the main agent for.
+        """
+        words = self.person_source()
+        if words and words != self.executor.person_request:
+            self.executor.person_request = words
+        return words
 
     def _record_run_turn(self, user_goal: str, result: str) -> None:
         self._add_to_session_history(
@@ -1261,7 +1275,7 @@ class LocalAgent:
             self._state.pending_instruction = " ".join([self._state.pending_instruction, *notes]).strip()
         self.skills.resume()
         if self.person_source is not None:
-            self.executor.person_request = self.person_source()
+            self._take_persons_words()
         self._state.mention_context = mentions.context(self, typed)
         if instruction or images:
             self._state.message_id = end_session.next_message_id(self, from_person=True)

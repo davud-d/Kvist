@@ -226,3 +226,13 @@ def test_the_value_after_a_flag_is_redacted_in_arguments_stored_as_a_json_string
 def test_other_json_is_left_as_it_is(document):
     for text in (json.dumps(document), json.dumps({"body": json.dumps(document)})):
         assert redact_text(text) == text
+
+
+def test_a_neighbouring_flag_is_not_taken_for_the_value_in_json_text():
+    code = 'parser.add_argument("--token", "-t", help="x")\n@click.option("--password", "-p")'
+    assert redact_text(code) == code
+
+    command = json.dumps(["pg_dump", "--no-password", "--api-key", "made-up-Qx9"])
+    for text in (command, json.dumps({"arguments": command})):
+        redacted = redact_text(text)
+        assert "Qx9" not in redacted and "--api-key" in redacted

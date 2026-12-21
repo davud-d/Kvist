@@ -65,12 +65,12 @@ static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 
 // Two neighbouring JSON strings, a flag and its value, as they stand or escaped once more; see the Python twin.
 static JSON_FLAG_VALUE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r#"("(-[A-Za-z0-9_.-]*)"[ \t\r\n]*,[ \t\r\n]*")(?:[^"\\\r\n]|\\.)+"#.to_string())
+    pattern(r#"("(-[A-Za-z0-9_.-]*)"[ \t\r\n]*,[ \t\r\n]*")(?:[^"\\\r\n-]|\\.)(?:[^"\\\r\n]|\\.)*"#.to_string())
 });
 static JSON_FLAG_END: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^"[ \t\r\n]*:"#.to_string()));
 static ESCAPED_FLAG_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r#"(\\"(-[A-Za-z0-9_.-]*)\\"(?:[ \t\r\n]|\\[nrt])*,(?:[ \t\r\n]|\\[nrt])*\\")(?:[^"\\\r\n]|\\\\(?:\\.|[^\\"\r\n])|\\[^"\\\r\n])+"#
+        r#"(\\"(-[A-Za-z0-9_.-]*)\\"(?:[ \t\r\n]|\\[nrt])*,(?:[ \t\r\n]|\\[nrt])*\\")(?:[^"\\\r\n-]|\\\\(?:\\.|[^\\"\r\n])|\\[^"\\\r\n])(?:[^"\\\r\n]|\\\\(?:\\.|[^\\"\r\n])|\\[^"\\\r\n])*"#
             .to_string(),
     )
 });
@@ -565,6 +565,19 @@ mod tests {
         assert_eq!(redact_text(r#"["--password", "a\"b"]"#), r#"["--password", "[REDACTED]"]"#);
         assert_eq!(redact_text(r#"{"a": "[\"--token\", \"v\"]"}"#), r#"{"a": "[\"--token\", \"[REDACTED]\"]"}"#);
         assert_eq!(redact_text(r#"{"--token", "name": "x"}"#), r#"{"--token", "name": "x"}"#);
+    }
+
+    #[test]
+    fn a_neighbouring_flag_is_not_taken_for_the_value() {
+        assert_eq!(redact_text(r#"("--token", "-t")"#), r#"("--token", "-t")"#);
+        assert_eq!(
+            redact_text(r#"["--no-password", "--api-key", "made-up"]"#),
+            r#"["--no-password", "--api-key", "[REDACTED]"]"#
+        );
+        assert_eq!(
+            redact_text(r#"{"a": "[\"--no-password\", \"--api-key\", \"made-up\"]"}"#),
+            r#"{"a": "[\"--no-password\", \"--api-key\", \"[REDACTED]\"]"}"#
+        );
     }
 
     #[test]

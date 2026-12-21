@@ -25,5 +25,17 @@ test('the core starts in the opened folder, where its KVIST-IGNORE.md lies, not 
         const generator = new CommitMessageGenerator({});
 
         const token = { isCancellationRequested: false, onCancellationRequested: () => undefined };
-        assert.equal(await generator.callKvist(binary, root, '{}', token), opened);
+        const startedIn = (repository: string, folders: string[]) => {
+            stub.workspace.workspaceFolders = folders.map((fsPath) => ({ uri: { fsPath } }));
+            return generator.callKvist(binary, repository, '{}', token);
+        };
+        assert.equal(await startedIn(root, [opened]), opened);
+
+        // With several opened folders, the one that goes with the repository; `subsidiary` only shares a prefix.
+        const [other, subsidiary, inside] = ['other', 'subsidiary', 'sub/inside'].map((name) => path.join(root, name));
+        [other, subsidiary, inside].forEach((folder) => mkdirSync(folder));
+        assert.equal(await startedIn(opened, [other, opened]), opened);
+        assert.equal(await startedIn(opened, [subsidiary, root]), root);
+        assert.equal(await startedIn(opened, [other, inside]), inside);
+        assert.equal(await startedIn(opened, [other, subsidiary]), other);
     });

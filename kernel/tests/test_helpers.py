@@ -360,3 +360,33 @@ def test_a_helper_has_the_persons_words_not_the_task_the_main_model_wrote(agent_
     helper = main.helpers.get(started["agent_id"]).agent
     assert helper.executor.person_request == "fix the failing test"
     assert auto_classifier(helper).request() == "fix the failing test"
+
+
+@pytest.mark.parametrize("paused", [True, False], ids=["resumed", "given more work"])
+@pytest.mark.parametrize("persons_words, still_declined", [
+    ("fix the test", True),  # the main model goes on; the person said nothing
+    ("", True),  # a turn the runtime woke the main agent for
+    ("yes, read data.txt", False),
+])
+def test_only_the_person_lifts_what_they_declined_in_a_helper(
+    agent_factory, monkeypatch, paused, persons_words, still_declined
+):
+    main = _main(agent_factory, ScriptedClient(["Done."]))
+    main.executor.person_request = "fix the test"
+    started = main.helpers.start("t", role="coder", context="", attachments=[], started_by="main")
+    main.helpers.wait(started["agent_id"], 10)
+    helper = main.helpers.get(started["agent_id"]).agent
+    data = helper.executor.workspace / "data.txt"
+    data.write_text("x\n", encoding="utf-8")
+    helper.executor._note_declined_reads(["cat", "data.txt"], None)
+    helper.executor._change_declined = True
+    if paused:
+        helper._save_checkpoint("t", 1)
+    monkeypatch.setattr(helper, "_run_loop", lambda goal, start_step: "ok")
+    main.executor.person_request = persons_words
+
+    helper.run("go on", routed_role="coder")
+
+    assert bool(helper.executor._declined_reads) is still_declined
+    assert helper.executor._change_declined is still_declined
+    assert helper.executor.person_request == (persons_words or "fix the test")
