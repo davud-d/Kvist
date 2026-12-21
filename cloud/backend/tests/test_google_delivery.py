@@ -74,7 +74,8 @@ def consent(client, gmail=False):
     assert (google.SEND in params["scope"][0]) is gmail
     assert client.get("/auth/google/callback?code=x&state=bad").status_code == 400
     end = client.get("/auth/google/callback?code=x&state=" + params["state"][0], follow_redirects=False)
-    assert end.headers["location"] == "/workspace/"
+    # A first sign-in goes through the consent boxes, then on to where it was going; a later one goes straight there.
+    assert end.headers["location"] in ("/start?next=%2Fworkspace%2F", "/workspace/")
 
 
 def test_preview_without_payments(cloud):
