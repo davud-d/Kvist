@@ -210,6 +210,7 @@ directories given with repeatable `--allow-read DIR`. A path you name with `@fil
   A repository's `.git/config` and `.git/hooks` (also in submodules and nested repositories) are
   read-only there, so a command cannot plant a filter or hook that your own git would run outside
   the sandbox: `git config` and `git remote add` fail inside it, and you run them yourself.
+  So is the `.git` file of a workspace that is itself a linked worktree or a submodule.
   `AGENT_SANDBOX_MODE` is `auto`, `workspace`, `bubblewrap` or `container`. `workspace` is
   weaker: no secret masking and no isolation of `.kvist`. `container` is for a
   benchmark task's container (`scripts/run_task.py --container`, see

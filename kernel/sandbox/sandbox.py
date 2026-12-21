@@ -600,6 +600,11 @@ def git_protection_mounts(workspace: Path) -> list[str]:
     """
     repositories, worktrees = git_dirs_to_protect(workspace)
     argv: list[str] = []
+    # A rewritten pointer sends the host's git to a config the sandbox wrote. Only the workspace's own:
+    # binding the one of a submodule or a nested worktree would break removing and moving those.
+    pointer = workspace / ".git"
+    if _is_plain_file(pointer):
+        argv.extend(("--ro-bind", str(pointer), str(pointer)))
     for git_dir in repositories:
         # A mount point cannot be renamed or removed: without this the whole directory, with the
         # protected files in it, could be moved aside and replaced by one holding a hostile config.
