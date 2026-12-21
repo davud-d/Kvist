@@ -110,22 +110,22 @@ def confirmation_renderable(body: str, columns: int):
         sign = {"del": "- ", "add": "+ ", "ctx": "  "}[row.kind]
         return (
             Text("" if number is None else str(number), style="dim", justify="right"),
-            Text(sign + sanitize_display_text(row.text), style=style, no_wrap=True, overflow="ellipsis"),
+            Text(sign + sanitize_display_text(row.text), style=style, overflow="fold"),
         )
 
     table = Table.grid(padding=(0, 1), expand=True)
     if split:
         pairs = pair_rows(rows)
         table.add_column(width=number_width)
-        table.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        table.add_column(ratio=1, overflow="fold")
         table.add_column(width=number_width)
-        table.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        table.add_column(ratio=1, overflow="fold")
         for left, right in pairs[:MAX_ROWS]:
             table.add_row(*cell(left, left.old_no if left else None), *cell(right, right.new_no if right else None))
         hidden = len(pairs) - MAX_ROWS
     else:
         table.add_column(width=number_width)
-        table.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        table.add_column(ratio=1, overflow="fold")
         for row in rows[:MAX_ROWS]:
             table.add_row(*cell(row, row.new_no if row.kind != "del" else row.old_no))
         hidden = len(rows) - MAX_ROWS
