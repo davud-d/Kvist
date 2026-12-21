@@ -13,6 +13,10 @@ const LOOK_ONLY = [
 ];
 const MAX_OUTPUT = 20 * 1024 * 1024;
 const MAX_INDEX = 256 * 1024 * 1024;
+// Each submodule costs a few git processes; past this, git is told not to enter any.
+const MAX_SUBMODULES = 500;
+// So that a git that waits for something (an included pipe, say) does not hold the request for ever.
+const GIT_TIMEOUT_MS = 60_000;
 
 function isInside(folder: string, target: string): boolean {
     const relative = path.relative(folder, target);
@@ -60,7 +64,7 @@ function hostGit(folder: string) {
 function runGit(opened: string, cwd: string, args: string[], maxBuffer = MAX_OUTPUT): Promise<string> {
     return new Promise((resolve, reject) => {
         const { command, env } = hostGit(opened);
-        execFile(command, ['-C', cwd, ...LOOK_ONLY, ...args], { encoding: 'utf8', env, maxBuffer, windowsHide: true }, (error, stdout, stderr) => {
+        execFile(command, ['-C', cwd, ...LOOK_ONLY, ...args], { encoding: 'utf8', env, maxBuffer, timeout: GIT_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
             // 1 is how `config --get-regexp` says there is no such key.
             if (error && error.code !== 1) {
                 reject(Object.assign(new Error(stderr.trim() || error.message), { code: error.code }));
@@ -74,86 +78,101 @@ function runGit(opened: string, cwd: string, args: string[], maxBuffer = MAX_OUT
 type Run = (args: string[], maxBuffer?: number) => Promise<string>;
 
 async function filterKeys(run: Run, scope: '--local' | '--worktree'): Promise<string[]> {
+    const raw = await run(['config', scope, '--includes', '-z', '--name-only', '--get-regexp', '^filter\\.']);
+    return raw.split('\0').filter(Boolean);
+}
+
+// git reads config.worktree only with this extension on; without it `config --worktree` may even refuse to run.
+async function hasWorktreeConfig(run: Run): Promise<boolean> {
+    return (await run(['config', '--local', '--bool', 'extensions.worktreeConfig'])).trim() === 'true';
+}
+
+// Bytes that are not UTF-8 are lost on the way here and back: what they name cannot be looked at or switched off.
+const isMangled = (text: string) => text.includes('\uFFFD');
+
+// Unpopulated means there is no .git. Any other failure (a path too long for us, say) may hide one git reaches.
+function isPopulated(module: string): boolean {
     try {
-        const raw = await run(['config', scope, '--includes', '-z', '--name-only', '--get-regexp', '^filter\\.']);
-        return raw.split('\0').filter(Boolean);
+        statSync(path.join(module, '.git'));
+        return true;
     } catch (error) {
-        // --worktree fails where git would not read a per-worktree config either.
-        if (scope === '--worktree') {
-            return [];
+        const { code } = error as NodeJS.ErrnoException;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+            return false;
         }
         throw error;
     }
 }
 
-// A diff runs clean and process filters, in submodules too. Those the repositories' own configs define are
-// blanked; the person's global ones (Git LFS) keep working.
-async function filtersOff(root: string): Promise<string[]> {
-    const keys = new Set<string>();
-    const seen = new Set<string>();
-    // Config and index are read from the git dir that diff uses in `folder`: core.worktree may put the top
-    // elsewhere, even into another repository. `asSubmodule` is how git itself enters a submodule.
-    const visit = async (folder: string, asSubmodule: string[] = []): Promise<void> => {
+// Status and diff run clean and process filters, in submodules too. Those the repositories' own configs define are
+// blanked (`filters`); the person's global ones (Git LFS) keep working. When a submodule cannot be looked at, for
+// whatever reason, git is told to enter none (`submodules`).
+async function filtersOff(root: string): Promise<{ filters: string[]; submodules: string[] }> {
+    const names = new Set<string>();
+    // Adds the filter names that apply in `folder` and returns its submodules. Config and index are read from the git
+    // dir that status and diff use there: core.worktree may put the top elsewhere, even into another repository.
+    // `asSubmodule` is how git itself enters a submodule.
+    const look = async (folder: string, asSubmodule: string[] = []) => {
         const run: Run = (args, maxBuffer) => runGit(root, folder, [...asSubmodule, ...args], maxBuffer);
-        let places: string;
-        try {
-            places = await run(['rev-parse', '--absolute-git-dir', '--show-toplevel']);
-        } catch (error) {
-            // git cannot work in such a submodule (its git folder is gone, say), so it runs none of its filters either.
-            if (asSubmodule.length && (error as { code?: unknown }).code === 128) {
-                return;
-            }
-            throw error;
-        }
-        // Submodules may share a git dir and still have tops of their own, with other submodules in them.
-        if (seen.has(places)) {
-            return;
-        }
-        seen.add(places);
-        const [, top, ...rest] = places.split('\n');
-        if (rest.join('')) {
-            throw new Error('A folder name holds a line break / В имени папки есть перенос строки');
-        }
-        for (const scope of ['--local', '--worktree'] as const) {
+        const [top, ...rest] = (await run(['rev-parse', '--show-toplevel'])).split('\n');
+        const scopes = (await hasWorktreeConfig(run)) ? (['--local', '--worktree'] as const) : (['--local'] as const);
+        for (const scope of scopes) {
             for (const key of await filterKeys(run, scope)) {
-                keys.add(key);
+                const name = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key)?.[1];
+                if (name === undefined) {
+                    continue;
+                }
+                // `-c` splits at the first "=", so such a filter cannot be switched off.
+                if (name.includes('=') || isMangled(name)) {
+                    throw new Error(`The repository config defines a filter whose name cannot be switched off / Конфиг репозитория задаёт filter, имя которого нельзя отключить: ${name}`);
+                }
+                names.add(name);
             }
         }
         const index = await run(['ls-files', '-s', '-z', '--full-name', '--', ':/'], MAX_INDEX);
-        for (const entry of index.split('\0')) {
-            if (!entry.startsWith('160000 ')) {
+        // A line break in the top's own name leaves more than the last, empty, line.
+        const unsure = isMangled(top) || rest.join('') !== '';
+        return index
+            .split('\0')
+            .filter((entry) => entry.startsWith('160000 '))
+            .map((entry) => ({ top, unsure, name: entry.slice(entry.indexOf('\t') + 1) }));
+    };
+
+    const queue = await look(root);
+    let submodules: string[] = [];
+    try {
+        // By folder, not by git dir: includeIf "gitdir:" may give two folders of one git dir different filters.
+        const seen = new Set<string>();
+        for (let index = 0; index < queue.length; index += 1) {
+            const { top, unsure, name } = queue[index];
+            if (unsure || isMangled(name)) {
+                throw new Error('unreadable submodule path');
+            }
+            const module = path.join(top, name);
+            if (seen.has(module) || !isPopulated(module)) {
                 continue;
             }
-            const module = path.join(top, entry.slice(entry.indexOf('\t') + 1));
-            // An unpopulated submodule has no .git; git does not look into it.
-            if (existsSync(path.join(module, '.git'))) {
-                await visit(module, ['--git-dir=.git']);
+            if (seen.size === MAX_SUBMODULES) {
+                throw new Error('too many submodules');
             }
+            seen.add(module);
+            queue.push(...(await look(module, ['--git-dir=.git'])));
         }
-    };
-    await visit(root);
-
-    const names = new Set<string>();
-    for (const key of keys) {
-        const match = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key);
-        if (match) {
-            names.add(match[1]);
-        }
+    } catch {
+        // Not an error of the person's: the diff is still made, only without the changes inside submodules.
+        submodules = ['--ignore-submodules=dirty'];
     }
-    return [...names].flatMap(name => {
-        // `-c` splits at the first "=", so such a filter cannot be switched off.
-        if (name.includes('=')) {
-            throw new Error(`The repository config defines a filter with "=" in its name / Конфиг репозитория задаёт filter с «=» в имени: ${name}`);
-        }
-        return ['clean=', 'smudge=', 'process=', 'required=false'].flatMap(setting => ['-c', `filter.${name}.${setting}`]);
-    });
+    const filters = [...names].flatMap((name) =>
+        ['clean=', 'smudge=', 'process=', 'required=false'].flatMap((setting) => ['-c', `filter.${name}.${setting}`]),
+    );
+    return { filters, submodules };
 }
 
 // The working tree against HEAD; "" when there is nothing to compare with.
 export async function workingDiff(root: string): Promise<string> {
-    const safe = await filtersOff(root);
+    const { filters, submodules } = await filtersOff(root);
     try {
-        return await runGit(root, root, [...safe, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--']);
+        return await runGit(root, root, [...filters, 'diff', '--no-ext-diff', '--no-textconv', ...submodules, '--binary', 'HEAD', '--']);
     } catch (error) {
         console.error('Failed to get diff:', error);
         return '';

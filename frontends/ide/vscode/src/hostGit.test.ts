@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -90,7 +90,7 @@ function repository(name: string): string {
     return dir;
 }
 
-function commitFile(dir: string, name: string, attributes: string) {
+function commitFile(dir: string, name: string, attributes = '') {
     writeFileSync(path.join(dir, '.gitattributes'), attributes);
     writeFileSync(path.join(dir, name), 'one\n');
     git(dir, 'add', '.');
@@ -101,7 +101,11 @@ function marker() {
     const marks = folder('mark');
     const script = path.join(marks, 'filter.sh');
     writeFileSync(script, `#!/bin/sh\ntouch "${marks}/ran"\ncat\n`, { mode: 0o755 });
-    return { script, ran: () => existsSync(path.join(marks, 'ran')) };
+    return {
+        script,
+        ran: () => existsSync(path.join(marks, 'ran')),
+        clear: () => rmSync(path.join(marks, 'ran'), { force: true }),
+    };
 }
 
 function withSubmodules(...names: string[]): string {
@@ -235,3 +239,165 @@ test('a partial clone contacts no remote, even with a git that does not know GIT
         process.env.PATH = before;
     }
 });
+
+const linux = { skip: process.platform !== 'linux' };
+const output = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const shell = (cwd: string, script: string) => execFileSync("sh", ["-ec", script], { cwd, stdio: "pipe" })
+
+test("a filter whose name is not UTF-8 is refused, not run", linux, async () => {
+  const { script, ran } = marker()
+  const dir = repository('repo')
+  const bytes = (text: string) => Buffer.from(text, "latin1")
+  commitFile(dir, "a.txt")
+  writeFileSync(path.join(dir, ".gitattributes"), bytes("*.txt filter=a\xff\n"))
+  appendFileSync(path.join(dir, ".git", "config"), bytes(`[filter "a\xff"]\n\tclean = ${script}\n`))
+  writeFileSync(path.join(dir, "a.txt"), "two\n")
+
+  await assert.rejects(workingDiff(dir), /filter/)
+  assert.equal(ran(), false)
+})
+
+test("a submodule reached through a long chain of links starts nothing", linux, async () => {
+  const { script, ran } = marker()
+  const dir = withSubmodules("module")
+  const module = path.join(dir, "module")
+  git(module, "config", "--unset", "core.worktree")
+  git(module, "config", "extensions.worktreeConfig", "true")
+  const gitDir = path.join(dir, ".git", "modules", "module")
+  writeFileSync(path.join(gitDir, "config.worktree"), `[filter "sub"]\n\tclean = ${script}\n`)
+  writeFileSync(path.join(module, "c.dat"), "two\n")
+  const links = mkdtempSync(path.join(tmpdir(), "kvist-links-"))
+  let last = gitDir
+  for (let i = 0; i < 38; i++) {
+    symlinkSync(last, path.join(links, `l${i}`))
+    last = path.join(links, `l${i}`)
+  }
+  rmSync(path.join(module, ".git"))
+  symlinkSync(last, path.join(module, ".git"))
+
+  await workingDiff(dir)
+
+  assert.equal(ran(), false)
+})
+
+test("a second folder of one git folder and top is looked into", posix, async () => {
+  const { script, ran } = marker()
+  const dir = withSubmodules("a", "b")
+  const store = path.join(mkdtempSync(path.join(tmpdir(), "kvist-store-")), "store")
+  cpSync(path.join(dir, ".git", "modules", "a"), store, { recursive: true })
+  for (const name of ["a", "b"]) {
+    rmSync(path.join(dir, name, ".git"))
+    symlinkSync(store, path.join(dir, name, ".git"))
+  }
+  const third = repository('repo')
+  writeFileSync(path.join(third, ".gitattributes"), "* filter=sub\n")
+  writeFileSync(path.join(third, "c.dat"), "two\n")
+  const included = path.join(third, "..", `${path.basename(third)}.inc`)
+  writeFileSync(included, `[filter "sub"]\n\tclean = ${script}\n`)
+  git(dir, "config", "-f", path.join(store, "config"), "core.worktree", third)
+  git(dir, "config", "-f", path.join(store, "config"), "includeIf.gitdir:**/b/.git.path", included)
+
+  await workingDiff(dir)
+
+  assert.equal(ran(), false)
+})
+
+test("a submodule folder whose name is not UTF-8 starts nothing", linux, async () => {
+  const { script, ran, clear } = marker()
+  const dir = withSubmodules("module")
+  git(path.join(dir, "module"), "config", "--unset", "core.worktree")
+  writeFileSync(path.join(dir, "module", "c.dat"), "two\n")
+  shell(dir, `
+    name=$(printf 'mod\\377')
+    commit=$(git ls-files -s module | cut -d' ' -f2)
+    git rm -q --cached module
+    mv module "$name"
+    printf 'gitdir: %s\\n' "$PWD/.git/modules/module" > "$name/.git"
+    printf '160000 %s\\t%s\\0' "$commit" "$name" | git update-index -z --index-info
+    git -c user.name=t -c user.email=t@example.invalid commit -qm renamed`)
+  git(dir, "config", "-f", ".git/modules/module/config", "filter.sub.clean", script)
+
+  git(dir, "status")
+  assert.equal(ran(), true, "plain git starts it")
+  clear()
+
+  await workingDiff(dir)
+
+  assert.equal(ran(), false)
+})
+
+test("a submodule beyond the longest path starts nothing", linux, async () => {
+  const { script, ran, clear } = marker()
+  const source = repository('repo')
+  commitFile(source, "c.dat", "* filter=sub\n")
+  git(source, "config", "filter.sub.clean", script)
+  writeFileSync(path.join(source, "c.dat"), "two\n")
+  const commit = output(source, "rev-parse", "HEAD")
+  const part = "y".repeat(200)
+  const relative = Array(18).fill(part).join("/")
+  // With "/.git" the absolute path is longer than PATH_MAX, without it shorter: git gets there.
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "kvist-long-")))
+  // Every 201st character is a separator: one name may not be that long.
+  const dir = path.join(base, "x".repeat(4092 - relative.length - base.length - 1).replace(/(x{200})x/g, "$1/"))
+  mkdirSync(dir, { recursive: true })
+  git(dir, "init", "-q")
+  shell(dir, `for i in $(seq 18); do mkdir ${part}; cd -P ${part}; done; cp -r "${source}/." .`)
+  execFileSync("git", ["update-index", "-z", "--index-info"], { cwd: dir, input: `160000 ${commit}\t${relative}\0` })
+  git(dir, "commit", "-qm", "long")
+
+  git(dir, "status")
+  assert.equal(ran(), true, "plain git starts it")
+  clear()
+
+  await workingDiff(dir)
+
+  assert.equal(ran(), false)
+})
+
+test("one submodule that cannot be looked at leaves the other changes listed and enters none", posix, async () => {
+  const { script, ran } = marker()
+  const dir = withSubmodules("gone", "other")
+  commitFile(dir, "a.txt")
+  rmSync(path.join(dir, ".git", "modules", "gone"), { recursive: true })
+  git(path.join(dir, "other"), "config", "filter.sub.clean", script)
+  writeFileSync(path.join(dir, "other", "c.dat"), "two\n")
+  writeFileSync(path.join(dir, "a.txt"), "two\n")
+
+  assert.match(await workingDiff(dir), /\+two/)
+  assert.equal(ran(), false)
+})
+
+test("past five hundred submodules git enters none", posix, async () => {
+  const { script, ran } = marker()
+  const dir = repository('repo')
+  commitFile(dir, "a.txt")
+  const names = Array.from({ length: 501 }, (_, i: number) => `m${String(i).padStart(3, "0")}`)
+  shell(dir, `git init -q seed; git -C seed -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m s
+    for name in ${names.join(" ")}; do cp -r seed $name; done; rm -rf seed`)
+  // Every submodule is at the recorded commit: only changes inside one could be reported.
+  const commit = output(path.join(dir, names[0]), "rev-parse", "HEAD")
+  execFileSync("git", ["update-index", "--index-info"], { cwd: dir, input: names.map((name) => `160000 ${commit}\t${name}\n`).join("") })
+  git(dir, "commit", "-qm", "submodules")
+  const last = path.join(dir, names.at(-1)!)
+  writeFileSync(path.join(last, ".gitattributes"), "* filter=deep\n")
+  writeFileSync(path.join(last, "n.dat"), "one\n")
+  git(last, "add", ".")
+  git(last, "config", "filter.deep.clean", script)
+  writeFileSync(path.join(last, "n.dat"), "three\n")
+
+  const diff = await workingDiff(dir)
+
+  assert.equal(ran(), false)
+  // git was told to enter none, so the dirty one is not marked.
+  assert.doesNotMatch(diff, /Subproject commit/)
+})
+
+test("a per-worktree config with no file and two worktrees lists its changes", posix, async () => {
+  const dir = repository('repo')
+  commitFile(dir, "a.txt")
+  git(dir, "config", "extensions.worktreeConfig", "true")
+  git(dir, "worktree", "add", "-q", path.join(mkdtempSync(path.join(tmpdir(), "kvist-wt-")), "wt"))
+  writeFileSync(path.join(dir, "a.txt"), "two\n")
+
+  assert.match(await workingDiff(dir), /\+two/)
+})
