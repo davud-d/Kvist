@@ -598,8 +598,7 @@ class CoreServices:
         path = self._path(call, params, "files.read")
         executor = self._agent.executor
         try:
-            target = executor._resolve_read_path(path)
-            executor._check_env_file(path)
+            target = executor._guard_env_file_access(path, read_only=True)
         except Exception as error:  # noqa: BLE001 - the executor's guards raise several error types
             raise ServiceError("denied", redact_text(str(error))) from None
         if target.stat().st_size > _EXCHANGE_OUT_LIMIT:

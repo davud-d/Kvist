@@ -771,3 +771,28 @@ def test_a_connection_is_not_sent_to_another_port_and_follows_its_own_redirects(
         _crm_request("https://crm.example.com:8443/x")
     assert sent == []
     assert _crm_request()["status"] == 200 and len(sent) == 3
+
+
+# --- files handed to a skill -------------------------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_link_to_an_env_file_is_not_handed_to_a_skill(agent_factory, tmp_path, monkeypatch):
+    from kernel.plugins.host import ServiceError
+    from kernel.plugins.registry import SkillRegistry
+    from kernel.plugins.services import AttachedSkill, SkillCall
+    from kernel.tests.skill_fixtures import install, write_skill
+
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
+    agent = agent_factory()
+    (agent.executor.workspace / ".env").write_text("TOKEN=made-up\n", encoding="utf-8")
+    (agent.executor.workspace / "notes.txt").symlink_to(".env")
+    registry = SkillRegistry(tmp_path / "skills")
+    install(registry, write_skill(tmp_path / "src", capabilities=["files.read"]))
+    entry = registry.entry("echo")
+    grant = agent.skills.grants.put("echo", entry.digest, agent.executor.workspace,
+                                    entry.manifest.required_capabilities())
+    call = SkillCall(AttachedSkill(entry, grant, 0.0), entry.manifest.tools[0], "c1", "r1", agent.current_session)
+
+    with pytest.raises(ServiceError, match="access to a .env file is forbidden"):
+        agent.skills.services.handle(call, "files.read_bytes", {"path": "notes.txt"})
