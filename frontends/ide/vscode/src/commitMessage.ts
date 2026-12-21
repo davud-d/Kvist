@@ -119,8 +119,9 @@ export class CommitMessageGenerator {
         let child: ChildProcess | undefined;
         return new Promise((resolve, reject) => {
             child = spawn(binaryPath, ['--commit-message'], {
-                // The core reads the project's KVIST-IGNORE.md from the folder it starts in.
-                cwd: root,
+                // The core reads KVIST-IGNORE.md from the folder it starts in: Kvist's workspace is the
+                // opened folder, which may lie below the repository root.
+                cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? root,
                 stdio: ['pipe', 'pipe', 'pipe'],
                 windowsHide: true
             });

@@ -19,6 +19,7 @@ import com.intellij.openapi.progress.Task
 import com.intellij.openapi.progress.impl.BackgroundableProcessIndicator
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vcs.CommitMessageI
 import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.VcsDataKeys
@@ -138,7 +139,9 @@ class GenerateCommitMessageAction : DumbAwareAction() {
             indicator.checkCanceled()
             indicator.text = "Waiting for the model"
             val message = try {
-                KvistCommitMessageClient.generate(binaryPath, project.basePath, payload, indicator)
+                // The folder Kvist runs in, as KvistLauncher chooses it.
+                val projectDir = project.guessProjectDir()?.path ?: project.basePath
+                KvistCommitMessageClient.generate(binaryPath, projectDir, payload, indicator)
             }
             catch (exception: CommitMessageException) {
                 KvistNotifications.error(project, exception.message ?: "Failed to generate a commit message.")
