@@ -303,9 +303,19 @@ def adopt(workspace: str | Path) -> None:
     if not _is_config_dir(path):
         # Imported here: this module stays light for --session-op, and adoption is rare.
         from kernel.session.change_journal import forget_outside_entries
+        from kernel.session.durable_json import JsonStorageError
 
         # Before the mark: a failure in between must leave the folder foreign.
-        forget_outside_entries(root)
+        try:
+            forget_outside_entries(root)
+        except JsonStorageError as error:
+            # A journal that cannot be rewritten may still be readable, with its paths outside the workspace.
+            raise ForeignStateError(
+                f"{path / 'change_journal.json'} cannot be checked and rewritten ({error}), so the folder is not "
+                "kept; answer NO to set it aside.\n"
+                f"Не удалось проверить и переписать {path / 'change_journal.json'}, поэтому папка не принята; "
+                "ответьте НЕТ, чтобы убрать её в сторону."
+            ) from error
         _write_owner_file(path, _read_or_create_key())
     mark_decided(root)
 

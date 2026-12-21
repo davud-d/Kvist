@@ -149,6 +149,11 @@ def is_secret_basename(name: str) -> bool:
     return lowered in _SECRET_BASENAMES_FOLDED or lowered.endswith(_SECRET_SUFFIXES)
 
 
+def secret_name_globs() -> tuple[list[str], list[str], list[str]]:
+    """The secret basenames, suffixes and folder names, for Git's attribute patterns."""
+    return sorted(_SECRET_BASENAMES | {".env"}), list(_SECRET_SUFFIXES), sorted(_SECRET_DIR_NAMES)
+
+
 def is_secret_dir_name(name: str) -> bool:
     return name.casefold() in _SECRET_DIR_NAMES_FOLDED
 

@@ -767,3 +767,30 @@ def test_adopting_a_folder_with_only_a_journal_backup_cleans_it_too(workspace, t
 
     assert revert_workspace(workspace) == []
     assert not outside.exists()
+
+
+@requires_posix
+@pytest.mark.parametrize("linked", ["change_journal.json.bak", "change_journal.json", "folder as backup"])
+def test_a_journal_that_cannot_be_rewritten_keeps_the_folder_foreign(workspace, tmp_path, linked):
+    folder = _plant_foreign(workspace)
+    if linked == "folder as backup":
+        (folder / "change_journal.json.bak").mkdir()
+    else:
+        (folder / linked).unlink(missing_ok=True)
+        (tmp_path / "elsewhere.json").write_text('{"version": 1, "baseline": {}}', encoding="utf-8")
+        (folder / linked).symlink_to(tmp_path / "elsewhere.json")
+
+    with pytest.raises(ForeignStateError, match="change_journal"):
+        state.adopt(workspace)
+
+    assert state.classify(workspace) == FOREIGN
+    assert not (folder / "owner").exists()
+
+
+def test_a_corrupt_journal_does_not_stop_adoption(workspace):
+    folder = _plant_foreign(workspace)
+    (folder / "change_journal.json").write_text("{broken", encoding="utf-8")
+
+    state.adopt(workspace)
+
+    assert state.classify(workspace) == OWNED
