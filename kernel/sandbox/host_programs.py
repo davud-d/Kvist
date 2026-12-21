@@ -50,13 +50,18 @@ def host_search_path(workspace: str | Path | None = None) -> str:
 def host_program(name: str, workspace: str | Path | None = None) -> str | None:
     """``shutil.which`` for a program Kvist runs on the host, never answering with a workspace file."""
     roots = _closed_roots(workspace)
-    if not roots:
-        return shutil.which(name)
+    found = shutil.which(name)
+    if found is None or not roots or _is_outside(found, roots):
+        return found
     for folder in host_search_path(workspace).split(os.pathsep):
         found = shutil.which(os.path.join(folder, name)) if folder else None
-        if found and not _inside(Path(found).resolve(), roots):
+        if found and _is_outside(found, roots):
             return found
     return None
+
+
+def _is_outside(program: str, roots: set[Path]) -> bool:
+    return _is_open_folder(os.path.dirname(program), roots) and not _inside(Path(program).resolve(), roots)
 
 
 def _closed_roots(workspace: str | Path | None) -> set[Path]:
