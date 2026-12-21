@@ -126,6 +126,16 @@ def _is_sensitive_key(key: str) -> bool:
     return any(normalized.endswith(suffix) for suffix in _SENSITIVE_KEY_SUFFIXES)
 
 
+def _is_sensitive_flag(item: Any) -> bool:
+    """Whether ``item`` of an argument list is a flag whose value the joined command line would hide."""
+    return (
+        isinstance(item, str)
+        and item.startswith("-")
+        and _ASSIGNMENT_KEY_RE.fullmatch(item) is not None
+        and _is_sensitive_key(item)
+    )
+
+
 _NON_SECRET_SCALARS = {
     "false",
     "none",
@@ -556,8 +566,10 @@ def _redact_value(
         try:
             items = list(value)
             return [
-                _redact_value(item, max_str_len, active_containers)
-                for item in items
+                REDACTED
+                if position and isinstance(item, str) and item and _is_sensitive_flag(items[position - 1])
+                else _redact_value(item, max_str_len, active_containers)
+                for position, item in enumerate(items)
             ]
         finally:
             active_containers.remove(identity)
