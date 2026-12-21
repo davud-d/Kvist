@@ -72,3 +72,12 @@ def test_chosen_files_stay_inside_the_project(tmp_path):
         assert archive.read("docs/a.md") == b"a" and archive.namelist() == ["docs/a.md", "b.txt"]
     write_chosen(chosen[1:], target, alone=True)
     assert target.read_bytes() == b"b"
+
+
+def test_chosen_files_refuse_a_task_folder_that_is_a_link(tmp_path):
+    elsewhere = tmp_path / "home"
+    elsewhere.mkdir()
+    (elsewhere / "notes.txt").write_text("private")
+    task = tmp_path / "task-1"
+    task.symlink_to(elsewhere, target_is_directory=True)
+    assert chosen_files(task, ["notes.txt"]) == []
