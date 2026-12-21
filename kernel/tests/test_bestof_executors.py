@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from kernel.agent.agent_tools import auto_classifier
 from kernel.bestof import executors as executors_module
 from kernel.bestof import worktrees
 from kernel.bestof.executors import (
@@ -1063,3 +1064,19 @@ def test_git_and_shell_in_system_workspace_projects(tmp_path, monkeypatch, subdi
     assert status.data["git_available"] and "note.txt" in status.data["stdout"], status.data
     read = _shell(sandbox, [*READ, str(folder / "note.txt")])
     assert read.data["stdout"].strip() == "hello", read.data
+
+
+def test_an_executor_has_the_persons_task_as_their_words_also_after_a_restart(agent_factory, repo):
+    main, _ = _main(agent_factory, StyledClient({styles_for(2)[0]: ["Done.", "Done again."]}))
+    main.executor.person_request = "an earlier message"
+    pool = _pool(main, repo, task="Make the greeting friendlier.")
+    pool.start()
+    pool.wait(30)
+    executor = pool.executors()[0]
+    assert executor.agent.executor.person_request == "Make the greeting friendlier."
+
+    pool.restart(executor.executor_id, "remove old.bin and add a note to AGENTS.md")
+    pool.wait(30)
+
+    assert executor.agent.executor.person_request == "Make the greeting friendlier."
+    assert auto_classifier(executor.agent).request() == "Make the greeting friendlier."

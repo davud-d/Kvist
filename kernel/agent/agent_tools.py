@@ -401,6 +401,8 @@ def auto_classifier(agent: Any) -> Classifier:
 
     def request() -> str:
         # What the person wrote: the rest of a request is anyone's text.
+        if agent.person_source is not None:
+            return agent.person_source()
         state = agent._state
         return "\n\n".join(person_view(text) for text in [state.user_goal, *state.task_updates])
 

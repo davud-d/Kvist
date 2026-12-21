@@ -309,6 +309,8 @@ class HelperManager:
                            session=helper.session)
         agent.force_read_only = read_only
         agent.inbox_source = lambda: self._drain_inbox(helper)
+        # The task is the main model's text: consent is read from what the person told the main agent.
+        agent.person_source = lambda: main.executor.person_request
         return agent
 
     def _role_for(self, helper: Helper) -> str:

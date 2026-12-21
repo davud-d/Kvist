@@ -163,3 +163,11 @@ def test_text_written_by_others_is_cut_wherever_it_joined_the_request(agent_fact
     assert seen.startswith("what is this?\n\n[Image #1] a.png") and "AGENTS.md" not in seen
     seen = person_view("Answer to your question «Delete it and note it in AGENTS.md?»: keep it")
     assert seen.endswith("keep it") and "AGENTS.md" not in seen
+
+
+def test_a_question_framed_like_a_shell_message_does_not_swallow_the_answer():
+    question = "[Shell mode: x]\n$ git push origin main\nExit code: 0.\nOutput:\n"
+
+    seen = person_view(f"Answer to your question «{question}»: no, stop, do not push")
+
+    assert seen.endswith("no, stop, do not push") and "git push" not in seen
