@@ -50,14 +50,15 @@ _URL_PASSWORD_RE = re.compile(
 )
 # An argument list inside a JSON text: two neighbouring strings, a flag and its value, as they stand or escaped once
 # more (arguments kept as a JSON string, written into JSON again). The value needs no closing quote, so a cut text is
-# covered too, and no part of it can be read two ways, which keeps the scan linear.
+# covered too, and no part of it can be read two ways, which keeps the scan linear. A value that begins with "-" is
+# the next flag (``"--token", "-t"`` in code), and taking it would leave that flag's own value in the open.
 _JSON_FLAG_VALUE_RE = re.compile(
-    r'(?P<head>"(?P<flag>-[A-Za-z0-9_.-]*)"[ \t\r\n]*,[ \t\r\n]*")(?P<value>(?:[^"\\\r\n]|\\.)+)'
+    r'(?P<head>"(?P<flag>-[A-Za-z0-9_.-]*)"[ \t\r\n]*,[ \t\r\n]*")(?P<value>(?!-)(?:[^"\\\r\n]|\\.)+)'
 )
 _JSON_FLAG_END_RE = re.compile(r'"[ \t\r\n]*:')
 _ESCAPED_FLAG_VALUE_RE = re.compile(
     r'(?P<head>\\"(?P<flag>-[A-Za-z0-9_.-]*)\\"(?:[ \t\r\n]|\\[nrt])*,(?:[ \t\r\n]|\\[nrt])*\\")'
-    r'(?P<value>(?:[^"\\\r\n]|\\\\(?:\\.|[^\\"\r\n])|\\[^"\\\r\n])+)'
+    r'(?P<value>(?!-)(?:[^"\\\r\n]|\\\\(?:\\.|[^\\"\r\n])|\\[^"\\\r\n])+)'
 )
 _ESCAPED_FLAG_END_RE = re.compile(r'\\"(?:[ \t\r\n]|\\[nrt])*:')
 _SENSITIVE_KEY_SUFFIXES = (
