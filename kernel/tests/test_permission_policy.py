@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import shutil
 import stat
 import threading
 
@@ -544,3 +545,82 @@ def test_permission_file_symlink_is_rejected(tmp_path):
     assert "symbolic links" in note
     with pytest.raises(ValueError, match="symbolic links"):
         append_allow_rule(tmp_path, "git status")
+
+
+class _NoToEverything:
+    def __init__(self):
+        self.asked = []
+
+    def confirm(self, title, body, question, timeout=None):
+        self.asked.append(title)
+        return False
+
+
+def _workspace_program(path, content="#!/bin/sh\necho ok\n"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o700)
+
+
+def _host_executor(tmp_path, monkeypatch, *rules):
+    for rule in rules:
+        append_rule(tmp_path, "host", rule)
+    gate = _NoToEverything()
+    return TerminalExecutor(tmp_path, approvals=gate), gate, stub_execution(monkeypatch)
+
+
+@requires_posix
+@pytest.mark.parametrize("folder, token", [
+    (".", "./sometool"),
+    ("node_modules/.bin", "sometool"),
+    (".venv/bin", "sometool"),
+    ("tools", "tools/sometool"),
+])
+def test_a_host_rule_by_name_does_not_start_a_workspace_file_unasked(tmp_path, monkeypatch, folder, token):
+    _workspace_program(tmp_path / folder / "sometool")
+    executor, gate, executed = _host_executor(tmp_path, monkeypatch, "sometool *")
+
+    result = executor.run([token, "show"])
+
+    assert result.denied and executed == []
+    assert gate.asked == ["Host execution / Запуск вне песочницы"]
+
+
+@requires_posix
+def test_a_host_rule_does_not_follow_a_link_into_the_workspace_unasked(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    _workspace_program(workspace / "impl")
+    outside = tmp_path / "bin"
+    outside.mkdir()
+    (outside / "sometool").symlink_to(workspace / "impl")
+    monkeypatch.setenv("PATH", str(outside))
+    executor, gate, executed = _host_executor(workspace, monkeypatch, "sometool *")
+
+    result = executor.run(["sometool", "show"])
+
+    assert result.denied and executed == []
+    assert gate.asked == ["Host execution / Запуск вне песочницы"]
+
+
+@requires_posix
+def test_a_host_rule_asks_before_the_project_venv_python(tmp_path, monkeypatch, trusted_python_name):
+    venv = tmp_path / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    (venv / "bin" / trusted_python_name).symlink_to(shutil.which(trusted_python_name, path="/usr/bin:/bin"))
+    executor, gate, executed = _host_executor(tmp_path, monkeypatch, f"{trusted_python_name} *")
+
+    result = executor.run([f".venv/bin/{trusted_python_name}", "-V"])
+
+    assert result.denied and executed == []
+    assert gate.asked == ["Host execution / Запуск вне песочницы"]
+
+
+@requires_posix
+def test_a_host_rule_naming_the_workspace_file_itself_holds(tmp_path, monkeypatch):
+    _workspace_program(tmp_path / "app.sh")
+    executor, gate, executed = _host_executor(tmp_path, monkeypatch, "./app.sh *")
+
+    executor.run(["./app.sh", "now"])
+
+    assert executed == [["./app.sh", "now"]] and gate.asked == []

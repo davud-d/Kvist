@@ -30,6 +30,7 @@ from kernel.sandbox.command_policy import (
     RiskLevel,
     assess_command,
     canonical_executable_name,
+    is_bare_executable_token,
     is_exact_version_probe,
     unwrap_command,
 )
@@ -37,7 +38,7 @@ from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApp
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
-from kernel.sandbox.permission_policy import append_allow_rule, load_policy
+from kernel.sandbox.permission_policy import append_allow_rule, grants, load_policy
 from kernel.sandbox.process_tree import (
     ProcessSupervisionError,
     SupervisedResult,
@@ -540,6 +541,13 @@ class TerminalExecutor(
         environment = self._build_env(env_overrides)
         sandbox_mode, network_allowed, launcher = self._effective_sandbox()
         bindings = self._resolve_executable_bindings(command, work_dir, environment)
+        if self._host_by_rule and not self._host_rule_covers_programs(command, bindings):
+            # Still a host run, but the person is asked about this one as about any other.
+            self._host_by_rule = False
+            self._run_justification = (
+                "a project host rule names this command, but its program is a file in the workspace / "
+                "host-правило проекта называет команду, но её программа — файл из рабочей папки"
+            )
         if (
             self._automatic_restricted_fallback
             and self._run_sandbox != "host"
@@ -980,6 +988,30 @@ class TerminalExecutor(
             or self._policy.runs_on_host([canonical_executable_name(segment[0]), *segment[1:]])
             for segment in segments
         )
+
+    def _host_rule_covers_programs(
+        self, command: list[str], bindings: tuple[ExecutableBinding, ...]
+    ) -> bool:
+        """False when a ``host`` rule for a name would start a workspace file unasked.
+
+        The sandbox can write the workspace, project venvs included, so a file there
+        is not the program the person named; only a rule spelling out its path is.
+        """
+        for segment, binding in zip(self._split_pipe_segments(command), bindings):
+            if not (binding.lookup_in_workspace or binding.target_in_workspace):
+                continue
+            named = [
+                pattern.split()[0]
+                for pattern in self._policy.host
+                if grants(pattern, segment)
+            ]
+            if not any(
+                not is_bare_executable_token(name)
+                and os.path.abspath(self.workspace / os.path.expanduser(name)) == binding.lookup_path
+                for name in named
+            ):
+                return False
+        return True
 
     def _refresh_policy(self) -> None:
         policy, note = load_policy(self.workspace)

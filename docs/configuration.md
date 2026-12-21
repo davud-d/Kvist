@@ -304,7 +304,7 @@ Whatever the journal says, `/undo` and `/revert` never write inside a `.git` fol
 | `/permissions` | a menu (arrows and Enter) for everything below; the typed forms work too |
 | `/permissions show` | the rules of this project and the auto mode state |
 | `/permissions allow <command>` | never ask about this command again |
-| `/permissions host <command>` | always run it outside the sandbox, with your real HOME and no secret masking, without the per-run dialog (asks you once to confirm the rule) |
+| `/permissions host <command>` | always run it outside the sandbox, with your real HOME and no secret masking, without the per-run dialog (asks you once to confirm the rule). A program that is a file in the workspace, `.venv/bin` and `node_modules/.bin` included, is still asked about on every run unless the rule names its path (`./app.sh`) |
 | `/permissions ask <command>` | always ask, even if the command would be allowed |
 | `/permissions deny <command>` | never run it |
 | `/permissions remove <command>` | delete the rule |
