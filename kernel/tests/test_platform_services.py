@@ -796,3 +796,23 @@ def test_a_link_to_an_env_file_is_not_handed_to_a_skill(agent_factory, tmp_path,
 
     with pytest.raises(ServiceError, match="access to a .env file is forbidden"):
         agent.skills.services.handle(call, "files.read_bytes", {"path": "notes.txt"})
+
+
+# --- artifacts ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("escape", ["{outside}", "{store}/r1/../../../../secret.txt"])
+def test_an_artifact_record_cannot_name_a_file_outside_the_store(tmp_path, escape):
+    from kernel.plugins.artifacts import ArtifactError, ArtifactStore
+
+    store = ArtifactStore(tmp_path / "project")
+    kept = store.save_bytes(b"ok", name="shot.png", kind="image", origin={"run_id": "r1"})
+    assert store.get(kept.id).path == kept.path
+    outside = tmp_path / "secret.txt"
+    outside.write_text("made-up\n", encoding="utf-8")
+    index = json.loads((store.root / "index.json").read_text(encoding="utf-8"))
+    index[kept.id]["path"] = escape.format(outside=outside, store=store.root)
+    (store.root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    with pytest.raises(ArtifactError, match="outside"):
+        store.get(kept.id)

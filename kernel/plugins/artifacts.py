@@ -95,6 +95,9 @@ class ArtifactStore:
         if record is None:
             raise ArtifactError(f"artifact {artifact_id} does not exist")
         artifact = Artifact(**record)
+        # The index lies in the project, which may have come with its .kvist folder.
+        if not Path(artifact.path).resolve().is_relative_to(self.root.resolve()):
+            raise ArtifactError(f"artifact {artifact_id} points outside the artifact store")
         if not Path(artifact.path).is_file():
             raise ArtifactError(f"artifact {artifact_id} ({artifact.name}) was deleted")
         return artifact
