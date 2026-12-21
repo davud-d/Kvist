@@ -211,6 +211,22 @@ fn is_sensitive_key(key: &str) -> bool {
     SENSITIVE_KEY_SUFFIXES.iter().any(|suffix| normalized.ends_with(suffix))
 }
 
+/// Whether an item of an argument list is a flag whose value the joined command line would hide.
+fn is_sensitive_flag(item: &Value) -> bool {
+    matches!(item, Value::String(text)
+        if text.starts_with('-') && text.chars().all(is_key_character) && is_sensitive_key(text))
+}
+
+fn redact_list(items: &[Value]) -> Vec<Value> {
+    let mut redacted: Vec<Value> = items.iter().map(redact_value).collect();
+    for (pair, safe) in items.windows(2).zip(redacted.iter_mut().skip(1)) {
+        if is_sensitive_flag(&pair[0]) && matches!(&pair[1], Value::String(text) if !text.is_empty()) {
+            *safe = Value::from(REDACTED);
+        }
+    }
+    redacted
+}
+
 fn looks_like_placeholder(value: &str) -> bool {
     let normalized = pytext::casefold(pytext::strip(value));
     PLACEHOLDER_VALUES.contains(&normalized.as_str())
@@ -458,7 +474,7 @@ fn redact_object(object: &Object) -> Object {
 pub fn redact_value(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(redact_text(text)),
-        Value::Array(items) => Value::Array(items.iter().map(redact_value).collect()),
+        Value::Array(items) => Value::Array(redact_list(items)),
         Value::Object(object) => Value::Object(redact_object(object)),
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
     }
@@ -500,6 +516,15 @@ mod tests {
     fn values_of_sensitive_keys_are_replaced() {
         let value = crate::json::parse(r#"{"api_key": {"a": 1}, "note": ["token=abcd1234efgh"]}"#).unwrap();
         assert_eq!(redact_value(&value).to_compact(), r#"{"api_key": "[REDACTED]", "note": ["token=[REDACTED]"]}"#);
+    }
+
+    #[test]
+    fn the_item_after_a_sensitive_flag_in_a_list_is_hidden() {
+        let value = crate::json::parse(r#"["mysql", "--password", "made-up", "-u", "ann:pw", "password", "x"]"#).unwrap();
+        assert_eq!(
+            redact_value(&value).to_compact(),
+            r#"["mysql", "--password", "[REDACTED]", "-u", "ann:pw", "password", "x"]"#
+        );
     }
 
     #[test]

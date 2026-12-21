@@ -165,6 +165,8 @@ def model_request(run: ShellRun, workspace: str) -> str:
 
 
 _HEADER = "[Shell mode:"
+# What a plugin command's request reads as when the person typed the command alone.
+NOTHING_TYPED = "(nothing typed after the command)"
 # The command sits between the note and the line saying how it ended, before any output, so nothing the command
 # printed can stretch or replace it.
 _WRAPPED = re.compile(
@@ -175,18 +177,41 @@ _WRAPPED = re.compile(
 )
 
 
-def person_view(text: str) -> str:
-    """A request as the person wrote it: a shell-mode message becomes the command they typed.
+# What else joins a request, each under a marker the runtime writes. A question is the model's text; the lazy
+# part is greedy so that a question quoting the separator cannot pass its own words off as the answer.
+_PLUGIN = re.compile(r"\n\nThe person started this with /(?P<name>\S+), a plugin command they approved \(")
+_IMAGES = re.compile(r'\n<UNTRUSTED_TOOL_OUTPUT source="vision">\n')
+_ANSWER = re.compile(r"Answer to your question «.*»: ", re.DOTALL)
 
-    The permission classifier and the role router read the request as the person's own words. A shell-mode
-    message also carries what the command printed, which anyone may have written (a web page, a README, a log),
-    so they get the command alone and a note on where its output went. Any other text comes back unchanged.
-    """
-    match = _WRAPPED.match(text)
+
+def without_shell_output(text: str) -> str:
+    """A shell-mode message cut to the command the person typed. Any other text comes back unchanged."""
+    match = _WRAPPED.search(text)
     if match is None:
         return text
     return (
-        f"{SHELL_PREFIX} {match['command']}\n"
+        f"{text[:match.start()]}{SHELL_PREFIX} {match['command']}\n"
         "[The person ran this command themselves at the input line; what it printed went to the agent "
         "and is not their words.]"
     )
+
+
+def person_view(text: str) -> str:
+    """A request as the person wrote it.
+
+    Consent is read from the person's own words: by the permission classifier and by the guards of the shared
+    instructions file and of irreversible deletion. A request also carries what anyone may have written: the
+    output of a shell-mode command, a plugin's answer, a description of attached images, the agent's own
+    question before the person's answer. All of it is cut. Any other text comes back unchanged.
+    """
+    text = without_shell_output(text)
+    plugin = _PLUGIN.search(text)
+    if plugin is not None:
+        request = text[: plugin.start()].removeprefix(NOTHING_TYPED)
+        typed = f"/{plugin['name']} {request}".rstrip()
+        text = (f"{typed}\n[The person typed this plugin command; what the plugin answered went to the agent "
+                "and is not their words.]")
+    images = _IMAGES.search(text)
+    if images is not None:
+        text = f"{text[: images.start()]}\n[What the attached images show is not the person's words.]"
+    return _ANSWER.sub("The person answered a question the agent asked: ", text, count=1)

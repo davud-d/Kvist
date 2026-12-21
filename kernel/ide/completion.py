@@ -35,6 +35,7 @@ from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.llm.api_settings import apply_api_settings
 from kernel.llm.catalog import CATALOG
+from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored
 from kernel.session.change_journal import journal_path_violation
 from kernel.context.import_resolver import ResolvedImport, extract_raw_imports, resolve_project_imports
 from kernel.llm.llm_clients import (
@@ -212,6 +213,12 @@ def _resolve_target_file(workspace: Path, file_path: str) -> Path:
     path_parts = Path(file_path.replace("\\", "/")).parts + resolved.parts
     if any(part.casefold().startswith(".env") for part in path_parts):
         raise CompletionError("Refusing to complete environment files.")
+    try:
+        closed = is_ignored(workspace, file_path) or is_ignored(workspace, resolved)
+    except IgnoreFileError as error:
+        raise CompletionError(str(error)) from error
+    if closed:
+        raise CompletionError("Refusing to complete in a file closed by KVIST-IGNORE.md.")
     return resolved
 
 

@@ -152,7 +152,8 @@ def _remember(agent: Any, memory: MemoryService, args: dict[str, Any]) -> dict[s
     # A preference is about the person, so it is theirs to state, never the agent's guess. Saved as the
     # person's own words, so only the person can say they are: never auto mode's classifier.
     if basis == "person" or kind == "preference":
-        _confirm(agent, "remember", content, person_only=True)
+        _confirm(agent, "remember", content, person_only=True, topic=str(args.get("topic") or ""),
+                 everywhere=args.get("scope") == "user")
         actor, basis = "person", "person"
     sources = [Source(origin="agent", session=agent.current_session, run_id=str(getattr(agent, "_run_id", "") or ""))]
     sources += [Source(origin="agent", session=str(item["session"]), event_seq=int(item["seq"]))
@@ -170,17 +171,24 @@ def _forget(agent: Any, memory: MemoryService, record_id: str) -> dict[str, Any]
     return memory.forget(record_id, actor=actor)
 
 
-def _confirm(agent: Any, purpose: str, content: str, *, person_only: bool) -> None:
+def _confirm(
+    agent: Any, purpose: str, content: str, *, person_only: bool, topic: str = "", everywhere: bool = False
+) -> None:
     """Ask the person, or auto mode's classifier unless ``person_only``; refuse when nobody can answer,
     since a guess would outlive this conversation."""
     if not getattr(agent.config, "interactive", False):
         raise MemoryPermissionError(_UNCONFIRMABLE[purpose])
     ru = agent._state.response_language == "ru"
+    where = (("всех проектов", "every project") if everywhere else ("проекта", "the project"))[0 if ru else 1]
     titles = {
-        "remember": ("Запомнить это как ваше для проекта?", "Remember this as yours for the project?"),
+        "remember": (f"Запомнить это как ваше для {where}?", f"Remember this as yours for {where}?"),
         "forget": ("Забыть эту запись навсегда?", "Forget this record for good?"),
     }
     title, body = titles[purpose][0 if ru else 1], redact_text(content)
+    # The topic is stored and printed in later prompts, so it is part of what the person says yes to.
+    topic = " ".join(topic.split())
+    if topic:
+        body = f"{'Тема' if ru else 'Topic'}: {redact_text(topic)}\n\n{body}"
     agent.control.awaiting_input(True)
     try:
         approved = bool(agent._ui.confirm(title, body)) if person_only else agent.confirm_action(title, body)
@@ -392,7 +400,7 @@ def auto_classifier(agent: Any) -> Classifier:
         return safe_extract_completion_content(response, config.provider, model)
 
     def request() -> str:
-        # What the person wrote: a shell-mode message's output is anyone's text, not their request.
+        # What the person wrote: the rest of a request is anyone's text.
         state = agent._state
         return "\n\n".join(person_view(text) for text in [state.user_goal, *state.task_updates])
 

@@ -31,7 +31,7 @@ from kernel.agent.cancellable_call import call_cancellable
 from kernel.llm.catalog import CATALOG
 from kernel.plan.end_session import _ALLOWED_ACTIONS_LINE_RE, _append_to_section
 from kernel.sandbox.executor import ExecutorError
-from kernel.sandbox.redaction import redact_text
+from kernel.sandbox.redaction import quote_outside_text, redact_text
 
 ACTION = "generate_image"
 # Image models run for tens of seconds; the chat timeout would cut them off.
@@ -241,7 +241,7 @@ class ImageJobs:
             notice = None
         except ImageError as error:
             _announce(agent, {"image_id": image_id, "state": "failed", "name": Path(name).name, "error": str(error)})
-            notice = f"- the picture {name!r} was not made: {error}"
+            notice = f"- the picture {name!r} was not made: {quote_outside_text(error)}"
         else:
             notice = (f"- {saved} is ready ({request.model.model}, {time.monotonic() - began:.0f} s). "
                       "Read it with read_file to see it.")

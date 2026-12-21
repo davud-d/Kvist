@@ -188,3 +188,15 @@ def test_a_long_string_in_a_value_is_redacted_once(monkeypatch):
     assert first == again
     assert "sk-proj-" not in first[0]["content"]
     assert seen.count(long_text) == 1
+
+
+def test_the_item_after_a_sensitive_flag_in_an_argument_list_is_redacted():
+    command = ["mysql", "--password", "madeUpValue-Qx9", "--api-key", "short", "--user", "ann", "--token"]
+
+    assert redact_value({"command": command}) == {"command": [
+        "mysql", "--password", "[REDACTED]", "--api-key", "[REDACTED]", "--user", "ann", "--token",
+    ]}
+    # Only what the joined command line hides too: a flag, not a word that names a secret.
+    assert redact_value(["password", "policy", "-u", "ann:pw", "a --token", "b"]) == [
+        "password", "policy", "-u", "ann:pw", "a --token", "b",
+    ]

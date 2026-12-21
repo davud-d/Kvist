@@ -967,3 +967,19 @@ def test_leaving_a_session_hands_it_to_background_reading(agent_factory, monkeyp
     agent.new_session()
 
     assert left == [previous]
+
+
+@pytest.mark.parametrize("language, title, topic_line", [
+    ("en", "Remember this as yours for every project?", "Topic: commit style"),
+    ("ru", "Запомнить это как ваше для всех проектов?", "Тема: commit style"),
+])
+def test_the_question_shows_all_that_is_kept_and_where(agent_factory, language, title, topic_line):
+    agent = _agent(agent_factory, answer=False)
+    agent._state.response_language = language
+    asked: list[tuple[str, str]] = []
+    agent._ui._ui.confirm = lambda *args: bool(asked.append(args[:2]))
+
+    _tool(agent, op="remember", content="Commit messages in English", kind="preference", scope="user",
+          topic="commit\nstyle")
+
+    assert asked == [(title, f"{topic_line}\n\nCommit messages in English")]
