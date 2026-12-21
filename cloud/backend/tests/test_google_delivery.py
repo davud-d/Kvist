@@ -11,14 +11,14 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from conftest import accept_terms, make_machine, make_task, settle
+from conftest import accept_terms, make_machine, make_subscription, make_task, settle
 from platega_fake import PLATEGA
 from sqlalchemy import select
 from test_auth import GITHUB, fake_github
 
-from kvist_cloud import gateway, google, ledger, mail
+from kvist_cloud import gateway, google, ledger, mail, tasks
 from kvist_cloud.db import session_scope, utcnow
-from kvist_cloud.models import Machine, Task, User
+from kvist_cloud.models import Machine, MachineStatus, Task, TaskStatus, User
 
 
 @pytest.fixture
@@ -214,6 +214,46 @@ def test_mail_reading(cloud):
     assert client.delete("/api/connections/gmail").status_code == 200
     assert mail_call(client, task_id, "search", {"query": "x"}).status_code == 403
     assert environment(client, task_id) == {}
+
+
+def set_status(client, task_id, status):
+    with session_scope(client.app.state.session_factory) as db:
+        db.get(Task, task_id).status = status
+
+
+def test_mail_is_read_only_while_the_task_works(cloud):
+    client, _ = cloud
+    consent(client, True)
+    task_id = mail_task(client)
+
+    def answer():
+        return mail_call(client, task_id, "search", {"query": "x"}).status_code
+
+    for status in (TaskStatus.STARTING, TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER):
+        set_status(client, task_id, status)
+        assert answer() == 200, status
+    for status in (TaskStatus.QUEUED, TaskStatus.PAUSED, TaskStatus.DONE, TaskStatus.CANCELLED, TaskStatus.FAILED):
+        set_status(client, task_id, status)
+        assert answer() == 403, status
+    # A finished chat that goes on: Kvist woken by its own background work, or started again by a new message.
+    set_status(client, task_id, TaskStatus.DONE)
+    with session_scope(client.app.state.session_factory) as db:
+        tasks.apply_event(db.get(Task, task_id), {"type": "wake"})
+    assert answer() == 200
+    set_status(client, task_id, TaskStatus.DONE)
+    with session_scope(client.app.state.session_factory) as db:
+        make_subscription(db, db.get(User, 1))
+        tasks.restart_with(db, db.get(Task, task_id), "one more thing")
+    assert answer() == 200
+
+
+def test_mail_token_dies_with_the_machine(cloud):
+    client, _ = cloud
+    consent(client, True)
+    task_id = mail_task(client)
+    with session_scope(client.app.state.session_factory) as db:
+        db.get(Machine, db.get(Task, task_id).machine_id).status = MachineStatus.DELETED
+    assert mail_call(client, task_id, "search", {"query": "x"}).status_code == 403
 
 
 def test_sending_chat_cannot_read_mail(cloud):

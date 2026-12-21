@@ -26,7 +26,7 @@ from .config import Settings
 from .db import lock_account, session_scope
 from .errors import ApiError
 from .google import access_token
-from .models import Task, User
+from .models import Machine, MachineStatus, Task, TaskStatus, User
 
 log = logging.getLogger("kvist_cloud.mail")
 router = APIRouter()
@@ -74,6 +74,9 @@ def _reader(db: Session, task_id: int) -> str:
         raise ApiError(403, "forbidden", "Not allowed.")
     lock_account(db, task.user_id)
     db.refresh(task)
+    # The token is as old as the task and never changes: it reads only while Kvist can be working on the task.
+    if task.status not in TaskStatus.ACTIVE or db.get(Machine, task.machine_id).status == MachineStatus.DELETED:
+        raise ApiError(403, "forbidden", "Not allowed.")
     user = db.get(User, task.user_id)
     if ban_active(user) or user.delete_requested_at or not (user.gmail_read and user.gmail_token_enc):
         raise ApiError(403, "mail_off", "Gmail reading is not connected. / Чтение Gmail не подключено.")
