@@ -1041,7 +1041,7 @@ impl App {
             KeyCode::Char('j') if ctrl => self.input.insert("\n"),
             KeyCode::Up => self.input.up(),
             KeyCode::Down => self.input.down(),
-            _ => edit(&mut self.input, key),
+            _ => edit(&mut self.input, key, true),
         }
         if matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete) {
             self.pick = 0;
@@ -1259,7 +1259,7 @@ impl App {
             }
             KeyCode::Char('v') if self.text_dialog() && key.modifiers.contains(KeyModifiers::CONTROL) => self.paste_from_clipboard(now),
             KeyCode::Insert if self.text_dialog() && key.modifiers.contains(KeyModifiers::SHIFT) => self.paste_from_clipboard(now),
-            _ if matches!(kind, AskKind::Text | AskKind::Secret) => edit(&mut self.answer, key),
+            _ if matches!(kind, AskKind::Text | AskKind::Secret) => edit(&mut self.answer, key, kind == AskKind::Text),
             _ => {}
         }
     }
@@ -1523,7 +1523,7 @@ fn shell_key(input: &mut Input, key: &KeyEvent) -> bool {
 }
 
 /// The editing keys shared by the message and a dialog's text answer.
-fn edit(input: &mut Input, key: KeyEvent) {
+fn edit(input: &mut Input, key: KeyEvent, smart_dashes: bool) {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     match key.code {
@@ -1539,8 +1539,12 @@ fn edit(input: &mut Input, key: KeyEvent) {
         KeyCode::Left if ctrl || alt => input.word_left(),
         KeyCode::Right if ctrl || alt => input.word_right(),
         KeyCode::Char(c) if !ctrl => {
-            let mut buffer = [0u8; 4];
-            input.insert(c.encode_utf8(&mut buffer));
+            if smart_dashes {
+                input.type_char(c);
+            } else {
+                let mut buffer = [0u8; 4];
+                input.insert(c.encode_utf8(&mut buffer));
+            }
         }
         KeyCode::Backspace => input.backspace(),
         KeyCode::Delete => input.delete(),
@@ -1646,6 +1650,36 @@ mod tests {
         let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
         app.session.apply(&json!({"type": "hello", "session": "s", "commands": ["new", "role"]}), Instant::now(), false);
         app
+    }
+
+    #[test]
+    fn typing_three_dashes_makes_a_long_dash_in_the_message_and_text_answers() {
+        let now = Instant::now();
+        {
+            let mut app = app();
+            for c in "ну---вот".chars() {
+                app.on_key(key(KeyCode::Char(c)), now);
+            }
+            assert_eq!(app.input.text, "ну—вот");
+        }
+        {
+            let mut app = app();
+            app.on_core(&json!({"type":"input_request","kind":"text","request_id":"q","title":"Answer"}), now);
+            app.prepare_dialog();
+            for c in "---".chars() {
+                app.on_key(key(KeyCode::Char(c)), now);
+            }
+            assert_eq!(app.answer.text, "—");
+        }
+        {
+            let mut app = app();
+            app.on_core(&json!({"type":"input_request","kind":"secret","request_id":"q","title":"Answer"}), now);
+            app.prepare_dialog();
+            for c in "---".chars() {
+                app.on_key(key(KeyCode::Char(c)), now);
+            }
+            assert_eq!(app.answer.text, "---", "a password keeps what was typed");
+        }
     }
 
     #[test]

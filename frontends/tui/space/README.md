@@ -149,6 +149,8 @@ pointer over an item that can be clicked; an item the message offers nothing for
 else, or any key, closes it. Selected text keeps its colour on the selection's
 ground, and typing replaces it. In a text or password dialog, right-click the
 answer field and choose `Paste text`, or press Ctrl+V. Only text is inserted.
+Three dashes typed in a row (`---`) become a long dash `—`; pasted text stays as
+it is, and a password dialog does not make the substitution.
 
 **Notices of the core** (a command's short result, `notice`, background jobs, "copied")
 appear at the top right, left of the side panel, newest on top, and go after five

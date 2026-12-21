@@ -136,6 +136,17 @@ impl Input {
         self.cursor += text.len();
     }
 
+    /// A character typed on the keyboard: three dashes in a row become a long dash.
+    pub fn type_char(&mut self, ch: char) {
+        let mut buffer = [0u8; 4];
+        self.insert(ch.encode_utf8(&mut buffer));
+        if ch == '-' && self.text[..self.cursor].ends_with("---") {
+            let start = self.cursor - "---".len();
+            self.text.replace_range(start..self.cursor, "—");
+            self.cursor = start + "—".len();
+        }
+    }
+
     /// The selected bytes in reading order; `None` when nothing is selected.
     pub fn selection(&self) -> Option<(usize, usize)> {
         let anchor = self.anchor?;
@@ -535,5 +546,33 @@ mod tests {
         input.set("abcd");
         input.select_all();
         assert_eq!(input.marked(4), [(0, 0, 4)], "the empty row the full line leaves gets no mark");
+    }
+
+    #[test]
+    fn three_typed_dashes_become_a_long_dash() {
+        let mut input = Input::default();
+        input.set("привет ");
+        input.type_char('-');
+        input.type_char('-');
+        assert_eq!(input.text, "привет --", "two dashes are not enough");
+        input.type_char('-');
+        assert_eq!((input.text.as_str(), input.cursor), ("привет —", "привет —".len()));
+        input.type_char('-');
+        assert_eq!(input.text, "привет —-", "a fourth dash stays");
+        input.set("---");
+        assert_eq!(input.text, "---", "the text was set, not typed");
+    }
+
+    #[test]
+    fn three_dashes_typed_mid_text_replace_only_themselves() {
+        let mut input = Input::default();
+        input.set("a b");
+        input.left();
+        for ch in "---".chars() {
+            input.type_char(ch);
+        }
+        assert_eq!((input.text.as_str(), input.cursor), ("a —b", "a —".len()));
+        input.insert("---");
+        assert_eq!(input.text, "a —---b", "pasted dashes are left as they came");
     }
 }
