@@ -434,6 +434,14 @@ def defang_prompt_boundary_tags(text: str) -> str:
     return _END_SESSION_TAG_RE.sub(DEFANGED_TAG, _PROMPT_BOUNDARY_TAG_RE.sub(DEFANGED_TAG, text))
 
 
+_OUTSIDE_TEXT_CHARS = 200
+
+
+def quote_outside_text(text: str) -> str:
+    """Text from outside as a runtime message may repeat it: short, on one line, unable to pose as the runtime."""
+    return defang_prompt_boundary_tags(" ".join(str(text).split()))[:_OUTSIDE_TEXT_CHARS]
+
+
 def escape_terminal_controls(
     text: str,
     *,

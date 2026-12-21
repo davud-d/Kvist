@@ -9,7 +9,7 @@ from typing import Any
 from kernel.plan import end_session
 from kernel.agent import scheduled_report, trajectory
 from kernel.agent.agent_state import PLAN_APPROVED, PLAN_PLANNING
-from kernel.sandbox.redaction import defang_prompt_boundary_tags
+from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text
 from kernel.context.system_context import current_time_context, identity_fact
 
 
@@ -381,17 +381,18 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
         cached_suffix = getattr(self._state, "cached_static_suffix", "")
 
     # ── dynamic portion (rebuilt every step) ────────────────────
+    # These lines stand in the runtime's own part of the prompt and carry errors, commands and URLs.
     recent_feedback = "\n".join(
-        self._state.recent_feedback[-self.config.recent_feedback_limit :]
+        quote_outside_text(line) for line in self._state.recent_feedback[-self.config.recent_feedback_limit :]
     )
     recent_events = "\n".join(
-        self._state.recent_events[-self.config.summary_recent_events :]
+        quote_outside_text(line) for line in self._state.recent_events[-self.config.summary_recent_events :]
     )
     detailed_results = "\n\n".join(
         self._state.recent_result_details[-self.config.detailed_feedback_limit :]
     )
     repeated_errors = "\n".join(
-        f"- {error} x{count}"
+        f"- {quote_outside_text(error)} x{count}"
         for error, count in list(self._state.error_patterns.items())[-5:]
     )
     files_read = ", ".join(self._state.files_read[-8:]) or text["none"]
