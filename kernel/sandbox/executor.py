@@ -4113,7 +4113,13 @@ class SafeExecutor:
         # The forms urllib and the system resolver accept: percent escapes, full-width characters, a
         # trailing dot, a zone id, and IPv4 written short, hexadecimal, octal or as one number.
         name = unicodedata.normalize("NFKC", urllib.parse.unquote(host)).replace("\u3002", ".")
-        name = name.partition("%")[0].rstrip(".").casefold()
+        name = name.partition("%")[0]
+        try:
+            # The mapping the connector applies: it drops a soft hyphen, among others.
+            name = name.encode("idna").decode()
+        except UnicodeError:
+            pass  # Not a name the connector could encode either.
+        name = name.rstrip(".").casefold()
         if name == "localhost" or name.endswith(".localhost"):
             return True
         try:
