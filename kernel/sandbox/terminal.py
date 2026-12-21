@@ -34,7 +34,14 @@ from kernel.sandbox.command_policy import (
     is_exact_version_probe,
     unwrap_command,
 )
-from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApprovalGate, nobody_answers, person_confirms
+from kernel.sandbox.approvals import (
+    ApprovalGate,
+    ApprovalTimedOut,
+    TerminalApprovalGate,
+    confirm_command_in,
+    nobody_answers,
+    person_confirms,
+)
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
@@ -1449,7 +1456,8 @@ class TerminalExecutor(
             return ""
         try:
             return self._folder_of(self._resolve_cwd(cwd))
-        except HardDenyError:
+        # ValueError: a NUL or a lone surrogate is no path at all. The run itself will say so.
+        except (HardDenyError, ValueError):
             return ""
 
     def _folder_of(self, work_dir: Path) -> str:
@@ -1470,8 +1478,7 @@ class TerminalExecutor(
         waiting_confirm = getattr(self._approvals, "waiting_confirm_command", None)
         notification_timer = waiting_confirm() if waiting_confirm is not None else None
         try:
-            where = {"folder": self._run_folder} if self._run_folder else {}
-            return self._approvals.confirm_command(command, reason, **where)
+            return confirm_command_in(self._approvals, command, reason, self._run_folder)
         finally:
             if notification_timer is not None:
                 notification_timer.cancel()

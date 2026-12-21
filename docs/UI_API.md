@@ -155,8 +155,12 @@ without a TTY).
 
 Structural `Protocol` with two methods:
 
-- `confirm_command(command: list[str], reason: str) -> bool` — a **dangerous shell
-  command** (argv + reason).
+- `confirm_command(command: list[str], reason: str, timeout: float | None = None,
+  folder: str = "") -> bool` — a **dangerous shell command** (argv + reason). `folder` is
+  the subfolder of the workspace the command runs in and is passed only when it is not the
+  root; a gate without the parameter gets it as a line at the end of `reason`. `timeout`
+  (seconds) is passed by auto mode alone, which asks the person when its classifier cannot
+  decide; a gate that gets one raises `ApprovalTimedOut` when nobody answered in time.
 - `confirm(title: str, body: str, question: str) -> bool` — a **file overwrite** or
   policy prompt.
 

@@ -622,8 +622,11 @@ class SafeExecutor:
         """What the project's rules say about starting this program somewhere other than run_shell."""
         return self._terminal.program_rule(command)
 
-    def shell_folder(self, cwd: object) -> str:
-        """The folder an approval of a ``run_shell`` with this ``cwd`` names; "" for the workspace root."""
+    def shell_folder(self, command: list[str], cwd: object) -> str:
+        """The folder an approval of this ``run_shell`` will name; "" for the workspace root."""
+        if isinstance(cwd, str) or cwd is None:
+            # As the run does first: the question fetched ahead must be the one it asks.
+            _command, cwd, _rewrites = self._relativize_workspace_paths(command, cwd)
         return self._terminal.folder_label(cwd)
 
     def runs_alongside_others(self, command: AgentCommand) -> bool:

@@ -11,6 +11,7 @@ import ``TerminalApprovalGate`` at module load time without an import cycle.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 import threading
@@ -290,6 +291,23 @@ def _command_panel(console, command: str, folder: str, reason: str, fit: bool):
         padding=(1, 2),
     )
     return panel, cut
+
+
+def confirm_command_in(
+    gate: ApprovalGate, command: list[str], reason: str, folder: str, **options: float,
+) -> bool:
+    """``confirm_command`` for a command of a subfolder; ``folder`` is "" for the workspace root.
+
+    A gate written without the ``folder`` parameter still has to show it, so it reads it in the reason.
+    The signature decides, not a failed call: a ``TypeError`` of the gate's own stays an error.
+    """
+    if not folder:
+        return gate.confirm_command(command, reason, **options)
+    try:
+        inspect.signature(gate.confirm_command).bind(command, reason, folder=folder, **options)
+    except TypeError:
+        return gate.confirm_command(command, f"{reason}\nDirectory / Каталог: {folder}", **options)
+    return gate.confirm_command(command, reason, folder=folder, **options)
 
 
 def nobody_answers(gate: object) -> bool:
