@@ -118,8 +118,8 @@ def _blender_question(opened: str | None, ru: bool) -> tuple[str, str]:
                 "start-up scripts, so windows you open later can be connected. Scene edits are reviewed separately.")
     if ru:
         return ("Подключиться к открытому Blender?",
-                f"Файл: {opened or 'не сохранён'}. Изменения сцены проверяются отдельно.")
-    return "Connect to the open Blender?", f"File: {opened or 'not saved'}. Scene edits are reviewed separately."
+                f"Файл: {caps.one_line(opened) or 'не сохранён'}. Изменения сцены проверяются отдельно.")
+    return "Connect to the open Blender?", f"File: {caps.one_line(opened) or 'not saved'}. Scene edits are reviewed separately."
 
 
 class SkillManager:
@@ -965,7 +965,7 @@ def approval_text(entry: CatalogEntry, language: str, earlier_digests: list[str]
 
 
 def _mcp_call_prompt(server: ServerConfig, tool: str, arguments: dict[str, Any], ru: bool) -> tuple[str, str]:
-    name = server.name
+    name, tool = server.name, caps.one_line(tool)
     steps = arguments.get("steps")
     if (server.review_changes and tool == "execute"
             and isinstance(steps, list) and all(isinstance(step, str) for step in steps)):
@@ -996,8 +996,8 @@ def _mcp_approval_text(server: ServerConfig, tools: list[dict[str, Any]], langua
     where = ("в песочнице" if ru else "in a sandbox") if server.sandbox == "bwrap" else \
         ("без песочницы, с вашими правами" if ru else "without a sandbox, with your rights")
     network = ("да" if server.network else "нет") if ru else ("yes" if server.network else "no")
-    lines = [f"{server.name}: {server.description}".rstrip(": "),
-             f"{'Команда' if ru else 'Command'}: {' '.join(server.command)} ({where}; "
+    lines = [f"{server.name}: {caps.one_line(server.description)}".rstrip(": "),
+             f"{'Команда' if ru else 'Command'}: {caps.one_line(' '.join(server.command))} ({where}; "
              f"{'сеть' if ru else 'network'}: {network}; {'проект' if ru else 'workspace'}: {server.workspace})", "",
              "Инструменты:" if ru else "Tools:"]
     for tool in tools[:40]:
@@ -1006,7 +1006,8 @@ def _mcp_approval_text(server: ServerConfig, tools: list[dict[str, Any]], langua
             mark += " (confirmation every call)"
         elif server.review_changes and tool["name"] not in server.readonly_tools:
             mark += " (проверка каждого вызова)" if ru else " (review every call)"
-        lines.append(f"• {tool['name']}{mark} — {str(tool.get('description') or '')[:160]}")
+        description = caps.one_line(str(tool.get("description") or ""))[:160]
+        lines.append(f"• {caps.one_line(tool['name'])}{mark} — {description}")
     if len(tools) > 40:
         lines.append(f"… +{len(tools) - 40}")
     lines += ["", "Ответы сервера — недоверенные данные. Если список инструментов изменится, Kvist спросит снова." if ru
