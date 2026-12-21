@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 from copy import deepcopy
 from pathlib import Path
@@ -16,6 +17,20 @@ DEFAULT_STATE = {
     "known_sessions": {},
     "ui": {},
 }
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace ``path`` with a file that only its owner can read at any moment of its life."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # mkstemp creates the file private before anything is written to it.
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 class WebStateStore:
@@ -54,15 +69,7 @@ class WebStateStore:
 
                 save_web_local_config(state)
             else:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                temporary = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
-                temporary.write_text(
-                    json.dumps(state, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                if os.name != "nt":
-                    temporary.chmod(0o600)
-                temporary.replace(self._path)
+                write_private(self._path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
             return state
 
     @staticmethod

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 
 from kernel.session.session_store import SessionStore
 
+from kvist_web.bridge import service as bridge_service
 from kvist_web.bridge.service import BridgeApplication
 from kvist_web import bridge_cli
 from kvist_web.events import EventBroker
@@ -38,6 +41,24 @@ class _Runtime:
 
 def _request(method, **params):
     return BridgeRequest("r1", method, params, BRIDGE_PROTOCOL_VERSION)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_files_with_secrets_are_private_from_the_start(tmp_path, monkeypatch):
+    # The modes must hold without a later chmod: between the write and the chmod anyone could read.
+    monkeypatch.setattr(Path, "chmod", lambda self, mode, **kwargs: None)
+    previous = os.umask(0o022)
+    try:
+        descriptor = tmp_path / "web-bridge" / "bridge.json"
+        bridge_service._write_private(descriptor, {"token": "synthetic"})
+        state = tmp_path / "web" / "state.json"
+        WebStateStore(state).update(lambda value: None)
+    finally:
+        os.umask(previous)
+    for path in (descriptor, state):
+        assert path.stat().st_mode & 0o777 == 0o600, path
+        assert path.parent.stat().st_mode & 0o777 == 0o700, path
+        assert [item.name for item in path.parent.iterdir()] == [path.name]
 
 
 def test_bridge_keeps_process_state_when_a_client_disappears(tmp_path):
