@@ -44,7 +44,7 @@ from pathlib import Path
 from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
-from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
+from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, shown_text
 from kernel.sandbox.terminal_rules import approval_line, split_chain
 from kernel.sandbox.terminal_types import TerminalError
 
@@ -483,6 +483,8 @@ class AutoApprovalGate:
         self._generation = 0  # a task's patterns land only if no newer task started meanwhile
         # The command line the person allowed when they came back to a question that had closed; one run of it.
         self._granted_command = ""
+        # Shown text of a question that closed unanswered -> the command lines it was shown for.
+        self._lapsed: dict[str, set[str]] = {}
         self._local = threading.local()
 
     def __getattr__(self, name: str):
@@ -597,16 +599,27 @@ class AutoApprovalGate:
     # -- the gate protocol ----------------------------------------------------
 
     def grant_command(self, line: str) -> None:
-        """The person allowed exactly this command line for the run that begins; "" for a run without one."""
+        """The person allowed exactly this command line for the run that begins; "" for a run without one.
+
+        ``line`` is what a frontend showed them (``shown_text``), which more than one command can share.
+        """
         with self._lock:
             self._granted_command = line
 
     def _take_grant(self, command: list[str], folder: str) -> bool:
         line = approval_line(command, folder)
         with self._lock:
-            if not self._granted_command or self._granted_command != line:
+            granted = self._granted_command
+            if not granted:
+                return False
+            lapsed = self._lapsed.get(granted)
+            # What was asked about is known: that command and no other. In a process that did not ask, only
+            # the line ends of a CRLF file may differ; an escaped character could also have been typed text.
+            covered = lapsed == {line} if lapsed is not None else granted in (line, line.replace("\r\n", "\n"))
+            if not covered:
                 return False
             self._granted_command = ""
+            self._lapsed.pop(granted, None)
         self._note("command", "person_allowed", line, "allowed when the person came back to the question")
         return True
 
@@ -777,6 +790,9 @@ class AutoApprovalGate:
             answer = ask()
         except ApprovalTimedOut:
             self._local.refusal = unanswered_text(int(USER_DECISION_SECONDS))
+            if question.kind == "command":
+                with self._lock:
+                    self._lapsed.setdefault(shown_text(question.key), set()).add(question.key)
         except TerminalError:
             # A run nobody watches (no terminal, no frontend): waiting would be pointless.
             self._local.refusal = unanswered_text(None)

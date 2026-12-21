@@ -24,7 +24,9 @@ from kernel.sandbox.auto_approval import (
     workspace_facts,
 )
 from kernel.sandbox.permission_policy import load_policy
+from kernel.sandbox.redaction import shown_text
 from kernel.sandbox.terminal import TerminalExecutor, TerminalResult
+from kernel.sandbox.terminal_rules import chain_line
 
 
 class Person:
@@ -1331,6 +1333,52 @@ def test_a_command_allowed_afterwards_holds_only_in_the_folder_it_was_asked_abou
     gate.grant_command("make all  # in folder / в папке: b")
     assert gate.confirm_command(["make", "all"], "r") is False
     assert gate.confirm_command(["make", "all"], "r", folder="b") is True
+
+
+def _asked_and_unanswered(*commands):
+    gate, person, _ = gate_with(verdicts(("unsure", "?")), Person(raises=ApprovalTimedOut()))
+    for command in commands:
+        assert gate.confirm_command(command, "r") is False
+    person.raises, person.answer = None, False
+    return gate
+
+
+@pytest.mark.parametrize("argument", [
+    "plain", "a\r\nb", "a\x1b[8mb", "a\u200bb", "\ufeffa",
+])
+def test_a_late_allow_comes_back_as_the_frontend_showed_the_command(argument):
+    command = ["python3", "-c", argument]
+    gate = _asked_and_unanswered(command)
+
+    gate.grant_command(shown_text(chain_line(command)))
+
+    assert gate.confirm_command(command, "r") is True
+    assert gate.confirm_command(command, "r") is False
+
+
+@pytest.mark.parametrize("asked, run", [
+    (["echo", "a\\x1b"], ["echo", "a\x1b"]),
+    (["echo", "a\x1b"], ["echo", "a\\x1b"]),
+    (["echo", "a\nb"], ["echo", "a\r\nb"]),
+])
+def test_a_late_allow_never_covers_another_command_that_is_shown_the_same(asked, run):
+    assert shown_text(chain_line(asked)) == shown_text(chain_line(run))
+    gate = _asked_and_unanswered(asked)
+
+    gate.grant_command(shown_text(chain_line(asked)))
+
+    assert gate.confirm_command(run, "r") is False
+
+
+def test_a_late_allow_in_a_new_process_covers_only_what_the_shown_text_pins_down():
+    crlf, escape = ["python3", "-c", "a\r\nb"], ["echo", "a\x1b"]
+    gate, _person, _ = gate_with(verdicts(("unsure", "?")), Person(answer=False))
+
+    gate.grant_command(shown_text(chain_line(crlf)))
+    assert gate.confirm_command(crlf, "r") is True
+
+    gate.grant_command(shown_text(chain_line(escape)))
+    assert gate.confirm_command(escape, "r") is False
 
 
 def test_an_approved_goal_is_words_and_a_command_line():
