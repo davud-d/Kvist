@@ -45,18 +45,16 @@ class EventApprovalGate:
         self._remembered_pattern = None
         if self._mode == "deny":
             return False
-        # Shell-join for display, operators of a chain bare as sh runs them; the
-        # pattern for "don't ask again" is the exact argv joined with spaces (not
-        # shell-escaped), which is what the policy layer matches.
+        # Shell-join for display, operators of a chain bare as sh runs them.
         command_str = chain_line(command)
-        pattern = " ".join(command)
         # Intrinsic DANGEROUS commands must never be saved; the remember option
         # is shown only when the pattern is eligible. A rule matches one command,
         # so a chain gets none: the policy judges each of its parts apart.
         from kernel.sandbox.command_policy import RiskLevel, assess_command
+        from kernel.sandbox.permission_policy import literal_pattern
         assessment = assess_command(command, role="coder")
         eligible = assessment.risk != RiskLevel.DANGEROUS and not is_chain(command)
-        remember_pattern = pattern if eligible else None
+        remember_pattern = literal_pattern(command) if eligible else None
 
         response = self._channel.request(
             "confirm",

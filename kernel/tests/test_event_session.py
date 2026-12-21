@@ -390,3 +390,28 @@ def test_event_approval_gate_shows_control_characters_in_file_and_fetch_dialogs(
     fetch = _requested(channel, lambda: gate.confirm_fetch_domain(_HIDDEN, _HIDDEN), value="deny")
     _assert_visible(fetch.title, fetch.body, fetch.options[1]["label"])
     assert [option["value"] for option in fetch.options] == ["once", "always", "deny"]
+
+
+@pytest.mark.parametrize("argument, other", [("*", "other.py"), ("a?.js", "ab.js"), ("[ab].js", "a.js")])
+def test_a_remembered_rule_covers_only_the_approved_argv(tmp_path, argument, other):
+    channel = FrontendChannel()
+    gate = EventApprovalGate(channel, workspace=tmp_path)
+    command = ["python3", argument]
+
+    request = _requested(channel, lambda: gate.confirm_command(command, "r"), approved=True, remember=True)
+    gate.commit_remembered_rule()
+
+    policy = load_policy(tmp_path)[0]
+    assert policy.allow == (request.remember_pattern,)
+    assert policy.decide(command) == "allow"
+    assert policy.decide(["python3", other]) is None
+
+
+@pytest.mark.parametrize("argument", ["old backup", "", "a\nb"])
+def test_no_rule_is_offered_for_an_argument_that_a_rule_would_split(tmp_path, argument):
+    channel = FrontendChannel()
+    gate = EventApprovalGate(channel, workspace=tmp_path)
+
+    request = _requested(channel, lambda: gate.confirm_command(["node", argument, "x"], "r"), approved=False)
+
+    assert request.remember_pattern is None
