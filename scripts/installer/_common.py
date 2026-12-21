@@ -8,6 +8,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -107,14 +108,26 @@ def open_log(path: Path) -> TextIO:
     """Open this run's log, truncating whatever the last run left.
 
     O_APPEND because child processes inherit this descriptor and advance the
-    shared file offset; O_NOFOLLOW because the name is fixed and predictable
-    inside a shared temp dir, and writing through someone else's symlink is
-    not a risk worth taking for a log file.
+    shared file offset. The name is fixed and predictable inside a shared temp
+    dir, so whatever is already there is used only if it is a regular file of
+    this user: O_NOFOLLOW refuses a link, O_NONBLOCK keeps a planted pipe from
+    hanging the open, and nothing is truncated before the owner is checked.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-    flags |= getattr(os, "O_NOFOLLOW", 0)
-    return os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        if hasattr(os, "geteuid"):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                raise OSError("it is not a file of yours")
+            os.fchmod(descriptor, 0o600)
+        os.ftruncate(descriptor, 0)
+    except OSError:
+        os.close(descriptor)
+        raise
+    return os.fdopen(descriptor, "w", encoding="utf-8")
 
 
 def log_tail(path: Path, lines: int) -> list[str]:
@@ -133,7 +146,11 @@ def begin_quiet_mode(path: Path) -> None:
     nothing is written to disk.
     """
     global _log_file, _log_path
-    _log_file = open_log(path)
+    try:
+        _log_file = open_log(path)
+    except OSError as error:
+        print(f"warning: cannot use the log file {path} ({error}); showing the full output instead.", file=sys.stderr)
+        return
     _log_path = path
 
 
