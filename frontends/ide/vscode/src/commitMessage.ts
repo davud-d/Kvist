@@ -119,9 +119,8 @@ export class CommitMessageGenerator {
         let child: ChildProcess | undefined;
         return new Promise((resolve, reject) => {
             child = spawn(binaryPath, ['--commit-message'], {
-                // The core reads KVIST-IGNORE.md from the folder it starts in: Kvist's workspace is the
-                // opened folder, which may lie below the repository root.
-                cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? root,
+                // The core reads KVIST-IGNORE.md from the folder it starts in.
+                cwd: kvistFolder(root),
                 stdio: ['pipe', 'pipe', 'pipe'],
                 windowsHide: true
             });
@@ -174,6 +173,21 @@ export class CommitMessageGenerator {
             child.stdin?.end();
         });
     }
+}
+
+/**
+ * The opened folder Kvist works on for this repository: it may lie below the repository root or hold it.
+ * With none related, the first one, which is where Kvist is launched.
+ */
+function kvistFolder(repositoryRoot: string): string {
+    const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+    const related = folders.find((folder) => isWithin(folder, repositoryRoot) || isWithin(repositoryRoot, folder));
+    return related ?? folders[0] ?? repositoryRoot;
+}
+
+function isWithin(parent: string, child: string): boolean {
+    const relative = path.relative(parent, child);
+    return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 interface CommitFile {
