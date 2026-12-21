@@ -188,6 +188,20 @@ def test_the_window_names_the_phone_and_its_address(tmp_path):
     assert "Pixel 8" in owner.asked[0] and "192.168.1.37" in owner.asked[0]
 
 
+def test_a_request_id_cannot_be_guessed(tmp_path):
+    first = make_pairing(tmp_path, Owner(True)).request("phone-aaaa-1111", "Pixel 8", "192.168.1.37")
+    second = make_pairing(tmp_path, Owner(True)).request("phone-aaaa-1111", "Pixel 8", "192.168.1.37")
+    assert first != second and len(first) >= 32
+
+
+def test_an_approval_nobody_collected_expires(tmp_path):
+    now = [1000.0]
+    pairing = make_pairing(tmp_path, Owner(True), clock=lambda: now[0])
+    request = pairing.request("phone-aaaa-1111", "Pixel 8", "192.168.1.37")
+    now[0] += 301
+    assert pairing.status(request) == {"state": "expired"}
+
+
 def test_a_refused_phone_waits_before_it_may_ask_again(tmp_path):
     now = [1000.0]
     pairing = make_pairing(tmp_path, Owner(False, True), clock=lambda: now[0])
