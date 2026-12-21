@@ -1635,3 +1635,18 @@ def test_a_delegated_command_may_not_name_an_env_file(tmp_path):
 
     assert not result.ok
     assert "env file" in result.data["results"][0]["error"]
+
+
+@requires_posix
+def test_delegated_commands_still_run_one_after_another_past_the_handoff_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(terminal_module, "FOREGROUND_HANDOFF_SECONDS", 0.2)
+    (tmp_path / "slow.py").write_text("import time\ntime.sleep(1.5)\nopen('built', 'w').close()\n", encoding="utf-8")
+    (tmp_path / "after.py").write_text("import os\nprint('is built:', os.path.exists('built'))\n", encoding="utf-8")
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+
+    result = executor.execute(make_command("delegate_task", {
+        "target_role": "coder", "task": "t", "commands": ["python3 slow.py", "python3 after.py"]}))
+
+    slow, after = result.data["results"]
+    assert "job_id" not in slow and slow["returncode"] == 0
+    assert "is built: True" in after["stdout"]
