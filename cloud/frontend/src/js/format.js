@@ -21,6 +21,7 @@ export function hoursMinutes(seconds, tr) {
  */
 export function workTime(seconds, tr, lang) {
   const minutes = wholeMinutes(seconds);
+  if (!(Number(seconds) > 0)) return tr("units.work.none");
   if (minutes < 5) return tr("units.work.under");
   if (minutes < 60) return tr("units.work.minutes", { m: minutes });
   const hours = minutes / 60;
@@ -108,3 +109,9 @@ export function diffLines(patch) {
       return { kind: "ctx", text: line };
     });
 }
+
+/** The plans page is for a person with no plan and for one on a trial (who may buy Start, Pro or Max any time). */
+export const plansOpen = (subscription) => ["none", "trialing"].includes(subscription?.status);
+
+/** Work seconds behind wallet seconds: one second of work costs `coef` wallet seconds on the account's model. */
+export const workSeconds = (walletSeconds, coef) => (Number(walletSeconds) || 0) / (coef > 0 ? coef : 1);

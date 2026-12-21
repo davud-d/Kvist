@@ -53,6 +53,8 @@ export function createAgent(id, workspace, session = "") {
     changed: new Map(),
     // The files this turn made, by path, with the calls that wrote them; shown as cards when the turn ends.
     made: new Map(),
+    // The paths the last finished turn made: showMade empties `made`, and the "Done" line still names them.
+    lastMade: [],
     closed: null,
     // A core on a server that another frontend drives: its notice stands where the composer was and
     // Enter takes over. Null for a driver and for a core on this machine.
@@ -103,6 +105,7 @@ export function clearFeed(agent) {
   agent.calls.clear();
   agent.changed.clear();
   agent.made.clear();
+  agent.lastMade = [];
   agent.rev++;
 }
 
@@ -213,6 +216,7 @@ function noteMade(agent, call, delta) {
 
 function showMade(agent) {
   if (agent.made.size) push(agent, { kind: "files", files: [...agent.made.values()] });
+  agent.lastMade = [...agent.made.keys()];
   agent.made = new Map();
 }
 

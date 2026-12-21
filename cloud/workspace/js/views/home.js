@@ -4,9 +4,10 @@ import { mountMentions } from "../mentions.js";
 // home button on the rail, so the screen itself stays quiet: just the field and any notices.
 
 import { pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
-import { account, accountLoaded, defaultProject, onAccount, projectName } from "../cloud.js";
+import { account, accountLoaded, defaultProject, hintsAllowed, isFirstTask, onAccount, projectName, usableLines } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
+import { isStarterText, reportStep, starterDetail } from "../funnel.js";
 import { mountHints } from "../hints.js";
 import { AFTER_UPLOAD, bracketSpan, STARTERS } from "../starters.js";
 import { arrive } from "../states.js";
@@ -28,7 +29,7 @@ const ROLE_KEY = "kvist.role";
 const VISITED_KEY = "kvist.workspace.visited";
 
 // No task yet, and the account known: the first path, with its plain question and its starting lines.
-const firstTask = () => account.ready && account.tasks.length === 0;
+const firstTask = () => isFirstTask(account);
 
 function storedRole() {
   try {
@@ -54,14 +55,14 @@ function returningVisit() {
 }
 
 /**
- * Until the first task there is one plain question. After it, the question names the model the task will run on,
- * and a line under it says what that model is for.
+ * One plain question, never naming a model: the person who has not chosen one (the default is Kvist's own pick)
+ * has nothing to read in a name. After the first task, a line under it says what the chosen model is for.
  */
 function paintQuestion(title, line) {
   const key = account.key;
   const id = key?.builtin ? key.model_id : key?.model;
-  const family = !firstTask() && key?.set ? modelFamily(id) : null;
-  title.textContent = firstTask() ? t("home title first") : family ? t("home title for").replace("{name}", family.short) : t("home title");
+  const family = !firstTask() && key?.set && !key.builtin_default ? modelFamily(id) : null;
+  title.textContent = firstTask() ? t("home title first") : t("home title");
   const lines = family ? family.lines : !firstTask() && key?.set && !key.model && KVIST_PICKS.has(key.provider) ? KVIST_PICKS_LINES : [];
   const words = lines.length ? t(lines[VISIT % lines.length]) : "";
   line.textContent = words;
@@ -132,7 +133,10 @@ export function mountHome(root) {
   });
 
   let role = storedRole();
-  const useLine = (text, { photo, files }) => {
+  // The starting line the field began from, until the person sends or clears it: told to the funnel with the first task.
+  let started = null;
+  const useLine = (text, { photo, files }, index) => {
+    started = { detail: starterDetail(role, index), text };
     write(text);
     const [from, to] = bracketSpan(text);
     input.focus();
@@ -147,7 +151,8 @@ export function mountHome(root) {
     if (!show) return;
     const language = lang.current;
     const chosen = STARTERS.find((starter) => starter.id === role);
-    const lines = [...chosen.lines, { ...AFTER_UPLOAD[role], files: true }];
+    const all = [...chosen.lines, { ...AFTER_UPLOAD[role], files: true }];
+    const lines = usableLines(all, account.key, account.models);
     fill(starters,
       h("div", { class: "roles", role: "tablist" }, STARTERS.map((starter) => h("button", { class: `role${starter.id === role ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(starter.id === role), onclick: () => {
         role = starter.id;
@@ -159,7 +164,7 @@ export function mountHome(root) {
         paintStarters();
       } }, starter.label[language]))),
       h("p", { class: "dim starters-title" }, t("try this")),
-      lines.map((entry) => h("button", { class: "starter", type: "button", onclick: () => useLine(entry[language], entry) }, h("span", {}, entry[language]), icon("chev", 14))));
+      lines.map((entry) => h("button", { class: "starter", type: "button", onclick: () => useLine(entry[language], entry, all.indexOf(entry)) }, h("span", {}, entry[language]), icon("chev", 14))));
   }
 
   let waiting = false;
@@ -186,8 +191,13 @@ export function mountHome(root) {
     write("");
     photos.set([]);
     // The words and the photos come back if the task could not start (no key, no hours).
+    const first = firstTask();
     const sent = await startTask(project, imageGoal(text, images), files);
-    if (sent) return;
+    if (sent) {
+      if (first && started && isStarterText(text, started.text)) reportStep("starter_used", started.detail);
+      started = null;
+      return;
+    }
     photos.set([...images, ...photos.images]);
     write(joinDrafts(text, input.value));
   };
@@ -225,7 +235,11 @@ export function mountHome(root) {
       input.placeholder = t("write your task");
       return;
     }
-    if (returning) hints.start();
+    if (hintsAllowed(account, returning)) hints.start();
+    else {
+      hints.stop();
+      input.placeholder = t("write your task");
+    }
     paintStarters();
     // One project is no choice to make: the picker comes with the second.
     project.hidden = account.projects.length < 2;

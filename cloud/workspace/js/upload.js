@@ -2,6 +2,8 @@
 // path inside what was picked), and the message then names what arrived. The server checks everything again (type by
 // the first bytes, names, size); the checks here only say no early, in words.
 
+import { t } from "./i18n.js";
+
 export const MiB = 1024 * 1024;
 export const LIMITS = { fileBytes: 20 * MiB, perMessage: 50, perHour: 500, perHourBytes: 200 * MiB };
 // What Kvist reads (the server decides by the first bytes; the name only keeps the folder's other files out of the way).
@@ -64,23 +66,39 @@ export function uploadOne(project, { file, path }, { onBytes = () => {}, request
   });
 }
 
+// A refusal that would come back for every other file too: the hour limit, an old runner, no connection, the machine
+// not up yet, the server failing. Anything else (a type, a size, a bad path, a name clash) belongs to that file alone.
+const REPEATS = new Set(["upload hour limit", "upload runner update"]);
+const MACHINE_CODES = new Set(["no_machine", "machine_waking"]);
+export const repeats = (error) => REPEATS.has(error.key) || error.status === 0 || error.status >= 500 || MACHINE_CODES.has(error.code);
+
 /**
- * Everything in `entries`, one after another. `onStep(done, total)` after each file. Stops at a refusal that would
- * repeat for every file (a limit, an old runner) and returns what had arrived; a file of the wrong type is only skipped.
+ * Everything in `entries`, one after another. `onStep(done, total)` after each file. A file the server refuses for
+ * itself is left out and listed in `refused` ({path, key}), and the rest go on; a refusal that would repeat for
+ * every file stops the run and returns what had arrived.
  */
 export async function uploadAll(project, entries, { onStep = () => {}, send = uploadOne } = {}) {
   const paths = [];
-  const skipped = [];
+  const refused = [];
   for (const entry of entries) {
     try {
       paths.push(await send(project, entry));
     } catch (error) {
-      if (error.key !== "upload wrong type") return { paths, skipped, stopped: error.key };
-      skipped.push(entry.path);
+      if (repeats(error)) return { paths, skipped: refused.map((one) => one.path), refused, stopped: error.key };
+      refused.push({ path: entry.path, key: error.key });
     }
-    onStep(paths.length + skipped.length, entries.length);
+    onStep(paths.length + refused.length, entries.length);
   }
-  return { paths, skipped, stopped: "" };
+  return { paths, skipped: refused.map((one) => one.path), refused, stopped: "" };
+}
+
+/** What is said at the end of a run about the files the server refused: their names, and why when it was one reason for all. */
+export function refusedLine(refused, say = t) {
+  const names = refused.map((one) => one.path.split("/").at(-1));
+  const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} ${say("upload and more").replace("{n}", names.length - 3)}` : names.join(", ");
+  const reasons = new Set(refused.map((one) => one.key));
+  const why = reasons.size === 1 ? ` ${say([...reasons][0])}` : "";
+  return `${say("upload refused").replace("{files}", shown)}${why}`;
 }
 
 /** Files let go from a folder: [{file, path}] with each file's path inside the folder dropped (webkitGetAsEntry). */

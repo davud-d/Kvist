@@ -2,7 +2,7 @@
 // multiplier small on the right. A model the person's country may not use stands apart, with the rule said in
 // words when it is pressed; it picks nothing.
 
-import { account, api, refreshHours, refreshKey, refreshModels, workTime } from "../cloud.js";
+import { account, api, refreshHours, refreshKey, lastsWords, lockSentence, refreshModels } from "../cloud.js";
 import { fill, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { openModal } from "./modal.js";
@@ -26,7 +26,7 @@ async function choose(model, close) {
 
 function lockWords(model) {
   const vendor = model.lock?.vendor_label || model.vendor_label || model.label;
-  return t("model lock rule").replaceAll("{vendor}", vendor).replace("{country}", model.lock?.country ?? "");
+  return lockSentence(t("model lock rule"), vendor, model.lock);
 }
 
 /** The built-in models as rows; `close` is called once one is picked. Empty while the cloud has not said which there are. */
@@ -38,7 +38,7 @@ export function builtinModels(close, { coef = false } = {}) {
     const locked = account.models.filter((model) => model.locked);
     fill(list,
       ...free.map((model) => h("button", { class: `model-row${chosen(model) ? " on" : ""}`, type: "button", onclick: () => choose(model, close) },
-        h("span", { class: "model-names" }, h("span", {}, model.label), h("span", { class: "model-id" }, t("model lasts").replace("{time}", workTime(model.work_seconds_left)))),
+        h("span", { class: "model-names" }, h("span", {}, model.label), h("span", { class: "model-id" }, lastsWords(model.work_seconds_left, t))),
         coef ? h("span", { class: "model-id" }, `×${model.coef}`) : null,
         chosen(model) ? icon("check", 16) : null)),
       locked.length ? h("p", { class: "model-note" }, t("models locked")) : null,

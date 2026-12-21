@@ -2,8 +2,9 @@
 // way on. Paying itself happens on the plans page; when the time comes back (the account is refreshed when the person
 // returns to this tab), the window closes and the paused task goes on by itself (the server resumes it).
 
-import { account, duration, onAccount, titleOf, workLeft } from "../cloud.js";
+import { account, duration, onAccount, pauseMark, titleOf, workLeft } from "../cloud.js";
 import { h } from "../dom.js";
+import { paywallReason, reportStep } from "../funnel.js";
 import { t } from "../i18n.js";
 import { openModal } from "./modal.js";
 import { toast } from "./toast.js";
@@ -30,6 +31,7 @@ function words() {
 export function openPaySheet() {
   if (modal) return;
   const { title, lines } = words();
+  reportStep("paywall_shown", paywallReason(account.sub));
   const go = () => location.assign("/start");
   modal = openModal({
     title,
@@ -69,7 +71,7 @@ export function watchPause() {
   const look = () => {
     const task = pausedForTime();
     if (!task || !account.ready) return;
-    const mark = `${task.id}:${task.paused_at ?? ""}`;
+    const mark = pauseMark(task);
     const seen = seenBefore();
     if (seen.includes(mark)) return;
     try {

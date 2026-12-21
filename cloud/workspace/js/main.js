@@ -5,7 +5,7 @@
 import { activate, goHome, onNeedKey, openTask, startListening, syncAddress } from "./actions.js";
 import { markSeen } from "./attention.js";
 import { openExternal } from "./bridge.js";
-import { account, api, keepFresh, loadAccount, onAccount, parseLocation, refreshHours, refreshTasks, resolveSession } from "./cloud.js";
+import { account, api, keepFresh, loadAccount, onAccount, parseLocation, refreshHours, refreshTasks, resolveSession, trialToastDue, workLeft, workTime } from "./cloud.js";
 import { $ } from "./dom.js";
 import { detectLanguage, setLanguage, t } from "./i18n.js";
 import { setMathRenderer } from "./markdown.js";
@@ -113,6 +113,7 @@ async function boot() {
   // A signed-out visitor is sent to sign in from inside loadAccount.
   await loadAccount();
   sayHowSignInWent();
+  sayTrialStarted();
   keepFresh();
   // Back from paying in another tab: the time and the paused tasks are looked at again at once.
   document.addEventListener("visibilitychange", () => !document.hidden && Promise.all([refreshHours(), refreshTasks()]));
@@ -136,6 +137,21 @@ async function boot() {
     openKeyDialog();
   }
   settled = true;
+}
+
+const TRIAL_TOAST = "kvist.trial.toast";
+
+/** The first time in a trial: how much work it holds, said once. */
+function sayTrialStarted() {
+  try {
+    if (!trialToastDue(account.sub, localStorage.getItem(TRIAL_TOAST))) return;
+    localStorage.setItem(TRIAL_TOAST, "1");
+  } catch (error) {
+    // Storage blocked: the welcome is a courtesy.
+    if (error instanceof DOMException) return;
+    throw error;
+  }
+  toast(t("trial started").replace("{time}", workTime(workLeft(account.sub)).replace(/^(примерно|about) /, "")), "ok");
 }
 
 /** Back from OpenAI the address says how it went (`?chatgpt=ok` or a reason): said once, then removed. */
