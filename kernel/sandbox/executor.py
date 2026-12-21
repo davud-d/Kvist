@@ -72,7 +72,12 @@ from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_n
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox import workspace_trust
 from kernel.sandbox.permission_policy import append_web_domain, load_policy
-from kernel.config.user_config import config_sibling, get_saved_edit_mode, get_web_search_settings
+from kernel.config.user_config import (
+    config_sibling,
+    get_saved_edit_mode,
+    get_user_config_path,
+    get_web_search_settings,
+)
 from kernel.context.system_context import AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE, SHARED_INSTRUCTIONS_FILE
 from kernel.sandbox.terminal import TerminalExecutor, TerminalError, _is_trusted_system_executable, is_hitl_active
 from kernel.sandbox.terminal_handoff import FOREGROUND_HANDOFF_SECONDS
@@ -1055,7 +1060,23 @@ class SafeExecutor:
                 "(key, credential, or .env). Read roots do not lift this rule. "
                 "Do not retry; report it to the user."
             )
+        if self._is_kvist_own_outside(candidate):
+            raise ExecutorError("Access denied: the path is protected (Kvist's own folder)")
         return candidate
+
+    def _is_kvist_own_outside(self, target: Path) -> bool:
+        """Kvist's config folder (provider keys) or a ``.kvist`` folder, for a path outside the workspace.
+
+        Writes there are refused already. The scratchpad is Kvist's own to use wherever the temp folder is.
+        """
+        if self.scratchpad.owns(target):
+            return False
+        if any(part.casefold() == self.internal_agent_dirname for part in target.parts):
+            return True
+        try:
+            return target.is_relative_to(get_user_config_path().parent.resolve())
+        except (OSError, RuntimeError):
+            return True
 
     def _resolve_read_dir(self, user_path: str | None) -> Path:
         target = self._resolve_read_path(user_path)
@@ -1099,6 +1120,8 @@ class SafeExecutor:
             raise ExecutorError(
                 "Access denied: the path is classified as secret material"
             )
+        if self._is_kvist_own_outside(canonical):
+            raise ExecutorError("Access denied: the path is protected (Kvist's own folder)")
         return canonical
 
     def _canonical_workspace_read_target(self, target: Path, *, archive: bool = False, closing: bool = False) -> Path:
@@ -1314,7 +1337,11 @@ class SafeExecutor:
             raise ExecutorError(DENIED_MESSAGE)
 
     def _hidden_by_person(self, path: str | Path) -> bool:
-        """True for what a listing or a search must leave out: a closed path, or any path while the list is unreadable."""
+        """True for what a listing or a search must leave out: a closed path, any path while the list is
+        unreadable, or Kvist's own folders outside the workspace."""
+        target = self.workspace / path
+        if self._read_boundary_for(target) not in (None, self.workspace) and self._is_kvist_own_outside(target):
+            return True
         try:
             return is_ignored(self.workspace, path)
         except IgnoreFileError:

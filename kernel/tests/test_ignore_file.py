@@ -11,6 +11,7 @@ import pytest
 from kernel.protocol.mentions import folder_choices
 from kernel.sandbox.executor import ExecutorError, SafeExecutor
 from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored, load_ignore_list
+from kernel.sandbox.scratchpad import Scratchpad
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets, secret_mask_digest
 from kernel.session.change_journal import build_diff_report
 from kernel.tests.conftest import AllowAllApprovals, requires_posix
@@ -448,3 +449,39 @@ def test_the_journal_diff_leaves_out_closed_files(workspace):
     report = build_diff_report(workspace)
 
     assert "+visible" in report and "PLACEHOLDER" not in report
+
+
+@requires_posix
+def test_a_read_root_does_not_open_kvists_own_folders(tmp_path, monkeypatch):
+    workspace, shared = tmp_path / "proj", tmp_path / "shared"
+    workspace.mkdir()
+    for name in ("cfg/config.json", "other/.Kvist/sessions/a.json", "plain.txt"):
+        (shared / name).parent.mkdir(parents=True, exist_ok=True)
+        (shared / name).write_text('{"needle": "PLACEHOLDER"}\n', encoding="utf-8")
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(shared / "cfg"))
+    executor = SafeExecutor(workspace, approvals=AllowAllApprovals(), read_roots=(shared,))
+
+    for path in ("cfg/config.json", "other/.Kvist/sessions/a.json"):
+        with pytest.raises(ExecutorError, match="protected"):
+            executor._read_file(str(shared / path))
+    for path in ("cfg", "other/.Kvist"):
+        with pytest.raises(ExecutorError, match="protected"):
+            executor._list_dir(str(shared / path))
+    found = str(executor._search_code("needle", path=str(shared)).data)
+    assert "plain.txt" in found and "cfg" not in found and ".Kvist" not in found
+    listed = str(executor._list_tree(str(shared)).data) + str(executor._find_files("*.json", path=str(shared)).data)
+    assert "config.json" not in listed and "a.json" not in listed
+    assert executor._read_file(str(shared / "plain.txt")).ok
+
+
+def test_the_scratchpad_stays_readable_below_a_kvist_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "0")
+    scratchpad = Scratchpad()
+    scratchpad.path = tmp_path / ".kvist" / "scratch"
+    scratchpad.path.parent.mkdir()
+    workspace = tmp_path / "proj"
+    workspace.mkdir()
+    executor = SafeExecutor(workspace, approvals=AllowAllApprovals(), scratchpad=scratchpad)
+
+    assert executor._write_file(str(scratchpad.path / "a.py"), "x = 1\n").ok
+    assert executor._read_file(str(scratchpad.path / "a.py")).ok
