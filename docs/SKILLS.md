@@ -506,7 +506,7 @@ Details: [Gmail](../kernel/skills_bundled/gmail/references/setup.md) ·
 `kvist --connection-op add|list|remove`: a name, an `https://` base URL and secret
 headers (payload on stdin, never in argv). A skill with `connections.use` calls
 `ctx.connections.request("crm", "GET", "/v1/items")`: the core adds the headers, sends
-only to that host, follows redirects only on it, never returns the headers, and only
+only over https to that host and port, follows redirects only there, never returns the headers, and only
 for the methods the person allowed (default `GET`).
 
 ## Bundled skills

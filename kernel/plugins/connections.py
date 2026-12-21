@@ -2,8 +2,8 @@
 """Service connections the person configured: a base URL and the secret headers that go with it.
 
 A skill names a connection (``ctx.connections.request("crm", "GET", "/v1/items")``);
-the core adds the stored headers, sends the request to that connection's own
-host only and follows redirects only on that host. The skill never sees the
+the core adds the stored headers, sends the request over https to that
+connection's own host and port only and follows redirects only there. The skill never sees the
 secret, and a connection it was not granted (``connections.use`` scope) does
 not exist for it. Connections live in ``<config_dir>/plugins/connections.json``
 and are managed with ``kvist --connection-op``.
@@ -101,19 +101,17 @@ def _parse(name: str, raw: Any) -> Connection:
 
 def request(connection: Connection, *, method: str, path_or_url: str, body: Any, json_body: Any,
             headers: dict[str, str], timeout: float) -> dict[str, Any]:
-    """Send one request to the connection's own host, with its stored headers added by the core."""
+    """Send one request to the connection's own https address, with its stored headers added by the core."""
     from kernel.plugins.http_client import HttpPolicyError, request as http_request
 
     if method not in connection.methods:
         raise ConnectionError_(f"connection {connection.name} allows {', '.join(sorted(connection.methods))}, not {method}")
     url = urljoin(connection.base_url, path_or_url.lstrip("/"))
     host = urlsplit(connection.base_url).hostname
-    if urlsplit(url).hostname != host or urlsplit(url).scheme != "https":
-        raise ConnectionError_(f"connection {connection.name} reaches only https://{host}")
     merged = {**headers, **connection.headers}
     try:
         result = http_request(method=method, url=url, headers=merged, body=body, json_body=json_body,
-                              timeout=timeout, domains=[host], services=None)
+                              timeout=timeout, domains=[host], services=None, only_origin=connection.base_url)
     except HttpPolicyError as error:
         raise ConnectionError_(str(error)) from None
     result.pop("headers", None)

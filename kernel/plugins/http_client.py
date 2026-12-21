@@ -31,7 +31,9 @@ class HttpPolicyError(Exception):
 
 
 def request(*, method: str, url: str, headers: dict[str, Any], body: Any, json_body: Any, timeout: float,
-            domains: list[str], services: TaskServices | None) -> dict[str, Any]:
+            domains: list[str], services: TaskServices | None, only_origin: str | None = None) -> dict[str, Any]:
+    """``only_origin``: a connection's base URL, whose scheme, host and port every hop must keep, because the
+    headers go along with each one."""
     if method not in _METHODS:
         raise HttpPolicyError(f"method must be one of {', '.join(sorted(_METHODS))}")
     if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
@@ -43,6 +45,8 @@ def request(*, method: str, url: str, headers: dict[str, Any], body: Any, json_b
     policy = NetPolicy(allow_services=services is not None, domains=domains)
     hops: list[str] = []
     for _hop in range(MAX_REDIRECTS + 1):
+        if only_origin is not None and _origin(url) != _origin(only_origin):
+            raise HttpPolicyError(f"this request reaches only https://{urlsplit(only_origin).netloc}")
         status, response_headers, raw, truncated = _one(method, url, clean_headers, payload, timeout, policy,
                                                         services or TaskServices())
         hops.append(url)
@@ -57,6 +61,15 @@ def request(*, method: str, url: str, headers: dict[str, Any], body: Any, json_b
         return {"status": status, "headers": response_headers, "text": text, "truncated": truncated,
                 "url": url, "redirects": hops[:-1], "untrusted": True}
     raise HttpPolicyError(f"more than {MAX_REDIRECTS} redirects")
+
+
+def _origin(url: str) -> tuple[str, str | None, int]:
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        raise HttpPolicyError("the URL has no valid port") from None
+    return parts.scheme, parts.hostname, port or (443 if parts.scheme == "https" else 80)
 
 
 def _payload(body: Any, json_body: Any) -> bytes | None:

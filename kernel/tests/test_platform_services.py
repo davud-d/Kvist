@@ -719,3 +719,55 @@ def test_the_model_tiers_a_skill_asks_for_are_shown():
 
     assert "fast, smart" in describe("models.call", {"tiers": ["fast", "smart"]}, "en")
     assert "fast, smart" in describe("models.call", {"tiers": ["fast", "smart"]}, "ru")
+
+
+# --- saved connections -------------------------------------------------------
+
+
+def _answering(monkeypatch, *locations) -> list[str]:
+    """Replace the wire: answer each request with the next redirect, then 200; return the URLs sent to."""
+    sent: list[str] = []
+    queue = list(locations)
+
+    def one(method, url, headers, payload, timeout, policy, services):
+        sent.append(url)
+        if queue:
+            return 302, {"location": queue.pop(0)}, b"", False
+        return 200, {}, b"ok", False
+
+    monkeypatch.setattr("kernel.plugins.http_client._one", one)
+    return sent
+
+
+def _crm_request(path="items"):
+    from kernel.plugins.connections import Connection, request as connection_request
+
+    crm = Connection("crm", "https://crm.example.com/api/", {"Authorization": "Bearer made-up"}, frozenset({"GET"}), "")
+    return connection_request(crm, method="GET", path_or_url=path, body=None, json_body=None, headers={}, timeout=5)
+
+
+@pytest.mark.parametrize("location", [
+    "http://crm.example.com/api/items/",
+    "https://crm.example.com:8443/api/items/",
+    "https://other.example.com/api/items/",
+])
+def test_a_redirect_cannot_take_a_connections_secrets_off_its_https_address(monkeypatch, location):
+    from kernel.plugins.connections import ConnectionError_
+
+    sent = _answering(monkeypatch, location)
+
+    with pytest.raises(ConnectionError_, match="reaches only https://crm.example.com"):
+        _crm_request()
+
+    assert sent == ["https://crm.example.com/api/items"]
+
+
+def test_a_connection_is_not_sent_to_another_port_and_follows_its_own_redirects(monkeypatch):
+    from kernel.plugins.connections import ConnectionError_
+
+    sent = _answering(monkeypatch, "/api/items/", "https://crm.example.com:443/api/v2/")
+
+    with pytest.raises(ConnectionError_, match="reaches only"):
+        _crm_request("https://crm.example.com:8443/x")
+    assert sent == []
+    assert _crm_request()["status"] == 200 and len(sent) == 3
