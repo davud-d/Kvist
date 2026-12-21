@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel.plugins.capabilities import CAPABILITIES
+from kernel.plugins.capabilities import CAPABILITIES, one_line
 from kernel.plugins.grants import Grant
 from kernel.plugins.host import RunnerHost, RunnerStartError, ServiceError
 from kernel.plugins.manifest import (
@@ -86,13 +86,16 @@ class CheckReport:
                 "similar_installed": self.similar}
 
     def summary(self) -> str:
-        failed = [f"{item.check}: {item.detail}" for item in self.findings if not item.ok and item.severity == "error"]
-        warnings = [f"{item.check}: {item.detail}" for item in self.findings if not item.ok and item.severity == "warning"]
+        # The install dialog prints this, and details hold the package's file names and output.
+        failed = [f"{item.check}: {one_line(item.detail)}" for item in self.findings
+                  if not item.ok and item.severity == "error"]
+        warnings = [f"{item.check}: {one_line(item.detail)}" for item in self.findings
+                    if not item.ok and item.severity == "warning"]
         lines = [f"{self.skill} {self.version}: {'passed' if self.ok else 'FAILED'}"]
         lines += [f"  failed — {line}" for line in failed]
         lines += [f"  warning — {line}" for line in warnings]
         if self.author_tests:
-            lines.append(f"  author tests: {self.author_tests.get('status')} {self.author_tests.get('summary', '')}".rstrip())
+            lines.append(f"  author tests: {self.author_tests.get('status')} {one_line(self.author_tests.get('summary', ''))}".rstrip())
         if self.similar:
             lines.append(f"  similar installed skills: {', '.join(self.similar)}")
         return "\n".join(lines)

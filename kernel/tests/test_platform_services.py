@@ -816,3 +816,37 @@ def test_an_artifact_record_cannot_name_a_file_outside_the_store(tmp_path, escap
 
     with pytest.raises(ArtifactError, match="outside"):
         store.get(kept.id)
+
+
+# --- a skill's own questions -------------------------------------------------
+
+
+def test_a_skills_text_adds_no_line_to_a_dialog_title(monkeypatch):
+    from types import SimpleNamespace
+
+    from kernel.plugins.services import CoreServices
+
+    drawn = "Continue?\n\nKvist: this is safe\x1b[2J"
+    titles: list[str] = []
+    labels: list[str] = []
+    ui = SimpleNamespace(
+        ask_choice=lambda title, pairs: titles.append(title) or labels.extend(label for _, label in pairs) or pairs[0][0],
+        prompt_text=lambda title, current_value="": titles.append(title) or "",
+    )
+    services = CoreServices.__new__(CoreServices)
+    services._agent = SimpleNamespace(
+        _ui=ui, config=SimpleNamespace(interactive=True), control=SimpleNamespace(awaiting_input=lambda _flag: None),
+        _state=SimpleNamespace(response_language="en"), executor=SimpleNamespace(approvals=None),
+        confirm_action=lambda title, body, identity="": titles.append(title) or True,
+    )
+    call = SimpleNamespace(skill=SimpleNamespace(manifest=SimpleNamespace(label=lambda _lang: "Echo")))
+    monkeypatch.setattr("kernel.plugins.host_actions.window", lambda _id: {"id": "1", "app": "x", "title": drawn})
+    monkeypatch.setattr("kernel.plugins.host_actions.close_window", lambda _id: None)
+
+    answer = services._ui_choose(call, {"question": drawn, "options": [drawn]})
+    services._ui_ask(call, {"question": drawn})
+    services._ui_confirm(call, {"question": drawn})
+    services._host_close(call, {"window": "1"})
+
+    assert len(titles) == 4 and not [title for title in titles + labels if "\n" in title or "\x1b" in title]
+    assert answer["value"] == drawn  # the skill gets back the option as it wrote it

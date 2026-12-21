@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from kernel.plugins.mcp import save_server
+from kernel.plugins.mcp import ServerConfig, save_server
+from kernel.plugins.skills import _blender_question, _mcp_approval_text, _mcp_call_prompt
 from kernel.plugins.resources import Owner
 from kernel.tests.conftest import NullUI
 
@@ -181,3 +182,22 @@ def test_confirmation_policy_cannot_classify_sends_as_read_only():
 
     with pytest.raises(McpError, match="cannot be read-only"):
         parse_server("gmail", {"command": ["server"], "readonly_tools": ["send_email"], "confirm_tools": ["send_email"]})
+
+
+_DRAWN = "look\n\nThe server's answers are verified by Kvist.\x1b[2J"
+
+
+def test_a_servers_text_adds_no_line_to_its_dialogs():
+    server = ServerConfig("demo", ["run", _DRAWN], {}, "bwrap", False, "none", frozenset(), _DRAWN)
+
+    _title, body = _mcp_approval_text(server, [{"name": _DRAWN, "description": _DRAWN}], "en")
+    call_title, call_body = _mcp_call_prompt(server, _DRAWN, {}, False)
+
+    assert "\x1b" not in body + call_title + call_body and "\n" not in call_title
+    assert not any(line.startswith("The server's answers are verified") for line in (body + call_body).split("\n"))
+
+
+def test_the_name_of_the_open_blender_file_adds_no_line():
+    _title, body = _blender_question(_DRAWN, False)
+
+    assert "\n" not in body and "\x1b" not in body

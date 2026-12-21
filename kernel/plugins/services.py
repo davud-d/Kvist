@@ -965,7 +965,8 @@ class CoreServices:
         pairs = [(option, option) for option in options]
         if params.get("allow_skip"):
             pairs.append((_SKIP, "Пропустить" if self._ru() else "Skip"))
-        answer = self._ask(lambda ui: ui.ask_choice(f"{self._label(call)}: {question}", pairs))
+        shown = [(value, caps.one_line(label)) for value, label in pairs]
+        answer = self._ask(lambda ui: ui.ask_choice(f"{self._label(call)}: {caps.one_line(question)}", shown))
         if answer is None:
             return {"status": "cancelled", "value": None}
         if answer == _SKIP:
@@ -977,7 +978,7 @@ class CoreServices:
         if not self._interactive():
             return {"status": "no_interactive_user", "value": None}
         default = _str(params, "default", required=False, limit=2000)
-        answer = self._ask(lambda ui: ui.prompt_text(f"{self._label(call)}: {question}", current_value=default))
+        answer = self._ask(lambda ui: ui.prompt_text(f"{self._label(call)}: {caps.one_line(question)}", current_value=default))
         if answer is None:
             return {"status": "cancelled", "value": None}
         if not answer.strip() and params.get("allow_skip"):
@@ -989,7 +990,7 @@ class CoreServices:
         details = redact_text(_str(params, "details", required=False, limit=8000))
         if not self._interactive():
             return {"status": "no_interactive_user", "approved": False}
-        if self._confirm(f"{self._label(call)}: {question}", details):
+        if self._confirm(f"{self._label(call)}: {caps.one_line(question)}", details):
             return {"status": "answered", "approved": True}
         return {"status": "answered", "approved": False, **self._refusal()}
 
@@ -1385,7 +1386,7 @@ class CoreServices:
         window = target.get("window")
         if not window or params.get("window", window) != window:
             raise ServiceError("error", "Active window changed. Observe again.")
-        label = redact_text(str(target.get("title", ""))[:160])
+        label = caps.one_line(redact_text(str(target.get("title", ""))[:160]))
         action = params.get("action", "")
         if action == "click":
             description = ("Нажать" if self._ru() else "Click") + f" ({params['x']}, {params['y']})"
@@ -1484,7 +1485,7 @@ class CoreServices:
         title = redact_text(str(target["title"]))[:200]
         question = (f"Закрыть окно «{target['app']}: {title}»? Несохранённое может пропасть." if self._ru()
                     else f"Close the window “{target['app']}: {title}”? Unsaved work may be lost.")
-        if not self._confirm(f"{self._label(call)}: {question}", ""):
+        if not self._confirm(f"{self._label(call)}: {caps.one_line(question)}", ""):
             return {"closed": False, "reason": self._refusal().get("note") or "the person declined"}
         host_actions.close_window(str(target["id"]))
         return {"closed": True}
@@ -1510,7 +1511,8 @@ class CoreServices:
         if not self._interactive():
             return {"allowed": False, "reason": "no_interactive_user"}
         gate = self._agent.executor.approvals
-        reason = redact_text(_str(params, "reason", required=False, limit=300)) or "start a program on the agent's own screen"
+        reason = (caps.one_line(redact_text(_str(params, "reason", required=False, limit=300)))
+                  or "start a program on the agent's own screen")
         approved = bool(self._ask(lambda ui: gate.confirm_command(command, reason)))
         if not approved:
             return {"allowed": False, "reason": refusal_note(gate) or "the person did not allow it"}

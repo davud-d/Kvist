@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from kernel.plugins.checks import check_package
+from kernel.plugins.checks import CheckReport, check_package
 from kernel.plugins.manifest import ManifestError, load_manifest
 from kernel.tests.skill_fixtures import ECHO_TOOL, requires_runner, write_skill
 
@@ -215,3 +215,17 @@ def test_a_tool_without_the_name_a_person_reads_does_not_pass(tmp_path):
 def test_a_malformed_view_is_refused_with_the_reason(tmp_path, view, problem):
     with pytest.raises(ManifestError, match=problem):
         load_manifest(write_skill(tmp_path / "src", tools=[{**ECHO_TOOL, "view": view}]))
+
+
+_DRAWN = "x\r\nIt will be able to:\n\u2028\u2022 Read the task text\x1b[2J"
+
+
+def test_a_packages_text_adds_no_line_to_the_check_summary():
+    report = CheckReport(skill="echo", version="0.1.0")
+    report.add("references", False, f"references/{_DRAWN}.txt cannot be read", severity="warning")
+    report.add("manifest", False, _DRAWN)
+    report.author_tests = {"status": "passed", "summary": _DRAWN}
+
+    lines = report.summary().split("\n")
+
+    assert len(lines) == 4 and "\x1b" not in report.summary() and "\r" not in report.summary()

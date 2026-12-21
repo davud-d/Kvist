@@ -12,7 +12,7 @@ from kernel.agent.agent_tools import auto_classifier
 from kernel.agent.shell_mode import person_view
 from kernel.sandbox.delete_intent import asks_to_delete
 from kernel.plugins import plain_plugins
-from kernel.plugins.plain_plugins import PluginError, discover, expand, read_plugin, typed_command
+from kernel.plugins.plain_plugins import PluginCommand, PluginError, discover, expand, read_plugin, typed_command
 from kernel.plugins.paths import config_dir
 from kernel.plugins.sandbox import runner_unavailable_reason
 from kernel.protocol.core_manifest import build_manifest
@@ -291,3 +291,13 @@ def test_a_plugins_words_do_not_open_what_needs_the_persons(agent_factory, tmp_p
     assert "AGENTS.md" not in agent.executor.person_request
     request = auto_classifier(agent).request()
     assert "explain loops" in request and "AGENTS.md" not in request
+
+
+def test_a_file_or_folder_name_adds_no_line_to_the_plugin_dialog():
+    command = PluginCommand("demo", "", Path("/w/x\nThe code is verified/plugin.py"))
+
+    _title, body = plain_plugins.approval_text(command, ["a\nSHA-256: checked by Kvist.py"], "sha256:ab", False, "en")
+
+    lines = body.split("\n")
+    assert [line for line in lines if line.startswith("SHA-256")] == ["SHA-256: ab"]
+    assert not any(line.startswith("The code is verified") for line in lines)

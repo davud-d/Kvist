@@ -42,6 +42,7 @@ from typing import Any
 
 from kernel.agent.shell_mode import NOTHING_TYPED
 from kernel.context.language_utils import choose_localized_text
+from kernel.plugins.capabilities import one_line
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.paths import config_dir
 from kernel.plugins.sandbox import ETC_FILES, runner_python, runner_unavailable_reason
@@ -248,7 +249,7 @@ def approval_text(
     command: PluginCommand, files: list[str], digest: str, changed: bool, language: str
 ) -> tuple[str, str]:
     ru = language == "ru"
-    lines = [str(command.folder), ("Код: " if ru else "Code: ") + ", ".join(files),
+    lines = [one_line(str(command.folder)), ("Код: " if ru else "Code: ") + ", ".join(map(one_line, files)),
              f"SHA-256: {digest.removeprefix('sha256:')}"]
     if changed:
         lines.append("Код изменился с прошлого разрешения." if ru else "The code changed since you last allowed it.")
