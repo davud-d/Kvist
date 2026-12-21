@@ -341,7 +341,7 @@ def secret_mask_file() -> str:
         return "/dev/null"
 
 
-def _append_secret_masks(
+def append_secret_masks(
     wrapped: list[str],
     workspace: Path,
     targets: tuple[list[Path], list[Path]] | None,
@@ -451,7 +451,7 @@ def _append_home_mounts(wrapped: list[str], home: Path) -> None:
     from kernel.sandbox.outside_paths import home_credential_masks, kvist_config_dir
 
     wrapped.extend(("--bind", str(home), str(home), "--setenv", "HOME", str(home)))
-    _append_secret_masks(wrapped, home, home_credential_masks(home, kvist_config_dir()))
+    append_secret_masks(wrapped, home, home_credential_masks(home, kvist_config_dir()))
 
 
 # Dependency trees can hold thousands of vendored repositories no host git ever runs in.
@@ -633,7 +633,7 @@ def git_protection_mounts(workspace: Path) -> list[str]:
     return argv
 
 
-def _kvist_config_inside(workspace: Path) -> Path | None:
+def kvist_config_inside(workspace: Path) -> Path | None:
     from kernel.config.user_config import get_user_config_path
 
     try:
@@ -736,12 +736,12 @@ def wrap_command_for_sandbox(
         # A hook planted in a granted repository would run on the host too.
         if path.is_dir():
             wrapped.extend(git_protection_mounts(path))
-    config_dir = _kvist_config_inside(workspace)
+    config_dir = kvist_config_inside(workspace)
     if config_dir is not None:
         # Keys, skill grants and installed skills when KVIST_CONFIG_DIR points into the project.
         wrapped.extend(("--tmpfs", str(config_dir)))
     # Secret masks come after the workspace bind so they shadow the real files.
-    _append_secret_masks(wrapped, workspace, secret_targets)
+    append_secret_masks(wrapped, workspace, secret_targets)
     if service is not None:
         socket_dir, port = service
         runner_dir = Path(__file__).resolve().parent.parent / "plugins" / "runner"

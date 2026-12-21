@@ -16,12 +16,22 @@ rights is not an acceptable fallback. Instruction-only skills need none of this.
 from __future__ import annotations
 
 import functools
+import logging
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel.sandbox.sandbox import RUNTIME_MOUNT_ROOTS, _trusted_system_binary, resolve_bubblewrap_path
+from kernel.sandbox.sandbox import (
+    RUNTIME_MOUNT_ROOTS,
+    _trusted_system_binary,
+    append_secret_masks,
+    kvist_config_inside,
+    resolve_bubblewrap_path,
+)
+from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets
+
+_log = logging.getLogger(__name__)
 
 RUNNER_DIR = Path(__file__).resolve().parent / "runner"
 SYSTEM_PYTHON = Path("/usr/bin/python3")
@@ -95,15 +105,22 @@ class RunnerSpec:
 
 
 def _workspace_mounts(workspace: Path) -> list[str]:
-    """The project, read-only and at its real path so commands match what the agent sees. Session logs and `.env*`
-    files stay hidden: a program on the screen needs the code, not the person's secrets."""
+    """The project, read-only and at its real path so commands match what the agent sees, with what the shell
+    sandbox hides hidden here too: a program on the screen needs the code, not the person's secrets."""
+    try:
+        targets = enumerate_secret_targets(workspace)
+    except UnsafeSecretPathError as error:
+        # The shell sandbox never runs with an incomplete mask; here that means no project on the screen.
+        _log.warning("the project is not mounted on the skill's screen: %s", error)
+        return []
     root = str(workspace)
     argv = ["--ro-bind", root, root, "--setenv", "KVIST_WORKSPACE", root]
     if (workspace / ".kvist").is_dir():
         argv += ["--tmpfs", f"{root}/.kvist"]
-    for secret in sorted(workspace.glob(".env*")):
-        if secret.is_file():
-            argv += ["--ro-bind", "/dev/null", str(secret)]
+    config_dir = kvist_config_inside(workspace)
+    if config_dir is not None:
+        argv += ["--tmpfs", str(config_dir)]
+    append_secret_masks(argv, workspace, targets)
     return argv
 
 

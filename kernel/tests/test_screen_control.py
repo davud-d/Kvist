@@ -4,6 +4,7 @@ widens only meanwhile, and the browser's profile is the project's own folder."""
 from __future__ import annotations
 
 import json
+import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 
 from kernel.plugins.net_broker import NetPolicy
 from kernel.plugins.screen import ScreenViewer, clean_input
+from kernel.tests.skill_fixtures import requires_runner
 
 
 def _post(url: str, body: object, *, content_type: str = "application/json", headers: dict | None = None) -> int:
@@ -116,6 +118,40 @@ def test_the_profile_is_the_projects_own_folder_bound_into_the_sandbox(tmp_path,
     argv = build_runner_argv(spec)
     at = argv.index(str(profile))
     assert argv[at - 1:at + 2] == ["--bind", str(profile), "/kvist/profile"]
+
+
+def _project_with_secrets(root):
+    secrets = ["backend/.env", "deploy/server.pem", ".ssh/id_rsa", "private.txt"]
+    for name in [*secrets, "main.py"]:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"marker:{name}\n", encoding="utf-8")
+    (root / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    return secrets
+
+
+@requires_runner
+def test_a_program_on_the_screen_sees_the_project_without_what_the_shell_hides(tmp_path):
+    from kernel.plugins import sandbox
+
+    workspace = tmp_path / "project"
+    secrets = _project_with_secrets(workspace)
+    argv = [sandbox.resolve_bubblewrap_path(), "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev",
+            *sandbox._workspace_mounts(workspace), "sh", "-c", f"cd {workspace} && cat main.py {' '.join(secrets)}"]
+
+    seen = subprocess.run(argv, capture_output=True, text=True, timeout=60).stdout
+
+    assert "marker:main.py" in seen
+    assert [name for name in secrets if f"marker:{name}" in seen] == []
+
+
+@requires_runner
+def test_a_project_whose_secrets_cannot_all_be_found_is_not_mounted_on_the_screen(tmp_path):
+    from kernel.plugins import sandbox
+
+    (tmp_path / ".env").symlink_to(".env")
+
+    assert str(tmp_path) not in sandbox._workspace_mounts(tmp_path)
 
 
 def test_a_manifest_may_ask_for_a_kept_profile_and_nothing_else_unknown():
