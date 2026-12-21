@@ -1074,6 +1074,10 @@ class TerminalExecutor(
                 if granted.is_dir():
                     more_files, more_dirs = enumerate_secret_targets(granted)
                     files, dirs = files + more_files, dirs + more_dirs
+                    # The walk leaves the root's own .kvist to the sandbox, which covers only the workspace's.
+                    state = granted / ".kvist"
+                    if state.is_dir() and not state.is_symlink():
+                        dirs.append(state)
             return files, dirs
         except UnsafeSecretPathError as error:
             raise HardDenyError(

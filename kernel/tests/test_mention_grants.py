@@ -7,6 +7,8 @@ import pytest
 
 from kernel.protocol.mentions import context, folder_choices
 from kernel.sandbox.executor import ExecutorError
+from kernel.sandbox.sandbox import SandboxMode
+from kernel.tests.conftest import requires_posix
 from kernel.session.change_journal import revert_workspace
 
 
@@ -113,3 +115,14 @@ def test_the_core_answers_a_paths_request_between_turns(tmp_path):
     goals = queue.Queue()
     _read_multi(session, [json.dumps({"type": "paths", "query": ""})], goals)
     assert goals.get_nowait().to_dict() == {"type": "paths", "query": "", "items": ["@file:a.txt"]}
+
+
+@requires_posix
+def test_the_mask_of_a_named_folder_lists_its_own_kvist_folder(outside):
+    agent, folder = outside
+    (folder / ".kvist" / "sessions").mkdir(parents=True)
+    context(agent, f"@file:{folder}")
+
+    _files, dirs = agent.executor._terminal._secret_targets(SandboxMode.BUBBLEWRAP)
+
+    assert folder / ".kvist" in dirs
