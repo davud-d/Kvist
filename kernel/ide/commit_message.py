@@ -35,6 +35,7 @@ from kernel.llm.llm_clients import (
     resolve_models_for_provider,
 )
 from kernel.llm.reasoning_effort import normalize_effort
+from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored
 from kernel.sandbox.redaction import defang_prompt_boundary_tags
 from kernel.config.user_config import (
     ensure_provider_credentials,
@@ -120,20 +121,44 @@ def _parse_file(item: object) -> FilePatch:
     return FilePatch(path=path.replace("\\", "/"), patch=patch)
 
 
-def drop_protected_files(files: list[FilePatch]) -> list[FilePatch]:
-    """Keep secret files and Kvist's own state out of the prompt entirely.
+def drop_protected_files(files: list[FilePatch], workspace: Path | None = None) -> list[FilePatch]:
+    """Keep secret files, the person's closed files and Kvist's own state out of the prompt entirely.
 
     The executor refuses to read these, so a diff must not become the way
-    around that refusal.
+    around that refusal. ``workspace`` holds the ``KVIST-IGNORE.md`` that applies;
+    by default the folder the editor started Kvist in.
     """
-    return [
-        item
-        for item in files
-        if item.patch.strip() and journal_path_violation(Path("."), item.path) is None
-    ]
+    workspace = (workspace or Path.cwd()).resolve()
+    try:
+        return [
+            item
+            for item in files
+            if item.patch.strip()
+            and journal_path_violation(Path("."), item.path) is None
+            and not _is_closed(workspace, item.path)
+        ]
+    except IgnoreFileError as error:
+        raise CommitMessageError(str(error)) from error
 
 
-_DIFF_FILE_RE = re.compile(r"^diff --git a/(?P<a>.+?) b/(?P<b>.+)$")
+def _is_closed(workspace: Path, path: str) -> bool:
+    """``git diff`` names files from the repository root, which may lie above the workspace."""
+    if is_ignored(workspace, path):
+        return True
+    root = next((folder for folder in (workspace, *workspace.parents) if (folder / ".git").exists()), workspace)
+    return is_ignored(workspace, root / path)
+
+
+# git quotes a name with unusual characters (any non-ASCII one by default), each side on its own.
+_QUOTED = r'(?:[^"\\]|\\.)*'
+_DIFF_FILE_RE = re.compile(rf'^diff --git (?:a/.+?|"a/{_QUOTED}") (?:b/(?P<b>.+)|"b/(?P<quoted>{_QUOTED})")$')
+
+
+def _header_path(header: re.Match[str]) -> str:
+    if header["b"] is not None:
+        return header["b"]
+    # C escapes, with a non-ASCII character as the octal bytes of its UTF-8.
+    return header["quoted"].encode().decode("unicode_escape").encode("latin-1").decode("utf-8", errors="replace")
 
 
 def split_unified_diff(diff_text: str) -> list[FilePatch]:
@@ -154,7 +179,7 @@ def split_unified_diff(diff_text: str) -> list[FilePatch]:
         if header is not None:
             if current_path is not None:
                 files.append(FilePatch(path=current_path, patch="\n".join(current_lines)))
-            current_path = header.group("b")
+            current_path = _header_path(header)
             current_lines = [line]
             continue
         if current_path is not None:
@@ -320,6 +345,8 @@ def _diff_token_budget(config: AgentConfig, model: str, system_tokens: int) -> i
 
 def generate_commit_message(payload_text: str) -> str:
     files, subjects = parse_payload(payload_text)
+    # An editor splits the diff itself and may leave one file's section inside another's.
+    files = [part for item in drop_protected_files(files) for part in (split_unified_diff(item.patch) or [item])]
     files = drop_protected_files(files)
     if not files:
         raise CommitMessageError("Nothing to describe: no changed files with a diff.")

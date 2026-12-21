@@ -782,3 +782,24 @@ def test_fim_stops_reading_once_nothing_more_can_be_used():
     request = CompletionRequest("a.py", "python", "call(", ")\n")
     assert list(completion.iter_completion(caller, "m", request, [])) == ["a, b"]
     assert client.read == ["a, b)\n"]
+
+
+def test_a_file_on_the_persons_ignore_list_never_prepares_context(tmp_path, monkeypatch):
+    (tmp_path / 'KVIST-IGNORE.md').write_text('private\n', encoding='utf-8')
+    (tmp_path / 'private').mkdir()
+    (tmp_path / 'private' / 'keys.py').write_text('def closed_name():\n    pass\n', encoding='utf-8')
+    (tmp_path / 'alias.py').symlink_to(tmp_path / 'private' / 'keys.py')
+    monkeypatch.setattr(completion, '_build_caller', lambda: pytest.fail('closed file reached the model'))
+    for path in ('private/keys.py', 'alias.py'):
+        with pytest.raises(CompletionError):
+            generate_completion(_payload(file_path=path), tmp_path)
+
+    imports = completion.resolve_project_imports(tmp_path, tmp_path / 'main.py', ['from private.keys import closed_name'], 'python')
+    assert not any('closed_name' in ' '.join(item.signatures) for item in imports)
+
+
+def test_an_unreadable_ignore_list_closes_completion(tmp_path, monkeypatch):
+    (tmp_path / 'KVIST-IGNORE.md').mkdir()
+    monkeypatch.setattr(completion, '_build_caller', lambda: pytest.fail('reached the model'))
+    with pytest.raises(CompletionError, match='KVIST-IGNORE.md'):
+        generate_completion(_payload(file_path='a.py'), tmp_path)

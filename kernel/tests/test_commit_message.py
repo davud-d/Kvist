@@ -343,3 +343,56 @@ def test_split_keeps_a_secret_file_separable_so_the_filter_can_drop_it():
     kept = commit_message.drop_protected_files(commit_message.split_unified_diff(diff))
 
     assert [item.path for item in kept] == ["app.py"]
+
+
+# --- The person's KVIST-IGNORE.md ---------------------------------------------
+
+
+def _diff_of(header: str, body: str = "+x") -> str:
+    return f"diff --git {header}\n@@ -0,0 +1 @@\n{body}\n"
+
+
+def test_a_closed_file_never_reaches_the_commit_message_model(tmp_path, monkeypatch, fake_caller):
+    (tmp_path / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    generate_commit_message(_payload([_patch("a.py"), _patch("private.txt", "+CLOSED-CONTENT")]))
+
+    assert "CLOSED-CONTENT" not in json.dumps(fake_caller.requests, default=str)
+
+
+def test_a_workspace_below_the_repository_closes_what_its_list_names(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    kept = FilePatch(path="sub/a.py", patch="+x")
+
+    files = drop_protected_files([kept, FilePatch(path="sub/private.txt", patch="+y")], tmp_path / "sub")
+
+    assert files == [kept]
+
+
+def test_an_unreadable_ignore_list_closes_every_file(tmp_path):
+    (tmp_path / "KVIST-IGNORE.md").mkdir()
+
+    with pytest.raises(CommitMessageError, match="KVIST-IGNORE.md"):
+        drop_protected_files([FilePatch(path="a.py", patch="+x")], tmp_path)
+
+
+def test_a_quoted_header_starts_its_own_section_under_its_real_name():
+    quoted = '"a/\\320\\264\\320\\260/.env" "b/\\320\\264\\320\\260/.env"'
+    diff = _diff_of("a/a.py b/a.py") + _diff_of(quoted, "+CLOSED-CONTENT")
+
+    files = commit_message.split_unified_diff(diff)
+
+    assert [item.path for item in files] == ["a.py", "да/.env"]
+    assert "CLOSED-CONTENT" not in files[0].patch
+
+
+def test_a_section_the_editor_joined_to_another_file_is_split_off(tmp_path, monkeypatch, fake_caller):
+    monkeypatch.chdir(tmp_path)
+    joined = _diff_of("a/a.py b/a.py") + _diff_of('"a/\\321\\217/.env" "b/\\321\\217/.env"', "+CLOSED-CONTENT")
+
+    generate_commit_message(_payload([{"path": "a.py", "patch": joined}]))
+
+    assert "CLOSED-CONTENT" not in json.dumps(fake_caller.requests, default=str)

@@ -74,7 +74,7 @@ export class CommitMessageGenerator {
                 }
 
                 progress.report({ message: 'Waiting for the model...' });
-                const message = await this.callKvist(binaryPath, payload, token);
+                const message = await this.callKvist(binaryPath, repository.rootUri.fsPath, payload, token);
                 
                 if (token.isCancellationRequested) {
                     return;
@@ -124,10 +124,12 @@ export class CommitMessageGenerator {
         }
     }
 
-    private async callKvist(binaryPath: string, payload: string, token: vscode.CancellationToken): Promise<string | null> {
+    private async callKvist(binaryPath: string, root: string, payload: string, token: vscode.CancellationToken): Promise<string | null> {
         let child: ChildProcess | undefined;
         return new Promise((resolve, reject) => {
             child = spawn(binaryPath, ['--commit-message'], {
+                // The core reads the project's KVIST-IGNORE.md from the folder it starts in.
+                cwd: root,
                 stdio: ['pipe', 'pipe', 'pipe'],
                 windowsHide: true
             });

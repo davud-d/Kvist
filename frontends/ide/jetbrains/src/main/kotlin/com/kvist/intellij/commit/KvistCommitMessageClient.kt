@@ -23,9 +23,11 @@ object KvistCommitMessageClient {
     // user is better served by an error than by a spinner.
     private const val TIMEOUT_MS = 120_000
 
-    fun generate(binaryPath: Path, payload: String, indicator: ProgressIndicator): String {
+    fun generate(binaryPath: Path, projectDir: String?, payload: String, indicator: ProgressIndicator): String {
         val commandLine = GeneralCommandLine(binaryPath.toString(), "--commit-message")
             .withCharset(StandardCharsets.UTF_8)
+            // The core reads the project's KVIST-IGNORE.md from the folder it starts in.
+            .withWorkDirectory(projectDir)
 
         val handler = try {
             CapturingProcessHandler(commandLine)

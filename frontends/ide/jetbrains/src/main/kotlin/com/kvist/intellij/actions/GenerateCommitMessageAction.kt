@@ -138,7 +138,7 @@ class GenerateCommitMessageAction : DumbAwareAction() {
             indicator.checkCanceled()
             indicator.text = "Waiting for the model"
             val message = try {
-                KvistCommitMessageClient.generate(binaryPath, payload, indicator)
+                KvistCommitMessageClient.generate(binaryPath, project.basePath, payload, indicator)
             }
             catch (exception: CommitMessageException) {
                 KvistNotifications.error(project, exception.message ?: "Failed to generate a commit message.")

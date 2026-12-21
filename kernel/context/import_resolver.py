@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from kernel.sandbox.ignore_file import is_ignored
 from kernel.session.change_journal import journal_path_violation
 
 # Directories that can appear inside a workspace but are never "project
@@ -132,7 +133,7 @@ def _safe_resolve(workspace: Path, candidate: Path) -> Path | None:
     if not resolved.is_relative_to(workspace):
         return None
     relative = resolved.relative_to(workspace)
-    if journal_path_violation(workspace, relative.as_posix()) is not None:
+    if journal_path_violation(workspace, relative.as_posix()) is not None or is_ignored(workspace, resolved):
         return None
     if any(part in _THIRD_PARTY_DIR_NAMES for part in relative.parts):
         return None
