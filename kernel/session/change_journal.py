@@ -540,6 +540,28 @@ def mark_commit_unconfirmed(workspace: Path, relative_path: str) -> None:
         pass
 
 
+def forget_outside_entries(workspace: Path) -> None:
+    """Drop the entries with absolute paths from a journal that another computer's Kvist wrote.
+
+    An absolute path stands for a file the person named with ``@file:``; in a folder that came from
+    elsewhere nobody here named it, and /revert would write wherever it says.
+    """
+
+    def _forget(document: dict[str, Any]) -> dict[str, Any]:
+        baseline = document.get("baseline")
+        if isinstance(baseline, dict):
+            document["baseline"] = {path: entry for path, entry in baseline.items() if not Path(path).anchor}
+        return document
+
+    if journal_status(workspace) == "absent":
+        return
+    try:
+        # The write mirrors the new document into the backup, so no dirty copy stays behind.
+        update_json_object(journal_path(workspace), _forget, boundary=workspace, empty_as_missing=True)
+    except JsonStorageError:
+        pass  # A journal that cannot be read here cannot be reverted from either.
+
+
 def clear_journal(workspace: Path) -> None:
     delete_json_object(journal_path(workspace), boundary=workspace)
     # After the journal: a crash in between leaves unreferenced blobs, never a journal without its texts.
