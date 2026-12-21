@@ -337,6 +337,9 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
                 # The runner restarted and its Kvist process with it; the checkpoint is on disk.
                 tasks.apply_exit(task, "machine_restarted")
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
+        # A runner that no longer has a task ended its process, queued turns and all.
+        app.state.queued_turns -= set(db.scalars(select(Task.id).where(
+            Task.machine_id == machine_id, Task.id.not_in(known))))
         machine = db.get(Machine, machine_id)
         if machine is not None:
             # Slots the server freed while this runner was away (a release that counts them differently, say).
@@ -393,6 +396,18 @@ def _owned_task(db: Session, machine_id: int, task_id: int) -> Task | None:
     return task
 
 
+def _follow_queued_turn(app: FastAPI, task: Task, event: dict) -> None:
+    """Remember a finished task whose Kvist is working again, for the mail gateway.
+
+    A message sent during a turn is the next turn of the same process, after the first turn_end has finished the
+    task, and it opens with neither hello nor wake. The status stays: billing and parallel slots follow it.
+    """
+    if event.get("type") == "turn_end":
+        app.state.queued_turns.discard(task.id)
+    elif event.get("type") == "task_state" and event.get("state") == "running" and task.status == TaskStatus.DONE:
+        app.state.queued_turns.add(task.id)
+
+
 def _event(app: FastAPI, machine_id: int, message: dict) -> bool:
     """Ingest one relayed event; True when it freed a parallel-task slot."""
     event = message.get("event")
@@ -404,6 +419,7 @@ def _event(app: FastAPI, machine_id: int, message: dict) -> bool:
             log.warning("machine %s sent an event for a task it does not own", machine_id)
             return False
         before = tasks.ingest_event(app, db, task, event)
+        _follow_queued_turn(app, task, event)
         send = (before in TaskStatus.ACTIVE and task.status == TaskStatus.DONE and task.delivery
                 and task.final_message and task.outcome in {"done", "replied", "success", "completed"})
         if send:
@@ -453,6 +469,7 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> None:
         task = _owned_task(db, machine_id, int(message.get("task_id") or 0))
         if task is None:
             return
+        app.state.queued_turns.discard(task.id)
         if (task.pending_text and task.status in (TaskStatus.QUEUED, TaskStatus.STARTING)
                 and message.get("reason") not in WORKSPACE_REASONS):
             # The previous run of this session ending: the next one is already waiting for the machine. A folder

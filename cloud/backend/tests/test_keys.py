@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import zlib
 
 import httpx
 import pytest
@@ -206,6 +207,60 @@ async def test_a_compressed_answer_is_read_only_when_its_unpacking_can_be_bounde
     assert (await run_check(answer("gzip"), "other", base_url="https://x.example/v1", model="m")).ok
     refused = await run_check(answer("br"), "other", base_url="https://x.example/v1", model="m")
     assert refused.code == "bad_endpoint"
+
+
+def packed(encoding, *pieces):
+    answer = Chunks(list(pieces))
+    return answer, lambda r: httpx.Response(200, headers={"content-encoding": encoding}, stream=answer)
+
+
+def raw_deflate(data: bytes) -> bytes:
+    packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return packer.compress(data) + packer.flush()
+
+
+PACKINGS = [("gzip", gzip.compress), ("deflate", zlib.compress), ("deflate", raw_deflate)]
+
+
+@pytest.mark.parametrize("encoding,pack", PACKINGS)
+async def test_a_small_packed_answer_is_not_unpacked_past_the_limit(monkeypatch, encoding, pack):
+    bomb = pack(b'{"data": [], "pad": "' + b"x" * (32 * 1024 * 1024) + b'"}')
+    assert len(bomb) < 65536
+    produced = []
+    real = zlib.decompressobj
+
+    class Counting:
+        def __init__(self, *args, **kwargs):
+            self.real = real(*args, **kwargs)
+
+        def decompress(self, *args):
+            out = self.real.decompress(*args)
+            produced.append(len(out))
+            return out
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+    monkeypatch.setattr(zlib, "decompressobj", Counting)
+    _, handler = packed(encoding, bomb)
+    result = await run_check(handler, "other", base_url="https://x.example/v1")
+    assert result.code == "bad_endpoint"
+    assert sum(produced) <= outbound.MAX_ENDPOINT_ANSWER + 1
+
+
+@pytest.mark.parametrize("encoding,pack", PACKINGS)
+async def test_a_packed_answer_within_the_limit_is_read(encoding, pack):
+    body = pack(b'{"data": [{"id": "m"}]}')
+    _, handler = packed(encoding, body[:7], body[7:])
+    assert (await run_check(handler, "other", base_url="https://x.example/v1", model="m")).ok
+
+
+async def test_a_damaged_packed_answer_is_unreadable_and_what_follows_a_whole_one_is_not_read():
+    _, handler = packed("gzip", b"not gzip at all")
+    assert (await run_check(handler, "other", base_url="https://x.example/v1")).code == "bad_endpoint"
+    tail, handler = packed("gzip", gzip.compress(b'{"data": []}'), *[b"x" * 65536] * 100)
+    assert (await run_check(handler, "other", base_url="https://x.example/v1")).ok
+    assert tail.read <= 2
 
 
 def test_a_model_list_too_long_to_read_is_empty(client_factory):

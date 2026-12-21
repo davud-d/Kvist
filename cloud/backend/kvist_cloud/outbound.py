@@ -5,14 +5,44 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+import zlib
+from collections.abc import AsyncIterator
 
 import httpx
 
 # A customer's own endpoint decides what it sends; these keep its answer from filling the server's memory or time.
 MAX_ENDPOINT_ANSWER = 2 * 1024 * 1024
 ENDPOINT_SECONDS = 20.0
-# Encodings that unpack a network chunk by a bounded factor, one layer only.
-BOUNDED_ENCODINGS = frozenset({"", "identity", "gzip", "deflate"})
+# The packed answers unpacked here, one layer only; the value is zlib's window setting for the format.
+PACKED = {"gzip": zlib.MAX_WBITS | 16, "deflate": zlib.MAX_WBITS}
+
+
+async def _unpacked(response: httpx.Response, encoding: str) -> AsyncIterator[bytes]:
+    """The body unpacked no further than one byte past the limit.
+
+    httpx unpacks a whole network chunk at once, and one chunk of gzip can hold a thousand times its size.
+    """
+    room = MAX_ENDPOINT_ANSWER + 1
+    unpacker = zlib.decompressobj(PACKED[encoding])
+    first = True
+    async for chunk in response.aiter_raw():
+        try:
+            piece = unpacker.decompress(chunk, room)
+        except zlib.error as error:
+            if not (first and encoding == "deflate"):
+                raise ValueError("Endpoint answer is damaged") from error
+            # "deflate" without the zlib header, which httpx accepts too.
+            unpacker = zlib.decompressobj(-zlib.MAX_WBITS)
+            try:
+                piece = unpacker.decompress(chunk, room)
+            except zlib.error as again:
+                raise ValueError("Endpoint answer is damaged") from again
+        first = False
+        room -= len(piece)
+        yield piece
+        # What follows the end of the packed data would only pile up inside the unpacker.
+        if unpacker.eof:
+            return
 
 
 async def bounded_get(
@@ -29,9 +59,14 @@ async def bounded_get(
     try:
         async with asyncio.timeout(ENDPOINT_SECONDS):
             async with client.stream("GET", url, headers=wanted, params=params) as response:
-                if response.headers.get("content-encoding", "").lower() not in BOUNDED_ENCODINGS:
+                encoding = response.headers.get("content-encoding", "").lower()
+                if encoding in PACKED:
+                    chunks = _unpacked(response, encoding)
+                elif encoding in ("", "identity"):
+                    chunks = response.aiter_bytes()
+                else:
                     raise ValueError("Endpoint answer has an unsupported encoding")
-                async for chunk in response.aiter_bytes():
+                async for chunk in chunks:
                     body += chunk
                     if len(body) > MAX_ENDPOINT_ANSWER:
                         raise ValueError("Endpoint answer is too large")
