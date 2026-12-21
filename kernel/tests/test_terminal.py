@@ -73,6 +73,7 @@ def test_hitl_panel_renders_untrusted_argv_as_literal_text(monkeypatch):
     class FakeConsole:
         is_terminal = False
         width = 80
+        height = 24
 
         def print(self, value):
             printed.append(value)
@@ -116,6 +117,43 @@ def test_hitl_panel_renders_untrusted_argv_as_literal_text(monkeypatch):
     assert "\\x1b" in generic_panel.renderable.plain
     assert "\u202e" not in prompts[1]
     assert "\\u202e" in prompts[1]
+
+
+_LONG_COMMAND = ["python3", "-c", "HEADMARK = 1; print('" + "word " * 400 + "TAILMARK')"]
+
+
+@pytest.mark.parametrize("columns, lines", [(80, 24), (100, 30)])
+def test_the_command_question_fits_the_window_and_shows_the_rest_on_request(monkeypatch, capsys, columns, lines):
+    folder = "/home/person/" + "very-long-folder-name/" * 12
+    reason = "runs arbitrary code " * 40
+    screens: list[str] = []
+    prompts: list[str] = []
+    answers = iter(["f", "n"])
+
+    def answer(prompt):
+        screens.append(capsys.readouterr().out)
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setenv("LINES", str(lines))
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setattr(terminal_module.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(TerminalExecutor, "_hitl_suspend_fn", None)
+    monkeypatch.setattr(TerminalExecutor, "_hitl_resume_fn", None)
+
+    assert TerminalApprovalGate().confirm_command(_LONG_COMMAND, reason, folder=folder) is False
+
+    shown = screens[0]
+    # The line of the question itself needs a row too.
+    assert len(shown.splitlines()) <= lines - 2, shown
+    for part in ("Security Check", "HEADMARK", "Directory", "very-long-folder-name", "Reason", "runs arbitrary code"):
+        assert part in shown, part
+    assert "TAILMARK" not in shown and "more characters not shown" in shown
+    assert "f =" in prompts[0] and "f =" not in prompts[1]
+    whole = screens[1]
+    assert "TAILMARK" in whole and "more characters" not in whole
 
 
 # ── Pipe segment validation ─────────────────────────────────────────

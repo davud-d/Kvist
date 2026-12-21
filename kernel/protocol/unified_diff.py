@@ -86,8 +86,19 @@ def old_and_new_text(rows: list[DiffRow]) -> tuple[str, str]:
 
 
 # The panel's border and padding, the deadline line and the line the cursor moves to after the answer.
-_FRAME_ROWS = 6
+FRAME_ROWS = 6
 SPLIT_MIN_COLUMNS = 100
+
+
+def cut_rows(lines: list, room: int, more: bool = False) -> tuple[list, int]:
+    """The rows that fit ``room``, one of it left for the mark, and how many were dropped.
+
+    ``more`` says that rows are already missing, so the mark is due anyway.
+    """
+    if len(lines) <= room and not more:
+        return lines, 0
+    kept = lines[:room - 1]
+    return kept, len(lines) - len(kept)
 
 
 def confirmation_renderable(body: str, columns: int):
@@ -126,13 +137,12 @@ class _FittedDiff:
         free = options.update(height=None)
         head = console.render_lines(Text(self.intro + "\n"), free, pad=False)
         # The question under the panel names the file as the intro does, so it takes about as many rows.
-        room = max(2, console.height - _FRAME_ROWS - len(head) - (len(head) - 1))
+        room = max(2, console.height - FRAME_ROWS - len(head) - (len(head) - 1))
         # A diff row takes at least one screen row, so no more than ``room`` of them can fit.
         body = console.render_lines(self._table(self.shown[:room]), free, pad=False)
         hidden = max(0, len(self.shown) - room)
-        if hidden or len(body) > room:
-            hidden += len(body) - (room - 1)
-            body = body[:room - 1]
+        body, dropped = cut_rows(body, room, more=hidden > 0)
+        hidden += dropped
         for line in head + body:
             yield from line
             yield Segment.line()
