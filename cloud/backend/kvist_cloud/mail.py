@@ -67,7 +67,7 @@ def _task_id(settings: Settings, token: str) -> int | None:
     return int(task_part) if hmac.compare_digest(token.encode(), expected.encode()) else None
 
 
-def _reader(db: Session, task_id: int) -> str:
+def _reader(db: Session, task_id: int, queued_turn: bool) -> str:
     """The sealed Google token of the task's owner; marks the task as one that has read mail."""
     task = db.get(Task, task_id)
     if task is None:
@@ -75,7 +75,8 @@ def _reader(db: Session, task_id: int) -> str:
     lock_account(db, task.user_id)
     db.refresh(task)
     # The token is as old as the task and never changes: it reads only while Kvist can be working on the task.
-    if task.status not in TaskStatus.ACTIVE or db.get(Machine, task.machine_id).status == MachineStatus.DELETED:
+    working = task.status in TaskStatus.ACTIVE or (queued_turn and task.status == TaskStatus.DONE)
+    if not working or db.get(Machine, task.machine_id).status == MachineStatus.DELETED:
         raise ApiError(403, "forbidden", "Not allowed.")
     user = db.get(User, task.user_id)
     if ban_active(user) or user.delete_requested_at or not (user.gmail_read and user.gmail_token_enc):
@@ -99,7 +100,7 @@ async def _with_gmail(request: Request, work):
     if task_id is None:
         raise ApiError(403, "forbidden", "Not allowed.")
     with session_scope(app.state.session_factory) as db:
-        sealed = _reader(db, task_id)
+        sealed = _reader(db, task_id, task_id in app.state.queued_turns)
     try:
         async with app_http_client(app) as client:
             access = await access_token(client, app, sealed)

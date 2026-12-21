@@ -285,3 +285,56 @@ def test_telegram(cloud):
     assert client.post("/api/connections/telegram", json={"code": code}).status_code == 400
     finish(client, "8")
     assert sent == [{"business_connection_id": "business", "chat_id": 8, "text": "Hello"}]
+
+
+def test_mail_is_read_during_a_queued_turn_and_only_then(cloud):
+    client, _ = cloud
+    consent(client, True)
+    task_id = mail_task(client)
+    with session_scope(client.app.state.session_factory) as db:
+        machine_id = db.get(Task, task_id).machine_id
+
+    def relay(message):
+        client.portal.call(gateway.handle, client.app, machine_id, {"task_id": task_id, **message})
+
+    def event(**body):
+        relay({"type": "event", "event": body})
+
+    def answer():
+        return mail_call(client, task_id, "search", {"query": "x"}).status_code
+
+    def task_status():
+        with session_scope(client.app.state.session_factory) as db:
+            return db.get(Task, task_id).status
+
+    # A message sent while Kvist works is its next turn: no hello and no wake, after the turn_end that settled the task.
+    event(type="hello")
+    event(type="message", markdown="first", source="reply")
+    event(type="turn_end")
+    assert answer() == 403
+    event(type="task_state", state="running")
+    assert answer() == 200
+    # Only mail follows the queued turn: the status, and with it billing and parallel slots, stays.
+    assert task_status() == TaskStatus.DONE
+    event(type="turn_end")
+    assert answer() == 403
+    # The process ends in the middle of a turn, or the runner comes back without it.
+    event(type="task_state", state="running")
+    relay({"type": "task_exit", "reason": "crashed"})
+    assert answer() == 403
+    event(type="task_state", state="running")
+    client.portal.call(gateway.handle, client.app, machine_id, {"type": "hello", "tasks": []})
+    assert answer() == 403
+    # A late event does not open the mailbox of a task that is over.
+    for status in (TaskStatus.CANCELLED, TaskStatus.FAILED):
+        set_status(client, task_id, status)
+        event(type="task_state", state="running")
+        assert (answer(), task_status()) == (403, status)
+    set_status(client, task_id, TaskStatus.DONE)
+    event(type="task_state", state="running")
+    set_status(client, task_id, TaskStatus.CANCELLED)
+    assert answer() == 403
+    set_status(client, task_id, TaskStatus.DONE)
+    with session_scope(client.app.state.session_factory) as db:
+        db.get(Machine, machine_id).status = MachineStatus.DELETED
+    assert answer() == 403

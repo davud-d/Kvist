@@ -128,6 +128,8 @@ def create_app(
     app.state.hub = EventHub()
     app.state.updates = updates.UpdateState()
     app.state.screens = ScreenStore()
+    # Finished tasks whose Kvist went on to the next queued message (gateway._follow_queued_turn).
+    app.state.queued_turns = set()
     # The ledger's clock; tests move it by hand.
     app.state.clock = time.time
 
