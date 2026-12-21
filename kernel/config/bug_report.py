@@ -27,7 +27,7 @@ from typing import Any
 
 from kernel.session.agent_logging import get_journal_path
 from kernel.session.durable_json import JsonStorageError, append_private_bytes
-from kernel.sandbox.host_programs import host_program
+from kernel.sandbox.host_programs import host_program, keep_platform_from_starting_programs
 from kernel.sandbox.redaction import REDACTED, redact_text, redact_value
 from kernel.session.session_events import read_history
 from kernel.config.version import kvist_version
@@ -118,10 +118,10 @@ def _node_version() -> str:
 
 
 def _environment_lines() -> list[str]:
+    keep_platform_from_starting_programs()
     return [
         f"Kvist version: {kvist_version()}",
-        # Not platform.platform(): it starts `uname -p`.
-        f"OS: {platform.system()} {platform.release()} {platform.machine()}",
+        f"OS: {platform.platform()}",
         f"Python: {platform.python_version()}",
         f"Node (TS TUI): {_node_version()}",
     ]

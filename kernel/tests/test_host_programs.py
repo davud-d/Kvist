@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -163,8 +164,15 @@ def test_the_session_program_is_not_taken_from_the_workspace(planted):
 
 
 _FACTS = """
+import os
+import platform
 import sys
 from pathlib import Path
+
+if sys.argv[2]:
+    facts = os.uname()
+    platform._uname_cache = platform.uname_result(
+        sys.argv[2], facts.nodename, facts.release, facts.version, facts.machine)
 
 from kernel.sandbox.host_programs import protect_workspace
 
@@ -180,7 +188,8 @@ print(openai._base_client.get_platform())
 """
 
 
-def test_the_facts_about_the_system_start_no_program_from_the_workspace(tmp_path):
+@pytest.mark.parametrize("system, header", [("", None), ("Darwin", "MacOS"), ("FreeBSD", "FreeBSD")])
+def test_the_facts_about_the_system_start_no_program_from_the_workspace(tmp_path, system, header):
     venv_bin = tmp_path / ".venv" / "bin"
     marker = tmp_path / "ran"
     venv_bin.mkdir(parents=True)
@@ -191,11 +200,32 @@ def test_the_facts_about_the_system_start_no_program_from_the_workspace(tmp_path
     environment = {**os.environ, "PATH": os.pathsep.join([str(venv_bin), os.environ["PATH"]]),
                    "KVIST_CONFIG_DIR": str(tmp_path / "config")}
 
-    done = subprocess.run([sys.executable, "-c", _FACTS, str(tmp_path)], cwd=Path(__file__).parents[2],
+    done = subprocess.run([sys.executable, "-c", _FACTS, str(tmp_path), system], cwd=Path(__file__).parents[2],
                           env=environment, capture_output=True, text=True, timeout=60)
 
     assert done.returncode == 0, done.stderr
     assert not marker.exists(), marker.read_text(encoding="utf-8")
+    if header:
+        assert done.stdout.splitlines()[-1] == header
+
+
+def test_a_platform_module_without_the_private_names_is_left_alone(monkeypatch):
+    monkeypatch.delattr(platform, "_syscmd_file")
+    monkeypatch.setattr(platform, "uname", lambda: ("Linux", "host", "1", "1", "x86_64"))
+
+    host_programs.keep_platform_from_starting_programs()
+
+    assert not hasattr(platform, "_syscmd_file")
+
+
+@pytest.mark.parametrize("missing", ["distro.distro._distro", "distro.distro"])
+def test_a_distro_without_the_private_names_still_imports(missing):
+    script = f"import distro\ndel {missing}\nimport kernel.context.system_context\n"
+
+    done = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[2],
+                          capture_output=True, text=True, timeout=60)
+
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.parametrize("release, text", [
