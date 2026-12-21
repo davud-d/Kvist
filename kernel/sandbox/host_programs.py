@@ -59,7 +59,7 @@ def host_program(name: str, workspace: str | Path | None = None) -> str | None:
     return None
 
 
-def _closed_roots(workspace: str | Path | None) -> list[Path]:
+def _closed_roots(workspace: str | Path | None) -> set[Path]:
     roots = set(_workspaces)
     if workspace:
         roots.add(Path(workspace).expanduser().resolve())
@@ -67,10 +67,10 @@ def _closed_roots(workspace: str | Path | None) -> list[Path]:
         roots.add(Path.cwd().resolve())
     home = user_home()
     # A workspace that holds the home folder holds the account's own programs too.
-    return [root for root in roots if home is None or not home.is_relative_to(root)]
+    return {root for root in roots if home is None or not home.is_relative_to(root)}
 
 
-def _is_open_folder(entry: str, roots: list[Path]) -> bool:
+def _is_open_folder(entry: str, roots: set[Path]) -> bool:
     folder = Path(entry)
     # A relative entry is read against the current folder, which is the project.
     return (
@@ -80,5 +80,5 @@ def _is_open_folder(entry: str, roots: list[Path]) -> bool:
     )
 
 
-def _inside(path: Path, roots: list[Path]) -> bool:
-    return any(path.is_relative_to(root) for root in roots)
+def _inside(path: Path, roots: set[Path]) -> bool:
+    return path in roots or any(parent in roots for parent in path.parents)
