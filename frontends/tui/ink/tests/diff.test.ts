@@ -101,3 +101,9 @@ test("parseUnifiedDiff numbers rows from hunk headers and ignores file naming li
     [["ctx", "import os", 2, 2], ["del", "DEBUG = False", 3, null], ["add", "DEBUG = True", null, 3], ["ctx", "PORT = 1", 4, 4]],
   )
 })
+
+test("the mark of a cut patch is a row the person sees", () => {
+  const diff = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n\\ patch truncated"
+  assert.match(parseUnifiedDiff(diff).at(-1)!.text, /patch truncated/)
+  assert.equal(parseUnifiedDiff(diff.replace("patch truncated", "No newline at end of file")).at(-1)!.text, "b")
+})

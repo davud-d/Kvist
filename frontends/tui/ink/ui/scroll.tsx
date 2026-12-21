@@ -65,6 +65,7 @@ export function Scroll({ lines, room, russian }: { lines: readonly ReactNode[]; 
   const last = lines.length - size
   const [top, setTop] = useState(0)
   const start = Math.min(top, last)
+  const below = last - start
   useEffect(() => {
     if (!overflow) return
     overflowing++
@@ -81,7 +82,11 @@ export function Scroll({ lines, room, russian }: { lines: readonly ReactNode[]; 
     <Box flexDirection="column">
       {lines.slice(start, start + size).map((line, i) => <Box key={start + i}>{line}</Box>)}
       {overflow ? (
-        <Text dimColor>{russian ? `… ещё ${last} строк · PgUp/PgDn — прокрутка` : `… ${last} more lines · PgUp/PgDn to scroll`}</Text>
+        <Text dimColor>
+          {below
+            ? russian ? `… ещё ${below} строк · PgUp/PgDn — прокрутка` : `… ${below} more lines · PgUp/PgDn to scroll`
+            : russian ? "… конец · PgUp — назад" : "… end · PgUp to scroll back"}
+        </Text>
       ) : null}
     </Box>
   )

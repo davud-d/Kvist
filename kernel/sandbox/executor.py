@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import functools
 import hashlib
 import ipaddress
 import json
@@ -1602,12 +1603,20 @@ class SafeExecutor:
             tofile=f"b/{path}",
             lineterm="",
         )
-        diff_preview = self._truncate_text("\n".join(diff_lines), self.max_diff_preview_chars)
+        diff = "\n".join(diff_lines)
+        intro = f"The agent wants to overwrite {path}:\n\n"
+        confirm = self._approvals.confirm
+        if isinstance(approvals, AutoApprovalGate):
+            # The classifier reads a preview; the person is shown the change itself.
+            confirm = functools.partial(confirm, judged=intro + self._truncate_text(diff, self.max_diff_preview_chars))
+        # The same cap and mark as other diffs; the frontends' parsers keep this line.
+        if len(diff) > 200_000:
+            diff = diff[:200_000] + "\n\\ patch truncated"
 
         try:
-            approved = self._approvals.confirm(
+            approved = confirm(
                 title="File overwrite — Human-in-the-Loop",
-                body=f"The agent wants to overwrite {path}:\n\n{diff_preview}",
+                body=intro + diff,
                 question=f"Allow overwriting '{path}'?",
             )
         except TerminalError as error:

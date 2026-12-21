@@ -14,6 +14,10 @@ from dataclasses import dataclass
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
+# Stands for the core's "\\ patch truncated" line, so a cut change never reads as a whole one.
+CUT_ROW = "[patch truncated: the rest is not shown / остальное не показано]"
+
+
 @dataclass(slots=True)
 class DiffRow:
     kind: str  # "ctx" | "del" | "add"
@@ -44,6 +48,8 @@ def parse_unified_diff(text: str) -> list[DiffRow]:
             rows.append(DiffRow("ctx", line[1:], old_no, new_no))
             old_no += 1
             new_no += 1
+        elif line.startswith("\\") and "truncated" in line:
+            rows.append(DiffRow("ctx", CUT_ROW, None, None))
     return rows
 
 
@@ -79,7 +85,8 @@ def old_and_new_text(rows: list[DiffRow]) -> tuple[str, str]:
     return "\n".join(old), "\n".join(new)
 
 
-MAX_ROWS = 30
+# The panel's border and padding, the deadline line and the line the cursor moves to after the answer.
+_FRAME_ROWS = 6
 SPLIT_MIN_COLUMNS = 100
 
 
@@ -90,7 +97,6 @@ def confirmation_renderable(body: str, columns: int):
     a body without hunks is shown as it is.
     """
     from rich.console import Group
-    from rich.table import Table
     from rich.text import Text
 
     from kernel.sandbox.redaction import sanitize_display_text
@@ -100,36 +106,65 @@ def confirmation_renderable(body: str, columns: int):
     if not rows:
         return Text(sanitize_display_text(body))
 
-    number_width = len(str(max([row.old_no or 0 for row in rows] + [row.new_no or 0 for row in rows])))
     split = columns >= SPLIT_MIN_COLUMNS
+    return _FittedDiff(sanitize_display_text(intro), pair_rows(rows) if split else rows, rows, split)
 
-    def cell(row: DiffRow | None, number: int | None) -> tuple[Text, Text]:
-        if row is None:
-            return Text(""), Text("")
-        style = {"del": "red", "add": "green", "ctx": "dim"}[row.kind]
-        sign = {"del": "- ", "add": "+ ", "ctx": "  "}[row.kind]
-        return (
-            Text("" if number is None else str(number), style="dim", justify="right"),
-            Text(sign + sanitize_display_text(row.text), style=style, overflow="fold"),
-        )
 
-    table = Table.grid(padding=(0, 1), expand=True)
-    if split:
-        pairs = pair_rows(rows)
-        table.add_column(width=number_width)
-        table.add_column(ratio=1, overflow="fold")
-        table.add_column(width=number_width)
-        table.add_column(ratio=1, overflow="fold")
-        for left, right in pairs[:MAX_ROWS]:
-            table.add_row(*cell(left, left.old_no if left else None), *cell(right, right.new_no if right else None))
-        hidden = len(pairs) - MAX_ROWS
-    else:
-        table.add_column(width=number_width)
-        table.add_column(ratio=1, overflow="fold")
-        for row in rows[:MAX_ROWS]:
-            table.add_row(*cell(row, row.new_no if row.kind != "del" else row.old_no))
-        hidden = len(rows) - MAX_ROWS
-    parts: list = [Text(sanitize_display_text(intro)), Text(""), table]
-    if hidden > 0:
-        parts.append(Text(f"… {hidden} more lines", style="dim"))
-    return Group(*parts)
+@dataclass(slots=True)
+class _FittedDiff:
+    """The preview cut to the window: its screen has no scrollback, so what overflows is lost without a word."""
+
+    intro: str
+    shown: list  # DiffRow, or a (left, right) pair of them in the split layout
+    rows: list[DiffRow]
+    split: bool
+
+    def __rich_console__(self, console, options):
+        from rich.segment import Segment
+        from rich.text import Text
+
+        free = options.update(height=None)
+        head = console.render_lines(Text(self.intro + "\n"), free, pad=False)
+        # The question under the panel names the file as the intro does, so it takes about as many rows.
+        room = max(2, console.height - _FRAME_ROWS - len(head) - (len(head) - 1))
+        # A diff row takes at least one screen row, so no more than ``room`` of them can fit.
+        body = console.render_lines(self._table(self.shown[:room]), free, pad=False)
+        hidden = max(0, len(self.shown) - room)
+        if hidden or len(body) > room:
+            hidden += len(body) - (room - 1)
+            body = body[:room - 1]
+        for line in head + body:
+            yield from line
+            yield Segment.line()
+        if hidden:
+            yield Text(f"… {hidden} more lines", style="dim")
+
+    def _table(self, shown: list):
+        from rich.table import Table
+        from rich.text import Text
+
+        from kernel.sandbox.redaction import sanitize_display_text
+
+        number_width = len(str(max([row.old_no or 0 for row in self.rows] + [row.new_no or 0 for row in self.rows])))
+
+        def cell(row: DiffRow | None, number: int | None) -> tuple[Text, Text]:
+            if row is None:
+                return Text(""), Text("")
+            style = {"del": "red", "add": "green", "ctx": "dim"}[row.kind]
+            sign = {"del": "- ", "add": "+ ", "ctx": "  "}[row.kind]
+            return (
+                Text("" if number is None else str(number), style="dim", justify="right"),
+                Text(sign + sanitize_display_text(row.text), style=style, overflow="fold"),
+            )
+
+        table = Table.grid(padding=(0, 1), expand=True)
+        for _ in range(2 if self.split else 1):
+            table.add_column(width=number_width)
+            table.add_column(ratio=1, overflow="fold")
+        for item in shown:
+            if self.split:
+                left, right = item
+                table.add_row(*cell(left, left.old_no if left else None), *cell(right, right.new_no if right else None))
+            else:
+                table.add_row(*cell(item, item.new_no if item.kind != "del" else item.old_no))
+        return table

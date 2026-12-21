@@ -189,3 +189,9 @@ test('toolLabel: the name in the interface language, a skill call is "skill · n
     assert.equal(toolLabel({ tool: { kind: 'new', name: { en: 'Thing' } } }, 'ru'), 'Thing');
     assert.equal(toolLabel({ tool: null }), '');
 });
+
+test('parseUnifiedDiff: the mark of a cut patch is a row the person sees', () => {
+    const diff = '@@ -1 +1 @@\n-a\n+b\n\\ patch truncated';
+    assert.match(parseUnifiedDiff(diff).at(-1).text, /patch truncated/);
+    assert.equal(parseUnifiedDiff(diff.replace('patch truncated', 'No newline at end of file')).at(-1).text, 'b');
+});

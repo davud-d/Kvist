@@ -622,11 +622,13 @@ class AutoApprovalGate:
             question, lambda: self._inner.confirm_command(command, reason, timeout=USER_DECISION_SECONDS), False
         )
 
-    def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
+    def confirm(self, title: str, body: str, question: str, timeout: float | None = None,
+                judged: str | None = None) -> bool:
+        """``judged`` stands for ``body`` in what the classifier reads, when the whole of it is for the person."""
         if self.classifier is None:
             return self._inner.confirm(title, body, question)
         return self._decide(
-            Question("confirm", f"{title}\n{body}\n{question}"),
+            Question("confirm", f"{title}\n{judged or body}\n{question}"),
             lambda: self._inner.confirm(title, body, question, timeout=USER_DECISION_SECONDS),
         )
 

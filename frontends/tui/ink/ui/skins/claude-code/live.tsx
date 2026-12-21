@@ -232,7 +232,8 @@ export function ClaudeLiveBottom({ state, queued, effort, paused }: Pick<LivePro
   const now = useNow(busy, 120)
   return (
     <Box flexDirection="column">
-      <QueuedAndSpinner state={state} queued={queued} now={now} effort={effort} paused={paused} />
+      {/* This block is pinned above a question: the queue would push its answers off the screen. */}
+      <QueuedAndSpinner state={state} queued={state.pending ? [] : queued} now={now} effort={effort} paused={paused} />
     </Box>
   )
 }
