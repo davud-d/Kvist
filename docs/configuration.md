@@ -337,6 +337,15 @@ and may create it with `write_file` when there is none. It can never read, overw
 an append does not show it the list back. The list is read again on every access, so
 an edit applies at once. If it exists and cannot be read, file access stays closed until it can.
 
+Git output leaves such files out too, and so it does for secret files (`.env`, keys, certificates): in
+`git_diff` and in git commands of the shell, `diff`, `show`, `log -p` and the like name the file and print
+none of its text, also into a pipe, and `git show <revision>:<path>` of a closed path is refused. Not
+covered: a blob named by its id (`git show <id>`) and whatever reads `.git` itself; git run by a script or
+a build tool whose command line does not name it; `--text`, `--binary`, or a `diff` attribute in the
+repository's `.gitattributes` when the output then goes into a pipe; `git archive`. In a command that sees
+your home folder your global git attributes file stays in effect; a `core.attributesFile` set in the
+repository's own config is replaced for that command.
+
 Without a sandbox (Windows, Linux without bubblewrap) only the argument check and the file tools apply,
 as for other secret files. A closed file that does not exist yet can still be created by a shell command
 that names it from another folder than the workspace root.

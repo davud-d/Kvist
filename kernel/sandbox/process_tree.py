@@ -29,7 +29,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 _CGROUP_ROOT = Path("/sys/fs/cgroup")
 _KILL_POLL_INTERVAL = 0.02
@@ -57,6 +57,14 @@ class ProcessSupervisionError(RuntimeError):
     """Required process-tree containment could not be established."""
 
 
+class OutputFilter(Protocol):
+    """Rewrites a stream as it arrives; what it holds back comes out of ``flush``."""
+
+    def feed(self, data: bytes) -> bytes: ...
+
+    def flush(self) -> bytes: ...
+
+
 class _BoundedReader(threading.Thread):
     """Drain a pipe into a fixed-size buffer; keep reading and discard overflow."""
 
@@ -65,10 +73,12 @@ class _BoundedReader(threading.Thread):
         stream: Any,
         limit: int,
         on_chunk: Callable[[bytes], None] | None = None,
+        output_filter: OutputFilter | None = None,
     ) -> None:
         super().__init__(daemon=True)
         self._stream = stream
         self._on_chunk = on_chunk
+        self._filter = output_filter
         # A failing observer must not stop the drain: the child would block on
         # a full pipe. It is dropped after its first failure and the error kept.
         self.observer_error: Exception | None = None
@@ -96,6 +106,19 @@ class _BoundedReader(threading.Thread):
             self.observer_error = error
             self._on_chunk = None
 
+    def _take(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        self._notify(chunk)
+        if self._size < self._limit:
+            room = self._limit - self._size
+            self._chunks.append(chunk[:room])
+            self._size += min(len(chunk), room)
+            if len(chunk) > room:
+                self.truncated = True
+        else:
+            self.truncated = True
+
     def run(self) -> None:
         try:
             while not self._stop_requested.is_set():
@@ -111,18 +134,12 @@ class _BoundedReader(threading.Thread):
                     continue
                 if not chunk:
                     break
-                self._notify(chunk)
-                if self._size < self._limit:
-                    room = self._limit - self._size
-                    self._chunks.append(chunk[:room])
-                    self._size += min(len(chunk), room)
-                    if len(chunk) > room:
-                        self.truncated = True
-                else:
-                    self.truncated = True
+                self._take(self._filter.feed(chunk) if self._filter else chunk)
         except (OSError, ValueError):
             pass
         finally:
+            if self._filter:
+                self._take(self._filter.flush())
             try:
                 self._stream.close()
             except (OSError, ValueError):
@@ -441,11 +458,13 @@ def run_supervised(
     use_cgroup: bool,
     on_output: Callable[[str], None] | None = None,
     cancel: threading.Event | None = None,
+    stdout_filter: OutputFilter | None = None,
 ) -> SupervisedResult:
     """Spawn ``argv`` under tree supervision with bounded output capture.
 
     ``on_output`` sees the decoded output as it arrives, from the reader
     threads (so it must be thread-safe and quick). Capture is unaffected.
+    ``stdout_filter`` rewrites stdout before both, so limits count what is left.
     Setting ``cancel`` tears the subtree down like a timeout and reports
     ``cancelled``; the run then ends within ``_CANCEL_POLL_INTERVAL``.
     """
@@ -494,7 +513,7 @@ def run_supervised(
         raise
 
     stdout_reader = _BoundedReader(
-        proc.stdout, max_capture_bytes, _text_observer(on_output)
+        proc.stdout, max_capture_bytes, _text_observer(on_output), stdout_filter
     )
     stderr_reader = _BoundedReader(
         proc.stderr, max_capture_bytes, _text_observer(on_output)

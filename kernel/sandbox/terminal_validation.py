@@ -529,6 +529,8 @@ class ArgumentValidationMixin:
         for token_index, token in enumerate(tokens):
             if token_index not in prose:
                 self._check_secret_token(token)
+                if executable == "git" and ":" in token:
+                    self._check_closed_revision(token, work_dir or self.workspace)
         for token_index, token in enumerate(tokens):
             if "\x00" in token:
                 raise HardDenyError(
@@ -592,6 +594,17 @@ class ArgumentValidationMixin:
         # Read from the workspace root; a relative path from another folder is caught once it resolves.
         for fragment in _argument_path_fragments(token):
             self._check_not_closed(fragment)
+
+    def _check_closed_revision(self, token: str, work_dir: Path) -> None:
+        """``<revision>:<path>`` names a file from history: the path counts from the repository root (the
+        working folder or above it), or from the working folder when it starts with a dot segment."""
+        for index, char in enumerate(token):
+            path = re.sub(r"^[0-3]:", "", token[index + 1:]) if char == ":" else ""
+            if not path:
+                continue
+            bases = (work_dir,) if path.startswith(("./", "../")) else (work_dir, *work_dir.parents)
+            for base in bases:
+                self._check_not_closed(Path(os.path.normpath(base / path)))
 
     def _check_not_closed(self, path: str | Path) -> None:
         """Hard-denies a path the person closed in KVIST-IGNORE.md, or any path while that list is unreadable."""

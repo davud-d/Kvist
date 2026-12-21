@@ -40,7 +40,6 @@ from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
 from kernel.sandbox.permission_policy import append_allow_rule, load_policy
 from kernel.sandbox.process_tree import (
     ProcessSupervisionError,
-    SupervisedResult,
     cgroup_supervision_available,
     run_supervised,
 )
@@ -55,6 +54,7 @@ from kernel.sandbox.sandbox import (
     resolve_bubblewrap_path,
     sandbox_network_allowed,
     user_home,
+    validated_external_tool_path,
     wrap_command_for_sandbox,
 )
 from kernel.sandbox.scratchpad import Scratchpad
@@ -76,7 +76,7 @@ from kernel.sandbox.terminal_git import GitValidationMixin
 from kernel.sandbox.terminal_hitl import _alt_screen, _enter_hitl, _exit_hitl, is_hitl_active  # noqa: F401  is_hitl_active is re-exported
 from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
-from kernel.sandbox.git_output import patch_redactor
+from kernel.sandbox.git_output import GitHiding, patch_hiding
 from kernel.sandbox.gpu import describe_gpu_access
 from kernel.sandbox.terminal_limits import (
     HEAVY_TIMEOUT_SECONDS,
@@ -1183,6 +1183,17 @@ class TerminalExecutor(
         isolated_service = (
             expose is not None and sandbox_mode is SandboxMode.BUBBLEWRAP and not network_allowed
         )
+        # Git prints nothing of a secret or closed file: told through an attributes file, filtered besides.
+        hiding = patch_hiding(command_snapshot, work_dir, self.workspace, secret_targets)
+        tool_paths = self._external_tool_paths + venv_interpreter_roots(bindings)
+        git_env: dict[str, str] = {}
+        if hiding is not None and (
+            sandbox_mode is not SandboxMode.BUBBLEWRAP
+            or validated_external_tool_path(self._child_home, workspace) is not None
+        ):
+            # The blank HOME made for this run; a command that keeps the person's own HOME keeps their attributes.
+            git_env = hiding.environment(env, self._child_home, keep_own=env["HOME"] != str(self._child_home))
+            tool_paths += (self._child_home,)
         gpu_mounts: tuple[str, ...] = ()
         if self._run_gpu:
             gpu_mounts, self._run_gpu_note = describe_gpu_access(sandbox_mode is SandboxMode.BUBBLEWRAP)
@@ -1194,7 +1205,7 @@ class TerminalExecutor(
                 work_dir,
                 bwrap_path=bwrap_path,
                 network_allowed=network_allowed,
-                tool_paths=self._external_tool_paths + venv_interpreter_roots(bindings),
+                tool_paths=tool_paths,
                 links=venv_interpreter_links(bindings, workspace),
                 secret_targets=secret_targets,
                 service=(expose.socket_dir, expose.port) if isolated_service else None,
@@ -1218,7 +1229,7 @@ class TerminalExecutor(
         # and nothing may run before every check has passed. It steers nothing, so it is not approved context.
         if self._run_sandbox != "host" and self.sandbox_mode is not SandboxMode.CONTAINER:
             env = {**env, **git_identity_env(command_snapshot, work_dir, self.workspace)}
-        redact = patch_redactor(command_snapshot, work_dir, self.workspace, secret_targets)
+        env = {**env, **git_env}
         if self._run_background is not None:
             return self._start_background(
                 self._run_background,
@@ -1229,11 +1240,10 @@ class TerminalExecutor(
                 effective_timeout,
                 rlimit_setter,
                 isolated_service=isolated_service,
-                redact=redact,
+                hiding=hiding,
             )
         def supervise(on_output, cancel):
-            return _run_redacted(redact, on_output, functools.partial(
-                run_supervised,
+            return run_supervised(
                 actual_command,
                 cwd=work_dir,
                 env=env,
@@ -1242,8 +1252,10 @@ class TerminalExecutor(
                 rlimit_setter=rlimit_setter,
                 is_windows=self._is_windows,
                 use_cgroup=self._cgroup_available,
+                on_output=on_output,
                 cancel=cancel,
-            ))
+                stdout_filter=hiding.patch_filter() if hiding else None,
+            )
 
         handoff = self._run_handoff
         try:
@@ -1318,7 +1330,7 @@ class TerminalExecutor(
         rlimit_setter: Callable[[], None] | None,
         *,
         isolated_service: bool = False,
-        redact: Callable[[str], str] | None = None,
+        hiding: GitHiding | None = None,
     ) -> TerminalResult:
         """Hand the validated, wrapped command to the job registry and return."""
         # The job keeps the child HOME this run built the environment around:
@@ -1335,8 +1347,7 @@ class TerminalExecutor(
 
         def spawn(on_output: Callable[[str], None], cancel: threading.Event) -> tuple[int, bool, bool]:
             try:
-                outcome = _run_redacted(redact, on_output, functools.partial(
-                    run_supervised,
+                outcome = run_supervised(
                     actual_command,
                     cwd=work_dir,
                     env=env,
@@ -1345,8 +1356,10 @@ class TerminalExecutor(
                     rlimit_setter=rlimit_setter,
                     is_windows=self._is_windows,
                     use_cgroup=self._cgroup_available,
+                    on_output=on_output,
                     cancel=cancel,
-                ))
+                    stdout_filter=hiding.patch_filter() if hiding else None,
+                )
             finally:
                 if home is not None:
                     home.cleanup()
@@ -1530,21 +1543,6 @@ class TerminalExecutor(
         if byte_truncated:
             return text + "\n[TRUNCATED: output exceeded the capture byte limit]"
         return text
-
-
-def _run_redacted(
-    redact: Callable[[str], str] | None,
-    on_output: Callable[[str], None] | None,
-    run: Callable[..., SupervisedResult],
-) -> SupervisedResult:
-    """``run`` with Git patches filtered. A patch is filtered whole, so its output is not streamed."""
-    if redact is None:
-        return run(on_output=on_output)
-    outcome = run(on_output=None)
-    outcome.stdout = redact(_decode_process_output(outcome.stdout)).encode("utf-8")
-    if on_output is not None:
-        on_output(_decode_process_output(outcome.stdout + outcome.stderr))
-    return outcome
 
 
 MASKED_NOTE = "  [hidden by Kvist's sandbox: the real file is not changed]"

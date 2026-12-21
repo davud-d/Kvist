@@ -420,9 +420,12 @@ def test_a_background_git_command_hides_them_as_well(repository):
 
 
 def test_a_combined_diff_and_a_rename_from_a_closed_file_are_hidden(workspace):
-    from kernel.sandbox.git_output import patch_redactor
+    from kernel.sandbox.git_output import patch_hiding
 
-    redact = patch_redactor(["git", "show"], workspace, workspace, ([], []))
+    def redact(text: str) -> str:
+        patches = patch_hiding(["git", "show"], workspace, workspace, ([], [])).patch_filter()
+        return (patches.feed(text.encode()) + patches.flush()).decode()
+
     text = (
         "commit 1234567\n\n    merge\n\n"
         "diff --cc private/notes.txt\nindex 1..2\n--- a/private/notes.txt\n+++ b/private/notes.txt\n"
@@ -437,7 +440,7 @@ def test_a_combined_diff_and_a_rename_from_a_closed_file_are_hidden(workspace):
     assert "PLACEHOLDER" not in out
     assert "diff --cc private/notes.txt\n" in out and "    merge\n" in out
     assert out.endswith("diff --git a/main.py b/main.py\n@@ -1 +1 @@\n-old\n+new\n")
-    assert patch_redactor(["cat", "a.patch"], workspace, workspace, ([], [])) is None
+    assert patch_hiding(["cat", "a.patch"], workspace, workspace, ([], [])) is None
 
 
 def test_the_journal_diff_leaves_out_closed_files(workspace):
