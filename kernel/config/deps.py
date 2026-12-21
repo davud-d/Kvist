@@ -13,7 +13,9 @@ except ModuleNotFoundError:
 # The result is printed in the runtime's own part of the prompt, and the files are whatever the repository holds:
 # only what has the form of a package name and of a version constraint gets through.
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]*", re.IGNORECASE)
-_CLAUSE = r"(?:===|==|!=|<=|>=|~=|<|>|\^|~|=)?[ \t]*v?(?:\*|[0-9][A-Za-z0-9.*+!_-]*)"
+# A blank is matched in one place only (after an operator, or between clauses): where two parts could both take it,
+# a value that fails at its end is retried in exponentially many ways.
+_CLAUSE = r"(?:(?:===|==|!=|<=|>=|~=|<|>|\^|~|=)[ \t]*)?v?(?:\*|[0-9][A-Za-z0-9.*+!_-]*)"
 _SPEC_RE = re.compile(rf"{_CLAUSE}(?:(?:[ \t]*(?:,|\|\|?)[ \t]*|[ \t]+){_CLAUSE})*,?")
 _MAX_LENGTH = 100
 
