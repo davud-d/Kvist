@@ -6,6 +6,7 @@ import { Box, Text, useBoxMetrics, useInput, type DOMElement } from "ink"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import type { Pointer } from "../../../pointer.js"
+import { dialogOwnsPaging } from "../../scroll.js"
 import { useWindowSize } from "../../window-size.js"
 import { cc } from "./palette.js"
 
@@ -45,8 +46,8 @@ export function ClaudeScreen({ pointer, followKey, russian, children, bottom }: 
   useEffect(() => setScroll(0), [followKey])
 
   useInput((_, key) => {
-    if (key.pageUp) setScroll(Math.min(max, shown + page))
-    if (key.pageDown) setScroll(Math.max(0, shown - page))
+    if (key.pageUp && !dialogOwnsPaging()) setScroll(Math.min(max, shown + page))
+    if (key.pageDown && !dialogOwnsPaging()) setScroll(Math.max(0, shown - page))
     if (key.ctrl && key.home) setScroll(max)
     if (key.ctrl && key.end) setScroll(0)
   })
