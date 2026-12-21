@@ -181,8 +181,8 @@ test("a filter name git's -c cannot express is refused, not run", posix, async (
   await assert.rejects(git.gitDiff(dir), /filter/)
 })
 
-test("a git inside the opened folder is never started", posix, async () => {
-  const dir = makeRepo()
+test("a git inside the opened folder is never started, in a submodule of it either", posix, async () => {
+  const { dir } = makeHostileRepo()
   const bin = path.join(dir, ".venv", "bin")
   const mark = path.join(dir, "ran-planted-git")
   fs.mkdirSync(bin, { recursive: true })

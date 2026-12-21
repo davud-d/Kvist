@@ -63,8 +63,9 @@ function hostGit(workspace) {
 }
 
 // `byPerson` is for add and commit, which the person asked for: their hooks, signing and PATH stay as they are.
-async function git(workspace, args, { allowFailure = false, byPerson = false, maxBuffer = MAX_DIFF_BYTES * 2 } = {}) {
-  const { command, searchPath } = hostGit(workspace)
+// `opened` is the folder the person opened when git runs elsewhere, in a submodule of it.
+async function git(workspace, args, { allowFailure = false, byPerson = false, maxBuffer = MAX_DIFF_BYTES * 2, opened = workspace } = {}) {
+  const { command, searchPath } = hostGit(opened)
   const options = byPerson ? NO_REPOSITORY_PROGRAMS : LOOK_ONLY
   try {
     const { stdout } = await execFileAsync(command, [...options, "-c", "core.quotepath=off", ...args], {
@@ -89,9 +90,9 @@ async function git(workspace, args, { allowFailure = false, byPerson = false, ma
   }
 }
 
-async function filterKeys(folder, scope) {
+async function filterKeys(opened, folder, scope) {
   try {
-    const raw = await git(folder, ["config", scope, "--includes", "-z", "--name-only", "--get-regexp", "^filter\\."])
+    const raw = await git(folder, ["config", scope, "--includes", "-z", "--name-only", "--get-regexp", "^filter\\."], { opened })
     return raw.split("\0").filter(Boolean)
   } catch (error) {
     // 1: no such key. --worktree also fails where git would not read a per-worktree config either.
@@ -106,13 +107,13 @@ async function filtersOff(workspace) {
   const keys = new Set()
   const seen = new Set()
   const visit = async (folder) => {
-    const top = (await git(folder, ["rev-parse", "--show-toplevel"])).trim()
+    const top = (await git(folder, ["rev-parse", "--show-toplevel"], { opened: workspace })).trim()
     if (seen.has(realPath(top))) return
     seen.add(realPath(top))
     for (const scope of ["--local", "--worktree"]) {
-      for (const key of await filterKeys(top, scope)) keys.add(key)
+      for (const key of await filterKeys(workspace, top, scope)) keys.add(key)
     }
-    const index = await git(top, ["ls-files", "-s", "-z"], { maxBuffer: 256 * 1024 * 1024 })
+    const index = await git(top, ["ls-files", "-s", "-z"], { maxBuffer: 256 * 1024 * 1024, opened: workspace })
     for (const entry of index.split("\0")) {
       if (!entry.startsWith("160000 ")) continue
       const module = path.join(top, entry.slice(entry.indexOf("\t") + 1))
