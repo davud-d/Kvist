@@ -69,6 +69,7 @@ _EXCLUDE_KVIST = ":(exclude,glob)**/.kvist/**"
 _EXCLUDE_RUN_ARTIFACTS = (":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/.pytest_cache/**")
 _SERVICE_FILES = ("KVIST.md", "KVIST-CHAT.md")
 _ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40,64}")
 # Variables that move the repository or change what a pathspec means; each call that needs one sets it itself.
 _INHERITED_GIT_STATE = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
@@ -499,7 +500,7 @@ def _read_run(run_file: Path, repo_root: Path) -> RunInfo:
         executors = {
             item["id"]: ExecutorInfo(item["id"], item["status"], item["result"]) for item in data["executors"]
         }
-        return RunInfo(
+        run = RunInfo(
             run_id=data["run_id"],
             repo_root=repo_root,
             workspace_rel=Path(data["workspace_rel"]),
@@ -513,11 +514,29 @@ def _read_run(run_file: Path, repo_root: Path) -> RunInfo:
             executors=executors,
             accepted_commit=data["accepted_commit"],
         )
+        _check_run(run, run_file.parent.name)
+        return run
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise BestOfRefused(_both(
             f"The best-of state in {run_file} cannot be read: {error}",
             f"Состояние best-of в {run_file} не читается: {error}",
         )) from error
+
+
+def _check_run(run: RunInfo, folder_name: str) -> None:
+    """Raise ValueError unless run.json holds what Kvist writes: its values name folders to delete and git arguments."""
+    _check_id(run.run_id)
+    if run.run_id != folder_name:
+        raise ValueError(f"run_id {run.run_id!r} is not the name of the run's folder")
+    for executor_id in run.executors:
+        _check_id(executor_id)
+    results = [info.result for info in run.executors.values()]
+    commits = [run.head, run.snapshot, *(value for value in (*results, run.accepted_commit) if value is not None)]
+    for commit in commits:
+        if not _COMMIT_PATTERN.fullmatch(commit):
+            raise ValueError(f"{commit!r} is not a commit id")
+    if run.workspace_rel.anchor or ".." in run.workspace_rel.parts:
+        raise ValueError(f"workspace_rel {str(run.workspace_rel)!r} leads out of the repository")
 
 
 def load_run(workspace: Path, run_id: str) -> RunInfo:

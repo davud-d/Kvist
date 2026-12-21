@@ -1118,3 +1118,21 @@ def test_discard_leaves_untracked_secret_files_alone(repo):
     worktrees.discard(run)
 
     assert (repo / ".env").read_text(encoding="utf-8") == "PLACEHOLDER=env\n"
+
+
+@pytest.mark.parametrize("change", [
+    {"run_id": "other"}, {"run_id": "../.."}, {"workspace_rel": "../outside"}, {"workspace_rel": "/tmp"},
+    {"head": "--output=x"}, {"snapshot": "main"}, {"accepted_commit": "HEAD~1"},
+    {"executors": [{"id": "../../..", "status": "ready", "result": None}]},
+    {"executors": [{"id": "/tmp/x", "status": "ready", "result": None}]},
+    {"executors": [{"id": "one", "status": "done", "result": "--all"}]},
+])
+def test_a_run_file_with_foreign_values_is_refused(repo, change):
+    run = worktrees.create_run(repo, "run1", ["one"])
+    run_file = run.run_dir / worktrees.RUN_FILE
+    data = json.loads(run_file.read_text(encoding="utf-8"))
+    run_file.write_text(json.dumps({**data, **change}), encoding="utf-8")
+
+    with pytest.raises(BestOfRefused):
+        worktrees.load_run(repo, "run1")
+    assert worktrees.recover(repo) == []
