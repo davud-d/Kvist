@@ -122,6 +122,18 @@ def test_unsure_asks_the_person_with_the_two_minute_deadline():
     assert USER_DECISION_SECONDS == 120
 
 
+@pytest.mark.parametrize("chain", [
+    ["echo", "ok", "&&", "curl", "https://example.invalid/"],
+    ["ls", "|", "sudo", "tee", "x"],
+    ["true", ";", "env", "curl", "x"],
+])
+def test_the_classifier_never_waves_through_a_dangerous_part_of_a_chain(chain):
+    gate, person, _ = gate_with(verdicts(("allow", "looks fine")), Person(answer=False))
+
+    assert gate.confirm_command(chain, "moderate") is False
+    assert [entry[1] for entry in person.asked] == [chain]
+
+
 def test_an_unanswered_question_counts_as_no_and_says_so():
     gate, person, _ = gate_with(verdicts(("unsure", "?")), Person(raises=ApprovalTimedOut()))
 

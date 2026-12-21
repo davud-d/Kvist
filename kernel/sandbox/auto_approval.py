@@ -45,7 +45,7 @@ from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
-from kernel.sandbox.terminal_rules import chain_line
+from kernel.sandbox.terminal_rules import chain_line, split_chain
 from kernel.sandbox.terminal_types import TerminalError
 
 USER_DECISION_SECONDS = 120.0
@@ -801,9 +801,11 @@ def _key(request: str, question: Question) -> str:
 
 
 def _is_dangerous(command: list[str]) -> bool:
+    """A chain is as dangerous as its worst part, as ``TerminalExecutor._assess_risk`` grades it."""
     from kernel.sandbox.command_policy import RiskLevel, assess_command
 
-    return assess_command(command, role="coder").risk is RiskLevel.DANGEROUS
+    segments, _operators = split_chain(command)
+    return any(assess_command(segment, role="coder").risk is RiskLevel.DANGEROUS for segment in segments if segment)
 
 
 def refusal_note(gate) -> str:
