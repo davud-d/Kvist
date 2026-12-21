@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -87,3 +88,53 @@ def test_a_missing_core_is_reported_not_raised(tmp_path):
 
     assert result.returncode == 1
     assert json.loads(result.stdout)["error"]["code"] == "core_missing"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted programs are shell scripts")
+def test_reading_recent_subjects_starts_nothing_the_repository_names(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    bin_dir = repo / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+
+    def trap(path: Path, name: str) -> Path:
+        path.write_text(f"#!/bin/sh\ntouch '{tmp_path}/ran-{name}'\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def git(*args: str, stdin: str | None = None) -> str:
+        done = subprocess.run(["git", *args], cwd=repo, input=stdin, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    git("init", "-q")
+    # A signed commit written by hand, so that no gpg is needed to make one.
+    signed = (
+        f"tree {git('write-tree')}\n"
+        "author Test <test@example.invalid> 0 +0000\n"
+        "committer Test <test@example.invalid> 0 +0000\n"
+        "gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n"
+        "\nAdd the thing\n"
+    )
+    git("update-ref", "HEAD", git("hash-object", "-t", "commit", "-w", "--stdin", stdin=signed))
+    git("config", "log.showSignature", "true")
+    git("config", "gpg.program", str(trap(tmp_path / "gpg.sh", "gpg")))
+    trap(bin_dir / "git", "planted-git")
+    monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
+    monkeypatch.chdir(repo)
+
+    assert kvist_generator.recent_subjects() == ["Add the thing"]
+    assert not list(tmp_path.glob("ran-*"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in git is a shell script")
+@pytest.mark.parametrize("opened", ["home", "above"])
+def test_opening_the_home_folder_or_above_keeps_the_accounts_own_path(tmp_path, monkeypatch, opened):
+    home = tmp_path / "me"
+    (home / "bin").mkdir(parents=True)
+    own_git = home / "bin" / "git"
+    own_git.write_text("#!/bin/sh\necho 'from the own git'\n", encoding="utf-8")
+    own_git.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(home / "bin"), prepend=os.pathsep)
+    monkeypatch.chdir(home if opened == "home" else tmp_path)
+
+    assert kvist_generator.recent_subjects() == ["from the own git"]

@@ -5,10 +5,7 @@
 
 const fs = require("node:fs")
 const path = require("node:path")
-const { execFile } = require("node:child_process")
-const { promisify } = require("node:util")
-
-const execFileAsync = promisify(execFile)
+const { git } = require("./git")
 
 const SKIPPED_DIRECTORIES = new Set([".git", "node_modules", ".kvist", ".venv", "__pycache__", "dist", "build"])
 const WALK_LIMIT = 8000
@@ -16,11 +13,9 @@ const RESULT_LIMIT = 40
 
 async function listWithGit(workspace) {
   try {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["-c", "core.quotepath=off", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: workspace, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15000, windowsHide: true },
-    )
+    const stdout = await git(workspace, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+      maxBuffer: 32 * 1024 * 1024,
+    })
     return stdout.split("\0").filter(Boolean)
   } catch {
     return null

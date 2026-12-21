@@ -4,6 +4,7 @@
 // path that comes from the renderer is checked to stay inside the workspace.
 
 const fs = require("node:fs")
+const os = require("node:os")
 const path = require("node:path")
 const { execFile } = require("node:child_process")
 const { promisify } = require("node:util")
@@ -16,22 +17,126 @@ const MAX_DIFF_BYTES = 4 * 1024 * 1024
 const MAX_UNTRACKED_FILES = 60
 // Kvist keeps its own state in the project; it is never part of a review or commit.
 const NOT_KVIST = [":(exclude).kvist"]
+const NO_DIFF_PROGRAMS = ["--no-ext-diff", "--no-textconv"]
 
-async function git(workspace, args, { allowFailure = false } = {}) {
+// The opened folder may come from anywhere, and its repository config can name programs for git to run.
+const NO_REPOSITORY_PROGRAMS = ["-c", "core.fsmonitor=false"]
+const LOOK_ONLY = [
+  ...NO_REPOSITORY_PROGRAMS,
+  "-c", `core.hooksPath=${os.devNull}`,
+  "-c", "log.showSignature=false",
+  "-c", "diff.submodule=short",
+  "--no-pager",
+]
+
+function isInside(folder, target) {
+  const relative = path.relative(folder, target)
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+function realPath(target) {
   try {
-    const { stdout } = await execFileAsync("git", ["-c", "core.quotepath=off", ...args], {
+    return fs.realpathSync(target)
+  } catch {
+    return path.resolve(target)
+  }
+}
+
+// PATH without the opened folder's own directories (an activated project venv stands first there), and the git
+// found on what is left.
+function hostGit(workspace) {
+  const root = realPath(workspace)
+  // A folder that holds the home folder holds the account's own programs, not a project's: PATH stays whole then.
+  const wholeAccount = isInside(root, realPath(os.homedir()))
+  const outside = (target) => wholeAccount || (!isInside(path.resolve(workspace), target) && !isInside(root, realPath(target)))
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH" && process.platform === "win32") ?? "PATH"
+  const folders = String(process.env[key] ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && outside(folder))
+  const name = process.platform === "win32" ? "git.exe" : "git"
+  const command = folders.map((folder) => path.join(folder, name)).find((file) => {
+    try {
+      fs.accessSync(file, fs.constants.X_OK)
+    } catch {
+      return false
+    }
+    return fs.statSync(file).isFile() && outside(file)
+  })
+  if (!command) throw new Error("spawn git ENOENT")
+  return { command, searchPath: { [key]: folders.join(path.delimiter) } }
+}
+
+// `byPerson` is for add and commit, which the person asked for: their hooks, signing and PATH stay as they are.
+// `opened` is the folder the person opened when git runs elsewhere, in a submodule of it.
+async function git(workspace, args, { allowFailure = false, byPerson = false, maxBuffer = MAX_DIFF_BYTES * 2, opened = workspace } = {}) {
+  const { command, searchPath } = hostGit(opened)
+  const options = byPerson ? NO_REPOSITORY_PROGRAMS : LOOK_ONLY
+  try {
+    const { stdout } = await execFileAsync(command, [...options, "-c", "core.quotepath=off", ...args], {
       cwd: workspace,
       encoding: "utf8",
-      maxBuffer: MAX_DIFF_BYTES * 2,
+      maxBuffer,
       timeout: 20000,
       windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
+      env: {
+        ...process.env,
+        ...(byPerson ? {} : { ...searchPath, GIT_NO_LAZY_FETCH: "1" }),
+        GIT_OPTIONAL_LOCKS: "0",
+        LC_ALL: "C",
+      },
     })
     return stdout
   } catch (error) {
     if (allowFailure && typeof error.stdout === "string") return error.stdout
-    throw new Error(String(error.stderr || error.message).trim().split(/\r?\n/).at(-1))
+    const failure = new Error(String(error.stderr || error.message).trim().split(/\r?\n/).at(-1))
+    failure.code = error.code
+    throw failure
   }
+}
+
+async function filterKeys(opened, folder, scope) {
+  try {
+    const raw = await git(folder, ["config", scope, "--includes", "-z", "--name-only", "--get-regexp", "^filter\\."], { opened })
+    return raw.split("\0").filter(Boolean)
+  } catch (error) {
+    // 1: no such key. --worktree also fails where git would not read a per-worktree config either.
+    if (error.code === 1 || scope === "--worktree") return []
+    throw error
+  }
+}
+
+// Status and diff run clean and process filters, in submodules too. Those the repositories' own configs define are
+// blanked; the person's global ones (Git LFS) keep working.
+async function filtersOff(workspace) {
+  const keys = new Set()
+  const seen = new Set()
+  const visit = async (folder) => {
+    const top = (await git(folder, ["rev-parse", "--show-toplevel"], { opened: workspace })).trim()
+    if (seen.has(realPath(top))) return
+    seen.add(realPath(top))
+    for (const scope of ["--local", "--worktree"]) {
+      for (const key of await filterKeys(workspace, top, scope)) keys.add(key)
+    }
+    const index = await git(top, ["ls-files", "-s", "-z"], { maxBuffer: 256 * 1024 * 1024, opened: workspace })
+    for (const entry of index.split("\0")) {
+      if (!entry.startsWith("160000 ")) continue
+      const module = path.join(top, entry.slice(entry.indexOf("\t") + 1))
+      // An unpopulated submodule has no .git; git does not look into it.
+      if (fs.existsSync(path.join(module, ".git"))) await visit(module)
+    }
+  }
+  await visit(workspace)
+
+  const names = new Set()
+  for (const key of keys) {
+    const match = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key)
+    if (match) names.add(match[1])
+  }
+  return [...names].flatMap((name) => {
+    // `-c` splits at the first "=", so such a filter cannot be switched off.
+    if (name.includes("=")) {
+      throw new Error(`The repository config defines a filter with "=" in its name / Конфиг репозитория задаёт filter с «=» в имени: ${name}`)
+    }
+    return ["clean=", "smudge=", "process=", "required=false"].flatMap((setting) => ["-c", `filter.${name}.${setting}`])
+  })
 }
 
 async function isRepository(workspace) {
@@ -67,10 +172,11 @@ function parseStatus(raw) {
 
 async function gitInfo(workspace) {
   if (!(await isRepository(workspace))) return { isRepo: false }
+  const safe = await filtersOff(workspace)
   const [branchRaw, statusRaw, numstat] = await Promise.all([
     git(workspace, ["branch", "--show-current"], { allowFailure: true }),
-    git(workspace, ["status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ...NOT_KVIST], { allowFailure: true }),
-    git(workspace, ["diff", await baseRevision(workspace), "--numstat", "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...safe, "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...safe, "diff", await baseRevision(workspace), "--numstat", ...NO_DIFF_PROGRAMS, "--", ".", ...NOT_KVIST], { allowFailure: true }),
   ])
   let branch = branchRaw.trim()
   if (!branch) {
@@ -87,35 +193,47 @@ async function gitInfo(workspace) {
   return { isRepo: true, branch, files: parseStatus(statusRaw), added, removed }
 }
 
-function newFilePatch(relative, text) {
+function newFilePatch(relative, text, mode = "100644") {
   const lines = text.split("\n")
-  if (lines.at(-1) === "") lines.pop()
-  const body = lines.map((line) => `+${line}`).join("\n")
+  const ended = lines.at(-1) === ""
+  if (ended) lines.pop()
+  const body = lines.map((line) => `+${line}`)
+  // A link's target never ends with a newline, and git says so.
+  if (!ended && mode === "120000") body.push("\\ No newline at end of file")
   return [
     `diff --git a/${relative} b/${relative}`,
-    "new file mode 100644",
+    `new file mode ${mode}`,
     "--- /dev/null",
     `+++ b/${relative}`,
     `@@ -0,0 +1,${lines.length} @@`,
-    body,
+    ...body,
     "",
   ].join("\n")
+}
+
+// The patch of one untracked path, or null when there is nothing to show. A link is shown as git shows it, by its
+// target's path: following it would put a file from anywhere into the review and the commit-message request.
+async function untrackedPatch(workspace, relative) {
+  const absolute = path.join(workspace, relative)
+  try {
+    const expected = path.join(await fs.promises.realpath(workspace), path.dirname(relative))
+    if (path.relative(expected, await fs.promises.realpath(path.dirname(absolute)))) return null
+    const stats = await fs.promises.lstat(absolute)
+    if (stats.isSymbolicLink()) return newFilePatch(relative, await fs.promises.readlink(absolute), "120000")
+    if (!stats.isFile() || stats.size > MAX_UNTRACKED_BYTES) return null
+    // O_NOFOLLOW: the file may be swapped for a link after the look above.
+    const buffer = await fs.promises.readFile(absolute, { flag: fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) })
+    return buffer.includes(0) ? null : newFilePatch(relative, buffer.toString("utf8"))
+  } catch {
+    return null
+  }
 }
 
 async function untrackedPatches(workspace, entries) {
   const patches = []
   for (const entry of entries.filter((item) => item.untracked).slice(0, MAX_UNTRACKED_FILES)) {
-    const absolute = path.join(workspace, entry.path)
-    let stats
-    try {
-      stats = await fs.promises.stat(absolute)
-    } catch {
-      continue
-    }
-    if (!stats.isFile() || stats.size > MAX_UNTRACKED_BYTES) continue
-    const buffer = await fs.promises.readFile(absolute)
-    if (buffer.includes(0)) continue
-    patches.push(newFilePatch(entry.path, buffer.toString("utf8")))
+    const patch = await untrackedPatch(workspace, entry.path)
+    if (patch) patches.push(patch)
   }
   return patches
 }
@@ -123,9 +241,10 @@ async function untrackedPatches(workspace, entries) {
 async function gitDiff(workspace) {
   if (!(await isRepository(workspace))) return { isRepo: false, patch: "" }
   const base = await baseRevision(workspace)
+  const safe = await filtersOff(workspace)
   const [tracked, statusRaw] = await Promise.all([
-    git(workspace, ["diff", base, "--no-color", "--no-ext-diff", "--", ".", ...NOT_KVIST], { allowFailure: true }),
-    git(workspace, ["status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...safe, "diff", base, "--no-color", ...NO_DIFF_PROGRAMS, "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...safe, "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ...NOT_KVIST], { allowFailure: true }),
   ])
   const extra = await untrackedPatches(workspace, parseStatus(statusRaw))
   const patch = [tracked, ...extra].join("\n")
@@ -149,8 +268,8 @@ async function gitCommit(workspace, { message, paths }) {
   const text = String(message || "").trim()
   if (!text) throw new Error("The commit message is empty.")
   const files = checkedRelativePaths(workspace, paths)
-  await git(workspace, ["add", "--", ...files])
-  await git(workspace, ["commit", "-m", text, "--", ...files])
+  await git(workspace, ["add", "--", ...files], { byPerson: true })
+  await git(workspace, ["commit", "-m", text, "--", ...files], { byPerson: true })
   const subject = (await git(workspace, ["log", "-1", "--pretty=%h %s"])).trim()
   return { ok: true, commit: subject }
 }
@@ -171,6 +290,7 @@ function splitPatchByFile(patch) {
 }
 
 module.exports = {
+  git,
   gitInfo,
   gitDiff,
   gitCommit,
@@ -178,4 +298,5 @@ module.exports = {
   checkedRelativePaths,
   parseStatus,
   newFilePatch,
+  untrackedPatches,
 }

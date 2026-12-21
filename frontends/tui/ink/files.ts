@@ -1,7 +1,9 @@
 // The paths `@` offers while the person types a request: the tracked files of a git workspace, else a bounded walk
 // of the folder. Read once per workspace; a file created later shows up in the next session.
 import { execFile } from "node:child_process"
+import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { readdir } from "node:fs/promises"
+import { devNull, homedir } from "node:os"
 import path from "node:path"
 
 const MAX_PATHS = 5000
@@ -10,9 +12,51 @@ const SKIPPED = new Set([".git", "node_modules", ".venv", "__pycache__", ".kvist
 
 const cache = new Map<string, Promise<string[]>>()
 
+function isInside(folder: string, target: string): boolean {
+  const relative = path.relative(folder, target)
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+function realPath(target: string): string {
+  try {
+    return realpathSync(target)
+  } catch {
+    return path.resolve(target)
+  }
+}
+
+function isProgram(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+  } catch {
+    return false
+  }
+  return statSync(file).isFile()
+}
+
+// The opened folder may come from anywhere: git is taken from a PATH without that folder's own directories (an
+// activated project venv stands first there), and the programs its repository config could name are switched off.
+function hostGit(workspace: string) {
+  const root = realPath(workspace)
+  // A folder that holds the home folder holds the account's own programs, not a project's: PATH stays whole then.
+  const wholeAccount = isInside(root, realPath(homedir()))
+  const outside = (target: string) => wholeAccount || (!isInside(path.resolve(workspace), target) && !isInside(root, realPath(target)))
+  const key = Object.keys(process.env).find((name) => process.platform === "win32" && name.toUpperCase() === "PATH") ?? "PATH"
+  const folders = (process.env[key] ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && outside(folder))
+  const name = process.platform === "win32" ? "git.exe" : "git"
+  const command = folders.map((folder) => path.join(folder, name)).find((file) => isProgram(file) && outside(file))
+  return {
+    command,
+    options: ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`, "--no-pager"],
+    env: { ...process.env, [key]: folders.join(path.delimiter), GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },
+  }
+}
+
 function gitFiles(workspace: string): Promise<string[] | null> {
   return new Promise((resolve) => {
-    execFile("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: 5000 }, (error, stdout) => {
+    const { command, options, env } = hostGit(workspace)
+    if (!command) return resolve(null)
+    execFile(command, [...options, "ls-files", "--cached", "--others", "--exclude-standard"], { cwd: workspace, env, maxBuffer: 16 * 1024 * 1024, timeout: 5000 }, (error, stdout) => {
       resolve(error ? null : stdout.split("\n").filter(Boolean))
     })
   })

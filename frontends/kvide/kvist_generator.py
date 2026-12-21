@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 MAX_RECENT_SUBJECTS = 15
 _DIFF_HEADER_RE = re.compile(r"^diff --git a/.+? b/(?P<path>.+)$")
@@ -56,10 +59,36 @@ def split_diff(diff: str, files: list[str]) -> list[dict[str, str]]:
     return patches
 
 
+def _git_outside(folder: Path) -> tuple[str | None, str]:
+    """git from a PATH without the opened folder's own directories (an activated project venv stands first there),
+    and that PATH."""
+    root = folder.resolve()
+    # A folder that holds the home folder holds the account's own programs, not a project's: PATH stays whole then.
+    whole_account = Path.home().resolve().is_relative_to(root)
+
+    def outside(path: str) -> bool:
+        return whole_account or not Path(path).resolve().is_relative_to(root)
+
+    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(entry) and outside(entry)]
+    search_path = os.pathsep.join(entries)
+    names = ("git.exe",) if os.name == "nt" else ("git",)
+    found = (os.path.join(entry, name) for entry in entries for name in names)
+    git = next((path for path in found if shutil.which(path) and outside(path)), None)
+    return git, search_path
+
+
 def recent_subjects() -> list[str]:
+    git, search_path = _git_outside(Path.cwd())
+    if git is None:
+        return []
     try:
         result = subprocess.run(
-            ["git", "log", f"-{MAX_RECENT_SUBJECTS}", "--format=%s"],
+            # The repository's own config may come from anywhere and can name programs for git to run.
+            [
+                git, "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+                "-c", "log.showSignature=false", "--no-pager", "log", f"-{MAX_RECENT_SUBJECTS}", "--format=%s",
+            ],
+            env={**os.environ, "PATH": search_path, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"},
             capture_output=True,
             text=True,
             encoding="utf-8",
