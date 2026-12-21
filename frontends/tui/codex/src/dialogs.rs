@@ -27,6 +27,8 @@ const BODY_ROWS: usize = 12;
 /// A "don't ask again" rule longer than this is cut in its answer's one-line
 /// name, so it is written out above the answers instead.
 const RULE_IN_NAME: usize = 30;
+/// The pager counts rows in 16 bits, after wrapping them to the window.
+const PAGER_ROWS: usize = 30_000;
 
 /// A long body in full, for the pager: its title and lines.
 type FullView = Option<(String, Vec<Line<'static>>)>;
@@ -156,9 +158,14 @@ fn header(request: &Request) -> (Box<dyn Renderable>, FullView) {
         .as_ref()
         .filter(|s| s.get("kind").and_then(Value::as_str) == Some("overwrite"));
     if let Some(subject) = overwrite {
-        let full = subject_lines(subject).unwrap_or_default();
+        let mut full = subject_lines(subject).unwrap_or_default();
+        if full.len() > PAGER_ROWS {
+            let hidden = full.len() - PAGER_ROWS;
+            full.truncate(PAGER_ROWS);
+            full.push(Line::from(strings().rows_left_out.replace("{n}", &hidden.to_string())).bold());
+        }
         column.push(Line::from(""));
-        column.push(DiffHeader { subject: subject.clone() });
+        column.push(DiffHeader { subject: subject.clone(), drawn: Default::default() });
         return (Box::new(column), Some((strings().full_text_title.to_string(), full)));
     }
     let mut body = match &request.subject {
@@ -207,7 +214,16 @@ const DIFF_WIDTH: usize = 100;
 fn overwrite_diff(subject: &Value, width: usize) -> Vec<Line<'static>> {
     let field = |key: &str| subject.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     let path = field("path");
-    let change = crate::diff_render::FileChange::from_kvist_patch(&path, &field("diff"));
+    let diff = field("diff");
+    let change = crate::diff_render::FileChange::from_kvist_patch(&path, &diff);
+    // A patch that is cut or does not parse would be drawn as "no change": its text still says what changes.
+    let unreadable = matches!(&change, crate::diff_render::FileChange::Update { unified_diff, .. }
+        if diff.ends_with("\\ patch truncated") || diffy::Patch::from_str(unified_diff).is_err());
+    if unreadable {
+        let mut lines = vec![Line::from(path.bold())];
+        lines.extend(body_lines(&diff));
+        return crate::wrapping::word_wrap_lines(&lines, width.max(1));
+    }
     let changes = std::collections::HashMap::from([(std::path::PathBuf::from(&path), change)]);
     crate::diff_render::create_diff_summary(&changes, std::path::Path::new(""), width)
 }
@@ -216,11 +232,17 @@ fn overwrite_diff(subject: &Value, width: usize) -> Vec<Line<'static>> {
 /// its first rows only (the whole of it is in the pager).
 struct DiffHeader {
     subject: Value,
+    /// The rows of the last width: a long diff is costly to lay out, and a frame asks several times.
+    drawn: std::cell::RefCell<(u16, Vec<Line<'static>>)>,
 }
 
 impl DiffHeader {
     fn rows(&self, width: u16) -> Vec<Line<'static>> {
-        cut(overwrite_diff(&self.subject, width.max(8) as usize), BODY_ROWS)
+        let mut drawn = self.drawn.borrow_mut();
+        if drawn.0 != width || drawn.1.is_empty() {
+            *drawn = (width, cut(overwrite_diff(&self.subject, width.max(8) as usize), BODY_ROWS));
+        }
+        drawn.1.clone()
     }
 }
 
@@ -239,7 +261,8 @@ fn body_lines(body: &str) -> Vec<Line<'static>> {
     let is_diff = body.lines().any(|l| l.starts_with("@@"));
     body.lines()
         .map(|line| {
-            let owned = line.to_string();
+            // A tab has no width in a cell: the text after it would move left, or be lost.
+            let owned = line.replace('\t', "    ");
             match (is_diff, line.chars().next()) {
                 (true, Some('+')) => Line::from(owned.green()),
                 (true, Some('-')) => Line::from(owned.red()),
@@ -491,6 +514,18 @@ mod tests {
         let text = drawn(&ViewRows(view), 60).join("\n");
         assert!(text.contains("don't ask again for this command"), "{text}");
         assert!(!text.contains('…'), "{text}");
+    }
+
+    #[test]
+    fn a_cut_patch_is_shown_as_text_with_its_mark() {
+        let request = Request::parse(&json!({"request_id": "w", "kind": "confirm", "title": "t",
+            "subject": {"kind": "overwrite", "path": "a.py",
+                "diff": "--- a/a.py\n+++ b/a.py\n@@ -1,9 +1,9 @@\n-old\n+\tFIRSTMARK\n\\ patch truncated"}}));
+        let (column, full) = header(&request);
+        let text = drawn(column.as_ref(), 60).join("\n");
+        assert!(text.contains("    FIRSTMARK") && text.contains("patch truncated"), "{text}");
+        let full: String = full.unwrap().1.iter().flat_map(|l| l.spans.iter().map(|s| s.content.to_string())).collect();
+        assert!(full.contains("patch truncated"), "{full}");
     }
 
     struct ViewRows(ListSelectionView);

@@ -1582,3 +1582,22 @@ def test_a_redirect_to_another_spelling_of_a_local_address_is_refused():
 
     with pytest.raises(ExecutorError, match="another host"):
         handler.redirect_request(request, None, 302, "Found", {}, "http://127.1/")
+
+
+def test_overwrite_gate_shows_the_whole_diff_and_marks_a_cut(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "1")
+    bodies: list[str] = []
+
+    class Gate:
+        def confirm(self, title, body, question):
+            bodies.append(body)
+            return True
+
+    executor = SafeExecutor(tmp_path, approvals=Gate())
+    executor._write_file("app.py", "old\n")
+    executor._write_file("app.py", "x = 1\n" * 2000 + "TAILMARK = run()\n")
+    executor._write_file("app.py", "y = 2\n" * 40_000)
+
+    assert "+TAILMARK = run()" in bodies[0] and "truncated" not in bodies[0]
+    assert len(bodies[1]) < 201_000
+    assert bodies[1].endswith("\n\\ patch truncated")

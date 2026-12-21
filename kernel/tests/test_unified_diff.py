@@ -57,3 +57,9 @@ def test_a_long_changed_line_wraps_in_the_approval_instead_of_being_cut():
     for columns in (80, 120):
         out = _render(body, columns)
         assert "MARKER_CODE()" in out and "…" not in out, out
+
+
+def test_the_mark_of_a_cut_patch_is_a_row():
+    rows = parse_unified_diff(DIFF + "\n\\ patch truncated")
+    assert "patch truncated" in rows[-1].text and rows[-1].old_no is None
+    assert parse_unified_diff(DIFF + "\n\\ No newline at end of file")[-1].text == "PORT = 1"

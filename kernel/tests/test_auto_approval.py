@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.agent_tools import auto_classifier, memory_service
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.protocol.event_session import EventApprovalGate
@@ -1327,3 +1328,23 @@ def test_a_skill_may_ask_again_to_show_a_picture_the_classifier_refused(allowed)
 
     assert result["granted"] is allowed and skill.denied_requests == set()
 
+
+
+def test_the_classifier_reads_a_preview_of_a_large_diff_and_the_person_the_whole_of_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_WRITE_APPROVAL", "1")
+    bodies: list[str] = []
+
+    class Reader(Person):
+        def confirm(self, title, body, question, timeout=None):
+            bodies.append(body)
+            return True
+
+    gate, _, calls = gate_with(verdicts(("unsure", "large change")), person=Reader())
+    executor = SafeExecutor(tmp_path, approvals=gate)
+    executor._write_file("app.py", "old\n")
+
+    executor._write_file("app.py", "x = 1\n" * 2000 + "TAILMARK = run()\n")
+
+    sent = calls[0][-1]["content"]
+    assert "TAILMARK" not in sent and "showing first 4000 characters" in sent
+    assert "+TAILMARK = run()" in bodies[0]

@@ -118,6 +118,7 @@ export function parseUnifiedDiff(text) {
         else if (line.startsWith('+')) rows.push({ kind: 'add', text: line.slice(1), oldNo: null, newNo: newNo++ });
         else if (line.startsWith('-')) rows.push({ kind: 'del', text: line.slice(1), oldNo: oldNo++, newNo: null });
         else if (line.startsWith(' ')) rows.push({ kind: 'ctx', text: line.slice(1), oldNo: oldNo++, newNo: newNo++ });
+        else if (line.startsWith('\\') && line.includes('truncated')) rows.push({ kind: 'ctx', text: '[patch truncated: the rest is not shown / остальное не показано]', oldNo: null, newNo: null });
     }
     return rows;
 }

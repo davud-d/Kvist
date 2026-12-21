@@ -14,6 +14,10 @@ from dataclasses import dataclass
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
+# Stands for the core's "\\ patch truncated" line, so a cut change never reads as a whole one.
+CUT_ROW = "[patch truncated: the rest is not shown / остальное не показано]"
+
+
 @dataclass(slots=True)
 class DiffRow:
     kind: str  # "ctx" | "del" | "add"
@@ -44,6 +48,8 @@ def parse_unified_diff(text: str) -> list[DiffRow]:
             rows.append(DiffRow("ctx", line[1:], old_no, new_no))
             old_no += 1
             new_no += 1
+        elif line.startswith("\\") and "truncated" in line:
+            rows.append(DiffRow("ctx", CUT_ROW, None, None))
     return rows
 
 

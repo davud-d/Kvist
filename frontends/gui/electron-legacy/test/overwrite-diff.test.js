@@ -10,3 +10,9 @@ test("an overwrite diff is paired with removed lines left and added lines right"
   assert.equal(changed.left.text, "DEBUG = False")
   assert.equal(changed.right.text, "DEBUG = True")
 })
+
+test("the mark of a cut patch is a row the person sees", () => {
+  const diff = "@@ -1 +1 @@\n-a\n+b\n\\ patch truncated"
+  assert.match(parseUnifiedDiff(diff).at(-1).text, /patch truncated/)
+  assert.equal(parseUnifiedDiff(diff.replace("patch truncated", "No newline at end of file")).at(-1).text, "b")
+})

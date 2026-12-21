@@ -1,6 +1,6 @@
 import { Box, Text, useInput, usePaste } from "ink"
 import { useWindowSize } from "./window-size.js"
-import { useEffect, useReducer, useRef, type ReactNode } from "react"
+import { useEffect, useMemo, useReducer, useRef, type ReactNode } from "react"
 
 import { detectLocale } from "../setup/strings.js"
 import {
@@ -214,15 +214,20 @@ function Approval({ request, onAnswer }: Props) {
   // A rule too long for its answer is listed with the command, where it can be scrolled.
   const longRule = options.some((option) => option.decision === "remember" && isLongLabel(option.label, answerWidth))
   const labels = options.map((option) => (longRule && option.decision === "remember" ? "Yes, and don't ask again for this command" : option.label))
-  const lines: ReactNode[] = []
+  // Laid out once per width: a long diff is too costly to rebuild on every key.
+  const change = useMemo(
+    () => (subject?.kind === "overwrite" ? approvalDiffRows(parseUnifiedDiff(subject.diff), width, columns >= SPLIT_MIN_COLUMNS) : []),
+    [request, columns],
+  )
+  let lines: ReactNode[] = []
   if (subject?.kind === "command") {
     // The "$ " keeps its own colour on the first row.
     const [first, ...rest] = wrapRows(subject.command, width - 2)
     lines.push(<Text><Text color={color.accent}>$ </Text>{first}</Text>, ...rest.map((row) => <Text>  {row || " "}</Text>))
-    if (request.body) lines.push(...textRows(request.body, width, color.dim))
-    if (longRule) lines.push(...textRows(`Rule to save: ${String(request.remember_pattern)}`, width, color.dim))
+    if (request.body) lines = lines.concat(textRows(request.body, width, color.dim))
+    if (longRule) lines = lines.concat(textRows(`Rule to save: ${String(request.remember_pattern)}`, width, color.dim))
   } else if (subject?.kind === "overwrite") {
-    lines.push(...approvalDiffRows(parseUnifiedDiff(subject.diff), width, columns >= SPLIT_MIN_COLUMNS))
+    lines = change
   }
   const reasonRows = subject?.kind === "command" ? 3 + wrapRows(subject.reason, width).length : 0
   const answerRows = labels.reduce((sum, label) => sum + wrapRows(label, answerWidth).length, 0)
