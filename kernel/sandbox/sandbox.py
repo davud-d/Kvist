@@ -18,6 +18,7 @@ import tempfile
 from enum import Enum
 from pathlib import Path
 
+from kernel.sandbox.host_programs import user_home
 from kernel.sandbox.secret_paths import enumerate_secret_targets
 
 
@@ -363,21 +364,6 @@ def append_secret_masks(
         wrapped.extend(("--ro-bind", mask, str(path)))
 
 
-def user_home() -> Path | None:
-    """The account's real home directory, not whatever $HOME says."""
-    if hasattr(os, "geteuid"):
-        try:
-            import pwd
-
-            return Path(pwd.getpwuid(os.geteuid()).pw_dir).resolve(strict=True)
-        except (KeyError, OSError):
-            pass
-    try:
-        return Path.home().resolve(strict=True)
-    except (OSError, RuntimeError):
-        return None
-
-
 def validated_external_tool_path(
     path: Path,
     workspace: Path | None = None,
@@ -614,6 +600,11 @@ def git_protection_mounts(workspace: Path) -> list[str]:
     """
     repositories, worktrees = git_dirs_to_protect(workspace)
     argv: list[str] = []
+    # A rewritten pointer sends the host's git to a config the sandbox wrote. Only the workspace's own:
+    # binding the one of a submodule or a nested worktree would break removing and moving those.
+    pointer = workspace / ".git"
+    if _is_plain_file(pointer):
+        argv.extend(("--ro-bind", str(pointer), str(pointer)))
     for git_dir in repositories:
         # A mount point cannot be renamed or removed: without this the whole directory, with the
         # protected files in it, could be moved aside and replaced by one holding a hostile config.

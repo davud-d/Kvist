@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, start_approval_reminder
-from kernel.sandbox.terminal_rules import chain_line, is_chain
+from kernel.sandbox.terminal_rules import approval_line, is_chain
 from kernel.protocol.frontend_protocol import PURPOSE_BESTOF_DECISION, ErrorEvent, FrontendChannel, InputResponse
 from kernel.sandbox.redaction import shown_text
 
@@ -41,12 +41,14 @@ class EventApprovalGate:
         self._workspace = Path(workspace) if workspace else None
         self._remembered_pattern: str | None = None
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         self._remembered_pattern = None
         if self._mode == "deny":
             return False
         # Shell-join for display, operators of a chain bare as sh runs them.
-        command_str = chain_line(command)
+        command_str = approval_line(command, folder)
         # Intrinsic DANGEROUS commands must never be saved; the remember option
         # is shown only when the pattern is eligible. A rule matches one command,
         # so a chain gets none: the policy judges each of its parts apart.

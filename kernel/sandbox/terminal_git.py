@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.command_policy import (
     GIT_INDEX_QUERY,
     _git_has_external_helper_option,
@@ -60,9 +61,12 @@ def git_config_keys(content: str) -> list[str]:
     A regex over the text misses what git accepts (a UTF-8 BOM, `[gpg.ssh]` old-style subsections), so git does
     the parsing; it executes nothing and reads no other file. ValueError when git cannot parse it: callers fail closed.
     """
+    git = host_program("git")
+    if git is None:
+        raise ValueError("cannot run git to parse the configuration: git is not found")
     try:
         with _PARSER_SPAWN(
-            ["git", "config", "--file", "-", "--no-includes", "--name-only", "--list"],
+            [git, "config", "--file", "-", "--no-includes", "--name-only", "--list"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={**os.environ, "LC_ALL": "C"},
         ) as process:

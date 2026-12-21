@@ -850,3 +850,37 @@ def test_a_skills_text_adds_no_line_to_a_dialog_title(monkeypatch):
 
     assert len(titles) == 4 and not [title for title in titles + labels if "\n" in title or "\x1b" in title]
     assert answer["value"] == drawn  # the skill gets back the option as it wrote it
+
+
+def _launch_verdict(tmp_path, command):
+    from types import SimpleNamespace
+
+    from kernel.plugins.services import CoreServices
+    from kernel.sandbox.executor import SafeExecutor
+
+    services = CoreServices.__new__(CoreServices)
+    services._agent = SimpleNamespace(executor=SafeExecutor(tmp_path))
+    services._interactive = lambda: False
+    return services._display_authorize(None, {"command": command})
+
+
+@pytest.mark.parametrize("command", [
+    ["curl", "x"], ["/usr/bin/curl", "x"], ["env", "curl", "x"],
+])
+def test_a_program_for_the_skills_screen_is_denied_by_the_rules_as_a_shell_command_is(tmp_path, command):
+    from kernel.sandbox.permission_policy import append_rule
+
+    append_rule(tmp_path, "deny", "curl *")
+
+    assert _launch_verdict(tmp_path, command) == {
+        "allowed": False, "reason": "the project's permissions.json denies this command"}
+
+
+def test_an_allow_rule_does_not_start_a_dangerous_program_on_the_skills_screen(tmp_path):
+    from kernel.sandbox.permission_policy import append_rule
+
+    append_rule(tmp_path, "allow", "curl *")
+    append_rule(tmp_path, "allow", "xclock *")
+
+    assert _launch_verdict(tmp_path, ["curl", "x"]) == {"allowed": False, "reason": "no_interactive_user"}
+    assert _launch_verdict(tmp_path, ["xclock", "-update"]) == {"allowed": True, "by": "rule"}

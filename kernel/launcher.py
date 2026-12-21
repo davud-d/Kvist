@@ -22,6 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from kernel.sandbox.host_programs import host_program, protect_workspace
+
 # PyInstaller unpacks bundled files under sys._MEIPASS at their checkout paths.
 APP_ROOT = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent.parent)
 # The source-checkout core command; kernel/__main__.py works from any cwd.
@@ -45,7 +47,7 @@ _pending_switch: Path | None = None
 
 def find_space() -> str | None:
     """Space's program: ``KVIST_SPACE``, then ``kvist-space`` on PATH, then a checkout's build."""
-    for candidate in (os.environ.get("KVIST_SPACE"), shutil.which("kvist-space"), str(SPACE_BUILD)):
+    for candidate in (os.environ.get("KVIST_SPACE"), host_program("kvist-space"), str(SPACE_BUILD)):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     return None
@@ -151,6 +153,7 @@ def open_space_directly(argv: list[str]) -> None:
     # Without a folder, or with one that is not there yet, kernel.main picks or creates it.
     if not workspace or not os.path.isdir(workspace):
         return
+    protect_workspace(workspace)
     program = find_space()
     if program is None:
         return

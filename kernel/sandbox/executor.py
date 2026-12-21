@@ -316,6 +316,7 @@ class SafeExecutor:
         workspace_inside_kvist: bool = False,
         protect_instruction_files: bool = False,
         mention_grants: MentionGrants | None = None,
+        rules_from: Path | None = None,
     ) -> None:
         """``workspace_inside_kvist``: the workspace is a throwaway folder that Kvist itself made under a
         ``.kvist`` directory (a best-of executor's git worktree). The ``.kvist`` rule then applies to
@@ -324,7 +325,10 @@ class SafeExecutor:
 
         ``protect_instruction_files``: KVIST.md and KVIST-CHAT.md belong to the person's own folder, not to the
         task, so writes to them are refused (a best-of executor works on a copy whose result is compared and
-        accepted, and those notes must not ride along)."""
+        accepted, and those notes must not ride along).
+
+        ``rules_from``: the project whose ``deny`` and ``ask`` rules hold here, when the workspace is a
+        copy of it that has no rules of its own."""
         self._approvals = approvals or TerminalApprovalGate()
         self.protect_instruction_files = protect_instruction_files
         # Helpers are handed the main agent's scratchpad, so they all share one.
@@ -420,6 +424,7 @@ class SafeExecutor:
             "workspace_inside_kvist": workspace_inside_kvist,
             "mentioned": lambda: self.mention_grants.paths(self._active_session),
             "git_review": self._review_git_write,
+            "rules_from": rules_from,
         }
         self._terminal = TerminalExecutor(approvals=self._approvals, **self._terminal_args)
         # A TerminalExecutor keeps one run's state on itself and serializes its runs under a lock, so
@@ -613,6 +618,14 @@ class SafeExecutor:
         """
         return self._terminal.explain_command(command, role=role)
 
+    def program_rule(self, command: list[str]) -> str | None:
+        """What the project's rules say about starting this program somewhere other than run_shell."""
+        return self._terminal.program_rule(command)
+
+    def shell_folder(self, cwd: object) -> str:
+        """The folder an approval of a ``run_shell`` with this ``cwd`` names; "" for the workspace root."""
+        return self._terminal.folder_label(cwd)
+
     def runs_alongside_others(self, command: AgentCommand) -> bool:
         """True for a foreground run_shell that needs no approval, so it may run on a thread of its own."""
         args = command.action.args
@@ -783,8 +796,8 @@ class SafeExecutor:
         """Handle delegate_task: execute delegated commands in current runtime.
 
         This runs commands from the delegation within the same runtime loop,
-        collecting results. Commands go through the standard terminal
-        validation (including HITL approval for dangerous ones).
+        collecting results. Each command goes the way of ``run_shell`` without
+        network access (including HITL approval for dangerous ones).
         """
         target_role = str(args["target_role"]).strip()
         task = str(args["task"]).strip()
@@ -819,22 +832,13 @@ class SafeExecutor:
                 })
                 continue
 
+            # The network rule, the env-file check and the Git guard are run_shell's, so this is run_shell.
             try:
-                terminal_result = self._terminal.run(parts, role=self.active_role)
-                results.append({
-                    "command": command_str,
-                    "ok": terminal_result.returncode == 0,
-                    "returncode": terminal_result.returncode,
-                    "stdout": terminal_result.stdout,
-                    "stderr": terminal_result.stderr,
-                    "denied": terminal_result.denied,
-                })
-            except TerminalError as error:
-                results.append({
-                    "command": command_str,
-                    "ok": False,
-                    "error": str(error),
-                })
+                outcome = self._run_shell(parts)
+            except ExecutorError as error:
+                results.append({"command": command_str, "ok": False, "error": str(error)})
+                continue
+            results.append({**outcome.data, "command": command_str, "ok": outcome.ok})
 
         all_ok = all(r.get("ok", False) for r in results)
 

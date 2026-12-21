@@ -30,6 +30,7 @@ from kernel.sandbox.command_policy import (
     RiskLevel,
     assess_command,
     canonical_executable_name,
+    is_bare_executable_token,
     is_exact_version_probe,
     unwrap_command,
 )
@@ -37,7 +38,13 @@ from kernel.sandbox.approvals import ApprovalGate, ApprovalTimedOut, TerminalApp
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
-from kernel.sandbox.permission_policy import append_allow_rule, load_policy
+from kernel.sandbox.permission_policy import (
+    PermissionPolicy,
+    append_allow_rule,
+    grants,
+    literal_pattern,
+    load_policy,
+)
 from kernel.sandbox.process_tree import (
     ProcessSupervisionError,
     cgroup_supervision_available,
@@ -78,6 +85,7 @@ from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
 from kernel.sandbox.git_output import GitHiding, patch_hiding
 from kernel.sandbox.gpu import describe_gpu_access
+from kernel.sandbox.host_programs import protect_workspace
 from kernel.sandbox.terminal_limits import (
     HEAVY_TIMEOUT_SECONDS,
     _MAX_COMMAND_CHARS,
@@ -116,6 +124,7 @@ from kernel.sandbox.terminal_trust import (
     venv_interpreter_links,
     venv_interpreter_roots,
 )
+from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_types import (
     ApprovalRequiredError,  # noqa: F401  re-exported
     CommandNotAllowedError,
@@ -189,8 +198,11 @@ class TerminalExecutor(
         workspace_inside_kvist: bool = False,
         mentioned: Callable[[], frozenset[Path]] = frozenset,
         git_review: Callable[[list[str], Path], GitReview | None] | None = None,
+        rules_from: Path | None = None,
     ) -> None:
         self._git_review = git_review
+        # A best-of attempt's worktree holds no rules of its own: it reads the project's.
+        self._rules_from = rules_from
         # Paths the person named with @file:, bound into every run without a question.
         self._mentioned = mentioned
         self._approvals = approvals or TerminalApprovalGate()
@@ -203,6 +215,7 @@ class TerminalExecutor(
         # Set by the caller for a command that runs on a thread other than the one that gets Ctrl+C.
         self.cancel_event: threading.Event | None = None
         self.workspace = workspace.resolve()
+        protect_workspace(self.workspace)
         self.max_output_chars = max(1000, min(max_output_chars, 200_000))
         self._is_windows = os.name == "nt"
         normalized_profile = (profile or "dev").strip().lower()
@@ -228,6 +241,8 @@ class TerminalExecutor(
         # Set for the length of one sudo run.
         self._sudo_feed: AskpassFeed | None = None
         self._run_network: bool | None = None
+        # The subfolder of the run being approved; "" for the workspace root.
+        self._run_folder = ""
         # True while a command runs where nothing can cut it off the network.
         self._run_network_unenforced = False
         self._run_justification = ""
@@ -252,7 +267,7 @@ class TerminalExecutor(
 
         # Project permission policy (.kvist/permissions.json). A broken
         # file yields an empty policy plus a note surfaced by the UI layer.
-        self._policy, self._policy_note = load_policy(self.workspace)
+        self._policy, self._policy_note = self._load_rules()
 
         # Build allowlist: common + platform-specific + user-provided
         self._allowed = self._build_allowed_commands()
@@ -533,6 +548,7 @@ class TerminalExecutor(
             self._run_home = False
 
         work_dir = self._resolve_cwd(cwd)
+        self._run_folder = self._folder_of(work_dir)
         if self._sandbox_required_unavailable and self._run_sandbox != "host":
             raise HardDenyError(
                 "Hard security denial: mandatory Bubblewrap sandbox is unavailable"
@@ -540,6 +556,13 @@ class TerminalExecutor(
         environment = self._build_env(env_overrides)
         sandbox_mode, network_allowed, launcher = self._effective_sandbox()
         bindings = self._resolve_executable_bindings(command, work_dir, environment)
+        if self._host_by_rule and not self._host_rule_covers_programs(command, bindings):
+            # Still a host run, but the person is asked about this one as about any other.
+            self._host_by_rule = False
+            self._run_justification = (
+                "a project host rule names this command, but its program is a file in the workspace / "
+                "host-правило проекта называет команду, но её программа — файл из рабочей папки"
+            )
         if (
             self._automatic_restricted_fallback
             and self._run_sandbox != "host"
@@ -969,6 +992,14 @@ class TerminalExecutor(
             return "allow"
         return None
 
+    def program_rule(self, command: list[str]) -> str | None:
+        """``deny``, ``ask``, ``allow`` or None for a program started outside ``run``, judged as ``run`` judges a command."""
+        self._refresh_policy()
+        decision = self._policy_decision(command)
+        if decision == "allow" and self._assess_risk(command, "coder").risk is RiskLevel.DANGEROUS:
+            return None
+        return decision
+
     def _runs_on_host(self, command: list[str]) -> bool:
         """True when every pipe segment is named by a ``host`` rule."""
         try:
@@ -981,8 +1012,40 @@ class TerminalExecutor(
             for segment in segments
         )
 
+    def _host_rule_covers_programs(
+        self, command: list[str], bindings: tuple[ExecutableBinding, ...]
+    ) -> bool:
+        """False when a ``host`` rule for a name would start a workspace file unasked.
+
+        The sandbox can write the workspace, project venvs included, so a file there
+        is not the program the person named; only a rule spelling out its path is.
+        """
+        for segment, binding in zip(self._split_pipe_segments(command), bindings):
+            if not (binding.lookup_in_workspace or binding.target_in_workspace):
+                continue
+            named = [
+                pattern.split()[0]
+                for pattern in self._policy.host
+                if grants(pattern, segment)
+            ]
+            if not any(
+                not is_bare_executable_token(name)
+                and os.path.abspath(self.workspace / os.path.expanduser(name)) == binding.lookup_path
+                for name in named
+            ):
+                return False
+        return True
+
+    def _load_rules(self) -> tuple[PermissionPolicy, str]:
+        if self._rules_from is None:
+            return load_policy(self.workspace)
+        # An attempt runs unattended: what the project refuses or asks about holds there,
+        # what it lets through (allow, host) is not inherited.
+        policy, note = load_policy(self._rules_from)
+        return PermissionPolicy(deny=policy.deny, ask=policy.ask), note
+
     def _refresh_policy(self) -> None:
-        policy, note = load_policy(self.workspace)
+        policy, note = self._load_rules()
         self._policy = policy
         self._policy_note = note
 
@@ -993,6 +1056,8 @@ class TerminalExecutor(
         if not sys.stdin.isatty() or is_chain(command) or getattr(self._approvals, "auto_active", False):
             return
         pattern = _suggest_allow_pattern(command)
+        if pattern is None:
+            return
         try:
             accepted = self._approvals.confirm(
                 title="Permission policy",
@@ -1011,7 +1076,7 @@ class TerminalExecutor(
         except (OSError, ValueError) as error:
             print(f"Failed to save allow rule: {error}", file=sys.stderr)
             return
-        self._policy, self._policy_note = load_policy(self.workspace)
+        self._policy, self._policy_note = self._load_rules()
 
     def _assess_risk(self, command: list[str], role: str) -> CommandAssessment:
         """Risk-grade a validated command via command_policy.
@@ -1378,6 +1443,20 @@ class TerminalExecutor(
                     expose.on_ready(job.job_id, isolated_service)
         return TerminalResult(command=command, returncode=0, stdout="", stderr="", job_id=job.job_id)
 
+    def folder_label(self, cwd: object) -> str:
+        """How an approval names the folder of a run with this ``cwd``; "" for the root or for one that cannot run."""
+        if not isinstance(cwd, str):
+            return ""
+        try:
+            return self._folder_of(self._resolve_cwd(cwd))
+        except HardDenyError:
+            return ""
+
+    def _folder_of(self, work_dir: Path) -> str:
+        if work_dir == self.workspace:
+            return ""
+        return (work_dir.relative_to(self.workspace) if _is_relative_to(work_dir, self.workspace) else work_dir).as_posix()
+
     def _request_user_approval(self, command: list[str], reason: str) -> bool:
         """Dangerous-command HITL gate, delegated to the injected approval gate.
 
@@ -1391,7 +1470,8 @@ class TerminalExecutor(
         waiting_confirm = getattr(self._approvals, "waiting_confirm_command", None)
         notification_timer = waiting_confirm() if waiting_confirm is not None else None
         try:
-            return self._approvals.confirm_command(command, reason)
+            where = {"folder": self._run_folder} if self._run_folder else {}
+            return self._approvals.confirm_command(command, reason, **where)
         finally:
             if notification_timer is not None:
                 notification_timer.cancel()
@@ -1623,11 +1703,12 @@ def _risk_rank(risk: RiskLevel) -> int:
     return {RiskLevel.SAFE: 0, RiskLevel.MODERATE: 1, RiskLevel.DANGEROUS: 2}[risk]
 
 
-def _suggest_allow_pattern(command: list[str]) -> str:
-    """Derive the allow-rule pattern shown in the "always allow" prompt."""
+def _suggest_allow_pattern(command: list[str]) -> str | None:
+    """Derive the allow-rule pattern shown in the "always allow" prompt; None when no rule can say it."""
     if len(command) >= 2 and not command[1].startswith("-"):
-        return f"{command[0]} {command[1]}"
-    return f"{command[0]} *"
+        return literal_pattern(command[:2])
+    program = literal_pattern(command[:1])
+    return None if program is None else f"{program} *"
 
 
 def request_user_confirmation(title: str, body: str, question: str, timeout: float | None = None) -> bool:

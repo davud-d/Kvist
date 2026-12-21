@@ -25,7 +25,9 @@ from kernel.sandbox.auto_approval import (
     workspace_facts,
 )
 from kernel.sandbox.permission_policy import load_policy
+from kernel.sandbox.redaction import shown_text
 from kernel.sandbox.terminal import TerminalExecutor, TerminalResult
+from kernel.sandbox.terminal_rules import chain_line
 
 
 class Person:
@@ -36,7 +38,7 @@ class Person:
         self.raises = raises
         self.asked: list[tuple] = []
 
-    def confirm_command(self, command, reason, timeout=None):
+    def confirm_command(self, command, reason, timeout=None, folder=""):
         self.asked.append(("command", command, timeout))
         if self.raises:
             raise self.raises
@@ -121,6 +123,18 @@ def test_unsure_asks_the_person_with_the_two_minute_deadline():
     assert gate.confirm_command(["curl", "x"], "moderate") is True
     assert person.asked == [("command", ["curl", "x"], USER_DECISION_SECONDS)]
     assert USER_DECISION_SECONDS == 120
+
+
+@pytest.mark.parametrize("chain", [
+    ["echo", "ok", "&&", "curl", "https://example.invalid/"],
+    ["ls", "|", "sudo", "tee", "x"],
+    ["true", ";", "env", "curl", "x"],
+])
+def test_the_classifier_never_waves_through_a_dangerous_part_of_a_chain(chain):
+    gate, person, _ = gate_with(verdicts(("allow", "looks fine")), Person(answer=False))
+
+    assert gate.confirm_command(chain, "moderate") is False
+    assert [entry[1] for entry in person.asked] == [chain]
 
 
 def test_an_unanswered_question_counts_as_no_and_says_so():
@@ -1298,6 +1312,91 @@ def test_a_command_allowed_afterwards_runs_once_and_only_as_it_was_shown():
     assert gate.confirm_command(["sudo", "systemctl", "restart", "db"], "danger") is False
     assert gate.confirm_command(["sudo", "systemctl", "restart", "web"], "danger") is True
     assert gate.confirm_command(["sudo", "systemctl", "restart", "web"], "danger") is False
+
+
+def test_the_same_line_in_another_folder_is_another_question():
+    gate, _person, calls = gate_with(verdicts(("allow", "a build")))
+
+    assert gate.confirm_command(["make", "all"], "r", folder="a") is True
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is True
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is True
+
+    assert len(calls) == 2
+    assert "in folder / в папке: b" in calls[1][-1]["content"]
+
+
+def test_a_command_allowed_afterwards_holds_only_in_the_folder_it_was_asked_about():
+    gate, _person, _ = gate_with(verdicts(("unsure", "?")), Person(answer=False))
+
+    gate.grant_command("make all")
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is False
+
+    gate.grant_command("make all  # in folder / в папке: b")
+    assert gate.confirm_command(["make", "all"], "r") is False
+    assert gate.confirm_command(["make", "all"], "r", folder="b") is True
+
+
+def _asked_and_unanswered(*commands):
+    gate, person, _ = gate_with(verdicts(("unsure", "?")), Person(raises=ApprovalTimedOut()))
+    for command in commands:
+        assert gate.confirm_command(command, "r") is False
+    person.raises, person.answer = None, False
+    return gate
+
+
+@pytest.mark.parametrize("argument", [
+    "plain", "a\r\nb", "a\x1b[8mb", "a\u200bb", "\ufeffa",
+])
+def test_a_late_allow_comes_back_as_the_frontend_showed_the_command(argument):
+    command = ["python3", "-c", argument]
+    gate = _asked_and_unanswered(command)
+
+    gate.grant_command(shown_text(chain_line(command)))
+
+    assert gate.confirm_command(command, "r") is True
+    assert gate.confirm_command(command, "r") is False
+
+
+@pytest.mark.parametrize("asked, run", [
+    (["echo", "a\\x1b"], ["echo", "a\x1b"]),
+    (["echo", "a\x1b"], ["echo", "a\\x1b"]),
+    (["echo", "a\nb"], ["echo", "a\r\nb"]),
+])
+def test_a_late_allow_never_covers_another_command_that_is_shown_the_same(asked, run):
+    assert shown_text(chain_line(asked)) == shown_text(chain_line(run))
+    gate = _asked_and_unanswered(asked)
+
+    gate.grant_command(shown_text(chain_line(asked)))
+
+    assert gate.confirm_command(run, "r") is False
+
+
+def test_a_late_allow_in_a_new_process_covers_only_what_the_shown_text_pins_down():
+    crlf, escape = ["python3", "-c", "a\r\nb"], ["echo", "a\x1b"]
+    gate, _person, _ = gate_with(verdicts(("unsure", "?")), Person(answer=False))
+
+    gate.grant_command(shown_text(chain_line(crlf)))
+    assert gate.confirm_command(crlf, "r") is True
+
+    gate.grant_command(shown_text(chain_line(escape)))
+    assert gate.confirm_command(escape, "r") is False
+
+
+@pytest.mark.parametrize("given", [("deny", "allow"), ("allow", "deny"), ("allow", "unsure"), ("allow", "deny", "allow")])
+def test_two_different_verdicts_for_one_question_count_as_unsure(given):
+    reply = json.dumps({"decisions": [{"id": 0, "verdict": verdict} for verdict in given]})
+    gate, person, _ = gate_with(reply, Person(answer=False))
+
+    assert gate.confirm_command(["make", "all"], "r") is False
+    assert [entry[1] for entry in person.asked] == [["make", "all"]]
+
+
+def test_a_verdict_said_twice_still_holds():
+    reply = json.dumps({"decisions": [{"id": 0, "verdict": "allow"}, {"id": 0, "verdict": "allow"}]})
+    gate, person, _ = gate_with(reply)
+
+    assert gate.confirm_command(["make", "all"], "r") is True
+    assert person.asked == []
 
 
 def test_an_approved_goal_is_words_and_a_command_line():

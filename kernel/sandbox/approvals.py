@@ -14,13 +14,21 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
-from typing import Literal, Protocol, runtime_checkable
+from typing import Callable, Literal, Protocol, runtime_checkable
+
+from kernel.sandbox.host_programs import host_program
 
 FetchDecision = Literal["once", "always", "deny"]
 
 
 # A reminder that fires only after this long: a window in plain sight needs none.
 _REMINDER_DELAY = 120
+
+
+def _run_notifier(start: Callable[..., object], name: str, arguments: list[str], **options: object) -> None:
+    program = host_program(name)
+    if program is not None:
+        start([program, *arguments], **options)
 
 
 def start_approval_reminder() -> threading.Timer:
@@ -33,24 +41,20 @@ def start_approval_reminder() -> threading.Timer:
         import sys
 
         if sys.platform == "win32":
-            subprocess.Popen(
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-Command",
-                    'msg "$env:USERNAME" "Kvist waiting your approval"',
-                ],
-                creationflags=0x08000000,
-            )
+            _run_notifier(subprocess.Popen, "powershell", [
+                "-NoProfile", "-Command", 'msg "$env:USERNAME" "Kvist waiting your approval"',
+            ], creationflags=0x08000000)
         elif sys.platform == "darwin":
-            subprocess.Popen(["osascript", "-e", 'display notification "Kvist waiting your approval"'])
+            _run_notifier(subprocess.Popen, "osascript", ["-e", 'display notification "Kvist waiting your approval"'])
         else:
-            subprocess.Popen(["notify-send", "Kvist", "Kvist waiting your approval"])
-            subprocess.run(["dbus-send", "--session", "--type=method_call", "--dest=org.freedesktop.Notifications",
-                            "/org/freedesktop/Notifications", "org.freedesktop.Notifications.Notify",
-                            "string:Kvist",
-                            "uint32:0", "string:", "string:Kvist waiting your approval", "string:", "array:string:",
-                            "dict:string:string:", "int32:-1"])
+            _run_notifier(subprocess.Popen, "notify-send", ["Kvist", "Kvist waiting your approval"])
+            _run_notifier(subprocess.run, "dbus-send", [
+                "--session", "--type=method_call", "--dest=org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications", "org.freedesktop.Notifications.Notify",
+                "string:Kvist",
+                "uint32:0", "string:", "string:Kvist waiting your approval", "string:", "array:string:",
+                "dict:string:string:", "int32:-1",
+            ])
 
     notification_timer = threading.Timer(_REMINDER_DELAY, send_notification)
     notification_timer.daemon = True
@@ -71,7 +75,9 @@ class ApprovalGate(Protocol):
     ``ApprovalTimedOut`` when the deadline passes. Without it a question waits.
     """
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         """Dangerous-command gate. May raise to fail closed."""
         ...
 
@@ -162,7 +168,9 @@ class TerminalApprovalGate:
             if TerminalExecutor._hitl_resume_fn is not None:
                 TerminalExecutor._hitl_resume_fn()
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         """Interactive approval prompt (Human-in-the-Loop).
 
         Displays a warning panel via rich inside the terminal's alternate
@@ -220,6 +228,9 @@ class TerminalApprovalGate:
             )
             panel_content.append("Argv: ", style="bold")
             panel_content.append(command_text, style="yellow")
+            if folder:
+                panel_content.append("\nDirectory / Каталог: ", style="bold")
+                panel_content.append(sanitize_display_text(folder), style="yellow")
             panel_content.append("\nReason: ", style="bold")
             panel_content.append(
                 sanitize_display_text(reason)
@@ -283,7 +294,9 @@ class DenyApprovalGate:
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
         return False
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         return False
 
     def confirm_fetch_domain(self, host: str, url: str, timeout: float | None = None) -> FetchDecision:
@@ -324,7 +337,9 @@ class ContainerApprovalGate:
     def waiting_confirm_command(self) -> threading.Timer | None:
         return None
 
-    def confirm_command(self, command: list[str], reason: str, timeout: float | None = None) -> bool:
+    def confirm_command(
+        self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
+    ) -> bool:
         _log_container_approval(f"{json.dumps(command, ensure_ascii=False)}: {reason}")
         return True
 

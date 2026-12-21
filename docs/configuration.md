@@ -210,6 +210,7 @@ directories given with repeatable `--allow-read DIR`. A path you name with `@fil
   A repository's `.git/config` and `.git/hooks` (also in submodules and nested repositories) are
   read-only there, so a command cannot plant a filter or hook that your own git would run outside
   the sandbox: `git config` and `git remote add` fail inside it, and you run them yourself.
+  So is the `.git` file of a workspace that is itself a linked worktree or a submodule.
   `AGENT_SANDBOX_MODE` is `auto`, `workspace`, `bubblewrap` or `container`. `workspace` is
   weaker: no secret masking and no isolation of `.kvist`. `container` is for a
   benchmark task's container (`scripts/run_task.py --container`, see
@@ -304,7 +305,7 @@ Whatever the journal says, `/undo` and `/revert` never write inside a `.git` fol
 | `/permissions` | a menu (arrows and Enter) for everything below; the typed forms work too |
 | `/permissions show` | the rules of this project and the auto mode state |
 | `/permissions allow <command>` | never ask about this command again |
-| `/permissions host <command>` | always run it outside the sandbox, with your real HOME and no secret masking, without the per-run dialog (asks you once to confirm the rule) |
+| `/permissions host <command>` | always run it outside the sandbox, with your real HOME and no secret masking, without the per-run dialog (asks you once to confirm the rule). A program that is a file in the workspace, `.venv/bin` and `node_modules/.bin` included, is still asked about on every run unless the rule names its path (`./app.sh`) |
 | `/permissions ask <command>` | always ask, even if the command would be allowed |
 | `/permissions deny <command>` | never run it |
 | `/permissions remove <command>` | delete the rule |

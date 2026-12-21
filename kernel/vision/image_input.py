@@ -11,6 +11,7 @@ import sys
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+from kernel.sandbox.host_programs import host_program
 from kernel.vision.vision import ENVELOPE_TYPE, IMAGE_SUFFIXES, MAX_IMAGE_BYTES, MAX_IMAGES, image_from_bytes
 
 
@@ -38,7 +39,10 @@ def clipboard_image() -> dict:
     else:
         command = ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"]
     try:
-        result = subprocess.run(command, capture_output=True, timeout=5, check=True)
+        program = host_program(command[0])
+        if program is None:
+            raise FileNotFoundError(command[0])
+        result = subprocess.run([program, *command[1:]], capture_output=True, timeout=5, check=True)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError("No clipboard image. Paste a file path or use /image PATH / Нет изображения в буфере; используйте /image ПУТЬ") from error
     data = result.stdout

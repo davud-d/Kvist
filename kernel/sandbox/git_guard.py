@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 from kernel.sandbox.sandbox import git_dirs_to_protect
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.terminal_git import git_config_keys
 
 _PROGRAM_KEY_PREFIXES = ("filter.", "include.", "includeif.")
@@ -125,9 +126,12 @@ def _is_program_key(key: str) -> bool:
 
 def _fsmonitor_runs_program(config: str) -> bool:
     """core.fsmonitor is a program unless it is a boolean (git's built-in daemon, or off)."""
+    git = host_program("git")
+    if git is None:
+        return True
     try:
         done = subprocess.run(
-            ["git", "config", "--file", "-", "--get", "core.fsmonitor"], input=config.encode("utf-8"),
+            [git, "config", "--file", "-", "--get", "core.fsmonitor"], input=config.encode("utf-8"),
             capture_output=True, env={**os.environ, "LC_ALL": "C"}, timeout=30, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

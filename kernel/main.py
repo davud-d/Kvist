@@ -1268,9 +1268,9 @@ _GLASS_REFUSED_CODE = 3
 
 def find_glass() -> str | None:
     """The Kvist Glass program: ``KVIST_GLASS``, then ``kvist-glass`` on PATH, then a checkout's build."""
-    import shutil
+    from kernel.sandbox.host_programs import host_program
 
-    for candidate in (os.environ.get("KVIST_GLASS"), shutil.which("kvist-glass"), str(_GLASS_BUILD)):
+    for candidate in (os.environ.get("KVIST_GLASS"), host_program("kvist-glass"), str(_GLASS_BUILD)):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     return None
@@ -1365,9 +1365,9 @@ CODEX_FRONTENDS = ("codex", "codex-full")
 
 def find_codex() -> str | None:
     """Codex CLI's program: ``KVIST_CODEX``, then ``kvist-codex`` on PATH, then a checkout's build."""
-    import shutil
+    from kernel.sandbox.host_programs import host_program
 
-    for candidate in (os.environ.get("KVIST_CODEX"), shutil.which("kvist-codex"), str(_CODEX_BUILD)):
+    for candidate in (os.environ.get("KVIST_CODEX"), host_program("kvist-codex"), str(_CODEX_BUILD)):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     return None
@@ -1446,11 +1446,11 @@ _VOICE_SCREEN_BUILD = _VOICE_DIR / "screen" / "target" / "release" / "kvist-voic
 
 def find_voice_screen() -> str | None:
     """The voice screen: ``KVIST_VOICE_SCREEN``, then ``kvist-voice-screen`` on PATH, then a checkout's build."""
-    import shutil
+    from kernel.sandbox.host_programs import host_program
 
     for candidate in (
         os.environ.get("KVIST_VOICE_SCREEN"),
-        shutil.which("kvist-voice-screen"),
+        host_program("kvist-voice-screen"),
         str(_VOICE_SCREEN_BUILD),
     ):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -1516,12 +1516,12 @@ _OPENCODE_BUILD = _OPENCODE_DIR / "dist" / ("kvist-opencode.exe" if os.name == "
 
 def find_bun() -> str | None:
     """The Bun runtime the OpenCode-style interface runs on: ``KVIST_BUN``, the installer's private copy, ``bun`` on PATH, then ``~/.bun``."""
-    import shutil
+    from kernel.sandbox.host_programs import host_program
 
     for candidate in (
         os.environ.get("KVIST_BUN"),
         str(Path.home() / ".local" / "share" / "kvist" / "bun" / "bun"),
-        shutil.which("bun"),
+        host_program("bun"),
         str(Path.home() / ".bun" / "bin" / "bun"),
     ):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -1686,7 +1686,7 @@ def find_node() -> str | None:
     Node packed into this frozen binary (the single-binary release), then the ``node`` folder the
     installer put beside it, then ``node`` on PATH.
     """
-    import shutil
+    from kernel.sandbox.host_programs import host_program
 
     explicit = os.environ.get("KVIST_NODE")
     if explicit and os.access(explicit, os.X_OK):
@@ -1700,7 +1700,7 @@ def find_node() -> str | None:
         installed = node_home / "node.exe" if os.name == "nt" else node_home / "bin" / "node"
         if installed.is_file() and os.access(installed, os.X_OK):
             return str(installed)
-    return shutil.which("node")
+    return host_program("node")
 
 
 def launch_tui(args: argparse.Namespace, *, quiet: bool = False, provider_only: bool = False) -> int | None:
@@ -5489,6 +5489,9 @@ def main() -> None:
     except (RuntimeError, OSError, ValueError) as error:
         print(sanitize_display_text(str(error)), file=sys.stderr)
         raise SystemExit(2) from error
+    from kernel.sandbox.host_programs import protect_workspace
+
+    protect_workspace(args.workspace)
 
     if args.state_op:
         _run_state_op(args.workspace, args.state_op)

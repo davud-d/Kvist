@@ -63,7 +63,7 @@ def hand_over_config_request(arguments: list[str]) -> None:
     given = _plain_request(arguments)
     if given is None:
         return
-    binary = find_session_binary()
+    binary = find_session_binary(given.get("--workspace"))
     if binary is None:
         return
     payload = given.get("--config-payload")

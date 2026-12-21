@@ -22,6 +22,7 @@ import distro
 import subprocess
 
 from kernel.config.system_workspace import is_system_workspace
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.redaction import defang_prompt_boundary_tags
 
 
@@ -652,9 +653,12 @@ def _exclude_kvist_files_from_git(root: Path) -> None:
 
 def _git_exclude_file(root: Path) -> Path | None:
     """``info/exclude`` of the repository *root* is in, or None outside git."""
+    git = host_program("git", root)
+    if git is None:
+        return None
     try:
         done = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--git-path", "info/exclude"],
+            [git, "-C", str(root), "rev-parse", "--git-path", "info/exclude"],
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
             timeout=5, check=False,
         )

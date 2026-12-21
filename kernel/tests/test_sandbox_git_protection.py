@@ -220,13 +220,28 @@ def test_gitdir_pointer_inside_workspace_is_protected(tmp_path):
 
 
 @requires_posix
-def test_gitdir_pointer_outside_workspace_is_not_mounted(tmp_path):
+def test_gitdir_pointer_outside_workspace_is_mounted_read_only_and_nothing_else(tmp_path):
     outside = _repo(tmp_path / "outside").resolve()
     ws = (tmp_path / "ws")
     ws.mkdir()
     (ws / ".git").write_text(f"gitdir: {outside / '.git'}\n", encoding="utf-8")
 
-    assert git_protection_mounts(ws.resolve()) == []
+    pointer = str(ws.resolve() / ".git")
+    assert git_protection_mounts(ws.resolve()) == ["--ro-bind", pointer, pointer]
+
+
+@requires_posix
+def test_gitdir_pointer_of_the_workspace_that_names_a_folder_inside_it_is_read_only(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ws = ws.resolve()
+    _repo(ws / "store")
+    (ws / ".git").write_text("gitdir: store/.git\n", encoding="utf-8")
+
+    mounts = git_protection_mounts(ws)
+
+    assert str(ws / ".git") in mounts
+    assert str(ws / "store" / ".git" / "config") in mounts
 
 
 @requires_posix

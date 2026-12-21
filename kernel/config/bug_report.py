@@ -27,6 +27,7 @@ from typing import Any
 
 from kernel.session.agent_logging import get_journal_path
 from kernel.session.durable_json import JsonStorageError, append_private_bytes
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.redaction import REDACTED, redact_text, redact_value
 from kernel.session.session_events import read_history
 from kernel.config.version import kvist_version
@@ -100,9 +101,12 @@ def _redact_bug_report_extra(text: str) -> str:
 
 
 def _node_version() -> str:
+    node = host_program("node")
+    if node is None:
+        return "not found"
     try:
         result = subprocess.run(
-            ["node", "--version"],
+            [node, "--version"],
             capture_output=True,
             text=True,
             timeout=5,

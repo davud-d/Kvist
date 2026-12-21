@@ -1173,3 +1173,28 @@ def test_an_executor_that_ignores_the_persons_secret_file_keeps_its_result(repo)
     assert [change.path for change in worktrees.summary(run, "one").files] == [".gitignore", "a.txt"]
     assert worktrees.accept(run, "one", "take one").accepted
     assert (repo / ".env").read_text(encoding="utf-8") == "PLACEHOLDER=env\n"
+
+
+def test_a_partial_clone_config_does_not_make_best_of_contact_its_remote(repo, tmp_path, marker):
+    # A committed file under .kvist is never staged, so nothing writes its object again before a checkout.
+    (repo / ".kvist").mkdir()
+    (repo / ".kvist" / "kept").write_bytes(b"committed")
+    git(repo, "add", "-f", ".kvist/kept")
+    git(repo, "commit", "-q", "-m", "state")
+    blob = git(repo, "rev-parse", "HEAD:.kvist/kept").strip()
+    (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    # Unlike helper_script it ends at once: git would wait for an answer from a helper that reads.
+    uploadpack = tmp_path / "uploadpack.sh"
+    uploadpack.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+    uploadpack.chmod(0o755)
+    for key, value in (
+        ("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
+        ("remote.origin.url", tmp_path.as_posix()), ("remote.origin.promisor", "true"),
+        ("remote.origin.uploadpack", uploadpack.as_posix()),
+    ):
+        git(repo, "config", key, value)
+
+    with pytest.raises(GitError):
+        drive_every_host_git_path(repo)
+
+    assert not marker.exists()

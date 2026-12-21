@@ -22,7 +22,7 @@ class Gate(AllowAllApprovals):
         self.once = False
         self.on_command = None
 
-    def confirm_command(self, command, reason, timeout=None):
+    def confirm_command(self, command, reason, timeout=None, folder=""):
         if self.on_command:
             self.on_command()
         return True

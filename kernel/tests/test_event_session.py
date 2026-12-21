@@ -392,6 +392,15 @@ def test_event_approval_gate_shows_control_characters_in_file_and_fetch_dialogs(
     assert [option["value"] for option in fetch.options] == ["once", "always", "deny"]
 
 
+def test_a_question_about_a_command_in_a_subfolder_names_the_folder(tmp_path):
+    channel = FrontendChannel()
+    gate = EventApprovalGate(channel, workspace=tmp_path)
+
+    request = _requested(channel, lambda: gate.confirm_command(["make", "all"], "r", folder="b\u202e"), approved=False)
+
+    assert request.subject["command"] == "make all  # in folder / в папке: 'b\\u202e'"
+
+
 @pytest.mark.parametrize("argument, other", [("*", "other.py"), ("a?.js", "ab.js"), ("[ab].js", "a.js")])
 def test_a_remembered_rule_covers_only_the_approved_argv(tmp_path, argument, other):
     channel = FrontendChannel()
