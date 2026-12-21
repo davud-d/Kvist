@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -138,3 +139,21 @@ def test_opening_the_home_folder_or_above_keeps_the_accounts_own_path(tmp_path, 
     monkeypatch.chdir(home if opened == "home" else tmp_path)
 
     assert kvist_generator.recent_subjects() == ["from the own git"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in git is a shell script")
+def test_a_path_entry_written_in_quotes_is_used_on_windows(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "quoted bin"
+    opened = tmp_path / "opened"
+    bin_dir.mkdir()
+    opened.mkdir()
+    git = bin_dir / "git.exe"
+    git.write_text("#!/bin/sh\necho 'from the quoted entry'\n", encoding="utf-8")
+    git.chmod(0o755)
+    windows = SimpleNamespace(
+        name="nt", environ={"PATH": f'"{bin_dir}"'}, path=os.path, pathsep=os.pathsep, devnull=os.devnull
+    )
+    monkeypatch.setattr(kvist_generator, "os", windows)
+    monkeypatch.chdir(opened)
+
+    assert kvist_generator.recent_subjects() == ["from the quoted entry"]

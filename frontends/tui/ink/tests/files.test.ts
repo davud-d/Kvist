@@ -54,3 +54,20 @@ test("opening the home folder or an ancestor of it keeps the account's own PATH"
     Object.assign(process.env, before)
   }
 })
+
+test("a PATH entry written in quotes is used on Windows", { skip: process.platform === "win32" }, async () => {
+  const bin = mkdtempSync(path.join(tmpdir(), "kvist ink quoted "))
+  const mark = path.join(bin, "ran")
+  writeFileSync(path.join(bin, "git.exe"), `#!/bin/sh\n: > "${mark}"\n`, { mode: 0o755 })
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+  const before = process.env.PATH
+  Object.defineProperty(process, "platform", { value: "win32" })
+  process.env.PATH = `"${bin}"`
+  try {
+    await workspacePaths(mkdtempSync(path.join(tmpdir(), "kvist-ink-opened-")))
+    assert.equal(existsSync(mark), true)
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+    process.env.PATH = before
+  }
+})
