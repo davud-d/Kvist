@@ -600,3 +600,28 @@ def test_guard_accepts_boolean_fsmonitor_and_flags_an_unparsable_config(tmp_path
     notes = guard.inspect(repo)
 
     assert len(notes) == 1 and str(broken / ".git") in notes[0] and "parsed" in notes[0]
+
+
+@requires_posix
+@requires_bwrap_git
+@pytest.mark.parametrize("ignored_by", [None, "own .gitignore", ".git/info/exclude"])
+def test_a_masked_nested_kvist_folder_shows_nothing_new_to_git(tmp_path, ignored_by):
+    repo = _repo(tmp_path / "repo")
+    nested = repo / "sub" / ".kvist"
+    nested.mkdir(parents=True)
+    (repo / "sub" / "code.py").write_text("x = 1\n", encoding="utf-8")
+    (nested / "notes.md").write_text("PLACEHOLDER\n", encoding="utf-8")
+    if ignored_by == "own .gitignore":
+        (nested / ".gitignore").write_text("*\n", encoding="utf-8")
+    elif ignored_by:
+        (repo / ".git" / "info" / "exclude").write_text(".kvist/\n", encoding="utf-8")
+    script = "git status --porcelain --untracked-files=all && git add -A --dry-run"
+    host = subprocess.run(["/bin/sh", "-c", script], cwd=repo, capture_output=True, text=True, check=True)
+
+    inside = _sandboxed(repo, script)
+    read = _sandboxed(repo, "cat sub/.kvist/notes.md")
+
+    assert inside.returncode == 0, inside.stderr
+    assert set(inside.stdout.splitlines()) <= set(host.stdout.splitlines())
+    assert "sub/.kvist" not in inside.stdout and "sub/code.py" in inside.stdout
+    assert read.returncode != 0 and "PLACEHOLDER" not in read.stdout
