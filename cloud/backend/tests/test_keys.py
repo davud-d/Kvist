@@ -2,11 +2,15 @@
 """Vault, scrubbing and the one-request key check, with every provider mocked."""
 from __future__ import annotations
 
+import asyncio
+import gzip
+
 import httpx
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from kvist_cloud import outbound
 from kvist_cloud import secrets as vaultmod
 from kvist_cloud.keys import PROVIDERS, check_key, clean_headers, endpoint_problem, kvist_environment
 from kvist_cloud.models import User
@@ -151,6 +155,66 @@ async def test_registry_provider_is_checked_at_its_own_address_and_a_missing_mod
     assert (await run_check(lambda r: httpx.Response(404, json={}), "perplexity", base_url=vendor)).ok
     refused = await run_check(lambda r: httpx.Response(401, json={}), "perplexity", base_url=vendor)
     assert refused.code == "invalid_key"
+
+
+class Chunks(httpx.AsyncByteStream):
+    """A long answer, handed out in pieces and counted."""
+
+    def __init__(self, pieces: list[bytes], pause: float = 0.0):
+        self.pieces, self.pause, self.read = pieces, pause, 0
+
+    async def __aiter__(self):
+        for piece in self.pieces:
+            await asyncio.sleep(self.pause)
+            self.read += 1
+            yield piece
+
+
+LONG_LIST = [b'{"data": [{"id": "m"}], "pad": "', *[b"x" * 65536] * 100, b'"}']
+
+
+async def test_an_endpoint_answer_is_read_only_up_to_a_limit():
+    answer = Chunks(LONG_LIST)
+    result = await run_check(lambda r: httpx.Response(200, stream=answer), "other",
+                             base_url="https://x.example/v1", model="m")
+    assert result.code == "bad_endpoint"
+    assert answer.read <= outbound.MAX_ENDPOINT_ANSWER // 65536 + 2
+
+
+async def test_an_endpoint_that_trickles_its_answer_is_given_up_on(monkeypatch):
+    monkeypatch.setattr(outbound, "ENDPOINT_SECONDS", 0.1, raising=False)
+    answer = Chunks([b" "] * 100, pause=0.02)
+    result = await run_check(lambda r: httpx.Response(200, stream=answer), "other", base_url="https://x.example/v1")
+    assert result.code == "provider_down"
+    assert answer.read < 100
+
+
+async def test_a_compressed_answer_is_read_only_when_its_unpacking_can_be_bounded():
+    body = gzip.compress(b'{"data": [{"id": "m"}]}')
+
+    def answer(encoding):
+        return lambda r: httpx.Response(200, headers={"content-encoding": encoding}, stream=Chunks([body]))
+
+    seen = []
+
+    def plain(request):
+        seen.append(request.headers["accept-encoding"])
+        return httpx.Response(200, json={"data": [{"id": "m"}]})
+
+    assert (await run_check(plain, "other", base_url="https://x.example/v1", model="m")).ok
+    assert seen == ["identity"]
+    assert (await run_check(answer("gzip"), "other", base_url="https://x.example/v1", model="m")).ok
+    refused = await run_check(answer("br"), "other", base_url="https://x.example/v1", model="m")
+    assert refused.code == "bad_endpoint"
+
+
+def test_a_model_list_too_long_to_read_is_empty(client_factory):
+    from conftest import dev_login
+
+    client = client_factory(lambda request: httpx.Response(200, stream=Chunks(LONG_LIST)), AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    body = {"provider": "other", "key": KEY, "base_url": "https://x.example/v1"}
+    assert client.post("/api/model-catalog", json=body).json() == {"models": []}
 
 
 def test_registry_provider_needs_a_model_and_keeps_no_foreign_address(client_factory):
