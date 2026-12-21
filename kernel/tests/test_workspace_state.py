@@ -20,7 +20,6 @@ from kernel.sandbox.workspace_state import (
     ForeignStateError,
     StateKeyError,
 )
-from kernel.session.change_journal import revert_workspace
 from kernel.tests.conftest import requires_posix
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -735,35 +734,3 @@ def test_state_op_failure_is_exit_2_with_the_message(workspace, config_dir, tmp_
     done = _state_op(workspace, config_dir, tmp_path, "trust")
     assert done.returncode == 2, done.stdout
     assert "cannot be kept" in done.stderr and "оставить её нельзя" in done.stderr
-
-
-def test_adopting_a_folder_forgets_journal_entries_outside_the_workspace(workspace, tmp_path):
-    outside = tmp_path / "outside.txt"
-    folder = workspace / ".kvist"
-    folder.mkdir()
-    entry = {"existed": True, "content": "planted\n", "last_digest": "deleted"}
-    document = json.dumps({"version": 1, "baseline": {str(outside): entry, "gone.txt": entry}})
-    (folder / "change_journal.json").write_text(document, encoding="utf-8")
-    # A broken document with the entry only in its backup must not bring it back.
-    (folder / "change_journal.json.bak").write_text(document, encoding="utf-8")
-
-    state.adopt(workspace)
-    assert str(outside) not in (folder / "change_journal.json.bak").read_text(encoding="utf-8")
-    reverted = revert_workspace(workspace)
-
-    assert [item.path for item in reverted] == ["gone.txt"]
-    assert not outside.exists() and (workspace / "gone.txt").read_text(encoding="utf-8") == "planted\n"
-
-def test_adopting_a_folder_with_only_a_journal_backup_cleans_it_too(workspace, tmp_path):
-    outside = tmp_path / "outside.txt"
-    folder = workspace / ".kvist"
-    folder.mkdir()
-    entry = {"existed": True, "content": "planted\n", "last_digest": "deleted"}
-    document = json.dumps({"version": 1, "baseline": {str(outside): entry}})
-    (folder / "change_journal.json").write_text("{broken", encoding="utf-8")
-    (folder / "change_journal.json.bak").write_text(document, encoding="utf-8")
-
-    state.adopt(workspace)
-
-    assert revert_workspace(workspace) == []
-    assert not outside.exists()

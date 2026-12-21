@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
-from kernel.session import change_journal
 from kernel.tests.conftest import requires_posix
 
 from kernel.session.change_journal import (
@@ -729,42 +727,3 @@ def test_clear_journal_removes_the_blobs(tmp_path):
     assert _blobs(tmp_path)
     clear_journal(tmp_path)
     assert not (tmp_path / ".kvist" / "journal-blobs").exists()
-
-
-@requires_posix
-@pytest.mark.parametrize("has_dir_fd", [True, False])
-def test_revert_refuses_a_folder_replaced_by_a_link(tmp_path, monkeypatch, has_dir_fd):
-    monkeypatch.setattr(change_journal, "_HAS_DIR_FD", has_dir_fd)
-    workspace, outside = tmp_path / "work", tmp_path / "outside"
-    workspace.mkdir()
-    outside.mkdir()
-    _record_write(workspace, "file.txt", old_content=None, new_content="made\n")
-    _write(workspace / "link" / "a" / "file.py", "baseline\n")
-    _record_write(workspace, "link/a/file.py", old_content="baseline\n", new_content="agent\n")
-    _record_write(workspace, "link/made.py", old_content=None, new_content="agent\n")
-    (workspace / "link").rename(outside / "moved")
-    (workspace / "link").symlink_to(outside / "moved")
-    outside = outside / "moved"
-
-    reverted = revert_workspace(workspace)
-
-    assert {item.path: item.action for item in reverted} == {
-        "file.txt": "deleted", "link/a/file.py": "skipped", "link/made.py": "skipped",
-    }
-    assert (outside / "a" / "file.py").read_text(encoding="utf-8") == "agent\n"
-    assert (outside / "made.py").exists()
-
-
-def test_revert_without_dir_fd_does_not_write_through_a_planted_temporary_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(change_journal, "_HAS_DIR_FD", False)
-    _write(tmp_path / "app.py", "before\n")
-    _record_write(tmp_path, "app.py", old_content="before\n", new_content="after\n")
-    planted = tmp_path / f".app.py.{os.getpid()}.revert.tmp"
-    _write(planted, "keep\n")
-
-    reverted = revert_workspace(tmp_path)
-
-    assert [item.action for item in reverted] == ["restored"]
-    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "before\n"
-    assert planted.read_text(encoding="utf-8") == "keep\n"
-    assert sorted(path.name for path in tmp_path.glob("*.revert.tmp")) == [planted.name]

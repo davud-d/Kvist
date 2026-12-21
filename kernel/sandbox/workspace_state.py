@@ -7,7 +7,7 @@ on /resume, and /undo would write chosen content on the host. Kvist marks its ow
 ``kvist-owner-v1 <nonce> <mac>`` whose mac is an HMAC of the nonce under a key that never leaves the config folder
 (``<config dir>/state_key``). A folder without a valid mark is FOREIGN until the person decides (``resolve``).
 
-Stdlib only at import: the ``--session-op`` path imports this and must stay light. The Rust crate ``kvist-session`` writes
+Stdlib only: the ``--session-op`` path imports this and must stay light. The Rust crate ``kvist-session`` writes
 and checks the same bytes, so the formats below are a contract with it.
 """
 from __future__ import annotations
@@ -301,11 +301,6 @@ def adopt(workspace: str | Path) -> None:
             f"{path} - ссылка или файл, а не папка, поэтому оставить её нельзя; ответьте НЕТ, чтобы убрать её в сторону."
         )
     if not _is_config_dir(path):
-        # Imported here: this module stays light for --session-op, and adoption is rare.
-        from kernel.session.change_journal import forget_outside_entries
-
-        # Before the mark: a failure in between must leave the folder foreign.
-        forget_outside_entries(root)
         _write_owner_file(path, _read_or_create_key())
     mark_decided(root)
 
