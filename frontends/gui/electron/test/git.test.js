@@ -251,3 +251,172 @@ test("an untracked path under a linked folder is not read", posix, async () => {
 
   assert.deepEqual(patches, [])
 })
+
+const run = (cwd, ...args) => execFileSync("git", ["-c", "protocol.file.allow=always", ...args], { cwd, encoding: "utf8", stdio: "pipe" })
+
+function marker() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-mark-"))
+  const script = path.join(folder, "filter.sh")
+  fs.writeFileSync(script, `#!/bin/sh\ntouch "${folder}/ran"\ncat\n`, { mode: 0o755 })
+  return { script, ran: () => fs.existsSync(path.join(folder, "ran")) }
+}
+
+function commitFile(dir, name, attributes) {
+  if (attributes) fs.writeFileSync(path.join(dir, ".gitattributes"), attributes)
+  fs.writeFileSync(path.join(dir, name), "one\n")
+  run(dir, "add", ".")
+  run(dir, "commit", "-qm", "init")
+}
+
+function withSubmodules(...names) {
+  const inner = makeRepo()
+  commitFile(inner, "c.dat", "* filter=sub\n")
+  const dir = makeRepo()
+  for (const name of names) run(dir, "submodule", "--quiet", "add", inner, name)
+  run(dir, "commit", "-qm", "init")
+  return { dir, inner }
+}
+
+test("core.worktree into another repository does not hide the filters of this one", posix, async () => {
+  const { script, ran } = marker()
+  const outer = makeRepo()
+  const inner = path.join(outer, "inner")
+  fs.mkdirSync(inner)
+  run(inner, "init", "-q")
+  run(inner, "config", "core.worktree", outer)
+  fs.writeFileSync(path.join(outer, ".gitattributes"), "* filter=own\n")
+  fs.writeFileSync(path.join(inner, "a.txt"), "one\n")
+  run(inner, "add", "a.txt", path.join(outer, ".gitattributes"))
+  run(inner, "commit", "-qm", "init")
+  run(inner, "config", "filter.own.clean", script)
+  fs.writeFileSync(path.join(inner, "a.txt"), "two\n")
+
+  await git.gitInfo(inner)
+  await git.gitDiff(inner)
+
+  assert.equal(ran(), false)
+})
+
+test("a submodule's core.worktree does not hide the submodule's filters", posix, async () => {
+  const { script, ran } = marker()
+  const { dir } = withSubmodules("module")
+  const third = makeRepo()
+  fs.writeFileSync(path.join(third, ".gitattributes"), "* filter=sub\n")
+  fs.writeFileSync(path.join(third, "c.dat"), "two\n")
+  run(path.join(dir, "module"), "config", "filter.sub.clean", script)
+  run(path.join(dir, "module"), "config", "core.worktree", third)
+
+  await git.gitInfo(dir)
+  await git.gitDiff(dir)
+
+  assert.equal(ran(), false)
+})
+
+test("two submodules sharing a git folder are both looked into", posix, async () => {
+  const { script, ran } = marker()
+  const nested = makeRepo()
+  commitFile(nested, "n.dat", "* filter=deep\n")
+  const inner = makeRepo()
+  run(inner, "submodule", "--quiet", "add", nested, "n")
+  run(inner, "commit", "-qm", "init")
+  const dir = makeRepo()
+  run(dir, "submodule", "--quiet", "add", inner, "a")
+  run(dir, "submodule", "--quiet", "add", inner, "b")
+  run(dir, "commit", "-qm", "init")
+  run(path.join(dir, "a"), "config", "--unset", "core.worktree")
+  fs.copyFileSync(path.join(dir, "a", ".git"), path.join(dir, "b", ".git"))
+  fs.rmSync(path.join(dir, "b", "n"), { recursive: true })
+  run(dir, "clone", "-q", nested, path.join("b", "n"))
+  run(path.join(dir, "b", "n"), "config", "filter.deep.clean", script)
+  fs.writeFileSync(path.join(dir, "b", "n", "n.dat"), "two\n")
+
+  await git.gitInfo(dir)
+  await git.gitDiff(dir)
+
+  assert.equal(ran(), false)
+})
+
+test("a repository whose core.worktree is a folder above it still lists its changes", posix, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-dot-"))
+  const dir = path.join(home, "dotfiles")
+  fs.mkdirSync(dir)
+  run(dir, "init", "-q")
+  run(dir, "config", "core.worktree", home)
+  fs.writeFileSync(path.join(dir, "rc"), "one\n")
+  run(dir, "add", "rc")
+  run(dir, "commit", "-qm", "init")
+  fs.writeFileSync(path.join(dir, "rc"), "two\n")
+
+  const info = await git.gitInfo(dir)
+
+  assert.deepEqual(info.files.map((file) => file.path), ["dotfiles/rc"])
+  assert.match((await git.gitDiff(dir)).patch, /\+two/)
+})
+
+test("a submodule whose git folder is gone leaves the branch in place", posix, async () => {
+  const { dir } = withSubmodules("module")
+  fs.rmSync(path.join(dir, ".git", "modules", "module"), { recursive: true })
+  const branch = run(dir, "branch", "--show-current").trim()
+
+  assert.equal((await git.gitInfo(dir)).branch, branch)
+  assert.equal((await git.gitDiff(dir)).isRepo, true)
+})
+
+test("a folder name the disk stores decomposed is not taken for a link", posix, async () => {
+  const dir = makeRepo()
+  fs.mkdirSync(path.join(dir, "мой"))
+  fs.writeFileSync(path.join(dir, "мой", "new.txt"), "fresh\n")
+  const real = fs.promises.realpath
+  // macOS: realpath gives the name as it is stored, git gives it composed.
+  fs.promises.realpath = async (target) => (await real(target)).normalize("NFD")
+  try {
+    const patches = await git.untrackedPatches(dir, [{ path: "мой/new.txt", untracked: true }])
+    assert.match(patches.join(""), /\+fresh/)
+  } finally {
+    fs.promises.realpath = real
+  }
+})
+
+test("a PATH entry written in quotes is used on Windows", posix, async () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "kvist bin "))
+  const mark = path.join(bin, "ran")
+  fs.writeFileSync(path.join(bin, "git.exe"), `#!/bin/sh\n: > "${mark}"\n`, { mode: 0o755 })
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  const before = process.env.PATH
+  Object.defineProperty(process, "platform", { value: "win32" })
+  process.env.PATH = `"${bin}"`
+  try {
+    await git.git(fs.mkdtempSync(path.join(os.tmpdir(), "kvist-opened-")), ["--version"])
+    assert.equal(fs.existsSync(mark), true)
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+    process.env.PATH = before
+  }
+})
+
+test("a partial clone contacts no remote, even with a git that does not know GIT_NO_LAZY_FETCH", posix, async () => {
+  const { script, ran } = marker()
+  // It answers nothing and does not wait, or a fetch that does start would hang the run.
+  fs.writeFileSync(script, fs.readFileSync(script, "utf8").replace("\ncat\n", "\nexit 1\n"))
+  const origin = makeRepo()
+  commitFile(origin, "a.txt")
+  run(origin, "config", "uploadpack.allowFilter", "true")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-partial-"))
+  run(dir, "clone", "-q", "--no-checkout", "--filter=blob:none", `file://${origin}`, ".")
+  run(dir, "reset", "-q")
+  run(dir, "config", "remote.origin.uploadpack", script)
+  fs.writeFileSync(path.join(dir, "a.txt"), "two, and longer\n")
+  // An older git: a wrapper that drops the variable it would not know.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-oldgit-"))
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nunset GIT_NO_LAZY_FETCH\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  const before = process.env.PATH
+  process.env.PATH = `${bin}${path.delimiter}${before}`
+  try {
+    await git.gitInfo(dir)
+    await git.gitDiff(dir)
+    assert.equal(ran(), false)
+  } finally {
+    process.env.PATH = before
+  }
+})

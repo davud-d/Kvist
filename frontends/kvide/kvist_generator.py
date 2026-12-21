@@ -69,7 +69,10 @@ def _git_outside(folder: Path) -> tuple[str | None, str]:
     def outside(path: str) -> bool:
         return whole_account or not Path(path).resolve().is_relative_to(root)
 
-    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(entry) and outside(entry)]
+    listed = os.environ.get("PATH", "").split(os.pathsep)
+    if os.name == "nt":  # Windows allows an entry written in quotes
+        listed = [entry.removeprefix('"').removesuffix('"') for entry in listed]
+    entries = [entry for entry in listed if os.path.isabs(entry) and outside(entry)]
     search_path = os.pathsep.join(entries)
     names = ("git.exe",) if os.name == "nt" else ("git",)
     found = (os.path.join(entry, name) for entry in entries for name in names)

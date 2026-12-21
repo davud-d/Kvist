@@ -43,13 +43,16 @@ function hostGit(folder: string) {
     const wholeAccount = isInside(root, realPath(homedir()));
     const outside = (target: string) => wholeAccount || (!isInside(path.resolve(folder), target) && !isInside(root, realPath(target)));
     const key = Object.keys(process.env).find(name => process.platform === 'win32' && name.toUpperCase() === 'PATH') ?? 'PATH';
-    const entries = (process.env[key] ?? '').split(path.delimiter).filter(entry => path.isAbsolute(entry) && outside(entry));
+    // Windows allows an entry written in quotes.
+    const unquoted = (entry: string) => (process.platform === 'win32' ? entry.replace(/^"(.*)"$/, '$1') : entry);
+    const entries = (process.env[key] ?? '').split(path.delimiter).map(unquoted).filter(entry => path.isAbsolute(entry) && outside(entry));
     const name = process.platform === 'win32' ? 'git.exe' : 'git';
     const command = entries.map(entry => path.join(entry, name)).find(file => isProgram(file) && outside(file));
     if (!command) {
         throw new Error('spawn git ENOENT');
     }
-    const env = { ...process.env, [key]: entries.join(path.delimiter), GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
+    // A look fetches nothing: no transport is allowed, also for a git that predates GIT_NO_LAZY_FETCH.
+    const env = { ...process.env, [key]: entries.join(path.delimiter), GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
     return { command, env };
 }
 
@@ -60,7 +63,7 @@ function runGit(opened: string, cwd: string, args: string[], maxBuffer = MAX_OUT
         execFile(command, ['-C', cwd, ...LOOK_ONLY, ...args], { encoding: 'utf8', env, maxBuffer, windowsHide: true }, (error, stdout, stderr) => {
             // 1 is how `config --get-regexp` says there is no such key.
             if (error && error.code !== 1) {
-                reject(new Error(stderr.trim() || error.message));
+                reject(Object.assign(new Error(stderr.trim() || error.message), { code: error.code }));
                 return;
             }
             resolve(stdout);
@@ -68,9 +71,11 @@ function runGit(opened: string, cwd: string, args: string[], maxBuffer = MAX_OUT
     });
 }
 
-async function filterKeys(opened: string, folder: string, scope: '--local' | '--worktree'): Promise<string[]> {
+type Run = (args: string[], maxBuffer?: number) => Promise<string>;
+
+async function filterKeys(run: Run, scope: '--local' | '--worktree'): Promise<string[]> {
     try {
-        const raw = await runGit(opened, folder, ['config', scope, '--includes', '-z', '--name-only', '--get-regexp', '^filter\\.']);
+        const raw = await run(['config', scope, '--includes', '-z', '--name-only', '--get-regexp', '^filter\\.']);
         return raw.split('\0').filter(Boolean);
     } catch (error) {
         // --worktree fails where git would not read a per-worktree config either.
@@ -86,18 +91,35 @@ async function filterKeys(opened: string, folder: string, scope: '--local' | '--
 async function filtersOff(root: string): Promise<string[]> {
     const keys = new Set<string>();
     const seen = new Set<string>();
-    const visit = async (folder: string): Promise<void> => {
-        const top = (await runGit(root, folder, ['rev-parse', '--show-toplevel'])).trim();
-        if (seen.has(realPath(top))) {
+    // Config and index are read from the git dir that diff uses in `folder`: core.worktree may put the top
+    // elsewhere, even into another repository. `asSubmodule` is how git itself enters a submodule.
+    const visit = async (folder: string, asSubmodule: string[] = []): Promise<void> => {
+        const run: Run = (args, maxBuffer) => runGit(root, folder, [...asSubmodule, ...args], maxBuffer);
+        let places: string;
+        try {
+            places = await run(['rev-parse', '--absolute-git-dir', '--show-toplevel']);
+        } catch (error) {
+            // git cannot work in such a submodule (its git folder is gone, say), so it runs none of its filters either.
+            if (asSubmodule.length && (error as { code?: unknown }).code === 128) {
+                return;
+            }
+            throw error;
+        }
+        // Submodules may share a git dir and still have tops of their own, with other submodules in them.
+        if (seen.has(places)) {
             return;
         }
-        seen.add(realPath(top));
+        seen.add(places);
+        const [, top, ...rest] = places.split('\n');
+        if (rest.join('')) {
+            throw new Error('A folder name holds a line break / В имени папки есть перенос строки');
+        }
         for (const scope of ['--local', '--worktree'] as const) {
-            for (const key of await filterKeys(root, top, scope)) {
+            for (const key of await filterKeys(run, scope)) {
                 keys.add(key);
             }
         }
-        const index = await runGit(root, top, ['ls-files', '-s', '-z'], MAX_INDEX);
+        const index = await run(['ls-files', '-s', '-z', '--full-name', '--', ':/'], MAX_INDEX);
         for (const entry of index.split('\0')) {
             if (!entry.startsWith('160000 ')) {
                 continue;
@@ -105,7 +127,7 @@ async function filtersOff(root: string): Promise<string[]> {
             const module = path.join(top, entry.slice(entry.indexOf('\t') + 1));
             // An unpopulated submodule has no .git; git does not look into it.
             if (existsSync(path.join(module, '.git'))) {
-                await visit(module);
+                await visit(module, ['--git-dir=.git']);
             }
         }
     };

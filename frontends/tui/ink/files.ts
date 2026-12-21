@@ -42,7 +42,9 @@ function hostGit(workspace: string) {
   const wholeAccount = isInside(root, realPath(homedir()))
   const outside = (target: string) => wholeAccount || (!isInside(path.resolve(workspace), target) && !isInside(root, realPath(target)))
   const key = Object.keys(process.env).find((name) => process.platform === "win32" && name.toUpperCase() === "PATH") ?? "PATH"
-  const folders = (process.env[key] ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && outside(folder))
+  // Windows allows an entry written in quotes.
+  const unquoted = (entry: string) => (process.platform === "win32" ? entry.replace(/^"(.*)"$/, "$1") : entry)
+  const folders = (process.env[key] ?? "").split(path.delimiter).map(unquoted).filter((folder) => path.isAbsolute(folder) && outside(folder))
   const name = process.platform === "win32" ? "git.exe" : "git"
   const command = folders.map((folder) => path.join(folder, name)).find((file) => isProgram(file) && outside(file))
   return {
