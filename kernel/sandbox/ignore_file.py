@@ -87,7 +87,10 @@ def load_ignore_list(workspace: Path) -> IgnoreList:
     path = workspace / IGNORE_FILE_NAME
     try:
         info = os.stat(path)
-    except FileNotFoundError:
+    except FileNotFoundError as error:
+        # A link to nowhere is a list that exists and cannot be read.
+        if os.path.lexists(path):
+            raise IgnoreFileError(f"Cannot read {IGNORE_FILE_NAME}: its list of closed files is unknown") from error
         return IgnoreList((IGNORE_FILE_NAME,), _listed_inodes(workspace, [IGNORE_FILE_NAME]))
     except OSError as error:
         raise IgnoreFileError(f"Cannot read {IGNORE_FILE_NAME}: its list of closed files is unknown") from error

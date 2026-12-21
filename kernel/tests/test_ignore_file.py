@@ -535,3 +535,16 @@ def test_hard_linked_open_files_stay_readable(workspace):
     os.link(workspace / "main.py", workspace / "node_modules" / "main.py")
 
     assert SafeExecutor(workspace)._read_file("main.py").ok
+
+
+@requires_posix
+def test_a_dangling_list_link_closes_everything(workspace):
+    (workspace / "KVIST-IGNORE.md").unlink()
+    (workspace / "KVIST-IGNORE.md").symlink_to(workspace / "missing.md")
+
+    with pytest.raises(IgnoreFileError):
+        load_ignore_list(workspace)
+    with pytest.raises(ExecutorError, match="stays closed"):
+        SafeExecutor(workspace)._read_file("main.py")
+    with pytest.raises(UnsafeSecretPathError):
+        enumerate_secret_targets(workspace)
