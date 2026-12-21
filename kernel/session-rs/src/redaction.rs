@@ -63,6 +63,20 @@ static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"([A-Za-z][A-Za-z0-9+.-]*://[^/\s\x1c-\x1f:@]+:)[^@\s\x1c-\x1f/]+@".to_string())
 });
 
+// Two neighbouring JSON strings, a flag and its value, as they stand or escaped once more; see the Python twin.
+static JSON_FLAG_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r#"("(-[A-Za-z0-9_.-]*)"[ \t\r\n]*,[ \t\r\n]*")(?:[^"\\\r\n]|\\.)+"#.to_string())
+});
+static JSON_FLAG_END: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^"[ \t\r\n]*:"#.to_string()));
+static ESCAPED_FLAG_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(\\"(-[A-Za-z0-9_.-]*)\\"(?:[ \t\r\n]|\\[nrt])*,(?:[ \t\r\n]|\\[nrt])*\\")(?:[^"\\\r\n]|\\\\(?:\\.|[^\\"\r\n])|\\[^"\\\r\n])+"#
+            .to_string(),
+    )
+});
+static ESCAPED_FLAG_END: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r#"^\\"(?:[ \t\r\n]|\\[nrt])*:"#.to_string()));
+
 const SENSITIVE_KEY_SUFFIXES: [&str; 19] = [
     "apikey",
     "accesskey",
@@ -395,6 +409,20 @@ fn redact_sensitive_assignments(source: &str) -> String {
     redacted
 }
 
+fn redact_json_flag_values(text: &str, pattern: &Regex, end: &Regex) -> String {
+    pattern
+        .replace_all(text, |captures: &regex::Captures<'_>| {
+            let whole = captures.get(0).expect("the match itself");
+            // A string followed by a colon is the next key of an object, not the flag's value.
+            if !is_sensitive_key(&captures[2]) || end.is_match(&text[whole.end()..]) {
+                whole.as_str().to_string()
+            } else {
+                format!("{}{REDACTED}", &captures[1])
+            }
+        })
+        .into_owned()
+}
+
 // --- Entry points -------------------------------------------------------------
 
 /// `text` with common credential forms replaced.
@@ -420,7 +448,12 @@ pub fn redact_text(text: &str) -> String {
     if text.contains("eyJ") {
         redacted = JWT.replace_all(&redacted, "${1}[REDACTED]").into_owned();
     }
-    if ASSIGNMENT_TRIGGER_FRAGMENTS.iter().any(|fragment| folded.contains(fragment)) {
+    let has_assignment_name = ASSIGNMENT_TRIGGER_FRAGMENTS.iter().any(|fragment| folded.contains(fragment));
+    if has_assignment_name && text.contains("\"-") {
+        redacted = redact_json_flag_values(&redacted, &JSON_FLAG_VALUE, &JSON_FLAG_END);
+        redacted = redact_json_flag_values(&redacted, &ESCAPED_FLAG_VALUE, &ESCAPED_FLAG_END);
+    }
+    if has_assignment_name {
         redacted = redact_sensitive_assignments(&redacted);
     }
     redacted
@@ -525,6 +558,13 @@ mod tests {
             redact_value(&value).to_compact(),
             r#"["mysql", "--password", "[REDACTED]", "-u", "ann:pw", "password", "x"]"#
         );
+    }
+
+    #[test]
+    fn the_value_after_a_flag_in_a_json_string_is_hidden() {
+        assert_eq!(redact_text(r#"["--password", "a\"b"]"#), r#"["--password", "[REDACTED]"]"#);
+        assert_eq!(redact_text(r#"{"a": "[\"--token\", \"v\"]"}"#), r#"{"a": "[\"--token\", \"[REDACTED]\"]"}"#);
+        assert_eq!(redact_text(r#"{"--token", "name": "x"}"#), r#"{"--token", "name": "x"}"#);
     }
 
     #[test]

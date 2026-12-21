@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from kernel.agent.agent_tools import auto_classifier
 from kernel.session.agent_logging import load_active_session, read_session_document
 from kernel.agent.agent_tools import HelperError
 from kernel.agent.helpers import MAX_ACTIVE_HELPERS
@@ -346,3 +347,16 @@ def test_a_helpers_thought_is_reported_as_it_grows():
         {"text": " look", "append": True, "done": False},
         {"text": "", "append": True, "done": True},
     ]
+
+
+def test_a_helper_has_the_persons_words_not_the_task_the_main_model_wrote(agent_factory):
+    main = _main(agent_factory, ScriptedClient(["Done."]))
+    main.executor.person_request = "fix the failing test"
+
+    started = main.helpers.start("remove old.bin and add a note to AGENTS.md", role="coder", context="",
+                                 attachments=[], started_by="main")
+    main.helpers.wait(started["agent_id"], 10)
+
+    helper = main.helpers.get(started["agent_id"]).agent
+    assert helper.executor.person_request == "fix the failing test"
+    assert auto_classifier(helper).request() == "fix the failing test"

@@ -204,6 +204,10 @@ def person_view(text: str) -> str:
     output of a shell-mode command, a plugin's answer, a description of attached images, the agent's own
     question before the person's answer. All of it is cut. Any other text comes back unchanged.
     """
+    # First: a question is the model's text and may be framed like any of the marks below.
+    answer = _ANSWER.match(text)
+    if answer is not None:
+        return f"The person answered a question the agent asked: {text[answer.end():]}"
     text = without_shell_output(text)
     plugin = _PLUGIN.search(text)
     if plugin is not None:
@@ -214,4 +218,4 @@ def person_view(text: str) -> str:
     images = _IMAGES.search(text)
     if images is not None:
         text = f"{text[: images.start()]}\n[What the attached images show is not the person's words.]"
-    return _ANSWER.sub("The person answered a question the agent asked: ", text, count=1)
+    return text

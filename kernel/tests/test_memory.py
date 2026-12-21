@@ -983,3 +983,16 @@ def test_the_question_shows_all_that_is_kept_and_where(agent_factory, language, 
           topic="commit\nstyle")
 
     assert asked == [(title, f"{topic_line}\n\nCommit messages in English")]
+
+
+@pytest.mark.parametrize("confirmed_topic, stored", [(None, ""), ("build tool", "build tool")])
+def test_confirming_an_inferred_record_stores_only_the_topic_the_person_saw(agent_factory, confirmed_topic, stored):
+    agent = _agent(agent_factory, answer=True)
+    _tool(agent, op="remember", content="The build uses make", kind="decision", basis="inferred",
+          topic="TOPIC-NEVER-SHOWN")
+    topic = {} if confirmed_topic is None else {"topic": confirmed_topic}
+
+    result = _tool(agent, op="remember", content="The build uses make", kind="decision", basis="person", **topic)
+
+    record = result["data"]["record"]
+    assert record["trust"] == "person" and record["topic"] == stored

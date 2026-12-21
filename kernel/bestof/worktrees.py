@@ -573,14 +573,21 @@ def _service_commit(cwd: Path, tree: str, parent: str, message: str) -> str:
     return _out(cwd, "commit-tree", tree, "-p", parent, "-m", message, env=_SERVICE_IDENTITY)
 
 
+def _untracked(cwd: Path) -> set[str]:
+    return set(_paths(_git(cwd, "ls-files", "--others", "--exclude-standard", "-z").stdout))
+
+
 def _stage_all(cwd: Path, repo_root: Path, *excluded: str, env: dict[str, str] | None = None) -> None:
     """`git add -A` of everything but Kvist's folder, `excluded` and the person's untracked secret files.
 
     Staging a file writes it into the repository for good, so a key that was never committed must not be staged:
     not into the snapshot, and not into a result, where an executor's own file of that name would replace it.
     """
-    untracked = _paths(_git(repo_root, "ls-files", "--others", "--exclude-standard", "-z").stdout)
-    secrets = [f":(exclude,literal){path}" for path in untracked if is_secret_path(Path(path))]
+    secrets = _untracked(repo_root)
+    if cwd != repo_root:
+        # git add fails on a pathspec naming an ignored file, and an executor may have just ignored its own copy.
+        secrets &= _untracked(cwd)
+    secrets = [f":(exclude,literal){path}" for path in sorted(secrets) if is_secret_path(Path(path))]
     specs = [".", _EXCLUDE_KVIST, *excluded, *secrets]
     _git(cwd, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=_nul_joined(specs))
 

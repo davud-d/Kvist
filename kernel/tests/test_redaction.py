@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import time
+
+import pytest
 
 from kernel.sandbox.redaction import (
     REDACTED,
@@ -200,3 +203,26 @@ def test_the_item_after_a_sensitive_flag_in_an_argument_list_is_redacted():
     assert redact_value(["password", "policy", "-u", "ann:pw", "a --token", "b"]) == [
         "password", "policy", "-u", "ann:pw", "a --token", "b",
     ]
+
+
+@pytest.mark.parametrize("command", [
+    ["mysql", "--password", "madeUpValue-Qx9"], ["x", "--token", 'made"Up\\Value-Qx9'], ["x", "--api-key", "a b Qx9"],
+])
+def test_the_value_after_a_flag_is_redacted_in_arguments_stored_as_a_json_string(command):
+    arguments = json.dumps({"command": command})
+    for text in (arguments, json.dumps({"command": command}, indent=2), json.dumps({"arguments": arguments}),
+                 json.dumps({"arguments": json.dumps({"command": command}, indent=1)})):
+        redacted = redact_text(text)
+
+        assert "Qx9" not in redacted, text
+        json.loads(redacted)
+    assert json.loads(redact_text(arguments))["command"] == [command[0], command[1], "[REDACTED]"]
+
+
+@pytest.mark.parametrize("document", [
+    {"command": ["curl", "-u", "ann:pw", "--user", "ann"]}, {"flag": "--token", "name": "x"},
+    {"words": ["password", "policy", "--token", ""]}, {"flags": ["--token"], "next": ["value"]},
+])
+def test_other_json_is_left_as_it_is(document):
+    for text in (json.dumps(document), json.dumps({"body": json.dumps(document)})):
+        assert redact_text(text) == text

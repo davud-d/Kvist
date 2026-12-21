@@ -319,6 +319,8 @@ class LocalAgent:
         self.force_read_only = False
         # Set on a helper: messages from the main agent, drained before each request.
         self.inbox_source: Any = None
+        # Set for an agent whose goals a model writes (a helper, a best-of attempt): where the person's words are.
+        self.person_source: Callable[[], str] | None = None
         # Set on a helper: what its journal shows as the request, in place of the goal sent to the model.
         self.shown_goal: str | None = None
         self._wake_listener: Callable[[], None] | None = None
@@ -1071,7 +1073,8 @@ class LocalAgent:
         )
         self._last_response_language = self._state.response_language
         # A deletion that cannot be undone needs the person's own words for it (delete_intent).
-        self.executor.person_request = "" if woken else person_view(user_goal)
+        said = person_view(user_goal) if self.person_source is None else self.person_source()
+        self.executor.person_request = "" if woken else said
         self._state.mention_context = mentions.context(self, language_text or "")
         self._warm_token_encoding()
 
@@ -1142,7 +1145,7 @@ class LocalAgent:
             return self._report_stop_before_loop(user_goal)
         if self.auto_approval:
             self.executor.approvals.preapprove(
-                person_view(user_goal), workspace_facts(self.executor.workspace), self.skills.preapprovable(),
+                said, workspace_facts(self.executor.workspace), self.skills.preapprovable(),
                 self.executor.workspace,
             )
         result = self._run_loop(user_goal, start_step=1)
@@ -1257,6 +1260,8 @@ class LocalAgent:
         if notes:
             self._state.pending_instruction = " ".join([self._state.pending_instruction, *notes]).strip()
         self.skills.resume()
+        if self.person_source is not None:
+            self.executor.person_request = self.person_source()
         self._state.mention_context = mentions.context(self, typed)
         if instruction or images:
             self._state.message_id = end_session.next_message_id(self, from_person=True)

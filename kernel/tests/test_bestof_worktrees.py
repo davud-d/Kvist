@@ -1156,3 +1156,20 @@ def test_every_executor_gets_the_persons_ignore_list_even_when_git_ignores_it(re
     if ignore_file == ".gitignore":  # an executor that stops ignoring the copy does not make it its work
         finished(run, "two", lambda workspace: (workspace.parent / ignore_file).write_text("", encoding="utf-8"))
         assert [change.path for change in worktrees.summary(run, "two").files] == [ignore_file]
+
+
+def test_an_executor_that_ignores_the_persons_secret_file_keeps_its_result(repo):
+    (repo / ".env").write_text("PLACEHOLDER=env\n", encoding="utf-8")
+    run = worktrees.create_run(repo, "run1", ["one"])
+
+    def edit(workspace: Path) -> None:
+        replace_line(workspace / "a.txt", 1, "changed")
+        with (workspace / ".gitignore").open("a", encoding="utf-8") as handle:
+            handle.write(".env\n")
+        (workspace / ".env").write_text("written by the executor\n", encoding="utf-8")
+
+    finished(run, "one", edit)
+
+    assert [change.path for change in worktrees.summary(run, "one").files] == [".gitignore", "a.txt"]
+    assert worktrees.accept(run, "one", "take one").accepted
+    assert (repo / ".env").read_text(encoding="utf-8") == "PLACEHOLDER=env\n"

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from kernel.agent.helpers import _HelperUI
+from kernel.agent.shell_mode import person_view
 from kernel.bestof import worktrees
 from kernel.bestof.styles import style_name
 from kernel.bestof.worktrees import BestOfRefused, GitError, RunInfo
@@ -147,6 +148,7 @@ class ExecutorPool:
             style_name(slug)
         self._main = main
         self._run = run
+        self._task = task
         self._goal = f"{task.strip()}\n\n{EXECUTOR_INSTRUCTION}"
         self._plan = list(zip(ids, styles))
         self._executors: dict[str, Executor] = {}
@@ -280,6 +282,8 @@ class ExecutorPool:
         # A title is set by hand, so the session never makes a model call of its own to name itself.
         executor.agent.rename_session(f"best-of {executor_id} · {style}")
         executor.agent.inbox_source = lambda: self._drain_inbox(executor)
+        # The person wrote the task; the instruction around it and the reviewer's restarts are not theirs.
+        executor.agent.person_source = lambda: person_view(self._task)
         return executor
 
     def _launch(self, executor: Executor, goal: str) -> None:
