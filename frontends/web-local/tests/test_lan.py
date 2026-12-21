@@ -188,6 +188,20 @@ def test_the_window_names_the_phone_and_its_address(tmp_path):
     assert "Pixel 8" in owner.asked[0] and "192.168.1.37" in owner.asked[0]
 
 
+def test_a_request_id_cannot_be_guessed(tmp_path):
+    first = make_pairing(tmp_path, Owner(True)).request("phone-aaaa-1111", "Pixel 8", "192.168.1.37")
+    second = make_pairing(tmp_path, Owner(True)).request("phone-aaaa-1111", "Pixel 8", "192.168.1.37")
+    assert first != second and len(first) >= 32
+
+
+def test_an_approval_nobody_collected_expires(tmp_path):
+    now = [1000.0]
+    pairing = make_pairing(tmp_path, Owner(True), clock=lambda: now[0])
+    request = pairing.request("phone-aaaa-1111", "Pixel 8", "192.168.1.37")
+    now[0] += 301
+    assert pairing.status(request) == {"state": "expired"}
+
+
 def test_a_refused_phone_waits_before_it_may_ask_again(tmp_path):
     now = [1000.0]
     pairing = make_pairing(tmp_path, Owner(False, True), clock=lambda: now[0])
@@ -372,7 +386,7 @@ class FakeEvents:
 
 
 def envelope(number, workspace, server_id="local"):
-    return SimpleNamespace(id=number, workspace=workspace, to_dict=lambda: {"id": number, "workspace": workspace, "server_id": server_id, "event": {"type": "x"}})
+    return SimpleNamespace(id=number, workspace=workspace, server_id=server_id, to_dict=lambda: {"id": number, "workspace": workspace, "server_id": server_id, "event": {"type": "x"}})
 
 
 def folder_entry(path):
@@ -401,8 +415,9 @@ def scoped(tmp_path):
         bootstrap=lambda: {"navigation": navigation, "event_stream": {"cursor": 0, "epoch": "e"}},
         sessions=lambda server, workspace: {"session_items": []},
         send=lambda *args: {"ok": True},
+        configuration=lambda server, *args: {"server": server},
         add_workspace=lambda server, path: opened.append(path) or {"workspace": path},
-        events=FakeEvents([envelope(1, str(here)), envelope(2, str(other)), envelope(3, "")]),
+        events=FakeEvents([envelope(1, str(here)), envelope(2, str(other)), envelope(4, "", "gpu-box"), envelope(5, str(here), "gpu-box"), envelope(3, "")]),
     )
     devices = DeviceStore(tmp_path / "devices.json")
     server = ControllerHTTPServer(("127.0.0.1", 0), controller, admin_token="admin", lan=True, devices=devices,
@@ -471,6 +486,37 @@ def test_a_phone_cannot_touch_a_folder_where_no_agent_runs(scoped):
     assert phone(scoped, "POST", "/api/v1/send", {**send, "workspace": scoped.here, "server_id": "gpu-box"})[0] == 403
 
 
+def test_a_phone_is_checked_on_the_values_the_server_uses(scoped):
+    open_to_phones(scoped, scoped.here)
+    used = []
+    scoped.controller.sessions = lambda server, workspace: used.append((server, workspace)) or {"session_items": []}
+    both = f"server_id=local&server=gpu-box&workspace={scoped.here}"
+    assert phone(scoped, "GET", f"/api/v1/sessions?{both}")[0] == 403
+    assert phone(scoped, "GET", f"/api/v1/sessions?server=gpu-box&server=local&workspace={scoped.here}")[0] == 403
+    assert used == []
+    # A percent sequence left after the query is decoded is part of the folder's name.
+    assert phone(scoped, "GET", f"/api/v1/sessions?server=local&workspace={scoped.here}%252F..%252Fhome-folder")[0] == 403
+    open_to_phones(scoped, scoped.here + "%41")
+    assert phone(scoped, "GET", f"/api/v1/sessions?server=local&workspace={scoped.here}%2541")[0] == 200
+    assert used == [("local", scoped.here + "%41")]
+    # The POST handlers strip spaces; the check reads the same stripped value.
+    sent = []
+    scoped.controller.send = lambda *args: sent.append(args[1]) or {"ok": True}
+    body = {"server_id": "local", "workspace": f" {scoped.here} ", "session": "s", "text": "go"}
+    assert phone(scoped, "POST", "/api/v1/send", body)[0] == 200
+    assert sent == [scoped.here]
+
+
+def test_a_phone_reaches_the_settings_of_this_computer_only(scoped):
+    assert phone(scoped, "GET", "/api/v1/configuration")[0] == 200
+    assert phone(scoped, "GET", "/api/v1/configuration?server=local")[0] == 200
+    assert phone(scoped, "GET", "/api/v1/configuration?server=gpu-box")[0] == 403
+    for route in ("configuration", "configuration/models", "configuration/chatgpt-auth"):
+        assert phone(scoped, "POST", f"/api/v1/{route}", {"server_id": "local"})[0] == 200, route
+        assert phone(scoped, "POST", f"/api/v1/{route}", {"server_id": "gpu-box"})[0] == 403, route
+        assert phone(scoped, "POST", f"/api/v1/{route}", {"server_id": "local", "server": "gpu-box"})[0] == 200, route
+
+
 def test_a_phone_cannot_add_a_folder_or_a_computer(scoped):
     open_to_phones(scoped, scoped.here)
     assert phone(scoped, "POST", "/api/v1/workspaces", {"server_id": "local", "path": "/"})[0] == 403
@@ -516,11 +562,32 @@ def test_the_live_stream_leaves_out_other_folders(scoped):
         line = stream.fp.readline().decode()
         if line.startswith("data:"):
             seen.append(json.loads(line[5:])["id"])
-        if len(seen) == 2:
+        if 3 in seen:
             break
     stream.close()
     connection.close()
     assert seen == [1, 3]
+
+
+def test_the_live_stream_ends_with_its_browser_session(scoped):
+    # The page renews its session when the stream breaks, as it does after a server restart.
+    open_to_phones(scoped, scoped.here)
+    port = scoped.server_address[1]
+    host = f"192.168.1.20:{port}"
+    basic = "Basic " + base64.b64encode(f"kvist:{scoped.token}".encode()).decode()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    connection.request("GET", "/m/", headers={"Host": host, "Authorization": basic})
+    page = connection.getresponse()
+    page.read()
+    cookie = page.getheader("Set-Cookie").split(";")[0]
+    connection.request("GET", "/api/v1/events?after=0", headers={"Host": host, "Authorization": basic, "Cookie": cookie})
+    stream = connection.getresponse()
+    assert stream.fp.readline().startswith(b"id:")
+    scoped.auth.resolve(cookie.partition("=")[2]).created_at -= 8 * 24 * 60 * 60
+    deadline = time.monotonic() + 3
+    while stream.fp.readline():
+        assert time.monotonic() < deadline, "the server keeps the stream open"
+    connection.close()
 
 
 # ---- a controller that lost its interface files ----------------------------------------------------------------

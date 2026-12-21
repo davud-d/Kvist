@@ -30,7 +30,7 @@ from .funnel import record_step
 from .llm_auth import task_token
 from .llm_catalog import ModelSpec, catalog
 from .models import ModelKey, Task, User
-from .outbound import PublicEndpointTransport
+from .outbound import PublicEndpointTransport, bounded_get
 from .secrets import Vault, last4, remember
 from .validation import InputModel
 
@@ -218,27 +218,25 @@ async def check_key(
     """One request that costs nothing: a balance or a model list, never a completion."""
     try:
         if provider == "deepseek":
-            response = await client.get(
-                "https://api.deepseek.com/user/balance", headers={"Authorization": f"Bearer {key}"}
+            response = await bounded_get(
+                client, "https://api.deepseek.com/user/balance", headers={"Authorization": f"Bearer {key}"}
             )
             result = _classify(response)
             if result.ok and response.json().get("is_available") is False:
                 return KeyCheck(False, "no_funds")
             return result
         if provider == "openai":
-            return _classify(
-                await client.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"})
-            )
+            return _classify(await bounded_get(
+                client, "https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"}
+            ))
         if provider == "anthropic":
-            return _classify(
-                await client.get(
-                    "https://api.anthropic.com/v1/models",
-                    headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-                )
-            )
+            return _classify(await bounded_get(
+                client, "https://api.anthropic.com/v1/models",
+                headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+            ))
         if base_url:
-            response = await client.get(f"{base_url.rstrip('/')}/models",
-                                        headers={**with_session(headers or {}), "Authorization": f"Bearer {key}"})
+            response = await bounded_get(client, f"{base_url.rstrip('/')}/models",
+                                         headers={**with_session(headers or {}), "Authorization": f"Bearer {key}"})
             if response.status_code in (404, 405) and provider != "other":
                 # A vendor with no model list: nothing cheap to ask, and a wrong key is caught by its first task.
                 return KeyCheck(True)
@@ -466,8 +464,8 @@ async def _list_models(
         auth = {"x-api-key": key, "anthropic-version": "2023-06-01"}
     try:
         async with await _provider_client(request, provider) as client:
-            response = await client.get(
-                f"{base_url.rstrip('/')}/models",
+            response = await bounded_get(
+                client, f"{base_url.rstrip('/')}/models",
                 params={"limit": 1000} if provider.id == "anthropic" else None,
                 headers={**with_session(headers), **auth})
         data = response.json().get("data", []) if response.status_code == 200 else []

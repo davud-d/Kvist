@@ -9,6 +9,8 @@ import mimetypes
 import os
 import threading
 import time
+from collections.abc import Callable
+from functools import partial
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +37,8 @@ PHONE_FORBIDDEN = frozenset({"/api/workspaces", "/api/servers", "/api/servers/co
 SCOPED_ROUTES = frozenset({
     "/api/sessions", "/api/history", "/api/changes", "/api/command", "/api/send", "/api/stop", "/api/control", "/api/respond", "/api/read",
 })
+# These name a computer but no folder.
+CONFIGURATION_ROUTES = frozenset({"/api/configuration", "/api/configuration/models", "/api/configuration/chatgpt-auth"})
 
 
 def resolve_folder(path: object) -> str:
@@ -187,7 +191,8 @@ class ControllerHandler(BaseHTTPRequestHandler):
             return
         try:
             route = _api_route(parsed.path)
-            self._enforce_scope(route, parse_qs(parsed.query))
+            query = parse_qs(parsed.query)
+            self._enforce_scope(route, "server", partial(_one, query, default=""))
             if route == "/api/bootstrap":
                 value = self.server.controller.bootstrap()
                 scope = self.server.phone_scope()
@@ -202,14 +207,12 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 from .ssh.config import ssh_aliases
                 self._json(ssh_aliases())
             elif route == "/api/configuration":
-                self._json(self.server.controller.configuration(_one(parse_qs(parsed.query), "server", "local")))
+                self._json(self.server.controller.configuration(_one(query, "server", "local")))
             elif route == "/api/sessions":
-                query = parse_qs(parsed.query)
                 self._json(
                     self.server.controller.sessions(_one(query, "server"), _one(query, "workspace"))
                 )
             elif route == "/api/history":
-                query = parse_qs(parsed.query)
                 self._json(
                     self.server.controller.history(
                         _one(query, "server"),
@@ -220,7 +223,6 @@ class ControllerHandler(BaseHTTPRequestHandler):
                     )
                 )
             elif route == "/api/changes":
-                query = parse_qs(parsed.query)
                 self._json(
                     self.server.controller.changes(
                         _one(query, "server"),
@@ -265,7 +267,7 @@ class ControllerHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json()
             route = _api_route(parsed.path)
-            self._enforce_scope(route, body)
+            self._enforce_scope(route, "server_id", partial(_text, body))
             controller = self.server.controller
             if route == "/api/servers":
                 result = controller.add_server(body)
@@ -400,8 +402,10 @@ class ControllerHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive")
         self._security_headers()
         self.end_headers()
+        # The stream ends with its session: the page's reconnect is then refused and it takes a new one.
+        self.close_connection = True
         try:
-            while True:
+            while self._browser_session() is not None:
                 replay = self.server.controller.events.read_after(
                     cursor, epoch=epoch, timeout=20
                 )
@@ -435,7 +439,9 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 scope = self.server.phone_scope()
                 for envelope in replay.events:
                     cursor = envelope.id
-                    if scope is not None and envelope.workspace and resolve_folder(envelope.workspace) not in scope:
+                    if scope is not None and (
+                        envelope.server_id != "local" or envelope.workspace and resolve_folder(envelope.workspace) not in scope
+                    ):
                         continue
                     encoded = json.dumps(
                         envelope.to_dict(), ensure_ascii=False, separators=(",", ":")
@@ -517,28 +523,20 @@ class ControllerHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         return False
 
-    def _enforce_scope(self, route: str, fields: dict[str, Any]) -> None:
-        """A phone is held to the folders where an agent runs; anything else is refused before it reaches the controller."""
+    def _enforce_scope(self, route: str, server_key: str, read: Callable[[str], str]) -> None:
+        """A phone is held to the folders where an agent runs; anything else is refused before it reaches the controller.
+
+        ``read`` is the reader the route handlers use, so the value checked is the value used."""
         scope = self.server.phone_scope()
         if scope is None:
             return
         if route in PHONE_FORBIDDEN:
             raise PermissionError("The phone cannot do this; do it on the computer.")
-        if route not in SCOPED_ROUTES:
+        if route not in SCOPED_ROUTES | CONFIGURATION_ROUTES:
             return
-        # GET fields are lists (a query string), POST fields are plain values.
-        def field(*names: str) -> str:
-            for name in names:
-                value = fields.get(name)
-                if isinstance(value, list):
-                    value = value[0] if value else ""
-                if value:
-                    return str(value)
-            return ""
-
-        if field("server_id", "server") not in ("local", ""):
+        if read(server_key) not in ("local", ""):
             raise PermissionError("The phone works with this computer only.")
-        if resolve_folder(field("workspace")) not in scope:
+        if route in SCOPED_ROUTES and resolve_folder(read("workspace")) not in scope:
             raise PermissionError("This folder is not open to the phone: no agent runs in it.")
 
     def _serve_files(self, action, *args) -> None:
@@ -656,7 +654,7 @@ class ControllerHandler(BaseHTTPRequestHandler):
 def _one(query: dict[str, list[str]], key: str, default: str | None = None) -> str:
     values = query.get(key)
     if values and values[0]:
-        return unquote(values[0])
+        return values[0]
     if default is not None:
         return default
     raise ValueError(f"{key} is required.")

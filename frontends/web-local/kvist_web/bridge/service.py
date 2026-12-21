@@ -17,6 +17,7 @@ from ..events import EventBroker
 from ..protocol import BRIDGE_PROTOCOL_VERSION, BridgeRequest, BridgeResponse
 from ..runtime.local import LocalRuntime
 from ..security import redact
+from ..storage import write_private
 
 
 _LOG = logging.getLogger("kvist.web.bridge")
@@ -31,12 +32,7 @@ def descriptor_path() -> Path:
 
 
 def _write_private(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")
-    if os.name != "nt":
-        temporary.chmod(0o600)
-    temporary.replace(path)
+    write_private(path, json.dumps(value, separators=(",", ":")))
 
 
 def read_descriptor() -> dict[str, Any]:

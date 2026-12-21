@@ -7,6 +7,7 @@ owner in windows. The window names the phone and its address, and trust is a tok
 from __future__ import annotations
 
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -78,7 +79,6 @@ class Pairing:
         self._lock = threading.Lock()
         self._requests: dict[str, Request] = {}
         self._denied_at: dict[str, float] = {}
-        self._counter = 0
 
     def request(self, device_id: object, name: object, address: str) -> str:
         if not isinstance(device_id, str) or not DEVICE_ID.fullmatch(device_id):
@@ -95,14 +95,15 @@ class Pairing:
                 raise PairingError("busy")
             if now - self._denied_at.get(address, -COOLDOWN_SECONDS) < COOLDOWN_SECONDS:
                 raise PairingError("cooldown")
-            self._counter += 1
-            request = Request(f"p{self._counter}-{int(now * 1000)}", device_id, label, address, now)
+            # The id is all it takes to collect the token, so it is a secret of its own.
+            request = Request(secrets.token_urlsafe(24), device_id, label, address, now)
             self._requests[request.id] = request
         self._start(lambda: self._decide(request))
         return request.id
 
     def status(self, request_id: str) -> dict[str, str]:
         with self._lock:
+            self._forget_old(self._clock())
             request = self._requests.get(request_id)
             if request is None:
                 return {"state": "expired"}

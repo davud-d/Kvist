@@ -7,10 +7,11 @@ from datetime import timedelta
 from conftest import dev_login, settle
 from sqlalchemy import func, select
 
-from kvist_cloud import account
+from kvist_cloud import account, exports
 from kvist_cloud.db import session_scope, utcnow
 from kvist_cloud.models import (
     ApiKey,
+    Export,
     LedgerEntry,
     Machine,
     MachineStatus,
@@ -151,3 +152,50 @@ def test_a_machine_that_will_not_go_keeps_the_account_for_the_next_pass(client_f
         user = db.get(User, 1)
         assert user.deleted_at is None and user.github_login == "dev"
         assert db.scalar(select(Task)).goal == "secret plans"
+
+
+def test_erasure_removes_the_exports_and_their_files(client_factory, fake_provider):
+    client = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    _with_work(client)
+    with session_scope(client.app.state.session_factory) as db:
+        machine_id = db.scalar(select(Machine.id))
+        for paths in ("", '["a.txt"]'):
+            db.add(Export(user_id=1, machine_id=machine_id, status="ready", paths=paths))
+        db.flush()
+        files = [exports.archive_path(client.app, export) for export in db.scalars(select(Export))]
+    files[0].parent.mkdir(parents=True, exist_ok=True)
+    for path in files:
+        path.write_bytes(b"work")
+    _ask(client)
+    settle(client)
+    _past_grace(client)
+    client.portal.call(account.purge_due, client.app)
+    assert not any(path.exists() for path in files)
+    with session_scope(client.app.state.session_factory) as db:
+        assert db.get(User, 1).deleted_at is not None
+        assert db.scalar(select(func.count()).select_from(Export)) == 0
+
+
+def test_an_account_that_cannot_be_erased_does_not_stop_the_others(client_factory, monkeypatch, caplog):
+    client = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    with session_scope(client.app.state.session_factory) as db:
+        db.add(User(github_login="other", email="other@example.org"))
+        db.flush()
+        for user in db.scalars(select(User)):
+            user.delete_requested_at = utcnow() - account.GRACE - timedelta(minutes=1)
+    erase = account._erase_work
+
+    def fail_for_the_first(app, db, user_id):
+        if user_id == 1:
+            raise OSError("other@example.org")
+        erase(app, db, user_id)
+
+    monkeypatch.setattr(account, "_erase_work", fail_for_the_first)
+    client.portal.call(account.purge_due, client.app)
+    with session_scope(client.app.state.session_factory) as db:
+        assert db.get(User, 1).deleted_at is None
+        assert db.get(User, 2).deleted_at is not None
+    assert "account 1 could not be erased: OSError" in caplog.text
+    assert "other@example.org" not in caplog.text

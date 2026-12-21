@@ -44,6 +44,8 @@ def full_settings(env, tmp_path):
         "GOOGLE_CLIENT_SECRET": "google-synthetic-secret-0123456789",
         "TELEGRAM_BOT_TOKEN": "bot-synthetic-token-0123456789",
         "TELEGRAM_WEBHOOK_SECRET": "hook-synthetic-secret-0123456789",
+        "KVIST_CLOUD_ANTHROPIC_KEY": "anthropic-synthetic-key-0123456789",
+        "KVIST_CLOUD_DEEPSEEK_KEY": "deepseek-synthetic-key-0123456789",
     })
 
 

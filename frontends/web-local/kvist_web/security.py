@@ -13,6 +13,8 @@ from typing import Any
 
 _LOG = logging.getLogger(__name__)
 
+SESSION_SECONDS = 7 * 24 * 60 * 60
+
 _SECRET_RE = re.compile(
     r"(?i)(authorization\s*:\s*bearer\s+|api[_-]?key\s*[=:]\s*|password\s*[=:]\s*)\S+"
     r"|\bsk-(?:proj-)?[A-Za-z0-9_-]{12,}\b"
@@ -54,13 +56,14 @@ class BrowserAuth:
         if not cookie:
             return None
         with self._lock:
+            self._prune()
             return self._sessions.get(cookie)
 
     def verify_csrf(self, session: BrowserSession, supplied: str | None) -> bool:
         return bool(supplied and hmac.compare_digest(session.csrf, supplied))
 
     def _prune(self) -> None:
-        cutoff = time.time() - 7 * 24 * 60 * 60
+        cutoff = time.time() - SESSION_SECONDS
         for token, session in list(self._sessions.items()):
             if session.created_at < cutoff:
                 self._sessions.pop(token, None)

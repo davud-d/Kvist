@@ -104,7 +104,10 @@ def chosen_files(folder: Path, paths: list[str]) -> list[tuple[Path, str]]:
 
     The paths are the ones the agent wrote, relative to the folder or absolute; a path that leaves the folder
     (``..``, a symlink out of it, the home directory with Kvist's credentials) or no longer names a file is left out.
+    A folder that is itself a link gives nothing, as ``prepare`` refuses it.
     """
+    if folder.is_symlink():
+        return []
     root = folder.resolve()
     kept: dict[str, Path] = {}
     for raw in paths:
