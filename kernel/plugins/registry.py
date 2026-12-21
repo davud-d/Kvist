@@ -72,6 +72,9 @@ class CatalogEntry:
     reason: str
     manifest: Manifest | None
     version_dir: Path | None
+    # How the registry got this version ("local", "bundled", "builder"): unlike the manifest's "source",
+    # the package cannot choose it.
+    origin: str = ""
 
     def label(self, language: str) -> str:
         return self.manifest.label(language) if self.manifest else self.id
@@ -115,23 +118,24 @@ class SkillRegistry:
         if not isinstance(version, str) or not isinstance(digest, str):
             return CatalogEntry(skill_id, "", "", False, "no active version (install or activate one)", None, None)
         version_dir = folder / VERSIONS_DIR / version
+        origin = str((pointer.get("installed") or {}).get(version, {}).get("origin") or "")
         try:
             manifest = load_manifest(version_dir)
         except ManifestError as error:
-            return CatalogEntry(skill_id, version, digest, False, f"invalid package: {error}", None, version_dir)
+            return CatalogEntry(skill_id, version, digest, False, f"invalid package: {error}", None, version_dir, origin)
         if manifest.id != skill_id or manifest.version != version:
-            return CatalogEntry(skill_id, version, digest, False, "manifest id/version do not match the folder", manifest, version_dir)
+            return CatalogEntry(skill_id, version, digest, False, "manifest id/version do not match the folder", manifest, version_dir, origin)
         try:
             actual = self._verified_digest(skill_id, version_dir, digest)
         except ManifestError as error:
-            return CatalogEntry(skill_id, version, digest, False, f"invalid package: {error}", manifest, version_dir)
+            return CatalogEntry(skill_id, version, digest, False, f"invalid package: {error}", manifest, version_dir, origin)
         if actual != digest:
             return CatalogEntry(
                 skill_id, version, digest, False,
-                "the installed files changed after installation; reinstall the skill", manifest, version_dir,
+                "the installed files changed after installation; reinstall the skill", manifest, version_dir, origin,
             )
         reason = self.unavailable_reason(manifest)
-        return CatalogEntry(skill_id, version, digest, not reason, reason, manifest, version_dir)
+        return CatalogEntry(skill_id, version, digest, not reason, reason, manifest, version_dir, origin)
 
     def _verified_digest(self, skill_id: str, version_dir: Path, expected: str) -> str:
         """The package's digest, hashing every file only when a file's stat changed since it last matched.

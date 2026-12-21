@@ -920,16 +920,24 @@ class SkillManager:
         return self._agent._state.response_language or "en"
 
 
+_RECORDED_ORIGINS = {
+    "bundled": ("ships with Kvist", "поставляется вместе с Kvist"),
+    "local": ("installed from a folder on this computer", "установлен из папки на этом компьютере"),
+    "builder": ("installed by the agent from the project folder", "установлен агентом из папки проекта"),
+}
+
+
 def approval_text(entry: CatalogEntry, language: str, earlier_digests: list[str]) -> tuple[str, str]:
     """The approval dialog: what the skill is, where it came from, and each permission in plain words."""
     manifest = entry.manifest
     assert manifest is not None
     ru = language == "ru"
-    source = manifest.source.get("origin") or ("неизвестно" if ru else "unknown")
-    if manifest.source.get("url"):
-        source += f" · {manifest.source['url']}"
+    recorded = _RECORDED_ORIGINS.get(entry.origin, ("unknown", "неизвестно"))[ru]
     lines = [f"{manifest.label(language)} {manifest.version} — {manifest.short(language)}",
-             f"{'Источник' if ru else 'Source'}: {source} · {entry.digest[:19]}…"]
+             f"{'Источник' if ru else 'Source'}: {recorded} · {entry.digest[:19]}…"]
+    claimed = " · ".join(manifest.source[key] for key in ("origin", "url", "author") if manifest.source.get(key))
+    if claimed:
+        lines.append(f"{'По словам пакета' if ru else 'The package says'}: {claimed}")
     if earlier_digests:
         lines.append("Это новая версия содержимого: прежнее одобрение к ней не переносится." if ru else
                      "This is new content: an earlier approval does not carry over to it.")

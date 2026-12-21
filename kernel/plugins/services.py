@@ -1266,7 +1266,7 @@ class CoreServices:
         capability = _str(params, "capability", limit=60)
         if capability not in caps.CAPABILITIES:
             raise _bad(f"unknown capability {capability}")
-        reason = redact_text(_str(params, "reason", limit=500))
+        reason = caps.one_line(redact_text(_str(params, "reason", limit=500)))
         scope = {} if params.get("scope") is None else params["scope"]
         try:
             check_scope(capability, scope)
