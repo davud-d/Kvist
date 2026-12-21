@@ -42,6 +42,7 @@ from kernel.agent.task_control import TaskControl
 MAX_ACTIVE_HELPERS = 10
 HELPER_MAX_STEPS = 40
 STOP_WAIT_SECONDS = 15.0
+NOTICE_CHARS = 300
 # How much of a helper call's output reaches the main interface live; the
 # whole output stays in the helper's service session.
 ACTIVITY_LINES = 3
@@ -477,7 +478,7 @@ class HelperManager:
         notice = {"agent_id": helper.agent_id, "event": event, "state": helper.state, "at": time.time()}
         if event in (DONE, FAILED, STOPPED):
             text = helper.result or helper.error
-            notice["summary"] = quote_outside_text(redact_text(text))
+            notice["summary"] = quote_outside_text(redact_text(text))[:NOTICE_CHARS]
         with self._cond:
             self._events.append(notice)
             self._cond.notify_all()
