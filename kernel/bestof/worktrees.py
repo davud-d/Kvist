@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
+from kernel.sandbox.ignore_file import IGNORE_FILE_NAME
 from kernel.sandbox.secret_paths import is_secret_path
 from kernel.sandbox.terminal_git import git_config_keys
 
@@ -618,6 +619,13 @@ def _hide_from_git(bestof_dir: Path) -> None:
         ignore.write_text("*\n", encoding="utf-8")
 
 
+def _copy_ignore_list(workspace: Path, copy_in: Path) -> None:
+    """The snapshot lacks a list git ignores, and an executor without it would work on what the person closed."""
+    source = workspace / IGNORE_FILE_NAME
+    if os.path.lexists(source) and not os.path.lexists(copy_in / IGNORE_FILE_NAME):
+        shutil.copyfile(source, copy_in / IGNORE_FILE_NAME)
+
+
 def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> RunInfo:
     """Snapshot the user's work, give every executor a worktree and branch started from it, and write run.json."""
     _check_id(run_id)
@@ -645,6 +653,7 @@ def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> Run
                 _git(start.repo_root, "worktree", "add", "-b", run.executor_branch(executor_id),
                      str(run.worktree(executor_id)), run.snapshot)
                 executor_workspace(run, executor_id).mkdir(parents=True, exist_ok=True)
+                _copy_ignore_list(Path(workspace), executor_workspace(run, executor_id))
             _write_run(run)
             created = True
         finally:
@@ -695,6 +704,10 @@ def record_result(run: RunInfo, executor_id: str) -> str:
         ))
     branch = run.executor_branch(executor_id)
     _stage_all(worktree, run.repo_root, *_result_pathspecs(run))
+    # The copy of the ignore list is not the executor's work, even once an edit of .gitignore lets git see it.
+    # Not an exclude pathspec: git add fails when one names an ignored file.
+    copied = (run.workspace_rel / IGNORE_FILE_NAME).as_posix()
+    _git(worktree, "reset", "-q", "HEAD", "--", f":(literal){copied}")
     tree = _out(worktree, "write-tree")
     tip = _out(worktree, "rev-parse", "HEAD")
     result = _service_commit(worktree, tree, tip, f"Kvist best-of result of {executor_id}")

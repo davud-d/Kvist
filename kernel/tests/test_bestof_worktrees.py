@@ -1136,3 +1136,23 @@ def test_a_run_file_with_foreign_values_is_refused(repo, change):
     with pytest.raises(BestOfRefused):
         worktrees.load_run(repo, "run1")
     assert worktrees.recover(repo) == []
+
+
+@pytest.mark.parametrize("ignore_file", [".gitignore", ".git/info/exclude"])
+def test_every_executor_gets_the_persons_ignore_list_even_when_git_ignores_it(repo, ignore_file):
+    with (repo / ignore_file).open("a", encoding="utf-8") as handle:
+        handle.write("KVIST-IGNORE.md\n")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+
+    run = worktrees.create_run(repo / "sub", "run1", ["one", "two"])
+
+    for executor_id in ("one", "two"):
+        copy = worktrees.executor_workspace(run, executor_id) / "KVIST-IGNORE.md"
+        assert copy.read_text(encoding="utf-8") == "private.txt\n"
+    finished(run, "one", lambda workspace: (workspace / "new.txt").write_text("x\n", encoding="utf-8"))
+    assert [change.path for change in worktrees.summary(run, "one").files] == ["sub/new.txt"]
+
+    if ignore_file == ".gitignore":  # an executor that stops ignoring the copy does not make it its work
+        finished(run, "two", lambda workspace: (workspace.parent / ignore_file).write_text("", encoding="utf-8"))
+        assert [change.path for change in worktrees.summary(run, "two").files] == [ignore_file]
