@@ -7,7 +7,7 @@ Layout, all under the repository root that contains the workspace::
     .kvist/bestof/<run_id>/<executor_id>/    the executor's worktree, branch kvist/bestof/<run_id>/<executor_id>
 
 Every executor starts from a snapshot commit S (HEAD plus the user's uncommitted and untracked work, without
-``.kvist``) that is built in a temporary index, so the user's index and files are never touched before accept().
+``.kvist`` and untracked secret files) that is built in a temporary index, so the user's index and files are never touched before accept().
 Accepting replays the winner's change S..W on top of the user's *current* HEAD as one new commit and then syncs only
 the files of that change, which keeps the user's other uncommitted edits uncommitted.
 
@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
+from kernel.sandbox.secret_paths import is_secret_path
 from kernel.sandbox.terminal_git import git_config_keys
 
 _logger = logging.getLogger(__name__)
@@ -552,11 +553,23 @@ def _service_commit(cwd: Path, tree: str, parent: str, message: str) -> str:
     return _out(cwd, "commit-tree", tree, "-p", parent, "-m", message, env=_SERVICE_IDENTITY)
 
 
+def _stage_all(cwd: Path, repo_root: Path, *excluded: str, env: dict[str, str] | None = None) -> None:
+    """`git add -A` of everything but Kvist's folder, `excluded` and the person's untracked secret files.
+
+    Staging a file writes it into the repository for good, so a key that was never committed must not be staged:
+    not into the snapshot, and not into a result, where an executor's own file of that name would replace it.
+    """
+    untracked = _paths(_git(repo_root, "ls-files", "--others", "--exclude-standard", "-z").stdout)
+    secrets = [f":(exclude,literal){path}" for path in untracked if is_secret_path(Path(path))]
+    specs = [".", _EXCLUDE_KVIST, *excluded, *secrets]
+    _git(cwd, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=_nul_joined(specs))
+
+
 def _make_snapshot(repo_root: Path, head: str) -> str:
     with tempfile.TemporaryDirectory(prefix="kvist-bestof-") as folder:
         env = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         _git(repo_root, "read-tree", head, env=env)
-        _git(repo_root, "add", "-A", "--", ".", _EXCLUDE_KVIST, env=env)
+        _stage_all(repo_root, repo_root, env=env)
         tree = _out(repo_root, "write-tree", env=env)
     return _service_commit(repo_root, tree, head, "Kvist best-of snapshot")
 
@@ -662,7 +675,7 @@ def record_result(run: RunInfo, executor_id: str) -> str:
             f"The worktree of executor {executor_id} is gone", f"Worktree исполнителя {executor_id} пропал",
         ))
     branch = run.executor_branch(executor_id)
-    _git(worktree, "add", "-A", "--", ".", _EXCLUDE_KVIST, *_result_pathspecs(run))
+    _stage_all(worktree, run.repo_root, *_result_pathspecs(run))
     tree = _out(worktree, "write-tree")
     tip = _out(worktree, "rev-parse", "HEAD")
     result = _service_commit(worktree, tree, tip, f"Kvist best-of result of {executor_id}")

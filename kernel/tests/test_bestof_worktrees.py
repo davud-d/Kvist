@@ -1080,3 +1080,41 @@ def test_a_repository_whose_config_cannot_be_located_is_refused(tmp_path):
         worktrees._refuse_repository_helpers(tmp_path, ("add",))
 
     assert_bilingual(str(refused.value))
+
+
+# ------------------------------------------------------------------ what a run must not take or trust
+
+def test_untracked_secret_files_stay_out_of_every_commit_and_accept_leaves_them_alone(repo):
+    (repo / "keys").mkdir()
+    secrets = {".env": "PLACEHOLDER=env\n", "keys/id_rsa": "placeholder key\n"}
+    for name, text in secrets.items():
+        (repo / name).write_text(text, encoding="utf-8")
+    (repo / "note.txt").write_text("untracked work\n", encoding="utf-8")
+
+    run = worktrees.create_run(repo, "run1", ["one", "two"])
+
+    def edit(workspace: Path) -> None:
+        assert (workspace / "note.txt").is_file()
+        assert not (workspace / ".env").exists() and not (workspace / "keys" / "id_rsa").exists()
+        replace_line(workspace / "a.txt", 1, "changed")
+        (workspace / ".env").write_text("written by the executor\n", encoding="utf-8")
+
+    finished(run, "one", edit)
+
+    in_commits = git(repo, "log", "--branches", "--name-only", "--format=")
+    assert ".env" not in in_commits and "id_rsa" not in in_commits and "note.txt" in in_commits
+    assert [change.path for change in worktrees.summary(run, "one").files] == ["a.txt"]
+    assert ".env" not in worktrees.full_diff(run, "one")
+    accepted = worktrees.accept(run, "one", "take one")
+    assert accepted.accepted and not accepted.conflict_paths
+    assert {name: (repo / name).read_text(encoding="utf-8") for name in secrets} == secrets
+    assert "?? .env" in git(repo, "status", "--porcelain")
+
+
+def test_discard_leaves_untracked_secret_files_alone(repo):
+    (repo / ".env").write_text("PLACEHOLDER=env\n", encoding="utf-8")
+    run = worktrees.create_run(repo, "run1", ["one"])
+
+    worktrees.discard(run)
+
+    assert (repo / ".env").read_text(encoding="utf-8") == "PLACEHOLDER=env\n"
