@@ -626,11 +626,14 @@ class _SafeChild:
 
     def __enter__(self) -> _SafeChild:
         if not _HAS_DIR_FD:
+            # Checked before mkdir too: a linked folder must not get even an empty directory made outside.
+            self._require_unlinked_parent()
             if self._create_parents:
                 self._parent_path.mkdir(parents=True, exist_ok=True)
             elif not self._parent_path.is_dir():
                 # As where the folders are opened one by one: the caller decides whether to make them again.
                 raise JournalPathBindingError(self.relative_path)
+            self._require_unlinked_parent()
             return self
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         root = os.open(self.workspace, flags)
@@ -650,6 +653,12 @@ class _SafeChild:
             raise JournalPathBindingError(self.relative_path)
         self.dir_fd = fd
         return self
+
+    def _require_unlinked_parent(self) -> None:
+        """Without descriptor-relative calls: no folder on the way may have become a link or a junction."""
+        expected = self.workspace.resolve().joinpath(*Path(self.relative_path).parts[:-1])
+        if self._parent_path.resolve() != expected:
+            raise JournalPathBindingError(self.relative_path, "symbolic link")
 
     def __exit__(self, *exc: object) -> None:
         if self.dir_fd is not None:
@@ -707,8 +716,8 @@ class _SafeChild:
         if existing is not None:
             self._reject_unsafe(existing)
         mode = stat.S_IMODE(existing.st_mode) if existing is not None else 0o644
-        temp_name = f".{self.name}.{os.getpid()}.revert.tmp"
         if _HAS_DIR_FD:
+            temp_name = f".{self.name}.{os.getpid()}.revert.tmp"
             fd = os.open(
                 temp_name,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -733,13 +742,15 @@ class _SafeChild:
                     except OSError:
                         pass
             return
-        target = self._parent_path / self.name
-        tmp = self._parent_path / temp_name
-        tmp.write_bytes(encoded)
+        # mkstemp: an unpredictable name opened exclusively, so nothing planted there is written through.
+        descriptor, temp = tempfile.mkstemp(prefix=f".{self.name}.", suffix=".revert.tmp", dir=self._parent_path)
         try:
-            os.replace(tmp, target)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(encoded)
+            os.chmod(temp, mode)
+            os.replace(temp, self._parent_path / self.name)
         except OSError:
-            tmp.unlink(missing_ok=True)
+            Path(temp).unlink(missing_ok=True)
             raise
 
     def unlink(self) -> None:
