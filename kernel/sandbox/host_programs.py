@@ -35,13 +35,18 @@ def protect_workspace(workspace: Path) -> None:
     _workspaces.add(Path(workspace).resolve())
 
 
-def answer_processor_without_uname() -> None:
-    """Keep ``platform.platform()`` from starting ``uname -p``, found through PATH.
+def keep_platform_from_starting_programs() -> None:
+    """Keep ``platform.platform()`` from starting ``uname -p`` and ``file``, both found through PATH.
 
-    The provider SDKs call it for their request headers, so the answer is put where
-    ``platform`` caches it; nothing here depends on the processor's name.
+    The provider SDKs call it for their request headers. ``file`` only runs off Linux and Windows
+    (macOS, the BSDs) and nothing here depends on either answer. A Python whose ``platform`` has no
+    such names is left as it is.
     """
-    vars(platform.uname()).setdefault("processor", "")
+    facts = platform.uname()
+    if hasattr(facts, "__dict__"):
+        vars(facts).setdefault("processor", "")  # where ``platform`` caches it
+    if hasattr(platform, "_syscmd_file"):
+        platform._syscmd_file = lambda target, default="": default
 
 
 def host_search_path(workspace: str | Path | None = None) -> str:

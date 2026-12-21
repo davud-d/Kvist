@@ -43,7 +43,10 @@ _PROJECT_MARKERS = (
 ### SYSTEM CONTEXT
 
 # distro's functions would start lsb_release and uname, found through PATH; the release files say enough.
-distro.distro._distro = distro.LinuxDistribution(include_lsb=False, include_uname=False)
+# Releases before 1.7 are a single module; one without the name keeps its own way.
+_distro_module = getattr(distro, "distro", distro)
+if hasattr(_distro_module, "_distro"):
+    _distro_module._distro = distro.LinuxDistribution(include_lsb=False, include_uname=False)
 
 
 def _timezone_name(local: datetime) -> str:
