@@ -88,7 +88,7 @@ h = "1.0\\nMARKER-FROM-REPO"
 
 def test_a_crafted_version_is_refused_quickly(tmp_path):
     crafted = ["1" + "   1" * count + " x" for count in (10, 12, 14, 24)]
-    crafted += ["1" + "\t \t1" * 24 + "x", "1" + " = 1" * 24 + "x", "1" + " ,  1" * 19 + " x", ">" + " " * 90 + "x"]
+    crafted += ["1" + "\t \t1" * 24 + " x", "1" + " = 1" * 24 + " x", "1" + " ,  1" * 19 + " x", ">" + " " * 90 + "x"]
     for version in crafted:
         (tmp_path / "pyproject.toml").write_text(
             f"[tool.poetry.dependencies]\na = {json.dumps(version)}\n", encoding="utf-8"
