@@ -1726,7 +1726,9 @@ def input_before_deadline(prompt: str, timeout: float | None) -> str:
     """``input()`` that raises ``ApprovalTimedOut`` when nothing is typed for ``timeout`` seconds."""
     if timeout is None:
         return input(prompt)
-    # The clock lives on the line above the prompt, so redrawing it never touches what is being typed.
+    from rich.cells import cell_len
+
+    # The clock lives above the prompt, so redrawing it never touches what is being typed.
     end = time.monotonic() + timeout
     sys.stdout.write(f"{deadline_text(timeout)}\n{prompt}")
     sys.stdout.flush()
@@ -1737,7 +1739,10 @@ def input_before_deadline(prompt: str, timeout: float | None) -> str:
             raise ApprovalTimedOut(f"no answer in {int(timeout)} s")
         if _stdin_ready(min(1.0, left)):
             break
-        sys.stdout.write(f"\x1b7\x1b[1A\r\x1b[2K{deadline_text(left)}\x1b8")
+        # A question or a clock wider than the window takes several rows; the clock starts above all of them.
+        columns = shutil.get_terminal_size().columns
+        up = sum(math.ceil(cell_len(line) / columns) or 1 for line in (*prompt.split("\n"), _CLOCK_SAMPLE))
+        sys.stdout.write(f"\x1b7\x1b[{up}A\r\x1b[2K{deadline_text(left)}\x1b8")
         sys.stdout.flush()
     line = sys.stdin.readline()
     if not line:
@@ -1745,10 +1750,15 @@ def input_before_deadline(prompt: str, timeout: float | None) -> str:
     return line.rstrip("\r\n")
 
 
+_CLOCK_WORDS = "no answer counts as no / без ответа будет «нет»"
+# As wide as any clock line of a question, for counting the rows it takes.
+_CLOCK_SAMPLE = f"⏱ 0:00 · {_CLOCK_WORDS}"
+
+
 def deadline_text(left: float) -> str:
     """The countdown line of a question with a deadline; the last 3 seconds are bold red."""
     seconds = max(0, math.ceil(left))
-    text = f"⏱ {seconds // 60}:{seconds % 60:02d} · no answer counts as no / без ответа будет «нет»"
+    text = f"⏱ {seconds // 60}:{seconds % 60:02d} · {_CLOCK_WORDS}"
     return f"\x1b[1;31m{text}\x1b[0m" if seconds <= 3 else f"\x1b[2m{text}\x1b[0m"
 
 
@@ -1773,12 +1783,18 @@ def cut_text(console, text, width: int, rows: int):
 
     from kernel.protocol.unified_diff import cut_rows
 
-    kept, dropped = cut_rows(list(text.wrap(console, width, overflow="fold")), rows)
-    if not dropped:
+    lines = list(text.wrap(console, width, overflow="fold"))
+    if len(lines) <= rows:
         return text, False
+
+    def mark(hidden: int):
+        return Text(f"… {hidden} more characters not shown, f = all / не показано: {hidden}, f — всё", style="bold red")
+
+    # In a narrow window the mark takes more than the one row cut_rows leaves for it.
+    spare = len(mark(len(text.plain)).wrap(console, width)) - 1
+    kept, _ = cut_rows(lines, max(2, rows - spare), more=True)
     hidden = len(text.plain) - sum(len(line.plain) for line in kept)
-    mark = f"\n… {hidden} more characters not shown / ещё не показано знаков: {hidden}"
-    return Text.assemble(Text("\n").join(kept), (mark, "bold red")), True
+    return Text("\n").join([*kept, mark(hidden)]), True
 
 
 def _fit_body(console, text, width: int, room: int):
@@ -1800,10 +1816,11 @@ def ask_in_window(console, show: Callable[[bool], bool], prompt: str, ask: Calla
     """Ask under a panel on the alternate screen, which has no scrollback, so the panel must fit it.
 
     ``show(fit)`` prints the panel and says whether it left anything out; then ``f`` prints the whole.
+    The panel says so beside its count: the question itself stays as short as it is.
     """
     with _alt_screen(console):
         cut = show(True)
-        answer = ask(f"{prompt} (f = show it whole / показать целиком): " if cut else f"{prompt}: ")
+        answer = ask(f"{prompt}: ")
     if cut and answer == "f":
         # On the main screen, which scrolls.
         show(False)
@@ -1837,8 +1854,8 @@ def request_user_answer(title: str, body: str, prompt: str, timeout: float | Non
             content = confirmation_renderable(body, console.width - 6, fit=fit)
             cut = False
             if fit and isinstance(content, Text):
-                # The frame, the deadline and the question with its hint need their rows.
-                question = Text(f"{prompt} (f = show it whole / показать целиком): ")
+                # The frame, the deadline and the question need their rows.
+                question = Text(f"{prompt}: ")
                 room = console.height - FRAME_ROWS - len(question.wrap(console, console.width))
                 content, cut = _fit_body(console, content, console.width - 6, max(2, room))
             console.print(
