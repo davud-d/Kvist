@@ -42,6 +42,9 @@ _PROJECT_MARKERS = (
 
 ### SYSTEM CONTEXT
 
+# distro's functions would start lsb_release and uname, found through PATH; the release files say enough.
+distro.distro._distro = distro.LinuxDistribution(include_lsb=False, include_uname=False)
+
 
 def _timezone_name(local: datetime) -> str:
     """The IANA name (Europe/Berlin) where the system states it, else the bare abbreviation."""
@@ -88,7 +91,8 @@ def current_os_context():
     if platform.system().lower() == "linux":
         # get distribution name
         try:
-            return f"{distro.name()} {distro.version()}"
+            # A rolling distribution has no VERSION_ID; its BUILD_ID is what lsb_release reported.
+            return f"{distro.name()} {distro.version() or distro.os_release_attr('build_id')}".strip()
         except:
             return "Linux: distribution name unavailable"
 

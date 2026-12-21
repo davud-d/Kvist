@@ -8,6 +8,7 @@ command left there. Imported before the core by the native fast paths, so it sta
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 from pathlib import Path
 
@@ -32,6 +33,15 @@ def user_home() -> Path | None:
 def protect_workspace(workspace: Path) -> None:
     """Remember a folder sandboxed commands write; no host program is taken from it from now on."""
     _workspaces.add(Path(workspace).resolve())
+
+
+def answer_processor_without_uname() -> None:
+    """Keep ``platform.platform()`` from starting ``uname -p``, found through PATH.
+
+    The provider SDKs call it for their request headers, so the answer is put where
+    ``platform`` caches it; nothing here depends on the processor's name.
+    """
+    vars(platform.uname()).setdefault("processor", "")
 
 
 def host_search_path(workspace: str | Path | None = None) -> str:

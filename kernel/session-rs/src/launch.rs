@@ -166,8 +166,8 @@ fn is_executable_file(path: &Path) -> bool {
 /// workspace, which sandboxed commands can write. A workspace holding the home folder is not filtered.
 fn which(name: &str, workspace: &Path) -> Option<PathBuf> {
     let search = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
-    let home = crate::config::expand_user(Path::new("~"));
-    let open = fs::canonicalize(&home).unwrap_or(home).starts_with(workspace);
+    let home = crate::sys::account_home().map(|home| fs::canonicalize(&home).unwrap_or(home));
+    let open = home.is_some_and(|home| home.starts_with(workspace));
     let outside = |path: &Path| open || !fs::canonicalize(path).is_ok_and(|real| real.starts_with(workspace));
     std::env::split_paths(&search)
         .filter(|folder| open || (folder.is_absolute() && !folder.starts_with(workspace) && outside(folder)))
