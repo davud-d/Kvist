@@ -3,9 +3,9 @@
 
 import { account, onAccount as subscribe } from "./account.js";
 import { fill, h, icon } from "./dom.js";
-import { dayBucket, duration, share } from "./format.js";
+import { dayBucket, share, workTime } from "./format.js";
 import { t } from "./i18n.js";
-import { listItem } from "./rules.js";
+import { leftSeconds, listItem } from "./rules.js";
 
 const DAYS = ["today", "yesterday", "week", "older"];
 
@@ -83,12 +83,14 @@ export function createDrawer({ onNew, onSession, onProject, onAddProject, onAcco
       } }, t(label))));
     fill(list, items.length || tab === "projects" ? (tab === "days" ? byDays(items) : byProjects(items)) : h("p", { class: "dim pad" }, t("no sessions yet")));
     const sub = account.sub;
-    const left = sub && sub.status !== "none" && !sub.unmetered ? Math.max(0, sub.balance_seconds) : null;
+    // The strip says what the account says: work time, not the wallet's seconds (a model's rate makes them differ).
+    const work = leftSeconds(sub);
+    const left = work === null ? null : Math.max(0, sub.balance_seconds);
     fill(foot,
       h("span", { class: "avatar" }, (account.me?.login ?? "?").slice(0, 1).toUpperCase()),
       h("span", { class: "foot-main" },
         h("span", { class: "foot-name" }, account.me?.name || account.me?.login || ""),
-        h("small", { class: "dim" }, !sub || sub.status === "none" ? t("no plan") : left === null ? t("unmetered") : `${duration(left)} ${t("left")}`),
+        h("small", { class: "dim" }, !sub || sub.status === "none" ? t("no plan") : work === null ? t("unmetered") : workTime(work)),
         left === null ? null : h("span", { class: "meter thin" }, h("i", { style: { width: `${share(left, sub.plan_seconds + (sub.purchased_seconds ?? 0)) * 100}%` } }))),
       icon("chevron-right", 18));
   }

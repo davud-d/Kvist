@@ -1,7 +1,7 @@
 // The app's one screen: a bar, the conversation (or the start of a new one), a dock with the composer, and the
 // drawer. It decides what the rest do: open a session, send a message, pause, and which sheet a problem needs.
 
-import { account, changed, defaultProject, onAccount, refresh } from "./account.js";
+import { account, changed, currentModel, defaultProject, onAccount, refresh } from "./account.js";
 import { api, post } from "./api.js";
 import { createChat } from "./chat.js";
 import { setPictureTask } from "./web/pictures.js";
@@ -9,7 +9,7 @@ import { createComposer } from "./composer.js";
 import { dialogFor } from "./dialogs.js";
 import { fill, h, icon } from "./dom.js";
 import { createDrawer } from "./drawer.js";
-import { addPending, createFeed, dropPending, working } from "./feed.js";
+import { addPending, createFeed, dropPending, madeThisTurn, working } from "./feed.js";
 import { flyHomeAway, flyMessage } from "./flight.js";
 import { createStatus } from "./status.js";
 import { providerMark } from "./mark.js";
@@ -17,12 +17,13 @@ import { openModelMenu, pickedLabel } from "./modelmenu.js";
 import { effortOf, effortWord, openDial } from "./dial.js";
 import { imageGoal } from "./attachments.js";
 import { openPopover } from "./popover.js";
-import { duration, titleOf, workSeconds, workTime } from "./format.js";
+import { duration, madeNames, titleOf, workSeconds, workTime, workedSeconds, wholeMinutes } from "./format.js";
 import { homeView } from "./home.js";
 import { lang, t } from "./i18n.js";
 import { mountHints } from "./hints.js";
 import * as native from "./native.js";
-import { banner, cannotRun, machineState, WORKING } from "./rules.js";
+import { banner, cannotRun, machineState, mayJoke, resumeWay, timeUpDue, timeUpKey, WORKING } from "./rules.js";
+import { reportStep, starterLabel } from "./funnel.js";
 import { openSheet, toast } from "./sheet.js";
 import { openStream } from "./session.js";
 import { accountSheet } from "./sheets/account.js";
@@ -45,11 +46,13 @@ const MAKING = "making";
 // In a store app the plans are not on offer, so "pick a plan" would point nowhere.
 // A time-up sheet opens once for each pause that ran out of time, not on every repaint (and not again after a reload).
 const TIMEUP_SEEN = "kvist.timeup.seen";
+// The notice that the server moved the built-in model to the default one is said once for each move.
+const SWITCH_SEEN = "kvist.switched.seen";
 const STORE_TEXT = { "banner no plan": "banner no plan store", "banner no hours": "banner no hours store" };
 
 /** What a problem sending needs from the person: the sheet that fixes it. */
 function fixFor(code, task) {
-  if (code === "no_hours") return () => timeUpSheet(task);
+  if (code === "no_hours" || code === "hours_exhausted") return () => timeUpSheet(task);
   if (code === "no_subscription") return native.storeBuild() ? null : plansSheet;
   if (code === "no_key" || code === "chatgpt_login") return () => keySheet();
   return null;
@@ -63,14 +66,16 @@ export function startShell(root, { go, onAuth }) {
   const homeEl = h("div", { class: "home-wrap" });
 
   const chips = h("div", { class: "chips" });
-  const hints = (field) => mountHints(field, {
+  const hints = (field) => speakOnceThereAreTasks(mountHints(field, {
     account: () => ({ tasks: account.tasks, sub: account.sub, createdAt: account.me?.created_at }),
     language: () => lang.current,
     // In the middle of the screen, where the question stands, not in the box at the bottom.
     target: () => homeEl.querySelector(".home h1"),
     prop: "textContent",
     rows: 2,
-  });
+  }));
+  // Until the first task the start screen keeps its plain question (the changing lines are for people who have tasks).
+  const speakOnceThereAreTasks = (lines) => ({ ...lines, start: () => mayJoke(account) && lines.start() });
   let catalog;
   const mentions = () => view.feed?.mentions ?? (catalog ??= api("/api/commands")
     .then(data => data.manifest?.mentions ?? []).catch(error => { console.warn(error.message); return []; }));
@@ -160,7 +165,7 @@ export function startShell(root, { go, onAuth }) {
   }
 
   function paintBanner() {
-    const found = banner({ account, task: view.task, link: link() });
+    const found = banner({ account, task: view.task, link: link(), seen: JSON.parse(localStorage.getItem(SWITCH_SEEN) ?? "[]") });
     const appears = found && !bannerEl.firstElementChild;
     if (!found) {
       sink(bannerEl.firstElementChild, dock);
@@ -168,10 +173,11 @@ export function startShell(root, { go, onAuth }) {
     }
     // A store app says what is missing and stops there: no plans to open, no hint to buy elsewhere.
     const store = native.storeBuild() && found.action === "plans";
-    const action = found.action === "plans" ? (store ? null : found.id === "hours" ? () => timeUpSheet(view.task) : plansSheet) : found.action === "key" ? () => keySheet() : null;
+    const action = found.action === "plans" ? (store ? null : found.id === "hours" ? () => timeUpSheet(view.task) : plansSheet)
+      : found.action === "key" ? () => keySheet() : found.action === "dismiss" ? () => dismissSwitched(found.seenKey) : null;
     fill(bannerEl, h("div", { class: `banner ${found.level}` },
-      h("span", {}, t(store ? STORE_TEXT[found.text] ?? found.text : found.text, found.params.seconds === undefined ? {} : { left: workTime(found.params.seconds) })),
-      action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.id === "low" ? "extend" : found.action === "plans" ? "see plans" : "add key")) : null));
+      h("span", {}, t(store ? STORE_TEXT[found.text] ?? found.text : found.text, found.params.seconds === undefined ? found.params : { left: workTime(found.params.seconds) })),
+      action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.id === "low" ? "extend" : found.action === "plans" ? "see plans" : found.action === "dismiss" ? "got it" : "add key")) : null));
     if (appears) arrive(bannerEl.firstElementChild, "translateY(8px)");
     return undefined;
   }
@@ -204,7 +210,6 @@ export function startShell(root, { go, onAuth }) {
     paintDone(dialog);
   }
 
-  const baseName = (path) => path.split("/").pop();
   const ESTIMATES = [["10m", "est 10m"], ["1h", "est 1h"], ["4h", "est 4h"], ["unknown", "est unknown"]];
 
   /** Under a finished task: what it made, how long Kvist worked, how much work is left. Real numbers only. */
@@ -212,11 +217,14 @@ export function startShell(root, { go, onAuth }) {
     const task = view.task;
     const shows = view.kind === "session" && task?.status === "done" && !dialog;
     if (!shows) return fill(doneEl);
-    const made = [...(view.feed?.made ?? [])].map(baseName);
-    const names = made.length > 2 ? t("files and more", { list: made.slice(0, 2).join(", "), n: made.length - 2 }) : made.join(", ");
-    const left = account.sub?.unmetered ? "" : t("left of work", { left: workTime(workSeconds(account.sub)) });
+    const { list, more } = madeNames(view.feed ? madeThisTurn(view.feed) : []);
+    const names = more ? t("files and more", { list: list.join(", "), n: more }) : list.join(", ");
+    // In work time (the wallet's seconds over the model's rate), and not at all while it is under a minute: "0 min" says nothing.
+    const worked = workedSeconds(task, account.sub);
+    const remaining = workSeconds(account.sub);
+    const left = account.sub?.unmetered || remaining <= 0 ? "" : t("left of work", { left: workTime(remaining) });
     const sentence = [t(names ? "done files" : "done plain", { files: names }),
-      task.used_seconds > 0 ? t("kvist worked", { time: duration(task.used_seconds) }) : "", left].filter(Boolean).join(" ");
+      wholeMinutes(worked) > 0 ? t("kvist worked", { time: duration(worked) }) : "", left].filter(Boolean).join(" ");
     // Asked after the third finished task, once for each, and only where the server keeps the answer.
     const finished = account.tasks.filter((item) => item.status === "done").length;
     const asks = finished >= 3 && task.human_estimate === "";
@@ -237,13 +245,33 @@ export function startShell(root, { go, onAuth }) {
   }
 
   /** The time ran out under a task: the sheet comes up by itself, once for this pause. */
-  function sayTimeUp(task) {
-    if (task?.status !== "paused" || task.reason !== "hours_exhausted" || cannotRun(account) !== "no_hours") return;
-    const key = `${task.id}:${task.paused_at ?? task.finished_at ?? task.started_at ?? ""}`;
-    const seen = JSON.parse(localStorage.getItem(TIMEUP_SEEN) ?? "[]");
-    if (seen.includes(key)) return;
-    localStorage.setItem(TIMEUP_SEEN, JSON.stringify([...seen, key].slice(-50)));
-    if (!native.storeBuild()) timeUpSheet(task);
+  const checkingTimeUp = new Set();
+  async function sayTimeUp(task) {
+    const key = timeUpKey(task);
+    if (!key || checkingTimeUp.has(key)) return;
+    checkingTimeUp.add(key);
+    try {
+      const seen = JSON.parse(localStorage.getItem(TIMEUP_SEEN) ?? "[]");
+      if (!await timeUpDue(task, account, () => refresh("sub"), seen)) return;
+      localStorage.setItem(TIMEUP_SEEN, JSON.stringify([...seen, key].slice(-50)));
+      if (!native.storeBuild()) timeUpSheet(task);
+    } catch (error) {
+      console.warn(error.message);
+    } finally {
+      checkingTimeUp.delete(key);
+    }
+  }
+
+  async function dismissSwitched(id) {
+    const seen = JSON.parse(localStorage.getItem(SWITCH_SEEN) ?? "[]");
+    localStorage.setItem(SWITCH_SEEN, JSON.stringify([...seen, id].slice(-20)));
+    paintBanner();
+    // The server keeps the notice until it is told it was seen, so it does not come back on another phone.
+    try {
+      account.key = await post("/api/model/switch-seen");
+    } catch (error) {
+      console.warn("switch-seen", error.message);
+    }
   }
 
   function paint() {
@@ -281,10 +309,11 @@ export function startShell(root, { go, onAuth }) {
   /** The start screen: the question, and while the person has no task yet, first tasks to start from. */
   function paintHome() {
     if (view.kind !== "new") return;
-    homeEl.replaceChildren(homeView({ starters: account.tasks.length === 0, files: composer.attachments.files.length > 0, onPick: pickStarter }));
+    homeEl.replaceChildren(homeView({ starters: account.tasks.length === 0, vision: currentModel()?.vision === true, files: composer.attachments.files.length > 0, onPick: pickStarter }));
   }
 
-  function pickStarter(line, role) {
+  function pickStarter(line, role, index) {
+    reportStep("starter_used", starterLabel(role, index));
     composer.insert(line[lang.current] ?? line.en);
     if (line.photo) composer.attachments.pickPhoto();
     paintHome();
@@ -414,7 +443,7 @@ export function startShell(root, { go, onAuth }) {
 
   function sendFailed(error) {
     if (error.status === 401) onAuth();
-    else if (!guide(error.code)) toast(error.localized || t("send failed"), "error");
+    else if (!guide(error.code)) toast(error.code === "no_model_for_remote" ? t("no model for remote") : error.localized || t("send failed"), "error");
   }
 
   /** The message is in the conversation at once, and flies there from the box. */
@@ -550,11 +579,14 @@ export function startShell(root, { go, onAuth }) {
         task.status === "paused"
           ? h("button", { class: "row", type: "button", onclick: async () => {
             close();
+            // While the time is out the server would answer 402: offer the way to pay instead of a button that fails.
+            if (resumeWay(task, account) === "pay") return timeUpSheet(task);
             try {
               await post(`/api/tasks/${task.id}/resume`);
             } catch (error) {
-              toast(error.localized, "error");
+              if (!guide(error.code)) toast(error.localized, "error");
             }
+            return undefined;
           } }, icon("play", 20), h("span", { class: "row-main" }, t("continue")))
           : null,
         h("button", { class: "row", type: "button", onclick: async () => {

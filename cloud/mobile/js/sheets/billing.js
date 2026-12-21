@@ -7,6 +7,7 @@ import { h, icon } from "../dom.js";
 import { duration, money, titleOf, workSeconds, workTime } from "../format.js";
 import { lang, t } from "../i18n.js";
 import * as native from "../native.js";
+import { paywallReason, reportStep } from "../funnel.js";
 import { paymentPicker } from "../paymentpicker.js";
 import { firstPaid, paymentProblem } from "../rules.js";
 import { openSheet, toast } from "../sheet.js";
@@ -300,6 +301,7 @@ export function timeUpSheet(task) {
   const plan = firstPaid(account.billing?.plans ?? []);
   const summary = account.sub?.trial_summary;
   const saved = account.me?.estimated_saved_seconds ?? 0;
+  reportStep("paywall_shown", paywallReason(account.sub));
   openSheet({
     title: t(trialing ? "time up trial" : "time up"),
     variant: "tall",

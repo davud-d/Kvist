@@ -80,12 +80,21 @@ function plate(h, id) {
     ...(logos ? logos.map(icon) : [h("b", {}, mark[id] || "QR")]));
 }
 
-/** The country to open on: the one the server guessed from the account's region when it has ways to pay, else the first that has. */
+const CRYPTO = 13;
+const priced = (config, plan, country) => offers(config, plan, country).filter(option => option.price);
+
+/** The way to open on: the country's first ordinary way to pay; crypto only when it is the one there is. */
+export const mainOffer = (options) => options.find(option => option.id !== CRYPTO) ?? options[0];
+
+/**
+ * The country to open on: the one the server guessed from the account's region when it has an ordinary way to pay, else the
+ * first that has; a country with only crypto comes last.
+ */
 export function startCountry(config, plan) {
-  const has = (code) => offers(config, plan, code).some(option => option.price);
-  const suggested = config.suggested_country;
-  if (suggested && has(suggested)) return suggested;
-  return ["KG", "RU", "OTHER"].find(has) ?? "KG";
+  const ordinary = (code) => priced(config, plan, code).some(option => option.id !== CRYPTO);
+  const any = (code) => priced(config, plan, code).length > 0;
+  const order = [config.suggested_country, "KG", "RU", "OTHER"].filter(Boolean);
+  return order.find(ordinary) ?? order.find(any) ?? "KG";
 }
 
 export function paymentPicker(h, config, plan, language, change) {
@@ -98,19 +107,19 @@ export function paymentPicker(h, config, plan, language, change) {
   }
   function show(country) {
     for (const button of countries.children) button.setAttribute("aria-pressed", String(button.dataset.country === country));
-    const options = offers(config, plan, country);
+    // A way the server does not offer here is not shown at all.
+    const options = priced(config, plan, country);
     tiles.replaceChildren(...options.map(option => {
-      const { id, price } = option;
-      return h("button", { class: "pay-tile", type: "button", "data-method": id, disabled: !price, onclick: () => choose(option) },
-        plate(h, id), h("span", {}, labels[id][0]),
-        h("small", {}, price ? labels[id][1] : labels.unavailable));
+      const { id } = option;
+      return h("button", { class: "pay-tile", type: "button", "data-method": id, onclick: () => choose(option) },
+        plate(h, id), h("span", {}, labels[id][0]), h("small", {}, labels[id][1]));
     }));
-    choose(options.find(option => option.price));
+    choose(mainOffer(options));
   }
   const codes = ["KG", "RU", "OTHER"];
   for (const code of codes) {
     countries.append(h("button", { type: "button", "data-country": code, title: labels[code], "aria-label": labels[code],
-      disabled: !offers(config, plan, code).length, onclick: () => show(code) }, code === "OTHER" ? labels.OTHER : [flag(code), code]));
+      disabled: !priced(config, plan, code).length, onclick: () => show(code) }, code === "OTHER" ? labels.OTHER : [flag(code), labels[code]]));
   }
   show(startCountry(config, plan));
   return h("div", { class: "pay-picker" }, h("div", { class: "pay-toolbar" }, labels.method, countries), tiles);
