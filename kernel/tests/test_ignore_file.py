@@ -513,9 +513,10 @@ def test_a_nested_projects_kvist_folder_is_closed_and_masked(tmp_path, monkeypat
 
 
 @requires_posix
-@pytest.mark.parametrize("original", [".env", "vault/deep.txt", "private/notes.txt"])
+@pytest.mark.parametrize("original", [".env", "prod.env", "vault/deep.txt", "private/notes.txt"])
 def test_a_second_name_of_a_closed_file_is_closed(workspace, original):
     (workspace / ".env").write_text("PLACEHOLDER\n", encoding="utf-8")
+    (workspace / "prod.env").write_text("PLACEHOLDER\n", encoding="utf-8")
     load_ignore_list(workspace)
     if original == "private/notes.txt":
         # Saved again after the list was read: another inode than the list remembers.

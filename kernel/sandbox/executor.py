@@ -1011,7 +1011,7 @@ class SafeExecutor:
         # Another name of an env file or of a file the person closed is that file.
         for alias in aliases:
             alias_name = alias.relative_to(self.workspace)
-            if is_env_name(alias.name) or self._closed_by_list(alias_name.as_posix()):
+            if self._is_env_file_path(alias.name) or self._closed_by_list(alias_name.as_posix()):
                 raise ExecutorError(
                     f"Access denied: '{name}' is a hard link of a file that is closed to Kvist ({alias_name})"
                 )
