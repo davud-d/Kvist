@@ -164,7 +164,36 @@ FIELDS = [
     *[("POST", "/gateway/search", {"query": "kvist"}, k) for k in ("query", "top_k", "freshness")],
     *[("POST", "/gateway/mail/search", {"query": "kvist"}, k) for k in ("query", "page_token")],
     ("POST", "/gateway/mail/thread", {"thread_id": "f1"}, "thread_id"),
+    ("POST", "/api/admin/users/1/parallel", {"max_parallel": 2}, "max_parallel"),
+    *[("PUT", "/api/admin/vendors", {"vendor": "deepseek", "key": "test-key-12345678"}, k) for k in ("vendor", "key")],
+    ("PUT", "/api/admin/vendors/all", {"keys": {}}, "keys"),
+    ("POST", "/api/admin/vendors/check", {"vendor": "deepseek"}, "vendor"),
+    *[("POST", "/api/finik/checkout", {"plan": "start"}, k) for k in ("plan", "mobile")],
+    ("POST", "/api/sdk-keys", {"name": "safe"}, "name"),
 ]
+
+# What the validators of these fields must refuse, beyond the injection strings.
+REFUSED = [
+    *[("POST", "/api/admin/users/1/parallel", {}, "max_parallel", v) for v in (0, -1, 1001, "many")],
+    *[("PUT", "/api/admin/vendors", {"key": "test-key-12345678"}, "vendor", v) for v in ("nope", "x" * 41)],
+    *[("PUT", "/api/admin/vendors", {"vendor": "deepseek"}, "key", v)
+      for v in ("short", "k" * 501, "test key with spaces", "test-key-\u00e9-12345678")],
+    *[("PUT", "/api/admin/vendors/all", {}, "keys", v)
+      for v in ({"nope": "test-key-12345678"}, {"deepseek": "short"}, {f"v{i}": "" for i in range(65)})],
+    ("POST", "/api/admin/vendors/check", {}, "vendor", "nope"),
+    ("POST", "/api/finik/checkout", {}, "plan", "trial"),
+    ("POST", "/api/finik/checkout", {"plan": "start"}, "mobile", "maybe"),
+    *[("POST", "/api/sdk-keys", {}, "name", v) for v in ("", "x" * 61)],
+]
+
+
+@pytest.mark.parametrize("method,path,body,field,value", REFUSED,
+                         ids=[f"{p}:{f}:{i}" for i, (_, p, _, f, _) in enumerate(REFUSED)])
+def test_values_outside_a_fields_range_are_refused(client_factory, method, path, body, field, value):
+    client = client_factory(AUTH_DEV_LOGIN="true", ADMIN_GITHUB_LOGINS="dev")
+    dev_login(client)
+    response = client.request(method, path, json=body | {field: value})
+    assert response.status_code in {400, 404, 422}, response.text
 
 
 @pytest.mark.parametrize("attack", [SQL, XSS], ids=["sql", "xss"])
