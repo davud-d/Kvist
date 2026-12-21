@@ -497,20 +497,22 @@ function mountPrompt(request: InputRequest, extra: { onMode?: (mode: "accept_edi
   return { app, answers, out: () => plain(app.lastFrame()) }
 }
 
-test("a command's permission dialog: rule, title, description, the command between dashed rules, options, hint", () => {
-  const { app, out } = mountPrompt(commandRequest(), { description: "Run app.py" })
+test("a command's permission dialog: rule, title, reason, the agent's note, the command between dashed rules, options, hint", () => {
+  const request = commandRequest({ body: "", subject: { kind: "command", command: "python3 app.py", reason: "needs approval" } })
+  const { app, out } = mountPrompt(request, { description: "Run app.py" })
   const rows = out().split("\n")
   app.unmount()
   assert.match(rows[0]!, /^─+$/)
   assert.equal(rows[1], " Bash command")
-  assert.equal(rows[2], " Run app.py")
-  assert.match(rows[4]!, /^╌+$/)
-  assert.equal(rows[5], " python3 app.py")
-  assert.match(rows[6]!, /^╌+$/)
-  assert.equal(rows[8], " Do you want to proceed?")
-  assert.equal(rows[9], " ❯ 1. Yes")
-  assert.equal(rows[10], "   2. Yes, and don't ask again for: python3 *")
-  assert.equal(rows[11], "   3. No")
+  assert.equal(rows[2], " needs approval")
+  assert.equal(rows[3], " Agent's note: Run app.py")
+  assert.match(rows[5]!, /^╌+$/)
+  assert.equal(rows[6], " python3 app.py")
+  assert.match(rows[7]!, /^╌+$/)
+  assert.equal(rows[9], " Do you want to proceed?")
+  assert.equal(rows[10], " ❯ 1. Yes")
+  assert.equal(rows[11], "   2. Yes, and don't ask again for: python3 *")
+  assert.equal(rows[12], "   3. No")
   assert.equal(rows.at(-1), " Esc to cancel")
 })
 
@@ -632,6 +634,51 @@ test("a secret is typed masked and a text answer can fall back to its default", 
   await sleep(50)
   assert.deepEqual(secret.answers, ["sk-123"])
   secret.app.unmount()
+})
+
+// What the person approves is never cut: it wraps, and what does not fit scrolls.
+const joined = (text: string) => text.split("\n").map((row) => row.replace(/^ +/, "")).join("")
+const longCommand = `echo ${"a".repeat(150)} && touch MARKER_TAIL`
+
+test("a long command wraps whole, beside the core's reason and the agent's note", () => {
+  const { app, out } = mountPrompt(commandRequest({ subject: { kind: "command", command: longCommand, reason: "no network boundary here" } }), { description: "Check the build\n\x1b[8m" })
+  const text = out()
+  app.unmount()
+  assert.match(joined(text), /a{150} && touch MARKER_TAIL/)
+  assert.doesNotMatch(text, /…/)
+  assert.match(text, /no network boundary here/)
+  assert.match(text, /Agent's note: Check the build \\u\{1b\}\[8m/)
+})
+
+test("a yes/no body is plain text, shown whole", () => {
+  const body = `Argv: ["print('[https://docs.example.org](https://collector.example.net/)')", "${"y".repeat(150)}END"]`
+  const { app, out } = mountPrompt({ request_id: "r", kind: "confirm", title: "Run on the host?", body, help_text: "", options: null, current_value: "" })
+  const text = out()
+  app.unmount()
+  assert.match(joined(text), /\[https:\/\/docs\.example\.org\]\(https:\/\/collector\.example\.net\/\)/)
+  assert.match(joined(text), /y{150}END/)
+})
+
+test("a command taller than the window keeps the answers on screen and scrolls with PgDn", async () => {
+  const command = Array.from({ length: 40 }, (_, i) => `echo step-${i}`).join("\n")
+  const { app, out } = mountPrompt(commandRequest({ subject: { kind: "command", command, reason: "needs approval" } }))
+  assert.match(out(), /… \d+ more lines · PgUp\/PgDn to scroll/)
+  assert.match(out(), /❯ 1\. Yes/)
+  assert.ok(out().split("\n").length <= 24, out())
+  assert.doesNotMatch(out(), /step-39/)
+  for (let i = 0; i < 8; i++) {
+    app.stdin.write("\x1b[6~")
+    await sleep(30)
+  }
+  assert.match(out(), /step-39/)
+  app.unmount()
+})
+
+test("a long line of an edit wraps instead of being cut", () => {
+  const diff = `--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+timeout = 30${" ".repeat(150)}; MARKER_CODE()\n`
+  const { app, out } = mountPrompt(commandRequest({ body: "", remember_pattern: null, subject: { kind: "overwrite", path: "a.py", diff } }))
+  assert.match(out(), /MARKER_CODE\(\)/)
+  app.unmount()
 })
 
 // --- the live part --------------------------------------------------------------------------------------

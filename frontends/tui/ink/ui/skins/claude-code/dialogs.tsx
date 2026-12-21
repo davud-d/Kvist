@@ -1,7 +1,7 @@
 // The questions of the core as Claude Code asks them: a permission dialog that hangs from a rule in the accent
 // colour, and pickers under a "▔" line. They take the place of the input box and the footer.
 import { Box, Text, useInput, usePaste } from "ink"
-import { useEffect, useReducer, useRef, type ReactNode } from "react"
+import { useEffect, useMemo, useReducer, useRef, type ReactNode } from "react"
 import stringWidth from "string-width"
 
 import { approvalOptions, initialApproval, stepApproval, subjectOf, type ApprovalOption } from "../../../approval.js"
@@ -11,9 +11,9 @@ import { emptyEditor } from "../../../editor.js"
 import type { InputRequest } from "../../../protocol.js"
 import { Line } from "../../input.js"
 import { useDialogState } from "../../prompts.js"
+import { isLongLabel, roomFor, Scroll, textRows, visibleLine, wrapRows } from "../../scroll.js"
 import { useWindowSize } from "../../window-size.js"
-import { DiffRows } from "./diff.js"
-import { markdownRows, RowText } from "./markdown.js"
+import { approvalDiffRows } from "./diff.js"
 import { cc } from "./palette.js"
 import { WidthContext } from "./items.js"
 
@@ -29,10 +29,10 @@ export interface PromptProps {
   russian: boolean
 }
 
-const BODY_LINES = 14
-const COMMAND_LINES = 12
 // Rows the rest of the screen keeps while a picker is open.
 const CHROME_ROWS = 10
+// Rows of the live part and the notice above a dialog.
+const OUTSIDE_ROWS = 3
 
 function Rule({ glyph, tone }: { glyph: string; tone?: string }) {
   const { columns } = useWindowSize()
@@ -68,30 +68,21 @@ interface Choice {
   mode?: "accept_edits"
 }
 
-function Body({ text }: { text: string }) {
-  const { columns } = useWindowSize()
-  if (!text.trim()) return null
-  const rows = markdownRows(text, Math.max(10, columns - 4))
-  const shown = rows.slice(0, BODY_LINES)
-  return (
-    <Box flexDirection="column" marginTop={1}>
-      {shown.map((row, index) => (
-        <Box key={index} paddingLeft={2}>
-          <RowText row={row.map((span) => ({ ...span, color: span.color ?? cc.dim }))} />
-        </Box>
-      ))}
-      {rows.length > shown.length ? <Box paddingLeft={2}><Text color={cc.dim}>… +{rows.length - shown.length}</Text></Box> : null}
-    </Box>
-  )
-}
-
 // A question that needs a yes: a command to run or a file to overwrite.
 function Approval({ request, onAnswer, onMode, description, russian }: PromptProps) {
-  const { columns } = useWindowSize()
-  const subject = subjectOf(request)
+  const { columns, rows: height } = useWindowSize()
+  const subject = subjectOf(request)!
   const base = approvalOptions(request)
-  const edit = subject?.kind === "overwrite"
-  const choices: Choice[] = base.map((option) => ({ label: option.label, decision: option.decision }))
+  const edit = subject.kind === "overwrite"
+  // The text stands one cell in, and one stays spare.
+  const width = columns - 2
+  const answerWidth = columns - 8
+  // A rule too long for its answer is listed with the command, where it can be scrolled.
+  const longRule = base.some((option) => option.decision === "remember" && isLongLabel(option.label, answerWidth))
+  const choices: Choice[] = base.map((option) => ({
+    label: longRule && option.decision === "remember" ? (russian ? "Да, и больше не спрашивать для этой команды" : "Yes, and don't ask again for this command") : option.label,
+    decision: option.decision,
+  }))
   if (edit) choices.splice(1, 0, { label: <>{russian ? "Да, и переключиться на " : "Yes, and switch to "}<Text bold>{russian ? "правки без вопросов" : "accept edits"}</Text>{russian ? " на эту сессию " : " for this session "}<Text bold>(shift+tab)</Text></>, decision: "yes", mode: "accept_edits" })
   const options: ApprovalOption[] = choices.map((choice) => ({ decision: choice.decision, label: "" }))
   const dialog = useDialogState(() => initialApproval(Date.now()))
@@ -107,29 +98,37 @@ function Approval({ request, onAnswer, onMode, description, russian }: PromptPro
     dialog.settle(step.decision === "remember" ? { approved: true, remember: true } : true, onAnswer)
   })
 
-  const title = subject?.kind === "command" ? (russian ? "Команда shell" : "Bash command") : edit ? (russian ? "Правка файла" : "Edit file") : request.title || (russian ? "Нужно подтверждение" : "Approval required")
-  const command = subject?.kind === "command" ? subject.command.split("\n") : []
-  const note = subject?.kind === "command" ? (description || request.body || subject.reason) : edit ? (subject.path) : description || request.body
-  const rows = edit ? parseUnifiedDiff(subject.diff) : []
-  const question = edit
+  const title = edit ? (russian ? "Правка файла" : "Edit file") : russian ? "Команда shell" : "Bash command"
+  const purpose = !edit && description ? `${russian ? "Пояснение агента: " : "Agent's note: "}${visibleLine(description)}` : ""
+  const rule = <Rule glyph="╌" tone={cc.dash} />
+  const change = useMemo(
+    () => (subject.kind === "overwrite" ? approvalDiffRows(parseUnifiedDiff(subject.diff), subject.path, columns) : textRows(subject.command, width, undefined, " ")),
+    [request, columns],
+  )
+  const head = subject.kind === "overwrite" ? subject.path : subject.reason
+  const lines = [
+    ...(head ? textRows(head, width, cc.dim, " ") : []),
+    ...(request.body.trim() ? textRows(request.body, width, cc.dim, " ") : []),
+    ...(purpose ? textRows(purpose, width, cc.dim, " ") : []),
+    <Text> </Text>,
+    rule,
+    ...change,
+    rule,
+    ...(longRule ? textRows(`${russian ? "Правило для сохранения: " : "Rule to save: "}${String(request.remember_pattern)}`, width, cc.dim, " ") : []),
+  ]
+  const question = subject.kind === "overwrite"
     ? <>{russian ? "Внести эту правку в " : "Do you want to make this edit to "}<Text bold>{subject.path}</Text>?</>
     : russian ? "Выполнить?" : "Do you want to proceed?"
+  const answerRows = base.reduce((sum, option) => sum + (longRule && option.decision === "remember" ? 1 : wrapRows(option.label, answerWidth).length), edit ? 2 : 0)
+  const questionRows = subject.kind === "overwrite" ? wrapRows(`Do you want to make this edit to ${subject.path}?`, width).length : 1
+  // The rule, the title, the hint and the blank lines around the question and the answers.
+  const room = roomFor(height, 6 + questionRows + answerRows + OUTSIDE_ROWS)
   return (
     <WidthContext.Provider value={columns}>
       <Box flexDirection="column">
         <Rule glyph="─" tone={cc.accent} />
         <Text bold color={cc.accent}> {title}</Text>
-        {note ? <Text color={cc.dim}> {note}</Text> : null}
-        {command.length || rows.length ? (
-          <>
-            <Text> </Text>
-            <Rule glyph="╌" tone={cc.dash} />
-            {command.slice(0, COMMAND_LINES).map((line, index) => <Text key={index} wrap="truncate-end"> {line || " "}</Text>)}
-            {command.length > COMMAND_LINES ? <Text color={cc.dim}> … +{command.length - COMMAND_LINES} {russian ? "строк" : "lines"}</Text> : null}
-            {rows.length ? <DiffRows rows={rows} path={subject?.kind === "overwrite" ? subject.path : ""} width={columns} /> : null}
-            <Rule glyph="╌" tone={cc.dash} />
-          </>
-        ) : request.body.trim() ? <Body text={request.body} /> : null}
+        <Scroll lines={lines} room={room} russian={russian} />
         <Text> </Text>
         <Text> {question}</Text>
         {choices.map((choice, i) => {
@@ -151,8 +150,18 @@ function Approval({ request, onAnswer, onMode, description, russian }: PromptPro
   )
 }
 
+// The rows a picker's or field's body may take, and the body wrapped to the window.
+function bodyOf(request: PromptProps["request"], columns: number, height: number, taken: number) {
+  const lines = request.body.trim() ? textRows(request.body, columns - 4, cc.dim) : []
+  const help = request.help_text ? wrapRows(request.help_text, columns - 2).length : 0
+  return { lines, room: roomFor(height, taken + help + wrapRows(request.title, columns - 2).length) }
+}
+
 // A plain yes or no: only `y` allows.
 function Confirm({ request, onAnswer, russian }: PromptProps) {
+  const { columns, rows } = useWindowSize()
+  // The rule, the blank lines and the hint.
+  const body = bodyOf(request, columns, rows, 4 + OUTSIDE_ROWS)
   const answered = useRef(false)
   useInput((input, key) => {
     const answer = stepConfirm(input, key)
@@ -161,17 +170,21 @@ function Confirm({ request, onAnswer, russian }: PromptProps) {
     onAnswer(answer)
   })
   return (
-    <Frame title={request.title || (russian ? "Нужно подтверждение" : "Approval required")} body={request.body} help={request.help_text} footer={russian ? "y — разрешить один раз · n / enter / esc — отказать" : "y to allow once · n / enter / esc to deny"} seconds={request.timeout_seconds} russian={russian} />
+    <Frame title={request.title || (russian ? "Нужно подтверждение" : "Approval required")} body={body} help={request.help_text} footer={russian ? "y — разрешить один раз · n / enter / esc — отказать" : "y to allow once · n / enter / esc to deny"} seconds={request.timeout_seconds} russian={russian} />
   )
 }
 
-function Frame({ title, body, help, footer, seconds, russian, children }: { title: string; body: string; help: string; footer: string; seconds?: number | null; russian: boolean; children?: ReactNode }) {
+function Frame({ title, body, help, footer, seconds, russian, children }: { title: string; body: { lines: ReactNode[]; room: number }; help: string; footer: string; seconds?: number | null; russian: boolean; children?: ReactNode }) {
   return (
     <Box flexDirection="column">
       <Rule glyph="▔" />
       <Box paddingLeft={2}><Text bold>{title}</Text></Box>
       {help ? <Box paddingLeft={2}><Text color={cc.dim}>{help}</Text></Box> : null}
-      <Body text={body} />
+      {body.lines.length ? (
+        <Box marginTop={1} paddingLeft={2}>
+          <Scroll lines={body.lines} room={body.room} russian={russian} />
+        </Box>
+      ) : null}
       {children}
       <Text> </Text>
       <Text>  <Hint seconds={seconds} russian={russian}>{footer}</Hint></Text>
@@ -181,15 +194,22 @@ function Frame({ title, body, help, footer, seconds, russian, children }: { titl
 
 function Picker({ request, onAnswer, russian }: PromptProps) {
   const options = request.options ?? []
-  const { rows } = useWindowSize()
-  const size = Math.max(3, Math.min(DIALOG_ROWS, (rows || 24) - CHROME_ROWS - Math.min(BODY_LINES, request.body.split("\n").length)))
+  const { columns, rows } = useWindowSize()
+  // The list keeps at least three rows.
+  const body = bodyOf(request, columns, rows, CHROME_ROWS + 3)
+  const scrolls = body.lines.length > body.room
+  const size = Math.max(3, Math.min(DIALOG_ROWS, rows - CHROME_ROWS - Math.min(body.room, body.lines.length)))
   const dialog = useDialogState(() => initialChoice(options, request.current_value))
   const model = dialog.get()
   const apply = (next: ReturnType<typeof stepChoice>) => {
     dialog.set(next.model)
     if (next.done) dialog.settle(next.done.value, onAnswer)
   }
-  useInput((input, key) => apply(stepChoice(dialog.get(), options, size, input, key)))
+  useInput((input, key) => {
+    // PgUp/PgDn move the text above when it does not fit.
+    if (scrolls && (key.pageUp || key.pageDown)) return
+    apply(stepChoice(dialog.get(), options, size, input, key))
+  })
   usePaste((text) => dialog.set(pasteChoice(dialog.get(), text)))
 
   const shown = filterOptions(options, model.query.text)
@@ -198,7 +218,7 @@ function Picker({ request, onAnswer, russian }: PromptProps) {
   const labelWidth = Math.min(34, Math.max(0, ...options.map((option) => stringWidth(option.label))))
   const searching = options.length > 7 || model.query.text !== ""
   return (
-    <Frame title={request.title} body={request.body} help={request.help_text} footer={russian ? "↑/↓ — выбор · Enter — подтвердить · Esc — отмена" : "↑/↓ to navigate · Enter to select · Esc to cancel"} seconds={request.timeout_seconds} russian={russian}>
+    <Frame title={request.title} body={body} help={request.help_text} footer={russian ? "↑/↓ — выбор · Enter — подтвердить · Esc — отмена" : "↑/↓ to navigate · Enter to select · Esc to cancel"} seconds={request.timeout_seconds} russian={russian}>
       {searching ? (
         <Box marginTop={1} paddingLeft={2}>
           <Text color={cc.dim}>⌕ </Text>
@@ -228,6 +248,9 @@ function Picker({ request, onAnswer, russian }: PromptProps) {
 }
 
 function Field({ request, onAnswer, secret, russian }: PromptProps & { secret: boolean }) {
+  const { columns, rows } = useWindowSize()
+  // The rule, the field, the blank lines and the hint.
+  const body = bodyOf(request, columns, rows, 6 + OUTSIDE_ROWS)
   const fallback = secret ? "" : request.current_value
   const dialog = useDialogState(() => emptyEditor)
   useInput((input, key) => {
@@ -238,7 +261,7 @@ function Field({ request, onAnswer, secret, russian }: PromptProps & { secret: b
   usePaste((text) => dialog.set(pasteLine(dialog.get(), text)))
   const editor = dialog.get()
   return (
-    <Frame title={request.title} body={request.body} help={request.help_text} footer={russian ? "Enter — подтвердить · Esc — отмена" : "Enter to confirm · Esc to cancel"} seconds={request.timeout_seconds} russian={russian}>
+    <Frame title={request.title} body={body} help={request.help_text} footer={russian ? "Enter — подтвердить · Esc — отмена" : "Enter to confirm · Esc to cancel"} seconds={request.timeout_seconds} russian={russian}>
       <Box marginTop={1} paddingLeft={2}>
         <Text color={cc.accent}>❯ </Text>
         {editor.text || secret || !fallback ? <Line editor={editor} mask={secret} active /> : (

@@ -21,7 +21,8 @@ import { emptyEditor } from "../editor.js"
 import type { InputRequest } from "../protocol.js"
 import { Line } from "./input.js"
 import { color } from "./theme.js"
-import { DiffBody, SPLIT_MIN_COLUMNS } from "./tools.js"
+import { isLongLabel, roomFor, Scroll, textRows, wrapRows } from "./scroll.js"
+import { approvalDiffRows, SPLIT_MIN_COLUMNS } from "./tools.js"
 import {
   ARM_MS,
   ROWS_AFTER_LIST,
@@ -38,16 +39,13 @@ import {
 } from "../approval.js"
 import { disableMouse, enableMouse } from "../mouse.js"
 
-const BODY_LINES = 14
 const LABEL_WIDTH = 34
 // Border and padding of Frame on both sides.
 const FRAME_CHROME = 4
 // Rows the dialog needs besides the option list: frame, title, search, footer, spacing.
 const CHROME_ROWS = 10
-// Rows an approval needs besides the diff and the option list: rule, title, "more lines",
-// question, footer, spacing.
-const APPROVAL_CHROME_ROWS = 20
-const MIN_DIFF_ROWS = 4
+// Rows of the live part, the footer and the deadline under or over a dialog.
+const OUTSIDE_ROWS = 4
 
 type Answer = boolean | string | null | { approved: boolean; remember: boolean }
 
@@ -103,31 +101,26 @@ function Frame({ title, tone, footer, counter = "", children }: { title: string;
   )
 }
 
-function Body({ text }: { text: string }) {
-  if (!text) return null
-  const lines = text.split("\n")
-  const shown = lines.slice(0, BODY_LINES)
-  return (
-    <Box flexDirection="column" marginTop={1}>
-      {shown.map((line, i) => <Text key={i} wrap="truncate-end">{line || " "}</Text>)}
-      {lines.length > shown.length ? <Text color={color.dim}>… {lines.length - shown.length} more lines</Text> : null}
-    </Box>
-  )
-}
+const russianLocale = () => detectLocale() === "ru"
 
-function Intro({ request }: { request: InputRequest }) {
+// The body and help of a question, the body scrolling in what `taken` other rows leave.
+function Intro({ request, room }: { request: InputRequest; room: number }) {
+  const { columns } = useWindowSize()
   return (
     <>
-      <Body text={request.body} />
+      {request.body ? (
+        <Box marginTop={1}>
+          <Scroll lines={textRows(request.body, columns - FRAME_CHROME)} room={room} russian={russianLocale()} />
+        </Box>
+      ) : null}
       {request.help_text ? <Text color={color.dim}>{request.help_text}</Text> : null}
     </>
   )
 }
 
-function introRows(request: InputRequest): number {
-  const body = request.body ? Math.min(request.body.split("\n").length, BODY_LINES + 1) + 1 : 0
-  const extraTitleRows = Math.floor(request.title.length / 80)
-  return body + extraTitleRows + (request.help_text ? request.help_text.split("\n").length : 0)
+function headRows(request: InputRequest, columns: number): number {
+  const width = columns - FRAME_CHROME
+  return wrapRows(request.title, width).length + (request.help_text ? wrapRows(request.help_text, width).length : 0)
 }
 
 // Approval for dangerous commands and file overwrites: a numbered list
@@ -137,8 +130,6 @@ function Approval({ request, onAnswer }: Props) {
   const { columns, rows } = useWindowSize()
   const subject = subjectOf(request)
   const options = approvalOptions(request)
-  // The answers must stay on screen however large the change is.
-  const diffLimit = Math.max(MIN_DIFF_ROWS, rows - APPROVAL_CHROME_ROWS - options.length)
   const dialog = useDialogState(() => initialApproval(Date.now()))
   const model = dialog.get()
   const clickState = useRef<ClickState>({ index: null, at: 0 })
@@ -217,32 +208,46 @@ function Approval({ request, onAnswer }: Props) {
   })
 
   const title = subject?.kind === "command" ? "Command approval" : subject?.kind === "overwrite" ? `Overwrite ${subject.path}` : request.title || "Approval required"
+  const russian = russianLocale()
+  const width = columns - FRAME_CHROME
+  const answerWidth = width - 6
+  // A rule too long for its answer is listed with the command, where it can be scrolled.
+  const longRule = options.some((option) => option.decision === "remember" && isLongLabel(option.label, answerWidth))
+  const labels = options.map((option) => (longRule && option.decision === "remember" ? "Yes, and don't ask again for this command" : option.label))
+  const lines: ReactNode[] = []
+  if (subject?.kind === "command") {
+    // The "$ " keeps its own colour on the first row.
+    const [first, ...rest] = wrapRows(subject.command, width - 2)
+    lines.push(<Text><Text color={color.accent}>$ </Text>{first}</Text>, ...rest.map((row) => <Text>  {row || " "}</Text>))
+    if (request.body) lines.push(...textRows(request.body, width, color.dim))
+    if (longRule) lines.push(...textRows(`Rule to save: ${String(request.remember_pattern)}`, width, color.dim))
+  } else if (subject?.kind === "overwrite") {
+    lines.push(...approvalDiffRows(parseUnifiedDiff(subject.diff), width, columns >= SPLIT_MIN_COLUMNS))
+  }
+  const reasonRows = subject?.kind === "command" ? 3 + wrapRows(subject.reason, width).length : 0
+  const answerRows = labels.reduce((sum, label) => sum + wrapRows(label, answerWidth).length, 0)
+  // Rule, border, the question with its blank lines and the footer.
+  const room = roomFor(rows, 8 + wrapRows(title, width - 4).length + reasonRows + answerRows + OUTSIDE_ROWS)
 
   return (
     <Box flexDirection="column">
       <Box height={1} backgroundColor={color.warn} />
       <Frame title={title} tone={color.warn} footer="↑↓ / 1 2 3 select · enter confirm · esc deny">
-        {subject?.kind === "command" ? (
+        {subject ? (
           <Box flexDirection="column" marginTop={1}>
-            <Text>
-              <Text color={color.accent}>$ </Text>
-              <Text>{subject.command}</Text>
-            </Text>
-            {request.body && <Text color={color.dim}>{request.body}</Text>}
-            <Box marginTop={1}>
-              <Text color={color.warn}>This command requires approval</Text>
-            </Box>
-            <Box marginTop={1}>
-              <Text>{subject.reason}</Text>
-            </Box>
+            <Scroll lines={lines} room={room} russian={russian} />
+            {subject.kind === "command" ? (
+              <>
+                <Box marginTop={1}>
+                  <Text color={color.warn}>This command requires approval</Text>
+                </Box>
+                <Box marginTop={1}>
+                  <Text>{subject.reason}</Text>
+                </Box>
+              </>
+            ) : null}
           </Box>
-        ) : subject?.kind === "overwrite" ? (
-          <Box flexDirection="column" marginTop={1}>
-            <DiffBody rows={parseUnifiedDiff(subject.diff)} width={columns - FRAME_CHROME} split={columns >= SPLIT_MIN_COLUMNS} limit={diffLimit} />
-          </Box>
-        ) : (
-          <Intro request={request} />
-        )}
+        ) : null}
         <Box marginTop={1}>
           <Text bold>Do you want to proceed?</Text>
         </Box>
@@ -253,7 +258,7 @@ function Approval({ request, onAnswer }: Props) {
             return (
               <Box key={i} backgroundColor={selected ? color.accent : undefined}>
                 <Text color={selected ? color.onAccent : undefined}>
-                  {mark} {i + 1}. {option.label}
+                  {mark} {i + 1}. {labels[i]}
                 </Text>
               </Box>
             )
@@ -267,6 +272,9 @@ function Approval({ request, onAnswer }: Props) {
 // Denying is the default: only an explicit `y` approves.
 function Confirm({ request, onAnswer }: Props) {
   const answered = useRef(false)
+  const { columns, rows } = useWindowSize()
+  // Border, footer and spacing.
+  const room = roomFor(rows, 5 + headRows(request, columns) + OUTSIDE_ROWS)
   useInput((input, key) => {
     const answer = stepConfirm(input, key)
     if (answer === null || answered.current) return
@@ -275,7 +283,7 @@ function Confirm({ request, onAnswer }: Props) {
   })
   return (
     <Frame title={request.title || "Approval required"} tone={color.warn} footer="y allow once · n / enter / esc deny">
-      <Intro request={request} />
+      <Intro request={request} room={room} />
       <Text> </Text>
     </Frame>
   )
@@ -311,9 +319,13 @@ function Search({ query, cursor }: { query: string; cursor: number }) {
 
 function Choice({ request, onAnswer }: Props) {
   const options = request.options ?? []
-  const { rows } = useWindowSize()
+  const { columns, rows } = useWindowSize()
+  const bodyRows = request.body ? wrapRows(request.body, columns - FRAME_CHROME).length : 0
+  // The list keeps at least three rows.
+  const room = roomFor(rows, CHROME_ROWS + 4 + headRows(request, columns))
+  const scrolls = bodyRows > room
   // The dialog is redrawn in place, so it has to fit the viewport.
-  const size = Math.max(3, Math.min(DIALOG_ROWS, (rows || 24) - CHROME_ROWS - introRows(request)))
+  const size = Math.max(3, Math.min(DIALOG_ROWS, rows - CHROME_ROWS - headRows(request, columns) - (bodyRows ? Math.min(bodyRows, room) + 1 : 0)))
   const dialog = useDialogState(() => initialChoice(options, request.current_value))
   const model = dialog.get()
 
@@ -321,7 +333,11 @@ function Choice({ request, onAnswer }: Props) {
     dialog.set(next.model)
     if (next.done) dialog.settle(next.done.value, onAnswer)
   }
-  useInput((input, key) => apply(stepChoice(dialog.get(), options, size, input, key)))
+  useInput((input, key) => {
+    // PgUp/PgDn move the text above when it does not fit.
+    if (scrolls && (key.pageUp || key.pageDown)) return
+    apply(stepChoice(dialog.get(), options, size, input, key))
+  })
   usePaste((text) => dialog.set(pasteChoice(dialog.get(), text)))
 
   const shown = filterOptions(options, model.query.text)
@@ -330,7 +346,7 @@ function Choice({ request, onAnswer }: Props) {
   const labelWidth = Math.min(LABEL_WIDTH, Math.max(0, ...options.map((option) => [...option.label].length)))
   return (
     <Frame title={request.title} tone={color.accent} footer="↑↓ move · enter select · esc cancel" counter={counterLabel(shown.length, selected)}>
-      <Intro request={request} />
+      <Intro request={request} room={room} />
       <Search query={model.query.text} cursor={model.query.cursor} />
       <Box flexDirection="column" marginTop={1}>
         {shown.length === 0 ? <Text color={color.dim}>  No matches</Text> : null}
@@ -352,6 +368,9 @@ function Choice({ request, onAnswer }: Props) {
 // The typed value lives only in this ref: a secret is never put into the
 // reducer state, the input history or any log.
 function Field({ request, onAnswer, secret }: Props & { secret: boolean }) {
+  const { columns, rows } = useWindowSize()
+  // Border, the field, footer and spacing.
+  const room = roomFor(rows, 6 + headRows(request, columns) + OUTSIDE_ROWS)
   const fallback = secret ? "" : request.current_value
   const dialog = useDialogState(() => emptyEditor)
   useInput((input, key) => {
@@ -364,7 +383,7 @@ function Field({ request, onAnswer, secret }: Props & { secret: boolean }) {
   const editor = dialog.get()
   return (
     <Frame title={request.title} tone={color.accent} footer="enter confirm · esc cancel">
-      <Intro request={request} />
+      <Intro request={request} room={room} />
       <Box marginTop={1}>
         <Text color={color.accent}>❯ </Text>
         {editor.text || secret || !fallback ? (

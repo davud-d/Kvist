@@ -1,6 +1,7 @@
 import { Box, Text } from "ink"
 import { useWindowSize } from "./window-size.js"
 import { useContext, type ReactNode } from "react"
+import stringWidth from "string-width"
 
 import { diffLines, numberWidth, pairRows, toLines, type DiffRow } from "../diff.js"
 import { clipLines, fit, outputLines } from "../format.js"
@@ -8,6 +9,7 @@ import { type ActionResult, type Item } from "../state.js"
 import { inputText, toolLabel, toolName } from "../toolview.js"
 import { ViewContext } from "./context.js"
 import { jobsCopy } from "./jobs.js"
+import { wrapRows } from "./scroll.js"
 import { color, planStepColor } from "./theme.js"
 
 type ToolItem = Extract<Item, { kind: "tool" }>
@@ -156,10 +158,10 @@ function splitCell(row: DiffRow | null, numW: number, width: number) {
   return <CodeRow no={row.newNo} numW={numW} sign="+" signColor={color.ok} text={row.text} width={width} bg={color.addBg} />
 }
 
-export function DiffBody({ rows, width, split, limit = DIFF_ROWS }: { rows: DiffRow[]; width: number; split: boolean; limit?: number }) {
+export function DiffBody({ rows, width, split }: { rows: DiffRow[]; width: number; split: boolean }) {
   const numW = numberWidth(rows)
   if (!split) {
-    const shown = rows.slice(0, limit)
+    const shown = rows.slice(0, DIFF_ROWS)
     return (
       <>
         {shown.map((row, i) => unifiedRow(row, numW, width, i))}
@@ -168,7 +170,7 @@ export function DiffBody({ rows, width, split, limit = DIFF_ROWS }: { rows: Diff
     )
   }
   const paired = pairRows(rows)
-  const shown = paired.slice(0, limit)
+  const shown = paired.slice(0, DIFF_ROWS)
   const half = Math.floor((width - 1) / 2)
   return (
     <>
@@ -182,6 +184,41 @@ export function DiffBody({ rows, width, split, limit = DIFF_ROWS }: { rows: Diff
       <More count={paired.length - shown.length} />
     </>
   )
+}
+
+// One side of a diff row as the screen rows it needs, each `width` cells: an approval shows every character.
+function approvalCell(row: DiffRow | null, no: number | null, numW: number, width: number): ReactNode[] {
+  if (!row) return []
+  const sign = row.kind === "add" ? "+" : row.kind === "del" ? "−" : " "
+  const bg = row.kind === "add" ? color.addBg : row.kind === "del" ? color.delBg : undefined
+  const signColor = row.kind === "add" ? color.ok : row.kind === "del" ? color.err : undefined
+  const gutter = ` ${no === null ? "" : String(no)}`.padStart(numW + 1).padEnd(numW + 2)
+  const room = Math.max(1, width - gutter.length - 2)
+  return wrapRows(row.text, room).map((text, i) => (
+    <Text key={i} backgroundColor={bg}>
+      <Text color={color.faint}>{i ? " ".repeat(gutter.length) : gutter}</Text>
+      <Text color={signColor}>{i ? "  " : `${sign} `}</Text>
+      <Text color={row.kind === "ctx" ? color.dim : undefined}>{text + " ".repeat(Math.max(0, room - stringWidth(text)))}</Text>
+    </Text>
+  ))
+}
+
+export function approvalDiffRows(rows: DiffRow[], width: number, split: boolean): ReactNode[] {
+  const numW = numberWidth(rows)
+  if (!split) return rows.flatMap((row) => approvalCell(row, row.kind === "del" ? row.oldNo : row.newNo, numW, width))
+  const half = Math.floor((width - 1) / 2)
+  const blank = <Text>{" ".repeat(half)}</Text>
+  return pairRows(rows).flatMap(({ left, right }) => {
+    const before = approvalCell(left, left?.oldNo ?? null, numW, half)
+    const after = approvalCell(right, (right?.kind === "add" ? right.newNo : right?.oldNo) ?? null, numW, half)
+    return Array.from({ length: Math.max(before.length, after.length) }, (_, i) => (
+      <Box key={i}>
+        <Box width={half}>{before[i] ?? blank}</Box>
+        <Text> </Text>
+        <Box width={half}>{after[i] ?? blank}</Box>
+      </Box>
+    ))
+  })
 }
 
 function EditCard({ item, width, columns, label }: { item: ToolItem; width: number; columns: number; label: string }) {

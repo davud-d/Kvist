@@ -43,6 +43,7 @@ gives an empty policy and a note. ``/permissions trust`` shows such a file and r
 """
 from __future__ import annotations
 
+import glob
 import json
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -108,6 +109,17 @@ def grants(pattern: str, command: list[str]) -> bool:
 def pattern_is_specific(pattern: str) -> bool:
     tokens = pattern.split()
     return bool(tokens) and not any(char in tokens[0] for char in _WILDCARD_CHARS)
+
+
+def literal_pattern(command: list[str]) -> str | None:
+    """The rule that covers this argv and reads no ``*``, ``?`` or ``[`` in it as a glob.
+
+    ``None`` when an argument is empty or holds whitespace: a rule is split on
+    whitespace, so it would cover a different argv than the one approved.
+    """
+    if any(token.split() != [token] for token in command):
+        return None
+    return " ".join(glob.escape(token) for token in command)
 
 
 def policy_file_path(workspace: Path) -> Path:

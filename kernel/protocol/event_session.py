@@ -18,6 +18,7 @@ from pathlib import Path
 from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, start_approval_reminder
 from kernel.sandbox.terminal_rules import chain_line, is_chain
 from kernel.protocol.frontend_protocol import PURPOSE_BESTOF_DECISION, ErrorEvent, FrontendChannel, InputResponse
+from kernel.sandbox.redaction import shown_text
 
 
 def _raise_if_timed_out(response: InputResponse) -> None:
@@ -44,25 +45,23 @@ class EventApprovalGate:
         self._remembered_pattern = None
         if self._mode == "deny":
             return False
-        # Shell-join for display, operators of a chain bare as sh runs them; the
-        # pattern for "don't ask again" is the exact argv joined with spaces (not
-        # shell-escaped), which is what the policy layer matches.
+        # Shell-join for display, operators of a chain bare as sh runs them.
         command_str = chain_line(command)
-        pattern = " ".join(command)
         # Intrinsic DANGEROUS commands must never be saved; the remember option
         # is shown only when the pattern is eligible. A rule matches one command,
         # so a chain gets none: the policy judges each of its parts apart.
         from kernel.sandbox.command_policy import RiskLevel, assess_command
+        from kernel.sandbox.permission_policy import literal_pattern
         assessment = assess_command(command, role="coder")
         eligible = assessment.risk != RiskLevel.DANGEROUS and not is_chain(command)
-        remember_pattern = pattern if eligible else None
+        remember_pattern = literal_pattern(command) if eligible else None
 
         response = self._channel.request(
             "confirm",
             "Dangerous command",
             body="",
-            subject={"kind": "command", "command": command_str, "reason": reason},
-            remember_pattern=remember_pattern,
+            subject={"kind": "command", "command": shown_text(command_str), "reason": shown_text(reason)},
+            remember_pattern=shown_text(remember_pattern) if remember_pattern else None,
             timeout=timeout,
         )
         _raise_if_timed_out(response)
@@ -75,11 +74,11 @@ class EventApprovalGate:
             return "deny"
         response = self._channel.request(
             "choice",
-            f"Fetch a page from {host}?",
-            body=url,
+            shown_text(f"Fetch a page from {host}?"),
+            body=shown_text(url),
             options=[
                 {"value": "once", "label": "Yes"},
-                {"value": "always", "label": f"Always yes for {host}"},
+                {"value": "always", "label": shown_text(f"Always yes for {host}")},
                 {"value": "deny", "label": "No"},
             ],
             timeout=timeout,
@@ -102,7 +101,7 @@ class EventApprovalGate:
         """A password through the frontend's secret field; the value is never part of an event."""
         if self._mode == "deny":
             return None
-        return self._channel.request("secret", title, help_text=help_text).value or None
+        return self._channel.request("secret", shown_text(title), help_text=shown_text(help_text)).value or None
 
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
         _ = question
@@ -118,11 +117,11 @@ class EventApprovalGate:
             if parts[0].startswith("The agent wants to overwrite "):
                 path = parts[0].split("overwrite ", 1)[1].rstrip(":")
                 diff = parts[1] if len(parts) > 1 else ""
-                subject = {"kind": "overwrite", "path": path, "diff": diff}
+                subject = {"kind": "overwrite", "path": shown_text(path), "diff": shown_text(diff)}
         response = self._channel.request(
             "confirm",
-            title,
-            body=body if not subject else "",
+            shown_text(title),
+            body=shown_text(body) if not subject else "",
             subject=subject,
             remember_pattern=None,  # Overwrites and capability grants are never saved
             timeout=timeout,

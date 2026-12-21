@@ -234,3 +234,40 @@ test("a long choice title wraps onto more lines instead of being cut", () => {
   assert.match(out, /Plan first \(safer\)/)
   assert.match(out, /Start right away/)
 })
+
+const joined = (text: string) => text.split("\n").map((row) => row.replace(/^│ /, "").replace(/ *│$/, "")).join("")
+
+test("a command and a body longer than a row are shown whole", () => {
+  const command = `echo ${"a".repeat(150)} && touch MARKER_TAIL`
+  const approval = mount({ kind: "confirm", body: "", remember_pattern: null, subject: { kind: "command", command, reason: "risk" } })
+  assert.match(joined(approval.frame()), /MARKER_TAIL/)
+  approval.app.unmount()
+  const confirm = mount({ kind: "confirm", title: "Run on the host?", body: `Argv: ${"y".repeat(150)}END` })
+  assert.match(joined(confirm.frame()), /y{150}END/)
+  confirm.app.unmount()
+})
+
+test("a body taller than the window scrolls with PgDn and PgUp", async () => {
+  const body = Array.from({ length: 60 }, (_, i) => `line-${i}.`).join("\n")
+  const { app, frame, answers } = mount({ kind: "confirm", title: "Send?", body })
+  assert.match(frame(), /… \d+ more lines · PgUp\/PgDn to scroll/)
+  assert.ok(frame().split("\n").length <= 24, frame())
+  assert.doesNotMatch(frame(), /line-59\./)
+  for (let i = 0; i < 8; i++) {
+    app.stdin.write("\x1b[6~")
+    await tick()
+  }
+  assert.match(frame(), /line-59\./)
+  app.stdin.write("\x1b[5~")
+  await tick()
+  assert.doesNotMatch(frame(), /line-59\./)
+  assert.deepEqual(answers, [])
+  app.unmount()
+})
+
+test("a long line of an overwrite wraps in both layouts", () => {
+  const diff = `--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+timeout = 30${" ".repeat(150)}; MARKER_CODE()\n`
+  const { app, frame } = mount({ kind: "confirm", title: "File overwrite", remember_pattern: null, subject: { kind: "overwrite", path: "a.py", diff } })
+  assert.match(frame(), /MARKER_CODE\(\)/)
+  app.unmount()
+})

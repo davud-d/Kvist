@@ -22,8 +22,11 @@ use crate::render::renderable::Renderable;
 use crate::strings::strings;
 use crate::style::secondary_text_style;
 
-/// Bodies longer than this open in the pager with Ctrl+A.
+/// The rows of a body the dialog draws; Ctrl+A opens the whole of it in the pager.
 const BODY_ROWS: usize = 12;
+/// A "don't ask again" rule longer than this is cut in its answer's one-line
+/// name, so it is written out above the answers instead.
+const RULE_IN_NAME: usize = 30;
 
 /// A long body in full, for the pager: its title and lines.
 type FullView = Option<(String, Vec<Line<'static>>)>;
@@ -73,6 +76,10 @@ impl Request {
         }
     }
 
+    fn long_rule(&self) -> Option<&str> {
+        self.remember_pattern.as_deref().filter(|rule| rule.chars().count() > RULE_IN_NAME)
+    }
+
     /// What is said under the title: the help, and how long the core waits.
     fn subtitle(&self) -> Option<String> {
         let timeout = self.timeout.map(|t| strings().timeout_note.replace("{n}", &format!("{t:.0}")));
@@ -104,15 +111,46 @@ fn reply(tx: &AppEventSender, message: Value) {
     tx.send(AppEvent::SendToCore(message));
 }
 
+/// Lines wrapped to the width they are drawn at, at most `max_rows` of them.
+struct Wrapped {
+    lines: Vec<Line<'static>>,
+    max_rows: usize,
+}
+
+impl Wrapped {
+    fn rows(&self, width: u16) -> Vec<Line<'static>> {
+        cut(crate::wrapping::word_wrap_lines(&self.lines, width.max(1) as usize), self.max_rows)
+    }
+}
+
+impl Renderable for Wrapped {
+    fn render(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+        ratatui::widgets::Widget::render(ratatui::widgets::Paragraph::new(self.rows(area.width)), area, buf);
+    }
+
+    fn desired_height(&self, width: u16) -> u16 {
+        u16::try_from(self.rows(width).len()).unwrap_or(u16::MAX)
+    }
+}
+
+/// The first `max_rows` rows, the last of them saying how many are left out.
+fn cut(mut rows: Vec<Line<'static>>, max_rows: usize) -> Vec<Line<'static>> {
+    if rows.len() > max_rows {
+        let hidden = rows.len() - (max_rows - 1);
+        rows.truncate(max_rows - 1);
+        rows.push(Line::from(strings().header_elided.replace("{n}", &hidden.to_string())).dim());
+    }
+    rows
+}
+
 /// The title and the body (a diff, a command and its reason) above the list.
 fn header(request: &Request) -> (Box<dyn Renderable>, FullView) {
     let mut column = ColumnRenderable::new();
-    for line in request.title.lines() {
-        column.push(Line::from(line.to_string().bold()));
-    }
+    let mut head: Vec<Line<'static>> = request.title.lines().map(|line| Line::from(line.to_string().bold())).collect();
     if let Some(subtitle) = request.subtitle() {
-        column.push(Line::from(ratatui::text::Span::styled(subtitle, secondary_text_style())));
+        head.push(Line::from(ratatui::text::Span::styled(subtitle, secondary_text_style())));
     }
+    column.push(Wrapped { lines: head, max_rows: usize::MAX });
     let overwrite = request
         .subject
         .as_ref()
@@ -121,21 +159,23 @@ fn header(request: &Request) -> (Box<dyn Renderable>, FullView) {
         let full = subject_lines(subject).unwrap_or_default();
         column.push(Line::from(""));
         column.push(DiffHeader { subject: subject.clone() });
-        let full_view = (full.len() > BODY_ROWS).then(|| (strings().full_text_title.to_string(), full));
-        return (Box::new(column), full_view);
+        return (Box::new(column), Some((strings().full_text_title.to_string(), full)));
     }
-    let body = match &request.subject {
+    let mut body = match &request.subject {
         Some(subject) => subject_lines(subject).unwrap_or_else(|| body_lines(&request.body)),
         None => body_lines(&request.body),
     };
-    let full_view = (body.len() > BODY_ROWS).then(|| (strings().full_text_title.to_string(), body.clone()));
-    if !body.is_empty() {
-        column.push(Line::from(""));
+    if let Some(rule) = request.long_rule() {
+        body.push(Line::from(""));
+        body.push(Line::from(strings().rule_to_save.replace("{pattern}", rule)));
     }
-    let shown = if body.len() > BODY_ROWS { body[..BODY_ROWS].to_vec() } else { body };
-    for line in shown {
-        column.push(line);
+    if body.is_empty() {
+        return (Box::new(column), None);
     }
+    column.push(Line::from(""));
+    // Offered even when nothing is cut here: a short window cuts the header too.
+    let full_view = Some((strings().full_text_title.to_string(), body.clone()));
+    column.push(Wrapped { lines: body, max_rows: BODY_ROWS });
     (Box::new(column), full_view)
 }
 
@@ -180,9 +220,7 @@ struct DiffHeader {
 
 impl DiffHeader {
     fn rows(&self, width: u16) -> Vec<Line<'static>> {
-        let mut rows = overwrite_diff(&self.subject, width.max(8) as usize);
-        rows.truncate(BODY_ROWS);
-        rows
+        cut(overwrite_diff(&self.subject, width.max(8) as usize), BODY_ROWS)
     }
 }
 
@@ -232,7 +270,11 @@ fn confirm_view(tx: AppEventSender, request: Request) -> ListSelectionView {
     };
     let mut items = vec![item(s.yes.to_string(), 'y', answer(true, false, request.id.clone()))];
     if let Some(pattern) = &request.remember_pattern {
-        items.push(item(s.yes_always.replace("{pattern}", pattern), 'a', answer(true, true, request.id.clone())));
+        let name = match request.long_rule() {
+            Some(_) => s.yes_always_this.to_string(),
+            None => s.yes_always.replace("{pattern}", pattern),
+        };
+        items.push(item(name, 'a', answer(true, true, request.id.clone())));
     }
     items.push(item(s.no.to_string(), 'n', answer(false, false, request.id.clone())));
     let params = SelectionViewParams {
@@ -393,5 +435,73 @@ mod tests {
         let request = Request::parse(&json!({"request_id": "r", "kind": "confirm", "title": "t", "body": body}));
         let (_, full) = header(&request);
         assert_eq!(full.map(|(_, lines)| lines.len()), Some(40));
+    }
+
+    /// The header as it is drawn at `width`, one string per screen row.
+    fn drawn(header: &dyn Renderable, width: u16) -> Vec<String> {
+        let area = ratatui::layout::Rect::new(0, 0, width, header.desired_height(width));
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        header.render(area, &mut buf);
+        (0..area.height)
+            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_line_longer_than_the_dialog_wraps_instead_of_being_cut() {
+        let command = format!("echo {} && touch MARKER_TAIL", "a".repeat(150));
+        let reason = format!("{} REASON_TAIL", "why ".repeat(30));
+        let request = Request::parse(&json!({"request_id": "c", "kind": "confirm", "title": format!("{} TITLE_TAIL", "t".repeat(90)),
+            "subject": {"kind": "command", "command": command, "reason": reason}}));
+        let text = drawn(header(&request).0.as_ref(), 60).join("\n");
+        for tail in ["MARKER_TAIL", "REASON_TAIL", "TITLE_TAIL"] {
+            assert!(text.contains(tail), "{text}");
+        }
+    }
+
+    #[test]
+    fn rows_are_counted_after_wrapping_and_the_rest_is_offered_whole() {
+        // Three lines that need far more than BODY_ROWS rows.
+        let body = format!("{0}\n{0}\n{0}", "word ".repeat(100));
+        let request = Request::parse(&json!({"request_id": "r", "kind": "confirm", "title": "t", "body": body}));
+        let (column, full) = header(&request);
+        let rows = drawn(column.as_ref(), 60);
+        assert!(rows.iter().any(|row| row.contains("ctrl + a")), "{rows:?}");
+        assert_eq!(full.map(|(_, lines)| lines.len()), Some(3));
+    }
+
+    #[test]
+    fn a_long_diff_says_how_much_is_left_out() {
+        let added: String = (0..30).map(|i| format!("\n+line {i}")).collect();
+        let request = Request::parse(&json!({"request_id": "w", "kind": "confirm", "title": "t",
+            "subject": {"kind": "overwrite", "path": "a.py", "diff": format!("--- a/a.py\n+++ b/a.py\n@@ -0,0 +1,30 @@{added}")}}));
+        let (column, full) = header(&request);
+        assert!(drawn(column.as_ref(), 60).last().unwrap().contains("ctrl + a"));
+        assert!(full.is_some());
+    }
+
+    #[test]
+    fn a_long_rule_is_shown_whole_above_the_answers() {
+        let pattern = format!("node {} RULE_TAIL", "x".repeat(100));
+        let request = Request::parse(&json!({"request_id": "c", "kind": "confirm", "title": "t",
+            "subject": {"kind": "command", "command": "node a.js", "reason": "r"}, "remember_pattern": pattern}));
+        assert!(drawn(header(&request).0.as_ref(), 60).join("").contains("RULE_TAIL"));
+        let (tx, _rx) = unbounded_channel();
+        let view = confirm_view(AppEventSender::new(tx), request);
+        let text = drawn(&ViewRows(view), 60).join("\n");
+        assert!(text.contains("don't ask again for this command"), "{text}");
+        assert!(!text.contains('…'), "{text}");
+    }
+
+    struct ViewRows(ListSelectionView);
+
+    impl Renderable for ViewRows {
+        fn render(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+            self.0.render(area, buf);
+        }
+
+        fn desired_height(&self, width: u16) -> u16 {
+            self.0.desired_height(width)
+        }
     }
 }

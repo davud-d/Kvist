@@ -49,3 +49,11 @@ def test_confirmation_shows_removed_and_added_not_raw_diff():
 
 def test_body_without_hunks_stays_plain_text():
     assert "just a question" in _render("just a question", 120)
+
+
+def test_a_long_changed_line_wraps_in_the_approval_instead_of_being_cut():
+    line = "timeout = 30" + " " * 120 + "; MARKER_CODE()"
+    body = f"The agent wants to overwrite a.py:\n\n@@ -1 +1 @@\n-x\n+{line}\n"
+    for columns in (80, 120):
+        out = _render(body, columns)
+        assert "MARKER_CODE()" in out and "…" not in out, out

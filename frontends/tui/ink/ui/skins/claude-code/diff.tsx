@@ -1,7 +1,7 @@
 // The rows of a diff as Claude Code draws them: a dim line number, a sign, the code in Monokai colours,
 // a red or green background across the whole row, and a brighter one on the words that changed.
 import { Text } from "ink"
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import stringWidth from "string-width"
 
 import { numberWidth, type DiffRow } from "../../../diff.js"
@@ -90,59 +90,83 @@ function partners(rows: readonly DiffRow[]): Map<number, number> {
   return pairs
 }
 
+// A row's pieces as the screen rows they need at `room` cells.
+function fold(pieces: readonly Piece[], room: number): Piece[][] {
+  const lines: Piece[][] = [[]]
+  let used = 0
+  for (const piece of pieces) {
+    let part = ""
+    for (const char of piece.text.replace(/\t/g, "    ")) {
+      const cells = stringWidth(char)
+      if (used + cells > room && used > 0) {
+        if (part) lines.at(-1)!.push({ ...piece, text: part })
+        lines.push([])
+        part = ""
+        used = 0
+      }
+      part += char
+      used += cells
+    }
+    if (part) lines.at(-1)!.push({ ...piece, text: part })
+  }
+  return lines
+}
+
+interface Prepared {
+  rows: readonly DiffRow[]
+  segments: Segment[][]
+  pairs: Map<number, number>
+  numW: number
+  width: number
+  plain: boolean
+}
+
+// Every screen row of one diff row; the number and the sign stand on the first.
+function screenRows({ rows, segments, pairs, numW, width, plain }: Prepared, index: number): ReactNode[] {
+  const row = rows[index]!
+  const no = row.kind === "del" ? row.oldNo : row.newNo
+  const gutter = ` ${no === null ? "" : String(no).padStart(numW)} `
+  const sign = row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "
+  const bg = row.kind === "add" ? cc.addBg : row.kind === "del" ? cc.delBg : undefined
+  const wordBg = row.kind === "add" ? cc.addWordBg : cc.delWordBg
+  const partner = pairs.get(index)
+  const [from, to] = partner === undefined ? [0, 0] : changedRange(row.text, rows[partner]!.text)
+  const room = Math.max(1, width - gutter.length - 1)
+  return fold(mark(segments[index]!, from, to), room).map((pieces, line) => {
+    const used = pieces.reduce((cells, piece) => cells + stringWidth(piece.text), 0)
+    const pad = bg ? " ".repeat(Math.max(0, room - used)) : ""
+    return (
+      <Text key={`${index}:${line}`} backgroundColor={bg}>
+        <Text dimColor={!bg} color={bg ? (row.kind === "add" ? cc.addFg : cc.delFg) : undefined}>{line ? " ".repeat(gutter.length) : gutter}</Text>
+        <Text color={row.kind === "add" ? cc.addFg : row.kind === "del" ? cc.delFg : undefined}>{line ? " " : sign}</Text>
+        {pieces.map((piece, k) => (
+          <Text key={k} backgroundColor={piece.changed && bg ? wordBg : bg} color={plain ? undefined : syntaxColor(piece.scope, piece.text) ?? (bg ? monokai.plain : undefined)}>
+            {piece.text}
+          </Text>
+        ))}
+        {pad ? <Text>{pad}</Text> : null}
+      </Text>
+    )
+  })
+}
+
+function prepare(rows: readonly DiffRow[], path: string, width: number, plain: boolean): Prepared {
+  return { rows, segments: rowSegments(rows, languageOf(path)), pairs: partners(rows), numW: numberWidth(rows as DiffRow[]), width, plain }
+}
+
+// The whole change for an approval: every row, wrapped, nothing cut.
+export function approvalDiffRows(rows: readonly DiffRow[], path: string, width: number): ReactNode[] {
+  const prepared = prepare(rows, path, width, false)
+  return rows.flatMap((_, index) => screenRows(prepared, index))
+}
+
 export function DiffRows({ rows, path, width, plain = false }: { rows: readonly DiffRow[]; path: string; width: number; plain?: boolean }) {
-  const language = languageOf(path)
-  const segments = useMemo(() => rowSegments(rows, language), [rows, language])
-  const pairs = useMemo(() => partners(rows), [rows])
+  const prepared = useMemo(() => prepare(rows, path, width, plain), [rows, path, width, plain])
   const shown = rows.slice(0, MAX_ROWS)
-  const numW = numberWidth(rows as DiffRow[])
   return (
     <>
-      {shown.map((row, index) => {
-        const no = row.kind === "del" ? row.oldNo : row.newNo
-        const gutter = ` ${no === null ? "" : String(no).padStart(numW)} `
-        const sign = row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "
-        const bg = row.kind === "add" ? cc.addBg : row.kind === "del" ? cc.delBg : undefined
-        const wordBg = row.kind === "add" ? cc.addWordBg : cc.delWordBg
-        const partner = pairs.get(index)
-        const own = segments[index]!
-        const [from, to] = partner === undefined ? [0, 0] : changedRange(rows[index]!.text, rows[partner]!.text)
-        const pieces = mark(own, from, to)
-        // Cut to the width, never wrapped: a wrapped row would lose its background on the second line.
-        const room = Math.max(1, width - gutter.length - 1)
-        let used = 0
-        const kept: Piece[] = []
-        for (const piece of pieces) {
-          const text = piece.text.replace(/\t/g, "    ")
-          const cells = stringWidth(text)
-          if (used + cells <= room) {
-            kept.push({ ...piece, text })
-            used += cells
-            continue
-          }
-          let part = ""
-          for (const char of [...text]) {
-            if (used + stringWidth(char) > room) break
-            part += char
-            used += stringWidth(char)
-          }
-          kept.push({ ...piece, text: part })
-          break
-        }
-        const pad = bg ? " ".repeat(Math.max(0, room - used)) : ""
-        return (
-          <Text key={index} backgroundColor={bg}>
-            <Text dimColor={!bg} color={bg ? (row.kind === "add" ? cc.addFg : cc.delFg) : undefined}>{gutter}</Text>
-            <Text color={row.kind === "add" ? cc.addFg : row.kind === "del" ? cc.delFg : undefined}>{sign}</Text>
-            {kept.map((piece, k) => (
-              <Text key={k} backgroundColor={piece.changed && bg ? wordBg : bg} color={plain ? undefined : syntaxColor(piece.scope, piece.text) ?? (bg ? monokai.plain : undefined)}>
-                {piece.text}
-              </Text>
-            ))}
-            {pad ? <Text>{pad}</Text> : null}
-          </Text>
-        )
-      })}
+      {/* In the transcript a row is cut to the width: only its first screen row is drawn. */}
+      {shown.map((_, index) => screenRows(prepared, index)[0])}
       {rows.length > shown.length ? <Text dimColor>… +{rows.length - shown.length} lines (ctrl+o to expand)</Text> : null}
     </>
   )
