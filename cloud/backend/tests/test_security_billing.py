@@ -365,13 +365,14 @@ def test_each_paid_hour_pack_adds_exactly_its_hours_once(client_factory):
     assert balance(client) == base + 3 * plans.HOUR_PACK_HOURS * 3600
 
 
-def test_an_hour_pack_cannot_be_bought_without_a_plan_or_on_an_unmetered_one_or_after_it_ended(client_factory):
+def test_an_hour_pack_cannot_be_bought_without_a_plan_or_after_it_ended_but_can_on_remote(client_factory):
     client, platega = paid_client(client_factory)
     assert client.post("/api/billing/checkout", json={"plan": "hours"}).status_code == 402
     transaction_id = open_checkout(client, "remote")
     platega.pay(transaction_id)
     callback(client, transaction_id)
-    assert client.post("/api/billing/checkout", json={"plan": "hours"}).status_code == 409
+    # Remote buys packs for the built-in models (billed like SDK keys, never by the machine's clock).
+    assert client.post("/api/billing/checkout", json={"plan": "hours"}).status_code == 200
     with session_scope(client.app.state.session_factory) as db:
         for row in db.scalars(select(Subscription)):
             row.current_period_end = utcnow() - timedelta(seconds=1)

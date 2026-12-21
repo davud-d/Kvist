@@ -23,12 +23,13 @@ from .auth import (
     app_http_client,
     cancel_pending_deletion,
     http_client,
+    landing_after_sign_in,
     optional_user,
     request_locale,
     safe_next,
     set_session,
 )
-from .billing import preview_fingerprint, spent_preview_at
+from .billing import backfill_preview_hash, preview_fingerprint, spent_preview_at
 from .db import get_db, lock_account
 from .errors import ApiError
 from .models import User
@@ -215,6 +216,7 @@ def google_user(db, request, info):
         )
         db.add(user)
         db.flush()
+    backfill_preview_hash(user)
     cancel_pending_deletion(db, user)
     return user
 
@@ -273,6 +275,7 @@ async def callback(
         hook = request.app.state.on_signed_in
         if hook:
             await hook(request, db, user, "")
+        response.headers["location"] = landing_after_sign_in(user, saved["next"])
         set_session(response, settings, user)
     db.commit()
     return response

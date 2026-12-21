@@ -127,14 +127,24 @@ def test_an_own_key_task_snapshots_nothing(app, db, seeded):
     assert (task.model_id, task.model_coef) == ("", 1)
 
 
-def test_a_locked_region_blocks_the_start(app, db, seeded, monkeypatch, caplog):
+def test_a_locked_region_switches_to_the_default_and_the_task_starts(app, db, seeded, monkeypatch):
     user, task = seeded
     monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
     user.model_provider, user.model_name = "kvist", "claude-fable-5-2"
+    user.builtin_default = False
+    message = _start(app, db, task)
+    assert message is not None and message["env"]["AGENT_SMART_MODEL"] == "deepseek-flash"
+    assert (user.model_name, user.builtin_default) == ("deepseek-flash", False)
+    notice = keys.key_summary(user)["switched_from"]
+    assert notice == {"model_id": "claude-fable-5-2", "label": "Claude Fable 5.2", "reason": "region"}
+
+
+def test_a_locked_default_model_still_blocks_the_start(app, db, seeded, monkeypatch, caplog):
+    user, task = seeded
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: True)
+    user.model_provider, user.model_name = "kvist", "claude-fable-5-2"
     assert _start(app, db, task) is None
     assert "not served" in caplog.text
-    user.model_name = "deepseek-flash"
-    assert _start(app, db, task) is not None
 
 
 def test_a_disabled_model_blocks_the_start(app, db, seeded):
@@ -163,7 +173,7 @@ def test_listing_has_every_field_for_the_enabled_models(client_factory, engine):
     by_id = _listed(client)
     fable, flash = catalog().model("claude-fable-5-2"), catalog().model("deepseek-flash")
     assert set(by_id["claude-fable-5-2"]) == {"id", "label", "vendor", "vendor_label", "coef", "default", "vision",
-                                              "locked", "lock", "work_seconds_left", "sdk_open"}
+                                              "locked", "lock", "work_seconds_left", "sdk_open", "available"}
     assert by_id["claude-fable-5-2"]["work_seconds_left"] == 30 * 3600 // fable.coef
     assert by_id["deepseek-flash"]["work_seconds_left"] == 30 * 3600 // flash.coef
     assert by_id["claude-fable-5-2"]["vendor_label"] == "Anthropic" and by_id["claude-fable-5-2"]["vision"] is True
@@ -198,7 +208,8 @@ def test_a_locked_vendor_is_marked_with_its_lock(client_factory, engine, monkeyp
     monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
     by_id = _listed(client)
     assert by_id["claude-fable-5-2"]["locked"] is True
-    assert by_id["claude-fable-5-2"]["lock"] == {"reason": "region", "vendor_label": "Anthropic", "country": "RU"}
+    assert by_id["claude-fable-5-2"]["lock"] == {
+        "reason": "region", "vendor_label": "Anthropic", "country": "RU", "country_name": "Russia"}
     assert by_id["deepseek-flash"]["locked"] is False and by_id["deepseek-flash"]["lock"] is None
 
 
@@ -308,3 +319,39 @@ def test_a_public_server_with_the_private_task_networks_warns(env, caplog, publi
     with caplog.at_level(logging.WARNING, logger="kvist_cloud.config"):
         load_settings({**env, "PUBLIC_URL": public, **extra})
     assert ("KVIST_CLOUD_LLM_TASK_NETWORKS" in caplog.text) is warns
+
+
+def test_the_lock_names_the_country_that_locked_it_not_the_latest_signal(client_factory, engine):
+    from datetime import timedelta
+
+    from kvist_cloud.db import make_session_factory, session_scope
+    from kvist_cloud.models import RegionSignal
+
+    client = _signed_in(client_factory)
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.query(User).one()
+        user.locale = "ru"
+        db.add(RegionSignal(user_id=user.id, kind="payment", country="RU", created_at=utcnow() - timedelta(days=2)))
+        db.add(RegionSignal(user_id=user.id, kind="ip", country="KG", created_at=utcnow()))
+    lock = _listed(client)["claude-fable-5-2"]["lock"]
+    assert (lock["country"], lock["country_name"]) == ("RU", "Россия")
+
+
+def test_the_switch_notice_clears_when_the_person_picks_or_has_seen_it(client_factory, engine, monkeypatch):
+    from kvist_cloud.db import make_session_factory, session_scope
+
+    client = _signed_in(client_factory)
+    assert client.put("/api/model", json={"builtin": "claude-fable-5-2"}).status_code == 200
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
+    summary = client.get("/api/model-key").json()
+    assert summary["model_id"] == "deepseek-flash" and summary["switched_from"]["model_id"] == "claude-fable-5-2"
+    assert client.get("/api/notifications").json()["items"] == []
+    assert "switched_from" not in client.post("/api/model/switch-seen").json()
+    assert "switched_from" not in client.get("/api/model-key").json()
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.query(User).one()
+        user.model_name = "claude-fable-5-2"
+    client.get("/api/model-key")
+    assert "switched_from" in client.get("/api/model-key").json()
+    assert client.put("/api/model", json={"builtin": "deepseek-flash"}).status_code == 200
+    assert "switched_from" not in client.get("/api/model-key").json()

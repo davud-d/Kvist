@@ -215,6 +215,13 @@ secrets encrypted with it.
   unit runs `--workers 1`. More than one server process would split runners from browsers.
 - **A restart drops open sockets**; runners and browsers reconnect by themselves, but a deploy during a task is
   visible. Deploy when it is quiet.
+- **`python-multipart` is a hard dependency** (file uploads). `backend/pyproject.toml` lists it and every install goes
+  through it (`activate_release.sh`, `dev.sh`, CI), and `activate_release.sh` refuses a release venv that cannot import
+  it. A venv made before it was added (a hand-made one, the shared development one) must be reinstalled:
+  `pip install -e "cloud/backend[dev]"`.
+- **Machine keys of Remote are derived from `KVIST_CLOUD_SESSION_SECRET`** (`llm_auth._machine_key_raw`): nothing is
+  stored. Rotating that secret changes every key, so built-in models on every Remote machine answer 401 until the
+  machine reconnects (the person presses Connect again, which issues a new key). Rotate it knowingly, outside a busy hour.
 - **`pip install` reaches PyPI** on the server during a deploy and nothing pins the dependency versions yet.
 - **Tested** in a Debian 12 container against PostgreSQL 15 with `systemctl` replaced by a stand-in (first deploy,
   backup before migration, smoke, key rotation, rollback of a release that cannot start, release pruning) and the

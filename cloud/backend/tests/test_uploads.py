@@ -177,6 +177,9 @@ ELF = b"\x7fELF\x02\x01\x01\x00" + bytes(range(8, 60))
     ("a.jpg", b"\x89PNG\r\n\x1a\n"),
     ("a.txt", ELF),
     ("a.csv", b"a,b\n\x00\x01\x02"),
+    ("bin.csv", b"\x7fELF\x80\x81"),                    # DEL and a binary magic with bytes that happen to be cp1251
+    ("a.txt", b"MZ\x90 looks like text after the magic"),
+    ("a.csv", b"a,b\n1,2\x7f"),
     ("a.txt", b""),
     ("a", PDF),
     ("a.docx", PDF),
@@ -524,3 +527,34 @@ def test_sizes_read_in_human_units():
     assert uploads.human_size(1536, "en") == "1.5 KB"
     assert uploads.human_size(15 * 1024, "ru") == "15 \u041a\u0411"
     assert uploads.human_size(5 * 1024 ** 3, "en") == "5.0 GB"
+
+
+def test_the_hour_belongs_to_the_person_not_to_a_project(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    assert post(client, PDF, "first.pdf").status_code in (200, 409)  # makes the default project
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.scalars(select(User)).one()
+        other = Project(user_id=user.id, name="other", folder="other", folder_key="other")
+        db.add(other)
+        db.flush()
+        db.add_all(Upload(user_id=user.id, project_id=other.id, path=f"Incoming/{n}.pdf", size=1)
+                   for n in range(uploads.MAX_FILES_PER_HOUR))
+    answer = post(client, PDF, "one-more.pdf")
+    assert (answer.status_code, answer.json()["error"]["code"]) == (429, "upload_limit")
+
+
+def test_files_in_flight_count_against_the_hour(client_factory, engine, monkeypatch):
+    signed_in(client_factory, engine)
+    monkeypatch.setattr(uploads, "MAX_FILES_PER_HOUR", 2)
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.scalars(select(User)).one()
+        uploads._reserve(db, user.id, 1)
+        uploads._reserve(db, user.id, 1)
+        with pytest.raises(ApiError) as refused:
+            uploads._reserve(db, user.id, 1)
+        assert refused.value.status == 429
+        uploads._release(user.id, 1)
+        uploads._reserve(db, user.id, 1)
+        uploads._release(user.id, 1)
+        uploads._release(user.id, 1)
+    assert uploads._reserved == {}

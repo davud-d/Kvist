@@ -185,6 +185,17 @@ def spent_preview_at(db: Session, fingerprint: str) -> datetime | None:
     return (spent.preview_at or spent.trial_used_at) if spent else None
 
 
+def backfill_preview_hash(user: User) -> None:
+    """Accounts made before the fingerprint existed get it at their next sign-in, so deleting and re-creating one
+    cannot take a second preview."""
+    if user.preview_hash:
+        return
+    if user.google_sub:
+        user.preview_hash = preview_fingerprint("google", user.google_sub)
+    elif user.apple_sub:
+        user.preview_hash = preview_fingerprint("apple", user.apple_sub)
+
+
 def preview_eligible(user: User) -> bool:
     return bool((user.google_sub or user.apple_sub) and not user.preview_at and not user.trial_used_at
                 and not trial_eligible(user))
@@ -442,6 +453,15 @@ def account_coef(user: User) -> int:
         spec = catalog().model(user.model_name if user.model_provider == BUILTIN_PROVIDER else DEFAULT_BUILTIN_MODEL)
         return spec.coef if spec else 1
     return 1
+
+
+def trial_work_minutes() -> int:
+    """What the preview buys on the default built-in model, in minutes of work: what the sign-in screen promises."""
+    from .keys import DEFAULT_BUILTIN_MODEL
+    from .llm_catalog import catalog
+
+    spec = catalog().model(DEFAULT_BUILTIN_MODEL)
+    return PREVIEW_SECONDS // (spec.coef if spec else 1) // 60
 
 
 def trial_summary(db: Session, user: User, subscription: Subscription, coef: int) -> dict[str, int]:

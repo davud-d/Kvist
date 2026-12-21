@@ -12,7 +12,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import ledger
@@ -43,6 +43,10 @@ LEGACY = {"github_login": "signed_in"}
 # step is written by the server from what it did, so the page cannot paint a conversion.
 PAGE_STEPS = ("paywall_shown", "starter_used")
 DETAIL_MAX = 40
+PAYWALL_REASONS = ("trial_out", "hours_out", "trial_days")
+OCCUPATIONS = ("accounting", "clinic", "shop", "business")
+# A person's page reports a handful of events a day; more is a script filling the table.
+PAGE_STEPS_PER_DAY = 200
 VISITOR_COOKIE = "kc_visitor"
 router = APIRouter()
 
@@ -110,8 +114,11 @@ class StepIn(InputModel):
 
     @model_validator(mode="after")
     def _detail_fits_step(self):
-        if self.step == "paywall_shown" and self.detail not in ("trial_out", "hours_out", "trial_days"):
+        # A fixed vocabulary: whatever else is written here would be the person's own text in an analytics table.
+        if self.step == "paywall_shown" and self.detail not in PAYWALL_REASONS:
             raise ValueError("unknown paywall reason")
+        if self.step == "starter_used" and self.detail.partition(".")[0] not in OCCUPATIONS:
+            raise ValueError("unknown starter")
         return self
 
 
@@ -121,7 +128,10 @@ def page_step(payload: StepIn, user: User = Depends(current_user), db: Session =
     seen = db.scalar(select(FunnelEvent.id).where(
         FunnelEvent.user_id == user.id, FunnelEvent.step == payload.step, FunnelEvent.detail == payload.detail,
         FunnelEvent.created_at >= utcnow() - timedelta(minutes=1)).limit(1))
-    if seen is None:
+    today = db.scalar(select(func.count()).select_from(FunnelEvent).where(
+        FunnelEvent.user_id == user.id, FunnelEvent.step == payload.step,
+        FunnelEvent.created_at >= utcnow() - timedelta(days=1)))
+    if seen is None and today < PAGE_STEPS_PER_DAY:
         record_step(db, payload.step, user_id=user.id, detail=payload.detail)
         db.commit()
     return {"ok": True}

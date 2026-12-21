@@ -84,6 +84,16 @@ def safe_next(raw: str | None, default: str = "/workspace/") -> str:
     return raw
 
 
+def landing_after_sign_in(user: User, raw_next: str | None, default: str = "/workspace/") -> str:
+    """A person who has not accepted the terms goes to the consent screen first, whatever ``next`` says; it passes
+    ``next`` on (the workspace itself cannot show the two boxes)."""
+    target = safe_next(raw_next, default)
+    # The consent screen itself, and the phone page (it shows its own consent screen), are left as they are.
+    if user.terms_accepted_at is not None or target.split("?")[0] == "/start" or target.startswith("/m/"):
+        return target
+    return "/start?" + urlencode({"next": target})
+
+
 def set_session(response: Response, settings: Settings, user: User) -> None:
     value = _serializer(settings, "session").dumps({"u": user.id, "v": user.session_version})
     response.set_cookie(
@@ -381,7 +391,7 @@ async def github_callback(
     if hook is not None:
         await hook(request, db, user, github_token)
     db.commit()
-    response = RedirectResponse(safe_next(saved.get("n")), status_code=302)
+    response = RedirectResponse(landing_after_sign_in(user, saved.get("n")), status_code=302)
     response.delete_cookie(OAUTH_COOKIE, path="/auth")
     set_session(response, settings, user)
     return response

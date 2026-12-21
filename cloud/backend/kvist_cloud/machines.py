@@ -21,7 +21,7 @@ from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
 from .funnel import record_step
 from .keys import BUILTIN_WIRES, builtin_environment_for
-from .llm_catalog import ModelSpec
+from .llm_catalog import ModelSpec, catalog
 from .models import ApiKey, Export, Machine, MachineStatus, Task, TaskStatus, User
 from .providers import MachineProvider, MachineSpec, ProviderError, ProviderState
 from .validation import RowId
@@ -278,6 +278,17 @@ async def sweep_once(app: FastAPI) -> None:
                 to_sleep.append(machine.id)
     for machine_id in to_sleep:
         await put_to_sleep(app, machine_id)
+
+
+def remote_builtin_refusal(db: Session, settings: Settings, user: User) -> str:
+    """Why a built-in model cannot run on this person's own machine ("" when it can or when it is not that case):
+    "hours_exhausted" without a pack balance, "no_model_for_remote" for a model its machine key does not reach."""
+    if user.model_provider != "kvist" or not machine_plan(db, user.id).own_machine:
+        return ""
+    spec = catalog().model(user.model_name)
+    if spec is None or not {spec.id, spec.fast_model} <= llm_auth.sdk_models(db, settings):
+        return "no_model_for_remote"
+    return "" if llm_auth.remote_balance_open(db, user.id) else "hours_exhausted"
 
 
 def remote_builtin_environment(db: Session, settings: Settings, task: Task, spec: ModelSpec,

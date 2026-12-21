@@ -31,7 +31,7 @@ from .errors import ApiError
 from .funnel import record_step
 from .llm_auth import task_token
 from .llm_catalog import ModelSpec, catalog
-from .models import ModelKey, RegionSignal, Task, User
+from .models import ModelKey, Notification, Task, User
 from .outbound import PublicEndpointTransport
 from .secrets import Vault, last4, remember
 from .validation import InputModel
@@ -398,7 +398,11 @@ def key_summary(user: User) -> dict[str, object]:
     ensure_default(user)
     builtin = user.model_provider == BUILTIN_PROVIDER
     spec = catalog().model(user.model_name) if builtin else None
+    db = object_session(user)
+    notice = _pending_switch(db, user.id) if db is not None and builtin else None
     return {
+        **({"switched_from": {"model_id": notice.params["model_id"], "label": notice.params["label"],
+                              "reason": notice.params["reason"]}} if notice is not None else {}),
         "provider": user.model_provider,
         "label": spec.label if spec else _label(user.model_provider),
         "builtin": builtin,
@@ -533,7 +537,7 @@ async def set_model(
 ) -> dict[str, object]:
     """Another model, of the provider in use or of another saved one, checked with one cheap request."""
     if payload.builtin:
-        return _select_builtin(user, db, payload.builtin.strip())
+        return _select_builtin(user, db, payload.builtin.strip(), request.app.state.settings)
     target = payload.provider or user.model_provider
     model = payload.model.strip()
     if target == "chatgpt":
@@ -580,7 +584,9 @@ def _switch_to_chatgpt(
 
 
 @router.get("/api/model-key")
-def get_key(user: User = Depends(current_user)) -> dict[str, object]:
+def get_key(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
+    if settle_region(db, user):
+        db.commit()
     return key_summary(user)
 
 
@@ -637,14 +643,19 @@ def list_models(
     request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> list[dict[str, object]]:
     """The built-in models: lock, what the balance buys, and whether SDK keys reach each."""
+    if settle_region(db, user):
+        db.commit()
     balance = max(ledger.balance_seconds(db, user.id), 0)
     now = utcnow()
     sdk_open = llm_auth.sdk_models(db, request.app.state.settings)
+    own_machine = _on_remote(db, user.id)
     return [
         {"id": spec.id, "label": spec.label, "vendor": spec.vendor, "vendor_label": _vendor_label(spec.vendor),
          "coef": spec.coef, "default": spec.id == DEFAULT_BUILTIN_MODEL, "vision": spec.vendor in VISION_VENDORS,
          "locked": (lock := _lock(db, user, spec, now)) is not None, "lock": lock,
-         "work_seconds_left": balance // spec.coef, "sdk_open": spec.id in sdk_open}
+         "work_seconds_left": balance // spec.coef, "sdk_open": spec.id in sdk_open,
+         # Only a Remote machine is limited to what its key reaches; everywhere else every model is available.
+         "available": not own_machine or spec.id in sdk_open}
         for spec in catalog().models.values() if spec.enabled
     ]
 
@@ -657,12 +668,59 @@ def _lock(db: Session, user: User, spec: ModelSpec, now: datetime) -> dict[str, 
     """Why this vendor is closed to the person, named by vendor and by the country that closed it."""
     if not regions.locked(db, user.id, spec.vendor, now):
         return None
-    country = db.scalar(select(RegionSignal.country).where(RegionSignal.user_id == user.id)
-                        .order_by(RegionSignal.created_at.desc(), RegionSignal.id.desc()).limit(1))
-    return {"reason": "region", "vendor_label": _vendor_label(spec.vendor), "country": country or ""}
+    country = regions.locking_country(db, user.id, spec.vendor, now)
+    return {"reason": "region", "vendor_label": _vendor_label(spec.vendor), "country": country,
+            "country_name": regions.country_name(country, user.locale) if country else ""}
 
 
-def _select_builtin(user: User, db: Session, model_id: str) -> dict[str, object]:
+def _on_remote(db: Session, user_id: int) -> bool:
+    subscription = ledger.current_subscription(db, user_id)
+    return subscription is not None and plans.get_plan(subscription.plan).own_machine
+
+
+SWITCHED = "model_switched"
+
+
+def _pending_switch(db: Session, user_id: int) -> Notification | None:
+    return db.scalar(select(Notification).where(
+        Notification.user_id == user_id, Notification.kind == SWITCHED, Notification.read_at.is_(None))
+        .order_by(Notification.id.desc()).limit(1))
+
+
+def settle_region(db: Session, user: User) -> bool:
+    """A built-in model that became locked for the person's region is replaced by the default one, here and now, so
+    a paused task goes on with the next message. builtin_default stays as it was; the person sees one notice."""
+    if user.model_provider != BUILTIN_PROVIDER:
+        return False
+    spec = catalog().model(user.model_name)
+    now = utcnow()
+    if spec is None or not regions.locked(db, user.id, spec.vendor, now):
+        return False
+    fallback = catalog().model(DEFAULT_BUILTIN_MODEL)
+    if fallback is None or regions.locked(db, user.id, fallback.vendor, now):
+        return False
+    if _pending_switch(db, user.id) is None:
+        db.add(Notification(user_id=user.id, kind=SWITCHED,
+                            params={"model_id": spec.id, "label": spec.label, "reason": "region"}))
+    user.model_name = fallback.id
+    return True
+
+
+def clear_switch_notice(db: Session, user_id: int) -> None:
+    notice = _pending_switch(db, user_id)
+    if notice is not None:
+        notice.read_at = utcnow()
+
+
+@router.post("/api/model/switch-seen")
+def switch_seen(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
+    """The page showed the "switched to the default model" notice; it is not shown again."""
+    clear_switch_notice(db, user.id)
+    db.commit()
+    return key_summary(user)
+
+
+def _select_builtin(user: User, db: Session, model_id: str, settings: Settings) -> dict[str, object]:
     """Switches to a built-in model; the saved keys stay, so switching back is one tap."""
     spec = catalog().model(model_id)
     if spec is None or not spec.enabled:
@@ -670,10 +728,14 @@ def _select_builtin(user: User, db: Session, model_id: str) -> dict[str, object]
     if regions.locked(db, user.id, spec.vendor, utcnow()):
         raise ApiError(403, "region_locked", "This model is not available in your region. "
                        "/ Эта модель недоступна в вашем регионе.")
+    if _on_remote(db, user.id) and spec.id not in llm_auth.sdk_models(db, settings):
+        raise ApiError(403, "no_model_for_remote", "This model does not run on your own machine. "
+                       "/ Эта модель не работает на вашей машине.")
     _deactivate(user)
     user.model_provider = BUILTIN_PROVIDER
     user.model_name = spec.id
     user.builtin_default = False
+    clear_switch_notice(db, user.id)
     db.commit()
     return {"ok": True, "code": "", "key": key_summary(user)}
 

@@ -25,6 +25,8 @@ echo "== installing"
 python3 -m venv "$RELEASE/.venv"
 "$RELEASE/.venv/bin/pip" install -q --upgrade pip
 "$RELEASE/.venv/bin/pip" install -q -e "$RELEASE/backend[postgres]"
+# Without it every file upload answers 500 (Starlette cannot parse the form): a release that lacks it must not go live.
+"$RELEASE/.venv/bin/python" -c "import python_multipart" || die "python-multipart is not installed in the release venv"
 export KVIST_CLOUD_ENV_FILE="$ENV_FILE"
 # The few core files the server imports travel inside the release (scripts/vendor_kernel.sh).
 export PYTHONPATH="$RELEASE/vendor"

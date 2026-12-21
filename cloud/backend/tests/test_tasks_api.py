@@ -490,3 +490,20 @@ def test_only_the_tasks_own_machine_gets_what_waits_and_a_stopped_task_forgets_i
     client.post(f"/api/tasks/{task_id}/cancel")
     with session_scope(make_session_factory(engine)) as db:
         assert db.get(Task, task_id).held_messages == []
+
+
+def test_task_view_carries_paused_at_and_it_changes_with_each_pause(client_factory, engine):
+    from kvist_cloud.models import TaskStatus
+
+    client = signed_in(client_factory, engine)
+    task = client.post("/api/tasks", json={"goal": "x"}).json()
+    assert task["paused_at"] is None
+    with session_scope(make_session_factory(engine)) as db:
+        row = db.get(Task, task["id"])
+        row.status = TaskStatus.PAUSED
+    first = client.get(f"/api/tasks/{task['id']}").json()["paused_at"]
+    assert first
+    with session_scope(make_session_factory(engine)) as db:
+        row = db.get(Task, task["id"])
+        row.status = TaskStatus.RUNNING
+    assert client.get(f"/api/tasks/{task['id']}").json()["paused_at"] is None

@@ -473,6 +473,7 @@ def test_the_page_reports_the_paywall_and_the_starter(client_factory):
     {"step": "paywall_shown", "detail": "anything else"},
     {"step": "starter_used", "detail": "x" * 50},
     {"step": "starter_used", "detail": "<script>"},
+    {"step": "starter_used", "detail": "ivan_petrov_gmail_com"},  # personal data is not a starter
     {"step": "nonsense", "detail": ""},
 ])
 def test_the_page_cannot_write_the_steps_the_server_owns(client_factory, body):
@@ -524,3 +525,49 @@ def test_with_google_there_is_one_button_and_it_leads_to_the_workspace(tmp_path,
 def test_without_google_the_pages_own_button_stays(tmp_path, client_factory):
     client = landing(tmp_path, client_factory)
     assert 'class="own"' in client.get("/", headers={"Accept-Language": "en"}).text
+
+
+# -- M8: a payment inside the pause grace -----------------------------------------------------------
+
+
+def running_with_pending_pause(client) -> tuple[int, int]:
+    with session_scope(client.app.state.session_factory) as db:
+        user = db.get(User, 1)
+        machine = db.scalar(select(Machine).where(Machine.user_id == 1)) or make_machine(db, user)
+        task = make_task(db, user, machine, status=TaskStatus.RUNNING)
+        task.status_reason = "hours_exhausted"
+        return task.id, machine.id
+
+
+def test_a_payment_clears_the_pause_that_was_on_its_way(client_factory):
+    client, platega = paid_client(client_factory)
+    task, _machine = running_with_pending_pause(client)
+    transaction = platega_checkout(client, "start")
+    platega.pay(transaction)
+    platega_callback(client, transaction)
+    assert state(client, task)[:2] == (TaskStatus.RUNNING, "")
+
+
+def test_the_pause_that_arrives_after_the_payment_resumes_at_once(client_factory):
+    from kvist_cloud import gateway
+
+    client, platega = paid_client(client_factory)
+    task, machine = running_with_pending_pause(client)
+    transaction = platega_checkout(client, "start")
+    platega.pay(transaction)
+    platega_callback(client, transaction)
+    message = {"type": "task_exit", "task_id": task, "exit_code": None, "reason": "hours_exhausted"}
+    client.portal.call(gateway.handle, client.app, machine, message)
+    assert state(client, task) == RESUMED
+
+
+def test_one_account_cannot_fill_the_funnel_table(client_factory, monkeypatch):
+    from kvist_cloud import funnel
+
+    monkeypatch.setattr(funnel, "PAGE_STEPS_PER_DAY", 3)
+    client = google_client(client_factory)
+    terms(client)
+    for number in range(8):
+        assert client.post("/api/funnel/step", json={"step": "starter_used", "detail": f"shop.{number}"}
+                           ).status_code == 200
+    assert len([row for row in steps(client) if row[0] == "starter_used"]) == 3
