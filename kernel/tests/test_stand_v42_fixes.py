@@ -158,3 +158,12 @@ def test_a_new_file_after_a_declined_change_is_asked_about(tmp_path, monkeypatch
     executor.person_request = "ok, make the local file"
     executor._write_file("config_local.py", "PASSWORD = env\n")  # a new turn: no extra question
     assert (tmp_path / "config_local.py").exists() and len(Gate.titles) == 2
+
+
+def test_a_nul_separated_git_listing_is_left_as_it_is(tmp_path):
+    from kernel.sandbox.terminal import mark_masked_paths
+
+    text = "? .env\x00? sub/.kvist/owner\x00? data\x00"
+    targets = ([tmp_path / ".env"], [tmp_path / "sub" / ".kvist"])
+    # A note after the last NUL made the ownership report read the whole listing as clipped.
+    assert mark_masked_paths(text, targets, tmp_path) == text

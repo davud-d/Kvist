@@ -1560,7 +1560,8 @@ def mark_masked_paths(text: str, targets: tuple[list[Path], list[Path]], work_di
             names.append(os.path.relpath(path, work_dir))
         except ValueError:
             continue
-    if not names or not text:
+    # A NUL-separated listing is read by programs, not by the model: a note would break its last record.
+    if not names or not text or "\0" in text:
         return text
     marked = []
     for line in text.splitlines(keepends=True):
