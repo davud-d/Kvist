@@ -553,13 +553,13 @@ def forget_outside_entries(workspace: Path) -> None:
             document["baseline"] = {path: entry for path, entry in baseline.items() if not Path(path).anchor}
         return document
 
-    if journal_status(workspace) == "absent":
-        return
     try:
+        if journal_status(workspace) == "absent":
+            return
         # The write mirrors the new document into the backup, so no dirty copy stays behind.
         update_json_object(journal_path(workspace), _forget, boundary=workspace, empty_as_missing=True)
-    except JsonStorageError:
-        pass  # A journal that cannot be read here cannot be reverted from either.
+    except JsonStorageCorruptError:
+        pass  # No copy of it can be read, so nothing can be reverted from it either.
 
 
 def clear_journal(workspace: Path) -> None:
