@@ -116,6 +116,7 @@ from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_events import (
     digest_of,
     native_run_identity,
+    native_was_cut,
     read_native_conversation,
     write_native_messages,
 )
@@ -1078,6 +1079,14 @@ def _read_native_run(self, run_id: str, *, require_intact_prefix: bool) -> list[
         return None
 
 
+def _stored_run_was_cut(self) -> bool:
+    try:
+        return native_was_cut(get_native_path(self, getattr(self, "current_session", "default")), session_root(self))
+    except (JsonStorageError, OSError) as error:
+        self._ui.debug_print(f"[native conversation] unreadable: {redact_text(str(error))}")
+        return False
+
+
 def _restore_native_conversation(self) -> None:
     """Continue the conversation an interrupted run was having, when the file holds this run's on this model.
 
@@ -1102,13 +1111,15 @@ def _restore_native_conversation(self) -> None:
         return
     close_open_calls(messages, _INTERRUPTED_CALL)
     said = _user_text(messages)
-    news = _unheard_updates(messages, state.task_updates, said)
+    news = _unheard_updates(messages, state.task_updates, said, cut=_stored_run_was_cut(self))
     # The page may have changed since the stop, and a trimmed file may have lost the part that told it.
     messages = _with_person(self, messages)
-    if news or state.mention_context:
+    # Of the files sent along only the new message's: the conversation has the earlier ones.
+    beside = state.mention_context + self._attached
+    if news or beside:
         messages.append(
             {"role": "user", "content": "User follow-ups for this active task (in order; later instructions take precedence):\n"
-             + "\n\n".join(news) + state.mention_context, HEARD_KEY: len(state.task_updates)}
+             + "\n\n".join(news) + beside, HEARD_KEY: len(state.task_updates)}
         )
     state.native_messages = messages
     state.native_note_sent = state.pending_instruction if state.pending_instruction in said else ""
@@ -1116,16 +1127,20 @@ def _restore_native_conversation(self) -> None:
     self._native_log = _NativeLog(run_id)
 
 
-def _unheard_updates(messages: list[dict[str, Any]], updates: list[str], said: str) -> list[str]:
+def _unheard_updates(messages: list[dict[str, Any]], updates: list[str], said: str, *, cut: bool) -> list[str]:
     """The follow-ups a stored conversation does not hold yet, counted rather than searched for.
 
-    The newest mark counts: earlier ones may belong to the turns replayed before this run. A counted one is still
-    looked up, as a whole paragraph and never as a piece of a word or of another sentence: a file grown too long
-    loses its middle, and the person's words with it. Said twice is better than lost.
+    The newest mark counts: earlier ones may belong to the turns replayed before this run. Only where the count
+    cannot be trusted are they looked up, as whole paragraphs and never as a piece of a word or of another sentence:
+    in a conversation written before the mark existed, and in a file that grew too long and lost its middle
+    (``cut``). From the first one missing they are all said again, so that a later correction stays later.
     """
-    heard = next((message[HEARD_KEY] for message in reversed(messages) if type(message.get(HEARD_KEY)) is int), len(updates))
-    paragraphs = f"\n{said}\n"
-    return [update for update in updates[:heard] if f"\n{update}\n" not in paragraphs] + updates[heard:]
+    heard = next((message[HEARD_KEY] for message in reversed(messages) if type(message.get(HEARD_KEY)) is int), None)
+    counted = len(updates) if heard is None else heard
+    if heard is None or cut:
+        paragraphs = f"\n{said}\n"
+        counted = next((index for index, update in enumerate(updates[:counted]) if f"\n{update}\n" not in paragraphs), counted)
+    return updates[counted:]
 
 
 def _written_for_protocol(messages: list[dict[str, Any]], *, native: bool) -> bool:

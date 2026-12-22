@@ -75,10 +75,6 @@ function rememberWorkspace(value) {
   return resolved
 }
 
-function requireIdle() {
-  if (runner) throw new Error(BUSY_MESSAGE)
-}
-
 function checkedSessionName(name) {
   if (!SESSION_NAME.test(String(name || ""))) throw new Error("Not a session name.")
   return String(name)
@@ -224,19 +220,32 @@ async function stopRunner() {
 }
 
 // A core that is done but still here: it may be reading the last message for how the person likes to work.
-// What starts meanwhile waits for it to leave.
-let leaving = Promise.resolve()
+let leaving = null
 
 function letLeave(active) {
-  leaving = new Promise((resolve) => {
+  // Its last event can be read after it has exited.
+  if (runner !== active) return
+  const gone = new Promise((resolve) => {
     active.once("exit", resolve)
     active.once("process-error", resolve)
   })
+  leaving = { active, gone }
+}
+
+// Before anything that cannot share the folder with a task. A core that is only leaving is sent off, not waited out.
+async function requireIdle() {
+  if (leaving) {
+    leaving.active.dismiss()
+    await leaving.gone
+    leaving = null
+  }
+  if (runner) throw new Error(BUSY_MESSAGE)
 }
 
 function attachRunner(active) {
   active.on("event", (event) => {
-    if (event.type === "final") letLeave(active)
+    // A chat reply has no `final`.
+    if (event.type === "final" || event.type === "turn_end") letLeave(active)
     send("kvist:event", event)
   })
   active.on("diagnostic", (diagnostic) => { lastDiagnostic = diagnostic })
@@ -248,12 +257,15 @@ function attachRunner(active) {
         message: lastDiagnostic.trim() || `Kvist exited with code ${code ?? "unknown"}.`,
       })
     }
-    send("kvist:exit", { code, signal, expected })
+    // `idle`: its turn was over, so the window may be in the next one already.
+    send("kvist:exit", { code, signal, expected, idle: leaving?.active === active })
     if (runner === active) runner = null
   })
 }
 
 function launchRunner(launch) {
+  // Another start may have come first while this one waited.
+  if (runner) throw new Error(BUSY_MESSAGE)
   const command = resolveCommand()
   lastDiagnostic = ""
   const active = new KvistProcess({
@@ -290,39 +302,39 @@ function registerSessionIpc() {
       properties: ["openDirectory", "createDirectory"],
     })
     if (result.canceled || !result.filePaths[0]) return null
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(result.filePaths[0])
     return workspace
   })
 
   ipcMain.handle("kvist:activate-project", async (_event, projectPath) => {
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(projectPath)
     return navigationSnapshot()
   })
 
   ipcMain.handle("kvist:remove-project", async (_event, projectPath) => {
-    requireIdle()
+    await requireIdle()
     projectStore.forget(path.resolve(String(projectPath || "")))
     return navigationSnapshot()
   })
 
   ipcMain.handle("kvist:new-session", async (_event, projectPath) => {
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(projectPath || workspace)
     const status = await sessionOp(workspace, "new")
     return { name: status.active_session, navigation: await navigationSnapshot() }
   })
 
   ipcMain.handle("kvist:switch-session", async (_event, payload) => {
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace)
     const status = await sessionOp(workspace, "switch", ["--session-name", checkedSessionName(payload?.name)])
     return { status, navigation: await navigationSnapshot() }
   })
 
   ipcMain.handle("kvist:delete-session", async (_event, payload) => {
-    requireIdle()
+    await requireIdle()
     const resolved = rememberWorkspace(payload?.workspace || workspace)
     await sessionOp(resolved, "delete", ["--session-name", checkedSessionName(payload?.name)])
     return { navigation: await navigationSnapshot() }
@@ -347,39 +359,32 @@ function registerRunIpc() {
   ipcMain.handle("kvist:undo-remembered", async (_event, payload) => {
     const lineId = String(payload?.lineId || "")
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(lineId)) throw new Error("Unknown line.")
-    await leaving
-    // A running task's core takes the message itself.
-    if (runner) return control("undo_remembered", { line_id: lineId })
+    // A running task's core takes the message itself; one that is leaving may go without an answer.
+    if (runner && !leaving) return control("undo_remembered", { line_id: lineId })
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
-    requireIdle()
     return launchRunner((active) => {
       active.undoRemembered(lineId, payload?.options || {})
       letLeave(active)
     })
   })
   ipcMain.handle("kvist:start", async (_event, payload) => {
-    await leaving
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
-    requireIdle()
     return launchRunner((active) => active.start(payload?.goal || "", payload?.options || {}))
   })
   ipcMain.handle("kvist:resume", async (_event, payload) => {
-    await leaving
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
-    requireIdle()
     return launchRunner((active) => active.resume(payload?.options || {}))
   })
   ipcMain.handle("kvist:command", async (_event, payload) => {
-    await leaving
-    requireIdle()
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
-    requireIdle()
     return launchRunner((active) => active.runTurnCommand(payload?.name, payload?.args, payload?.options || {}))
   })
   ipcMain.handle("kvist:foreign-state-answer", (_event, payload) => {
@@ -427,40 +432,40 @@ function registerRunIpc() {
 
 function registerConfigIpc() {
   ipcMain.handle("kvist:config-info", () => configInfo())
-  ipcMain.handle("kvist:add-custom-provider", (_event, payload) => {
-    requireIdle()
+  ipcMain.handle("kvist:add-custom-provider", async (_event, payload) => {
+    await requireIdle()
     return configOp("add-custom-provider", payload)
   })
-  ipcMain.handle("kvist:delete-custom-provider", (_event, payload) => {
-    requireIdle()
+  ipcMain.handle("kvist:delete-custom-provider", async (_event, payload) => {
+    await requireIdle()
     return configOp("delete-custom-provider", payload)
   })
   // Saves a provider and its API key (the key travels on stdin, see configOp).
-  ipcMain.handle("kvist:set-provider", (_event, payload) => {
-    requireIdle()
+  ipcMain.handle("kvist:set-provider", async (_event, payload) => {
+    await requireIdle()
     return configOp("set-provider", payload)
   })
   ipcMain.handle("kvist:list-models", (_event, payload) => configOp("list-models", payload))
-  ipcMain.handle("kvist:chatgpt-login", () => {
-    requireIdle()
+  ipcMain.handle("kvist:chatgpt-login", async () => {
+    await requireIdle()
     return configOp("chatgpt-login", {})
   })
-  ipcMain.handle("kvist:chatgpt-logout", () => {
-    requireIdle()
+  ipcMain.handle("kvist:chatgpt-logout", async () => {
+    await requireIdle()
     return configOp("chatgpt-logout", {})
   })
   ipcMain.handle("kvist:get-api-settings", () => configOp("get-api-settings", null))
-  ipcMain.handle("kvist:update-api-settings", (_event, payload) => {
-    requireIdle()
+  ipcMain.handle("kvist:update-api-settings", async (_event, payload) => {
+    await requireIdle()
     return configOp("update-api-settings", payload)
   })
-  ipcMain.handle("kvist:full-reset", () => {
-    requireIdle()
+  ipcMain.handle("kvist:full-reset", async () => {
+    await requireIdle()
     return configOp("full-reset", null)
   })
   ipcMain.handle("kvist:changes", () => journalOp("changes"))
-  ipcMain.handle("kvist:revert", () => {
-    requireIdle()
+  ipcMain.handle("kvist:revert", async () => {
+    await requireIdle()
     return journalOp("revert")
   })
 }
@@ -487,8 +492,8 @@ function registerCatalogIpc() {
 function registerWorkspaceIpc() {
   ipcMain.handle("kvist:git-info", () => gitInfo(workspace))
   ipcMain.handle("kvist:git-diff", () => gitDiff(workspace))
-  ipcMain.handle("kvist:git-commit", (_event, payload) => {
-    requireIdle()
+  ipcMain.handle("kvist:git-commit", async (_event, payload) => {
+    await requireIdle()
     return gitCommit(workspace, payload)
   })
   ipcMain.handle("kvist:commit-message", async (_event, payload) => {

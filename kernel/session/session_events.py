@@ -310,6 +310,11 @@ def native_run_identity(path: Path, workspace: Path, run_id: str) -> tuple[str, 
     return last["provider"], last["model"], last["tools"]
 
 
+def native_was_cut(path: Path, workspace: Path) -> bool:
+    """Whether the stored conversation lost its middle because the file had grown too long."""
+    return _TRIMMED.strip() in (read_private_bytes(path, boundary=workspace) or b"").splitlines()
+
+
 def read_native_conversation(
     path: Path,
     workspace: Path,

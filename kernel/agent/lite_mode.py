@@ -189,7 +189,7 @@ def runtime_prompt(agent: Any, user_goal: str, *, include_history: bool) -> str:
 
     state = agent._state
     voice = _VOICE_NOTE if state.native_tools else ""
-    task = f"user task:\n{user_goal}{state.mention_context}\n{voice}"
+    task = f"user task:\n{user_goal}{state.mention_context}{state.attached}\n{voice}"
     if not include_history:
         return _plan_mode_block(state) + task
     parts = [

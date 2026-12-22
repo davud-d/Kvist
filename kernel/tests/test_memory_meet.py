@@ -52,7 +52,7 @@ class _Model:
     def _ask(self, messages) -> str:
         self.asked.append(messages)
         reply = self.replies.pop(0)
-        if isinstance(reply, Exception):
+        if isinstance(reply, BaseException):
             raise reply
         return reply if isinstance(reply, str) else json.dumps({"lines": reply}, ensure_ascii=False)
 
@@ -288,6 +288,16 @@ def test_a_stop_ends_the_reading_and_offers_what_was_found(workspace, agent):
 
     assert len(model.asked) == 2 and [line.text for line in Page(workspace).lines()] == [RULE]
     assert "чтение остановлено" in outcome and "Осталось сообщений: 2, разговоров: 2" in outcome
+
+
+def test_an_interrupt_from_the_keyboard_ends_the_reading_and_not_kvist(workspace, agent):
+    agent(one=[_turn(WISH)], two=[_turn("а это уже совсем другое сообщение")])
+    model = _Model([_row("m1")], KeyboardInterrupt(), count_tokens=lambda text: 7000)
+
+    outcome = _run(workspace, _UI("p0", "read", "all"), model)
+
+    assert [line.text for line in Page(workspace).lines()] == [RULE]
+    assert "чтение остановлено" in outcome and "Осталось сообщений: 1, разговоров: 1" in outcome
 
 
 def test_two_wishes_in_one_sentence_are_offered_as_two_lines(workspace, agent):

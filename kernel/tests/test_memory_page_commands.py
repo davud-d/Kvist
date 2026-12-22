@@ -213,3 +213,27 @@ def test_a_refusal_to_be_read_is_kept_and_never_having_been_asked_is_not_one(wor
     assert not listening()
     save_memory_processing_allowed(True)
     assert listening()
+
+
+def test_ctrl_c_during_a_reading_ends_the_command_and_not_kvist(workspace, meet_calls, monkeypatch):
+    def interrupted(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sys.modules["kernel.memory.meet"], "run_dialog", interrupted)
+    text = _classic(workspace, monkeypatch, ["/memory meet", "/memory undo"])
+
+    assert "Request cancelled" in text or "Запрос отменён" in text
+    assert "nothing to take back" in text or "Отменять нечего" in text
+
+
+def test_the_screen_is_back_while_she_reads_because_only_it_hears_the_stop(agent_factory):
+    agent, calls = agent_factory(), []
+    screen = SimpleNamespace(pause_handler="of the last turn", resume=lambda: calls.append("back"),
+                             suspend=lambda: calls.append("away"))
+
+    with main.stoppable_on_screen(screen, agent) as stopped:
+        assert calls == ["back"] and not stopped()
+        screen.pause_handler()
+        assert stopped()
+
+    assert calls == ["back", "away"] and screen.pause_handler == "of the last turn"

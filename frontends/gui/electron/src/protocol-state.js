@@ -25,6 +25,7 @@
     "reasoning_commit",
     "message",
     "final",
+    "turn_end",
     "debug",
     "error",
     "usage",

@@ -316,6 +316,10 @@ class _Meeting:
                                                     f"reading: {number} of {len(batches)}"))
             try:
                 rows = _rows(self.model.ask(_request(batch, known)))
+            except KeyboardInterrupt:
+                # In a terminal a stop frees this thread from the request itself.
+                self._note_unread(self._pick("чтение остановлено", "the reading was stopped"), batches[number - 1:])
+                return number - 1
             except MemoryProviderError as error:
                 # With the cause: a key that is not accepted, a limit and no connection are mended differently.
                 cause = f": {error.reason}" if error.reason else ""

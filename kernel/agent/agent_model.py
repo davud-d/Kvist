@@ -450,16 +450,17 @@ def native_tools_verdict(self, model: str) -> tuple[bool | None, str]:
 
 def _keep_verdict(self, model: str, supported: bool, reason: str, protocol: str) -> None:
     _NATIVE_TOOL_SUPPORT[(self.config.provider, model)] = (supported, reason)
-    _PROTOCOLS[(self.config.provider, _endpoint(self), model)] = protocol
+    _PROTOCOLS[(self.config.provider, endpoint(self), model)] = protocol
 
 
-def _endpoint(self) -> str:
+def endpoint(self) -> str:
+    """The address the provider's client talks to; "" for one that names none."""
     return str(getattr(self.client, "base_url", "") or "")
 
 
 def served_nearby(self) -> bool:
     """Whether the models run on this machine or in its network: such a server often answers one request at a time."""
-    host = urlsplit(_endpoint(self)).hostname or ""
+    host = urlsplit(endpoint(self)).hostname or ""
     if host == "localhost" or host.endswith(".local"):
         return True
     try:
@@ -473,7 +474,7 @@ def wire_protocol(self, model: str) -> str:
     # Only an OpenAI-style client has the other one.
     if getattr(self.client, "responses", None) is None:
         return CHAT
-    key = (self.config.provider, _endpoint(self), model)
+    key = (self.config.provider, endpoint(self), model)
     if key not in _PROTOCOLS:
         remembered = _recall_native_tools(self, model)
         if remembered is None:
@@ -509,7 +510,7 @@ def reprobe_wire(self, model: str) -> bool:
 
 def _recall_native_tools(self, model: str) -> native_tools_cache.RememberedVerdict | None:
     try:
-        return native_tools_cache.recall(self.config.provider, model, _endpoint(self))
+        return native_tools_cache.recall(self.config.provider, model, endpoint(self))
     except (JsonStorageError, OSError) as error:
         self._ui.debug_print(f"[native tools] remembered verdict unreadable, probing: {redact_text(str(error))}")
         return None
@@ -517,7 +518,7 @@ def _recall_native_tools(self, model: str) -> native_tools_cache.RememberedVerdi
 
 def _remember_native_tools(self, model: str, supported: bool, reason: str, protocol: str) -> None:
     try:
-        native_tools_cache.remember(self.config.provider, model, supported, reason, protocol, _endpoint(self))
+        native_tools_cache.remember(self.config.provider, model, supported, reason, protocol, endpoint(self))
     except (JsonStorageError, OSError) as error:
         self._ui.debug_print(f"[native tools] verdict not saved: {redact_text(str(error))}")
 

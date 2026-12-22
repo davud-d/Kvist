@@ -454,7 +454,7 @@ def test_a_line_that_holds_again_or_reads_otherwise_is_shown_again(tmp_path):
     memory = MemoryService(tmp_path, with_user_scope=True)
     _outcome, line = memory.page.keep(Said("rule", "Отвечай коротко", "короче"), origin="told", session="a")
     told = memory.prompt_block("привет", _tokens)
-    memory.page.withdraw(line.id)
+    memory.page.drop(line.id)
     told += memory.prompt_block("привет", _tokens, shown_before=told)
     memory.page.undo()
 

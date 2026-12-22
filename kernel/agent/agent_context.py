@@ -228,7 +228,7 @@ def render_session_history(history: Any, *, include_outputs: bool, with_ids: boo
         if not goal:
             continue
         lines.append(f"- [{entry.get('role', '')}] user asked{_message_tag(entry, 'msg_id', with_ids)}:")
-        lines.append(_indent_turn_text(goal))
+        lines.append(_indent_turn_text(f"{goal}{entry.get('attached', '')}"))
         if entry.get("stopped_by_user"):
             lines.append(
                 "  status: the user stopped this turn before it finished; "
@@ -357,7 +357,7 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
         cached_prefix = (
             system_block +
             session_history +
-            f"{text['user_task']}:\n{message_line}{user_goal}{self._state.mention_context}\n\n"
+            f"{text['user_task']}:\n{message_line}{user_goal}{self._state.mention_context}{self._state.attached}\n\n"
         )
         language_block = (
             "user-facing language:\n"

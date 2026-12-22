@@ -212,7 +212,10 @@ def serve_session(
         session.submit(goal, routed_role=routed_role)
     try:
         pump(session, out_stream, in_reader, hello_event=hello)
-        # The answer is out. Test doubles do not listen.
+        # The answer is out, and the frontend need not wait for what is still being noted.
+        out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
+        out_stream.flush()
+        # Test doubles do not listen.
         finish_listening = getattr(session.agent, "finish_listening", None)
         if finish_listening is not None:
             finish_listening()

@@ -59,7 +59,7 @@ from kernel.memory.auto import AutoProcessor
 from kernel.memory.told import Heard, Listener, News
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
 from kernel.context.git_facts import GitFacts
-from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, served_nearby, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
+from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, endpoint, served_nearby, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
 from kernel.agent.agent_runtime import (
     action_signature,
     build_cancellation_message,
@@ -360,6 +360,7 @@ class LocalAgent:
         self._listener = Listener(
             executor.workspace, lambda: memory_model(self), self._tell_remembered,
             lambda message: self._ui.debug_print(message),
+            provider=lambda: f"{self.config.provider} {endpoint(self)}".strip(),
         )
         # The person's page changed since the last request; set from the listener's thread too.
         self.page_moved = False
@@ -546,6 +547,8 @@ class LocalAgent:
             entry["exchange_records"] = list(self._state.exchange_records)
         if self._state.message_id:
             entry["msg_id"] = self._state.message_id
+        if self._state.attached:
+            entry["attached"] = self._state.attached
         actions = [log for log in self._state.step_logs if "command" in log]
         if actions and ("exchange_records" not in entry or stopped_by_user):
             entry["actions"] = actions
@@ -1174,7 +1177,8 @@ class LocalAgent:
             self.executor.person_request = "" if woken else said
         else:
             said = self._take_persons_words()
-        self._state.mention_context = mentions.context(self, language_text or "") + self._attached
+        self._state.mention_context = mentions.context(self, language_text or "")
+        self._state.attached = self._attached
         self._warm_token_encoding()
 
         # ── Role routing: either passed from outside or detected locally ─────
@@ -1373,7 +1377,8 @@ class LocalAgent:
         self.skills.resume()
         if self.person_source is not None:
             self._take_persons_words()
-        self._state.mention_context = mentions.context(self, typed) + self._attached
+        self._state.mention_context = mentions.context(self, typed)
+        self._state.attached += self._attached
         if instruction or images:
             self._state.message_id = end_session.next_message_id(self, from_person=True)
             if images:
@@ -1741,8 +1746,9 @@ class LocalAgent:
             told = person_news(self, "\n".join(message["content"] for message in wire_history if message["role"] == "user"))
             if told:
                 user_message = self._chat_history[-1]
+                # At its head: a message too long for the window is cut in the middle, and it is cut once more now.
                 user_message["sent"] = f"{told}\n\n{user_message['sent']}"
-                wire_history[-1] = _wire_message(user_message)
+                wire_history = self._trim_chat_messages_to_token_limit([_wire_message(message) for message in self._chat_history])
 
         content = ""
         last_error: str | None = None
@@ -1852,7 +1858,8 @@ class LocalAgent:
             message_ethics() + "\n\n"
             + model_note + host_note + cloud_note + workspace_note + message_note + memory_note
             + defang_prompt_boundary_tags(self._chat_session_context(earlier))
-            + time_note + _REPLY_END_NOTE + defang_prompt_boundary_tags(user_goal) + self._state.mention_context
+            + time_note + _REPLY_END_NOTE + defang_prompt_boundary_tags(user_goal)
+            + self._state.mention_context + self._state.attached
         )
 
     def _chat_session_context(self, earlier: list) -> str:
@@ -1874,7 +1881,7 @@ class LocalAgent:
                 if reports <= scheduled_report.KEPT_IN_PROMPT:
                     history_lines.extend(scheduled_report.render(entry, "    "))
                 continue
-            history_lines.append(f"- [{entry['role']}] Asked: \"{entry['goal']}\"")
+            history_lines.append(f"- [{entry['role']}] Asked: \"{entry['goal']}\"{entry.get('attached', '')}")
             if entry.get("stopped_by_user"):
                 history_lines.append("    Status: the user stopped this turn before it finished.")
             # A chat reply is already in _chat_history as an assistant message.

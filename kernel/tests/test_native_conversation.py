@@ -411,14 +411,29 @@ def test_the_count_of_an_earlier_turn_does_not_hide_a_new_message():
     replayed = {"role": "user", "content": "earlier turn", HEARD_KEY: 3}
     opening = {"role": "user", "content": "this turn", HEARD_KEY: 0}
 
-    assert agent_runtime._unheard_updates([replayed, opening], ["да"], "earlier turn\nthis turn") == ["да"]
+    assert agent_runtime._unheard_updates([replayed, opening], ["да"], "earlier turn\nthis turn", cut=False) == ["да"]
 
 
 def test_a_conversation_written_before_the_count_is_searched_by_whole_lines():
     said = "User follow-ups:\nalso fix b.py\n- задача про очередь"
     old = [{"role": "user", "content": said}]
 
-    assert agent_runtime._unheard_updates(old, ["also fix b.py", "да"], said) == ["да"]
+    assert agent_runtime._unheard_updates(old, ["also fix b.py", "да"], said, cut=False) == ["да"]
+
+
+def test_follow_ups_are_looked_up_only_in_a_file_that_lost_its_middle(tmp_path, monkeypatch):
+    asked = []
+    unheard = agent_runtime._unheard_updates
+    monkeypatch.setattr(agent_runtime, "_unheard_updates",
+                        lambda *args, cut: asked.append(cut) or unheard(*args, cut=cut))
+    _interrupted_run(tmp_path)
+    _resumed(tmp_path)
+    with monkeypatch.context() as small:
+        small.setattr(session_events, "MAX_SESSION_BYTES", 1)
+        _interrupted_run(tmp_path)
+    _resumed(tmp_path)
+
+    assert asked[0] is False and asked[-1] is True
 
 
 def test_the_count_never_leaves_the_machine(tmp_path):

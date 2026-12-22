@@ -293,17 +293,32 @@ async function stopRunner() {
 }
 
 // A core that is done but still here: it may be reading the last message for how the person likes to work.
-// A task that starts meanwhile waits for it to leave.
-let leaving = Promise.resolve()
+let leaving = null
+
+function letLeave(active) {
+  // Its last event can be read after it has exited.
+  if (runner !== active) return
+  const gone = new Promise((resolve) => {
+    active.once("exit", resolve)
+    active.once("process-error", resolve)
+  })
+  leaving = { active, gone }
+}
+
+// Before anything that cannot share the folder with a task. A core that is only leaving is sent off, not waited out.
+async function requireIdle() {
+  if (leaving) {
+    leaving.active.dismiss()
+    await leaving.gone
+    leaving = null
+  }
+  if (runner) throw new Error("Finish or interrupt the current task first.")
+}
 
 function attachRunner(active) {
   active.on("event", (event) => {
-    if (event.type === "final") {
-      leaving = new Promise((resolve) => {
-        active.once("exit", resolve)
-        active.once("process-error", resolve)
-      })
-    }
+    // A chat reply has no `final`.
+    if (event.type === "final" || event.type === "turn_end") letLeave(active)
     send("kvist:event", event)
   })
   active.on("diagnostic", (diagnostic) => {
@@ -321,7 +336,8 @@ function attachRunner(active) {
         message: lastDiagnostic.trim() || `Kvist exited with code ${code ?? "unknown"}.`,
       })
     }
-    send("kvist:exit", { code, signal, expected })
+    // `idle`: its turn was over, so the window may be in the next one already.
+    send("kvist:exit", { code, signal, expected, idle: leaving?.active === active })
     if (runner === active) runner = null
   })
 }
@@ -339,45 +355,45 @@ function registerIpc() {
   ipcMain.handle("kvist:config-info", () => runConfigInfo())
 
   ipcMain.handle("kvist:add-custom-provider", async (_event, payload) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runConfigOp("add-custom-provider", payload)
   })
 
   ipcMain.handle("kvist:delete-custom-provider", async (_event, payload) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runConfigOp("delete-custom-provider", payload)
   })
 
   ipcMain.handle("kvist:chatgpt-login", async () => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runConfigOp("chatgpt-login", {})
   })
   ipcMain.handle("kvist:chatgpt-logout", async () => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runConfigOp("chatgpt-logout", {})
   })
 
   ipcMain.handle("kvist:changes", () => runJournalOp("changes"))
 
   ipcMain.handle("kvist:revert", async () => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runJournalOp("revert")
   })
 
   ipcMain.handle("kvist:get-api-settings", () => runConfigOp("get-api-settings", null))
 
   ipcMain.handle("kvist:update-api-settings", async (_event, payload) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runConfigOp("update-api-settings", payload)
   })
 
   ipcMain.handle("kvist:full-reset", async () => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     return runConfigOp("full-reset", null)
   })
 
   ipcMain.handle("kvist:delete-session", async (_event, payload) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     const resolved = rememberWorkspace(payload?.workspace || workspace)
     await runSessionOp(resolved, "delete", payload?.name || "")
     return { navigation: await navigationSnapshot() }
@@ -395,28 +411,27 @@ function registerIpc() {
   })
 
   ipcMain.handle("kvist:activate-project", async (_event, projectPath) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     workspace = rememberWorkspace(projectPath)
     return navigationSnapshot()
   })
 
   ipcMain.handle("kvist:new-session", async (_event, projectPath) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     workspace = rememberWorkspace(projectPath || workspace)
     const status = await runSessionOp(workspace, "new")
     return { name: status.active_session, navigation: await navigationSnapshot() }
   })
 
   ipcMain.handle("kvist:switch-session", async (_event, payload) => {
-    if (runner) throw new Error("Finish or interrupt the current task first.")
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace)
     const status = await runSessionOp(workspace, "switch", payload?.name || "")
     return { status, navigation: await navigationSnapshot() }
   })
 
   ipcMain.handle("kvist:start", async (_event, payload) => {
-    await leaving
-    if (runner) throw new Error("A Kvist task is already running.")
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
     if (runner) throw new Error("A Kvist task is already running.")
@@ -434,8 +449,7 @@ function registerIpc() {
   })
 
   ipcMain.handle("kvist:resume", async (_event, payload) => {
-    await leaving
-    if (runner) throw new Error("A Kvist task is already running.")
+    await requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
     if (runner) throw new Error("A Kvist task is already running.")

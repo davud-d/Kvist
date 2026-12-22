@@ -230,3 +230,17 @@ test("an approval may ask to remember its pattern, a denial never does", () => {
   assert.deepEqual(b, { request_id: "b", approved: true })
   assert.deepEqual(c, { request_id: "c", approved: false })
 })
+
+test("a dismissed core goes when its turn is over, not before", async () => {
+  const child = fakeChild()
+  const runner = new KvistProcess({ workspace: "/tmp/project", command: "kvist", spawnImpl: () => child })
+  runner.start("hello")
+  child.stdout.write('{"type":"hello","protocol_version":1}\n{"type":"final","message":"done"}\n')
+  runner.dismiss()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(child.stdin.writableEnded, false)
+
+  child.stdout.write('{"type":"turn_end"}\n')
+  const [exit] = await once(runner, "exit")
+  assert.equal(exit.expected, true)
+})

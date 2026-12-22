@@ -5,9 +5,12 @@ from __future__ import annotations
 import pytest
 
 from kernel.agent import agent_runtime, compaction_run
+from kernel.agent.agent_model import context_token_limit
+from kernel.agent.compaction import CompactionFailed
 from kernel.agent.native_tools import HEARD_KEY, RUNTIME_KEY
 from kernel.agent.shell_mode import typed_words
 from kernel.memory.page import Page, Said
+from kernel.tests.test_chat_compaction import make_agent, rows, surgeon, talk  # noqa: F401 - two are fixtures
 
 RULE = "Никогда не пушь без моего слова"
 
@@ -122,6 +125,19 @@ def test_a_chat_that_lost_its_first_message_still_knows_the_rule(agent_factory, 
     assert [message["content"] for message in agent._chat_history if message["role"] == "user"][-1] == "а релиз"
 
 
+def test_a_message_too_long_for_the_window_is_cut_to_it_with_the_rule_said_again(make_agent, surgeon):
+    agent = make_agent([rows(f"r{index}", 20) for index in range(12)])
+    Page(agent.executor.workspace).keep(Said("rule", RULE, "не пушь пока не скажу"), origin="told")
+    talk(agent, "question one", "question two")
+    surgeon.failure = CompactionFailed("no answer")
+    agent.config.max_context_tokens = 8000
+    talk(agent, "what is wrong here?\n" + rows("log", 900))
+
+    sent = agent.client.requests[-1]["messages"]
+    assert sum(agent._count_tokens(message["content"]) for message in sent) <= context_token_limit(agent)
+    assert _said(sent).count(RULE) == 1
+
+
 def test_a_helpers_follow_up_is_on_disk_before_the_conversation_counts_it(agent, monkeypatch):
     saved = []
     monkeypatch.setattr(agent, "_save_checkpoint", lambda goal, step: saved.append(list(agent._state.task_updates)), raising=False)
@@ -134,12 +150,13 @@ def test_a_helpers_follow_up_is_on_disk_before_the_conversation_counts_it(agent,
     assert saved == [["начни с src"]]
 
 
-def test_a_follow_up_cut_out_of_a_long_file_is_handed_over_again():
+def test_follow_ups_cut_out_of_a_long_file_are_handed_over_again_in_their_order():
     messages = [{"role": "user", "content": "goal", HEARD_KEY: 0}, {"role": "user", "content": "Additional:\nда", HEARD_KEY: 3}]
-    updates = ["не трогай папку billing", "и README тоже", "да", "дальше"]
+    updates = ["не трогай папку billing", "нет, billing тоже поправь", "да", "дальше"]
 
-    assert agent_runtime._unheard_updates(messages, updates, _said(messages)) == [
-        "не трогай папку billing", "и README тоже", "дальше"]
+    # The correction must stand after what it corrects, so everything from the first missing one is said again.
+    assert agent_runtime._unheard_updates(messages, updates, _said(messages), cut=True) == updates
+    assert agent_runtime._unheard_updates(messages, updates, _said(messages), cut=False) == ["дальше"]
 
 
 def test_a_calendar_run_is_about_its_task():

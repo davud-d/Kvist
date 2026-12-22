@@ -15,6 +15,7 @@
     activeSession: "",
     protocolVersion: 1,
     running: false,
+    undoing: false,
     taskState: "idle",
     neighbors: { count: 0, overlap: 0 },
     startedAt: 0,
@@ -539,11 +540,14 @@
 
   async function undoRemembered(item) {
     thread.askUndo(item)
+    state.undoing = true
     try {
       await root.kvist.undoRemembered(item.lineId, state.workspace, composer.options())
     } catch (error) {
       thread.offerUndoAgain()
       K.toast(error.message, { kind: "error" })
+    } finally {
+      state.undoing = false
     }
   }
 
@@ -651,7 +655,8 @@
     if (event.type === "usage" || event.type === "context") composer.setContext(thread.stats.contextTokens, thread.stats.contextLimit)
     if (event.type === "action_result" || event.type === "step") { drawer.schedule(); review.open && review.tab === "agent" && review.refresh(); updateReviewButton() }
     if (event.type === "action_output" || event.type === "job_output") drawer.schedule()
-    if (event.type === "final" || event.type === "error") onTurnEnded(event)
+    // A chat reply ends without a `final`.
+    if (event.type === "final" || event.type === "error" || (event.type === "turn_end" && state.running)) onTurnEnded(event)
   }
 
   function onTurnEnded(event) {
@@ -661,7 +666,7 @@
     void refreshNavigation()
     void refreshGit()
     if (review.open) void review.refresh()
-    const body = event.type === "final" ? String(event.message || "").slice(0, 140) : event.message
+    const body = event.type === "error" ? event.message : String(event.message || "").slice(0, 140)
     notifyIfAway("Kvist finished", body)
   }
 
@@ -921,9 +926,10 @@
   })
   root.kvist.onProtocolError(({ message }) => { thread.apply({ type: "error", message }); setRunning(false) })
   root.kvist.onProcessError(({ message }) => { thread.apply({ type: "error", message }); state.requests = []; renderRequest(); setRunning(false) })
-  root.kvist.onExit(() => {
-    thread.offerUndoAgain()
-    if (state.running) {
+  root.kvist.onExit(({ idle }) => {
+    // This core may only have made room for the one that takes a line back.
+    if (!state.undoing) thread.offerUndoAgain()
+    if (state.running && !idle) {
       // The process ended without a final event (stopped, or it crashed): close the turn.
       thread.endTurn()
       setRunning(false)

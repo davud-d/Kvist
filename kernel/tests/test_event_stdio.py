@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 
 import pytest
 
 from kernel.protocol import event_stdio
+from kernel.protocol.event_session import EventSession
+from kernel.protocol.event_stream_ui import EventStreamUI
+from kernel.protocol.frontend_protocol import FrontendChannel
 from kernel.agent.agent import LocalAgent
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS, AgentConfig
 from kernel.tests.conftest import FakeLLMClient
@@ -114,8 +118,33 @@ def test_launch_runs_real_local_agent_over_ndjson(monkeypatch, tmp_path):
     # title generation finishes, independently of the turn's own event order —
     # it may or may not have landed by the time output is read here.
     turn_events = [event for event in events if event["type"] != "session_title"]
-    assert turn_events[-1]["type"] in {"final", "message", "stream_commit"}
+    assert turn_events[-1]["type"] == "turn_end"
+    assert turn_events[-2]["type"] in {"final", "message", "stream_commit"}
     assert any("Kvist GUI is connected." in json.dumps(event) for event in events)
+
+
+def test_the_turn_is_over_before_the_core_waits_for_what_it_still_notes(agent_factory):
+    channel = FrontendChannel()
+    agent = agent_factory(stream=False)
+    agent._ui = EventStreamUI(channel)
+    left = threading.Event()
+    output = io.StringIO()
+
+    def finish_listening() -> None:
+        assert output.getvalue().splitlines()[-1] == '{"type": "turn_end"}'
+        agent._ui.print_remembered("w_1", "kept", "answer briefly", "briefly please", False, "noted: answer briefly", "")
+
+    def silence():
+        left.wait(10)
+        yield from ()
+
+    agent.run = lambda *_args, **_kwargs: agent._ui.print_user_markdown("Hello!")
+    agent.finish_listening = finish_listening
+    event_stdio.serve_session(EventSession(channel, agent), out_stream=output, in_reader=silence(), goal="hi")
+    left.set()
+
+    types = [json.loads(line)["type"] for line in output.getvalue().splitlines()]
+    assert types[-3:] == ["message", "turn_end", "remembered"]
 
 
 def test_launch_hello_reports_resumable_checkpoint(monkeypatch, tmp_path):

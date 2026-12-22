@@ -1438,6 +1438,15 @@ function showInputRequest(request) {
   initialFocus?.focus()
 }
 
+// Chat replies and streamed reports end without a `final` event: quietly return to idle. A run that already
+// finished (final/error → not running) keeps its own status.
+function endWithoutFinal() {
+  if (!running) return
+  setRunning(false)
+  setActivity("Kvist", { progress: 0 })
+  void refreshNavigation()
+}
+
 function handleEvent(event) {
   if (event.type === "manifest") mentions = event.mentions
   const action = protocol.consume(event)
@@ -1550,6 +1559,9 @@ function handleEvent(event) {
       else if (event.outcome === "incomplete") setActivity("Finished, not done", { error: true })
       else setActivity("Done", { progress: 100 })
       void refreshNavigation()
+      break
+    case "turn_end":
+      endWithoutFinal()
       break
     case "debug":
       if (showDetails) addNotice(event.message)
@@ -2239,16 +2251,12 @@ window.kvist.onProcessError(({ message }) => {
   setRunning(false)
   setActivity("Kvist process failed", { error: true })
 })
-window.kvist.onExit(({ expected, code }) => {
-  // One process = one run: a clean exit (code 0) is normal completion, even
-  // when the run ended without a `final` event (chat replies and streamed
-  // reports do not emit one). Quietly return to idle. Abnormal exits are
-  // surfaced separately via process-error, and a run that already finished
-  // (final/error → not running) keeps its own status.
-  if (expected || code !== 0 || !running) return
-  setRunning(false)
-  setActivity("Kvist", { progress: 0 })
-  void refreshNavigation()
+window.kvist.onExit(({ expected, code, idle }) => {
+  // One process = one run: a clean exit (code 0) is normal completion. Abnormal
+  // exits are surfaced separately via process-error, and an idle core ended its
+  // turn before: the one on screen may be the next.
+  if (expected || idle || code !== 0) return
+  endWithoutFinal()
 })
 
 updateConfigChips()

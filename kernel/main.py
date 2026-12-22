@@ -2094,6 +2094,23 @@ def paused_interactive_screen(screen: InteractiveScreen | None):
             screen.resume()
 
 
+@contextmanager
+def stoppable_on_screen(screen: InteractiveScreen | None, agent: LocalAgent):
+    """``agent.stoppable`` for work a dialog starts: the screen put away for the dialog is back, as only it hears Esc."""
+    if screen is None:
+        with agent.stoppable() as stopped:
+            yield stopped
+        return
+    screen.resume()
+    handler, screen.pause_handler = screen.pause_handler, agent.request_pause
+    try:
+        with agent.stoppable() as stopped:
+            yield stopped
+    finally:
+        screen.pause_handler = handler
+        screen.suspend()
+
+
 def resolve_startup_provider(
     provider_override: str | None = None,
     interactive_ui: AgentUI | None = None,
@@ -6490,7 +6507,7 @@ def main() -> None:
                                                   TerminalBannerUI(console=console, verbose=verbose),
                                                   lambda title, details: bool(agent._ui.confirm(title, details)),
                                                   _speaks_russian(agent), model=memory_model(agent),
-                                                  stoppable=agent.stoppable)
+                                                  stoppable=lambda: stoppable_on_screen(interactive_screen, agent))
                         ok = True
                     elif memory_args and memory_args[0].lower() == "undo":
                         # What was taken back is a line of its own on the screen already.
@@ -6508,10 +6525,14 @@ def main() -> None:
                                               TerminalBannerUI(console=console, verbose=verbose),
                                               lambda title, details: bool(agent._ui.confirm(title, details)),
                                               _speaks_russian(agent), model=memory_model(agent),
-                                              session=agent.current_session, stoppable=agent.stoppable)
+                                              session=agent.current_session,
+                                              stoppable=lambda: stoppable_on_screen(interactive_screen, agent))
                         ok = True
                 except MemoryStoreError as error:
                     ok, text = False, str(error)
+                except KeyboardInterrupt:
+                    # Ctrl+C while the model reads ends the command, not Kvist.
+                    ok, text = False, request_cancelled_text(session_language)
                 if text:
                     console.print(Panel(Text(sanitize_display_text(text)), title="/memory",
                                         border_style="bright_cyan" if ok else "red"))

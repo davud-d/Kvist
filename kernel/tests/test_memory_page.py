@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
@@ -15,6 +16,7 @@ from kernel.memory.page import (
     GONE,
     KEPT,
     MAX_LINES,
+    RETIRED,
     Page,
     Said,
     new_change,
@@ -152,6 +154,39 @@ def test_a_renamed_project_keeps_its_lines_and_a_new_one_has_none(tmp_path):
     assert Page(tmp_path / "shop").lines() == []
 
 
+def test_a_copy_of_a_project_starts_with_its_lines_and_goes_its_own_way(tmp_path):
+    shop, clinic = tmp_path / "shop", tmp_path / "clinic"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    _outcome, rule = Page(shop).keep(_said("Цены в рублях", "цены тут в рублях"), origin="told")
+    shutil.copytree(shop, clinic)
+    assert [line.id for line in Page(clinic).lines()] == [rule.id]
+
+    _outcome, euro = Page(clinic).keep(_said("Цены в евро", "цены тут в евро", replaces=rule.id), origin="told")
+    assert [line.id for line in Page(shop).lines()] == [rule.id]
+    assert [line.id for line in Page(clinic).lines()] == [euro.id]
+
+    # Nor does the copy become the project when the original is gone.
+    shutil.rmtree(shop)
+    assert [line.id for line in Page(clinic).lines()] == [euro.id]
+    assert [line.id for line in Page(clinic).undo().back] == [rule.id]
+
+
+def test_a_folder_the_person_trusts_anew_keeps_what_was_said_in_it(tmp_path):
+    project, other = tmp_path / "shop", tmp_path / "other"
+    for folder in (project, other):
+        folder.mkdir()
+        workspace_state.ensure(folder)
+        Page(folder).keep(_said(f"Правило {folder.name}", f"слова {folder.name}"), origin="told")
+    # A pull brought somebody else's mark, and the person answered "yes, keep the folder".
+    (project / ".kvist" / "owner").write_text(f"kvist-owner-v1 {'a' * 64} {'b' * 64}\n", encoding="utf-8")
+    workspace_state.adopt(project)
+
+    assert [line.text for line in Page(project).lines()] == ["Правило shop"]
+    assert [line.text for line in Page(other).lines()] == ["Правило other"]
+    assert len(list((config_sibling(EVERYWHERE_FILENAME)[0].parent / "pages").glob("*.json"))) == 2
+
+
 # --- one project and all of them -------------------------------------------------------
 
 
@@ -216,15 +251,70 @@ def test_undoing_a_change_brings_the_replaced_line_back_with_its_history(page, e
     assert page.undo().off[0].id == old.id and page.undo() is None
 
 
-def test_a_line_withdrawn_by_mistake_comes_back_and_a_removed_one_does_not(page):
-    _outcome, heard = page.keep(_said(), origin="told")
-    page.withdraw(heard.id)
-    assert page.lines() == [] and [line.id for line in page.undo().back] == [heard.id]
-
+def test_a_removed_line_comes_back_as_it_was(page):
+    for session in ("a", "b"):
+        _outcome, heard = page.keep(_said(), origin="told", session=session)
     page.drop(heard.id)
-    assert page.undo() is None and page.lines() == []
-    path = config_sibling(EVERYWHERE_FILENAME)[0].parent / "pages"
-    assert "Называй полный путь" not in next(path.glob("*.json")).read_text(encoding="utf-8")
+    assert page.lines() == [] and page.keep(_said(), origin="meet") == (GONE, None)
+
+    assert [line.id for line in page.undo().back] == [heard.id]
+    [line] = page.lines()
+    assert line.sessions == ["a", "b"] and page.refused() == set()
+
+
+def test_undo_takes_back_the_newest_change_whoever_made_it(page):
+    _outcome, first = page.keep(_said(), origin="told")
+    _outcome, second = page.keep(_said("Не трогай README", "не трогай ридми"), origin="told")
+    page.edit(first.id, "Пиши полный путь к файлу")
+    page.drop(second.id)
+
+    assert [line.id for line in page.undo().back] == [second.id]
+    assert [line.text for line in page.undo().back] == ["Называй полный путь к файлу"]
+    assert {line.text for line in page.lines()} == {"Называй полный путь к файлу", "Не трогай README"}
+    assert [line.id for line in page.undo().off] == [second.id]
+
+
+def test_the_undo_of_a_reworded_line_takes_the_line_and_its_wordings_go_with_it(page):
+    _outcome, line = page.keep(_said(), origin="told")
+    page.edit(line.id, "Пиши полный путь к файлу")
+
+    assert [gone.text for gone in page.undo(line.id).off] == ["Пиши полный путь к файлу"]
+    assert page.lines() == [] and page.undo() is None
+
+
+def test_a_change_with_nothing_left_of_it_is_passed_over(page):
+    _outcome, first = page.keep(_said(), origin="told")
+    change = new_change()
+    for index in range(2):
+        _outcome, line = page.keep(_said(f"Правило {index}", f"слова {index}"), origin="meet", change=change)
+        page.undo(line.id)
+
+    assert [line.id for line in page.undo().off] == [first.id]
+    assert page.undo() is None
+
+
+def test_a_change_another_window_has_just_taken_back_is_not_taken_back_twice(page, monkeypatch):
+    page.keep(_said("Не трогай README", "не трогай ридми"), origin="told")
+    page.keep(_said(), origin="told")
+    seen = page._sheets()
+    page.undo()
+
+    with monkeypatch.context() as stale, pytest.raises(MemoryNotFound, match="already"):
+        stale.setattr(page, "_sheets", lambda: seen)
+        page.undo()
+    assert [line.text for line in page.lines()] == ["Не трогай README"]
+
+
+def test_going_by_the_general_rule_again_ends_the_exception(page):
+    _outcome, rule = page.keep(_said("Сначала обсуди", "сначала обсудим", everywhere=True), origin="told")
+    _outcome, exception = page.keep(_said("Здесь делай сразу", "тут делай сразу", replaces=rule.id), origin="told")
+
+    outcome, line = page.keep(_said("Сначала обсуди", "тут тоже сначала обсудим", same_as=rule.id, replaces=exception.id),
+                              origin="told")
+
+    assert outcome == RETIRED and line.id == exception.id
+    assert [line.id for line in page.lines()] == [rule.id]
+    assert [line.id for line in page.undo().back] == [exception.id]
 
 
 def test_an_acquaintance_is_taken_back_whole_and_one_line_of_it_alone(page):
@@ -232,6 +322,7 @@ def test_an_acquaintance_is_taken_back_whole_and_one_line_of_it_alone(page):
     lines = [page.keep(_said(f"Правило {index}", f"слова {index}", everywhere=True), origin="meet", change=change)[1]
              for index in range(3)]
     assert [line.id for line in page.undo(lines[0].id).off] == [lines[0].id]
+    # "Undo" again goes further back, it does not bring the line back.
     assert {line.id for line in page.undo().off} == {lines[1].id, lines[2].id}
 
     # They did not want that reading; they did not say these words are wrong.

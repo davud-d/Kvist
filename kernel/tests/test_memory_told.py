@@ -6,6 +6,7 @@ import io
 import json
 import queue
 import threading
+import time
 
 import pytest
 
@@ -133,6 +134,17 @@ def test_an_exception_for_this_project_is_noted_beside_the_rule(tmp_path):
 
     assert told == [("kept", "комментарии по-английски")]
     assert {line.text for line in Page(tmp_path).lines()} == {"комментарии по-русски", "комментарии по-английски"}
+
+
+def test_going_by_the_general_rule_again_ends_the_exception(tmp_path):
+    page = Page(tmp_path)
+    _outcome, rule = page.keep(Said("rule", "сначала обсуди", "сначала обсудим", everywhere=True), origin="told")
+    _outcome, exception = page.keep(Said("rule", "здесь делай сразу", "тут делай сразу", replaces=rule.id), origin="told")
+    listener, told, _debug = _listener(tmp_path, _Model(_row(text="", same_as=rule.id, replaces=exception.id)))
+    _read(listener)
+
+    assert told == [("undone", "здесь делай сразу")]
+    assert [line.id for line in page.lines()] == [rule.id]
 
 
 def test_every_rule_of_a_list_and_both_wishes_of_a_sentence_are_noted(tmp_path):
@@ -326,6 +338,49 @@ def test_what_a_closing_process_had_no_time_to_read_is_read_by_the_next(tmp_path
     # A line of the other project could not be taken back from here, so nothing is said of it.
     assert told_next == [("kept", "называй полный путь к файлу")]
     assert json.loads(config_sibling("unheard.json")[0].read_text(encoding="utf-8"))["messages"] == []
+
+
+def test_a_message_meant_for_one_provider_is_not_read_by_another(tmp_path):
+    def listener(provider):
+        return Listener(tmp_path, model, lambda _news: None, str, provider=lambda: provider)
+
+    model = _Model(_row())
+    at_home = listener("ollama http://localhost:11434/v1")
+    at_home.hear(Heard(MESSAGE, "chat-1"), later=True)
+    at_home.close()
+    path = config_sibling("unheard.json")[0]
+    left = (path.read_bytes(), path.stat().st_mtime_ns)
+    in_the_cloud, at_home_again = listener("openai https://api.openai.com/v1"), listener("ollama http://localhost:11434/v1")
+    in_the_cloud.begin()
+    _finish(in_the_cloud)
+    assert model.asked == [] and (path.read_bytes(), path.stat().st_mtime_ns) == left
+
+    at_home_again.begin()
+    _finish(at_home_again)
+    assert len(model.asked) == 1 and json.loads(path.read_text(encoding="utf-8"))["messages"] == []
+
+
+def test_a_process_that_is_told_to_go_does_not_wait_for_the_reading(tmp_path):
+    asked, go = threading.Event(), threading.Event()
+
+    def ask(_messages) -> str:
+        asked.set()
+        go.wait(10)
+        return '{"lines": []}'
+
+    listener = Listener(tmp_path, lambda: ModelAccess("fake", ask, len), lambda _news: None, str)
+    listener.hear(Heard(MESSAGE, "chat-1"))
+    assert asked.wait(5)
+    started = time.monotonic()
+    threading.Timer(0.05, listener.close).start()
+    listener.finish()
+    waited = time.monotonic() - started
+    go.set()
+
+    assert waited < 5
+    # The process may end now: what it had no time for is on disk, whichever of its threads wrote it down.
+    listener.close()
+    assert len(json.loads(config_sibling("unheard.json")[0].read_text(encoding="utf-8"))["messages"]) == 1
 
 
 def test_a_reading_cut_off_by_the_end_is_left_and_not_kept_twice(tmp_path):
@@ -537,6 +592,7 @@ def test_a_closing_agent_and_a_replaced_one_leave_what_they_have_not_read(agent_
     assert [row["words"] for row in json.loads(path.read_text(encoding="utf-8"))["messages"]] == [
         MESSAGE, "и веток тут не создавай"]
 
+    third.client = first.client
     read = []
     monkeypatch.setattr(third._listener, "read", lambda heard, _folder: read.append(heard.words))
     third._listener.begin()

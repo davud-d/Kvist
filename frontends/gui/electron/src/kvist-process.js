@@ -84,6 +84,8 @@ class KvistProcess extends EventEmitter {
     this.pendingRequests = new Map()
     this.stopping = false
     this.turnCommand = ""
+    this.turnOver = false
+    this.dismissed = false
   }
 
   start(goal, options = {}) {
@@ -154,7 +156,7 @@ class KvistProcess extends EventEmitter {
     child.on("exit", (code, signal) => {
       this.child = null
       this.pendingRequests.clear()
-      this.emit("exit", { code, signal, expected: this.stopping })
+      this.emit("exit", { code, signal, expected: this.stopping || this.dismissed })
     })
 
     if (resume) child.stdin.end()
@@ -188,6 +190,17 @@ class KvistProcess extends EventEmitter {
     this.emit("event", event)
     // The one command this process was started for is over (a refusal included): end its input so it exits.
     if (event.type === "command_result" && event.name === this.turnCommand) this.child?.stdin.end()
+    if (event.type === "turn_end") {
+      this.turnOver = true
+      if (this.dismissed) this.dismiss()
+    }
+  }
+
+  // Something else is to start. A core whose turn is over goes as soon as its input ends; what it was still reading
+  // is left for the next one.
+  dismiss() {
+    this.dismissed = true
+    if (this.turnOver) this.child?.stdin.end()
   }
 
   handleProtocolError(error) {

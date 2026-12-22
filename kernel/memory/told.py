@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -23,9 +24,9 @@ from typing import Any
 from kernel.config.user_config import config_sibling, get_memory_paused, get_memory_processing_refused
 from kernel.memory.errors import MemoryNotFound, MemoryStorageError, MemoryStoreError, MemoryValidationError
 from kernel.memory.extractor import ModelAccess, unfenced
-from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, Line, Page, Said, TakenBack
+from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, RETIRED, Line, Page, Said, TakenBack
 from kernel.sandbox.redaction import redact_text
-from kernel.session.durable_json import JsonStorageError, update_json_object
+from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
 
 # What became of a line, as the person is told.
 KEPT = "kept"
@@ -40,6 +41,7 @@ _LONG_MESSAGE = 2400
 _KEPT_ENDS = 900
 _BEFORE_CHARS = 800
 _LAST_READING_SECONDS = 15
+_LOOK_AGAIN_SECONDS = 0.05
 _UNHEARD_FILENAME = "unheard.json"
 _KEPT_UNHEARD = 20
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
@@ -76,11 +78,13 @@ class Listener:
     """Reads the person's messages one at a time on a thread of its own."""
 
     def __init__(self, workspace: Path, model: Callable[[], ModelAccess], tell: Callable[[News], None],
-                 debug: Callable[[str], None]) -> None:
+                 debug: Callable[[str], None], provider: Callable[[], str] = str) -> None:
         self._workspace = Path(workspace)
         self._model = model
         self._tell = tell
         self._debug = debug
+        # Where this agent's messages go anyway: one meant for a model on this machine is never read by another.
+        self._provider = provider
         self._lock = threading.Lock()
         # (folder, message): one may be left from a conversation in another project.
         self._waiting: list[tuple[Path, Heard]] = []
@@ -116,18 +120,23 @@ class Listener:
         """Wait a little for the reading going on: a process that lives for one message ends with its answer."""
         with self._lock:
             thread = self._thread
-        if thread is not None:
-            thread.join(_LAST_READING_SECONDS)
+        deadline = time.monotonic() + _LAST_READING_SECONDS
+        # Closed meanwhile, the message is already left for whoever comes next.
+        while thread is not None and thread.is_alive() and not self._closed and time.monotonic() < deadline:
+            thread.join(_LOOK_AGAIN_SECONDS)
 
     def close(self) -> None:
         """The process ends, or another agent takes over: whoever comes next reads what is still unread."""
+        # Written under the lock: a second thread that closes too must not end the process before it is done.
         with self._lock:
             self._closed = True
             unread, self._waiting = self._waiting, []
-        if not unread:
-            return
+            if unread:
+                self._leave(unread)
+
+    def _leave(self, unread: list[tuple[Path, Heard]]) -> None:
         rows = [{**asdict(heard), "words": redact_text(heard.words), "before": redact_text(heard.before)[-_BEFORE_CHARS:],
-                 "folder": str(folder)} for folder, heard in unread]
+                 "folder": str(folder), "provider": self._provider()} for folder, heard in unread]
         try:
             _change_left(lambda kept: [*kept, *rows][-_KEPT_UNHEARD:])
         except MemoryStorageError as error:
@@ -181,7 +190,7 @@ class Listener:
     def _keep(self, page: Page, said: Said, session: str, fresh: list[str]) -> None:
         if not said.text:
             if said.replaces in {line.id for line in page.lines()}:
-                self._announce(page, news_of(UNDONE, page.withdraw(said.replaces)))
+                self._announce(page, news_of(UNDONE, page.drop(said.replaces)))
             return
         try:
             outcome, line = page.keep(said, origin="told", session=session, apart_from=fresh)
@@ -189,6 +198,9 @@ class Listener:
             self._debug(f"[memory] a line was not kept: {error}")
             return
         if line is None or outcome in (AGAIN, GONE):
+            return
+        if outcome == RETIRED:
+            self._announce(page, news_of(UNDONE, line))
             return
         fresh.append(line.id)
         self._announce(page, news_of(CHANGED, line, said.replaces) if outcome == CHANGED else news_of(KEPT, line))
@@ -199,21 +211,25 @@ class Listener:
             self._tell(news)
 
     def _take_left(self) -> list[tuple[Path, Heard]]:
-        path, _boundary = config_sibling(_UNHEARD_FILENAME)
+        """What an earlier process left unread for this same provider; the rest stays for its own."""
+        path, boundary = config_sibling(_UNHEARD_FILENAME)
         if not path.exists():
             return []
-        taken: list[dict[str, Any]] = []
+        provider, taken = self._provider(), []
 
         def take(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            taken.extend(kept)
-            return []
+            taken.extend(row for row in kept if row["provider"] == provider)
+            return [row for row in kept if row["provider"] != provider]
 
         try:
+            # Asked at every step of a task: the file is rewritten only when something in it is for us.
+            if not any(row["provider"] == provider for row in _left(read_json_object(path, boundary=boundary))):
+                return []
             _change_left(take)
-        except MemoryStorageError as error:
+        except (JsonStorageError, MemoryStorageError) as error:
             self._debug(f"[memory] messages left unread cannot be read: {error}")
         return [(Path(row["folder"]), Heard(row["words"], row["session"], row["before"]))
-                for row in taken if _is_left_message(row) and Path(row["folder"]).is_dir()]
+                for row in taken if Path(row["folder"]).is_dir()]
 
 
 def listening() -> bool:
@@ -221,21 +237,20 @@ def listening() -> bool:
     return not get_memory_paused() and not get_memory_processing_refused()
 
 
-def _is_left_message(row: Any) -> bool:
-    return isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("folder", "words", "session", "before"))
+def _left(document: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = document.get("messages")
+    keys = ("folder", "words", "session", "before", "provider")
+    return [row for row in rows if isinstance(row, dict) and all(isinstance(row.get(key), str) for key in keys)
+            ] if isinstance(rows, list) else []
 
 
 def _change_left(change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]) -> None:
     """Rewrite the messages that no process has read yet."""
     path, boundary = config_sibling(_UNHEARD_FILENAME)
-
-    def update(document: dict[str, Any]) -> dict[str, Any]:
-        kept = document.get("messages")
-        return {"version": 1, "messages": change(kept if isinstance(kept, list) else [])}
-
     try:
         # No recovery copy: a message is read once and is not to stay in one.
-        update_json_object(path, update, boundary=boundary, empty_as_missing=True, backup_existing=False)
+        update_json_object(path, lambda document: {"version": 1, "messages": change(_left(document))},
+                           boundary=boundary, empty_as_missing=True, backup_existing=False)
     except (JsonStorageError, OSError) as error:
         raise MemoryStorageError(str(error)) from None
 

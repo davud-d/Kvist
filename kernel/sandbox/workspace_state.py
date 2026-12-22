@@ -12,6 +12,7 @@ and checks the same bytes, so the formats below are a contract with it.
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import hmac
 import os
@@ -328,6 +329,13 @@ def adopt(workspace: str | Path) -> None:
                 "ответьте НЕТ, чтобы убрать её в сторону."
             ) from error
         _write_owner_file(path, _read_or_create_key())
+        # What the person said about working here is filed under the mark in the config folder.
+        from kernel.memory.errors import MemoryStorageError
+        from kernel.memory.page import follow_new_mark
+
+        with contextlib.suppress(MemoryStorageError):
+            # A page that cannot be read is said by /memory; the folder is theirs all the same.
+            follow_new_mark(root)
     mark_decided(root)
 
 

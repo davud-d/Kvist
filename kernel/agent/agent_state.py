@@ -138,6 +138,9 @@ class RunState:
     system_cloud: str = ""
     user_goal: str = ""
     mention_context: str = ""
+    # The framed text of what an editor sent with this task's messages: the goal only marks where it stood, and an
+    # unsaved buffer cannot be read again, so it is kept with the task and with the turn.
+    attached: str = ""
     # What the conversation this turn's prompt joins already says: memory shows a line once per conversation.
     shown_before: str = field(default="", repr=False, compare=False)
     create_goal: bool = False

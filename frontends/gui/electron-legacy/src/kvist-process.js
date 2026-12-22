@@ -80,6 +80,8 @@ class KvistProcess extends EventEmitter {
     this.handshakeComplete = false
     this.pendingRequests = new Map()
     this.stopping = false
+    this.turnOver = false
+    this.dismissed = false
   }
 
   start(goal, options = {}) {
@@ -133,7 +135,7 @@ class KvistProcess extends EventEmitter {
     child.on("exit", (code, signal) => {
       this.child = null
       this.pendingRequests.clear()
-      this.emit("exit", { code, signal, expected: this.stopping })
+      this.emit("exit", { code, signal, expected: this.stopping || this.dismissed })
     })
 
     if (resume) child.stdin.end()
@@ -164,6 +166,17 @@ class KvistProcess extends EventEmitter {
       this.pendingRequests.set(event.request_id, event.kind)
     }
     this.emit("event", event)
+    if (event.type === "turn_end") {
+      this.turnOver = true
+      if (this.dismissed) this.dismiss()
+    }
+  }
+
+  // Something else is to start. A core whose turn is over goes as soon as its input ends; what it was still reading
+  // is left for the next one.
+  dismiss() {
+    this.dismissed = true
+    if (this.turnOver) this.child?.stdin.end()
   }
 
   handleProtocolError(error) {
