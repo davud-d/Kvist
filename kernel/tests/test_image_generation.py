@@ -111,7 +111,7 @@ def _link(link, target, *, target_is_directory=False):
 
 def _checked_before_the_link_appeared(agent, monkeypatch, tmp_path):
     """The path check passed while the link was not there yet; the writer must hold on its own."""
-    monkeypatch.setattr(agent.executor, "_guard_env_file_access", lambda path: tmp_path / path)
+    monkeypatch.setattr(agent.executor, "_guard_env_file_access", lambda path, **_options: tmp_path / path)
 
 
 def test_a_link_at_the_name_is_not_followed(agent_factory, tmp_path, tmp_path_factory, monkeypatch, file_writer):
