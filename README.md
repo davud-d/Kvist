@@ -41,7 +41,7 @@ Kvist is for the case where you want to choose the model yourself.
 - **One place where actions are checked.** Every file write and shell command
   goes through a single executor. Commands run in a Bubblewrap sandbox on Linux
   with no network by default, secret files (`.env`, SSH keys, certificates) are
-  hidden from them, and `.env` files are never read by the agent. Windows (and
+  hidden from them, and the agent's file tools never read or change them. Windows (and
   Linux without Bubblewrap) has nothing that can cut a command off the network;
   Kvist says so at start and in every approval.
 - **Concurrent edits.** Within a task, Kvist's file tools check the version seen

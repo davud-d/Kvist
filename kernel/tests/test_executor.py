@@ -597,13 +597,15 @@ def test_find_files_and_search_code_skip_symlinked_directory(tmp_path):
 
 
 def test_read_through_symlinked_directory_is_rejected(tmp_path):
-    workspace, _ = _workspace_with_outside_key_dir_link(tmp_path)
+    workspace, outside = _workspace_with_outside_key_dir_link(tmp_path)
+    # Not a key's name: that would be refused before the link is looked at.
+    (outside / "notes.txt").write_text("outside", encoding="utf-8")
     executor = SafeExecutor(workspace)
 
     with pytest.raises(ExecutorError, match="Symbolic link|outside workspace"):
-        executor._read_file("keys/id_ed25519")
+        executor._read_file("keys/notes.txt")
     with pytest.raises(ExecutorError, match="Symbolic link|outside workspace"):
-        executor._read_multiple_files(["keys/id_ed25519"])
+        executor._read_multiple_files(["keys/notes.txt"])
     with pytest.raises(ExecutorError, match="Symbolic link|outside workspace"):
         executor._list_tree("keys")
 

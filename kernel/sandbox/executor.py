@@ -64,6 +64,7 @@ from kernel.sandbox.ignore_file import DENIED_MESSAGE, IGNORE_FILE_NAME, IgnoreF
 from kernel.sandbox.secret_paths import (
     UnsafeSecretPathError,
     is_env_name,
+    is_project_secret,
     is_secret_path,
     workspace_inode_names,
 )
@@ -1020,7 +1021,7 @@ class SafeExecutor:
         # Another name of an env file or of a file the person closed is that file.
         for alias in aliases:
             alias_name = alias.relative_to(self.workspace)
-            if self._is_env_file_path(alias.name) or self._closed_by_list(alias_name.as_posix()):
+            if self._is_env_file_path(alias.name) or is_project_secret(alias_name) or self._closed_by_list(alias_name.as_posix()):
                 raise ExecutorError(
                     f"Access denied: '{name}' is a hard link of a file that is closed to Kvist ({alias_name})"
                 )
@@ -1396,7 +1397,7 @@ class SafeExecutor:
             return True
 
     def _check_env_file(self, path: str | Path, *, closing: bool = False) -> None:
-        """Blocks any access to .env files and to what the person closed in KVIST-IGNORE.md.
+        """Blocks any access to .env files, to keys and credentials of the project and to what the person closed in KVIST-IGNORE.md.
 
         ``closing`` is set only for the list file itself, when the person's list is being added to.
         """
@@ -1408,6 +1409,17 @@ class SafeExecutor:
                 "*.env files contain secrets and are not accessible to the agent for reading or modification. "
                 "If you need to update environment variables, ask the user to do it manually."
             )
+        if self._is_project_secret_path(path):
+            raise ExecutorError(
+                "Access denied: this file holds a key, a certificate or credentials, and such files of the project "
+                "are closed to you for reading and changing. This is final: do not retry it or look for another "
+                "way to its contents. If the task needs a change there, ask the person to make it."
+            )
+
+    def _is_project_secret_path(self, path: str | Path) -> bool:
+        """True for key and credential files inside the workspace, as written or as resolved."""
+        target = self.workspace / (path if isinstance(path, Path) else self._normalize_user_path(path))
+        return target.is_relative_to(self.workspace) and is_project_secret(target.relative_to(self.workspace))
 
     def _guard_env_file_access(self, path: str, *, read_only: bool = False, closing: bool = False) -> Path:
         self._check_env_file(path, closing=closing)
@@ -3107,7 +3119,7 @@ class SafeExecutor:
         model took that error for its own attempt to read outside; the caller
         counts it instead, so the result says the search did not cover everything.
         """
-        if self._is_env_file_path(file_path.name) or self._skip_during_walk(file_path):
+        if self._is_env_file_path(file_path.name) or self._is_project_secret_path(file_path) or self._skip_during_walk(file_path):
             return None
         return self._canonical_read_target(file_path)
 

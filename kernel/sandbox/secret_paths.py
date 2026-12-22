@@ -170,6 +170,11 @@ def is_secret_path(path: Path) -> bool:
     return is_secret_basename(path.name)
 
 
+def is_project_secret(relative: Path) -> bool:
+    """``is_secret_path`` for a workspace-relative path, sparing the dependency folders the mask spares too."""
+    return is_secret_path(relative) and not any(part in _SKIPPED_DEPENDENCY_DIRS for part in relative.parts[:-1])
+
+
 def enumerate_secret_targets(workspace: Path) -> tuple[list[Path], list[Path]]:
     """Return (secret_files, secret_dirs) that must be masked under ``workspace``.
 
