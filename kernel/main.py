@@ -808,6 +808,7 @@ from rich.text import Text
 
 from kernel.agent.agent import AgentConfig, LocalAgent
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
+from kernel.agent import lite_mode
 from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandResult
 from kernel.sandbox.executor import SafeExecutor
 from kernel.context.language_utils import choose_localized_text, detect_request_language
@@ -2406,6 +2407,9 @@ def build_agent(
         )
     # The SDK is loaded at the first request (or just after hello), not before the person sees anything.
     client = create_llm_client(provider=provider, credentials=credentials, verbose=verbose, defer_sdk=True)
+    lite = os.getenv(lite_mode.ENV) == "1"
+    if lite:
+        warnings.append(lite_mode.STARTUP_WARNING)
     config = AgentConfig(
         provider=provider,
         fast_model=models["fast"],
@@ -2417,12 +2421,13 @@ def build_agent(
         reasoning_effort=resolve_reasoning_effort(),
         title_model=get_saved_title_model() or "",
         compact_model=get_saved_compact_model() or "",
-        end_session_enabled=end_session,
+        end_session_enabled=end_session and not lite,
         # The frontends that offer end_session have a person answering dialogs.
         interactive=end_session,
-        memory_auto_processing=end_session,
+        memory_auto_processing=end_session and not lite,
         voice_mode=os.getenv("AGENT_VOICE_MODE", "").strip() == "1",
         dive_mode=os.getenv("KVIST_DIVE_MODE") == "1",
+        lite_mode=lite,
     )
     apply_api_settings(config)
     agent_console = Console()

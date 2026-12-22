@@ -59,6 +59,7 @@ _PROMPT_FILES = (
     "universal_prompt.txt",
     "router_prompt.txt",
     "native_tools.txt",
+    "lite_prompt.txt",
     "plan_mode.txt",
     "shared_run_shell.txt",
     "shared_grounding.txt",

@@ -98,7 +98,7 @@ from kernel.protocol.parser import (
 from kernel.protocol.protocol import Action, AgentCommand, ModelResponse, ToolCallRequest
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text, redact_text, redact_value
 from kernel.sandbox.terminal_rules import chain_line, split_chain
-from kernel.agent import aside, image_generation, trajectory
+from kernel.agent import aside, image_generation, lite_mode, trajectory
 from kernel.agent.feminine import feminine
 from kernel.plan import end_session
 from kernel.plan import plan_mode
@@ -772,6 +772,8 @@ def _run_tool_defs(self, role: str) -> list[dict[str, Any]]:
     """Every tool this run may use."""
     from kernel.agent.system_prompt import _load_role_prompt
 
+    if lite_mode.applies(self, role):
+        return lite_mode.tool_definitions(self, role)
     tools = tools_for_role(_load_role_prompt(role))
     if end_session.available(self, role):
         tools.append(tool_definition(end_session.ACTION))
@@ -930,7 +932,8 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     native = bool(state.native_tools)
     system = build_role_system_prompt(self, state.current_agent_role, native_tools=native)
     system_message = {"role": "system", "content": system}
-    note = opening_note(state.response_language) if native else ""
+    lite = lite_mode.applies(self, state.current_agent_role)
+    note = opening_note(state.response_language) if native and not lite else ""
     prior = _previous_native_turn(self, system_message) if step == 1 else None
     if prior:
         prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
@@ -1276,6 +1279,8 @@ def _plan_calls(self, response: ModelResponse, batch_id: str) -> list[_PlannedCa
         if over:
             planned.append(_PlannedCall(request, None, _over_limit_reason(request), over_limit=True))
             continue
+        if lite_mode.applies(self, self._state.current_agent_role):
+            request = lite_mode.complete_call(request, language)
         try:
             command = build_command(
                 request, text=response.text, batch_id=batch_id, plan_step=plan_step, language=language,
@@ -2164,7 +2169,8 @@ def register_feedback(
             # The error itself is anyone's text (a command's output, a server's answer): it stays in the
             # call's result, quoted as untrusted, and is never repeated as an instruction.
             self._state.pending_instruction = (
-                "The previous action failed; its result says why. Do not repeat the same step without a new idea."
+                lite_mode.FAILED_CALL_NOTE if lite_mode.applies(self, self._state.current_agent_role)
+                else "The previous action failed; its result says why. Do not repeat the same step without a new idea."
             )
 
     self._update_progress(command, ok)

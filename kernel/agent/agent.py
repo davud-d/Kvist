@@ -130,7 +130,7 @@ from kernel.llm.llm_clients import request_session_headers
 from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
 from kernel.agent.metered import USAGE_KIND_KEY, report_usage
-from kernel.agent.role_router import RoleRouteResult, is_bare_continuation, resume_role, route_role_decision_with_llm, route_role
+from kernel.agent.role_router import RoleRouteResult, has_no_write_marker, is_bare_continuation, resume_role, route_role_decision_with_llm, route_role
 from kernel.context.system_context import (
     current_os_context,
     current_project_context,
@@ -1562,6 +1562,9 @@ class LocalAgent:
         role = resume_role(user_goal, decided, self._session_history)
         if role != decided:
             source = "resume"
+        if self.config.lite_mode and role == "chat":
+            # The chat prompt is as long as the ordinary ones; the lite prompt answers questions too.
+            role = "universal"
         notify = getattr(self._ui, "print_route", None)
         if notify is not None:
             notify(role, source)
@@ -1569,6 +1572,9 @@ class LocalAgent:
 
     def _route_decision(self, user_goal: str) -> RoleRouteResult:
         """Determine agent role via LLM router (fast_model)."""
+        if self.config.lite_mode:
+            # One prompt serves every request there; only a ban on changes needs its own role.
+            return RoleRouteResult(role="reader" if has_no_write_marker(user_goal) else "universal", source="direct")
         context = f"workspace: {current_workspace_context(self.executor.workspace)}"
         turns = earlier_turns(self)
         if turns:

@@ -24,6 +24,7 @@ from kernel.agent.native_tools import native_role_prompt, opening_note
 from kernel.llm.prompt_prefix import SELECTED_STYLE_MARKER
 from kernel.llm.reasoning_effort import PERSISTENT, supports_persistent
 from kernel.agent import image_generation
+from kernel.agent import lite_mode
 from kernel.agent import person_name
 from kernel.context.system_context import workspace_instructions_context
 from kernel.plan import end_session
@@ -292,6 +293,8 @@ def build_role_system_prompt(
     false leaves the end_session block out even where the tool is available:
     chat's answer after the tool already acted in the turn.
     """
+    if lite_mode.applies(self, role):
+        return lite_mode.system_prompt(self, role, native_tools=native_tools)
     role_prompt = _load_role_prompt(role)
     if offer_end_session and end_session.available(self, role):
         role_prompt = end_session.offer_in_prompt(role_prompt, role)
@@ -357,7 +360,8 @@ def request_for(agent, role: str, request: str, *, native_tools: bool) -> dict[s
     else:
         user = agent._build_runtime_prompt(request, 1)
         if native_tools:
-            user += opening_note(state.response_language)
+            if not lite_mode.applies(agent, role):
+                user += opening_note(state.response_language)
             tools = _native_tool_defs(agent, role)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     return {"messages": messages, "tools": tools}

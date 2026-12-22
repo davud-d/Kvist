@@ -97,7 +97,8 @@ def enabled() -> bool:
 
 def note_turn(agent: Any, step: AsideStep) -> None:
     """Tell the agent's aside that a response ran."""
-    if not enabled():
+    # A local model serves one request at a time: a side remark would hold up the work itself.
+    if not enabled() or agent.config.lite_mode:
         return
     aside = getattr(agent, "_aside", None)
     if aside is None:

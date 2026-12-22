@@ -7,7 +7,7 @@ import textwrap
 from typing import Any
 
 from kernel.plan import end_session
-from kernel.agent import scheduled_report, trajectory
+from kernel.agent import lite_mode, scheduled_report, trajectory
 from kernel.agent.agent_state import PLAN_APPROVED, PLAN_PLANNING
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text
 from kernel.context.system_context import current_time_context, identity_fact
@@ -303,6 +303,8 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
     if self._state.task_updates:
         user_goal += "\n\nuser follow-ups for this active task (in order; later instructions take precedence):\n"
         user_goal += "\n\n".join(self._state.task_updates)
+    if lite_mode.applies(self, self._state.current_agent_role):
+        return lite_mode.runtime_prompt(self, user_goal, include_history=include_history)
     text = _RUNTIME_TEXT["en"]
     response_language = (
         self._state.response_language

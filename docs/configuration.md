@@ -530,6 +530,29 @@ models together), `--role`, `--approval-mode ask|deny`. `--resume` continues the
 active checkpoint without reading a goal; `--resume SESSION_ID` selects a
 session by its id (the file name without `.json`).
 
+## Lite mode for small local models
+
+An ordinary request is close to 40,000 tokens before the task itself. A small local
+model cannot follow that much, and reading it takes minutes. `KVIST_LITE=1` makes the
+whole request about 1,500 tokens:
+
+```bash
+KVIST_LITE=1 kvist
+```
+
+- The instructions are short and literal: which tool to call and when.
+- Ten tools instead of about thirty: read, write, edit and delete files, list a folder,
+  find files, search text, run a command, search the web, open a page.
+- Kvist chooses the role without asking the model, and makes no side remarks.
+- Skills, MCP servers, memory, helpers, plans, background jobs, styles and voice
+  instructions are not sent.
+- `AGENTS.md` and `KVIST.md` are still sent once they hold project rules, so their
+  length adds to the request.
+
+The sandbox and approvals work as usual. Models without tool calling use the text
+protocol. Give the model a context of 8k tokens or more: file contents and command output
+are added to the request as the work goes on.
+
 ## Environment variables
 
 | Variable | Effect |
@@ -539,6 +562,7 @@ session by its id (the file name without `.json`).
 | `AGENT_MAX_STEPS` | Steps before Kvist asks whether to continue (default 150000) |
 | `AGENT_MAX_CONTEXT_TOKENS` | Pins the prompt budget |
 | `AGENT_NATIVE_TOOLS` | `0` forces the JSON protocol |
+| `KVIST_LITE` | `1` for small local models: a request of about 1,500 tokens and ten tools |
 | `AGENT_SANDBOX_MODE`, `AGENT_SANDBOX_NET` | Sandbox type and network policy |
 | `AGENT_VISION_MODEL` | Image-understanding model on the same provider |
 | `AGENT_VOICE_MODE` | `1` for a voice frontend: short spoken answers and a narrator while the strong model thinks |
