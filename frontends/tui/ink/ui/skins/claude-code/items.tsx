@@ -8,7 +8,7 @@ import { createContext, useContext, type ReactNode } from "react"
 import { diffLines, toLines } from "../../../diff.js"
 import { clip, clipLines, formatSeconds, outputLines } from "../../../format.js"
 import { isShell } from "../../../shell.js"
-import { type ActionResult, type ExploreCounts, type Item, type State } from "../../../state.js"
+import { rememberedLine, type ActionResult, type ExploreCounts, type Item, type State } from "../../../state.js"
 import type { ToolView as ToolInfo } from "../../../protocol.js"
 import { inputText, toolLabel } from "../../../toolview.js"
 import { ViewContext } from "../../context.js"
@@ -465,6 +465,13 @@ export function ClaudeItemView({ item, showDebug = false, detailed = false }: { 
         </Result>
       )
     }
+    case "remembered":
+      return (
+        <Box marginTop={1}>
+          <Box flexShrink={0}><Text color={cc.dim}>✓ </Text></Box>
+          <Box flexShrink={1}><Text color={cc.dim}>{rememberedLine(item)}</Text></Box>
+        </Box>
+      )
     case "note":
       if (item.tone === "debug" && !showDebug) return null
       return <Note item={item} />

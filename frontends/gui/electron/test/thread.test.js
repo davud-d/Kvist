@@ -295,3 +295,23 @@ test("a skill call shows `skill · name target`", () => {
   const info = K.describeCall(call)
   assert.equal(`${info.verb} ${info.subject}`, "Browser · Open page https://a.example")
 })
+
+test("a remembered line is taken back in place, stays out of a folded turn's work and offers no way back once replaced", () => {
+  const thread = new Thread()
+  const line = (line_id, state, message, replaces) => ev("remembered", { line_id, state, message, replaces })
+  thread.addUser("write full paths")
+  thread.apply(line("w_1", "kept", "noted: a"))
+  thread.apply(line("w_2", "kept", "noted: b"))
+  thread.apply(ev("final", { message: "Fine." }))
+  thread.apply(line("w_1", "undone", "forgot: a"))
+  thread.apply(line("w_3", "changed", "changed: b", "w_2"))
+  thread.apply(line("w_9", "undone", "forgot: z"))
+  const shown = thread.items.filter((item) => item.kind === "remembered")
+  assert.deepEqual(shown.map((item) => [item.message, item.undo]), [["forgot: a", "closed"], ["noted: b", "closed"], ["changed: b", "offered"], ["forgot: z", "closed"]])
+  assert.equal(shown.some((item) => thread.isFolded(item)), false)
+
+  thread.askUndo(shown[2])
+  assert.equal(shown[2].undo, "asked")
+  thread.apply(ev("error", { message: "busy" }))
+  assert.equal(shown[2].undo, "offered")
+})

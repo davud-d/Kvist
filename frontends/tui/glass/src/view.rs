@@ -13,7 +13,7 @@ use crate::app::{App, Modal, Pane, Phase};
 use crate::dialog::{Answer, Ask, Body};
 use crate::diff;
 use crate::layout::{self, BROWSER_ASPECT, MARGIN_X};
-use crate::model::{CallState, Helper, HelperState, Item, ToolKind, typed_shell};
+use crate::model::{CallState, Helper, HelperState, Item, ToolKind, Undo, typed_shell};
 use crate::markdown;
 use crate::math;
 use crate::models::{ModelPicker, Role, Row};
@@ -22,7 +22,7 @@ use crate::slash;
 use crate::strings::{self, strings};
 use crate::text::{self, Line, Painter};
 use crate::water::TextView;
-use crate::theme::{self, DUSK, FOG, HOVER, INK, INK_SOFT, MIST, MOON, MOSS, NIGHT, ROSEHIP};
+use crate::theme::{self, DUSK, FOG, HOVER, INK, INK_SOFT, LINK, MIST, MOON, MOSS, NIGHT, ROSEHIP};
 
 /// The most choices a dialog shows at once; the rest scroll.
 const MAX_LIST_ROWS: u16 = 14;
@@ -75,6 +75,8 @@ pub enum Hit {
     Verdict(usize),
     /// A button of the decision dialog, by its place.
     Action(usize),
+    /// Take back the remembered line at this conversation item: its word only.
+    Undo(usize),
 }
 
 impl Hit {
@@ -618,10 +620,45 @@ fn typed_lines(lines: &mut Vec<Line>, call: &str, state: &CallState, output: &st
     toggle
 }
 
+/// "✓ noted: …  undo": adds its rows to `lines` and returns the (line, column) of the word, if it can be
+/// pressed or waits for the core's answer. The word goes down with the text's last word, never alone.
+fn remembered_lines(lines: &mut Vec<Line>, message: &str, word: Option<Color>, width: usize) -> Option<(usize, usize)> {
+    let room = width.saturating_sub(2).max(8);
+    for (n, line) in text::wrap(&vec![span(message, MIST)], room).into_iter().enumerate() {
+        let mut row = vec![if n == 0 { span(theme::I_CHECK, MOSS) } else { span(" ", MOSS) }, span(" ", FOG)];
+        row.extend(line);
+        lines.push(row);
+    }
+    let color = word?;
+    let undo = strings().undo;
+    let tail = 2 + text::width(undo);
+    let last = lines.len() - 1;
+    if text::line_width(&lines[last]) + tail > width {
+        let mut next = vec![span("  ", FOG)];
+        // Only a whole word, which has a blank before it: one longer than the line was cut into characters.
+        if let Some((words, _)) = lines[last].last_mut()
+            && let Some(blank) = words.rfind(' ')
+            && 2 + text::width(&words[blank + 1..]) + tail <= width
+        {
+            next.push(span(words[blank + 1..].to_string(), MIST));
+            words.truncate(blank);
+        }
+        lines.push(next);
+    }
+    let last = lines.len() - 1;
+    // A row that holds the word alone is already indented.
+    if lines[last].len() > 1 {
+        lines[last].push(span("  ", FOG));
+    }
+    let column = text::line_width(&lines[last]);
+    lines[last].push(span(undo, color));
+    Some((last, column))
+}
+
 /// Builds every line of the conversation for a column `width` wide.
 /// The lines, the display formulas in them, the code blocks' (first line, line count, block index),
-/// and the rows that fold or open something.
-type Transcript = (Vec<Line>, Vec<markdown::Formula>, Vec<(usize, usize, usize)>, Vec<(usize, Fold)>);
+/// the rows that fold or open something, and the (line, column, item) of every word that takes a line back.
+type Transcript = (Vec<Line>, Vec<markdown::Formula>, Vec<(usize, usize, usize)>, Vec<(usize, Fold)>, Vec<(usize, usize, usize)>);
 
 fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcript {
     let mut lines: Vec<Line> = Vec::new();
@@ -629,6 +666,7 @@ fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcri
     let mut blocks: Vec<(usize, usize, usize)> = Vec::new();
     let mut formulas: Vec<markdown::Formula> = Vec::new();
     let mut folds: Vec<(usize, Fold)> = Vec::new();
+    let mut undos: Vec<(usize, usize, usize)> = Vec::new();
     let runs = calls::runs(&app.session.items);
     for (index, item) in app.session.items.iter().enumerate() {
         if matches!(item, Item::Thought(thought) if thought.hidden()) {
@@ -693,6 +731,17 @@ fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcri
                     first = false;
                 }
             }
+            Item::Remembered { message, undo, .. } => {
+                let word = match undo {
+                    Undo::Offered => Some(if app.hover == Some(Hit::Undo(index)) { MOON } else { LINK }),
+                    Undo::Asked => Some(DUSK),
+                    Undo::Closed => None,
+                };
+                let at = remembered_lines(&mut lines, message, word, width);
+                if let Some((line, column)) = at.filter(|_| *undo == Undo::Offered) {
+                    undos.push((line, column, index));
+                }
+            }
         }
     }
     // A call that has no card yet (the model is still writing it) shows its block at the end.
@@ -716,7 +765,7 @@ fn transcript_lines(app: &App, width: usize, now: Instant, ms: u128) -> Transcri
         row.push(span(format!("  {secs} {}", s.seconds), DUSK));
         lines.push(row);
     }
-    (lines, formulas, blocks, folds)
+    (lines, formulas, blocks, folds, undos)
 }
 
 /// Appends the code blocks `wanted` picks; true when any was added.
@@ -779,7 +828,7 @@ fn draw_transcript(p: &mut Painter, app: &App, now: Instant, ms: u128, drawn: &m
         return None;
     }
     let width = area.width.saturating_sub(6) as usize;
-    let (lines, formulas, blocks, folds) = transcript_lines(app, width, now, ms);
+    let (lines, formulas, blocks, folds, undos) = transcript_lines(app, width, now, ms);
     drawn.widths = lines.iter().map(text::line_width).collect();
     drawn.plain = lines.iter().map(|line| line.iter().map(|(s, _)| s.as_str()).collect()).collect();
     let avail = (area.height - 2) as usize;
@@ -801,6 +850,12 @@ fn draw_transcript(p: &mut Painter, app: &App, now: Instant, ms: u128, drawn: &m
     for (line, fold) in folds {
         if (start..end).contains(&line) {
             drawn.folds.push((Rect::new(card.x + 3, card.y + 1 + (line - start) as u16, width as u16, 1), fold));
+        }
+    }
+    for (line, column, index) in undos {
+        if (start..end).contains(&line) {
+            let word = Rect::new(card.x + 3 + column as u16, card.y + 1 + (line - start) as u16, text::width(strings().undo) as u16, 1);
+            drawn.hits.push((word, Hit::Undo(index)));
         }
     }
     drawn.formulas = formulas
@@ -1066,6 +1121,8 @@ fn draw_menu(p: &mut Painter, app: &App, now: Instant, drawn: &mut Drawn) {
         return;
     }
     p.clear(card);
+    // A press on the menu must not take a line back through it.
+    drawn.hits.retain(|(rect, hit)| !(matches!(hit, Hit::Undo(_)) && rect.intersects(card)));
     let rows = card.height as usize - 2;
     let chosen = app.chosen();
     let first = slash::window_start(shown.len(), chosen, rows);
@@ -1656,6 +1713,30 @@ fn draw_image_title(p: &mut Painter, app: &App, id: u32, drawn: &mut Drawn) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn in_a_narrow_column_the_word_goes_down_with_the_last_word_and_stands_where_it_can_be_pressed() {
+        let word = strings().undo;
+        let plain = |lines: &[Line]| -> Vec<String> { lines.iter().map(|line| line.iter().map(|(s, _)| s.as_str()).collect()).collect() };
+        let message = "noted: write full paths";
+        let mut lines = Vec::new();
+        remembered_lines(&mut lines, message, Some(LINK), 2 + message.len() + 1);
+        let rows = plain(&lines);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows[0].ends_with("full") && rows[1] == format!("  paths  {word}"), "{rows:?}");
+
+        // A path longer than the column is cut where the row ends; nothing is lost and the word stays last.
+        let path = "src/a/very/long/path/that/never/fits/in/one/row.rs";
+        for width in 14..70 {
+            let mut lines = Vec::new();
+            let (line, column) = remembered_lines(&mut lines, &format!("noted: {path}"), Some(LINK), width).expect("a word");
+            let rows = plain(&lines);
+            assert!(rows.iter().all(|row| text::width(row) <= width), "{width}: {rows:?}");
+            assert_eq!(rows[line].chars().skip(column).collect::<String>(), word, "{width}: {rows:?}");
+            let joined: String = rows.iter().map(|row| row.chars().skip(2).collect::<String>()).collect::<String>().replace(' ', "");
+            assert!(joined.contains(path) && joined.ends_with(word), "{width}: {joined}");
+        }
+    }
 
     /// A fake provider at tens of thousands of tokens per second: every round of words, call and
     /// result lands in the same instant, so nothing but the redraw can be what trails the work.

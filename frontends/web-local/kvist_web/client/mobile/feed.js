@@ -70,6 +70,19 @@ function drawInput(_feed, row, block) {
     row.node.replaceChildren(el('span', `mark ${denied ? 'no' : 'yes'}`, denied ? '✕' : '✓'), el('span', 'answer-text', summary || block.title));
 }
 
+// The core's own words about the person's page, with the way back at the end of them.
+function drawRemembered(feed, row, block) {
+    const body = el('span', 'remembered-text', block.text);
+    if (block.undo !== 'closed') {
+        const undo = el('button', 'remembered-undo', t('undo'));
+        undo.type = 'button';
+        undo.disabled = block.undo === 'asked';
+        undo.onclick = () => feed.onUndo?.(block);
+        body.append(' ', undo);
+    }
+    row.node.replaceChildren(el('span', 'mark yes', '✓'), body);
+}
+
 function drawNotice(_feed, row, block) {
     row.node.className = `row notice ${block.level || ''}`;
     row.node.replaceChildren(document.createTextNode(block.text));
@@ -82,6 +95,7 @@ const KINDS = {
     tool: { tag: 'div', cls: 'row tools', draw: drawTool },
     input: { tag: 'div', cls: 'row answer', draw: drawInput },
     notice: { tag: 'div', cls: 'row notice', draw: drawNotice },
+    remembered: { tag: 'div', cls: 'row remembered', draw: drawRemembered },
 };
 
 // A request still waiting for the person is the sheet above the composer, so it has no row; a notice with
@@ -93,10 +107,10 @@ function drawable(block) {
     return true;
 }
 
-export function createFeed(container, { onRetry } = {}) {
+export function createFeed(container, { onRetry, onUndo } = {}) {
     const rows = new Map();
     const feed = {
-        onRetry, open: new Set(),
+        onRetry, onUndo, open: new Set(),
         toggle(key) { if (!feed.open.delete(key)) feed.open.add(key); },
         redraw(row, block) { KINDS[block.kind].draw(feed, row, block); },
         redrawAll() { for (const row of rows.values()) feed.redraw(row, row.drawn); },

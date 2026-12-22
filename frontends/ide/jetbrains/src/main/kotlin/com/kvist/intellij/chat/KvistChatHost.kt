@@ -102,6 +102,7 @@ internal class KvistChatHost(
             // The core asked to work on another machine; this IDE has no setting to choose a server yet, so it says how to get there.
             "relaunch" -> post(fault(relaunchAdvice(message.stringField("machine"), message.stringField("host"), message.stringField("folder"))))
             "stopHelper" -> send { it.stopHelper(message.stringField("agentId").orEmpty()) }
+            "undoRemembered" -> send { it.undoRemembered(message.stringField("lineId").orEmpty()) }
             "pickFiles" -> ApplicationManager.getApplication().invokeLater { pickFiles() }
             "getEnvironment" -> post(environmentMessage(environment()))
             "setEnvironment" -> background { applyEnvironment(message.get("env")) }

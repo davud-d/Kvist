@@ -137,6 +137,14 @@ class KvistCoreProcess(
         writeLine("""{"type":"takeover"}""")
     }
 
+    // Takes back a line of a `remembered` event, during a turn too.
+    fun undoRemembered(lineId: String) {
+        val message = JsonObject()
+        message.addProperty("type", "undo_remembered")
+        message.addProperty("line_id", lineId)
+        writeLine(message.toString())
+    }
+
     fun stopHelper(agentId: String) {
         val message = JsonObject()
         message.addProperty("type", "helper_stop")

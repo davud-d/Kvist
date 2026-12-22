@@ -59,6 +59,26 @@ function drawMessage(feed, row, block) {
     row.streaming = streaming;
 }
 
+// The core's own words about the person's page, with the way back beside them (textContent: never markup).
+function rememberedRow(feed) {
+    const node = el('div', 'remembered');
+    const text = el('span', 'remembered-text'), undo = el('button', 'remembered-undo', 'undo');
+    undo.type = 'button';
+    const row = { node, text, undo, block: null };
+    undo.onclick = () => feed.onUndo?.(row.block);
+    const body = el('span', 'remembered-body');
+    body.append(text, ' ', undo);
+    node.append(el('span', 'remembered-mark', '✓'), body);
+    return row;
+}
+
+function drawRemembered(row, block) {
+    row.block = block;
+    row.text.textContent = block.text;
+    row.undo.hidden = block.undo === 'closed';
+    row.undo.disabled = block.undo === 'asked';
+}
+
 // The text of a notice block, or null when it has no row: connection.* belong to the footer, and a closed
 // session is the banner in the input's place (session.js).
 function noticeText(block) {
@@ -311,6 +331,7 @@ function rowsOf(blocks) {
         else if (messageOf(block)) list.push([block.id, 'message', block]);
         else if (block.kind === 'notice' && noticeText(block) !== null) list.push([block.id, 'notice', block]);
         else if (block.kind === 'input' && block.answered !== null) list.push([block.id, 'input', block]);
+        else if (block.kind === 'remembered') list.push([block.id, 'remembered', block]);
     }
     return list;
 }
@@ -318,6 +339,7 @@ function rowsOf(blocks) {
 const ROWS = {
     message: { create: (feed, key, block) => messageRow(block), draw: drawMessage },
     notice: { create: () => noticeRow(), draw: (feed, row, block) => drawNotice(row, block) },
+    remembered: { create: feed => rememberedRow(feed), draw: (feed, row, block) => drawRemembered(row, block) },
     input: { create: () => answerRow(), draw: (feed, row, block) => drawAnswer(row, block) },
     tool: { create: (feed, key) => toolBlockRow(feed, key), draw: drawToolBlock },
     reasoning: { create: reasoningRow, draw: (feed, row, block) => drawReasoning(row, block) },
@@ -325,10 +347,11 @@ const ROWS = {
 
 const MAX_APPEARING = 5;
 
-// onRetry(block) is called with the user block of a "Not sent" message when its Retry button is pressed.
-export function createFeed(container, { onRetry } = {}) {
+// onRetry(block) is called with the user block of a "Not sent" message when its Retry button is pressed,
+// onUndo(block) with a remembered line whose "undo" is pressed.
+export function createFeed(container, { onRetry, onUndo } = {}) {
     const rows = new Map();
-    const feed = { userOpen: new Map(), onRetry };
+    const feed = { userOpen: new Map(), onRetry, onUndo };
     let timer = 0;
     // One timer per feed, alive only while a thought streams; it redraws the labels of those rows.
     const tick = () => {

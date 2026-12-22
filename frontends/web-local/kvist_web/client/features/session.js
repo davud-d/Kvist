@@ -3,7 +3,7 @@ import { state, serverOf, sessionOf, update, keyOf, busy, stateLabel, execution 
 import { $, el, markdown, toast } from "/assets/utils/ui.js";
 import { renderInspector, scheduleInspector } from "/assets/features/views.js";
 import { configuredModel } from '/assets/features/configuration.js';
-import { initialState, reduce, reducesLive } from '/assets/features/blocks.js';
+import { initialState, reduce, reducesLive, LATE_LINE_READS_MS } from '/assets/features/blocks.js';
 import { createFeed } from '/assets/features/feed.js';
 import { appear, canAnimate } from '/assets/utils/motion.js';
 import { renderPending } from '/assets/features/pending.js';
@@ -22,7 +22,10 @@ const screenPreview = document.querySelector("#screen-preview"), screenImage = d
 const screenTitle = document.querySelector("#screen-preview-title"), screenState = document.querySelector("#screen-preview-state"), screenOpen = document.querySelector("#screen-preview-open");
 // The open session's feed: the reducer state is the single source of what the conversation shows. Retry on a
 // "Not sent" message is handled by app.js, which owns the sending.
-const feedOptions = { onRetry: block => document.dispatchEvent(new CustomEvent('kvist:retry-send', { detail: { localId: block.localId, text: block.text } })) };
+const feedOptions = {
+    onRetry: block => document.dispatchEvent(new CustomEvent('kvist:retry-send', { detail: { localId: block.localId, text: block.text } })),
+    onUndo: block => undoRemembered(block),
+};
 export const currentMentions = () => feedState.meta.mentions;
 let feedState = initialState(), feed = createFeed(conversation, feedOptions);
 let selectionGeneration = 0;
@@ -150,6 +153,20 @@ export function echoSent(text) {
 export function changeEcho(localId, change) {
     feedState = reduce(feedState, { event: { type: `client.user_${change}`, local_id: localId } });
     queuePaint();
+}
+function undoRemembered(block) {
+    const snapshot = selectionSnapshot();
+    if (!snapshot)
+        return;
+    feedState = reduce(feedState, { event: { type: 'client.undo_asked', line_id: block.lineId } });
+    queuePaint();
+    api.control(snapshot.selection, 'undo_remembered', { line_id: block.lineId }).catch(error => {
+        toast(error.message);
+        if (!isCurrentSelection(snapshot))
+            return;
+        feedState = reduce(feedState, { event: { type: 'client.undo_failed' } });
+        queuePaint();
+    });
 }
 // Header line under the title: the workspace path, and the server's name beside it unless it is the local one.
 export function showPlace(serverId, workspace) {
@@ -407,6 +424,10 @@ export function applyLive(envelope) {
         reconcileAgentState(event);
     if (durable)
         recoverSelected().catch(() => { });
+    if (event.type === 'turn_end') {
+        for (const delay of LATE_LINE_READS_MS)
+            setTimeout(() => recoverSelected().catch(() => { }), delay);
+    }
 }
 // The broker epoch changed or a remote connection dropped live events: open streams cannot be
 // continued from deltas until a snapshot or the commit arrives (reducer, stream.reset).

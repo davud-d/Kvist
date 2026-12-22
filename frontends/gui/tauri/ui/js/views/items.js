@@ -169,6 +169,12 @@ function paintNote(el, item) {
   fill(el, h("span", {}, item.text));
 }
 
+function paintRemembered(el, item) {
+  const word = item.undo === "closed" ? null : h("button", { class: "undo-word", type: "button", disabled: item.undo === "asked" }, t("undo"));
+  // The word goes in the text's own box, so that it stays with the end of a wrapped line.
+  fill(el, icon("check", 10), h("span", { class: "remembered-text" }, item.text, word ? " " : null, word));
+}
+
 function paintArtifact(el, item) {
   const picture = item.preview ? h("img", { class: "artifact-image", src: item.preview, alt: item.caption || item.name }) : null;
   fill(el, picture, h("div", { class: "artifact-caption" }, item.caption || item.name));
@@ -183,5 +189,6 @@ const PAINT = {
   plan: paintPlan,
   error: paintError,
   note: paintNote,
+  remembered: paintRemembered,
   artifact: paintArtifact,
 };

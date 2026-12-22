@@ -569,7 +569,7 @@ export function isInterim(items: readonly Item[], id: number): boolean {
   for (const item of items.slice(start + 1)) {
     if (item.kind === "tool" || item.kind === "explored" || item.kind === "job") return true
     if (item.kind === "step") return true
-    if (item.kind === "thought" || item.kind === "note" || item.kind === "aside" || item.kind === "say") continue
+    if (item.kind === "thought" || item.kind === "note" || item.kind === "aside" || item.kind === "say" || item.kind === "remembered") continue
     return false
   }
   return false
@@ -600,7 +600,22 @@ function StepLine({ item }: { item: Extract<Item, { kind: "step" }> }) {
   )
 }
 
-export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid: string; settled: boolean; items: Item[] }) {
+// The core's own words about the person's page, with the way back beside them.
+function Remembered({ item, undo }: { item: Extract<Item, { kind: "remembered" }>; undo: (lineId: string) => void }) {
+  const russian = useRussian()
+  return (
+    <div class="note remembered">
+      <Icon name="check" size={12} />
+      {/* The word goes in the text's own box, so that it stays with the end of a wrapped line. */}
+      <span>
+        {item.message}
+        {item.undo === "closed" ? null : <> <button class="undo" disabled={item.undo === "asked"} onClick={() => undo(item.lineId)}>{russian ? "отменить" : "undo"}</button></>}
+      </span>
+    </div>
+  )
+}
+
+export function TranscriptItem({ item, uid, settled, items, undo }: { item: Item; uid: string; settled: boolean; items: Item[]; undo: (lineId: string) => void }) {
   switch (item.kind) {
     case "banner":
       return null
@@ -631,6 +646,8 @@ export function TranscriptItem({ item, uid, settled, items }: { item: Item; uid:
       return <div class="note aside">{item.text}<span class="aside-tag"> · summary</span></div>
     case "note":
       return <div class={`note ${item.tone}`}>{item.text}</div>
+    case "remembered":
+      return <Remembered item={item} undo={undo} />
     // A command the person typed after "!": the card a command of the model gets.
     case "shell":
       return <ShellCard command={item.command} result={item.result} startedAt={0} live="" />

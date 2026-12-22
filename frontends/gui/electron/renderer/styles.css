@@ -468,6 +468,9 @@ textarea.field-input { resize: vertical; }
 .notice { display: flex; align-items: flex-start; gap: 8px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice .icon { margin-top: 2px; }
 .notice.is-warn, .notice.is-error { color: var(--warn); }
+.undo-word { padding: 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
+.undo-word:hover:not(:disabled) { text-decoration: underline; }
+.undo-word:disabled { opacity: .5; cursor: default; }
 .status-chip { align-self: flex-start; padding: 2px 10px; border-radius: 999px; font-size: var(--fs-sm); background: var(--pill); color: var(--text-2); }
 .status-chip.is-warn { color: var(--warn); }
 .live-line { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--text-3); }

@@ -1,6 +1,6 @@
 import { mountMentions } from "/assets/utils/mentions.js";
 import { api } from '/assets/utils/api.js';
-import { initialState, reduce, reducesLive } from '/assets/features/blocks.js';
+import { initialState, reduce, reducesLive, LATE_LINE_READS_MS } from '/assets/features/blocks.js';
 import { answerSummary } from '/assets/features/format.js';
 import { $, el } from '/assets/utils/ui.js';
 import { isWinter } from './season.js';
@@ -51,7 +51,7 @@ mountMentions(prompt, () => {
     const server = app.navigation.servers.find(entry => entry.server.id === selection?.serverId);
     return server?.workspaces.find(entry => entry.path === selection.workspace)?.sessions?.mentions;
 });
-const feed = createFeed(feedBox, { onRetry: block => retry(block) });
+const feed = createFeed(feedBox, { onRetry: block => retry(block), onUndo: block => undoRemembered(block) });
 if (winter) startSnow($('#snow'));
 
 // On a tablet the sessions, the conversation and the desk share the window (see tablet.css); a phone shows one screen.
@@ -251,6 +251,9 @@ function onLive(envelope) {
     if (event.type === 'command_result') toast(event.message || t('commandDone'));
     if (reducesLive(envelope)) apply(event, { ts: envelope.ts });
     if (envelope.durable === true) guard(recover());
+    if (event.type === 'turn_end') {
+        for (const delay of LATE_LINE_READS_MS) setTimeout(() => guard(recover()), delay);
+    }
 }
 
 async function refresh() {
@@ -372,6 +375,17 @@ async function retry(block) {
     } catch (error) {
         apply({ type: 'client.user_failed', local_id: block.localId });
         toast(`${t('sendFailed')} ${error.message}`);
+    }
+}
+
+async function undoRemembered(block) {
+    if (!app.selection) return;
+    apply({ type: 'client.undo_asked', line_id: block.lineId });
+    try {
+        await api.control(app.selection, 'undo_remembered', { line_id: block.lineId });
+    } catch (error) {
+        apply({ type: 'client.undo_failed' });
+        toast(error.message);
     }
 }
 

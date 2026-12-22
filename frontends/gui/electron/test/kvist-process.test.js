@@ -188,9 +188,10 @@ test("pause, stop-all and helper stop are control lines on the core's stdin", ()
   processRunner.control("pause")
   processRunner.control("cancel")
   processRunner.control("helper_stop", { agent_id: "h1" })
+  processRunner.control("undo_remembered", { line_id: "w_1" })
 
   const lines = stdin.trim().split("\n").slice(1).map((line) => JSON.parse(line))
-  assert.deepEqual(lines, [{ type: "pause" }, { type: "cancel" }, { agent_id: "h1", type: "helper_stop" }])
+  assert.deepEqual(lines, [{ type: "pause" }, { type: "cancel" }, { agent_id: "h1", type: "helper_stop" }, { line_id: "w_1", type: "undo_remembered" }])
   assert.throws(() => processRunner.control("shutdown"), /Unknown control message/)
 })
 

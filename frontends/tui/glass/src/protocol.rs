@@ -58,6 +58,12 @@ fn translate_in(event: &Value, ru: bool) -> Vec<CoreEvent> {
             text: text("text"),
         }],
         "error" => vec![CoreEvent::Error(text("message"))],
+        "remembered" => vec![CoreEvent::Remembered {
+            id: text("line_id"),
+            state: text("state"),
+            message: text("message"),
+            replaces: text("replaces"),
+        }],
         "turn_end" => vec![CoreEvent::TurnEnd],
         "helper" => vec![CoreEvent::Helper {
             id: text("agent_id"),

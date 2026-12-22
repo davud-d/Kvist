@@ -213,6 +213,11 @@ export class KvistCore extends EventEmitter {
     this.write({ type: "helper_stop", agent_id: agentId })
   }
 
+  // Takes back a line of a `remembered` event, during a turn too; the answer is another `remembered`.
+  undoRemembered(lineId: string): void {
+    this.write({ type: "undo_remembered", line_id: lineId })
+  }
+
   // Closing stdin is the core's normal exit signal; open requests deny first.
   stop(): Promise<void> {
     const child = this.child

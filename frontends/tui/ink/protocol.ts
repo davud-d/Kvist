@@ -137,6 +137,10 @@ export type CoreEvent =
   | { type: "neighbors"; count: number; overlap: number }
   // A short note another session's model left for this run: untrusted plain text. `late`: the run had already ended.
   | { type: "neighbor_note"; title: string; run: string; text: string; late: boolean }
+  // A line Kvist put on the person's page "how this person works" (`kept`, or `changed` for one that `replaces` an
+  // earlier line) or took off it (`undone`). `message` is the whole line to show, in the person's language; it may
+  // come after the turn ended. Untrusted plain text.
+  | { type: "remembered"; line_id: string; state: "kept" | "changed" | "undone"; text: string; quote: string; everywhere: boolean; message: string; replaces?: string }
   // end_session closed the active session for good; `closed_notice` goes in place of the input.
   | { type: "session_ended"; session_id: string; warned_msg_id: number | null; closed_msg_id: number; reason: string; closed_notice: string }
   // A short word for the person that is not part of the conversation: shown where notifications go, never as something the agent said.

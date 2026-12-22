@@ -133,6 +133,17 @@ interface Screen {
   type: (line: string) => Promise<void>
 }
 
+test("inline, a remembered line stays as printed and its taking back is said below", async () => {
+  await withApp({}, async (_app, { frame, waitFor, type }) => {
+    await type("remember")
+    await waitFor("✓ noted: write full paths · /memory undo")
+    await waitFor("? for shortcuts")
+    await type("forget")
+    await waitFor("✓ forgot: write full paths")
+    assert.match(frame(), /✓ noted: write full paths · \/memory undo/)
+  })
+})
+
 test("shift+tab sends the core's mode commands and the footer follows what the core reports", async () => {
   const log = path.join(mkdtempSync(path.join(tmpdir(), "kvist-fake-")), "log")
   writeFileSync(log, "")

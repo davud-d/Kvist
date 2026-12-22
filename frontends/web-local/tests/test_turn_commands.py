@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import json
 import sys
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from kvist_web.events import EventBroker
 from kvist_web.processes import SessionProcess
 from kvist_web.protocol import ExecutionState
+from kvist_web.runtime.local import LocalRuntime
 
 # `/council` and `/best-of` reach the core as a goal line (UI_API.md section 8c). The core answers with the turn's
 # events, `turn_end`, then `command_result`; a refused command answers with `command_result` alone.
@@ -95,5 +100,64 @@ def test_the_live_only_best_of_events_are_not_marked_durable(tmp_path):
         for kind in ("executor_activity", "bestof_diff"):
             process._handle_event({"type": kind, "run_id": "r1"})
         assert [envelope.durable for envelope in broker.after(0, timeout=0)][-2:] == [False, False]
+    finally:
+        process.terminate()
+
+
+_UNDO_CORE = r'''
+import json
+import sys
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+emit({"type": "hello", "protocol_version": 1, "session": "one"})
+for line in sys.stdin:
+    payload = json.loads(line)
+    emit({"type": "debug", "message": json.dumps(payload)})
+    if payload.get("type") == "goal":
+        emit({"type": "live_start"})
+        emit({"type": "status", "status": "working", "step": 1})
+'''
+
+
+def test_an_undo_reaches_an_idle_core_as_a_command_and_a_working_one_as_a_control_message(tmp_path):
+    core = tmp_path / "undo-core"
+    core.write_text(f"#!{sys.executable}\n{_UNDO_CORE}", encoding="utf-8")
+    broker = EventBroker()
+    process = SessionProcess(server_id="local", workspace=tmp_path, session="one", broker=broker,
+                             command=[sys.executable, str(core)])
+    received = lambda: [json.loads(envelope.event["message"]) for envelope in broker.after(0, timeout=0)
+                        if envelope.event["type"] == "debug"]
+    try:
+        process.start()
+        process.undo_remembered("w_1")
+        _wait_for(lambda: len(received()) == 1)
+        assert received()[0] == {"type": "command", "name": "memory", "args": ["undo", "w_1"]}
+        assert process.snapshot().state == ExecutionState.IDLE
+
+        process.send_goal("write full paths")
+        process.undo_remembered("w_2")
+        _wait_for(lambda: len(received()) == 3)
+        assert received()[2] == {"type": "undo_remembered", "line_id": "w_2"}
+    finally:
+        process.terminate()
+
+
+def test_an_undo_starts_the_core_of_a_conversation_that_has_none(tmp_path, monkeypatch):
+    core = tmp_path / "undo-core"
+    core.write_text(f"#!{sys.executable}\n{_UNDO_CORE}", encoding="utf-8")
+    asked = []
+    runtime = LocalRuntime.__new__(LocalRuntime)
+    process = SessionProcess(server_id="local", workspace=tmp_path, session="one", broker=EventBroker(),
+                             command=[sys.executable, str(core)])
+    runtime.supervisor = SimpleNamespace(get_or_start=lambda *_: process, find=lambda *_: None)
+    monkeypatch.setattr(runtime, "_workspace", lambda workspace: tmp_path)
+    monkeypatch.setattr(process, "undo_remembered", asked.append)
+    try:
+        assert runtime.control("w", "one", "undo_remembered", line_id="w_1")["state"] == ExecutionState.IDLE
+        assert asked == ["w_1"]
+        with pytest.raises(ValueError, match="no running process"):
+            runtime.control("w", "one", "pause")
     finally:
         process.terminate()

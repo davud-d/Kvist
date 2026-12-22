@@ -78,6 +78,26 @@ test("only the turn commands start this way", () => {
   assert.throws(() => runner.runTurnCommand("provider", []), /Unsupported command/)
 })
 
+test("taking a line back after its task starts a core for that one command, which then ends", async () => {
+  const child = fakeChild()
+  let invocation
+  const runner = new KvistProcess({ workspace: "/tmp/project", command: "kvist", spawnImpl: (_command, args) => { invocation = args; return child } })
+  let stdin = ""
+  child.stdin.on("data", (chunk) => { stdin += chunk.toString("utf8") })
+  runner.undoRemembered("w_1")
+  assert.equal(invocation[invocation.indexOf("--frontend") + 1], "stdio-multi")
+  assert.deepEqual(JSON.parse(stdin), { type: "command", name: "memory", args: ["undo", "w_1"] })
+  const exited = once(runner, "exit")
+  child.stdout.write('{"type":"hello","protocol_version":1}\n{"type":"command_result","name":"memory","ok":true,"message":"forgot","effects":{}}\n')
+  await exited
+})
+
+test("a remembered event reaches the page", () => {
+  const protocol = new ProtocolState()
+  protocol.consume({ type: "hello", protocol_version: 1 })
+  assert.equal(protocol.consume({ type: "remembered", line_id: "w_1", state: "kept", message: "noted: a" }).kind, "remembered")
+})
+
 test("the events of best-of and council are ignored by the protocol state; a command_result is passed on", () => {
   const protocol = new ProtocolState()
   protocol.consume({ type: "hello", protocol_version: 1 })

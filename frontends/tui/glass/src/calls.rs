@@ -127,6 +127,8 @@ pub fn runs(items: &[Item]) -> Vec<Range<usize>> {
                 last = index;
             }
             Item::Thought(thought) if thought.hidden() => {}
+            // A remembered line arrives beside the turn: it is drawn under the group and does not split it.
+            Item::Remembered { .. } => {}
             _ => {
                 if let Some(first) = start.take() {
                     out.push(first..last + 1);

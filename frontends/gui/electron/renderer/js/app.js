@@ -55,7 +55,7 @@
     scroller: $("timeline"),
     inner: $("timeline-inner"),
     jump: $("jump"),
-    actions: { openReview: () => { review.tab = "agent"; review.setOpen(true) }, revert: () => void confirmRevert() },
+    actions: { openReview: () => { review.tab = "agent"; review.setOpen(true) }, revert: () => void confirmRevert(), undoRemembered: (item) => void undoRemembered(item) },
   })
   timeline.attach(thread)
 
@@ -537,6 +537,16 @@
     root.setTimeout(() => { if (state.running) void root.kvist.stop().catch(() => {}) }, 15000)
   }
 
+  async function undoRemembered(item) {
+    thread.askUndo(item)
+    try {
+      await root.kvist.undoRemembered(item.lineId, state.workspace, composer.options())
+    } catch (error) {
+      thread.offerUndoAgain()
+      K.toast(error.message, { kind: "error" })
+    }
+  }
+
   async function pauseTask() {
     if (!state.running || ["pause_requested", "paused", "cancelling"].includes(state.taskState)) return
     try {
@@ -912,6 +922,7 @@
   root.kvist.onProtocolError(({ message }) => { thread.apply({ type: "error", message }); setRunning(false) })
   root.kvist.onProcessError(({ message }) => { thread.apply({ type: "error", message }); state.requests = []; renderRequest(); setRunning(false) })
   root.kvist.onExit(() => {
+    thread.offerUndoAgain()
     if (state.running) {
       // The process ended without a final event (stopped, or it crashed): close the turn.
       thread.endTurn()

@@ -217,6 +217,25 @@ function inputAnswered(s, e) {
     return i < 0 ? s : patch(s, s.blocks[i].id, b => ({ ...b, answered: { summary: String(e.summary ?? '') } }));
 }
 
+// A line Kvist put on the person's page, or took off it (frontend_protocol.py RememberedEvent). Taking it back
+// rewrites the very row that told of it. `undo`: the word beside it is 'offered', was pressed ('asked') or is
+// 'closed'. Two synthetic events move it: {type: 'client.undo_asked', line_id} and {type: 'client.undo_failed'}.
+const setUndo = (s, match, undo) => (!s.blocks.some(b => b.kind === 'remembered' && match(b)) ? s
+    : { ...s, blocks: s.blocks.map(b => (b.kind === 'remembered' && match(b) ? { ...b, undo } : b)) });
+// A refusal of the core names no line, so every unanswered word can be pressed again.
+const offerUndoAgain = s => setUndo(s, b => b.undo === 'asked', 'offered');
+function remembered(s, e) {
+    if (!e.message) return s;
+    const undone = e.state === 'undone';
+    const i = undone ? s.blocks.findLastIndex(b => b.kind === 'remembered' && b.lineId === e.line_id) : -1;
+    if (i >= 0) return patch(s, s.blocks[i].id, b => ({ ...b, text: e.message, undo: 'closed' }));
+    if (e.replaces) s = setUndo(s, b => b.lineId === e.replaces, 'closed');
+    return add(s, { kind: 'remembered', lineId: e.line_id || '', text: e.message, undo: !undone && e.line_id ? 'offered' : 'closed' })[0];
+}
+// The core holds a line it remembered after a turn until its next one, while the journal has it at once: a page
+// reads the journal again this long after turn_end.
+export const LATE_LINE_READS_MS = [3000, 15000];
+
 // Synthetic, created by the client when the person sends (no seq), so the message is in the feed before the
 // journal has it. The block is {kind: 'user', text, local: 'sending' | 'failed', localId}:
 //   {type: 'client.user_sent', local_id, text}   adds it as 'sending'
@@ -277,8 +296,11 @@ const HANDLERS = {
     'client.inputs_closed': closeInputs,
     // Synthetic: navigation or a history page says the session is closed, whatever its journal still holds (no fields).
     'client.session_closed': s => (s.meta.closed === null ? meta(s, { closed: '' }) : s),
+    remembered,
+    'client.undo_asked': (s, e) => setUndo(s, b => b.lineId === e.line_id && b.undo === 'offered', 'asked'),
+    'client.undo_failed': offerUndoAgain,
     // frontend_protocol.py:479-485
-    error: (s, e) => notice(s, 'error', 'error', e.message || ''),
+    error: (s, e) => notice(offerUndoAgain(s), 'error', 'error', e.message || ''),
     // frontend_protocol.py:165-171
     sandbox_notice: (s, e) => notice(s, 'sandbox_notice', 'info', e.note || ''),
     // session_events.py:250 and 355: counts of dropped turns or events
@@ -314,7 +336,7 @@ const HANDLERS = {
     manifest: (s, e) => e.mentions ? meta(s, { mentions: e.mentions }) : s,
     hello: (s, e) => meta(s, { hello: e, model: e.models?.fast || s.meta.model }),
     // event_stdio.py:204-218; session.js:190-197
-    command_result: (s, e) => closeInputs(meta(s, {
+    command_result: (s, e) => closeInputs(meta(e.name === 'memory' && e.ok !== true ? offerUndoAgain(s) : s, {
         command: { name: e.name || '', ok: e.ok === true, message: e.message || '' },
         ...(e.ok && e.effects && { hello: { ...s.meta.hello, ...e.effects }, model: e.effects.models?.fast || s.meta.model }),
     })),

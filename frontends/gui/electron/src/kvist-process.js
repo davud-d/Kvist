@@ -108,6 +108,13 @@ class KvistProcess extends EventEmitter {
     this._launch(normalizeRunOptions(options), { command: { name: this.turnCommand, args: words } })
   }
 
+  // A line taken back after its task ended: there is no core to tell, so one runs `/memory undo <id>` and exits.
+  undoRemembered(lineId, options = {}) {
+    if (this.child) throw new Error("Kvist is already running.")
+    this.turnCommand = "memory"
+    this._launch(normalizeRunOptions(options), { command: { name: this.turnCommand, args: ["undo", String(lineId)] } })
+  }
+
   _launch(runOptions, { goal = "", resume = false, command = null } = {}) {
     const args = [
       ...this.prefixArgs,
@@ -219,12 +226,12 @@ class KvistProcess extends EventEmitter {
   // Control messages the core reads beside input responses: "pause" stops at
   // the next safe point and keeps the task; "cancel" stops everything the task
   // owns; "helper_stop" stops one helper agent; "takeover" asks a core on a server to let this
-  // frontend write.
+  // frontend write; "undo_remembered" takes back a line of a `remembered` event.
   control(type, extra = {}) {
     if (!this.child || !this.child.stdin.writable) {
       throw new Error("Kvist is not running.")
     }
-    if (!["pause", "cancel", "helper_stop", "takeover"].includes(type)) {
+    if (!["pause", "cancel", "helper_stop", "takeover", "undo_remembered"].includes(type)) {
       throw new TypeError("Unknown control message.")
     }
     this.child.stdin.write(JSON.stringify({ ...extra, type }) + "\n")

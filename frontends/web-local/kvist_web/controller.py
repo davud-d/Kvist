@@ -283,10 +283,11 @@ class WebController:
     def stop(self, server_id: str, workspace: str, session: str):
         return self.runtime(server_id).stop(workspace, session)
 
-    def control(self, server_id: str, workspace: str, session: str, kind: str, agent_id: str = ""):
-        if kind not in ("pause", "helper_stop"):
+    def control(self, server_id: str, workspace: str, session: str, kind: str, agent_id: str = "",
+                line_id: str = ""):
+        if kind not in ("pause", "helper_stop", "undo_remembered"):
             raise ValueError("Unknown control message.")
-        return self.runtime(server_id).control(workspace, session, kind, agent_id)
+        return self.runtime(server_id).control(workspace, session, kind, agent_id, line_id)
 
     def respond(
         self,

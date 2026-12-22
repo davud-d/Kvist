@@ -224,6 +224,14 @@ class SessionProcess:
         else:
             raise ValueError("Unknown control message.")
 
+    def undo_remembered(self, line_id: str) -> None:
+        """Take back a line of a ``remembered`` event. A core at work reads the control message beside its turn;
+        an idle one holds what it emits until its next item, so it gets ``/memory undo`` and answers at once."""
+        with self._state_lock:
+            working = self._snapshot.state in {ExecutionState.STARTING, ExecutionState.RUNNING, ExecutionState.WAITING}
+        self._write({"type": "undo_remembered", "line_id": line_id} if working
+                    else {"type": "command", "name": "memory", "args": ["undo", line_id]})
+
     def terminate(self, timeout: float = 3.0) -> None:
         process = self._process
         if process is None or process.poll() is not None:

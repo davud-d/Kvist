@@ -76,6 +76,11 @@
 .item-plan { padding: 14px 18px; max-width: 820px; background: var(--surface-2); box-shadow: var(--outline), inset 0 0 0 3px var(--pink); }
 .item-note { font-size: 12px; color: var(--dim); }
 .item-note.error { color: var(--err); }
+.item-remembered { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--dim); }
+.item-remembered .icon { align-self: center; }
+.remembered-text { min-width: 0; overflow-wrap: anywhere; }
+.undo-word { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.undo-word:disabled { opacity: 0.5; cursor: default; }
 .item-error { display: flex; gap: 10px; padding: 10px 16px; color: var(--err); background: var(--del); max-width: 820px; box-shadow: var(--outline); }
 .artifact-image { max-width: 420px; display: block; image-rendering: auto; box-shadow: var(--outline); }
 .artifact-caption { margin-top: 6px; font-size: 12px; color: var(--dim); }

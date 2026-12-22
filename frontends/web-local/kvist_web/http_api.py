@@ -313,12 +313,14 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 )
             elif route == "/api/control":
                 agent_id = body.get("agent_id")
+                line_id = body.get("line_id")
                 result = controller.control(
                     _text(body, "server_id"),
                     _text(body, "workspace"),
                     _text(body, "session"),
                     _text(body, "kind"),
                     agent_id if isinstance(agent_id, str) else "",
+                    line_id if isinstance(line_id, str) else "",
                 )
             elif route == "/api/respond":
                 response = body.get("response")

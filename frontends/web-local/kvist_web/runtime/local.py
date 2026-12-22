@@ -100,7 +100,14 @@ class LocalRuntime(Runtime):
         process.cancel()
         return {"ok": True, "state": process.snapshot().state}
 
-    def control(self, workspace: str, session: str, kind: str, agent_id: str = "") -> dict[str, Any]:
+    def control(self, workspace: str, session: str, kind: str, agent_id: str = "",
+                line_id: str = "") -> dict[str, Any]:
+        if kind == "undo_remembered" and line_id:
+            # A line can be taken back in a conversation whose core has left, so one is started as for a message.
+            process = self.supervisor.get_or_start(self._workspace(workspace), session)
+            process.start()
+            process.undo_remembered(line_id)
+            return {"ok": True, "state": process.snapshot().state}
         process = self.supervisor.find(self._workspace(workspace), session)
         if process is None:
             raise ValueError("This session has no running process.")

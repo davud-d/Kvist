@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { CoreEvent, JournalEvent } from "../protocol.js"
-import { answerFromEnd, exploreSummary, initialState, neighborsLabel, reduce, type State } from "../state.js"
+import { answerFromEnd, exploreSummary, initialState, neighborsLabel, reduce, rememberedLine, type State } from "../state.js"
 import { toolLine } from "../toolview.js"
 import { presented, toolOf } from "./fixtures/tool-view.mjs"
 
@@ -980,4 +980,59 @@ test("a skill call keeps the skill's name and its own, in the interface language
   assert.equal(toolLine(skill, false), "Browser · Open page https://x.org")
   assert.equal(toolLine(skill, true), "Браузер · Открытие страницы https://x.org")
   assert.equal(toolLine({ ...skill, skill: undefined, target: "" }, false), "Open page")
+})
+
+const remembered = (id: string, state: "kept" | "changed" | "undone", message: string, replaces = ""): CoreEvent =>
+  ({ type: "remembered", line_id: id, state, text: "write full paths", quote: "full paths", everywhere: false, message, ...(replaces ? { replaces } : {}) })
+const after = (state: State, ...events: CoreEvent[]) => events.reduce((acc, event) => reduce(acc, { type: "event", event, now: 1000 }), state)
+const lines = (state: State) => state.items.flatMap((item) => (item.kind === "remembered" ? [`${rememberedLine(item)}${item.undo === "asked" ? " (asked)" : ""}`] : []))
+
+test("a remembered line is taken back in place where the view can redraw it", () => {
+  const kept = feed(hello, remembered("w_1", "kept", "noted: a"), { type: "message", markdown: "Fine." })
+  assert.deepEqual(lines(kept), ["noted: a · /memory undo"])
+  const undone = after(kept, remembered("w_1", "undone", "forgot: a"))
+  assert.deepEqual(lines(undone), ["forgot: a"])
+  assert.deepEqual(undone.items.map((item) => item.kind), kept.items.map((item) => item.kind))
+})
+
+test("a remembered line already printed stays, and a new one says it was taken back", () => {
+  const kept = after(initialState("", false, true), remembered("w_1", "kept", "noted: a"))
+  const undone = after(kept, remembered("w_1", "undone", "forgot: a"))
+  // The printed line is what the scrollback holds; the data must not claim otherwise.
+  assert.deepEqual(lines(undone), ["noted: a", "forgot: a"])
+})
+
+test("a line taken back that is not on screen is added plainly, and a replaced one offers no way back", () => {
+  const state = feed(remembered("w_1", "kept", "noted: a"), remembered("w_2", "changed", "changed: b", "w_1"), remembered("w_9", "undone", "forgot: c"))
+  assert.deepEqual(lines(state), ["noted: a", "changed: b · /memory undo", "forgot: c"])
+})
+
+test("an undo is asked once, and an error lets it be asked again", () => {
+  const asked = reduce(feed(remembered("w_1", "kept", "noted: a")), { type: "undo_remembered", lineId: "w_1" })
+  assert.deepEqual(lines(asked), ["noted: a (asked)"])
+  assert.deepEqual(lines(after(asked, { type: "error", message: "the memory is busy" })), ["noted: a · /memory undo"])
+})
+
+test("a remembered line between a response's calls neither cuts them off nor repeats its words", () => {
+  const step = (number: number): CoreEvent => ({ type: "step", step: number, plan_step: "edit", thought: "", user_message: "I will write it.", tool: toolOf("write_file", { path: `${number}.txt`, content: "x" }), call_id: `c${number}`, batch_id: "b", reasoning_seconds: 0 })
+  const state = feed(step(1), remembered("w_1", "kept", "noted: a"), step(2))
+  assert.equal(state.inflight.length, 2)
+  assert.equal(state.items.filter((item) => item.kind === "say").length, 1)
+})
+
+test("the /memory undo reply does not repeat the line just added", () => {
+  const state = after(initialState("", false, true), remembered("w_1", "undone", "forgot: a"), cmdResult({ name: "memory", message: "forgot: a" }))
+  assert.equal(state.items.filter((item) => item.kind === "note").length, 0)
+  const other = after(initialState(), cmdResult({ name: "memory", message: "Nothing here yet." }))
+  assert.equal(other.items.filter((item) => item.kind === "note").length, 1)
+})
+
+test("a replayed session shows the same remembered lines as the live one", () => {
+  const events: JournalEvent[] = [{ type: "user", text: "write full paths" }, remembered("w_1", "kept", "noted: a"), { type: "turn_end" }, remembered("w_1", "undone", "forgot: a")]
+  for (const printsOnce of [false, true]) {
+    let live = reduce(initialState("", false, printsOnce), { type: "submit", text: "write full paths", now: 1 })
+    live = after(live, ...events.slice(1) as CoreEvent[])
+    const replayed = reduce(initialState("", false, printsOnce), { type: "restore", events, now: 1000 })
+    assert.deepEqual(lines(replayed), lines(live))
+  }
 })

@@ -287,6 +287,11 @@ export function App() {
     }
   }
 
+  function undoRemembered(lineId: string): void {
+    post({ type: "undoRemembered", lineId })
+    dispatch({ type: "undo_remembered", lineId })
+  }
+
   const answer: Answer = (value, remember = false) => {
     if (!state.pending) return
     post({ type: "respond", requestId: state.pending.request_id, answer: value, remember })
@@ -319,7 +324,7 @@ export function App() {
     const cards = visible.map((item) =>
       item.kind === "tool" && item.tool.kind === "terminal"
         ? <ShellCard key={shellKey(item.step)} command={commandLine(item.tool)} result={item.result} startedAt={startOf(item.step)} live="" />
-        : <TranscriptItem key={`${state.epoch}-${item.id}`} uid={`${state.epoch}-${item.id}`} settled={item.id <= state.settledThrough} item={item} items={state.items} />)
+        : <TranscriptItem key={`${state.epoch}-${item.id}`} uid={`${state.epoch}-${item.id}`} settled={item.id <= state.settledThrough} item={item} items={state.items} undo={undoRemembered} />)
     if (running?.tool.kind === "terminal") {
       const { step, tool } = running
       cards.push(<ShellCard key={shellKey(step)} command={commandLine(tool)} result={null} startedAt={startOf(step)} live={liveOutput?.step === step ? liveOutput.text : ""} />)
@@ -344,7 +349,7 @@ export function App() {
         continue
       }
       flush(false)
-      cards.push(<TranscriptItem key={`${state.epoch}-${item.id}`} uid={`${state.epoch}-${item.id}`} settled={item.id <= state.settledThrough} item={item} items={state.items} />)
+      cards.push(<TranscriptItem key={`${state.epoch}-${item.id}`} uid={`${state.epoch}-${item.id}`} settled={item.id <= state.settledThrough} item={item} items={state.items} undo={undoRemembered} />)
     }
     flush(true)
     return cards

@@ -65,6 +65,8 @@ export interface Kvist {
   pause(): void
   // A core on a server lets one frontend write; this asks to be that one.
   takeOver(): void
+  // Takes back a line Kvist had just remembered; the core answers with another `remembered`.
+  undoRemembered(lineId: string): void
   note(text: string, tone?: Tone): void
   dispatch(action: Action): void
   // Redraws the feed of the session the core has switched to.
@@ -107,7 +109,7 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     if (action.type === "event" && action.event.type === "final") {
       if (action.event.shown) return previous
       // A core without `shown`: it can log completion between stream_commit and final.
-      const last = previous.items.findLast((item) => item.kind !== "note")
+      const last = previous.items.findLast((item) => item.kind !== "note" && item.kind !== "remembered")
       if (last?.kind === "answer" && last.text.trim() === action.event.message.trim()) return previous
     }
     return reduce(previous, action)
@@ -295,6 +297,14 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     },
     pause: () => core.pause(),
     takeOver: () => core.takeOver(),
+    undoRemembered: (lineId) => {
+      try {
+        core.undoRemembered(lineId)
+        dispatch({ type: "undo_remembered", lineId })
+      } catch (error) {
+        note(error instanceof Error ? error.message : String(error), "error")
+      }
+    },
     note,
     dispatch,
     redraw: (name) => redraw(name),

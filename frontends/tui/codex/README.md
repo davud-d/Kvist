@@ -49,6 +49,7 @@ tmux). `KVIST_MASCOT=pictures` asks for it in another terminal, `off` hides it;
 | other tools (web, helpers, skills) | a "Called …" cell |
 | `stream_chunk` / `stream_commit` | the answer released line by line |
 | the end of a turn | "Worked for 12s • 11:40 PM" under the answer |
+| `remembered` | "✓ noted: … · /memory undo"; a line taken back is rewritten in full screen, told anew inline |
 | `reasoning_*` | the bold title of the thought as the status; the whole thought in the transcript (Ctrl+T) |
 | `input_request` | a list (choice), an approval (confirm: the command or the diff, Yes / Yes always / No, No first) or a prompt (text, secret) |
 | `hello`, `session_title` | the status line: model and effort · folder · session title |

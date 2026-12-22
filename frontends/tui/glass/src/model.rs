@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 use crate::arena::{Arena, ArenaDiff, Council, CouncilVerdict, Finished, Member, Risk, Spend, Started, Status, Usage, Verdict};
 use crate::thought::Thought;
 
@@ -113,6 +115,8 @@ pub enum CoreEvent {
     CouncilCard { council_id: String, id: String, angle: String, decision: String, argument: String },
     CouncilObjection { council_id: String, id: String, angle: String, risks: Vec<Risk> },
     CouncilVerdict(CouncilVerdict),
+    /// A line Kvist put on the person's page, or took off it (`remembered`); `message` is the core's whole text.
+    Remembered { id: String, state: String, message: String, replaces: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +135,17 @@ pub enum Item {
     /// The model's thinking, if the provider passes it on.
     Thought(Thought),
     Error(String),
+    Remembered { id: String, message: String, undo: Undo },
+}
+
+/// The word that takes a remembered line back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undo {
+    Offered,
+    /// Pressed; the core has not answered yet.
+    Asked,
+    /// Nothing to take back: no word is drawn.
+    Closed,
 }
 
 /// A command the person typed after "!": the core names its call `shell-…` (docs/UI_API.md, "Shell mode").
@@ -303,7 +318,11 @@ impl Session {
                 }
             }
             CoreEvent::SessionEnded { notice } => self.closed = Some((notice, now)),
-            CoreEvent::Error(text) => self.items.push(Item::Error(text)),
+            CoreEvent::Error(text) => {
+                self.offer_undo_again();
+                self.items.push(Item::Error(text));
+            }
+            CoreEvent::Remembered { id, state, message, replaces } => self.remembered(id, &state, message, &replaces),
             CoreEvent::TurnEnd => {
                 self.busy = false;
                 self.neighbors = (0, 0);
@@ -323,6 +342,59 @@ impl Session {
             CoreEvent::ToolMode(mode) => self.tool_mode = Some(mode),
             CoreEvent::Neighbors { count, overlap } => self.neighbors = (count, overlap),
             other => self.apply_run(other),
+        }
+    }
+
+    /// Taking a line back rewrites the very line that told of it, wherever it stands.
+    fn remembered(&mut self, id: String, state: &str, message: String, replaces: &str) {
+        if message.is_empty() {
+            return;
+        }
+        if state == "undone" {
+            let shown = self.items.iter_mut().rev().find_map(|item| match item {
+                Item::Remembered { id: own, message, undo } if *own == id => Some((message, undo)),
+                _ => None,
+            });
+            if let Some((text, undo)) = shown {
+                *text = message;
+                *undo = Undo::Closed;
+                return;
+            }
+        }
+        // The line this one stands for is gone from the page: its word would take back nothing.
+        for item in &mut self.items {
+            if let Item::Remembered { id: own, undo, .. } = item
+                && !replaces.is_empty()
+                && own == replaces
+            {
+                *undo = Undo::Closed;
+            }
+        }
+        let offered = !id.is_empty() && matches!(state, "kept" | "changed");
+        let undo = if offered { Undo::Offered } else { Undo::Closed };
+        // It arrives beside the turn and must not cut a thought that is being written in two.
+        let at = self.items.len() - usize::from(self.active_thought().is_some());
+        self.items.insert(at, Item::Remembered { id, message, undo });
+    }
+
+    /// The request that takes back the line at `index`, once: nothing while the core has not answered.
+    pub fn ask_undo(&mut self, index: usize) -> Option<Value> {
+        let Some(Item::Remembered { id, undo, .. }) = self.items.get_mut(index) else { return None };
+        if *undo != Undo::Offered {
+            return None;
+        }
+        *undo = Undo::Asked;
+        Some(json!({"type": "undo_remembered", "line_id": id}))
+    }
+
+    /// An error may be the core's answer to an undo, and it names no line: every unanswered word can be pressed again.
+    pub fn offer_undo_again(&mut self) {
+        for item in &mut self.items {
+            if let Item::Remembered { undo, .. } = item
+                && *undo == Undo::Asked
+            {
+                *undo = Undo::Offered;
+            }
         }
     }
 

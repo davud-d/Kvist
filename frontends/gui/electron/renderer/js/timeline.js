@@ -292,6 +292,14 @@
       return h("div", { class: `notice is-${item.level}` }, K.icon(icon, 14), h("span", {}, item.text))
     },
 
+    remembered(item, context) {
+      const word = h("button", { class: "undo-word", type: "button", onclick: () => context.undoRemembered(item) }, K.toolLang() === "ru" ? "отменить" : "undo")
+      word.disabled = item.undo === "asked"
+      // The word goes in the text's own box, so that it stays with the end of a wrapped line.
+      const text = item.undo === "closed" ? [item.message] : [item.message, " ", word]
+      return h("div", { class: "notice is-remembered" }, K.icon("check", 14), h("span", {}, ...text))
+    },
+
     error(item) {
       return h("div", { class: "card error-card" }, K.icon("alert", 15), h("span", {}, item.text))
     },
@@ -427,6 +435,7 @@
         toggleFold: (turn) => { this.thread.toggleFold(turn); this.renderAll(false) },
         openReview: () => this.actions.openReview?.(),
         revert: () => this.actions.revert?.(),
+        undoRemembered: (target) => this.actions.undoRemembered?.(target),
       })
       node.dataset.itemId = String(item.id)
       node.classList.toggle("is-folded", this.thread.isFolded(item))

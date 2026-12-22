@@ -4,7 +4,7 @@
 import { isTurnCommand } from "./bestof.js";
 import * as bridge from "./bridge.js";
 import { localized, t } from "./i18n.js";
-import { addNote, addUser, beginTurn, clearFeed, createAgent, replayHistory } from "./reducer.js";
+import { addNote, addUser, askUndo, beginTurn, clearFeed, createAgent, replayHistory } from "./reducer.js";
 import { addAgent, announce, dispatch, removeAgent, saveTabs, setActive, setPref, store } from "./store.js";
 import { imageGoal } from "./views/attachments.js";
 import { toast } from "./views/toast.js";
@@ -186,6 +186,16 @@ export function takeOver(agent) {
 
 export function stopAll(agent) {
   bridge.sendToAgent(agent.id, { type: "cancel" }).catch(() => {});
+}
+
+/** Takes back a line Kvist had just remembered; the core answers with another `remembered`. */
+export async function undoRemembered(agent, item) {
+  if (item.undo !== "offered") return;
+  askUndo(agent, item);
+  announce({ kind: "agent", id: agent.id });
+  // A tab read from its journal has no core yet, and the line can still be taken back.
+  if (agent.state === "asleep") await wake(agent);
+  bridge.sendToAgent(agent.id, { type: "undo_remembered", line_id: item.lineId }).catch((error) => fail(agent, error));
 }
 
 export function stopHelper(agent, helperId) {

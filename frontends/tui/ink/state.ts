@@ -40,6 +40,9 @@ export type Item =
   | { id: number; kind: "job_notice"; text: string; jobIds: string[]; russian: boolean }
   // What a command typed after "!" printed, right under the person's "! command" line.
   | { id: number; kind: "shell"; command: string; result: ActionResult }
+  // A line Kvist put on the person's page, or took off it (`remembered`); `message` is the core's whole text.
+  // `undo`: the way back is offered, was asked for (a click the core has not answered yet), or is gone.
+  | { id: number; kind: "remembered"; lineId: string; message: string; undo: "offered" | "asked" | "closed" }
 
 export type JobEnd = Extract<CoreEvent, { type: "job_finished" }>["status"]
 
@@ -176,6 +179,8 @@ export interface State {
   screen: { title: string; state: string; url: string; stream: string } | null
   // Other Kvist runs in this workspace, while a turn runs.
   neighbors: { count: number; overlap: number }
+  // The view prints each item once and cannot redraw it (Ink's <Static>): what changes a shown item is said again.
+  printsOnce: boolean
   // True right after a reasoning_commit, until the very next event. The step that
   // immediately follows already narrated its thinking on that stream, so it must not
   // print its own short `thought` field as a second, near-duplicate card.
@@ -191,6 +196,8 @@ export type Action =
   | { type: "echo"; text: string }
   // The person asked the running turn to stop.
   | { type: "interrupt" }
+  // The person pressed "undo" beside a remembered line: the request is the caller's to send.
+  | { type: "undo_remembered"; lineId: string }
   | { type: "command_start"; name: string }
   | { type: "resume_start"; now?: number }
   // A command that is a turn (`council`, `best-of`; UI_API.md §8c) was sent: shown like a request,
@@ -204,7 +211,7 @@ export type Action =
   // What a command changed, mirrored into the state without a line in the feed (a mode switched from the keyboard).
   | { type: "effects"; effects: Record<string, unknown> }
 
-export function initialState(effort = "", banner = false): State {
+export function initialState(effort = "", banner = false, printsOnce = false): State {
   return {
     nextId: banner ? 2 : 1,
     epoch: 0,
@@ -243,6 +250,7 @@ export function initialState(effort = "", banner = false): State {
     taskState: "idle",
     screen: null,
     neighbors: { count: 0, overlap: 0 },
+    printsOnce,
   }
 }
 
@@ -418,7 +426,8 @@ function lastSaidText(state: State): string | null {
       item.kind === "thought" ||
       item.kind === "job" ||
       item.kind === "job_notice" ||
-      item.kind === "aside"
+      item.kind === "aside" ||
+      item.kind === "remembered"
     ) {
       continue
     }
@@ -488,6 +497,9 @@ function commandNotes(state: State, event: Extract<CoreEvent, { type: "command_r
   if (event.name === "neighbors") {
     return push(state, id => ({ id, kind: "note", tone: "info", text: event.message }))
   }
+  // `/memory undo` answers with the line the `remembered` event before it has just put at the end of the feed.
+  const last = state.items.at(-1)
+  if (event.name === "memory" && last?.kind === "remembered" && last.message === event.message) return state
   const raw = event.name === "changes" ? event.message : englishOnly(event.message)
   let next = raw.trim() ? push(state, (id) => ({ id, kind: "note", tone: "info", text: clipText(raw, REPORT_LINES) })) : state
   const advisory = englishOnly(asText(effects.advisory)).trim()
@@ -546,11 +558,41 @@ function onJobFinished(state: State, event: Extract<CoreEvent, { type: "job_fini
   return append({ ...state, jobs }, card)
 }
 
+// Taking a line back rewrites the very line that told of it; where that one is already printed, a new one says it.
+function onRemembered(state: State, event: Extract<CoreEvent, { type: "remembered" }>): State {
+  if (!event.message) return state
+  const undone = event.state === "undone"
+  const at = undone ? state.items.findLastIndex((item) => item.kind === "remembered" && item.lineId === event.line_id) : -1
+  const items = state.items.map((item, index): Item => {
+    if (item.kind !== "remembered") return item
+    if (index === at) return { ...item, message: state.printsOnce ? item.message : event.message, undo: "closed" }
+    // The line this one stands for is gone from the page: there is nothing left to take back.
+    return event.replaces && item.lineId === event.replaces ? { ...item, undo: "closed" } : item
+  })
+  if (at >= 0 && !state.printsOnce) return { ...state, items }
+  const undo = !undone && event.line_id ? "offered" : "closed"
+  // It arrives beside the turn, so it must not settle the calls still in flight.
+  return append({ ...state, items }, (id) => ({ id, kind: "remembered", lineId: event.line_id, message: event.message, undo }))
+}
+
+// An error may be the core's answer to an undo, and it names no line: every unanswered one can be asked again.
+function offerUndoAgain(state: State): State {
+  if (!state.items.some((item) => item.kind === "remembered" && item.undo === "asked")) return state
+  return { ...state, items: state.items.map((item): Item => (item.kind === "remembered" && item.undo === "asked" ? { ...item, undo: "offered" } : item)) }
+}
+
+// For a view where nothing can be clicked: the line says the command that takes it back.
+export function rememberedLine(item: Extract<Item, { kind: "remembered" }>): string {
+  return item.undo === "offered" ? `${item.message} · /memory undo` : item.message
+}
+
 // `justReasoned` must survive only from a reasoning_commit to the single event right
 // after it (see the field's own comment); every other event type clears it, so a
 // leftover `true` from an earlier, unrelated commit can never suppress a later step's
 // own thought.
 function onEvent(state: State, event: CoreEvent, now: number): State {
+  // A remembered line comes at its own pace, also between a reasoning_commit and its step.
+  if (event.type === "remembered") return onRemembered(state, event)
   const next = applyEvent(state, event, now)
   if (event.type === "reasoning_start" || event.type === "reasoning_chunk" || event.type === "reasoning_commit" || event.type === "step") {
     return next
@@ -708,7 +750,7 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
     case "debug":
       return push(state, (id) => ({ id, kind: "note", tone: "debug", text: event.message }))
     case "error":
-      return push(state, (id) => ({ id, kind: "note", tone: "error", text: event.message }))
+      return push(offerUndoAgain(state), (id) => ({ id, kind: "note", tone: "error", text: event.message }))
     case "notice":
       return push(state, (id) => ({ id, kind: "note", tone: event.level === "error" ? "error" : event.level === "warn" ? "warn" : "info", text: event.text }))
     case "input_request":
@@ -870,6 +912,8 @@ export function reduce(state: State, action: Action): State {
       )
     case "interrupt":
       return { ...state, interrupted: true }
+    case "undo_remembered":
+      return { ...state, items: state.items.map((item): Item => (item.kind === "remembered" && item.lineId === action.lineId && item.undo === "offered" ? { ...item, undo: "asked" } : item)) }
     case "echo":
       return push(state, (id) => ({ id, kind: "user", text: action.text }))
     case "command_start":

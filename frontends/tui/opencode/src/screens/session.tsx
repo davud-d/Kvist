@@ -25,6 +25,7 @@ import {
   JobBlock,
   Notice,
   PlanBlock,
+  Remembered,
   Thought,
   ToolPart,
   UserMessage,
@@ -113,6 +114,9 @@ function ItemRow(props: { item: Item }) {
       </Match>
       <Match when={item().kind === "aside"}>
         <Aside text={(item() as Extract<Item, { kind: "aside" }>).text} />
+      </Match>
+      <Match when={item().kind === "remembered"}>
+        <Remembered item={item() as Extract<Item, { kind: "remembered" }>} />
       </Match>
     </Switch>
   )

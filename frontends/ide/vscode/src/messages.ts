@@ -64,6 +64,8 @@ export type ToHost =
     // The core asked the panel to work on another machine (a saved one, an address, or null for this computer).
     | { type: 'relaunch'; machine: string | null; host: string | null; folder: string | null; session: string | null }
     | { type: 'stopHelper'; agentId: string }
+    // The person pressed "undo" beside a line Kvist had just remembered.
+    | { type: 'undoRemembered'; lineId: string }
     | { type: 'pickFiles' }
     | { type: 'getConfig' }
     | { type: 'getEnvironment' }

@@ -49,6 +49,7 @@ if (process.env.FAKE_MANIFEST) {
   })
 }
 
+const remembered = (state, message) => ({ type: "remembered", line_id: "w_1", state, text: "write full paths", quote: "full paths", everywhere: false, message })
 const waiting = new Map()
 const rl = readline.createInterface({ input: process.stdin })
 
@@ -80,6 +81,10 @@ rl.on("line", (line) => {
   }
   if (message && message.type === "command") {
     void command(message)
+    return
+  }
+  if (message && message.type === "undo_remembered") {
+    out(remembered("undone", "forgot: write full paths"))
     return
   }
   // Like the real core: a JSON object that is no message is refused, never run as a goal.
@@ -116,6 +121,9 @@ async function turn(goal) {
     out({ type: "input_request", request_id: "r1", kind: "confirm", title: "Run command?", body: "rm -rf build", options: null, current_value: "", help_text: "" })
     const reply = await new Promise((resolve) => waiting.set("r1", resolve))
     out({ type: "final", message: reply.approved ? "approved" : "denied", user_messages: [] })
+  } else if (goal === "remember" || goal === "forget") {
+    out(goal === "remember" ? remembered("kept", "noted: write full paths") : remembered("undone", "forgot: write full paths"))
+    out({ type: "final", message: "Done.", user_messages: [] })
   } else if (goal === "chat") {
     out({ type: "stream_start", stream_id: "s1" })
     out({ type: "stream_chunk", stream_id: "s1", text: "Hello **there**" })

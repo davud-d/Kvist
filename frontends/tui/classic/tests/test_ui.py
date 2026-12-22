@@ -301,6 +301,18 @@ def test_user_visible_output_escapes_terminal_and_bidi_controls():
     assert "\\x08" in rendered
 
 
+def test_a_remembered_line_names_the_command_that_takes_it_back_until_it_is_taken_back(capsys):
+    ui = AgentUI(console=Console(force_terminal=False), verbose=False)
+
+    ui.print_remembered("w_1", "kept", "full paths", "full paths", False, "noted: full [red]paths[/red]\x1b[2J")
+    ui.print_remembered("w_1", "undone", "full paths", "full paths", False, "forgot: full paths")
+
+    kept, undone = capsys.readouterr().out.splitlines()
+    assert kept.startswith("✓ noted: full [red]paths[/red]") and kept.endswith(" · /memory undo")
+    assert "\x1b" not in kept
+    assert undone == "✓ forgot: full paths"
+
+
 def test_print_final_falls_back_to_plain_text_on_markdown_error(monkeypatch):
     console = Console(record=True, width=100, force_terminal=True)
     ui = AgentUI(console=console, verbose=False)

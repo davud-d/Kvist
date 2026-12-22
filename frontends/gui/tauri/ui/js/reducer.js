@@ -79,6 +79,39 @@ export function addNote(agent, text, tone = "muted") {
   return push(agent, { kind: "note", text, tone });
 }
 
+// A line Kvist put on the person's page, or took off it (`remembered`). Taking it back rewrites the very line
+// that told of it; `undo` says whether the word beside it is offered, was pressed, or is gone.
+function remember(agent, ev) {
+  if (!ev.message) return;
+  const undone = ev.state === "undone";
+  const shown = undone && agent.items.findLast((item) => item.kind === "remembered" && item.lineId === ev.line_id);
+  if (shown) {
+    Object.assign(shown, { text: ev.message, undo: "closed" });
+    touch(agent, shown);
+    return;
+  }
+  for (const item of agent.items) {
+    if (!ev.replaces || item.kind !== "remembered" || item.lineId !== ev.replaces) continue;
+    item.undo = "closed";
+    touch(agent, item);
+  }
+  push(agent, { kind: "remembered", lineId: ev.line_id ?? "", text: ev.message, undo: !undone && ev.line_id ? "offered" : "closed" });
+}
+
+export function askUndo(agent, item) {
+  item.undo = "asked";
+  touch(agent, item);
+}
+
+// An error may be the core's answer to an undo, and it names no line.
+function offerUndoAgain(agent) {
+  for (const item of agent.items) {
+    if (item.kind !== "remembered" || item.undo !== "asked") continue;
+    item.undo = "offered";
+    touch(agent, item);
+  }
+}
+
 export function addUser(agent, text, images = []) {
   push(agent, { kind: "user", text, images });
 }
@@ -395,7 +428,11 @@ export function reduce(agent, ev, { replay = false } = {}) {
       else push(agent, { kind: "final", text: ev.message, outcome: ev.outcome ?? "done", paused: ev.paused === true });
       if (ev.paused && !replay) agent.state = "paused";
       return;
+    case "remembered":
+      remember(agent, ev);
+      return;
     case "error":
+      offerUndoAgain(agent);
       push(agent, { kind: "error", text: ev.message });
       return;
     case "sandbox_notice":

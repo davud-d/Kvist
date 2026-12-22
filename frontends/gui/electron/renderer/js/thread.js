@@ -244,6 +244,22 @@
       return this.callsByStep.get(event.step) || null
     }
 
+    // --- the person's page ------------------------------------------------------------
+    // The word beside a remembered line was pressed: it waits for the core's answer.
+    askUndo(item) {
+      item.undo = "asked"
+      this.emit(item)
+    }
+
+    // What was asked and not answered (an error, the core gone) can be asked again.
+    offerUndoAgain() {
+      for (const item of this.items) {
+        if (item.kind !== "remembered" || item.undo !== "asked") continue
+        item.undo = "offered"
+        this.emit(item)
+      }
+    }
+
     // --- events ---------------------------------------------------------------------
     apply(event, ts = null) {
       const handler = HANDLERS[event.type]
@@ -347,6 +363,24 @@
       this.push({ kind: "plan", markdown: event.markdown || "" })
     },
 
+    // Taking a line back rewrites the very line that told of it. Not a `notice`: those fold away with the turn.
+    remembered(event) {
+      if (!event.message) return
+      const undone = event.state === "undone"
+      const shown = undone && this.find((item) => item.kind === "remembered" && item.lineId === event.line_id)
+      if (shown) {
+        Object.assign(shown, { message: event.message, undo: "closed" })
+        this.emit(shown)
+        return
+      }
+      for (const item of this.items) {
+        if (!event.replaces || item.kind !== "remembered" || item.lineId !== event.replaces) continue
+        item.undo = "closed"
+        this.emit(item)
+      }
+      this.push({ kind: "remembered", lineId: event.line_id || "", message: event.message, undo: !undone && event.line_id ? "offered" : "closed" })
+    },
+
     sandbox_notice(event) {
       this.push({ kind: "notice", level: "info", text: event.note || "" })
     },
@@ -356,6 +390,7 @@
     },
 
     error(event, ts) {
+      this.offerUndoAgain()
       this.push({ kind: "error", text: event.message || "Kvist reported an error." })
       this.endTurn(ts)
     },
@@ -624,6 +659,7 @@
   K.Thread = Thread
   K.EDIT_KINDS = EDIT_KINDS
   K.toolName = toolName
+  K.toolLang = toolLang
 
   if (typeof module === "object" && module.exports) module.exports = { Thread, EDIT_KINDS }
 })(typeof window !== "undefined" ? window : globalThis)

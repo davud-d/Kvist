@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::history_cell::HistoryCell;
+use crate::history_cell::RememberedCell;
 use crate::strings::strings;
 use crate::history_cell::UserHistoryCell;
 use crate::key_hint;
@@ -407,12 +408,15 @@ impl Renderable for DisplayCellRenderable {
 fn cell_renderable(cell: Arc<dyn HistoryCell>, first: bool, transcript: bool) -> Box<dyn Renderable> {
     let is_user = cell.as_any().is::<UserHistoryCell>();
     let continuation = cell.is_stream_continuation();
-    let renderable: Box<dyn Renderable> = if transcript {
+    // A remembered line can be rewritten where it stands, so its height is asked every time.
+    let changes = cell.as_any().is::<RememberedCell>();
+    let drawn: Box<dyn Renderable> = if transcript {
         let style = if is_user { crate::style::history_prompt_style() } else { Style::default() };
-        Box::new(CachedRenderable::new(CellRenderable { cell, style }))
+        Box::new(CellRenderable { cell, style })
     } else {
-        Box::new(CachedRenderable::new(DisplayCellRenderable { cell }))
+        Box::new(DisplayCellRenderable { cell })
     };
+    let renderable: Box<dyn Renderable> = if changes { drawn } else { Box::new(CachedRenderable::new(drawn)) };
     if continuation || first {
         return renderable;
     }
@@ -691,6 +695,19 @@ mod tests {
         (0..height)
             .map(|y| (0..40).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string())
             .collect()
+    }
+
+    #[test]
+    fn a_rewritten_remembered_line_is_drawn_again_at_its_new_height() {
+        let mut view = ConversationView::new();
+        let cell = RememberedCell::new("noted: a", true);
+        view.insert_cell(Arc::new(cell.clone()));
+        view.insert_cell(Arc::new(new_info_event("after".into(), None)));
+        draw(&mut view, 10);
+        cell.taken_back("forgot: a line long enough to need a second row of this view");
+        let rows = draw(&mut view, 10);
+        assert!(rows[0].contains("forgot:") && rows[1].contains("view"), "{rows:?}");
+        assert!(rows[3].contains("after"), "{rows:?}");
     }
 
     #[test]

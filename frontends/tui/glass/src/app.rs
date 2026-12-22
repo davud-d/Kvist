@@ -975,7 +975,10 @@ impl App {
             "remote_state" => self.remote = (text("state") != "connected").then(|| remote_notice(event)),
             "command_result" => self.on_command_result(event, now),
             // An error outside a turn (a failed command) is only a notice.
-            "error" if !self.session.busy => self.notify(text("message"), true, now),
+            "error" if !self.session.busy => {
+                self.session.offer_undo_again();
+                self.notify(text("message"), true, now);
+            }
             // A word for the person that is not part of the conversation.
             "notice" => self.notify(text("text"), text("level") != "info", now),
             "neighbor_note" => {
@@ -2451,6 +2454,11 @@ impl App {
                     self.open_log(index, now);
                 }
                 Some(Hit::DiffClose) => self.close_diff(now),
+                Some(Hit::Undo(index)) => {
+                    if let Some(request) = self.session.ask_undo(index) {
+                        self.send(&request, now);
+                    }
+                }
                 Some(Hit::Helper(id)) => self.toggle_helpers(Some(id), now),
                 Some(Hit::HelpersTitle | Hit::HelpersClose) => self.toggle_helpers(None, now),
                 Some(Hit::NewSession) => self.command("new", &[], now),
@@ -2674,7 +2682,7 @@ fn remote_notice(event: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Item;
+    use crate::model::{Item, Undo};
 
     fn app() -> App {
         let grid = Grid { cols: 120, rows: 36, cw: 10, ch: 20 };
@@ -3570,6 +3578,117 @@ mod tests {
         for event in events {
             app.on_core(event, now);
         }
+    }
+
+    // -- the person's page --
+
+    fn remembered(id: &str, state: &str, message: &str) -> Value {
+        json!({"type": "remembered", "line_id": id, "state": state, "text": "t", "quote": "q", "everywhere": false, "message": message, "later": 1})
+    }
+
+    /// The person's message and the line Kvist kept from it, drawn.
+    fn remembering_app() -> (App, Instant) {
+        let mut app = main_app();
+        app.input_rise = Tween::settled(1.0);
+        app.input_pos = Tween::settled(1.0);
+        let now = Instant::now();
+        app.session.submit("write full paths".into(), now);
+        app.on_core(&remembered("w_1", "kept", "noted: write full paths"), now);
+        draw_once(&mut app, now);
+        (app, now)
+    }
+
+    fn word_of(app: &App) -> Option<Rect> {
+        app.hits.iter().find(|(_, hit)| matches!(hit, Hit::Undo(_))).map(|(rect, _)| *rect)
+    }
+
+    fn conversation(app: &App) -> Vec<(String, Undo)> {
+        let lines = app.session.items.iter().filter_map(|item| match item {
+            Item::Remembered { message, undo, .. } => Some((message.clone(), *undo)),
+            _ => None,
+        });
+        lines.collect()
+    }
+
+    #[test]
+    fn a_click_on_the_word_asks_once_to_take_the_remembered_line_back() {
+        let (mut app, now) = remembering_app();
+        let word = word_of(&app).expect("the word can be clicked");
+        assert_eq!(word.width as usize, crate::text::width(crate::strings::strings().undo));
+        app.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), word.x, word.y), now);
+        assert_eq!(app.sent, [json!({"type": "undo_remembered", "line_id": "w_1"})]);
+        draw_once(&mut app, now);
+        assert!(word_of(&app).is_none(), "nothing to press while the core has not answered");
+        app.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), word.x, word.y), now);
+        assert_eq!(app.sent.len(), 1, "not asked twice");
+
+        app.on_core(&json!({"type": "error", "message": "the memory is busy"}), now);
+        draw_once(&mut app, now);
+        assert!(word_of(&app).is_some(), "an error lets it be asked again");
+
+        app.on_core(&remembered("w_1", "undone", "forgot: write full paths"), now);
+        draw_once(&mut app, now);
+        assert_eq!(conversation(&app), [("forgot: write full paths".to_string(), Undo::Closed)]);
+        assert!(word_of(&app).is_none());
+    }
+
+    #[test]
+    fn a_replaced_line_offers_nothing_and_a_line_not_on_screen_is_told_plainly() {
+        let mut app = main_app();
+        feed(&mut app, &[
+            remembered("w_1", "kept", "noted: a"),
+            json!({"type": "remembered", "line_id": "w_2", "state": "changed", "message": "changed: b", "replaces": "w_1"}),
+            remembered("w_9", "undone", "forgot: c"),
+        ]);
+        let shown: Vec<Undo> = conversation(&app).into_iter().map(|(_, undo)| undo).collect();
+        assert_eq!(shown, [Undo::Closed, Undo::Offered, Undo::Closed]);
+    }
+
+    #[test]
+    fn a_remembered_line_cuts_neither_a_thought_nor_a_group_of_calls() {
+        let mut app = main_app();
+        let step = |id: &str| json!({"type": "step", "step": 1, "call_id": id, "user_message": "",
+            "tool": {"kind": "read", "name": {"en": "Read file", "ru": "Чтение файла"}, "target": "a.py", "input": {}}});
+        feed(&mut app, &[
+            json!({"type": "reasoning_chunk", "text": "first", "append": true}),
+            remembered("w_1", "kept", "noted: a"),
+            json!({"type": "reasoning_chunk", "text": " second", "append": true}),
+        ]);
+        assert!(matches!(&app.session.items[..], [Item::Remembered { .. }, Item::Thought(_)]), "{:?}", app.session.items);
+
+        app.session.items.clear();
+        feed(&mut app, &[step("c1"), remembered("w_2", "kept", "noted: b"), step("c2")]);
+        assert_eq!(crate::calls::runs(&app.session.items), vec![0..3]);
+    }
+
+    #[test]
+    fn a_menu_over_the_word_takes_its_click_away() {
+        let (mut app, now) = remembering_app();
+        app.input = "/".to_string();
+        app.cursor = 1;
+        app.menu_in = Tween::settled(1.0);
+        draw_once(&mut app, now);
+        assert!(app.hits.iter().any(|(_, hit)| matches!(hit, Hit::Command(_))), "the menu is open");
+        assert!(word_of(&app).is_none());
+    }
+
+    #[test]
+    fn a_stored_session_shows_the_remembered_lines_as_the_live_one_did() {
+        let events = vec![
+            json!({"type": "user", "text": "write full paths"}),
+            remembered("w_1", "kept", "noted: write full paths"),
+            remembered("w_2", "kept", "noted: ask first"),
+            json!({"type": "turn_end"}),
+            remembered("w_1", "undone", "forgot: write full paths"),
+        ];
+        let mut live = main_app();
+        for event in &events[1..] {
+            live.on_core(event, Instant::now());
+        }
+        let mut stored = main_app();
+        stored.show_history(History { events, has_more: false }, Instant::now());
+        assert_eq!(conversation(&stored), conversation(&live));
+        assert_eq!(conversation(&stored), [("forgot: write full paths".to_string(), Undo::Closed), ("noted: ask first".to_string(), Undo::Offered)]);
     }
 
     fn status(id: &str, state: &str, step: u32, tests: Value, usage: Value) -> Value {

@@ -292,6 +292,11 @@ a.btn { text-decoration: none; }
 .row.answer { display: flex; gap: 8px; align-items: baseline; color: var(--dim); font-size: 12px; margin: 0 var(--o); }
 .mark.yes { color: var(--ok); }
 .mark.no { color: var(--err); }
+.row.remembered { display: flex; gap: 8px; align-items: baseline; color: var(--dim); font-size: 12px; margin: 0 var(--o); }
+.remembered-text { min-width: 0; overflow-wrap: anywhere; }
+/* A finger needs more than the word: the padding widens what can be pressed without moving the line. */
+.remembered-undo { border: 0; background: none; font: inherit; color: var(--text); text-decoration: underline; padding: 10px 8px; margin: -10px -8px; }
+.remembered-undo:disabled { opacity: 0.5; }
 .row.notice { color: var(--dim); font-size: 12px; margin: 0 var(--o); }
 .row.notice.error, .row.notice.err { color: var(--err); }
 

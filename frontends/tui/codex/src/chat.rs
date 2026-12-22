@@ -31,6 +31,7 @@ use crate::exec_cell::ExecCell;
 use crate::exec_cell::new_active_exec_command;
 use crate::history_cell;
 use crate::history_cell::HistoryCell;
+use crate::history_cell::RememberedCell;
 use crate::history_cell::ToolCallCell;
 use crate::welcome::BUBBLE_ROWS;
 use crate::welcome::PET_RESERVE;
@@ -166,6 +167,12 @@ pub(crate) struct Chat {
     session_title: String,
     /// Other Kvist sessions in this workspace during a turn, in words.
     nearby: String,
+    /// The lines of the person's page that can still be taken back, by their id.
+    remembered: HashMap<String, RememberedCell>,
+    /// Remembered lines that arrived while an answer was streaming: they follow it, not cut it in two.
+    after_stream: Vec<RememberedCell>,
+    /// The conversation is redrawn (full screen), not written to the terminal's scrollback.
+    redraws_history: bool,
 }
 
 impl Chat {
@@ -215,6 +222,9 @@ impl Chat {
             session_name: String::new(),
             session_title: String::new(),
             nearby: String::new(),
+            remembered: HashMap::new(),
+            after_stream: Vec::new(),
+            redraws_history: scrolls_in_place,
         }
     }
 
@@ -490,6 +500,7 @@ impl Chat {
             "neighbor_note" => {
                 self.add_info(crate::strings::neighbor_note(&text("title"), &text("text"), flag(event, "late")), None);
             }
+            "remembered" => self.on_remembered(&text("line_id"), &text("state"), &text("message"), &text("replaces")),
             "job_started" => self.on_job_started(event),
             "job_finished" => self.on_job_finished(event),
             "artifact" => self.add_info(strings().saved_file.replace("{name}", &text("name")), Some(text("path"))),
@@ -615,6 +626,9 @@ impl Chat {
             && let Some(cell) = stream.finalize()
         {
             self.app_event_tx.send(AppEvent::InsertHistoryCell(cell));
+        }
+        for cell in std::mem::take(&mut self.after_stream) {
+            self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(cell)));
         }
     }
 
@@ -802,6 +816,32 @@ impl Chat {
             }
             _ => {}
         }
+    }
+
+    /// Taking a line back rewrites the very line in full screen; inline mode tells it anew, for what is in
+    /// the scrollback stays. The line goes to the history without ending the running calls.
+    fn on_remembered(&mut self, id: &str, state: &str, message: &str, replaces: &str) {
+        if message.is_empty() {
+            return;
+        }
+        let undone = state == "undone";
+        if let Some(earlier) = self.remembered.remove(if undone { id } else { replaces }) {
+            if undone && self.redraws_history {
+                earlier.taken_back(message);
+                return;
+            }
+            earlier.close();
+        }
+        let offered = !id.is_empty() && matches!(state, "kept" | "changed");
+        let cell = RememberedCell::new(message, offered);
+        if offered {
+            self.remembered.insert(id.to_string(), cell.clone());
+        }
+        if self.stream.is_some() {
+            self.after_stream.push(cell);
+            return;
+        }
+        self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(cell)));
     }
 
     fn on_job_started(&mut self, event: &Value) {
@@ -1073,6 +1113,101 @@ mod tests {
             }
         }
         assert_eq!(sent, ["@restart\twork"]);
+    }
+
+    use crate::app_event::AppEvent;
+
+    type Events = tokio::sync::mpsc::UnboundedReceiver<AppEvent>;
+
+    fn chat_of(full_screen: bool) -> (Chat, Events) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let chat = Chat::new(AppEventSender::new(tx), FrameRequester::detached(), false, full_screen, PathBuf::from("/w"), false);
+        while rx.try_recv().is_ok() {}
+        (chat, rx)
+    }
+
+    fn inserted(rx: &mut Events) -> Vec<Box<dyn HistoryCell>> {
+        let mut cells = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let AppEvent::InsertHistoryCell(cell) = event {
+                cells.push(cell);
+            }
+        }
+        cells
+    }
+
+    fn words(cell: &dyn HistoryCell, width: u16) -> String {
+        let lines = cell.display_lines(width);
+        lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn shown(rx: &mut Events) -> Vec<String> {
+        inserted(rx).iter().map(|cell| words(cell.as_ref(), 80)).collect()
+    }
+
+    fn remembered(id: &str, state: &str, message: &str) -> Value {
+        json!({"type": "remembered", "line_id": id, "state": state, "text": "t", "quote": "q", "everywhere": false, "message": message})
+    }
+
+    #[test]
+    fn full_screen_rewrites_the_line_that_was_taken_back() {
+        let (mut chat, mut rx) = chat_of(true);
+        chat.on_core_event(&remembered("w_1", "kept", "noted: full paths"));
+        let cells = inserted(&mut rx);
+        assert_eq!(cells.len(), 1);
+        assert_eq!(words(cells[0].as_ref(), 80), "✓ noted: full paths · /memory undo");
+        chat.on_core_event(&remembered("w_1", "undone", "forgot: full paths"));
+        assert!(shown(&mut rx).is_empty(), "no second line");
+        assert_eq!(words(cells[0].as_ref(), 80), "✓ forgot: full paths");
+    }
+
+    #[test]
+    fn inline_mode_tells_a_taken_back_line_anew_and_a_line_not_on_screen_plainly() {
+        let (mut chat, mut rx) = chat_of(false);
+        chat.on_core_event(&remembered("w_1", "kept", "noted: a\u{1b}[2J"));
+        assert_eq!(shown(&mut rx), ["✓ noted: a [2J · /memory undo"], "no control character reaches the terminal");
+        chat.on_core_event(&remembered("w_1", "undone", "forgot: a"));
+        assert_eq!(shown(&mut rx), ["✓ forgot: a"]);
+        chat.on_core_event(&remembered("w_9", "undone", "forgot: b"));
+        assert_eq!(shown(&mut rx), ["✓ forgot: b"]);
+    }
+
+    #[test]
+    fn a_line_that_was_replaced_stops_offering_to_be_taken_back() {
+        let (mut chat, mut rx) = chat_of(true);
+        chat.on_core_event(&remembered("w_1", "kept", "noted: a"));
+        let first = inserted(&mut rx);
+        chat.on_core_event(&json!({"type": "remembered", "line_id": "w_2", "state": "changed", "message": "changed: b", "replaces": "w_1"}));
+        assert_eq!(words(first[0].as_ref(), 80), "✓ noted: a");
+        assert_eq!(shown(&mut rx), ["✓ changed: b · /memory undo"]);
+    }
+
+    #[test]
+    fn a_remembered_line_waits_for_the_streamed_answer_and_leaves_running_calls_running() {
+        let (mut chat, mut rx) = chat_of(false);
+        chat.on_core_event(&json!({"type": "step", "step": 1, "call_id": "c1", "user_message": "",
+            "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "ls", "purpose": "list", "input": {"command": "ls"}}}));
+        chat.on_core_event(&remembered("w_1", "kept", "noted: a"));
+        assert_eq!(shown(&mut rx), ["✓ noted: a · /memory undo"]);
+        assert_eq!(chat.active.len(), 1, "the command still waits for its result");
+
+        chat.on_core_event(&json!({"type": "stream_chunk", "text": "Done", "append": true}));
+        inserted(&mut rx);
+        chat.on_core_event(&remembered("w_2", "kept", "noted: b"));
+        assert!(shown(&mut rx).is_empty());
+        chat.on_core_event(&json!({"type": "stream_commit", "text": "Done"}));
+        let after = shown(&mut rx);
+        assert!(after[0].contains("Done"), "{after:?}");
+        assert_eq!(after.last().unwrap(), "✓ noted: b · /memory undo");
+    }
+
+    #[test]
+    fn a_narrow_window_wraps_the_remembered_line_under_its_text() {
+        let cell = RememberedCell::new("noted: write the full path", true);
+        let rows = words(&cell, 20);
+        assert!(rows.lines().skip(1).all(|row| row.starts_with("  ")), "{rows}");
+        assert!(rows.lines().all(|row| row.chars().count() <= 20), "{rows}");
+        assert!(rows.replace("\n  ", " ").ends_with("path · /memory undo"), "{rows}");
     }
 
     #[test]

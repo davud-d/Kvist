@@ -10,7 +10,7 @@ import { createMemo, createSignal, For, Match, Show, Switch, type Accessor, type
 import { formatSeconds } from "../../../ink/format"
 import { subjectOf } from "../../../ink/approval"
 import type { ToolView } from "../../../ink/protocol"
-import { requestIsRussian, type ExploredCall, type Item } from "../../../ink/state"
+import { rememberedLine, requestIsRussian, type ExploredCall, type Item } from "../../../ink/state"
 import { toolName } from "../../../ink/toolview"
 import type { SessionMessageAssistant, SessionMessageAssistantReasoning, SessionMessageAssistantText, SessionMessageAssistantTool } from "@opencode/client"
 import { PatchDiff } from "../oc/tui/component/patch-diff"
@@ -557,6 +557,38 @@ export function Notice(props: { tone: "info" | "warn" | "error" | "debug"; text:
   return (
     <box paddingLeft={3}>
       <text fg={color()} wrapMode="word">{props.text}</text>
+    </box>
+  )
+}
+
+// The core's own words about the person's page; the word beside them takes the line back.
+export function Remembered(props: { item: Extract<Item, { kind: "remembered" }> }) {
+  const theme = useTheme()
+  const kvist = useKvist()
+  const renderer = useRenderer()
+  const config = useConfig()
+  const [hover, setHover] = createSignal(false)
+  const offered = () => props.item.undo === "offered"
+  // With the mouse turned off there is nothing to click: the line names the command instead.
+  const clickable = () => config.data.mouse
+  // The row wraps, so the word follows the text's end instead of standing beside the first line of a long one.
+  return (
+    <box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={3}>
+      <text fg={theme.text.muted} wrapMode="word" flexShrink={1}>✓ {clickable() ? props.item.message : rememberedLine(props.item)}</text>
+      <Show when={clickable() && props.item.undo !== "closed"}>
+        <text
+          flexShrink={0}
+          fg={!offered() ? theme.text.muted : hover() ? theme.text.base : theme.text.feedback.info.base}
+          onMouseOver={() => setHover(true)}
+          onMouseOut={() => setHover(false)}
+          onMouseUp={() => {
+            if (renderer.getSelection()?.getSelectedText()) return
+            if (offered()) kvist.undoRemembered(props.item.lineId)
+          }}
+        >
+          {requestIsRussian(kvist.state()) ? "отменить" : "undo"}
+        </text>
+      </Show>
     </box>
   )
 }

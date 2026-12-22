@@ -966,6 +966,46 @@ details[open] > summary > .chevron {
   white-space: pre-wrap;
 }
 
+/* A line Kvist put on the person's page. */
+.remembered {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.remembered-mark {
+  width: 12px;
+  flex: none;
+  text-align: center;
+}
+
+.remembered-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.remembered-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.remembered-undo:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.remembered-undo:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
 /* An empty session: what to ask, four starters that fill the input, and the "/" hint. */
 .empty-state {
   position: absolute;

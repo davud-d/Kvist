@@ -124,6 +124,8 @@ export class KvistChatView implements vscode.WebviewViewProvider {
                 return this.send(() => this.core?.takeOver());
             case 'stopHelper':
                 return this.send(() => this.core?.stopHelper(message.agentId));
+            case 'undoRemembered':
+                return this.send(() => this.core?.undoRemembered(message.lineId));
             case 'pickFiles':
                 return this.post({ type: 'attached', paths: await pickWorkspaceFiles() });
             case 'getEnvironment':

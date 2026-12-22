@@ -113,6 +113,8 @@ function itemText(item: Item, russian: boolean): string {
       return `${item.text} _· summary_`
     case "note":
       return item.tone === "debug" ? "" : item.text
+    case "remembered":
+      return item.message
     case "done":
       return ""
     case "job": {

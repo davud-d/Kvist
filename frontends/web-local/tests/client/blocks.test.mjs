@@ -517,3 +517,25 @@ test('task state, the agent screen and skill/helper/artifact notices', () => {
     state = reduce(state, env({ ...screen, state: 'closed', url: '', stream_url: '', frame_url: '' }));
     assert.equal(state.meta.screen, null);
 });
+
+// frontend_protocol.py RememberedEvent: journalled, so the feed takes it from the journal.
+const remembered = (line_id, state, message, replaces) => ({ type: 'remembered', line_id, state, text: 't', quote: 'q', everywhere: false, message, ...(replaces && { replaces }) });
+const lines = state => state.blocks.filter(b => b.kind === 'remembered').map(b => [b.text, b.undo]);
+
+test('a remembered line is taken back in the row that told of it, and a replaced one offers no way back', () => {
+    const s = fold(seqd([remembered('w_1', 'kept', 'noted: a'), remembered('w_2', 'kept', 'noted: b'), remembered('w_1', 'undone', 'forgot: a'),
+        remembered('w_3', 'changed', 'changed: b', 'w_2'), remembered('w_9', 'undone', 'forgot: z')]));
+    assert.deepEqual(lines(s), [['forgot: a', 'closed'], ['noted: b', 'closed'], ['changed: b', 'offered'], ['forgot: z', 'closed']]);
+    assert.deepEqual(s.meta.unknown, {});
+    assert.equal(reducesLive({ durable: true, event: remembered('w_1', 'kept', 'noted: a') }), false);
+});
+
+test('an undo is asked once; a failed send, an error or a refused command offers it again', () => {
+    const kept = fold(seqd([remembered('w_1', 'kept', 'noted: a')]));
+    const asked = fold([env({ type: 'client.undo_asked', line_id: 'w_1' })], deepFreeze(kept));
+    assert.deepEqual(lines(asked), [['noted: a', 'asked']]);
+    for (const event of [{ type: 'client.undo_failed' }, { type: 'error', message: 'busy' }, { type: 'command_result', name: 'memory', ok: false, message: 'no line' }]) {
+        assert.deepEqual(lines(fold([env(event)], asked)), [['noted: a', 'offered']], event.type);
+    }
+    assert.deepEqual(lines(fold([env({ type: 'command_result', name: 'memory', ok: true, message: 'forgot' })], asked)), [['noted: a', 'asked']]);
+});

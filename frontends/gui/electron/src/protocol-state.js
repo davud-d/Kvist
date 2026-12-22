@@ -36,6 +36,7 @@
     "job_notice",
     "neighbors",
     "neighbor_note",
+    "remembered",
     "task_state",
     "screen",
     "skill",

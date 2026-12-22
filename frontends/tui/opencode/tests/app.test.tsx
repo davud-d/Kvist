@@ -52,6 +52,30 @@ describe("notifications", () => {
 })
 
 describe("a turn", () => {
+  test("with the mouse off a remembered line names the command that takes it back", async () => {
+    app = await mount({ prefs: { mouse: false } })
+    await app.waitFor("fake-fast")
+    await app.type("remember")
+    app.enter()
+    await app.waitFor("✓ noted: write full paths · /memory undo")
+  })
+
+  test("a remembered line stays on the page and its word takes it back once", async () => {
+    app = await mount()
+    await app.waitFor("fake-fast")
+    await app.type("remember")
+    app.enter()
+    await app.waitFor("✓ noted: write full paths")
+    await app.waitFor("Done.")
+    expect(app.frame()).toMatch(/noted: write full paths +undo/)
+    show("remembered", app)
+    await app.click("undo")
+    await app.waitFor("✓ forgot: write full paths")
+    expect(app.frame()).not.toContain("noted: write full paths")
+    expect(app.frame()).not.toMatch(/forgot: write full paths +undo/)
+    show("undone", app)
+  })
+
   test("a chat reply replaces the home screen with the transcript", async () => {
     app = await mount()
     await app.waitFor("fake-fast")

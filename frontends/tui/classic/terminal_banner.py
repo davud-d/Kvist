@@ -733,6 +733,19 @@ class TerminalBannerUI:
         when = " (came after the task had ended / пришла, когда задача уже закончилась)" if late else ""
         self.print_result(f"Note from session / Записка от сессии «{title}»{when}: {text}")
 
+    def print_remembered(
+        self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str, replaces: str = ""
+    ) -> None:
+        """One quiet line. Nothing printed here can be rewritten or clicked, so a line taken back is told anew
+        and one that can be taken back ends with the command that does it."""
+        _ = line_id, text, quote, everywhere, replaces
+        back = "" if state == "undone" else " · /memory undo"
+        line = sanitize_display_text(f"✓ {message}{back}")
+        if self._plain:
+            print(line)
+            return
+        self.console.print(Text(line, style="grey62"))
+
     def print_usage(self, usage: dict) -> None:
         """Optional token-usage channel. Verbose-only in the terminal; event
         frontends (GUI) surface it as live run metrics instead."""

@@ -108,7 +108,8 @@ const helpText = () => [
 export function App(props: AppProps) {
   const { exit } = useApp()
   const { columns, rows } = useWindowSize()
-  const [state, dispatch] = useReducer(reduce, undefined, () => initialState(initialEffort(), props.skin === "claude"))
+  // Only the full screen redraws what it has shown; the inline skins print each item once.
+  const [state, dispatch] = useReducer(reduce, undefined, () => initialState(initialEffort(), props.skin === "claude", !props.pointer))
   const [mentions, setMentions] = useState<string[]>([])
   const [history, setHistory] = useState<string[]>([])
   // Typed lines of earlier runs are read from the core; starters wait for them so they do not

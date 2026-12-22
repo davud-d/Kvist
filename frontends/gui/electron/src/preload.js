@@ -87,6 +87,7 @@ contextBridge.exposeInMainWorld("kvist", {
   stopAll: () => invoke("kvist:stop-all"),
   takeover: () => invoke("kvist:takeover"),
   stopHelper: (agentId) => invoke("kvist:stop-helper", { agentId }),
+  undoRemembered: (lineId, workspace, options) => invoke("kvist:undo-remembered", { lineId, workspace, options }),
   openViewer: (url) => invoke("kvist:open-viewer", { url }),
   showArtifact: (path) => invoke("kvist:show-artifact", { path }),
 

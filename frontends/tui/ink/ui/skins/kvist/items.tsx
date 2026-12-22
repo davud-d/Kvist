@@ -2,7 +2,7 @@ import { Box, Text } from "ink"
 import { useContext, type ReactNode } from "react"
 
 import { clip, formatSeconds, formatThought, lastLines } from "../../../format.js"
-import { exploreSummary, type Item } from "../../../state.js"
+import { exploreSummary, rememberedLine, type Item } from "../../../state.js"
 import { toolLabel } from "../../../toolview.js"
 import { ViewContext } from "../../context.js"
 import { jobFailed, jobLabel, jobsCopy, jobTail } from "../../jobs.js"
@@ -144,6 +144,13 @@ export function ItemView({ item, showDebug }: { item: Item; showDebug: boolean }
       return <JobNotice item={item} />
     case "done":
       return null
+    case "remembered":
+      return (
+        <Box>
+          <Text color={color.dim}>✓ </Text>
+          <Box flexShrink={1}><Text color={color.dim}>{rememberedLine(item)}</Text></Box>
+        </Box>
+      )
     case "note":
       if (item.tone === "debug" && !showDebug) return null
       return (

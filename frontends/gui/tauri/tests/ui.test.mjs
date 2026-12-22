@@ -4,12 +4,27 @@ import test from "node:test";
 
 import { renderMarkdown, safeUrl } from "../ui/js/markdown.js";
 import { springEasing, springSamples, springs, boxTransform } from "../ui/js/motion.js";
-import { createAgent, reduce, replayHistory, summary, beginTurn } from "../ui/js/reducer.js";
+import { askUndo, createAgent, reduce, replayHistory, summary, beginTurn } from "../ui/js/reducer.js";
 import { buildTree } from "../ui/js/projects.js";
 import { toolLabel } from "../ui/js/tool-label.js";
 
 const feed = (agent, ...events) => events.forEach((ev) => reduce(agent, ev));
 const kinds = (agent) => agent.items.map((item) => item.kind);
+
+test("a remembered line is taken back in place, a replaced one offers no way back, an error re-offers the word", () => {
+  const agent = createAgent("a1", "/w");
+  const line = (line_id, state, message, replaces) => ({ type: "remembered", line_id, state, message, replaces });
+  feed(agent, line("w_1", "kept", "noted: a"), line("w_2", "kept", "noted: b"), line("w_1", "undone", "forgot: a"), line("w_3", "changed", "changed: b", "w_2"), line("w_9", "undone", "forgot: z"));
+  assert.deepEqual(agent.items.map((item) => [item.text, item.undo]), [["forgot: a", "closed"], ["noted: b", "closed"], ["changed: b", "offered"], ["forgot: z", "closed"]]);
+  askUndo(agent, agent.items[2]);
+  assert.equal(agent.items[2].undo, "asked");
+  feed(agent, { type: "error", message: "busy" });
+  assert.equal(agent.items[2].undo, "offered");
+
+  const replayed = createAgent("a2", "/w");
+  replayHistory(replayed, [{ event: line("w_1", "kept", "noted: a") }, { event: line("w_1", "undone", "forgot: a") }]);
+  assert.deepEqual(replayed.items.map((item) => [item.kind, item.text, item.undo]), [["remembered", "forgot: a", "closed"]]);
+});
 
 test("markdown escapes markup and keeps only our tags", () => {
   assert.equal(renderMarkdown("<script>alert(1)</script>"), "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");

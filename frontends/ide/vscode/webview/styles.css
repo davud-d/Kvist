@@ -111,6 +111,9 @@ button:disabled { opacity: .45; cursor: default; }
 .note.warn { color: var(--vscode-editorWarning-foreground); }
 .note.aside { color: var(--vscode-foreground); }
 .aside-tag { color: var(--muted); }
+.note.remembered { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.note.remembered svg { flex: none; align-self: center; }
+.note.remembered .undo { color: var(--vscode-textLink-foreground); }
 .note.debug { font-family: var(--vscode-editor-font-family); font-size: .85em; }
 
 /* Work log: one rail, a node per step. The rail is real structure, because the steps are a sequence. */

@@ -2,7 +2,7 @@ import { mountMentions } from "../mentions.js";
 // The agent in front: header, feed, and below it the composer, the closed
 // banner or (over everything) the agent's open question.
 
-import { activate, pause, runCommand, sendGoal, stopAll, takeOver, wake } from "../actions.js";
+import { activate, pause, runCommand, sendGoal, stopAll, takeOver, undoRemembered, wake } from "../actions.js";
 import { sessionOp } from "../bridge.js";
 import { summary } from "../reducer.js";
 import { basename, fill, frameThrottle, h, icon, keyedList } from "../dom.js";
@@ -201,6 +201,13 @@ export function mountChat(root) {
     }
   });
   send.addEventListener("click", submit);
+  feed.addEventListener("click", (event) => {
+    const word = event.target.closest(".undo-word");
+    if (!word) return;
+    const key = word.closest(".item").dataset.key;
+    const item = shownAgent.items.find((entry) => String(entry.id) === key);
+    if (item) undoRemembered(shownAgent, item);
+  });
 
   banner.addEventListener("click", () => {
     const agent = active();

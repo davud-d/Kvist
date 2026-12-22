@@ -144,7 +144,7 @@ class BridgeApplication:
             return self.runtime.stop(workspace, session)
         if method == "sessions.control":
             return self.runtime.control(workspace, session, str(params.get("kind") or ""),
-                                        str(params.get("agent_id") or ""))
+                                        str(params.get("agent_id") or ""), str(params.get("line_id") or ""))
         if method == "sessions.command":
             with self._lifecycle_lock:
                 if not self._accepting_work:

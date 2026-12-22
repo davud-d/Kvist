@@ -329,8 +329,29 @@ function registerSessionIpc() {
   ))
 }
 
+// The core that takes a remembered line back after its task; what starts meanwhile waits for it to leave.
+let undoing = Promise.resolve()
+
 function registerRunIpc() {
+  ipcMain.handle("kvist:undo-remembered", async (_event, payload) => {
+    const lineId = String(payload?.lineId || "")
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(lineId)) throw new Error("Unknown line.")
+    await undoing
+    // A running task's core takes the message itself.
+    if (runner) return control("undo_remembered", { line_id: lineId })
+    workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+    requireIdle()
+    return launchRunner((active) => {
+      active.undoRemembered(lineId, payload?.options || {})
+      undoing = new Promise((resolve) => {
+        active.once("exit", resolve)
+        active.once("process-error", resolve)
+      })
+    })
+  })
   ipcMain.handle("kvist:start", async (_event, payload) => {
+    await undoing
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
@@ -338,6 +359,7 @@ function registerRunIpc() {
     return launchRunner((active) => active.start(payload?.goal || "", payload?.options || {}))
   })
   ipcMain.handle("kvist:resume", async (_event, payload) => {
+    await undoing
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
@@ -345,6 +367,7 @@ function registerRunIpc() {
     return launchRunner((active) => active.resume(payload?.options || {}))
   })
   ipcMain.handle("kvist:command", async (_event, payload) => {
+    await undoing
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)

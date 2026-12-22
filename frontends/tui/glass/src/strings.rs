@@ -106,6 +106,8 @@ pub struct Strings {
     pub diff_scroll: &'static str,
     pub diff_close: &'static str,
     pub copied: &'static str,
+    /// The word at the end of a remembered line that takes it back.
+    pub undo: &'static str,
     pub tools_native: &'static str,
     /// The status line's context window and the share of it the cache served.
     pub context: &'static str,
@@ -279,6 +281,7 @@ pub const RU: Strings = Strings {
     diff_scroll: "колесо",
     diff_close: "закрыть",
     copied: "Скопировано",
+    undo: "отменить",
     tools_native: "нативные вызовы",
     context: "контекст",
     cached: "в кэше",
@@ -450,6 +453,7 @@ pub const EN: Strings = Strings {
     diff_scroll: "wheel",
     diff_close: "close",
     copied: "Copied",
+    undo: "undo",
     tools_native: "native tools",
     context: "context",
     cached: "cached",

@@ -24,6 +24,9 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::time::Instant;
 
 /// Represents an event to display in the conversation history. Returns its
@@ -288,6 +291,49 @@ pub(crate) fn new_error_event(message: String) -> PlainHistoryCell {
     // in terminals like Ghostty.
     let lines: Vec<Line<'static>> = vec![vec![format!("■ {message}").red()].into()];
     PlainHistoryCell { lines }
+}
+
+/// Kvist: a line of the person's page (`remembered`), ending in the command that takes it back while it can
+/// be. Nothing here is clickable. Clones share the words: the full-screen conversation redraws its cells and
+/// changes the line in place, which the scrollback of inline mode cannot.
+#[derive(Clone, Debug)]
+pub(crate) struct RememberedCell {
+    /// The message and whether it can still be taken back.
+    line: Arc<Mutex<(String, bool)>>,
+}
+
+impl RememberedCell {
+    pub(crate) fn new(message: &str, offered: bool) -> Self {
+        Self { line: Arc::new(Mutex::new((plain(message), offered))) }
+    }
+
+    /// The line was taken back: these are its new words.
+    pub(crate) fn taken_back(&self, message: &str) {
+        *self.line.lock().unwrap_or_else(PoisonError::into_inner) = (plain(message), false);
+    }
+
+    /// Another line stands for this one now.
+    pub(crate) fn close(&self) {
+        self.line.lock().unwrap_or_else(PoisonError::into_inner).1 = false;
+    }
+}
+
+/// Inline mode writes a cell's text to the terminal as it is, so no control character may be left in it.
+fn plain(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
+impl HistoryCell for RememberedCell {
+    fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let (message, offered) = self.line.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut line: Line<'static> = vec!["✓ ".dim(), message.into()].into();
+        if offered {
+            line.push_span(" · /memory undo".dim());
+        }
+        // Broken at blanks only: the default would split "/memory" after its slash.
+        let options = RtOptions::new(usize::from(width)).word_separator(textwrap::WordSeparator::AsciiSpace);
+        word_wrap_lines([line], options.subsequent_indent("  ".into()))
+    }
 }
 
 /// Kvist: a Markdown block under a bold title, indented like Codex's plan

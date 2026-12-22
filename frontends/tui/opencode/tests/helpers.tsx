@@ -16,6 +16,8 @@ export interface Mounted {
   type(text: string): Promise<void>
   press(key: string, modifiers?: { ctrl?: boolean; shift?: boolean; meta?: boolean }): void
   enter(): void
+  // Clicks the last place `text` stands on the screen.
+  click(text: string): Promise<void>
   // Renders until `text` is on screen; fails with the frame when it never shows.
   waitFor(text: string | RegExp, timeoutMs?: number): Promise<void>
   settle(ms?: number): Promise<void>
@@ -98,6 +100,12 @@ export async function mount(options: MountOptions = {}): Promise<Mounted> {
     },
     press: (key, modifiers) => setup.mockInput.pressKey(KEY_NAMES[key] ?? key, modifiers),
     enter: () => setup.mockInput.pressEnter(),
+    click: async (text) => {
+      const rows = frame().split("\n")
+      const row = rows.findLastIndex((line) => line.includes(text))
+      if (row < 0) throw new Error(`Not on screen: ${text}`)
+      await setup.mockMouse.click(rows[row]!.lastIndexOf(text), row)
+    },
     waitFor,
     settle: async (ms = 100) => {
       await sleep(ms)
