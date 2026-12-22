@@ -464,7 +464,8 @@ def test_old_notes_move_into_the_database_once_with_their_ids(tmp_path):
 
     decision, assumption = store.get("mem_aaaaaaaaaaaa"), store.get("mem_bbbbbbbbbbbb")
 
-    assert (decision.kind, decision.trust, decision.status) == ("decision", "person", "active")
+    # The file can have come with the project: nothing in it is taken for the person's own word.
+    assert (decision.kind, decision.trust, decision.status) == ("decision", "observed", "active")
     assert (assumption.kind, assumption.trust, assumption.status) == ("project_fact", "inferred", "stale")
     assert assumption.status_reason == "it is required now"
     assert not path.exists() and not path.with_suffix(".json.bak").exists()

@@ -32,9 +32,9 @@ from kernel.memory.errors import MemoryNotFound, MemoryStorageError, MemoryValid
 from kernel.memory.text import content_hash, normalized
 from kernel.sandbox import workspace_trust
 from kernel.sandbox.redaction import quote_outside_text
+from kernel.sandbox.workspace_trust import PAGE_RELATIVE_PATH
 from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
 
-PAGE_RELATIVE_PATH = ".kvist/memory/page.json"
 EVERYWHERE_FILENAME = "page.json"
 # rule: how to work; no: what they turned down and will again; name: their own word for a thing.
 KINDS = ("rule", "no", "name")
@@ -115,12 +115,12 @@ class Page:
         ``GONE`` with no line: the person removed exactly these words before and this is an old
         source read again. Said anew in a conversation, the same words count again.
         """
-        _check(said, origin)
+        check(said, origin)
         moment = time.time() if at is None else at
         known = self._known(said)
         if known is not None and known.id != said.replaces:
             return AGAIN, self._said_again(known, session, moment)
-        line = Line(_new_id(said.everywhere), said.kind, _clean(said.text), _clean(said.quote), _clean(said.when),
+        line = Line(_new_id(said.everywhere), said.kind, clean(said.text), clean(said.quote), clean(said.when),
                     origin, moment, [session] if session else [])
         quote_key = content_hash(line.quote)
         refused = False
@@ -153,6 +153,15 @@ class Page:
         self._take_out(line_id, remember=content_hash(line.quote))
         return line
 
+    def refused(self) -> set[str]:
+        """The keys (``content_hash``) of words the person took off the page or refused to have on it."""
+        return {*_gone_of(self._project_document()), *_gone_of(self._everywhere_document())}
+
+    def refuse(self, quote: str) -> None:
+        """The person said "not that" to a line offered from an old conversation: do not offer those words again."""
+        key = content_hash(clean(quote))
+        self._update(EVERYWHERE_PREFIX, lambda document: _document(_lines_of(document), [*_gone_of(document), key]))
+
     def _known(self, said: Said) -> Line | None:
         """The line that says this already: the one named, or one with the same text or the same words."""
         lines = self.lines()
@@ -160,7 +169,7 @@ class Page:
             named = next((line for line in lines if line.id == said.same_as), None)
             if named is not None:
                 return named
-        text, quote = normalized(_clean(said.text)), normalized(_clean(said.quote))
+        text, quote = normalized(clean(said.text)), normalized(clean(said.quote))
         return next((line for line in lines if text == normalized(line.text) or quote == normalized(line.quote)), None)
 
     def _said_again(self, line: Line, session: str, moment: float) -> Line:
@@ -227,7 +236,8 @@ def prompt_line(line: Line) -> str:
     return "- " + quote_outside_text(f"({'; '.join(facts)}) {line.text}{words}")
 
 
-def _check(said: Said, origin: str) -> None:
+def check(said: Said, origin: str) -> None:
+    """Refuse a thing said that may not stand on the page: no words, too long, a secret or personal data."""
     if said.kind not in KINDS:
         raise MemoryValidationError(f"kind must be one of {', '.join(KINDS)}")
     if origin not in ORIGINS:
@@ -238,7 +248,7 @@ def _check(said: Said, origin: str) -> None:
 
 
 def _checked_field(text: str, field: str, limit: int, *, required: bool) -> str:
-    text = _clean(text)
+    text = clean(text)
     if required and not text:
         raise MemoryValidationError(f"a {field} needs words")
     if len(text) > limit:
@@ -247,7 +257,7 @@ def _checked_field(text: str, field: str, limit: int, *, required: bool) -> str:
     return text
 
 
-def _clean(text: str) -> str:
+def clean(text: str) -> str:
     """One line without control and invisible characters: hidden text must not ride along in a remembered one."""
     visible = "".join(char if char.isspace() or unicodedata.category(char) not in ("Cc", "Cf") else ""
                       for char in str(text or ""))

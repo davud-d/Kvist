@@ -25,9 +25,10 @@ from kernel.agent.scheduler import ScheduleError
 from kernel.agent.shell_mode import person_view, typed_words
 from kernel.session.session_search import SessionSearchError, list_sessions, read_session, search_sessions
 from kernel.memory import MemoryPermissionError, MemoryService, MemoryStoreError, Source
-from kernel.memory.errors import MemoryProviderError
+from kernel.memory.errors import MemoryForeignError, MemoryProviderError
 from kernel.memory.extractor import ModelAccess
 from kernel.memory.schema import KINDS
+from kernel.memory.store import take_foreign_notice
 
 AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "generate_image", "skill_call"})
 SKILL_OPS = ("list", "attach", "detach", "read", "status")
@@ -467,10 +468,30 @@ def memory_prompt_section(agent: Any, said: list[str], shown_before: str = "") -
     """What memory adds to a request whose words are ``said``, less what ``shown_before``, its conversation, holds;
     empty when there is nothing to add, or when memory cannot be read."""
     words = "\n".join(typed_words(text) for text in said)
-    try:
+
+    def block() -> str:
         return memory_service(agent).prompt_block(words, agent._count_tokens, getattr(agent, "current_session", ""),
                                                   shown_before)
+
+    try:
+        try:
+            return block()
+        except MemoryForeignError:
+            # The stranger's database is out of its place now: the second reading goes on without it.
+            return block()
+        finally:
+            _tell_set_aside(agent)
     except MemoryStoreError as error:
         # Memory is help, never a reason for a turn to fail.
         agent._ui.debug_print(f"[memory] not used in this prompt: {error}")
         return ""
+
+
+def _tell_set_aside(agent: Any) -> None:
+    """Say once that a database was set aside, whoever found it; a helper has no person to tell."""
+    notify = getattr(agent._ui, "print_notice", None)
+    if notify is None or agent.is_helper:
+        return
+    message = take_foreign_notice(agent.executor.workspace)
+    if message:
+        notify(message, "warn")

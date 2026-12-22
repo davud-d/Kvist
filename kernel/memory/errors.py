@@ -44,6 +44,12 @@ class MemoryStorageError(MemoryStoreError):
     code = "storage"
 
 
+class MemoryForeignError(MemoryStorageError):
+    """The workspace's database is not the one Kvist made here; it is not read."""
+
+    code = "foreign"
+
+
 class MemoryProviderError(MemoryStoreError):
     code = "provider"
     retryable = True

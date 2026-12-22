@@ -3,9 +3,8 @@
 
 Old notes keep their ids, so a note cited in an earlier session still resolves.
 Their kinds map onto the new ones: an observation or assumption becomes a
-project fact the agent observed or inferred, a decision (only ever the
-person's) a decision the person confirmed, and "outdated" becomes "stale"
-with its reason. The old file and its backup are removed right after the
+project fact the agent observed or inferred, a decision a decision it
+observed, and "outdated" becomes "stale" with its reason. The old file and its backup are removed right after the
 commit that holds every note: otherwise a note forgotten later would live on
 in them.
 """
@@ -24,7 +23,8 @@ from kernel.memory.text import content_hash
 _KIND_AND_TRUST = {
     "observation": ("project_fact", "observed"),
     "assumption": ("project_fact", "inferred"),
-    "decision": ("decision", "person"),
+    # Said to be the person's, but a notes file can come with the project: only what is asked of them is theirs.
+    "decision": ("decision", "observed"),
 }
 
 
@@ -67,8 +67,6 @@ def _insert(db: sqlite3.Connection, note: dict[str, Any]) -> None:
     if db.execute("SELECT 1 FROM records WHERE id = ?", (note["id"],)).fetchone():
         return
     kind, trust = _KIND_AND_TRUST.get(note.get("kind"), ("project_fact", "inferred"))
-    if trust == "person" and note.get("author") != "person":
-        trust = "observed"
     outdated = note.get("status") == "outdated"
     created = float(note.get("created_at") or time.time())
     updated = float(note.get("updated_at") or created)

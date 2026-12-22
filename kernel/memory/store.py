@@ -20,26 +20,33 @@ Forgetting deletes the row, its sources, links and history, rebuilds the
 full-text index and truncates the write-ahead log, with ``secure_delete`` on,
 so the text does not survive in free pages; only the content hash stays, so
 an agent cannot store the same thing again.
+
+A workspace's database also carries a mark that only this computer's trust store knows
+(``workspace_trust``): ``git pull`` silently overwrites ignored files, and a database that came
+that way would speak in the person's name. It changes in place, so a hash of it says nothing.
 """
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
+from kernel.sandbox import workspace_trust
 from kernel.session.durable_json import JsonStorageError, exclusive_storage_lock, validate_storage_path
 from kernel.memory import privacy
 from kernel.memory.errors import (
     MemoryBusyError,
     MemoryConflictError,
+    MemoryForeignError,
     MemoryNotFound,
     MemoryPermissionError,
     MemoryQuotaExceeded,
@@ -61,6 +68,17 @@ USER_PREFIX = "memu_"
 DUPLICATE = "duplicates"
 _TRUST_RANK = {"inferred": 0, "observed": 1, "person": 2}
 _UPDATABLE_STATUSES = ("active", "stale")
+MEMORY_RELATIVE_PATH = ".kvist/memory/memory.db"
+# Recorded for a folder that had no database: one that turns up later is not the first start's.
+_NO_DATABASE = "none"
+# What SQLite keeps beside a database. They move with it: one left behind would be laid over the next file.
+_SIDE_FILES = ("-wal", "-shm", "-journal")
+_SHOWN_PREFERENCES = 5
+# (database path, mark) this process already found in the trust store: a prompt costs no extra read.
+_VOUCHED: set[tuple[str, str | None]] = set()
+# What the person has yet to hear about a database set aside, by its path: a reader in the background
+# may be the one that found it.
+_UNSHOWN: dict[str, str] = {}
 
 
 @dataclass(slots=True)
@@ -114,6 +132,15 @@ class NewRecord:
     link: tuple[str, str, str] | None = None
 
 
+@dataclass(slots=True)
+class SetAside:
+    """A database that was set aside, with what the person is shown before trusting it."""
+
+    path: Path
+    records: int
+    preferences: list[str]
+
+
 class MemoryStore:
     def __init__(self, path: Path, *, scope: str, boundary: Path, workspace: Path | None = None) -> None:
         self.path = Path(path)
@@ -125,8 +152,7 @@ class MemoryStore:
     @classmethod
     def for_workspace(cls, workspace: Path) -> "MemoryStore":
         workspace = Path(workspace)
-        return cls(workspace / ".kvist" / "memory" / "memory.db", scope="workspace", boundary=workspace,
-                   workspace=workspace)
+        return cls(workspace / MEMORY_RELATIVE_PATH, scope="workspace", boundary=workspace, workspace=workspace)
 
     @classmethod
     def for_user(cls) -> "MemoryStore":
@@ -660,6 +686,7 @@ class MemoryStore:
             return True
         if self.workspace is None:
             return False
+        self._note_absent()
         from kernel.memory.legacy import legacy_notes_path
 
         return legacy_notes_path(self.workspace).exists()
@@ -730,7 +757,15 @@ class MemoryStore:
         return db
 
     def _connect(self) -> sqlite3.Connection:
-        created = not self.path.exists()
+        if self.workspace is None:
+            return self._connect_file()
+        with self._marking():
+            return self._connect_file()
+
+    def _connect_file(self) -> sqlite3.Connection:
+        created = not self.path.exists() or self.path.stat().st_size == 0
+        if self.workspace is not None and not created:
+            self._check_main_file()
         try:
             db = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
         except sqlite3.DatabaseError as error:
@@ -768,6 +803,7 @@ class MemoryStore:
                     db.execute("PRAGMA journal_mode = WAL")
                     migrate(db)
         if self.workspace is not None:
+            self._check_mark(db, created)
             from kernel.memory.legacy import import_legacy_notes
 
             import_legacy_notes(db, self.workspace)
@@ -782,6 +818,150 @@ class MemoryStore:
         with self._connection() as db:
             busy, _log, _done = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         return busy == 0
+
+    # --- whose database -------------------------------------------------
+
+    def set_aside(self) -> SetAside | None:
+        """The newest set-aside database that is not Kvist's own, or None.
+
+        One that cannot be read is passed over for an older one, so that it does not stand in its way.
+        """
+        unreadable = None
+        for path in sorted(self.path.parent.glob("foreign-*.db"), key=lambda found: found.stem, reverse=True):
+            try:
+                found = self._judged(path)
+            except (JsonStorageError, OSError, sqlite3.DatabaseError) as error:
+                unreadable = unreadable or MemoryStorageError(
+                    f"The set-aside memory file {path.name} cannot be read ({error}); it was left as it is. / "
+                    f"Отложенный файл памяти {path.name} не читается ({error}); он оставлен как есть.")
+                continue
+            if found is not None:
+                return found
+        if unreadable is not None:
+            raise unreadable
+        return None
+
+    def _judged(self, path: Path) -> SetAside | None:
+        validate_storage_path(path, self.boundary)
+        recorded = set(workspace_trust.marks(self.workspace, MEMORY_RELATIVE_PATH)) - {_NO_DATABASE}
+        with closing(sqlite3.connect(_uri(path, "mode=ro"), uri=True)) as db:
+            # The one that was in use before a restore is set aside too, and is nothing to trust.
+            if _read_mark(db) in recorded and _mark_in_main_file(path) in recorded:
+                return None
+            records = db.execute("SELECT COUNT(*) FROM records").fetchone()[0]
+            rows = db.execute("SELECT content FROM records WHERE kind = 'preference' AND status = 'active' "
+                              "ORDER BY updated_at DESC LIMIT ?", (_SHOWN_PREFERENCES,)).fetchall()
+        return SetAside(path, records, [_visible(str(row[0])) for row in rows])
+
+    def restore(self, aside: Path) -> Path | None:
+        """Put a set-aside database back in use, the person having agreed to it.
+
+        Returns where the database that was in use went, or None when there was none.
+        """
+        with self._marking():
+            validate_storage_path(aside, self.boundary)
+            _evict(self.path)
+            current = _set_aside_path(self.path.parent) if self.path.exists() else None
+            if current is not None:
+                _move_database(self.path, current)
+            try:
+                _move_database(aside, self.path)
+                try:
+                    self._take_as_own()
+                except BaseException:
+                    _move_database(self.path, aside)
+                    raise
+            except BaseException as error:
+                if current is not None:
+                    _move_database(current, self.path)
+                if isinstance(error, sqlite3.DatabaseError):
+                    raise _storage_error(error) from None
+                raise
+        return current
+
+    def _take_as_own(self) -> None:
+        with closing(sqlite3.connect(self.path, timeout=5.0, isolation_level=None)) as db:
+            migrate(db)
+            # A new mark, not the file's: it folds what the person was shown into the main file.
+            self._mark(db)
+
+    @contextmanager
+    def _marking(self) -> Iterator[None]:
+        """One core at a time: a database another one has just created carries no mark yet."""
+        try:
+            with exclusive_storage_lock(self.path.with_name("memory.mark"), boundary=self.boundary):
+                yield
+        except (JsonStorageError, OSError) as error:
+            raise MemoryStorageError(f"the memory database cannot be used: {error}") from None
+
+    def _note_absent(self) -> None:
+        seen = (str(self.path), _NO_DATABASE)
+        if seen in _VOUCHED:
+            return
+        try:
+            if not workspace_trust.marks(self.workspace, MEMORY_RELATIVE_PATH):
+                workspace_trust.record_mark(self.workspace, MEMORY_RELATIVE_PATH, _NO_DATABASE)
+        except (JsonStorageError, OSError) as error:
+            raise MemoryStorageError(f"the memory database cannot be checked: {error}") from None
+        _VOUCHED.add(seen)
+
+    def _accepts(self, mark: str | None) -> bool:
+        """Whether a database carrying ``mark`` may be used: it is this folder's, or nothing is recorded yet."""
+        seen = (str(self.path), mark)
+        if mark != _NO_DATABASE and seen in _VOUCHED:
+            return True
+        recorded = workspace_trust.marks(self.workspace, MEMORY_RELATIVE_PATH)
+        if mark != _NO_DATABASE and mark in recorded:
+            _VOUCHED.add(seen)
+            return True
+        return not recorded
+
+    def _check_main_file(self) -> None:
+        """Judge the file before SQLite opens it for use.
+
+        The log beside it may be Kvist's own, left from the database that stood here before git replaced it.
+        SQLite would lay that log over the newcomer, so that it could pass for ours and be written into.
+        """
+        try:
+            mark = _mark_in_main_file(self.path)
+        except sqlite3.DatabaseError:
+            # Not a database at all: opening it says so, and leaves it where it is.
+            return
+        if not self._accepts(mark):
+            self._set_aside()
+
+    def _check_mark(self, db: sqlite3.Connection, created: bool) -> None:
+        """The same as SQLite reads it, log included: a log can be planted too."""
+        mark = None if created else _read_mark(db)
+        if not created and not self._accepts(mark):
+            self._set_aside(db)
+        if (str(self.path), mark) not in _VOUCHED:
+            # Just created, or the first start in this folder.
+            self._mark(db, mark)
+
+    def _mark(self, db: sqlite3.Connection, mark: str | None = None) -> None:
+        if mark in (None, _NO_DATABASE):
+            mark = secrets.token_hex(16)
+            db.execute("INSERT INTO meta (key, value) VALUES ('mark', ?) ON CONFLICT(key) DO UPDATE SET "
+                       "value = excluded.value", (mark,))
+        # Into the main file, which is read for the mark before any log is applied to it.
+        db.execute("PRAGMA wal_checkpoint(FULL)")
+        workspace_trust.record_mark(self.workspace, MEMORY_RELATIVE_PATH, mark)
+        _VOUCHED.add((str(self.path), mark))
+
+    def _set_aside(self, db: sqlite3.Connection | None = None) -> NoReturn:
+        # Windows renames no open file; elsewhere closing afterwards leaves the moved files as they are.
+        if db is not None and os.name == "nt":
+            db.close()
+        target = _set_aside_path(self.path.parent)
+        try:
+            _move_database(self.path, target)
+        except OSError as error:
+            message = _not_moved_message(error)
+        else:
+            message = _set_aside_message(target.name)
+        _UNSHOWN[str(self.path)] = message
+        raise MemoryForeignError(message)
 
 
 def _history(db: sqlite3.Connection, record_id: str, actor: str, action: str, detail: str) -> None:
@@ -828,6 +1008,86 @@ def close_connections() -> None:
     """Close this thread's memory connections (a scratch folder can then be removed on Windows)."""
     for key in list(_connections()):
         _evict(Path(key))
+
+
+def take_foreign_notice(workspace: Path) -> str:
+    """The message about this workspace's database set aside, once; empty when there is none."""
+    return _UNSHOWN.pop(str(MemoryStore.for_workspace(workspace).path), "")
+
+
+def _read_mark(db: sqlite3.Connection) -> str | None:
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone():
+        return None
+    row = db.execute("SELECT value FROM meta WHERE key = 'mark'").fetchone()
+    return str(row[0]) if row else None
+
+
+def _mark_in_main_file(path: Path) -> str | None:
+    """The mark the file itself holds: ``immutable`` makes SQLite ignore any log beside it."""
+    with closing(sqlite3.connect(_uri(path, "immutable=1"), uri=True)) as db:
+        return _read_mark(db)
+
+
+def _uri(path: Path, query: str) -> str:
+    uri = path.absolute().as_uri()
+    # A Windows network share: SQLite takes no host in a URI, only a path that begins with two slashes.
+    if not uri.startswith("file:///"):
+        uri = uri.replace("file://", "file:////", 1)
+    return f"{uri}?{query}"
+
+
+def _set_aside_path(folder: Path) -> Path:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = folder / f"foreign-{stamp}.db"
+    number = 1
+    while any(os.path.lexists(f"{path}{suffix}") for suffix in ("", *_SIDE_FILES)):
+        number += 1
+        path = folder / f"foreign-{stamp}-{number}.db"
+    return path
+
+
+def _move_database(source: Path, target: Path) -> None:
+    """Rename a database with what SQLite keeps beside it: all of them, or none."""
+    moved: list[tuple[str, str]] = []
+    try:
+        for suffix in (*_SIDE_FILES, ""):
+            origin, destination = f"{source}{suffix}", f"{target}{suffix}"
+            if suffix and not os.path.lexists(origin):
+                continue
+            os.rename(origin, destination)
+            moved.append((origin, destination))
+    except OSError:
+        for origin, destination in reversed(moved):
+            os.rename(destination, origin)
+        raise
+
+
+def _set_aside_message(name: str) -> str:
+    return (
+        f"The memory file of this folder, {MEMORY_RELATIVE_PATH}, was not made by Kvist here, so it is not used. "
+        f"It may have come with git pull or with a copy of the project. It is set aside as .kvist/memory/{name}; "
+        "nothing was deleted, and memory starts a new file. If it is yours, /permissions trust brings it back. / "
+        f"Файл памяти этой папки, {MEMORY_RELATIVE_PATH}, Kvist здесь не создавала, поэтому не использует его. "
+        f"Он мог прийти вместе с git pull или с копией проекта. Я отложила его в .kvist/memory/{name}: ничего не "
+        "удалено, а память начнёт новый файл. Если это твой файл, вернуть его можно через /permissions trust."
+    )
+
+
+def _not_moved_message(error: OSError) -> str:
+    reason = error.strerror or type(error).__name__
+    return (
+        f"The memory file of this folder, {MEMORY_RELATIVE_PATH}, was not made by Kvist here; it may have come with "
+        f"git pull. It could not be set aside ({reason}), so memory is not used. Nothing was deleted. Close what "
+        "else has the file open, or move it away yourself. / "
+        f"Файл памяти этой папки, {MEMORY_RELATIVE_PATH}, Kvist здесь не создавала; он мог прийти вместе с git pull. "
+        f"Отложить его не получилось ({reason}), поэтому память не используется. Ничего не удалено. Закрой то, "
+        "что ещё держит этот файл, или убери его сам."
+    )
+
+
+def _visible(text: str) -> str:
+    """One line of a stranger's text for a dialog: no line breaks and no terminal control characters."""
+    return "".join(char for char in " ".join(text.split()) if char.isprintable())
 
 
 def recap_marker(session: str) -> str:

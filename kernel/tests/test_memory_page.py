@@ -92,6 +92,13 @@ def test_a_removed_line_does_not_come_back_from_the_same_old_words(page):
         page.drop(line.id)
 
 
+def test_words_the_person_refused_are_not_offered_again(page):
+    page.refuse("не говоришь полный путь,  откуда мне знать")
+
+    assert page.keep(_said(everywhere=True), origin="meet") == (GONE, None)
+    assert page.lines() == []
+
+
 def test_the_person_can_reword_a_line_and_its_quote_stays(page):
     _outcome, line = page.keep(_said(), origin="told")
     page.edit(line.id, "Пиши путь от корня проекта")
