@@ -49,7 +49,7 @@ from kernel.session.agent_logging import (
     save_session,
     store_session_title,
 )
-from kernel.agent import chat_compaction, scheduled_report, trajectory
+from kernel.agent import chat_compaction, lite_mode, scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section
 from kernel.agent.permission_journal import PermissionJournal
@@ -292,6 +292,8 @@ class LocalAgent:
         self.config = config or AgentConfig()
         from kernel.vision.media import describe_audio, describe_video
         from kernel.vision.vision import describe_images
+        if self.config.lite_mode:
+            self.executor.repair_replacement = lite_mode.unescaped_replacement
         self.executor.image_reader = lambda images: describe_images(self, images, self._state.user_goal)
         self.executor.audio_reader = lambda path: describe_audio(self, path, self._state.user_goal)
         self.executor.video_reader = lambda path: describe_video(self, path, self._state.user_goal)

@@ -12,6 +12,8 @@ from kernel.agent.system_prompt import build_role_system_prompt, request_for
 from kernel.context.system_context import ensure_workspace_instructions
 from kernel.protocol.parser import build_command, parse_model_response, validate_action_args
 from kernel.protocol.protocol import ToolCallRequest
+from kernel.session.change_journal import content_digest
+from kernel.tests.conftest import make_command
 
 # The point of the mode; the ordinary request is close to 40,000.
 _TOKEN_BUDGET = 2000
@@ -141,6 +143,48 @@ def test_the_model_sees_file_names_and_not_the_folder_name(lite_agent):
     prompt = lite_agent._build_runtime_prompt("task", 1)
     assert "- files in the workspace: app.py, src/\n" in prompt
     assert workspace.name not in prompt
+
+
+_JSON_FILE = '{\n  "kimi": 1,\n  "zai": 2\n}\n'
+
+
+@pytest.mark.parametrize("old, new", [
+    # The line breaks real and only the quotes escaped, then everything escaped.
+    ('  \\"kimi\\": 1,\n', '  \\"kimi\\": 1,\n  \\"ollama\\": 3,\n'),
+    ('  \\"kimi\\": 1,\\n', '  \\"kimi\\": 1,\\n  \\"ollama\\": 3,\\n'),
+])
+@pytest.mark.parametrize("in_scratchpad", [False, True])
+def test_an_edit_copied_with_json_escapes_is_applied_without_them(lite_agent, old, new, in_scratchpad):
+    folder = lite_agent.executor.scratchpad.path if in_scratchpad else lite_agent.executor.workspace
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "a.json"
+    path.write_text(_JSON_FILE, encoding="utf-8")
+    name = str(path) if in_scratchpad else "a.json"
+    command = make_command("replace_in_file", {"path": name, "old_text": old, "new_text": new})
+    preview = None if in_scratchpad else lite_agent.executor.preview_write(command)
+    lite_agent.executor._confirm_overwrite = lambda *_args: None
+
+    assert lite_agent.executor.execute(command).ok
+
+    after = path.read_text(encoding="utf-8")
+    assert after == '{\n  "kimi": 1,\n  "ollama": 3,\n  "zai": 2\n}\n'
+    if preview is not None:
+        assert preview["intended_digest"] == content_digest(after)
+
+
+@pytest.mark.parametrize("original, old, new", [
+    ('x = "a"\nx = "a"\n', 'x = \\"a\\"', 'x = 1'),  # two places: which one is not known
+    ('x = "a"\n', 'x = \\"b\\"', 'x = 1'),  # not there even without the escapes
+    ('x = \\"a\\"\n', '\\"a\\"', '\\"b\\"'),  # the file itself has the backslashes
+    ('x = "a"\n', 'x = \\"a\\"', 'x = \\"a\\n\\"'),  # a line break or a "\n" of the code: not known
+    ('x = "a"\n', 'x = \\"a\\"', 'x = "b"'),  # the new text was not escaped the same way
+])
+def test_an_unsure_repair_is_not_made(original, old, new):
+    assert lite_mode.unescaped_replacement(original, old, new) is None
+
+
+def test_ordinary_mode_does_not_repair(agent_factory):
+    assert agent_factory().executor.repair_replacement is None
 
 
 def test_no_side_remarks(lite_agent):

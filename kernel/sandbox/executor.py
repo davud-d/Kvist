@@ -353,6 +353,8 @@ class SafeExecutor:
             self.workspace / self.internal_agent_dirname / "source-writes"
         )
         self.file_versions: dict[str, list[int] | None] = {}
+        # Lite mode sets it: (file text, old_text, new_text) -> the pair to use instead, or None to keep them.
+        self.repair_replacement: Callable[[str, str, str], tuple[str, str] | None] | None = None
         self._write_preview: dict[str, Any] | None = None
         self.active_role = "coder"
         self._active_session = "default"
@@ -2155,11 +2157,14 @@ class SafeExecutor:
                 old_text = str(args.get("old_text", ""))
                 if not existed or pre_text is None or not old_text:
                     return None
+                new_text = str(args.get("new_text", ""))
+                if self.repair_replacement is not None:
+                    old_text, new_text = self.repair_replacement(pre_text, old_text, new_text) or (old_text, new_text)
                 if old_text not in pre_text:
                     return None
                 count = args.get("count", 1)
                 count = count if isinstance(count, int) and count > 0 else 1
-                intended = pre_text.replace(old_text, str(args.get("new_text", "")), count)
+                intended = pre_text.replace(old_text, new_text, count)
             relative_path = self.journal_key(target)
         except (ExecutorError, UnsafeSecretPathError, OSError, ValueError):
             return None
@@ -2463,6 +2468,8 @@ class SafeExecutor:
         self._check_version(path, target, expected_identity)
         original_text = self._read_full_text(target)
         self._require_unchanged_file(target, expected_identity)
+        if self.repair_replacement is not None:
+            old_text, new_text = self.repair_replacement(original_text, old_text, new_text) or (old_text, new_text)
         occurrences_found = original_text.count(old_text)
         if occurrences_found == 0:
             raise ExecutorError("old_text fragment not found in file")
@@ -2511,6 +2518,8 @@ class SafeExecutor:
             original_text = target.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as error:
             raise ExecutorError(f"Cannot read file: {target.name}") from error
+        if self.repair_replacement is not None:
+            old_text, new_text = self.repair_replacement(original_text, old_text, new_text) or (old_text, new_text)
         occurrences_found = original_text.count(old_text)
         if occurrences_found == 0:
             raise ExecutorError("old_text fragment not found in file")

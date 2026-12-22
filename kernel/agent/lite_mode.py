@@ -212,6 +212,29 @@ def runtime_prompt(agent: Any, user_goal: str, *, include_history: bool) -> str:
     return "".join(parts) + task
 
 
+def unescaped_replacement(original: str, old_text: str, new_text: str) -> tuple[str, str] | None:
+    """A replacement copied with the JSON escapes the file was shown with, as the file has it; None when unsure.
+
+    File contents reach the model inside JSON, and a 4B model copied the backslashes too: twelve edits of one
+    session failed on ``\\"kimi\\"`` where the file has ``"kimi"``. Both texts lose the escapes together, and only
+    when the old one then stands in the file exactly once.
+    """
+    if '\\"' not in old_text or old_text in original:
+        return None
+    try:
+        # strict=False: the line breaks themselves are usually real ones.
+        old, new = (json.loads(f'"{text}"', strict=False) for text in (old_text, new_text))
+    except json.JSONDecodeError:
+        return None
+    if original.count(old) != 1:
+        return None
+    # Only the quotes were escaped, yet the new text has other escapes: a line break or a "\\n" of the code?
+    quotes_only = old_text.replace('\\"', '"') == old
+    if quotes_only and new_text.replace('\\"', '"') != new:
+        return None
+    return old, new
+
+
 def complete_call(request: ToolCallRequest, language: str) -> ToolCallRequest:
     """A network command with the reason its approval question shows, which the lite schema does not ask for."""
     arguments = request.arguments
