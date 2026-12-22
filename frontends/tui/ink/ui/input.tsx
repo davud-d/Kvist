@@ -38,6 +38,8 @@ interface Props {
   onEscapeEmpty?: () => void
   // The app reads the text and clears it (Ctrl+C with text in the box clears it).
   controlRef?: MutableRefObject<{ text: string; clear: () => void } | null>
+  // Told whether the box is untouched: nothing typed, no shell mode, no shortcuts open.
+  onEmpty?: (empty: boolean) => void
   // Drawn above the box (and its menu): the claude skin's one row for the effort and notices.
   above?: ReactNode
 }
@@ -126,7 +128,7 @@ interface Model {
   help: boolean
 }
 
-export function InputBox({ mentions = [], active, history, placeholder, mask = false, starters = null, caption, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, above }: Props) {
+export function InputBox({ mentions = [], active, history, placeholder, mask = false, starters = null, caption, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, onEmpty, above }: Props) {
   // Several keys can arrive in one stdin chunk and are handled before React
   // re-renders, so the source of truth is a ref, not the render's closure.
   const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false, help: false })
@@ -152,6 +154,8 @@ export function InputBox({ mentions = [], active, history, placeholder, mask = f
   const boxRows = visibleBoxRows(rows)
 
   const { editor, pick, shell, help } = model.current
+  const empty = !editor.text && !shell && !help
+  useEffect(() => onEmpty?.(empty), [onEmpty, empty])
   const at = !mask && !shell ? atFragment(editor.text, editor.cursor) : null
   const matches = (query: string) => {
     const items = mentions.filter((item) => item.toLowerCase().startsWith("@" + query.toLowerCase())).map((item) => item.slice(1))

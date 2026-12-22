@@ -148,19 +148,6 @@ pub fn heist_day() -> bool {
     }
 }
 
-pub fn winter() -> bool {
-    match std::env::var("KVIST_WINTER").as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
-        _ => winter_in(&chrono::Local::now()),
-    }
-}
-
-/// December to the end of February, the whole of it: the blanket is up on the first of December.
-fn winter_in(today: &impl Datelike) -> bool {
-    matches!(today.month(), 12 | 1 | 2)
-}
-
 /// One cell: the character, its colour and its background (`None`: the panel's own).
 pub type Cell = (String, Option<String>, Option<String>);
 type Frame = Vec<Vec<Cell>>;
@@ -184,7 +171,7 @@ pub struct Squirrel {
 
 pub fn squirrel() -> &'static Squirrel {
     static SQUIRREL: OnceLock<Squirrel> = OnceLock::new();
-    SQUIRREL.get_or_init(|| load(Look::from_env(), heist_day(), winter()))
+    SQUIRREL.get_or_init(|| load(Look::from_env(), heist_day(), crate::season::winter()))
 }
 
 fn load(look: Look, heist: bool, winter: bool) -> Squirrel {
@@ -463,11 +450,11 @@ mod tests {
     fn winter_runs_from_the_first_of_december_to_the_end_of_february() {
         for (month, day) in [(12, 1), (12, 31), (1, 1), (2, 28)] {
             let date = chrono::NaiveDate::from_ymd_opt(2027, month, day).unwrap();
-            assert!(winter_in(&date), "{date} is winter");
+            assert!(crate::season::winter_in(&date), "{date} is winter");
         }
         for (month, day) in [(3, 1), (11, 30), (11, 19), (7, 15)] {
             let date = chrono::NaiveDate::from_ymd_opt(2027, month, day).unwrap();
-            assert!(!winter_in(&date), "{date} is not winter");
+            assert!(!crate::season::winter_in(&date), "{date} is not winter");
         }
     }
 

@@ -33,7 +33,7 @@ editing the text or pressing Esc takes that Enter back.
   shows it: full blocks only, so the console draws it too) sits in the middle with
   the input under it. A new session comes back to it.
 - **Backdrop**: the winter pixel landscape replaces the stars from December to
-  February (`KVIST_WINTER=1/0` overrides the season). Only the snow and chimney
+  February (`KVIST_WINTER=1/0` overrides the season, `/snow` switches it and remembers). Only the snow and chimney
   smoke move. Space fits the scene to the window and pauses it when the terminal
   reports focus loss or the window is smaller than 20×8 cells. See [settings](#backdrop-settings).
 - **Effects**: the spinner changes its step every five seconds (braille dots, a block

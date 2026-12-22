@@ -39,6 +39,7 @@ use crate::protocol;
 use crate::remote::{self, Remote};
 use crate::screen::{Feed, Playing, Shown, VERSIONS_PER_PICTURE, load_image};
 use crate::screens;
+use crate::season;
 use crate::slash::{self, Enter};
 use crate::strings::{self, strings};
 use crate::term;
@@ -126,6 +127,10 @@ pub struct Agent {
 }
 
 pub struct App {
+    /// Snow falls in the forest and gathers on the cards (`/snow`, or the season).
+    pub snow: bool,
+    /// A request just threw the input down: the snow slides off it.
+    shaken: bool,
     pub grid: Grid,
     pub started: Instant,
     pub phase: Phase,
@@ -356,6 +361,8 @@ impl App {
             last_press: None,
             last_drag_scroll: now,
             clipboard: None,
+            snow: season::snow_wanted(),
+            shaken: false,
             scroll: 0,
             layout: Layout::default(),
             quit: false,
@@ -1880,6 +1887,7 @@ impl App {
         self.next_image = 1;
         self.scroll = 0;
         self.input_pos.go(1.0, now, 540, Ease::Burst);
+        self.shaken = true;
     }
 
     /// The commands this interface answers itself, never the core; false for any other.
@@ -1890,6 +1898,7 @@ impl App {
             "quit" => self.quit = true,
             "help" => self.session.note(slash::help_text()),
             "copy" => self.copy_answer(args, now),
+            "snow" => self.toggle_snow(now),
             "clear" if self.session.busy => self.notify(strings().core_busy.to_string(), true, now),
             "clear" => {
                 self.session.clear_view();
@@ -1899,6 +1908,14 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    fn toggle_snow(&mut self, now: Instant) {
+        self.snow = !self.snow;
+        match season::save_snow(self.snow) {
+            Ok(()) => self.notify(if self.snow { strings().snow_on } else { strings().snow_off }.to_string(), false, now),
+            Err(error) => self.notify(format!("{}: {error}", strings().snow_not_saved), true, now),
+        }
     }
 
     /// `/copy [N]`: the agent's latest answer (or the N-th from the end) goes to the clipboard.
@@ -2573,9 +2590,9 @@ fn run_loop(caps: Caps, fps: u32, workspace: &Path, resume: Option<&str>) -> io:
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     terminal.clear()?;
     crate::highlight::warm();
-    let worker = Worker::spawn();
-    let mut pictures = Pictures::new(Gpu::new(caps.temp_dir));
     let mut app = App::new(grid_now()?, Instant::now(), workspace);
+    let worker = Worker::spawn(app.snow);
+    let mut pictures = Pictures::new(Gpu::new(caps.temp_dir));
     match start_core(workspace, resume) {
         Ok(core) => {
             // A restart opens the session it left, drawn as after switching to it.
@@ -2614,6 +2631,11 @@ fn run_loop(caps: Caps, fps: u32, workspace: &Path, resume: Option<&str>) -> io:
             }
         }
         app.tick(now, &mut pictures);
+        worker.set_snow(app.snow);
+        pictures.set_snow(app.snow);
+        if std::mem::take(&mut app.shaken) {
+            pictures.shake(SLOT_INPUT);
+        }
         terminal.draw(|frame| app.draw(frame, now))?;
         let scene = app.scene(now, &pictures);
         pictures.show(&app.grid, &scene)?;
@@ -3240,7 +3262,7 @@ mod tests {
     fn the_arrows_choose_a_command_and_tab_completes_its_name() {
         let mut app = main_app();
         typing(&mut app, "/s");
-        assert_eq!(app.menu().len(), 4);
+        assert_eq!(app.menu().len(), 5);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.input, "/style ");
@@ -3253,7 +3275,7 @@ mod tests {
         let mut app = main_app();
         typing(&mut app, "/s");
         press(&mut app, KeyCode::Up);
-        assert_eq!(app.chosen(), 3);
+        assert_eq!(app.chosen(), 4);
         press(&mut app, KeyCode::Down);
         assert_eq!(app.chosen(), 0);
     }

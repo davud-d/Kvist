@@ -76,11 +76,15 @@ pub fn decode_photo() -> RgbImage {
     image::load_from_memory(PHOTO).expect("the bundled photograph decodes").to_rgb8()
 }
 
-pub fn build(source: &RgbImage, width: u32, height: u32, with_rise: bool) -> Canvas {
+/// `snow`: the moment of the snowfall to paint, `None` for a clear night.
+pub fn build(source: &RgbImage, width: u32, height: u32, with_rise: bool, snow: Option<f32>) -> Canvas {
     // Let the terminal scale the textures instead of rebuilding full-window blurs 24 times a second.
     let scale = (960.0 / width as f32).min(540.0 / height as f32).min(1.0);
-    let photo = cover(source, (width as f32 * scale).round().max(1.0) as u32,
+    let mut photo = cover(source, (width as f32 * scale).round().max(1.0) as u32,
         (height as f32 * scale).round().max(1.0) as u32);
+    if let Some(seconds) = snow {
+        crate::snow::fall(&mut photo, seconds);
+    }
     let sharp = vignette(&photo);
     // Frosted textures have no fine detail; keeping them small avoids five redundant upscales per frame.
     let soft = imageops::resize(&sharp, (sharp.width() / 4).max(1), (sharp.height() / 4).max(1), FilterType::Triangle);

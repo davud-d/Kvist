@@ -12,6 +12,8 @@ mod core;
 #[path = "../../glass/src/farewell.rs"]
 mod farewell;
 // Glass's slash-command list, used as it is: what the core serves, the plugins, the arrows and Enter.
+#[path = "../../glass/src/season.rs"]
+mod season;
 #[path = "../../glass/src/slash.rs"]
 mod slash;
 #[path = "../../glass/src/mentions.rs"]

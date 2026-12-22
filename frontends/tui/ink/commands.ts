@@ -56,6 +56,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   { name: "full-reset", route: "core", hint: "Erase every saved provider and key" },
   { name: "copy", route: "local", hint: "Copy the last answer to the clipboard (/copy N for older)" },
   { name: "tui", route: "local", hint: "Choose the terminal interface" },
+  { name: "snow", route: "local", hint: "Snow on the empty screen: on or off (falls by itself in winter)" },
   { name: "machines", route: "core", hint: "Saved machines: add one, choose where to work, open a session on another" },
   { name: "remote", route: "core", hint: "Work on a server over ssh: /remote user@host /folder, or /remote off" },
   { name: "debug", route: "local", hint: "Show or hide debug events" },

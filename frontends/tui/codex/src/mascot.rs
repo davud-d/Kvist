@@ -4,7 +4,7 @@
 // skin's habits:
 //
 // - it greets with six frames at two a second and stays on the last one;
-// - from January to February it then sits in a plaid blanket with a mug and
+// - from December to February it then sits in a plaid blanket with a mug and
 //   keeps going (130 ms a frame); KVIST_WINTER=1/0 forces it on or off;
 // - on 19 November it wears a bandit mask and holds up a car key, and the
 //   header says so with five wanted stars; KVIST_HEIST=1/0 forces it;
@@ -69,7 +69,7 @@ fn winter() -> bool {
     match std::env::var("KVIST_WINTER").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => matches!(chrono::Local::now().month(), 1 | 2),
+        _ => matches!(chrono::Local::now().month(), 12 | 1 | 2),
     }
 }
 

@@ -73,6 +73,11 @@ checkout's build, and passes its own core in `KVIST_CORE_CMD`. Run directly,
   needs ffmpeg: `KVIST_FFMPEG`, then PATH, then the release installer's
   `~/.local/share/kvist/ffmpeg/ffmpeg`. Without it, a still backdrop remains
   and a notice explains why. The clip is embedded in the Rust binary.
+- From December to February it snows in the forest: the flakes fall in the backdrop, so
+  behind the glass they are blurred and never cross the text. What has fallen gathers on
+  the upper edge of the cards for about four minutes; sending a request shakes it off the
+  input. `/snow` turns it off and on and is remembered in `~/.kvist/snow`, shared with the
+  other interfaces; `KVIST_WINTER=1/0` overrides the season.
 - Language follows `KVIST_LANG`, then `LC_ALL` / `LANG` (`ru` or English).
 
 ## Keys and mouse

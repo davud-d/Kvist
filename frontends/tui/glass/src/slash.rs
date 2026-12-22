@@ -25,7 +25,7 @@ const fn command(name: &'static str, en: &'static str, ru: &'static str) -> Comm
     Command { name, en, ru, needs_argument: false }
 }
 
-pub const COMMANDS: [Command; 44] = [
+pub const COMMANDS: [Command; 45] = [
     command("help", "Show the commands", "Показать команды"),
     command("new", "Start a new session (the current one is kept)", "Начать новую сессию (текущая сохранится)"),
     command("session", "Pick a session, or /session <name> to switch", "Выбрать сессию или /session <имя>"),
@@ -75,12 +75,13 @@ pub const COMMANDS: [Command; 44] = [
     command("copy", "Copy the last answer to the clipboard (/copy N for older)", "Скопировать последний ответ (/copy N — более старый)"),
     command("clear", "Clear the conversation on screen", "Очистить разговор на экране"),
     command("tui", "Choose the terminal interface", "Выбрать терминальный интерфейс"),
+    command("snow", "Snow: on or off (falls by itself in winter)", "Снег: включить или выключить (зимой идёт сам)"),
     command("quit", "Exit (also /exit, /bye)", "Выйти (также /exit, /bye)"),
 ];
 
 /// The commands this interface answers itself (or the core expands as an ordinary request): they are
 /// offered whatever the manifest lists, since this core's command table carries none of them.
-const LOCAL: [&str; 6] = ["help", "website", "copy", "clear", "tui", "quit"];
+const LOCAL: [&str; 7] = ["help", "website", "copy", "clear", "tui", "snow", "quit"];
 
 /// What `/help` prints: every command and what it does, as Markdown.
 pub fn help_text() -> String {
@@ -227,7 +228,7 @@ mod tests {
     #[test]
     fn a_bare_slash_offers_every_command_and_typing_narrows_the_list() {
         assert_eq!(names("/").len(), COMMANDS.len());
-        assert_eq!(names("/s"), ["session", "style", "settings-api", "strime"]);
+        assert_eq!(names("/s"), ["session", "style", "settings-api", "strime", "snow"]);
         assert_eq!(names("/SE"), ["session", "settings-api"]);
         assert!(names("/zzz").is_empty());
         assert!(names("/m").contains(&"mode"), "/mode is a core command and belongs in the list");

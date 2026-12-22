@@ -17,6 +17,7 @@ use crate::backdrop::{self, Canvas, Glass, LEVELS, WebFrame};
 use crate::kitty::{Gpu, Placement, Z_BACKDROP, Z_CARD, Z_DIALOG, Z_THUMB, Z_TOP, Z_WATER};
 use crate::layout::Grid;
 use crate::math;
+use crate::snow;
 use crate::view::FormulaSpot;
 use crate::theme::{GLASS_TINT, SHELL_TINT};
 use crate::video::{self, Video};
@@ -53,17 +54,20 @@ pub struct Worker {
     requests: Sender<(u32, u32)>,
     pub results: Receiver<Arc<Canvas>>,
     pub errors: Receiver<String>,
+    snowing: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Worker {
-    pub fn spawn() -> Self {
+    pub fn spawn(snowing: bool) -> Self {
         let (requests, inbox) = mpsc::channel::<(u32, u32)>();
         let (outbox, results) = mpsc::sync_channel(1);
         let (errors_out, errors) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let snowing = Arc::new(AtomicBool::new(snowing));
+        let falls = snowing.clone();
         let thread = thread::spawn(move || {
             let mut video = match Video::start() {
                 Ok(video) => Some(video),
@@ -78,6 +82,8 @@ impl Worker {
             let mut dirty = false;
             let mut rise_until = Instant::now();
             let mut due = Instant::now();
+            let started = Instant::now();
+            let mut snowed = false;
             while !stopped.load(Ordering::Relaxed) {
                 match inbox.recv_timeout(due.saturating_duration_since(Instant::now())) {
                     Ok(newer) => { size = newer; dirty = true; }
@@ -99,12 +105,16 @@ impl Worker {
                         }
                     }
                 }
+                // A falling flake is a new picture every frame, over a still photograph too; so is the first clear one.
+                let snow = falls.load(Ordering::Relaxed);
+                dirty |= snow || snowed;
                 if !dirty || size.0 == 0 || size.1 == 0 { continue; }
-                let canvas = backdrop::build(&photo, size.0, size.1, first);
+                let canvas = backdrop::build(&photo, size.0, size.1, first, snow.then(|| started.elapsed().as_secs_f32()));
                 match outbox.try_send(Arc::new(canvas)) {
                     Ok(()) => {
                         if first { rise_until = Instant::now() + Duration::from_millis(800); }
                         first = false;
+                        snowed = snow;
                         dirty = false;
                     }
                     Err(mpsc::TrySendError::Full(_)) => {}
@@ -112,7 +122,11 @@ impl Worker {
                 }
             }
         });
-        Worker { requests, results, errors, stop, thread: Some(thread) }
+        Worker { requests, results, errors, snowing, stop, thread: Some(thread) }
+    }
+
+    pub fn set_snow(&self, on: bool) {
+        self.snowing.store(on, Ordering::Relaxed);
     }
 
     pub fn request(&self, width: u32, height: u32) -> io::Result<()> {
@@ -225,6 +239,8 @@ struct WebIds {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct CardKey {
     style: CardStyle,
+    /// Drawn with the snow lying on it, so the picture is taller than the card.
+    snowy: bool,
     rect: (u16, u16, u16, u16),
 }
 
@@ -235,6 +251,8 @@ type FormulaKey = (String, u16, u16, u32, bool);
 
 pub struct Pictures {
     pub gpu: Gpu,
+    /// Since when snow has been lying on each card; `None` while it does not snow.
+    drifts: Option<HashMap<u32, Instant>>,
     canvas: Option<Arc<Canvas>>,
     web: Option<Arc<WebFrame>>,
     backdrop: Option<BackdropIds>,
@@ -259,6 +277,7 @@ impl Pictures {
     pub fn new(gpu: Gpu) -> Self {
         Pictures {
             gpu,
+            drifts: None,
             canvas: None,
             web: None,
             backdrop: None,
@@ -272,6 +291,19 @@ impl Pictures {
             formulas: HashMap::new(),
             formula_slots: 0,
             frame: 0,
+        }
+    }
+
+    pub fn set_snow(&mut self, on: bool) {
+        if on != self.drifts.is_some() {
+            self.drifts = on.then(HashMap::new);
+        }
+    }
+
+    /// The card moved with a start: what lay on it is off, and gathers anew.
+    pub fn shake(&mut self, slot: u32) {
+        if let Some(drifts) = &mut self.drifts {
+            drifts.remove(&slot);
         }
     }
 
@@ -357,6 +389,9 @@ impl Pictures {
 
         for slot in CARD_SLOTS {
             let spec = scene.cards.iter().find(|c| c.slot == slot);
+            if spec.is_none() {
+                self.shake(slot);
+            }
             let placement = match spec {
                 Some(spec) => self.card_placement(&canvas, grid, spec)?,
                 None => None,
@@ -419,7 +454,8 @@ impl Pictures {
         if spec.rect.width == 0 || spec.rect.height == 0 {
             return Ok(None);
         }
-        let key = CardKey { style: spec.style, rect: (spec.rect.x, spec.rect.y, spec.rect.width, spec.rect.height) };
+        let snowy = self.drifts.is_some() && matches!(spec.style, CardStyle::Side | CardStyle::Input | CardStyle::Shell);
+        let key = CardKey { style: spec.style, snowy, rect: (spec.rect.x, spec.rect.y, spec.rect.width, spec.rect.height) };
         let (x, y, w, h) = grid.px(spec.rect);
         let image = match self.cards.get_mut(&key) {
             Some(entry) => {
@@ -434,14 +470,20 @@ impl Pictures {
                     _ => &canvas.frost,
                 };
                 let scale = (source.width() as f32 / canvas.width as f32, source.height() as f32 / canvas.height as f32);
-                let card = backdrop::card(source, x as i64, y as i64, w as u32, h as u32, &glass(spec.style, grid.ch), scale);
-                let id = self.gpu.upload_rgba(w as u32, h as u32, card.as_raw())?;
+                let glass = glass(spec.style, grid.ch);
+                let mut card = backdrop::card(source, x as i64, y as i64, w as u32, h as u32, &glass, scale);
+                if let Some(drifts) = self.drifts.as_mut().filter(|_| snowy) {
+                    let age = drifts.entry(spec.slot).or_insert_with(Instant::now).elapsed();
+                    card = snow::cover(&card, grid.ch, glass.radius, age.as_secs_f32());
+                }
+                let id = self.gpu.upload_rgba(card.width(), card.height(), card.as_raw())?;
                 self.cards.insert(key, (id, self.frame));
                 id
             }
         };
         let z = if matches!(spec.style, CardStyle::Dialog | CardStyle::Menu(_)) { Z_DIALOG } else { Z_CARD };
-        Ok(clipped(image, x + spec.dx, y + spec.dy, w, h, grid, z))
+        let room = if snowy { snow::drift_room(grid.ch) as f32 } else { 0.0 };
+        Ok(clipped(image, x + spec.dx, y + spec.dy - room, w, h + room, grid, z))
     }
 
     /// The pool over the cells it covers; drawn again only when it changed.
@@ -642,7 +684,7 @@ mod tests {
     #[test]
     #[ignore = "requires ffmpeg; exercises video resize and worker shutdown"]
     fn video_worker_resizes_and_stops() {
-        let worker = Worker::spawn();
+        let worker = Worker::spawn(false);
         worker.request(100, 80).unwrap();
         assert_eq!(worker.results.recv_timeout(Duration::from_secs(3)).unwrap().width, 100);
         worker.request(1920, 1080).unwrap();
@@ -675,13 +717,13 @@ mod tests {
             }],
             thumb: None, attachments: Vec::new(), popup: None, water: None, formulas: Vec::new(), formulas_dim: false,
         };
-        pictures.accept(Arc::new(backdrop::build(&source, 100, 80, false)));
+        pictures.accept(Arc::new(backdrop::build(&source, 100, 80, false, None)));
         pictures.show(&grid, &scene).unwrap();
         assert_eq!(pictures.backdrop.as_ref().unwrap().len(), 1, "upload only the visible blur level");
         let old_backdrop = pictures.backdrop.as_ref().unwrap()[&Backdrop::Sharp];
         let old_card = pictures.cards.values().next().unwrap().0;
         pictures.gpu.flush(&mut Vec::new()).unwrap();
-        pictures.accept(Arc::new(backdrop::build(&source, 100, 80, false)));
+        pictures.accept(Arc::new(backdrop::build(&source, 100, 80, false, None)));
         pictures.show(&grid, &scene).unwrap();
         let mut output = Vec::new();
         pictures.gpu.flush(&mut output).unwrap();

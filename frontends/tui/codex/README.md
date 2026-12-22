@@ -28,7 +28,7 @@ Where Codex keeps its pet, in the lower right corner over the input, sits the Cl
 skin's squirrel, with the skin's habits:
 
 - it greets with six frames and stays on the last one;
-- from January to February it sits in a plaid blanket with a mug and keeps going;
+- from December to February it sits in a plaid blanket with a mug and keeps going;
 - on 19 November it wears a bandit mask, and the header shows five stars and a line;
 - after two minutes without a key it sits and thinks aloud in a bubble above itself.
 

@@ -1121,6 +1121,18 @@ impl App {
         self.winter.set_mode_at(next, Some(now));
     }
 
+    /// `/snow`: the snowy landscape or the stars, kept for the next launches (Shift+Tab switches only this one).
+    fn toggle_snow(&mut self, now: Instant) {
+        use crate::winter::Mode;
+        let on = !matches!(self.winter.mode, Mode::Animated | Mode::Static);
+        self.background_restore = None;
+        self.winter.set_mode_at(if on { Mode::Animated } else { Mode::Stars }, Some(now));
+        match crate::season::save_snow(on) {
+            Ok(()) => self.notify(if on { strings().snow_on } else { strings().snow_off }.to_string(), now),
+            Err(error) => self.toast(format!("{}: {error}", strings().snow_not_saved), true, now),
+        }
+    }
+
     /// Shift+↑ / Shift+↓: one reasoning-effort level up or down (the core's `effort` command). The new
     /// level shows at once, so quick presses add up; the core's answer confirms or corrects it.
     fn step_effort(&mut self, up: bool, now: Instant) {
@@ -1395,6 +1407,10 @@ impl App {
             "help" => {
                 self.session.items.push(Item::Said { text: slash::help_text(), stream: None, tone: crate::state::Tone::Muted });
                 self.session.revision += 1;
+                true
+            }
+            "snow" => {
+                self.toggle_snow(now);
                 true
             }
             "copy" => {

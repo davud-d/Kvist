@@ -1,5 +1,5 @@
 // The squirrel of the welcome block, as cells of text: the frame it ends its greeting on, printed once into the
-// scrollback. In winter (January and February) it is the one in a plaid blanket, on the heist day the one with
+// scrollback. In winter (December to the end of February) it is the one in a plaid blanket, on the heist day the one with
 // the loot; the frames are made by make_mascot_frames.py. A cell without a background lets the terminal's own
 // show through.
 import { Box, Text } from "ink"

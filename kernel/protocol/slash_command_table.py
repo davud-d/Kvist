@@ -156,6 +156,7 @@ def slash_commands_context() -> str:
         rows.extend([
             "- /copy: Copy the last answer to the clipboard",
             "- /debug: Show or hide debug events",
+            "- /snow: Turn the snow on the empty screen on or off (it falls by itself in winter)",
             "- /clear: Clear the screen",
             "- /machines: Saved machines over ssh: add one (a key, or a password used once), pick the main one and a folder, open a session on another",
             "- /remote: Work on a server over ssh (/remote user@host /folder, /remote off comes back)",

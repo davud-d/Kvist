@@ -17,11 +17,13 @@ export interface ScreenProps {
   russian: boolean
   // The transcript, live part included.
   children: ReactNode
+  // Lies under the transcript, filling the same window.
+  behind?: ReactNode
   // Pinned under the transcript: the input box or a dialog, with the footer.
   bottom: ReactNode
 }
 
-export function ClaudeScreen({ pointer, followKey, russian, children, bottom }: ScreenProps) {
+export function ClaudeScreen({ pointer, followKey, russian, children, behind, bottom }: ScreenProps) {
   const { rows } = useWindowSize()
   const viewport = useRef<DOMElement>(null)
   const content = useRef<DOMElement>(null)
@@ -57,6 +59,7 @@ export function ClaudeScreen({ pointer, followKey, russian, children, bottom }: 
       {/* Stacked from the bottom: a short transcript sits at the top above the spacer, a tall one ends at the
           bottom edge and overflows upward, so following the newest row needs no measurement. */}
       <Box ref={viewport} flexGrow={1} flexDirection="column-reverse" overflow="hidden">
+        {behind}
         <Box flexGrow={1} />
         <Box ref={content} flexDirection="column" flexShrink={0} marginBottom={-shown}>
           {children}

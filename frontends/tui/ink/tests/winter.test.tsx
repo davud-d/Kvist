@@ -11,12 +11,12 @@ import { isWinter } from "../ui/skins/claude-code/winter.js"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
 
-test("it is winter in January and February, in any year, and in no other month", () => {
+test("it is winter from December to the end of February, in any year, and in no other month", () => {
   assert.equal(isWinter(new Date(2027, 0, 1), {}), true)
   assert.equal(isWinter(new Date(2028, 1, 29, 23, 59), {}), true)
-  assert.equal(isWinter(new Date(2026, 11, 31), {}), false)
+  assert.equal(isWinter(new Date(2026, 11, 1), {}), true)
   assert.equal(isWinter(new Date(2027, 2, 1), {}), false)
-  assert.equal(isWinter(new Date(2026, 10, 8), {}), false)
+  assert.equal(isWinter(new Date(2026, 10, 30), {}), false)
 })
 
 test("KVIST_WINTER=1 shows it in any month", () => {

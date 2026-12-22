@@ -287,7 +287,7 @@ impl Winter {
         let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
         let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter()
             .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()));
-        let mode = Mode::pick(choice.as_deref(), crate::mascot::winter(), &term);
+        let mode = Mode::pick(choice.as_deref(), crate::season::snow_wanted(), &term);
         let look = Look::pick(palette.depth, &term, glyph.as_deref(), no_color, locale.as_deref());
         Self::with_native(mode, look, native_supported())
     }

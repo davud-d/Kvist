@@ -1,4 +1,4 @@
-import { Box, Static, Text, useApp, useInput } from "ink"
+import { Box, Static, Text, useApp, useInput, useStdout } from "ink"
 import { writeFileSync } from "node:fs"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 
@@ -21,6 +21,9 @@ import { Pager, transcriptLines } from "./skins/claude-code/pager.js"
 import { useWindowSize } from "./window-size.js"
 import { ViewContext } from "./context.js"
 import { NoticeBar, InputBox } from "./input.js"
+import { saveSnow, snowWanted } from "../snow-choice.js"
+import { Snow } from "./snow.js"
+import { welcomeSize } from "./skins/claude-code/mascot.js"
 import { relaunchOf, remoteNotice, restartOf } from "../remote.js"
 import { JobStrip, ScreenLine } from "./jobs.js"
 import { ItemView } from "./skins/kvist/items.js"
@@ -54,6 +57,12 @@ const NOTICE_MS = 8000
 // Two Esc presses this close ask for the undo list.
 const DOUBLE_ESC_MS = 1500
 const SWITCH_CODE = 64
+// A window lower than this has no room for snow.
+const SNOW_MIN_ROWS = 16
+// Rows left to the welcome of the Ink skin, and the spare ones that keep the live region under the window's height
+// (at that height Ink clears the whole screen on every frame, see commands.ts).
+const INK_WELCOME_ROWS = 3
+const SPARE_ROWS = 2
 
 // Build is the only mode there is; the label is here so the line already has
 // the shape it will keep when a second one exists.
@@ -108,6 +117,11 @@ const helpText = () => [
 export function App(props: AppProps) {
   const { exit } = useApp()
   const { columns, rows } = useWindowSize()
+  const { stdout } = useStdout()
+  // `/snow` and the season; the box is told apart from the feed, since typing hides the snow and an erased line brings it back.
+  const [snowOn, setSnowOn] = useState(() => snowWanted())
+  const [boxEmpty, setBoxEmpty] = useState(true)
+  const [leaving, setLeaving] = useState(false)
   // Only the full screen redraws what it has shown; the inline skins print each item once.
   const [state, dispatch] = useReducer(reduce, undefined, () => initialState(initialEffort(), props.skin === "claude", !props.pointer))
   const [mentions, setMentions] = useState<string[]>([])
@@ -239,6 +253,8 @@ export function App(props: AppProps) {
   }, [props, note])
 
   const quit = useCallback(async () => {
+    // The last frame stays in the scrollback: it must not keep an empty sky.
+    setLeaving(true)
     await core.current?.stop()
     exit()
   }, [exit])
@@ -294,6 +310,16 @@ export function App(props: AppProps) {
         return props.skin === "claude" ? dispatch({ type: "restore", events: [], banner: true }) : dispatch({ type: "clear" })
       case "debug":
         return dispatch({ type: "toggle_debug" })
+      case "snow": {
+        const on = !snowWanted()
+        try {
+          saveSnow(on)
+        } catch (error) {
+          return note(`Could not save the choice: ${error instanceof Error ? error.message : String(error)}`, "error")
+        }
+        setSnowOn(on)
+        return note(on ? "Snow is on: it falls while the screen is empty (/clear or /new)." : "Snow is off. /snow brings it back.")
+      }
       case "copy": {
         const fromEnd = Math.max(1, Number.parseInt(args[0] ?? "1", 10) || 1)
         const text = answerFromEnd(stateRef.current.items, fromEnd)
@@ -544,6 +570,14 @@ export function App(props: AppProps) {
   // While the transcript is open the scrollback is not touched: what arrives meanwhile is printed after it closes.
   if (!pager) shown.current = welcomed ? settled : []
 
+  // Snow falls while there is nothing to read: only the welcome on the screen and nothing asked.
+  const untouched = claude ? entries.every((entry) => "item" in entry && entry.item.kind === "banner") : state.items.every((item) => item.kind === "banner")
+  const waiting = idle && state.closed === null && state.observer === null && state.remote === null && !pager && !leaving
+  const sky = snowOn && untouched && waiting && stdout.isTTY === true && rows >= SNOW_MIN_ROWS
+  const snow = sky && boxEmpty ? <Snow hint="/snow to turn off" /> : null
+  // Inline, the sky keeps its room while a line is typed, so the input does not jump; the first message takes it away.
+  const skyRows = sky ? rows - (claude ? welcomeSize().rows : INK_WELCOME_ROWS) - SPARE_ROWS : 0
+
   if (claude) {
     const runningJobs = state.jobs.filter((job) => job.status === "running").length
     const mode = wantedMode ?? modeOf(state.info)
@@ -580,6 +614,7 @@ export function App(props: AppProps) {
         workspace={props.workspace}
         russian={russian}
         controlRef={inputBox}
+        onEmpty={setBoxEmpty}
         recallQueued={() => {
           const last = queued.at(-1)
           if (last === undefined) return null
@@ -615,6 +650,7 @@ export function App(props: AppProps) {
                 pointer={props.pointer}
                 followKey={followKey}
                 russian={russian}
+                behind={snow}
                 bottom={
                   <>
                     <ClaudeLiveBottom state={state} queued={queued} effort={state.effort} paused={state.taskState === "pause_requested"} />
@@ -648,11 +684,12 @@ export function App(props: AppProps) {
           {pager ? (
             <Pager lines={pager} russian={russian} columns={columns} rows={rows} onClose={() => setPager(null)} />
           ) : (
-            <>
+            <Box flexDirection="column" minHeight={skyRows}>
+              {sky ? <Box flexGrow={1}>{snow}</Box> : null}
               {live}
               <ScreenLine screen={state.screen} russian={russian} />
               {claudeInput}
-            </>
+            </Box>
           )}
         </WidthContext.Provider>
       </ViewContext.Provider>
@@ -683,6 +720,7 @@ export function App(props: AppProps) {
       placeholder={state.command ? `running /${state.command}…` : state.running ? "working…" : "Ask Kvist, or / for commands"}
       starters={historyRead && history.length === 0 && !state.items.some((item) => item.kind === "user") ? props.starters : null}
       caption={caption}
+      onEmpty={setBoxEmpty}
       onSubmit={submit}
     />
   )
@@ -696,10 +734,13 @@ export function App(props: AppProps) {
           </Box>
         )}
       </Static>
-      <Live state={state} />
-      {jobs}
-      {input}
-      <Footer running={state.running} armed={armed} usage={state.usage} version={state.info.kvistVersion} />
+      <Box flexDirection="column" minHeight={skyRows}>
+        {sky ? <Box flexGrow={1}>{snow}</Box> : null}
+        <Live state={state} />
+        {jobs}
+        {input}
+        <Footer running={state.running} armed={armed} usage={state.usage} version={state.info.kvistVersion} />
+      </Box>
     </ViewContext.Provider>
   )
 }

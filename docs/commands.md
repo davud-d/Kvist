@@ -54,6 +54,7 @@ Type `/` to see the list your interface has. Some interfaces offer the same thro
 | Command | What it does |
 | --- | --- |
 | `/tui` | Choose the terminal interface |
+| `/snow` | Snow on or off, for all interfaces that have it (Ink, Claude-style, Classic, Space). From December to February it falls by itself |
 | `/machines`, `/remote` | Work on another machine over ssh |
 | `/neighbors` | Other Kvist sessions working in this folder now |
 | `/doctor` | Check the installation, provider, keys and settings |

@@ -9,7 +9,7 @@ import { MASCOT_OCTANTS, MASCOT_QUADRANTS } from "../ui/skins/claude-code/mascot
 const MASCOT_FRAMES = MASCOT_QUADRANTS
 import { MASCOT_COLUMNS, MASCOT_ROWS, Mascot, MascotFrame, mascotGlyphs, runsOf, welcomeFrame } from "../ui/skins/claude-code/mascot.js"
 
-// These tests are about the greeting, which in January and February goes on into the winter loop.
+// These tests are about the greeting, which from December to February goes on into the winter loop.
 process.env.KVIST_WINTER = "0"
 
 const plain = (text: string | undefined) => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "")
