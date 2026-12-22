@@ -45,6 +45,7 @@ from kernel.protocol.frontend_protocol import (
     is_cancel_message,
     is_helper_stop_message,
     is_pause_message,
+    is_undo_remembered_message,
 )
 from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.config.user_config import get_saved_provider_or_none
@@ -72,6 +73,9 @@ def _read_responses(session: EventSession, in_reader) -> None:
                 continue
             if is_helper_stop_message(data):
                 session.stop_helper(data["agent_id"])
+                continue
+            if is_undo_remembered_message(data):
+                session.undo_remembered(data["line_id"])
                 continue
             response = InputResponse.from_dict(data)
             session.respond(
@@ -361,6 +365,9 @@ def _read_multi(
                 continue
             if data is not None and is_helper_stop_message(data):
                 session.stop_helper(data["agent_id"])
+                continue
+            if data is not None and is_undo_remembered_message(data):
+                session.undo_remembered(data["line_id"])
                 continue
             if data is not None and "request_id" in data:
                 response = InputResponse.from_dict(data)

@@ -334,6 +334,7 @@ def _feedback(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
 def _record_answer(agent: Any, question: str, answer: str) -> None:
     """The person's words go on the user channel (task follow-ups), never only into tool output."""
     agent._state.task_updates.append(f"Answer to your question «{question}»: {answer}")
+    agent.hear(answer, before=question)
 
 
 _HANDLERS = {

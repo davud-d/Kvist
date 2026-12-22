@@ -263,7 +263,7 @@ def _process_batch(store: MemoryStore, session: str, batch: list[Event], last_se
 
 def parse_recap(reply: str, batch: list[Event], store: MemoryStore, session: str) -> tuple[NewRecord | None, str]:
     """The session's updated recap, or None with the reason it was dropped ("" when the model gave none)."""
-    payload = json.loads(_unfenced(reply))
+    payload = json.loads(unfenced(reply))
     recap = payload.get("recap") if isinstance(payload, dict) else None
     if not recap:
         return None, ""
@@ -281,7 +281,7 @@ def parse_recap(reply: str, batch: list[Event], store: MemoryStore, session: str
         return None, str(error)
 
 
-def _unfenced(reply: str) -> str:
+def unfenced(reply: str) -> str:
     text = reply.strip()
     fenced = _FENCE_RE.match(text)
     return fenced.group(1) if fenced else text
@@ -289,7 +289,7 @@ def _unfenced(reply: str) -> str:
 
 def _candidate_items(reply: str) -> list[Any]:
     try:
-        payload = json.loads(_unfenced(reply))
+        payload = json.loads(unfenced(reply))
     except json.JSONDecodeError:
         raise MemoryValidationError("the memory model did not answer with JSON; nothing from this batch was "
                                     "stored and it will be read again next time") from None

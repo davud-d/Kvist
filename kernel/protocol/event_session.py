@@ -299,6 +299,13 @@ class EventSession:
         except (ValueError, RuntimeError) as error:
             self._channel.emit(ErrorEvent(str(error)))
 
+    def undo_remembered(self, line_id: str) -> None:
+        """The person took back a line Kvist had just remembered; a line already gone is reported."""
+        try:
+            self._agent.undo_remembered(line_id)
+        except ValueError as error:
+            self._channel.emit(ErrorEvent(str(error)))
+
     def close(self, timeout: float = 5.0) -> None:
         self._channel.close()
         worker = self._worker

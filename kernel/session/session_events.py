@@ -762,9 +762,10 @@ class SessionJournal:
 
 
 def _outlives_turn(payload: dict[str, Any]) -> bool:
-    """Whether an event belongs to the conversation even with no turn open: a helper goes on after the answer."""
+    """Whether an event belongs to the conversation even with no turn open: a helper goes on after the answer,
+    and a short answer is over before the message it answers has been read for the person's page."""
     return (
-        payload["type"] == "helper"
+        payload["type"] in ("helper", "remembered")
         or (payload["type"] == "usage" and ("agent_id" in payload or "side" in payload))
         or payload["type"] == "compaction"
     )
@@ -943,6 +944,10 @@ class JournalingUI:
     def print_neighbor_note(self, title: str, run: str, text: str, late: bool) -> None:
         self._events.print_neighbor_note(title, run, text, late)
         self._forward("print_neighbor_note", title, run, text, late)
+
+    def print_remembered(self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str) -> None:
+        self._events.print_remembered(line_id, state, text, quote, everywhere, message)
+        self._forward("print_remembered", line_id, state, text, quote, everywhere, message)
 
     def print_usage(self, usage: dict) -> None:
         self._events.print_usage(usage)

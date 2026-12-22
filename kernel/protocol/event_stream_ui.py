@@ -68,6 +68,7 @@ from kernel.protocol.frontend_protocol import (
     StreamStartEvent,
     ContextEvent,
     UsageEvent,
+    RememberedEvent,
 )
 from kernel.sandbox.redaction import GrowingTextRedaction, redact_text, redact_value, shown_text
 
@@ -410,6 +411,11 @@ class EventStreamUI:
 
     def print_neighbor_note(self, title: str, run: str, text: str, late: bool) -> None:
         self._channel.emit(NeighborNoteEvent(redact_text(title), run, redact_text(text), late))
+
+    def print_remembered(self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str) -> None:
+        self._channel.emit(
+            RememberedEvent(line_id, state, redact_text(text), redact_text(quote), everywhere, redact_text(message))
+        )
 
     def _flush_output(self) -> None:
         with self._output_lock:

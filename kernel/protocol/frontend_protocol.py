@@ -1174,6 +1174,28 @@ class NeighborNoteEvent:
 
 
 @dataclass(slots=True)
+class RememberedEvent:
+    """A line Kvist put on the person's page "how this person works" because they just said it, or took off it.
+
+    ``state``: ``kept``, ``changed`` (it replaced an earlier line) or ``undone``. ``message`` is the whole thing to
+    show, in the person's language; ``quote`` is their own words it rests on. Untrusted plain text. The line can be
+    taken back with ``{"type": "undo_remembered", "line_id"}``, during a turn too.
+    """
+
+    line_id: str
+    state: str
+    text: str
+    quote: str
+    everywhere: bool
+    message: str
+    type: ClassVar[str] = "remembered"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "line_id": self.line_id, "state": self.state, "text": self.text,
+                "quote": self.quote, "everywhere": self.everywhere, "message": self.message}
+
+
+@dataclass(slots=True)
 class WakeEvent:
     """The core starts a turn nobody typed: helpers or jobs left running ended.
 
@@ -1399,6 +1421,8 @@ CANCEL_MESSAGE_TYPE = "cancel"
 # next safe point, and stop one helper agent ({"type": "helper_stop", "agent_id"}).
 PAUSE_MESSAGE_TYPE = "pause"
 HELPER_STOP_MESSAGE_TYPE = "helper_stop"
+# Take back a line Kvist has just remembered ({"type": "undo_remembered", "line_id"}).
+UNDO_REMEMBERED_MESSAGE_TYPE = "undo_remembered"
 
 
 def is_cancel_message(d: dict) -> bool:
@@ -1411,6 +1435,10 @@ def is_pause_message(d: dict) -> bool:
 
 def is_helper_stop_message(d: dict) -> bool:
     return d.get("type") == HELPER_STOP_MESSAGE_TYPE and isinstance(d.get("agent_id"), str)
+
+
+def is_undo_remembered_message(d: dict) -> bool:
+    return d.get("type") == UNDO_REMEMBERED_MESSAGE_TYPE and isinstance(d.get("line_id"), str)
 
 
 # --- Channel -----------------------------------------------------------------

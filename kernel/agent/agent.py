@@ -54,6 +54,8 @@ from kernel.agent.scheduled_run import run_scheduled
 from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
+from kernel.memory.page import Line
+from kernel.memory.told import Heard, Listener, message_of
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
 from kernel.context.git_facts import GitFacts
 from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
@@ -349,6 +351,10 @@ class LocalAgent:
             AutoProcessor(executor.workspace, lambda: memory_model(self), lambda message: self._ui.debug_print(message))
             if self.config.memory_auto_processing and not self.is_helper
             else None
+        )
+        self._listener = Listener(
+            executor.workspace, lambda: memory_model(self), self._tell_remembered,
+            lambda message: self._ui.debug_print(message),
         )
         # Only interactive frontends can show "restart"; headless runs must not swap the binary.
         if self.config.end_session_enabled and not self.is_helper:
@@ -974,6 +980,7 @@ class LocalAgent:
                 except PluginError as error:
                     self._ui.print_final(str(error), [], outcome="incomplete")
                     return str(error)
+            self.hear(language_text or "", self._last_answer())
             if active_task:
                 return self._resume_turn(user_goal, attachments, language_text)
             return self._run_turn(user_goal, routed_role, attachments, language_text=language_text)
@@ -981,6 +988,23 @@ class LocalAgent:
             self._compact_after_turn()
             self._journal.end_turn()
             self._announce_turn_finished()
+
+    def hear(self, words: str, before: str = "") -> None:
+        """Read what the person typed for how they want the work done, beside the turn; ``before`` is what it answers."""
+        if self.is_helper or not self.config.memory_auto_processing:
+            return
+        self._listener.hear(Heard(words, self.current_session, before))
+
+    def undo_remembered(self, line_id: str) -> None:
+        self._listener.undo(line_id)
+
+    def _tell_remembered(self, line: Line, state: str) -> None:
+        message = message_of(line, state, self._state.response_language == "ru")
+        self._ui.print_remembered(line.id, state, line.text, line.quote, line.everywhere, message)
+
+    def _last_answer(self) -> str:
+        history = getattr(self, "_session_history", None) or []
+        return str(history[-1].get("result", "")) if history and isinstance(history[-1], dict) else ""
 
     def _compact_after_turn(self) -> None:
         """A /compact the run ended before reaching is carried out now, so the next turn replays the smaller conversation."""
