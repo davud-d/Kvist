@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ def legacy_notes_path(workspace: Path) -> Path:
     return Path(workspace) / ".kvist" / "memory" / "notes.json"
 
 
-def import_legacy_notes(db: sqlite3.Connection, workspace: Path) -> int:
+def import_legacy_notes(db: sqlite3.Connection, workspace: Path, *, before_commit: Callable[[], None]) -> int:
     path = legacy_notes_path(workspace)
     if not path.exists():
         return 0
@@ -42,6 +43,7 @@ def import_legacy_notes(db: sqlite3.Connection, workspace: Path) -> int:
         notes = _read_notes(path, Path(workspace))
         for note in notes:
             _insert(db, note)
+        before_commit()
         db.execute("COMMIT")
     except BaseException:
         db.execute("ROLLBACK")

@@ -281,7 +281,10 @@ is hidden whole.
 patterns. Kvist obeys the file only when Kvist wrote it: a folder can arrive with a `.kvist` of its own (`git clone`,
 a zip), and its `host` rules would run commands outside the sandbox. Every write Kvist makes records the file's
 SHA-256 in `trusted_files.json` beside `config.json`; a file whose hash is not there is ignored (the rules are empty)
-and you are told once. The same holds for `.kvist/schedules.json`. `/permissions trust` shows such a file and, if
+and you are told once. The same holds for `.kvist/schedules.json`. The memory database changes in place, so it carries
+a mark instead of a hash, and each of its records a seal made with that mark: a database Kvist did not make here, say
+after a `git pull`, or a change log laid beside yours is set aside as `.kvist/memory/foreign-<time>.db` or `.db-wal`, and
+nothing is deleted. `/permissions trust` shows such a file and, if
 you agree, trusts it; that is also how to keep a file you wrote by hand or before this check existed. Editing a
 trusted file by hand makes it untrusted again. Deny rules and built-in blocks always win. With no terminal or frontend to answer,
 approvals are refused. `fetch_url` opens well-known documentation hosts without

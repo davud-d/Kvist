@@ -9,10 +9,12 @@ cannot both migrate it.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
+from functools import cache
 
 from kernel.memory.errors import MemoryStorageError
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 # What a model, a skill or the person can store; a session recap is written by the extractor alone.
 KINDS = ("project_fact", "decision", "preference")
 STATUSES = ("active", "stale", "conflicted", "superseded")
@@ -167,7 +169,11 @@ CREATE TABLE leases (
 );
 """
 
-MIGRATIONS = {1: _V1, 2: _V2, 3: _V3}
+# Each record of a workspace's database is sealed (kernel.memory.store). The seal covers every column, so a later
+# migration that changes ``records`` has to seal the rows anew.
+_V4 = "ALTER TABLE records ADD COLUMN seal TEXT NOT NULL DEFAULT '';\n"
+
+MIGRATIONS = {1: _V1, 2: _V2, 3: _V3, 4: _V4}
 RECORD_KINDS = _V3_KINDS
 
 
@@ -190,18 +196,50 @@ def migrate(connection: sqlite3.Connection) -> None:
         connection.execute("PRAGMA foreign_keys = ON")
 
 
-def _apply_migrations(connection: sqlite3.Connection) -> None:
-    current = connection.execute("PRAGMA user_version").fetchone()[0]
-    if current > SCHEMA_VERSION:
+def refuse_newer(version: int) -> None:
+    if version > SCHEMA_VERSION:
         raise MemoryStorageError(
-            f"the memory database has schema {current}, newer than this Kvist knows ({SCHEMA_VERSION}); "
+            f"the memory database has schema {version}, newer than this Kvist knows ({SCHEMA_VERSION}); "
             "it was left untouched — update Kvist to use it"
         )
+
+
+def _apply_migrations(connection: sqlite3.Connection) -> None:
+    current = connection.execute("PRAGMA user_version").fetchone()[0]
+    refuse_newer(current)
     for version in range(current + 1, SCHEMA_VERSION + 1):
         # executescript would commit the open transaction; statements run one by one instead.
         for statement in _statements(MIGRATIONS[version]):
             connection.execute(statement)
         connection.execute(f"PRAGMA user_version = {version}")
+
+
+def has_own_schema(db: sqlite3.Connection) -> bool:
+    """Whether the file holds what the migrations make and nothing else.
+
+    A seal says a row is Kvist's, not what writes next: a trigger that came with a planted log would add a record
+    inside Kvist's own transaction, to be sealed as the person's.
+    """
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    # A newer Kvist's schema is not for this one to judge; it refuses to use such a database at all.
+    return version > SCHEMA_VERSION or _objects(db) == _made_by_migrations(version)
+
+
+def _objects(db: sqlite3.Connection) -> frozenset[tuple[str, str, str]]:
+    # The full-text index's own tables are worded by SQLite, and another release may word them differently; so may
+    # it space and quote a table it renamed.
+    rows = db.execute("SELECT type, name, COALESCE(sql, '') FROM sqlite_master "
+                      "WHERE type != 'table' OR name NOT GLOB 'records_fts_*'")
+    return frozenset((kind, name, " ".join(sql.replace('"', "").split())) for kind, name, sql in rows)
+
+
+@cache
+def _made_by_migrations(version: int) -> frozenset[tuple[str, str, str]]:
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+        for number in range(1, version + 1):
+            for statement in _statements(MIGRATIONS[number]):
+                db.execute(statement)
+        return _objects(db)
 
 
 def _statements(script: str) -> list[str]:

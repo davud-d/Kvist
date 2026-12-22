@@ -24,6 +24,10 @@ an agent cannot store the same thing again.
 A workspace's database also carries a mark that only this computer's trust store knows
 (``workspace_trust``): ``git pull`` silently overwrites ignored files, and a database that came
 that way would speak in the person's name. It changes in place, so a hash of it says nothing.
+The mark says whose file it is, the seals say whose content: a log laid beside the file (``memory.db-wal``,
+``memory.db-journal``) can rewrite any page and leave the mark's alone, so every record is hashed under
+the mark, the records are counted, the schema is compared with Kvist's own, and such a log is judged
+before SQLite may write it into the file.
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
+from hashlib import blake2b
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -53,7 +58,17 @@ from kernel.memory.errors import (
     MemoryStorageError,
     MemoryValidationError,
 )
-from kernel.memory.schema import DIRECTED_RELATIONS, KINDS, RELATIONS, SCHEMA_VERSION, STATUSES, TRUST_LEVELS, migrate
+from kernel.memory.schema import (
+    DIRECTED_RELATIONS,
+    KINDS,
+    RELATIONS,
+    SCHEMA_VERSION,
+    STATUSES,
+    TRUST_LEVELS,
+    has_own_schema,
+    migrate,
+    refuse_newer,
+)
 from kernel.memory.text import content_hash, query_terms
 
 MAX_CONTENT = 2000
@@ -74,6 +89,8 @@ _NO_DATABASE = "none"
 # What SQLite keeps beside a database. They move with it: one left behind would be laid over the next file.
 _SIDE_FILES = ("-wal", "-shm", "-journal")
 _SHOWN_PREFERENCES = 5
+_DISK_TROUBLE = frozenset({sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_FULL, sqlite3.SQLITE_NOMEM,
+                           sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PROTOCOL})
 # (database path, mark) this process already found in the trust store: a prompt costs no extra read.
 _VOUCHED: set[tuple[str, str | None]] = set()
 # What the person has yet to hear about a database set aside, by its path: a reader in the background
@@ -719,7 +736,12 @@ class MemoryStore:
             except sqlite3.OperationalError as error:
                 raise MemoryBusyError(f"the memory database is busy: {error}") from None
             try:
+                # Sealing must not vouch for what somebody else wrote since the look at the start.
+                if not self._holds_still(_connections()[str(self.path)]):
+                    raise MemoryBusyError("the memory database was changed from outside; try again")
                 yield db
+                if self.workspace is not None:
+                    _seal_touched(db)
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
@@ -751,27 +773,47 @@ class MemoryStore:
             raise MemoryStorageError(f"the memory database path is unsafe: {error}") from None
         cached = _reusable(self.path)
         if cached is not None:
-            return cached
-        db = self._connect()
-        _remember_connection(self.path, db)
+            if self._holds_still(cached):
+                return cached.db
+            # A new connection judges the files from the start.
+            _evict(self.path)
+        db, seen = self._connect()
+        _remember_connection(self.path, db, seen)
         return db
 
-    def _connect(self) -> sqlite3.Connection:
+    def _holds_still(self, kept: "_Kept") -> bool:
+        """Whether what somebody else wrote since this connection last looked is sealed; True when nobody wrote."""
+        if self.workspace is None:
+            return True
+        try:
+            version = _data_version(kept.db)
+            if version == kept.seen:
+                return True
+            if not self._accepts(_read_mark(kept.db)) or not _check_seals(kept.db):
+                return False
+        except (sqlite3.DatabaseError, JsonStorageError, OSError):
+            return False
+        kept.seen = version
+        return True
+
+    def _connect(self) -> tuple[sqlite3.Connection, int]:
         if self.workspace is None:
             return self._connect_file()
         with self._marking():
             return self._connect_file()
 
-    def _connect_file(self) -> sqlite3.Connection:
+    def _connect_file(self) -> tuple[sqlite3.Connection, int]:
+        """The connection, with the ``data_version`` its content was checked at."""
         created = not self.path.exists() or self.path.stat().st_size == 0
         if self.workspace is not None and not created:
             self._check_main_file()
+            self._check_logs()
         try:
             db = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
         except sqlite3.DatabaseError as error:
             raise _storage_error(error) from None
         try:
-            self._prepare(db, created)
+            seen = self._prepare(db, created)
         except sqlite3.DatabaseError as error:
             db.close()
             raise _storage_error(error) from None
@@ -781,9 +823,9 @@ class MemoryStore:
         except JsonStorageError as error:
             db.close()
             raise MemoryStorageError(f"the memory database cannot be prepared: {error}") from None
-        return db
+        return db, seen
 
-    def _prepare(self, db: sqlite3.Connection, created: bool) -> None:
+    def _prepare(self, db: sqlite3.Connection, created: bool) -> int:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA secure_delete = ON")
@@ -802,11 +844,16 @@ class MemoryStore:
                 if not self._ready(db):
                     db.execute("PRAGMA journal_mode = WAL")
                     migrate(db)
-        if self.workspace is not None:
-            self._check_mark(db, created)
-            from kernel.memory.legacy import import_legacy_notes
+        if self.workspace is None:
+            return 0
+        # Read before the check: a commit that falls during it is looked at again.
+        seen = _data_version(db)
+        self._check_mark(db, created)
+        _watch(db)
+        from kernel.memory.legacy import import_legacy_notes
 
-            import_legacy_notes(db, self.workspace)
+        import_legacy_notes(db, self.workspace, before_commit=lambda: _seal_touched(db))
+        return seen
 
     @staticmethod
     def _ready(db: sqlite3.Connection) -> bool:
@@ -843,10 +890,10 @@ class MemoryStore:
 
     def _judged(self, path: Path) -> SetAside | None:
         validate_storage_path(path, self.boundary)
-        recorded = set(workspace_trust.marks(self.workspace, MEMORY_RELATIVE_PATH)) - {_NO_DATABASE}
+        recorded = self._recorded_marks()
         with closing(sqlite3.connect(_uri(path, "mode=ro"), uri=True)) as db:
             # The one that was in use before a restore is set aside too, and is nothing to trust.
-            if _read_mark(db) in recorded and _mark_in_main_file(path) in recorded:
+            if _read_mark(db) in recorded and _mark_in_main_file(path) in recorded and _check_seals(db):
                 return None
             records = db.execute("SELECT COUNT(*) FROM records").fetchone()[0]
             rows = db.execute("SELECT content FROM records WHERE kind = 'preference' AND status = 'active' "
@@ -882,6 +929,12 @@ class MemoryStore:
     def _take_as_own(self) -> None:
         with closing(sqlite3.connect(self.path, timeout=5.0, isolation_level=None)) as db:
             migrate(db)
+            # Trusting is about what the records say; a trigger would go on writing under the person's name.
+            if not has_own_schema(db):
+                raise MemoryStorageError(
+                    "this memory file has a schema Kvist did not make, so it cannot be trusted; it stays set aside / "
+                    "схему этого файла памяти создавала не Kvist, поэтому довериться ему нельзя; "
+                    "он остаётся отложенным")
             # A new mark, not the file's: it folds what the person was shown into the main file.
             self._mark(db)
 
@@ -916,6 +969,9 @@ class MemoryStore:
             return True
         return not recorded
 
+    def _recorded_marks(self) -> set[str]:
+        return set(workspace_trust.marks(self.workspace, MEMORY_RELATIVE_PATH)) - {_NO_DATABASE}
+
     def _check_main_file(self) -> None:
         """Judge the file before SQLite opens it for use.
 
@@ -930,6 +986,49 @@ class MemoryStore:
         if not self._accepts(mark):
             self._set_aside()
 
+    def _check_logs(self) -> None:
+        """Judge what lies beside the database before SQLite may lay it over the file."""
+        # The database has been in WAL mode since it was made, so no rollback journal beside it is Kvist's.
+        if os.path.lexists(f"{self.path}-journal") and _in_wal_mode(self.path):
+            self._set_log_aside("-journal")
+        if not self._recorded_marks():
+            # The first start in this folder takes what is there as it is: a renamed project may well come with
+            # the log of a Kvist that was killed.
+            return
+        log = Path(f"{self.path}-wal")
+        if not os.path.lexists(log) or not log.lstat().st_size or self._holds("mode=ro"):
+            return
+        # The log goes alone when the file is usable without it; one that is not keeps its log beside it.
+        if not self._holds("immutable=1"):
+            self._set_aside()
+        self._set_log_aside("-wal", "-shm")
+
+    def _holds(self, query: str) -> bool:
+        """Whether the database is Kvist's as ``query`` opens it: "mode=ro" reads through the log, "immutable=1"
+        without it. Neither can write one into the other."""
+        try:
+            with closing(sqlite3.connect(_uri(self.path, query), uri=True, timeout=5.0, isolation_level=None)) as db:
+                # A newer Kvist's log is neither moved nor folded in.
+                refuse_newer(db.execute("PRAGMA user_version").fetchone()[0])
+                return _read_mark(db) in self._recorded_marks() and _check_seals(db)
+        except sqlite3.DatabaseError as error:
+            failure = _storage_error(error)
+            # Another core holding the file, or a disk that fails, says nothing about whose log it is.
+            if isinstance(failure, MemoryBusyError) or error.sqlite_errorcode & 0xFF in _DISK_TROUBLE:
+                raise failure from None
+            return False
+
+    def _set_log_aside(self, *suffixes: str) -> None:
+        """Move a log out of SQLite's reach; the database stays in use."""
+        target = _set_aside_path(self.path.parent)
+        try:
+            _move_database(self.path, target, suffixes)
+        except OSError as error:
+            message = _not_moved_message(error, suffixes[0])
+            _UNSHOWN[str(self.path)] = message
+            raise MemoryForeignError(message) from None
+        _UNSHOWN[str(self.path)] = _log_set_aside_message(f"{target.name}{suffixes[0]}")
+
     def _check_mark(self, db: sqlite3.Connection, created: bool) -> None:
         """The same as SQLite reads it, log included: a log can be planted too."""
         mark = None if created else _read_mark(db)
@@ -938,12 +1037,22 @@ class MemoryStore:
         if (str(self.path), mark) not in _VOUCHED:
             # Just created, or the first start in this folder.
             self._mark(db, mark)
+        elif not _check_seals(db):
+            self._set_aside(db)
 
     def _mark(self, db: sqlite3.Connection, mark: str | None = None) -> None:
-        if mark in (None, _NO_DATABASE):
-            mark = secrets.token_hex(16)
-            db.execute("INSERT INTO meta (key, value) VALUES ('mark', ?) ON CONFLICT(key) DO UPDATE SET "
-                       "value = excluded.value", (mark,))
+        """Take what the database holds as the person's: record its mark and seal every record under it."""
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if mark in (None, _NO_DATABASE):
+                mark = secrets.token_hex(16)
+                db.execute("INSERT INTO meta (key, value) VALUES ('mark', ?) ON CONFLICT(key) DO UPDATE SET "
+                           "value = excluded.value", (mark,))
+            _seal(db, mark)
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
         # Into the main file, which is read for the mark before any log is applied to it.
         db.execute("PRAGMA wal_checkpoint(FULL)")
         workspace_trust.record_mark(self.workspace, MEMORY_RELATIVE_PATH, mark)
@@ -969,39 +1078,110 @@ def _history(db: sqlite3.Connection, record_id: str, actor: str, action: str, de
                (record_id, time.time(), actor, action, detail))
 
 
+@dataclass(slots=True)
+class _Kept:
+    """A thread's connection to one database, kept between operations."""
+
+    db: sqlite3.Connection
+    inode: int
+    # ``PRAGMA data_version`` when the content was last checked: it moves only for another connection's commits.
+    seen: int
+
+
+def _data_version(db: sqlite3.Connection) -> int:
+    return db.execute("PRAGMA data_version").fetchone()[0]
+
+
+def _records(db: sqlite3.Connection, query: str) -> list[dict[str, Any]]:
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    return [dict(row) for row in cursor.execute(query)]
+
+
+def _seal_of(record: dict[str, Any], mark: str) -> str:
+    """A record's row hashed under the database's mark, which no file made elsewhere can know."""
+    content = {name: value for name, value in record.items() if name not in ("seq", "seal")}
+    text = json.dumps(content, sort_keys=True, default=repr)
+    # A mark Kvist made fits the key; one a database arrived with at a first start may be longer.
+    return blake2b(text.encode("utf-8"), key=mark.encode("utf-8")[:blake2b.MAX_KEY_SIZE], digest_size=16).hexdigest()
+
+
+def _seal(db: sqlite3.Connection, mark: str, query: str = "SELECT * FROM records") -> None:
+    """Seal the records ``query`` selects and count them all, inside the caller's transaction."""
+    for record in _records(db, query):
+        seal = _seal_of(record, mark)
+        if record["seal"] != seal:
+            db.execute("UPDATE records SET seal = ? WHERE seq = ?", (seal, record["seq"]))
+    db.execute("INSERT INTO meta (key, value) VALUES ('records', (SELECT COUNT(*) FROM records)) "
+               "ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value != excluded.value")
+
+
+def _watch(db: sqlite3.Connection) -> None:
+    """Note every record this connection writes, so that no writer has to remember to seal.
+
+    TEMP: these live in the connection, where a file cannot bring or change them.
+    """
+    db.execute("CREATE TEMP TABLE touched (seq INTEGER)")
+    for event in ("INSERT", "UPDATE"):
+        db.execute(f"CREATE TEMP TRIGGER records_touched_{event.lower()} AFTER {event} ON records "
+                   "BEGIN INSERT INTO touched VALUES (new.seq); END")
+
+
+def _seal_touched(db: sqlite3.Connection) -> None:
+    _seal(db, _read_mark(db), "SELECT * FROM records WHERE seq IN (SELECT seq FROM temp.touched)")
+    # Writing a seal notes its row once more.
+    db.execute("DELETE FROM temp.touched")
+
+
+def _check_seals(db: sqlite3.Connection) -> bool:
+    """Whether the schema is Kvist's and every record is as it was sealed, none taken away or added."""
+    # One moment: another core's commit must not fall between the rows and their count.
+    db.execute("SAVEPOINT seals")
+    try:
+        mark = _read_mark(db)
+        if mark is None or not has_own_schema(db):
+            return False
+        records = _records(db, "SELECT * FROM records")
+        counted = db.execute("SELECT value FROM meta WHERE key = 'records'").fetchone()
+        # No count yet: a database from before the seals, which holds only while it has no record.
+        return (str(len(records)) == (counted[0] if counted else "0")
+                and all(record.get("seal") == _seal_of(record, mark) for record in records))
+    finally:
+        db.execute("RELEASE seals")
+
+
 _THREAD = threading.local()
 
 
-def _connections() -> dict[str, tuple[sqlite3.Connection, int]]:
+def _connections() -> dict[str, _Kept]:
     if not hasattr(_THREAD, "connections"):
         _THREAD.connections = {}
     return _THREAD.connections
 
 
-def _reusable(path: Path) -> sqlite3.Connection | None:
-    entry = _connections().get(str(path))
-    if entry is None:
+def _reusable(path: Path) -> _Kept | None:
+    kept = _connections().get(str(path))
+    if kept is None:
         return None
-    db, inode = entry
     try:
-        same_file = path.stat().st_ino == inode
-        current = same_file and db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        same_file = path.stat().st_ino == kept.inode
+        current = same_file and kept.db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     except (OSError, sqlite3.DatabaseError):
         current = False
     if current:
-        return db
+        return kept
     _evict(path)
     return None
 
 
-def _remember_connection(path: Path, db: sqlite3.Connection) -> None:
-    _connections()[str(path)] = (db, path.stat().st_ino)
+def _remember_connection(path: Path, db: sqlite3.Connection, seen: int) -> None:
+    _connections()[str(path)] = _Kept(db, path.stat().st_ino, seen)
 
 
 def _evict(path: Path) -> None:
-    entry = _connections().pop(str(path), None)
-    if entry is not None:
-        entry[0].close()
+    kept = _connections().pop(str(path), None)
+    if kept is not None:
+        kept.db.close()
 
 
 def close_connections() -> None:
@@ -1036,6 +1216,13 @@ def _uri(path: Path, query: str) -> str:
     return f"{uri}?{query}"
 
 
+def _in_wal_mode(path: Path) -> bool:
+    """What the file's header says, read without SQLite, which would play a journal back on opening it."""
+    with path.open("rb") as file:
+        file.seek(18)
+        return file.read(2) == b"\x02\x02"
+
+
 def _set_aside_path(folder: Path) -> Path:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     path = folder / f"foreign-{stamp}.db"
@@ -1046,11 +1233,11 @@ def _set_aside_path(folder: Path) -> Path:
     return path
 
 
-def _move_database(source: Path, target: Path) -> None:
-    """Rename a database with what SQLite keeps beside it: all of them, or none."""
+def _move_database(source: Path, target: Path, suffixes: tuple[str, ...] = (*_SIDE_FILES, "")) -> None:
+    """Rename a database with what SQLite keeps beside it, or only ``suffixes`` of them: all, or none."""
     moved: list[tuple[str, str]] = []
     try:
-        for suffix in (*_SIDE_FILES, ""):
+        for suffix in suffixes:
             origin, destination = f"{source}{suffix}", f"{target}{suffix}"
             if suffix and not os.path.lexists(origin):
                 continue
@@ -1073,13 +1260,23 @@ def _set_aside_message(name: str) -> str:
     )
 
 
-def _not_moved_message(error: OSError) -> str:
+def _log_set_aside_message(name: str) -> str:
+    return (
+        f"A change log that Kvist did not write lay beside the memory of this folder ({MEMORY_RELATIVE_PATH}). It may "
+        f"have come with git pull. It is set aside as .kvist/memory/{name}; your memory is as it was. / "
+        f"Рядом с памятью этой папки ({MEMORY_RELATIVE_PATH}) лежал журнал изменений, который Kvist не записывала. Он "
+        f"мог прийти вместе с git pull. Я отложила его в .kvist/memory/{name}; твоя память осталась прежней."
+    )
+
+
+def _not_moved_message(error: OSError, suffix: str = "") -> str:
     reason = error.strerror or type(error).__name__
     return (
-        f"The memory file of this folder, {MEMORY_RELATIVE_PATH}, was not made by Kvist here; it may have come with "
-        f"git pull. It could not be set aside ({reason}), so memory is not used. Nothing was deleted. Close what "
+        f"The memory file of this folder, {MEMORY_RELATIVE_PATH}{suffix}, was not made by Kvist here; it may have "
+        f"come with git pull. It could not be set aside ({reason}), so memory is not used. Nothing was deleted. Close what "
         "else has the file open, or move it away yourself. / "
-        f"Файл памяти этой папки, {MEMORY_RELATIVE_PATH}, Kvist здесь не создавала; он мог прийти вместе с git pull. "
+        f"Файл памяти этой папки, {MEMORY_RELATIVE_PATH}{suffix}, Kvist здесь не создавала; он мог прийти вместе с "
+        "git pull. "
         f"Отложить его не получилось ({reason}), поэтому память не используется. Ничего не удалено. Закрой то, "
         "что ещё держит этот файл, или убери его сам."
     )

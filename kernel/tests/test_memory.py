@@ -851,7 +851,7 @@ def test_a_version_2_database_keeps_its_records_links_and_history_through_the_re
     assert explained["relations"][0]["target_id"] == "mem_aaaaaaaaaaaa"
     assert [record.id for _score, record in store.search("queue")] == ["mem_bbbbbbbbbbbb"]
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 # --- session recaps ----------------------------------------------------------------
