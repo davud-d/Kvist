@@ -36,14 +36,15 @@ use crate::tool_view;
 use crate::zygote;
 
 /// Bump when the cached form or what the key covers changes.
-const CACHE_VERSION: &str = "gateway-v2";
+const CACHE_VERSION: &str = "gateway-v3";
 /// Environment the core's `hello` and `manifest` can depend on; a changed value is a new key.
 const ENV_PREFIXES: [&str; 2] = ["AGENT_", "KVIST_"];
 const ENV_NAMES: [&str; 3] = ["LANG", "LC_ALL", "LC_MESSAGES"];
 /// Set anew on every launch without changing what the core answers.
 const ENV_VOLATILE: [&str; 1] = ["KVIST_SWITCH_FILE"];
-/// Files whose change can change the answer: the person's config and the folder's own settings.
-const CONFIG_FILES: [&str; 3] = ["config.json", "machines.json", "trusted_files.json"];
+/// Files whose change can change the answer: the person's config and the folder's own settings. Not the trust store:
+/// the answer does not use it, and the first message in a new folder writes to it.
+const CONFIG_FILES: [&str; 2] = ["config.json", "machines.json"];
 const WORKSPACE_FILES: [&str; 4] = ["KVIST.md", "KVIST-CHAT.md", ".kvist/permissions.json", ".kvist/owner"];
 
 pub struct Request {
