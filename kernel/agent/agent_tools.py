@@ -15,6 +15,7 @@ from typing import Any
 
 from kernel.agent.feedback import FeedbackError, save_draft
 from kernel.agent.image_generation import ImageError, generate as generate_image
+from kernel.agent.metered import USAGE_KIND_KEY
 from kernel.plugins.builder import BuildError, check_draft, install_draft, scaffold_files
 from kernel.plugins.skills import SkillUseError
 from kernel.protocol.protocol import AgentCommand
@@ -357,7 +358,8 @@ def memory_model(agent: Any) -> ModelAccess:
     model = config.fast_model
 
     def ask(messages: list[dict[str, str]]) -> str:
-        request: dict[str, Any] = {"model": model, "messages": messages, "timeout": config.api_timeout}
+        request: dict[str, Any] = {"model": model, "messages": messages, "timeout": config.api_timeout,
+                                   USAGE_KIND_KEY: "memory"}
         if _sends_temperature(agent, model):
             request["temperature"] = 0
         if provider_supports_json_mode(config.provider):
@@ -385,7 +387,8 @@ def auto_classifier(agent: Any) -> Classifier:
     session_headers = request_session_headers(config.provider, str(uuid.uuid4()))
 
     def ask(messages: list[dict[str, str]]) -> str:
-        request: dict[str, Any] = {"model": model, "messages": messages, "timeout": config.api_timeout}
+        request: dict[str, Any] = {"model": model, "messages": messages, "timeout": config.api_timeout,
+                                   USAGE_KIND_KEY: "classifier"}
         if session_headers:
             request["extra_headers"] = session_headers
         if _sends_temperature(agent, model):

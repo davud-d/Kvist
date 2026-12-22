@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import re
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -552,6 +554,7 @@ def route_role_decision_with_llm(
     temperature: float = 0.0,
     extra_headers: dict[str, str] | None = None,
     context: str = "",
+    on_reply: Callable[[list, Any, float], None] | None = None,
 ) -> RoleRouteResult:
     """Determines role with full observability (RoleRouteResult).
 
@@ -603,6 +606,7 @@ def route_role_decision_with_llm(
     safe_messages = redact_value(messages)
     assert isinstance(safe_messages, list)
 
+    started = time.monotonic()
     try:
         response = _ask_before_deadline(
             client,
@@ -612,6 +616,8 @@ def route_role_decision_with_llm(
             max_tokens=_ROUTER_MAX_TOKENS,
             **({"extra_headers": extra_headers} if extra_headers else {}),
         )
+        if on_reply is not None:
+            on_reply(safe_messages, response, time.monotonic() - started)
         raw = response.choices[0].message.content or ""
         decision.raw_response = raw
         if _response_names_role(raw):

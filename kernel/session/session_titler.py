@@ -133,6 +133,9 @@ class _TitleCaller:
     config: AgentConfig
     _ui: Any
     llm_session_id: str = dataclasses.field(default_factory=lambda: str(uuid.uuid4()))
+    # The agent the title is billed to; None when there is no session to count it in.
+    usage_owner: Any = None
+    usage_kind: str = "title"
 
 
 def fallback_session_title(text: str) -> str:
@@ -204,6 +207,7 @@ def generate_session_title(
     *,
     review: TitleReview | None = None,
     report: Callable[[str], None] = lambda message: None,
+    usage_owner: Any = None,
 ) -> str:
     """Ask ``config.title_model`` (or ``config.fast_model``) for a title.
 
@@ -222,7 +226,7 @@ def generate_session_title(
         reasoning_effort="false",
         stream=False,
     )
-    caller = _TitleCaller(client=client, config=title_config, _ui=_TitleUI(report))
+    caller = _TitleCaller(client=client, config=title_config, _ui=_TitleUI(report), usage_owner=usage_owner)
     messages = [
         {"role": "system", "content": _REVIEW_PROMPT if review else _SYSTEM_PROMPT},
         {"role": "user", "content": review.prompt() if review else build_title_prompt(user_goal, agent_reply)},

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kernel.agent.agent_tools import HelperError
-from kernel.context.context_meter import context_usage
+from kernel.agent.metered import forward_spend
 from kernel.sandbox.redaction import GrowingTextRedaction, quote_outside_text, redact_text
 from kernel.agent.task_control import TaskControl
 
@@ -524,13 +524,9 @@ class HelperManager:
         conversation's own, so those stay the main agent's. Only the report is
         sent: the session's stored totals already count helpers as its children.
         """
-        main = self._main
-        printer = getattr(main._ui, "print_usage", None)
-        if printer is None or main.current_session != helper.parent:
+        if self._main.current_session != helper.parent:
             return
-        context = context_usage(main)
-        printer({**usage, "agent_id": helper.agent_id, "kind": "helper", "step": 0, "model": "",
-                 "context_tokens": context.used, "context_limit": context.limit, "duration_seconds": 0.0})
+        forward_spend(self._main, usage, helper.agent_id, "helper")
 
     def has_finish_notice(self) -> bool:
         """Whether a helper ended on its own and the main model has not been told yet."""

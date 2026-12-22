@@ -28,6 +28,7 @@ from typing import Any
 
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.helpers import _HelperUI
+from kernel.agent.metered import forward_spend
 from kernel.bestof.turns import TurnResult
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
 
@@ -308,7 +309,8 @@ class _Council:
                                 read_roots=main.executor.read_roots, scratchpad=main.executor.scratchpad)
         # The part that makes the name unique comes first: a long parent name is cut at the end.
         session = f"council-{self.council_id}-{angle.id}-{main.current_session}"[:120]
-        agent = LocalAgent(client, executor, config, ui=_HelperUI(lambda payload: None), console=main.console,
+        ui = _HelperUI(lambda payload: None, spend=lambda usage: forward_spend(main, usage, session, "council"))
+        agent = LocalAgent(client, executor, config, ui=ui, console=main.console,
                            service_session={"kind": "council_member", "parent_session": main.current_session,
                                             "council_id": self.council_id, "executor_id": angle.id,
                                             "angle": angle.id},

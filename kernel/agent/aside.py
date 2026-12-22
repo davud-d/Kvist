@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kernel.agent.feminine import feminine, feminine_so_far
+from kernel.agent.metered import USAGE_KIND_KEY
 from kernel.llm.tool_markup import before_tool_markup
 from kernel.plan import end_session
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
@@ -322,6 +323,7 @@ class Aside:
             ],
             "timeout": config.api_timeout,
             "stream": True,
+            USAGE_KIND_KEY: "aside",
         }
         if _sends_temperature(agent, model):
             request["temperature"] = config.model_temperature

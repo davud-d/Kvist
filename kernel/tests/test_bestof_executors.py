@@ -1016,8 +1016,11 @@ def test_the_executors_events_have_the_shape_the_contract_gives_through_a_real_e
                               "output"} for event in activity)
     assert {(event["run_id"], event["executor_id"]) for event in activity} == {(RUN_ID, "e1")}
     assert activity[0]["call_id"] == activity[1]["call_id"] and activity[1]["ok"] is True and "ok" not in activity[0]
-    # Nothing of the executors' own thoughts or steps reaches the main stream.
-    assert {event["type"] for event in events} <= {"bestof_status", "executor_activity"}
+    # Nothing of the executors' own thoughts or steps reaches the main stream; what their calls cost does.
+    assert {event["type"] for event in events} <= {"bestof_status", "executor_activity", "usage"}
+    spent = [event for event in events if event["type"] == "usage"]
+    assert spent and all(event["kind"] == "bestof" and event["side"] and event["agent_id"] and event["model"] == ""
+                         for event in spent)
 
 
 # --- Kvist's own notebooks stay out of an executor's work ------------------

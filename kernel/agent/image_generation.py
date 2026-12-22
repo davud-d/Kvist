@@ -19,6 +19,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any
 
 from kernel.lazy import lazy_import
@@ -28,6 +29,7 @@ httpx = lazy_import("httpx")
 
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.cancellable_call import call_cancellable
+from kernel.agent.metered import report_usage
 from kernel.llm.catalog import CATALOG
 from kernel.plan.end_session import _ALLOWED_ACTIONS_LINE_RE, _append_to_section
 from kernel.sandbox.executor import ExecutorError
@@ -332,6 +334,7 @@ def _request_image(agent: Any, request: _Request, prompt: str, cancel: threading
         frames, frame_ms = request.animation
         # Sent as extra body: an older SDK does not know the GIF arguments yet.
         extra["extra_body"] = {"output_format": "gif", "frame_count": frames, "frame_duration_ms": frame_ms}
+    started = time.monotonic()
     try:
         response = call_cancellable(
             cancel,
@@ -339,6 +342,7 @@ def _request_image(agent: Any, request: _Request, prompt: str, cancel: threading
         )
     except openai.OpenAIError as error:
         raise ImageError(f"{model} did not produce a picture: {redact_text(str(error))}") from error
+    _count_picture(agent, model, prompt, response, time.monotonic() - started)
     # A reply that lands in the same instant as a stop is still a stopped picture.
     if cancel.is_set():
         raise RunCancelled
@@ -353,6 +357,15 @@ def _request_image(agent: Any, request: _Request, prompt: str, cancel: threading
     if url:
         return call_cancellable(cancel, lambda: _download(model, url, timeout))
     raise ImageError(f"{model} answered without a picture; try another description.")
+
+
+def _count_picture(agent: Any, model: str, prompt: str, response: Any, seconds: float) -> None:
+    """One picture in the session's spend. The images API names its counts differently from a chat's, and a
+    provider that sends none leaves a call without a price: the total then reads as approximate."""
+    usage = getattr(response, "usage", None)
+    counts = SimpleNamespace(prompt_tokens=getattr(usage, "input_tokens", None),
+                             completion_tokens=getattr(usage, "output_tokens", None))
+    report_usage(agent, "image", model, [{"content": prompt}], usage=counts, text="", seconds=seconds)
 
 
 def _download(model: str, url: str, timeout: float) -> bytes:

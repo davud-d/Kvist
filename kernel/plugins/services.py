@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Iterator
 
 from kernel.agent.agent_state import PLAN_PLANNING
+from kernel.agent.metered import USAGE_KIND_KEY
 from kernel.plugins.artifacts import ArtifactError, ArtifactStore
 from kernel.context.attachments import AttachmentError, AttachmentGone, AttachmentStore
 from kernel.plugins import capabilities as caps
@@ -1819,15 +1820,14 @@ def _complete(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens
 
 
 def _stream(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens: int, *, owner: str):
-    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _emit_usage, _throttle_request_rate, safe_extract_stream_delta
+    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _throttle_request_rate, safe_extract_stream_delta
 
-    started = time.monotonic()
     _throttle_request_rate(agent)
+    request = {**_request_kwargs(agent, model, messages, max_tokens, True), USAGE_KIND_KEY: f"skill:{owner}"}
     try:
-        stream = _create_completion_with_reasoning_fallback(agent, _request_kwargs(agent, model, messages, max_tokens, True))
+        stream = _create_completion_with_reasoning_fallback(agent, request)
     except Exception as error:  # noqa: BLE001 - provider SDKs raise many types
         raise ServiceError("model_error", redact_text(f"{type(error).__name__}: {error}")[:500]) from None
-    produced: list[str] = []
     for chunk in stream:
         if agent.control.interrupted():
             close = getattr(stream, "close", None)
@@ -1837,9 +1837,4 @@ def _stream(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens: 
         delta = safe_extract_stream_delta(chunk)
         text = getattr(delta, "content", None) if delta is not None else None
         if text:
-            produced.append(text)
             yield text
-    output = "".join(produced)
-    _emit_usage(agent, model=model, input_tokens=sum(agent._count_tokens(m["content"]) for m in messages),
-                output_tokens=agent._count_tokens(output), kind=f"skill:{owner}",
-                duration_seconds=time.monotonic() - started, usage_source="estimated")

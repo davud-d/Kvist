@@ -744,7 +744,8 @@ class TerminalBannerUI:
         # Real generation speed: output tokens over the model call's own wall
         # time, not the gap between steps (which folds in idle/execute time).
         duration = float(usage.get("duration_seconds", 0.0) or 0.0)
-        if duration > 0 and step_output > 0:
+        # A side call (classifier, title) says nothing about how fast the answer is being written.
+        if duration > 0 and step_output > 0 and not usage.get("side"):
             self._live_panel.tokens_per_second = step_output / duration
         self._publish_live()
 

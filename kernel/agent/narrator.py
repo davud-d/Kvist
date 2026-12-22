@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any
 
+from kernel.agent.metered import USAGE_KIND_KEY
 from kernel.llm.tool_markup import before_tool_markup
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text
 
@@ -180,6 +181,7 @@ class Narrator:
                 {"role": "user", "content": material},
             ],
             "timeout": config.api_timeout,
+            USAGE_KIND_KEY: "narration",
         }
         if _sends_temperature(agent, model):
             request["temperature"] = config.model_temperature

@@ -56,7 +56,7 @@ from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
 from kernel.context.git_facts import GitFacts
-from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, _emit_usage, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
+from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
 from kernel.agent.agent_runtime import (
     action_signature,
     build_cancellation_message,
@@ -129,6 +129,7 @@ from kernel.llm import price_source
 from kernel.llm.llm_clients import request_session_headers
 from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
+from kernel.agent.metered import USAGE_KIND_KEY, report_usage
 from kernel.agent.role_router import RoleRouteResult, is_bare_continuation, resume_role, route_role_decision_with_llm, route_role
 from kernel.context.system_context import (
     current_os_context,
@@ -608,6 +609,7 @@ class LocalAgent:
             agent_reply,
             review=review,
             report=lambda message: ui.debug_print(f"[title] {message}"),
+            usage_owner=self,
         )
         if not title or (review and title == review.current):
             return
@@ -1578,10 +1580,17 @@ class LocalAgent:
                 model=self.config.fast_model,
                 extra_headers=request_session_headers(self.config.provider, self.llm_session_id),
                 context=context,
+                on_reply=self._count_router_call,
             )
         except Exception:
             # Fallback to keyword-based routing
             return RoleRouteResult(role=route_role(user_goal), source="keyword_fallback")
+
+    def _count_router_call(self, messages: list, response: Any, seconds: float) -> None:
+        choices = getattr(response, "choices", None)
+        content = getattr(choices[0].message, "content", None) if choices else None
+        report_usage(self, "router", self.config.fast_model, messages, usage=getattr(response, "usage", None),
+                     text=content or "", seconds=seconds)
 
     # ── Chat mode ────────────────────────────────────────────────
 
@@ -1787,20 +1796,22 @@ class LocalAgent:
         chat_kwargs: dict[str, Any] = {
             "model": model,
             "messages": safe_history,
+            USAGE_KIND_KEY: "chat",
         }
         merge_reasoning_kwargs(
             chat_kwargs,
             self.config.provider,
             self.config.reasoning_effort,
         )
+        begin_call(self, sum(self._count_tokens(str(message.get("content", ""))) for message in safe_history))
         started = time.monotonic()
         response = _create_completion_with_reasoning_fallback(self, chat_kwargs)
         content = safe_extract_completion_content(response, self.config.provider, model)
-        self._emit_chat_usage(safe_history, model, content, _completion_reasoning(response), time.monotonic() - started)
+        self._record_chat_call(safe_history, model, content, _completion_reasoning(response), time.monotonic() - started)
         return content
 
-    def _emit_chat_usage(self, messages: list, model: str, content: str, reasoning: str, seconds: float) -> None:
-        """Report one completed chat call; thinking tokens are billed output too."""
+    def _record_chat_call(self, messages: list, model: str, content: str, reasoning: str, seconds: float) -> None:
+        """Keep one completed chat call in the trajectory; its cost is counted where the request is sent."""
         input_tokens = sum(self._count_tokens(str(message.get("content", ""))) for message in messages)
         output_tokens = self._count_tokens(content) + self._count_tokens(reasoning)
         trajectory.note_call(
@@ -1808,11 +1819,6 @@ class LocalAgent:
             response={"content": content, "reasoning": reasoning},
             usage={"input_tokens": input_tokens, "output_tokens": output_tokens, "source": "estimated"},
             seconds=seconds,
-        )
-        _emit_usage(
-            self, model=model, input_tokens=input_tokens, output_tokens=output_tokens,
-            kind="chat",
-            usage_source="estimated",
         )
 
     def _chat_end_session(self, wire_history: list, model: str, tag_reply: str, history_before: list) -> str:
@@ -1938,6 +1944,7 @@ class LocalAgent:
             "model": stream_model,
             "messages": safe_messages,
             "stream": True,
+            USAGE_KIND_KEY: "chat",
         }
         merge_reasoning_kwargs(
             stream_kwargs, self.config.provider, self.config.reasoning_effort
@@ -1959,7 +1966,7 @@ class LocalAgent:
         try:
             content = self._consume_chat_stream(stream, hold_tag=hold_tag, hold_thought=hold_thought)
             complete = True
-            self._emit_chat_usage(
+            self._record_chat_call(
                 safe_messages, stream_model, content, "".join(getattr(self, "_last_chat_reasoning", []) or []),
                 time.monotonic() - started,
             )

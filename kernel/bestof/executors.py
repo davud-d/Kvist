@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from kernel.agent.helpers import _HelperUI
+from kernel.agent.metered import forward_spend
 from kernel.agent.shell_mode import person_view
 from kernel.bestof import worktrees
 from kernel.bestof.styles import style_name
@@ -119,8 +120,8 @@ class Executor:
 class _ExecutorUI(_HelperUI):
     """A helper's silent UI, plus the two moments the pool cares about: a step began, the model answered."""
 
-    def __init__(self, report: Any, on_step: Any, on_answer: Any) -> None:
-        super().__init__(report)
+    def __init__(self, report: Any, on_step: Any, on_answer: Any, spend: Any) -> None:
+        super().__init__(report, spend=spend)
         self._on_step = on_step
         self._on_answer = on_answer
 
@@ -129,6 +130,7 @@ class _ExecutorUI(_HelperUI):
         self._on_step(step)
 
     def print_usage(self, usage: dict) -> None:
+        super().print_usage(usage)
         self._on_answer()
 
 
@@ -270,6 +272,7 @@ class ExecutorPool:
             lambda payload: self._activity(executor, payload),
             lambda step: self._stepped(executor, step),
             lambda: self._answered(executor),
+            lambda usage: forward_spend(main, usage, executor.session, "bestof"),
         )
         executor.agent = LocalAgent(
             main.client, sandbox, config, ui=ui, console=main.console, session=executor.session,

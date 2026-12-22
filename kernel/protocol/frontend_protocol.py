@@ -869,6 +869,10 @@ class UsageEvent:
 
     ``agent_id`` marks a call a helper made: its tokens and money are the conversation's spend,
     while ``context_*`` stay the main agent's and ``model`` is empty.
+
+    ``side`` marks a call that is not the conversation itself (the permission classifier, the
+    title, a helper): spend like any other, but neither the model the person talks to (``model``
+    is empty) nor the answer a frontend is timing.
     """
 
     input_tokens: int
@@ -887,6 +891,7 @@ class UsageEvent:
     api_equivalent_usd: float | None = None
     api_equivalent_approx: bool = False
     agent_id: str | None = None
+    side: bool = False
     type: ClassVar[str] = "usage"
 
     def to_dict(self) -> dict:
@@ -915,6 +920,8 @@ class UsageEvent:
             payload["api_equivalent_approx"] = self.api_equivalent_approx
         if self.agent_id:
             payload["agent_id"] = self.agent_id
+        if self.side:
+            payload["side"] = True
         return payload
 
 

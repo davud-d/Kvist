@@ -60,6 +60,7 @@ from kernel.agent import aside, image_generation, trajectory
 from kernel.plan import plan_mode
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.cancellable_call import IDLE, call_cancellable, iterate_cancellable
+from kernel.agent.metered import OWN_USAGE_KINDS, USAGE_KIND_KEY, MeteredStream, report_usage
 from kernel.agent.stream_pace import Paced, soonest
 from kernel.protocol.frontend_protocol import UsageSource
 from kernel.protocol.parser import parse_model_response, speakable_prefix
@@ -565,6 +566,7 @@ def _probe_channel(self, model: str, protocol: str) -> tuple[bool | None, str]:
         "tool_choice": {"type": "function", "function": {"name": "ping"}},
         "timeout": self.config.api_timeout,
         WIRE_KEY: protocol,
+        USAGE_KIND_KEY: "probe",
     }
     # Over Responses the probe streams as a run would: a gateway can answer whole and break the stream.
     if protocol == RESPONSES and self.config.stream:
@@ -1327,9 +1329,11 @@ def _emit_usage(
     if callback is None:
         return cost
     context = context_usage(self)
+    side = kind not in OWN_USAGE_KINDS
     callback(
         {
             **cache,
+            **({"side": True} if side else {}),
             **({} if cost is None else {"cost_usd": cost, "cost_approx": cost_approx}),
             **({} if plan is None else {"plan": plan}),
             **({} if api_cost is None else {"api_equivalent_usd": api_cost, "api_equivalent_approx": api_approx}),
@@ -1338,7 +1342,7 @@ def _emit_usage(
             "output_tokens": max(0, int(output_tokens)),
             "context_tokens": context.used,
             "context_limit": context.limit,
-            "model": str(model),
+            "model": "" if side else str(model),
             "kind": str(kind),
             "step": int(getattr(self, "_current_step", 0) or 0),
             "duration_seconds": max(0.0, float(duration_seconds)),
@@ -1836,16 +1840,40 @@ def _send_completion(self, request: dict[str, Any]):
     request = dict(request)
     protocol = request.pop(WIRE_KEY, None) or wire_protocol(self, str(request.get("model", "")))
     model = str(request.get("model", ""))
+    # A side call names its kind and is counted here; the others report their own calls.
+    kind = request.pop(USAGE_KIND_KEY, None) or getattr(self, "usage_kind", None)
+    asked_for_usage = bool(kind) and bool(request.get("stream")) and "stream_options" not in request
+    if asked_for_usage:
+        request["stream_options"] = {"include_usage": True}
     request_id = trajectory.note_request(self, request)
     started = time.monotonic()
     try:
         response = _submit(self, request, protocol)
     except Exception as error:
         trajectory.note_request_error(self, model, error)
-        raise
-    usage = _answer_usage(response)
-    if usage is not None:
-        trajectory.note_usage(self, request_id, model, usage, time.monotonic() - started)
+        if not asked_for_usage or "stream_options" not in str(error):
+            raise
+        # A gateway without the option still answers; the count is then a local estimate.
+        del request["stream_options"]
+        response = _submit(self, request, protocol)
+
+    def note(usage: Any) -> None:
+        counts = _answer_usage(usage)
+        if counts is not None:
+            trajectory.note_usage(self, request_id, model, counts, time.monotonic() - started)
+
+    def report(usage: Any, text: str) -> None:
+        note(usage)
+        report_usage(self, kind, model, request["messages"], usage=usage, text=text,
+                     seconds=time.monotonic() - started)
+
+    if request.get("stream"):
+        return MeteredStream(response, report) if kind else response
+    usage = getattr(response, "usage", None)
+    if kind:
+        report(usage, _answer_text(response))
+    else:
+        note(usage)
     return response
 
 
@@ -1859,9 +1887,16 @@ def _submit(self, request: dict[str, Any], protocol: str):
     return self.client.chat.completions.create(**request)
 
 
-def _answer_usage(response: Any) -> dict[str, Any] | None:
-    """The provider's own counts for a whole answer; None for a stream, whose counts come with its last chunk."""
-    usage = getattr(response, "usage", None)
+def _answer_text(response: Any) -> str:
+    """What a whole answer wrote, for the count of a provider that sent none."""
+    choices = getattr(response, "choices", None)
+    message = getattr(choices[0], "message", None) if choices else None
+    parts = (getattr(message, "reasoning_content", None), getattr(message, "content", None))
+    return "".join(part for part in parts if isinstance(part, str))
+
+
+def _answer_usage(usage: Any) -> dict[str, Any] | None:
+    """A provider's usage block as a trajectory keeps it; None when it counted nothing."""
     input_tokens, cache_read, cache_write = _prompt_usage(usage)
     output_tokens = _usage_token_count(usage, "completion_tokens")
     if input_tokens is None and output_tokens is None:

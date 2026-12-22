@@ -280,6 +280,12 @@ test("a best-of run and a council do not stand side by side", () => {
 const call = (input, output, extra = {}) => ({ type: "usage", input_tokens: input, output_tokens: output, cost_approx: false, ...extra });
 const label = (agent, russian = false) => spendLabel(totalSpend(agent), russian);
 
+test("an executor's usage event is not added to the cost its snapshot already holds", () => {
+  const agent = createAgent("a1", "/w");
+  feed(agent, call(10, 1, { cost_usd: 0.5, kind: "bestof", side: true, agent_id: "s1" }));
+  assert.equal(label(agent), null);
+});
+
 test("the cost adds up the main stream and the executors' latest snapshots, with ≈ for a shaky price", () => {
   const agent = createAgent("a1", "/w");
   feed(agent, call(2000, 100, { cost_usd: 0.5 }));

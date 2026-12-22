@@ -887,6 +887,9 @@ def store_session_title(self, session: str, title: str, review: TitleReview | No
         if len(turns) >= count + REVIEW_TURNS or (review and turns[:count] != review.turns):
             raise _ObsoleteTitle
         existing["title"] = title
+        totals = getattr(self, "_usage_totals", None)
+        if totals is not None and totals.calls and session == self.current_session:
+            existing["usage_totals"] = totals.to_dict()
         return existing
 
     try:

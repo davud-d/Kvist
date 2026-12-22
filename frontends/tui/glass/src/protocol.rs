@@ -94,10 +94,13 @@ fn translate_in(event: &Value, ru: bool) -> Vec<CoreEvent> {
         "session" if event.get("closed").and_then(Value::as_bool) == Some(true) => {
             vec![CoreEvent::SessionEnded { notice: text("closed_notice") }]
         }
+        // An executor's call is already in its `bestof_status`, which this screen adds up itself.
+        "usage" if text("kind") == "bestof" => Vec::new(),
         "usage" => {
             let mut events = vec![CoreEvent::Spent(usage(event))];
-            // The window's cache figure is the main agent's last call, not a helper's.
+            // The window's cache figure is the conversation's last call, not a helper's or a side call's.
             if event.get("agent_id").is_none()
+                && event.get("side").is_none()
                 && let Some(tokens) = event.get("context_tokens").and_then(Value::as_u64)
             {
                 let call = usage(event);
@@ -701,6 +704,8 @@ mod tests {
         assert_eq!(translate(&priced), vec![CoreEvent::Spent(Usage { input: 1200, output: 80, cache_read: Some(1000), cost: Some(0.01), approx: true })]);
         let helper = json!({"type": "usage", "input_tokens": 10, "output_tokens": 1, "context_tokens": 500, "context_limit": 1000, "agent_id": "h1"});
         assert!(matches!(translate(&helper)[..], [CoreEvent::Spent(_)]), "money, and no window of its own");
+        let executor = json!({"type": "usage", "kind": "bestof", "input_tokens": 10, "output_tokens": 1, "agent_id": "s1", "side": true});
+        assert!(translate(&executor).is_empty(), "counted from bestof_status");
         assert_eq!(translate(&json!({"type": "tool_mode", "mode": "native", "reason": "probe_ok"})), vec![CoreEvent::ToolMode("native".into())]);
         assert!(translate(&json!({"type": "tool_mode", "reason": "probe_ok"})).is_empty());
     }

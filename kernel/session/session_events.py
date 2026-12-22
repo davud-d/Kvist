@@ -765,7 +765,7 @@ def _outlives_turn(payload: dict[str, Any]) -> bool:
     """Whether an event belongs to the conversation even with no turn open: a helper goes on after the answer."""
     return (
         payload["type"] == "helper"
-        or (payload["type"] == "usage" and "agent_id" in payload)
+        or (payload["type"] == "usage" and ("agent_id" in payload or "side" in payload))
         or payload["type"] == "compaction"
     )
 

@@ -378,6 +378,8 @@ export function clearScreens(agent) {
 }
 
 export function noteUsage(agent, ev) {
+  // An executor's call is already in its `bestof_status`, which totalSpend adds up itself.
+  if (ev.kind === "bestof") return;
   addUsage(agent.bestof.spend, usageOf(ev));
 }
 

@@ -856,8 +856,9 @@ export function reduce(state: State, action: Action): State {
       if (action.event.type === "turn_end" && state.turnsAhead > 0) return { ...settle(state), turnsAhead: state.turnsAhead - 1 }
       const next = onEvent(state, action.event, at)
       if (action.event.type === "turn_end") return closeTurn(state, next, at)
-      // A helper's call says nothing about the answer this turn is waiting for.
-      const answered = (action.event.type === "usage" && !action.event.agent_id) || action.event.type === "action_result"
+      // A helper's or a side call says nothing about the answer this turn is waiting for.
+      const own = action.event.type === "usage" && !action.event.agent_id && !action.event.side
+      const answered = own || action.event.type === "action_result"
       return answered ? { ...next, waitingSince: at } : next
     }
     case "restore":
