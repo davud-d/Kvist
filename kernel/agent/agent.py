@@ -1046,7 +1046,9 @@ class LocalAgent:
         self._listener.finish()
 
     def _talks_with_the_person(self) -> bool:
-        return self.config.interactive and not (self.config.lite_mode or self.is_helper or self.unattended)
+        """Whether there is somebody to listen to, who sees what is noted: the cloud's pages do not show it yet."""
+        return (self.config.interactive and not (self.config.lite_mode or self.is_helper or self.unattended)
+                and os.environ.get("KVIST_CLOUD_WORKSPACE") != "1")
 
     def undo_remembered(self, line_id: str = "") -> bool:
         """Take back a change of the person's page, the one ``line_id`` tells of or else the newest.

@@ -1525,6 +1525,9 @@ function handleEvent(event) {
     case "sandbox_notice":
       addNotice(event.note)
       break
+    case "remembered":
+      addNotice(`✓ ${event.message}`)
+      break
     case "stream_start":
       updateStream(event.stream_id, "", false)
       break

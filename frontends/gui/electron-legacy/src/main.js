@@ -292,8 +292,20 @@ async function stopRunner() {
   if (runner === active) runner = null
 }
 
+// A core that is done but still here: it may be reading the last message for how the person likes to work.
+// A task that starts meanwhile waits for it to leave.
+let leaving = Promise.resolve()
+
 function attachRunner(active) {
-  active.on("event", (event) => send("kvist:event", event))
+  active.on("event", (event) => {
+    if (event.type === "final") {
+      leaving = new Promise((resolve) => {
+        active.once("exit", resolve)
+        active.once("process-error", resolve)
+      })
+    }
+    send("kvist:event", event)
+  })
   active.on("diagnostic", (diagnostic) => {
     lastDiagnostic = diagnostic
   })
@@ -403,6 +415,7 @@ function registerIpc() {
   })
 
   ipcMain.handle("kvist:start", async (_event, payload) => {
+    await leaving
     if (runner) throw new Error("A Kvist task is already running.")
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
@@ -421,6 +434,7 @@ function registerIpc() {
   })
 
   ipcMain.handle("kvist:resume", async (_event, payload) => {
+    await leaving
     if (runner) throw new Error("A Kvist task is already running.")
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)

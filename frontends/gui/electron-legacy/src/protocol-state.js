@@ -17,6 +17,7 @@
     "step",
     "plan",
     "sandbox_notice",
+    "remembered",
     "stream_start",
     "stream_chunk",
     "stream_commit",

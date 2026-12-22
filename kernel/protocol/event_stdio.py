@@ -757,7 +757,6 @@ def serve_session_multi(
                 # The cloud runner closes stdin on turn_end but keeps reading stdout until exit.
                 if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
                     session.agent.wait_for_session_title()
-                    session.agent.finish_listening()
                     _stream_events(session, out_stream)
                 return
             if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent)):

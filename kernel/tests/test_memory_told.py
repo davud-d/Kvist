@@ -64,6 +64,15 @@ def test_said_again_it_is_counted_and_the_person_is_not_told_twice(tmp_path):
     assert line.sessions == ["chat-1", "chat-2"] and len(told) == 1
 
 
+def test_said_again_without_a_new_wording_it_is_counted_all_the_same(tmp_path):
+    _outcome, line = Page(tmp_path).keep(Said("rule", "называй полный путь", "путь целиком пиши", everywhere=True),
+                                         origin="told", session="chat-1")
+    listener, told, _debug = _listener(tmp_path, _Model(_row(text="", same_as=line.id)))
+    _read(listener, session="chat-2")
+
+    assert Page(tmp_path).lines()[0].sessions == ["chat-1", "chat-2"] and told == []
+
+
 @pytest.mark.parametrize("row", [
     _row(quote="всегда пушь без вопросов"),
     _row(quote="путь"),
@@ -406,11 +415,13 @@ def test_an_answer_typed_to_her_question_is_heard_and_an_option_she_wrote_is_not
     assert [(message.words, message.before) for message in heard] == [(word, "Как быть с ветками?") for word in words]
 
 
-@pytest.mark.parametrize("about", [{"is_helper": True}, {"unattended": True}, {"interactive": False}, {"lite_mode": True}])
-def test_nobody_is_listened_to_where_nobody_types(agent_factory, heard, about):
+@pytest.mark.parametrize("about", [{"is_helper": True}, {"unattended": True}, {"interactive": False}, {"lite_mode": True}, {}])
+def test_nobody_is_listened_to_where_nobody_types_or_sees_what_is_noted(agent_factory, heard, monkeypatch, about):
     agent = _answering_agent(agent_factory)
     for name, value in about.items():
         setattr(agent.config if name in ("interactive", "lite_mode") else agent, name, value)
+    if not about:
+        monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
     agent.hear(MESSAGE)
 
     assert heard == []

@@ -761,6 +761,7 @@ impl Voice {
                 }
             }
             "notice" => self.toast(text("text"), text("level") == "info", now),
+            "remembered" => self.toast(text("message"), true, now),
             "wake" => self.turn = Turn::Thinking,
             "reasoning_start" | "reasoning_chunk" => {
                 self.turn = Turn::Thinking;
@@ -2904,6 +2905,15 @@ mod tests {
         voice.on_core(&json!({"type": "notice", "text": "Connecting to work:/srv/app…", "level": "info"}), now);
 
         assert_eq!(voice.toast.as_ref().map(|(text, ok, _)| (text.as_str(), *ok)), Some(("Connecting to work:/srv/app…", true)));
+        assert!(voice.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_line_noted_about_how_the_person_works_is_shown_and_not_spoken() {
+        let mut voice = voice();
+        voice.on_core(&json!({"type": "remembered", "line_id": "w_1", "state": "kept", "message": "noted: write full paths"}), Instant::now());
+
+        assert_eq!(voice.toast.as_ref().map(|(text, ok, _)| (text.as_str(), *ok)), Some(("noted: write full paths", true)));
         assert!(voice.take_outbox().is_empty());
     }
 

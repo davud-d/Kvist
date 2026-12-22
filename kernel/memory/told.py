@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -289,28 +289,30 @@ def proposals(reply: str, words: str, known: list[Line]) -> list[Said]:
     except json.JSONDecodeError:
         raise MemoryValidationError("the reader did not answer with JSON") from None
     rows = payload.get("lines") if isinstance(payload, dict) else None
-    ids = {line.id for line in known}
+    texts = {line.id: line.text for line in known}
     found = []
     for row in rows if isinstance(rows, list) else []:
-        said = _proposal(row, words, ids)
+        said = _proposal(row, words, texts)
         if said is not None:
             found.append(said)
     return found[:MAX_LINES_PER_MESSAGE]
 
 
-def _proposal(row: Any, words: str, ids: Collection[str]) -> Said | None:
+def _proposal(row: Any, words: str, texts: dict[str, str]) -> Said | None:
+    """One row as a thing said; ``texts`` are the known lines by their ids."""
     if not isinstance(row, dict):
         return None
     fields = {key: value.strip() if isinstance(value, str) else "" for key, value in row.items()}
-    replaces = fields.get("replaces", "") if fields.get("replaces") in ids else ""
-    text = fields.get("text", "")
+    replaces = fields.get("replaces", "") if fields.get("replaces") in texts else ""
+    same_as = fields.get("same_as", "") if fields.get("same_as") in texts else ""
+    # Said again, a line needs no new wording, and a model may well give none.
+    text = fields.get("text", "") or texts.get(same_as, "")
     if not text and not replaces:
         return None
     if fields.get("kind") not in KINDS or not said_so(fields.get("quote", ""), words):
         return None
     return Said(kind=fields["kind"], text=text, quote=fields["quote"], when=fields.get("when", ""),
-                everywhere=fields.get("where") == "everywhere", replaces=replaces,
-                same_as=fields.get("same_as", "") if fields.get("same_as") in ids else "")
+                everywhere=fields.get("where") == "everywhere", replaces=replaces, same_as=same_as)
 
 
 def said_so(quote: str, words: str) -> bool:
