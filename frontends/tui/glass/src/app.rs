@@ -131,6 +131,11 @@ pub struct App {
     pub snow: bool,
     /// A request just threw the input down: the snow slides off it.
     shaken: bool,
+    /// Keys pressed since the last frame: each is a stroke of the broom over the input.
+    strokes: usize,
+    /// The column the mouse was in with its button held, and what it swept: (card, from, to).
+    broom: Option<u16>,
+    swept: Vec<(u32, f32, f32)>,
     pub grid: Grid,
     pub started: Instant,
     pub phase: Phase,
@@ -363,6 +368,9 @@ impl App {
             clipboard: None,
             snow: season::snow_wanted(),
             shaken: false,
+            strokes: 0,
+            broom: None,
+            swept: Vec::new(),
             scroll: 0,
             layout: Layout::default(),
             quit: false,
@@ -1408,6 +1416,7 @@ impl App {
         if matches!(self.phase, Phase::Splash) {
             return;
         }
+        self.strokes += 1;
         if self.driving(now) {
             let Some(remote) = self.controls.as_ref() else { return };
             if ctrl && key.code == KeyCode::Char('d') {
@@ -2244,21 +2253,67 @@ impl App {
                 if self.modal.is_none() && self.press_left_bar(hit, m.row) {
                     return;
                 }
+                if !hit.is_some_and(Hit::clickable) && self.press_broom(m.column, m.row) {
+                    return;
+                }
                 if self.toggle_fold_at(m.column, m.row, now) {
                     return;
                 }
                 if !self.drop_water(hit, m.column, m.row, now) {
+                    self.broom = Some(m.column);
                     self.click(hit, now);
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) if self.left_drag.is_some() => self.drag_left_bar(m.row),
+            MouseEventKind::Drag(MouseButton::Left) if self.broom.is_some() => self.sweep_to(m.column, m.row),
             MouseEventKind::Drag(MouseButton::Left) => self.pour_to(m.column, m.row),
-            MouseEventKind::Up(MouseButton::Left) if self.left_drag.take().is_some() => {}
+            MouseEventKind::Up(MouseButton::Left) if self.left_drag.take().is_some() || self.broom.take().is_some() => {}
             MouseEventKind::Up(MouseButton::Left) => self.lift_button(now),
             MouseEventKind::ScrollUp => self.wheel(-1),
             MouseEventKind::ScrollDown => self.wheel(1),
             _ => {}
         }
+    }
+
+    /// The card whose snowy upper edge is within `reach` rows of the pointer.
+    fn drift_under(&self, column: u16, row: u16, reach: u16) -> Option<(u32, Rect)> {
+        if !self.snow || self.modal.is_some() {
+            return None;
+        }
+        let shown = |rect: Option<Rect>, tween: &Tween| rect.filter(|_| tween.target() > 0.0);
+        let cards = [
+            (SLOT_INPUT, Some(self.layout.input)),
+            (SLOT_LEFT, self.layout.left),
+            (SLOT_BROWSER_CARD, self.layout.browser_card),
+            (SLOT_HELPERS, shown(self.layout.helpers, &self.helpers_in)),
+            (SLOT_DIFF, shown(self.layout.diff, &self.diff_in)),
+        ];
+        cards.into_iter().find_map(|(slot, rect)| {
+            let rect = rect?;
+            // The snow stands in the row above the card.
+            let near = (rect.y.saturating_sub(reach)..rect.y + reach).contains(&row);
+            (near && (rect.x..rect.right()).contains(&column)).then_some((slot, rect))
+        })
+    }
+
+    fn press_broom(&mut self, column: u16, row: u16) -> bool {
+        if self.drift_under(column, row, 1).is_none() {
+            return false;
+        }
+        self.broom = Some(column);
+        self.sweep_to(column, row);
+        true
+    }
+
+    /// The held mouse went on: what it passed over since the last report is swept. A hand is not
+    /// steady, so a row more on each side still counts as on the edge.
+    fn sweep_to(&mut self, column: u16, row: u16) {
+        let last = self.broom.replace(column).unwrap_or(column);
+        let Some((slot, rect)) = self.drift_under(column, row, 2) else { return };
+        let share = |column: f32| (column + 0.5 - rect.x as f32) / rect.width.max(1) as f32;
+        let (last, column) = (last as f32, column as f32);
+        let half = if column < last { -1.0 } else { 1.0 };
+        self.swept.push((slot, share(last - half), share(column + half)));
     }
 
     /// A press on the conversation's text lets a drop fall there. Returns
@@ -2653,6 +2708,10 @@ fn run_loop(caps: Caps, fps: u32, workspace: &Path, resume: Option<&str>) -> io:
         if std::mem::take(&mut app.shaken) {
             pictures.shake(SLOT_INPUT);
         }
+        pictures.stroke(SLOT_INPUT, std::mem::take(&mut app.strokes));
+        for (slot, from, to) in app.swept.drain(..) {
+            pictures.broom(slot, from, to);
+        }
         terminal.draw(|frame| app.draw(frame, now))?;
         let scene = app.scene(now, &pictures);
         pictures.show(&app.grid, &scene)?;
@@ -2917,6 +2976,29 @@ mod tests {
         app.mouse(mouse_event(MouseEventKind::Up(MouseButton::Left), 5, 5), now);
         assert!(app.clipboard.is_none());
         assert!(app.pour.is_some(), "the drop still ripples");
+    }
+
+    #[test]
+    fn holding_the_button_along_the_edge_sweeps_it_and_moving_without_it_does_not() {
+        let mut app = main_app();
+        app.snow = true;
+        let now = Instant::now();
+        draw_once(&mut app, now);
+        let input = app.layout.input;
+        let row = input.y - 1;
+        app.mouse(mouse_event(MouseEventKind::Moved, input.x + 5, row), now);
+        assert!(app.swept.is_empty());
+        app.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), input.x + 5, row), now);
+        app.mouse(mouse_event(MouseEventKind::Drag(MouseButton::Left), input.x + 15, row), now);
+        let (slot, from, to) = *app.swept.last().expect("the drag swept");
+        assert!(slot == SLOT_INPUT && from < to, "{slot} {from} {to}");
+        app.mouse(mouse_event(MouseEventKind::Up(MouseButton::Left), input.x + 15, row), now);
+        app.swept.clear();
+        app.mouse(mouse_event(MouseEventKind::Drag(MouseButton::Left), input.x + 25, row), now);
+        assert!(app.swept.is_empty(), "the button is up");
+        app.snow = false;
+        app.mouse(mouse_event(MouseEventKind::Down(MouseButton::Left), input.x + 5, row), now);
+        assert!(app.swept.is_empty(), "no snow, no broom");
     }
 
     #[test]
