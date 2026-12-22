@@ -1835,18 +1835,39 @@ _ANTHROPIC_THINKING_STYLE: dict[tuple[str, str], str] = {}
 def _send_completion(self, request: dict[str, Any]):
     request = dict(request)
     protocol = request.pop(WIRE_KEY, None) or wire_protocol(self, str(request.get("model", "")))
-    trajectory.note_request(self, request)
+    model = str(request.get("model", ""))
+    request_id = trajectory.note_request(self, request)
+    started = time.monotonic()
     try:
-        # The ChatGPT client translates the level itself; an API key needs the background transport.
-        if request.get("reasoning_effort") == PERSISTENT and self.config.provider != "chatgpt":
-            from kernel.providers.openai_persistent import create_persistent
-            return create_persistent(self.client, request)
-        if protocol == RESPONSES:
-            return responses_wire.create(self.client, request)
-        return self.client.chat.completions.create(**request)
+        response = _submit(self, request, protocol)
     except Exception as error:
-        trajectory.note_request_error(self, str(request.get("model", "")), error)
+        trajectory.note_request_error(self, model, error)
         raise
+    usage = _answer_usage(response)
+    if usage is not None:
+        trajectory.note_usage(self, request_id, model, usage, time.monotonic() - started)
+    return response
+
+
+def _submit(self, request: dict[str, Any], protocol: str):
+    # The ChatGPT client translates the level itself; an API key needs the background transport.
+    if request.get("reasoning_effort") == PERSISTENT and self.config.provider != "chatgpt":
+        from kernel.providers.openai_persistent import create_persistent
+        return create_persistent(self.client, request)
+    if protocol == RESPONSES:
+        return responses_wire.create(self.client, request)
+    return self.client.chat.completions.create(**request)
+
+
+def _answer_usage(response: Any) -> dict[str, Any] | None:
+    """The provider's own counts for a whole answer; None for a stream, whose counts come with its last chunk."""
+    usage = getattr(response, "usage", None)
+    input_tokens, cache_read, cache_write = _prompt_usage(usage)
+    output_tokens = _usage_token_count(usage, "completion_tokens")
+    if input_tokens is None and output_tokens is None:
+        return None
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens, "cache_read_tokens": cache_read,
+            "cache_write_tokens": cache_write, "source": "provider"}
 
 
 def _retry_other_thinking_style(self, request_kwargs: dict[str, Any], key: tuple[str, str]):
@@ -2400,14 +2421,20 @@ def _truncate_section_text(text: str, target_tokens: int, count_tokens) -> str:
     return text[:low] + _TRUNCATION_MARKER
 
 
+# Failures in a row before a run moves to the smart model. The move is paid for twice: the smart model
+# costs more per token, and its prompt cache is its own, so the whole conversation is written again at
+# its price. One failed command is ordinary work, not a sign that the fast model cannot do the task.
+_ESCALATE_AFTER = 3
+
+
 def prefer_smart_model(self) -> bool:
-    if self._state.consecutive_errors > 0:
-        return True
-    if self._state.parse_errors > 0:
-        return True
-    if self._state.stagnation_count > 0:
-        return True
-    return False
+    # An action nobody approved failed for a reason a stronger model would not change.
+    refused = self._state.refusals_in_a_row
+    return (
+        self._state.consecutive_errors - refused >= _ESCALATE_AFTER
+        or self._state.stagnation_count - refused >= _ESCALATE_AFTER
+        or self._state.parse_errors >= _ESCALATE_AFTER
+    )
 
 
 def _supports_plain_json_fallback(error: Exception) -> bool:

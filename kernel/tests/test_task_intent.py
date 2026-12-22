@@ -52,6 +52,6 @@ def test_a_long_request_still_starts_on_the_fast_model(agent_factory):
 
 def test_stagnation_escalates_to_the_smart_model(agent_factory):
     agent = agent_factory()
-    agent._state.stagnation_count = 1
+    agent._state.stagnation_count = 3
 
     assert agent._prefer_smart_model() is True

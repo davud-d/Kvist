@@ -2105,6 +2105,7 @@ def register_feedback(
 
     if ok:
         self._state.consecutive_errors = 0
+        self._state.refusals_in_a_row = 0
         self._state.pending_instruction = ""
         self._update_state_from_success(command, feedback)
         if command.action.type in _READ_ONLY_ACTIONS:
@@ -2124,6 +2125,8 @@ def register_feedback(
 
         if not terminal_not_found:
             self._state.consecutive_errors += 1
+        if _needs_the_person(feedback):
+            self._state.refusals_in_a_row += 1
         if command.action.type in _WRITE_ACTIONS:
             self._state.read_only_streak = 0
             self._state.inspection_note_streak = 0

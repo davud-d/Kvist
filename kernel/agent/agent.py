@@ -125,6 +125,7 @@ from kernel.plugins.resources import Owner, ResourceManager
 from kernel.agent.task_control import TaskControl
 from kernel.config.performance_logger import PerfLogger
 from kernel.protocol.protocol import Action, AgentCommand
+from kernel.llm import price_source
 from kernel.llm.llm_clients import request_session_headers
 from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
@@ -355,6 +356,9 @@ class LocalAgent:
         # Only interactive frontends can show "restart"; headless runs must not swap the binary.
         if self.config.end_session_enabled and not self.is_helper:
             self_update.start(self._ui.print_notice, self._ui.debug_print)
+        # Headless runs are billed too, so they refresh the price table like any other.
+        if not self.is_helper:
+            price_source.start()
         self.resources = ResourceManager(executor.workspace)
         self.executor.service_dir_factory = self._service_dir
         self.skills = SkillManager(self)
@@ -1267,6 +1271,7 @@ class LocalAgent:
         # the previous turn's stop limits or losing its collected evidence.
         self._state.consecutive_errors = 0
         self._state.stagnation_count = 0
+        self._state.refusals_in_a_row = 0
         self._state.parse_errors = 0
         self._state.step_budget = last_step + self.config.max_steps
 

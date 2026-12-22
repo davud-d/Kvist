@@ -139,6 +139,38 @@ def test_non_streaming_reasoning_is_kept(agent_factory, tmp_path, monkeypatch):
     assert call["response"]["reasoning"] == "because"
 
 
+def test_an_answered_request_keeps_the_provider_s_counts_even_when_no_call_reports_it(agent_factory, tmp_path, monkeypatch):
+    # The permission classifier and the other side calls go straight to the request and write no call record.
+    agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=False, cache_enabled=False)
+    usage = SimpleNamespace(
+        prompt_tokens=1000, completion_tokens=40, cache_write_tokens=100,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=800),
+    )
+    agent.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        create=lambda **kwargs: SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="allow"))], usage=usage,
+        )
+    )))
+
+    agent_model._send_completion(agent, {"model": "fast", "messages": _conversation("classifier", "curl")})
+
+    [request, counted] = trajectory.read_trajectory(path)
+    assert request["type"] == "request"
+    assert counted["type"] == "usage" and counted["request"] == request["id"] and counted["model"] == "fast"
+    assert counted["usage"] == {
+        "input_tokens": 1000, "output_tokens": 40, "cache_read_tokens": 800, "cache_write_tokens": 100,
+        "source": "provider",
+    }
+
+
+def test_an_answer_without_counts_writes_no_usage_record(agent_factory, tmp_path, monkeypatch):
+    agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=False, cache_enabled=False)
+
+    agent_model._send_completion(agent, {"model": "fast", "messages": _conversation("system", "user")})
+
+    assert [record["type"] for record in trajectory.read_trajectory(path)] == ["request"]
+
+
 def test_a_message_sent_again_is_stored_once(agent_factory, tmp_path, monkeypatch):
     agent, path = _recording(agent_factory, tmp_path, monkeypatch, stream=False, cache_enabled=False)
     agent.client = FakeLLMClient(content="ok")

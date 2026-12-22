@@ -73,3 +73,17 @@ def test_last_shell_returncode_follows_the_latest_run(agent_factory):
 
     agent._register_feedback(3, command, {"ok": False, "action_type": "run_shell", "data": {"denied": True}})
     assert agent._state.last_shell_returncode == 0
+
+
+def test_a_command_nobody_approved_is_counted_apart_from_the_model_s_failures(agent_factory):
+    agent = agent_factory()
+    command = make_command("run_shell", {"command": ["curl", "https://example.com"]})
+    denied = {"ok": False, "action_type": "run_shell", "data": {"denied": True}}
+    failed = {"ok": False, "action_type": "run_shell", "data": {"returncode": 1, "stdout": "", "stderr": "boom"}}
+
+    agent._register_feedback(1, command, denied)
+    agent._register_feedback(2, command, failed)
+    assert (agent._state.consecutive_errors, agent._state.refusals_in_a_row) == (2, 1)
+
+    agent._register_feedback(3, command, {"ok": True, "action_type": "run_shell", "data": {"returncode": 0}})
+    assert (agent._state.consecutive_errors, agent._state.refusals_in_a_row) == (0, 0)

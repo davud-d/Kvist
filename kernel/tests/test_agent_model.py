@@ -46,8 +46,28 @@ def test_select_action_model_starts_fast_and_escalates_on_errors(agent_factory):
 
     failing_run = agent_factory(fast_model="fast", smart_model="smart")
     failing_run._state.user_goal = "rename x"
-    failing_run._state.consecutive_errors = 1
+    failing_run._state.consecutive_errors = 3
     assert failing_run._select_action_model_for_run() == "smart"
+
+
+def test_one_failed_action_keeps_the_fast_model(agent_factory):
+    # The smart model's cache is its own: moving to it writes the whole conversation again at its price.
+    agent = agent_factory(fast_model="fast", smart_model="smart")
+    agent._state.consecutive_errors = agent._state.stagnation_count = 2
+    agent._state.parse_errors = 2
+
+    assert agent._prefer_smart_model() is False
+
+
+def test_actions_nobody_approved_do_not_count_toward_the_smart_model(agent_factory):
+    agent = agent_factory(fast_model="fast", smart_model="smart")
+    agent._state.consecutive_errors = agent._state.stagnation_count = 4
+    agent._state.refusals_in_a_row = 2
+
+    assert agent._prefer_smart_model() is False
+
+    agent._state.refusals_in_a_row = 1
+    assert agent._prefer_smart_model() is True
 
 
 def test_count_tokens_falls_back_without_encoding(agent_factory):

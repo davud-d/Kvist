@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Per-token prices from the bundled LiteLLM-derived table (kernel/llm/model_prices.json).
+"""Per-token prices from the LiteLLM-derived table: the bundled one (kernel/llm/model_prices.json)
+or a fresher one fetched in the background (kernel/llm/price_source.py).
 
 ``lookup_price`` answers "what does this provider charge for this model", in USD per 1M
 tokens, or None when that cannot be said for certain. None is a real answer: callers show
@@ -38,25 +39,61 @@ _PLAN_API = {"chatgpt": "openai"}
 _OPENROUTER_VENDORS = {"anthropic": "anthropic", "openai": "openai", "deepseek": "deepseek"}
 
 
-@lru_cache(maxsize=1)
-def _table() -> dict[str, dict]:
+def _checked_models(table: dict) -> dict[str, dict]:
+    """The table's rows, or a ValueError/KeyError/TypeError when any of them cannot be priced from."""
+    models = table["models"]
+    if not isinstance(models, dict):
+        raise ValueError("models must be an object")
+    for row in models.values():
+        if not isinstance(row, dict) or not isinstance(row.get("provider"), str):
+            raise ValueError("invalid model row")
+        for key in ("input", "output", "cache_read", "cache_write"):
+            value = row[key]
+            if value is not None and (type(value) not in (int, float) or value < 0):
+                raise ValueError("invalid price")
+        if row["input"] is None or row["output"] is None:
+            raise ValueError("missing price")
+    return models
+
+
+def _saved_at(table: dict) -> float:
+    value = table.get("saved_at")
+    return float(value) if type(value) in (int, float) else 0.0
+
+
+def _bundled_table() -> dict:
     try:
-        models = json.loads(_TABLE_PATH.read_text(encoding="utf-8"))["models"]
-        if not isinstance(models, dict):
-            raise ValueError("models must be an object")
-        for row in models.values():
-            if not isinstance(row, dict) or not isinstance(row.get("provider"), str):
-                raise ValueError("invalid model row")
-            for key in ("input", "output", "cache_read", "cache_write"):
-                value = row[key]
-                if value is not None and (type(value) not in (int, float) or value < 0):
-                    raise ValueError("invalid price")
-            if row["input"] is None or row["output"] is None:
-                raise ValueError("missing price")
-        return models
+        table = json.loads(_TABLE_PATH.read_text(encoding="utf-8"))
+        _checked_models(table)
+        return table
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
         logging.getLogger(__name__).debug("Model price table unavailable: %s", exc)
-        return {}
+        return {"models": {}}
+
+
+@lru_cache(maxsize=1)
+def _table() -> dict[str, dict]:
+    """The newer of the build's table and the one the background refresh kept (``price_source``).
+
+    The kept one is usually newer; after an upgrade on a machine that has been offline the
+    build's is, and then it wins.
+    """
+    from kernel.llm import price_source
+
+    bundled = _bundled_table()
+    kept = price_source.kept_table()
+    if kept is None or _saved_at(kept) <= _saved_at(bundled):
+        return bundled["models"]
+    try:
+        return _checked_models(kept)
+    except (ValueError, KeyError, TypeError) as exc:
+        logging.getLogger(__name__).debug("Kept price table is invalid: %s", exc)
+        return bundled["models"]
+
+
+def forget_table() -> None:
+    """Read the tables again at the next lookup: a fresher one was just kept."""
+    _table.cache_clear()
 
 
 def _raw_row(table_provider: str, model: str) -> dict | None:

@@ -44,8 +44,9 @@ its own file, so it can hold more than one `run_start`.
 |---|---|
 | `run_start` | `goal`, `session`, `provider`, `model`, `role`, `reasoning_effort`, `response_language`, `start_step` |
 | `message` | one distinct chat message (or tool list) under `id`, written the first time it is sent |
-| `request` | model input, tool schemas and request options before submission |
+| `request` | model input, tool schemas and request options before submission, under `id` |
 | `request_error` | error raised while submitting a model request |
+| `usage` | what the provider counted for one answered request (`request` is its `id`): `model`, `usage`, `seconds`. Written for every answer that arrives whole, side calls included (the permission classifier, memory, titles); a streamed answer has none |
 | `call` | one model call that got an answer: `step`, `kind` (`step` for the action loop; reports and other calls have their own kinds), `protocol` (`native` or `text`), `model`, `messages` (ids, in the order sent), `tools` (id or null), `response`, `usage`, `seconds` |
 | `execution` | tool arguments and full executor feedback before rendering the result for the model |
 | `results` | the calls of one response: `call_id`, `name`, `arguments`, `valid` (passed validation), `result` (the text the model was given back) |

@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 import threading
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -265,19 +266,36 @@ def note_run_start(agent: Any, user_goal: str, start_step: int) -> None:
     _append(agent, lambda _trajectory: [record])
 
 
-def note_request(agent: Any, request: dict[str, Any]) -> None:
-    """Record the model input before a transport failure or cancellation can lose it."""
+def note_request(agent: Any, request: dict[str, Any]) -> str:
+    """Record the model input before a transport failure or cancellation can lose it.
+
+    Returns the record's ``id``, which the ``usage`` record of the answer repeats: requests of the
+    step loop and of side calls (the permission classifier, memory) overlap in time.
+    """
+    request_id = uuid.uuid4().hex[:12]
 
     def build(recorder: Trajectory) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         messages = [recorder.intern(message, records) for message in request["messages"]]
         tools = recorder.intern(request["tools"], records) if "tools" in request else None
         options = {k: v for k, v in request.items() if k not in {"messages", "tools", "extra_headers"}}
-        records.append({"type": "request", "ts": _now(), "provider": agent.config.provider,
+        records.append({"type": "request", "ts": _now(), "id": request_id, "provider": agent.config.provider,
                         "messages": messages, "tools": tools, "options": redact_value(options)})
         return records
 
     _append(agent, build)
+    return request_id
+
+
+def note_usage(agent: Any, request_id: str, model: str, usage: dict[str, Any], seconds: float) -> None:
+    """What the provider counted for one answered request, whichever part of Kvist sent it.
+
+    A ``call`` record exists only for the calls that report themselves; the side calls do not,
+    and their tokens are billed all the same.
+    """
+    record = {"type": "usage", "ts": _now(), "request": request_id, "provider": agent.config.provider,
+              "model": model, "usage": usage, "seconds": round(seconds, 3)}
+    _append(agent, lambda _recorder: [record])
 
 
 def note_request_error(agent: Any, model: str, error: Exception) -> None:

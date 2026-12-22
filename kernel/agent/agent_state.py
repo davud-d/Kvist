@@ -284,6 +284,9 @@ class RunState:
     applied_facts: list[dict[str, str]] = field(default_factory=list)
     consecutive_errors: int = 0
     stagnation_count: int = 0
+    # How many of those failures in a row were the person (or the classifier answering for them)
+    # not approving an action: counted apart because they say nothing about the model's ability.
+    refusals_in_a_row: int = 0
     # Steps this run may still use. Seeded from config.max_steps and
     # extended only when the user answers the budget question.
     step_budget: int = 0

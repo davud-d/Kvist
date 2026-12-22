@@ -214,6 +214,17 @@ def _no_kept_model_lists():
 
 
 @pytest.fixture(autouse=True)
+def _no_price_download(monkeypatch):
+    """Every agent a test builds would otherwise ask LiteLLM's repository for the price file."""
+    from kernel.llm import price_source
+
+    def offline() -> dict:
+        raise OSError("tests do not touch the network")
+
+    monkeypatch.setattr(price_source, "_download", offline)
+
+
+@pytest.fixture(autouse=True)
 def _shared_tiktoken_cache(monkeypatch):
     """Kvist keeps tiktoken's table under the config folder, which every test isolates; an empty one there would
     send each run to the network. Tests share tiktoken's own default cache instead."""
