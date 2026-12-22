@@ -22,6 +22,8 @@ The rules the registry applies to skills apply here:
 * images in a result become attachments of the session and reach the model as
   the Vision model's description, the way every other picture does: the main
   model never receives pixels;
+* a sandboxed server's HOME is a folder of its own beside Kvist's settings, kept between tasks (a sign-in token
+  goes there); of the project it sees what a shell command sees, without secret files and KVIST-IGNORE.md entries;
 * the server process belongs to the task and stops with it;
 * cancelling a call sends ``notifications/cancelled``, but what a server
   already did cannot be undone and is reported as unknown.
@@ -36,6 +38,7 @@ import hashlib
 import json
 import queue
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -43,10 +46,17 @@ from pathlib import Path
 from typing import Any
 
 from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
-from kernel.plugins.paths import plugins_root
+from kernel.plugins.paths import make_private_data_dir, plugins_root, private_data_dir
 from kernel.sandbox.redaction import redact_text
 from kernel.plugins.resources import ManagedProcess, Owner, Resource, ResourceManager
-from kernel.sandbox.sandbox import RUNTIME_MOUNT_ROOTS, git_protection_mounts, resolve_bubblewrap_path
+from kernel.sandbox.sandbox import (
+    RUNTIME_MOUNT_ROOTS,
+    append_secret_masks,
+    git_protection_mounts,
+    kvist_config_inside,
+    resolve_bubblewrap_path,
+)
+from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets
 from kernel.agent.task_control import TaskControl
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -147,6 +157,9 @@ def remove_server(name: str, path: Path | None = None) -> bool:
 
     if target.is_file():
         update_json_object(target, update, boundary=target.parent, empty_as_missing=True)
+    if removed["value"]:
+        # Its sign-ins go with it: a later server of the same name must not inherit them.
+        shutil.rmtree(private_data_dir("mcp", name), ignore_errors=True)
     return removed["value"]
 
 
@@ -314,13 +327,23 @@ class McpClient:
                 argv += ["--ro-bind", root, root]
         if Path("/etc/ld.so.cache").exists():
             argv += ["--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache"]
-        argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/tmp/home"]
+        argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+                 "--bind", str(make_private_data_dir("mcp", self.server.name)), "/tmp/home"]
         if self.server.workspace != "none":
+            try:
+                targets = enumerate_secret_targets(self._workspace)
+            except UnsafeSecretPathError as error:
+                raise McpError(f"server {self.server.name} was not started: the project's secret files cannot all "
+                               f"be found, so they cannot be hidden from it ({error})") from None
             mode = "--bind" if self.server.workspace == "write" else "--ro-bind"
             argv += [mode, str(self._workspace), str(self._workspace),
                      "--tmpfs", str(self._workspace / ".kvist")]
             if self.server.workspace == "write":
                 argv += git_protection_mounts(self._workspace.resolve())
+            config_dir = kvist_config_inside(self._workspace)
+            if config_dir is not None:
+                argv += ["--tmpfs", str(config_dir)]
+            append_secret_masks(argv, self._workspace, targets)
             argv += ["--chdir", str(self._workspace)]
         return [*argv, "--", *self.server.command]
 

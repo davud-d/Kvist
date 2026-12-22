@@ -33,7 +33,7 @@ from kernel.plugins.registry import CatalogEntry, SkillRegistry
 from kernel.plugins.runner.kvist_wire import STATUSES, Channel, ProtocolError, error_payload
 from kernel.plugins.sandbox import RunnerSpec, build_runner_argv, runner_unavailable_reason
 from kernel.plugins.schema import validate
-from kernel.plugins.paths import workspace_skill_dir
+from kernel.plugins.paths import make_private_data_dir, workspace_skill_dir
 from kernel.plugins.screen import ScreenViewer
 from kernel.plugins.resources import ManagedProcess, Owner, Resource, ResourceManager, StopOutcome
 from kernel.agent.task_control import TaskControl
@@ -148,6 +148,7 @@ class RunnerHost:
             screen_theme=self.manifest.display.get("theme", ""),
             screen_workspace=self._workspace if self.manifest.display.get("workspace") else None,
             screen_profile=self._profile_dir() if self.manifest.display.get("profile") else None,
+            data_dir=make_private_data_dir("skill", self.manifest.id),
         )
         self.process = ManagedProcess(
             build_runner_argv(spec),

@@ -27,6 +27,20 @@ def grants_path() -> Path:
     return plugins_root() / "grants.json"
 
 
+def private_data_dir(kind: str, name: str) -> Path:
+    """The folder a skill (``kind`` "skill") or an MCP server ("mcp") keeps its own files in, an account token for example.
+
+    It lies beside Kvist's settings but shows its owner nothing else: a sandbox mounts only this folder.
+    """
+    return plugins_root() / "data" / kind / name
+
+
+def make_private_data_dir(kind: str, name: str) -> Path:
+    folder = private_data_dir(kind, name)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
 def workspace_state(workspace: Path) -> Path:
     return Path(workspace) / WORKSPACE_STATE_DIR
 

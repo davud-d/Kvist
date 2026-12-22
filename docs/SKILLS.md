@@ -382,6 +382,9 @@ One task, one life cycle: `running`, `pause_requested`, `paused`, `resuming`,
   project). Each session also gets a short recap (what it was for, what got done, what is left);
   a new session sees the recaps of the three latest others, so "continue" means something.
   Recaps are not visible to skills.
+* **Own files** (an account token, for example): the folder in the `KVIST_DATA_DIR` environment variable, one per
+  skill, shared by all projects and kept between tasks. On disk it is `<config_dir>/plugins/data/skill/<id>/`; the
+  skill sees nothing else beside it. Uninstalling the skill deletes it.
 * **Storage** (`ctx.storage`) is a skill's technical state (cursors, checkpoints, caches), never
   put in a prompt. `compare_and_set` refuses a write when the key moved on, a value with
   `ttl_seconds` reads as absent once it expires, and a value holding a credential or personal
@@ -469,6 +472,10 @@ HTTP/SSE servers are not supported.
 * Images in a result (up to 4) are kept as attachments of the session (origin `mcp`) and
   reach the model as the Vision model's description, like every other picture; the result
   lists their `attachment_id`s, so the model can crop them or ask the Vision model again.
+* With `"sandbox": "bwrap"` the server's `HOME` is its own folder, `<config_dir>/plugins/data/mcp/<server>/`, kept
+  between tasks: a sign-in token goes there. Kvist's settings and the folders of other servers stay out of sight, and
+  in the project secret files (`.env`, keys) and `KVIST-IGNORE.md` entries are hidden, as from shell commands.
+  `--mcp-op remove` deletes the folder. With `"sandbox": "none"` the server runs with your rights and sees everything.
 * The server process belongs to the task and stops with it. Cancelling a call sends
   `notifications/cancelled`, but what the server already did cannot be undone and is
   reported as unknown.

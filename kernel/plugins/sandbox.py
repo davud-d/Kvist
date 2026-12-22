@@ -102,6 +102,8 @@ class RunnerSpec:
     screen_workspace: Path | None = None
     # The skill's own folder kept between tasks of this workspace (a browser's profile: sign-ins, cookies).
     screen_profile: Path | None = None
+    # The skill's own files kept between tasks and projects (an account token).
+    data_dir: Path | None = None
 
 
 def _workspace_mounts(workspace: Path) -> list[str]:
@@ -158,6 +160,8 @@ def build_runner_argv(spec: RunnerSpec) -> list[str]:
         "--bind", str(spec.exchange_dir), f"{SANDBOX_ROOT}/exchange",
     ]
     runner_args = ["--fd", str(spec.rpc_fd), "--skill", f"{SANDBOX_ROOT}/skill", "--entry", spec.entrypoint]
+    if spec.data_dir is not None:
+        argv += ["--bind", str(spec.data_dir), f"{SANDBOX_ROOT}/data", "--setenv", "KVIST_DATA_DIR", f"{SANDBOX_ROOT}/data"]
     if spec.env_dir is not None:
         argv += ["--ro-bind", str(spec.env_dir), f"{SANDBOX_ROOT}/env"]
         runner_args += ["--site", f"{SANDBOX_ROOT}/env/site"]

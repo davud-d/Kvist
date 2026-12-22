@@ -40,7 +40,7 @@ from kernel.plugins.manifest import (
     read_package_file,
     supports_platform,
 )
-from kernel.plugins.paths import skills_root
+from kernel.plugins.paths import private_data_dir, skills_root
 
 ACTIVE_FILE = "active.json"
 # Beside active.json, not in the version folder: a file there would change the package's own digest.
@@ -308,6 +308,8 @@ class SkillRegistry:
         if not folder.is_dir():
             raise RegistryError(f"{skill_id} is not installed")
         _remove_tree(folder)
+        # Its sign-ins go with it: another package under the same id must not inherit them.
+        shutil.rmtree(private_data_dir("skill", skill_id), ignore_errors=True)
 
     def remove_version(self, skill_id: str, version: str) -> None:
         """Delete one installed version; never the active one, so a working version always remains."""
