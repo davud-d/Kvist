@@ -72,6 +72,7 @@ from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError
 from kernel.agent.call_labels import call_label
 from kernel.agent.native_tools import (
     READONLY_TOOLS,
+    HEARD_KEY,
     RUNTIME_KEY,
     NativeToolsRejected,
     NativeTurn,
@@ -842,7 +843,8 @@ def _grow_conversation(self, user_goal: str, step: int) -> None:
         message = f"Additional instruction:\n{state.pending_instruction}"
         # Text from outside the runtime, or of unknown origin, makes the whole message the person's: the safe side.
         mixed = any(text in state.pending_instruction for text in state.outside_instructions)
-        state.native_messages.append({"role": "user", "content": message} if mixed else runtime_message(message, "instruction"))
+        said = {"role": "user", "content": message} if mixed else runtime_message(message, "instruction")
+        state.native_messages.append({**said, HEARD_KEY: len(state.task_updates)})
         state.native_note_sent = state.pending_instruction
     if state.job_note and state.job_note != state.job_note_sent:
         state.native_messages.append(runtime_message(state.job_note, "jobs"))
@@ -937,7 +939,7 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     prior = _previous_native_turn(self, system_message) if step == 1 else None
     if prior:
         prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
-        messages = [*prior, {"role": "user", "content": prompt}]
+        messages = [*prior, {"role": "user", "content": prompt, HEARD_KEY: len(state.task_updates)}]
         size = self._context_ledger.scaled(native_input_tokens(self, messages, state.native_tool_defs))
         limit = context_token_limit(self)
         if size <= limit:
@@ -951,7 +953,7 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     prompt = self._build_runtime_prompt(user_goal, step)
     overhead = system + note + json.dumps(state.native_tool_defs, ensure_ascii=False)
     prompt = self._trim_prompt_to_token_limit(overhead, prompt)
-    return [system_message, {"role": "user", "content": prompt + note}]
+    return [system_message, {"role": "user", "content": prompt + note, HEARD_KEY: len(state.task_updates)}]
 
 
 def _previous_native_turn(self, system: dict[str, str]) -> list[dict[str, Any]] | None:
@@ -1059,16 +1061,29 @@ def _restore_native_conversation(self) -> None:
         return
     close_open_calls(messages, _INTERRUPTED_CALL)
     said = "\n".join(str(message.get("content")) for message in messages if message["role"] == "user")
-    news = [update for update in state.task_updates if update not in said]
+    news = _unheard_updates(messages, state.task_updates, said)
     if news or state.mention_context:
         messages.append(
             {"role": "user", "content": "User follow-ups for this active task (in order; later instructions take precedence):\n"
-             + "\n\n".join(news) + state.mention_context}
+             + "\n\n".join(news) + state.mention_context, HEARD_KEY: len(state.task_updates)}
         )
     state.native_messages = messages
     state.native_note_sent = state.pending_instruction if state.pending_instruction in said else ""
     # The file is rewritten whole once: what it holds past the part just read may be damaged.
     self._native_log = _NativeLog(run_id)
+
+
+def _unheard_updates(messages: list[dict[str, Any]], updates: list[str], said: str) -> list[str]:
+    """The follow-ups a stored conversation does not hold yet, counted rather than searched for.
+
+    The newest mark counts: earlier ones may belong to the turns replayed before this run. A conversation written
+    before the mark existed is searched for whole paragraphs, never for a piece of a word or of another sentence.
+    """
+    heard = next((message[HEARD_KEY] for message in reversed(messages) if type(message.get(HEARD_KEY)) is int), None)
+    if heard is not None:
+        return updates[heard:]
+    paragraphs = f"\n{said}\n"
+    return [update for update in updates if f"\n{update}\n" not in paragraphs]
 
 
 def _written_for_protocol(messages: list[dict[str, Any]], *, native: bool) -> bool:

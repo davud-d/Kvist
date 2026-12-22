@@ -16,7 +16,7 @@ import pytest
 from anthropic.types import RedactedThinkingBlock, TextBlock, ThinkingBlock, ToolUseBlock
 
 from kernel.agent import agent_model, agent_runtime
-from kernel.agent.native_tools import NativeTurn, calls_from_turn
+from kernel.agent.native_tools import HEARD_KEY, NativeTurn, calls_from_turn
 from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.protocol.protocol import ModelResponse
 from kernel.session import session_events
@@ -371,6 +371,61 @@ def test_a_follow_up_the_conversation_never_heard_is_added_once(tmp_path):
 
     texts = [message["content"] for message in agent._state.native_messages if message["role"] == "user"]
     assert sum("also fix b.py" in text for text in texts) == 1
+
+
+def _follow_ups(agent) -> list[str]:
+    return [message["content"] for message in agent._state.native_messages
+            if message["role"] == "user" and message["content"].startswith("User follow-ups")]
+
+
+@pytest.mark.parametrize("word", ["да", "Стоп", "коммит", "a"])
+def test_a_short_message_after_a_stop_is_heard_although_its_letters_stand_in_the_prompt(tmp_path, word):
+    (tmp_path / "a.py").write_text("print(1)\n", encoding="utf-8")
+    goal = "задача: коммитить в конце, а он сказал «Это провал. Стоп.»"
+    agent, sdk = _run_agent(tmp_path)
+    sdk.replies.append(_reply())
+    turn = agent_runtime._call_native_turn(agent, goal, 1)
+    agent_runtime._run_turn(agent, goal, 1, ModelResponse(text="", calls=calls_from_turn(turn)), turn)
+    resumed, sdk = _run_agent(tmp_path)
+    resumed._state.task_updates = [word]
+    sdk.replies.append(_reply(call=False))
+
+    agent_runtime._call_native_turn(resumed, goal, 2)
+
+    assert [text.splitlines()[-1] for text in _follow_ups(resumed)] == [word]
+
+
+def test_the_same_word_said_after_each_stop_is_heard_each_time_and_nothing_twice(tmp_path):
+    _interrupted_run(tmp_path)
+    for said in (["commit"], ["commit", "commit"]):
+        agent, sdk = _run_agent(tmp_path)
+        agent._state.task_updates = said
+        sdk.replies.append(_reply())
+        agent_runtime._call_native_turn(agent, "task", 2)
+        agent_runtime._persist_native_conversation(agent)
+
+    assert [text.splitlines()[1:] for text in _follow_ups(agent)] == [["commit"], ["commit"]]
+
+
+def test_the_count_of_an_earlier_turn_does_not_hide_a_new_message():
+    replayed = {"role": "user", "content": "earlier turn", HEARD_KEY: 3}
+    opening = {"role": "user", "content": "this turn", HEARD_KEY: 0}
+
+    assert agent_runtime._unheard_updates([replayed, opening], ["да"], "earlier turn\nthis turn") == ["да"]
+
+
+def test_a_conversation_written_before_the_count_is_searched_by_whole_lines():
+    said = "User follow-ups:\nalso fix b.py\n- задача про очередь"
+    old = [{"role": "user", "content": said}]
+
+    assert agent_runtime._unheard_updates(old, ["also fix b.py", "да"], said) == ["да"]
+
+
+def test_the_count_never_leaves_the_machine(tmp_path):
+    _interrupted_run(tmp_path)
+    _agent_after, request = _resumed(tmp_path)
+
+    assert HEARD_KEY not in json.dumps(request, default=str)
 
 
 # ── edits of the prefix ────────────────────────────────────────────────────

@@ -826,7 +826,10 @@ def tool_message(call_id: str, content: str) -> dict[str, Any]:
 # THINKING_KEY: it is stored with the conversation and never sent (``request_messages``). A message
 # without it, including every one of an older session, is the person's: the safe reading.
 RUNTIME_KEY = "kvist_runtime"
-_PRIVATE_KEYS = (THINKING_KEY, RUNTIME_KEY)
+# How many of the task's follow-ups the conversation holds once this message is in it. A resumed run hands over
+# the rest; looking for their text instead lost short ones ("да" stands inside "задача"). Private like RUNTIME_KEY.
+HEARD_KEY = "kvist_heard"
+_PRIVATE_KEYS = (THINKING_KEY, RUNTIME_KEY, HEARD_KEY)
 
 
 def runtime_message(content: str, source: str) -> dict[str, Any]:
@@ -878,7 +881,7 @@ def request_messages(
     A block is the provider's own answer and goes back byte for byte, so it
     skips redaction. It is sent only by an Anthropic client and only to the
     (provider, model) that wrote it; every other request loses the key here,
-    in the one place all of them pass. ``RUNTIME_KEY`` never goes out at all.
+    in the one place all of them pass. ``RUNTIME_KEY`` and ``HEARD_KEY`` never go out at all.
     """
     safe = redact_value([{key: value for key, value in message.items() if key not in _PRIVATE_KEYS} for message in messages])
     for index, message in enumerate(messages):
