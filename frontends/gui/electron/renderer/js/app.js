@@ -463,7 +463,6 @@
     thread.addUser(text, { images: images.length })
     thread.markLiveStart()
     state.startedAt = Date.now()
-    protocol.reset()
     setRunning(true)
     timeline.scrollToEnd(true)
     renderEmpty()
@@ -488,7 +487,6 @@
     if (state.running) return
     thread.markLiveStart()
     state.startedAt = Date.now()
-    protocol.reset()
     setRunning(true)
     try {
       await root.kvist.resume(state.workspace, composer.options())
@@ -508,7 +506,6 @@
     thread.addUser(text)
     thread.markLiveStart()
     state.startedAt = Date.now()
-    protocol.reset()
     setRunning(true)
     timeline.scrollToEnd(true)
     renderEmpty()
@@ -601,6 +598,8 @@
   }
 
   function handleEvent(event) {
+    // Not when a task is sent: the core before it may still have a word to say.
+    if (event.type === "hello") protocol.reset()
     if (event.type === "manifest") composer.mentions = event.mentions || []
     const action = protocol.consume(event)
     if (action.kind === "protocol_error") {
@@ -925,7 +924,13 @@
     })
   })
   root.kvist.onProtocolError(({ message }) => { thread.apply({ type: "error", message }); setRunning(false) })
-  root.kvist.onProcessError(({ message }) => { thread.apply({ type: "error", message }); state.requests = []; renderRequest(); setRunning(false) })
+  root.kvist.onProcessError(({ message, idle }) => {
+    if (idle) return K.toast(message, { kind: "warn" })
+    thread.apply({ type: "error", message })
+    state.requests = []
+    renderRequest()
+    setRunning(false)
+  })
   root.kvist.onExit(({ idle }) => {
     // This core may only have made room for the one that takes a line back.
     if (!state.undoing) thread.offerUndoAgain()

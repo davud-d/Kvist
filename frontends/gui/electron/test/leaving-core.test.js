@@ -82,7 +82,9 @@ for (const [name, payload] of [["kvist:new-session", undefined], ["kvist:start",
     assert.equal(sent.some(exited), false)
 
     await handlers[name]({}, payload)
-    // `idle`: the window must not take this exit for the end of the task that is starting.
+    // Neither its last events nor its exit (`idle`) may look like a part of the task that is starting.
+    const types = sent.filter(({ channel }) => channel === "kvist:event").map(({ payload: event }) => event.type)
+    assert.deepEqual(types.slice(0, 4), ["hello", "message", "turn_end", "session_title"])
     assert.deepEqual(sent.filter(exited).map(({ payload: exit }) => [exit.idle, exit.code]), [[true, 0]])
   })
 }

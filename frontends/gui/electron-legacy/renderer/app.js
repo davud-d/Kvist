@@ -1448,6 +1448,8 @@ function endWithoutFinal() {
 }
 
 function handleEvent(event) {
+  // Not when a task is sent: the core before it may still have a word to say.
+  if (event.type === "hello") protocol = new ProtocolState()
   if (event.type === "manifest") mentions = event.mentions
   const action = protocol.consume(event)
   if (action.kind === "protocol_error") {
@@ -1813,7 +1815,6 @@ async function startGoal(goal) {
   if ((!value && !imageAttachments.count()) || running) return
   const payload = imageAttachments.pack(value)
   const shown = `${value} ${imageAttachments.labels()}`.trim()
-  protocol = new ProtocolState()
   resetJobs()
   lastAssistantText = ""
   resetTokenSpeed()
@@ -1839,7 +1840,6 @@ async function startGoal(goal) {
 function resetView() {
   if (running) return
   imageAttachments.clear()
-  protocol = new ProtocolState()
   resetJobs()
   lastAssistantText = ""
   resetTokenSpeed()
@@ -1885,7 +1885,6 @@ async function resumeCheckpoint() {
     setActivity("No saved checkpoint to resume", { error: true })
     return
   }
-  protocol = new ProtocolState()
   resetJobs()
   lastAssistantText = ""
   resetTokenSpeed()
@@ -2246,8 +2245,9 @@ window.kvist.onProtocolError(({ message }) => {
   setRunning(false)
   setActivity("Protocol error", { error: true })
 })
-window.kvist.onProcessError(({ message }) => {
+window.kvist.onProcessError(({ message, idle }) => {
   addError(message)
+  if (idle) return
   setRunning(false)
   setActivity("Kvist process failed", { error: true })
 })

@@ -221,6 +221,8 @@ async function stopRunner() {
 
 // A core that is done but still here: it may be reading the last message for how the person likes to work.
 let leaving = null
+// What it may still say then. The rest is about its own turn and would land in the next one, on screen already.
+const AFTER_TURN = new Set(["remembered", "session_title", "command_result"])
 
 function letLeave(active) {
   // Its last event can be read after it has exited.
@@ -244,6 +246,7 @@ async function requireIdle() {
 
 function attachRunner(active) {
   active.on("event", (event) => {
+    if (active.turnOver && !AFTER_TURN.has(event.type)) return
     // A chat reply has no `final`.
     if (event.type === "final" || event.type === "turn_end") letLeave(active)
     send("kvist:event", event)
@@ -252,13 +255,15 @@ function attachRunner(active) {
   active.on("protocol-error", (error) => send("kvist:protocol-error", { message: error.message }))
   active.on("process-error", (error) => send("kvist:process-error", { message: error.message }))
   active.on("exit", ({ code, signal, expected }) => {
+    // `idle`: its turn was over, so the window may be in the next one already, and this must not end it.
+    const idle = leaving?.active === active
     if (!expected && code !== 0) {
       send("kvist:process-error", {
         message: lastDiagnostic.trim() || `Kvist exited with code ${code ?? "unknown"}.`,
+        idle,
       })
     }
-    // `idle`: its turn was over, so the window may be in the next one already.
-    send("kvist:exit", { code, signal, expected, idle: leaving?.active === active })
+    send("kvist:exit", { code, signal, expected, idle })
     if (runner === active) runner = null
   })
 }
