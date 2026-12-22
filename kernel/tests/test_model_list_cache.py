@@ -83,7 +83,8 @@ def test_the_facts_come_back_with_the_list():
     model_list_cache.get("deepseek", "k", fetch)
     llm_clients.clear_model_discovery_cache()
     model_list_cache.get("deepseek", "k", lambda: ["m"])
-    assert model_facts.facts_for("deepseek", "m") == model_facts.ModelFacts(context_window=128000, sees_images=True)
+    assert model_facts.facts_for("deepseek", "m") == model_facts.ModelFacts(
+        context_window=128000, sees_images=True, hears_audio=False, sees_video=False)
 
 
 def test_a_provider_lent_by_another_computer_leaves_nothing_on_disk(monkeypatch):
