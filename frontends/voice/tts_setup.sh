@@ -15,6 +15,8 @@ set -euo pipefail
 
 MOSS_COMMIT=8b7bcc9
 SILERO_URL=https://models.silero.ai/models/tts/ru/v5_6_ru.pt
+# Loading the model runs code from it, so only this exact file is accepted.
+SILERO_SHA256=04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e
 engine="${1:-silero}"
 case "$engine" in silero | moss | all) ;; *) echo "usage: tts_setup.sh [silero|moss|all]" >&2; exit 2 ;; esac
 
@@ -34,6 +36,13 @@ if [ "$engine" = silero ] || [ "$engine" = all ]; then
     if [ ! -f silero/v5_6_ru.pt ]; then
         mkdir -p silero
         curl -fL --retry 3 -o silero/v5_6_ru.pt.part "$SILERO_URL"
+        # Python rather than sha256sum, which macOS does not have.
+        actual="$(venv-tts/bin/python -I -c 'import hashlib, sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' silero/v5_6_ru.pt.part)"
+        if [ "$actual" != "$SILERO_SHA256" ]; then
+            rm -f silero/v5_6_ru.pt.part
+            echo "tts_setup.sh: the downloaded Silero model is not the expected file; it was deleted" >&2
+            exit 1
+        fi
         mv silero/v5_6_ru.pt.part silero/v5_6_ru.pt
     fi
 fi
