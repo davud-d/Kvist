@@ -97,9 +97,19 @@ def test_project_rules_reach_the_model_and_an_empty_template_does_not(lite_agent
 
 def test_the_russian_line_goes_only_to_a_russian_request(lite_agent):
     lite_agent._state.response_language = "en"
-    assert "я сделала" not in build_role_system_prompt(lite_agent, "universal")
+    assert "в женском роде" not in build_role_system_prompt(lite_agent, "universal")
     lite_agent._state.response_language = "ru"
-    assert "я сделала" in build_role_system_prompt(lite_agent, "universal")
+    assert "в женском роде" in build_role_system_prompt(lite_agent, "universal")
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_every_section_is_a_closed_tag(lite_agent, native):
+    prompt = build_role_system_prompt(lite_agent, "universal", native_tools=native)
+    sections = ["who_you_are", "how_to_work", "rules", "voice"] + ([] if native else ["how_to_call_a_tool", "tools"])
+    for name in sections:
+        assert prompt.count(f"<{name}>") == prompt.count(f"</{name}>") == 1
+    for leftover in ("== ", "<ru>", "<other>"):
+        assert leftover not in prompt
 
 
 def test_a_session_resumed_while_planning_can_still_propose_its_plan(lite_agent):
@@ -116,6 +126,12 @@ def test_a_reopened_conversation_keeps_the_work_done(lite_agent):
     for kept in ("app.py", "x = 1", "The previous action failed."):
         assert kept in prompt
     assert prompt.rstrip().endswith("the task")
+
+
+def test_the_voice_note_goes_only_with_native_calls(lite_agent):
+    for native in (True, False):
+        lite_agent._state.native_tools = native
+        assert (lite_mode._VOICE_NOTE in lite_agent._build_runtime_prompt("the task", 1)) is native
 
 
 def test_the_model_sees_file_names_and_not_the_folder_name(lite_agent):
@@ -150,4 +166,4 @@ def test_a_whole_run_edits_a_file(lite_agent, monkeypatch):
     lite_agent._call_action_model = answer
     assert lite_agent.run("set x to 2 in app.py") == "Done: x is 2 now."
     assert path.read_text(encoding="utf-8") == "x = 2\n"
-    assert requests[0][0]["content"].startswith("You are Kvist")
+    assert requests[0][0]["content"].startswith("<who_you_are>\nyou are Kvist")

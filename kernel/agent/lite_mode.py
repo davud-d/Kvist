@@ -22,8 +22,15 @@ STARTUP_WARNING = (
 )
 # Says what to do, step by step: a 1.5B model gave the ordinary note back to the person as its answer.
 FAILED_CALL_NOTE = (
-    "The tool returned an error. Read the error in the tool result. If you can fix the cause, call a tool again "
-    "in a different way. If you cannot, tell the user what did not work."
+    "the tool returned an error. read the error in the tool result. if you can fix the cause, call a tool again "
+    "in a different way. if you cannot, tell the user what did not work."
+)
+# Beside the task, or a small model forgets the voice by the time it answers. For native tool calls only:
+# on the text protocol the same note made a 4B model write its report at once, with nothing done (runs of
+# Dec 2026). For the same reason the prompt has no sample phrases: it said them instead of working.
+# The work is named before the words, or it answers "creating the file" and creates nothing.
+_VOICE_NOTE = (
+    "\n(call a tool if the task needs one. text for the user: small letters, a few short sentences, no lists.)\n"
 )
 # Chat has no tools and the reviewer of a best-of run has its own; both keep their prompts.
 _ROLES = frozenset({"universal", "coder", "devops", "reader"})
@@ -37,80 +44,80 @@ def _number(description: str) -> dict[str, Any]:
     return {"type": "integer", "minimum": 1, "description": description}
 
 
-_FILE = _text("File path, for example src/app.py")
+_FILE = _text("file path, for example src/app.py")
 
 # name: (when to use it, arguments, required arguments). Every argument is one the parser accepts.
 _TOOLS: dict[str, tuple[str, dict[str, Any], tuple[str, ...]]] = {
     "read_file": (
-        "Read a file. Use it before you change a file.",
-        {"path": _FILE, "start_line": _number("First line, only for a long file"),
-         "end_line": _number("Last line, only for a long file")},
+        "read a file. use it before you change a file.",
+        {"path": _FILE, "start_line": _number("first line, only for a long file"),
+         "end_line": _number("last line, only for a long file")},
         ("path",),
     ),
     "write_file": (
-        "Create a new file, or replace a whole file. Give the full text of the file.",
-        {"path": _FILE, "content": _text("The full text of the file")},
+        "create a new file, or replace a whole file. give the full text of the file.",
+        {"path": _FILE, "content": _text("the full text of the file")},
         ("path", "content"),
     ),
     "replace_in_file": (
-        "Change a part of a file. Use it for small changes. Read the file first.",
-        {"path": _FILE, "old_text": _text("The old text, copied exactly from the file, with its spaces"),
-         "new_text": _text("The new text to put in its place")},
+        "change a part of a file. use it for small changes. read the file first.",
+        {"path": _FILE, "old_text": _text("the old text, copied exactly from the file, with its spaces"),
+         "new_text": _text("the new text to put in its place")},
         ("path", "old_text", "new_text"),
     ),
     "delete_file": (
-        "Delete a file or a folder. Use it only when the user asked to delete it.",
+        "delete a file or a folder. use it only when the user asked to delete it.",
         {"path": _FILE},
         ("path",),
     ),
     "list_dir": (
-        "Show the files in a folder. Use it when you do not know which files exist.",
-        {"path": _text("Folder path. Use . for the workspace")},
+        "show the files in a folder. use it when you do not know which files exist.",
+        {"path": _text("folder path. use . for the workspace")},
         ("path",),
     ),
     "find_files": (
-        "Find files by name.",
-        {"pattern": _text("Name pattern, for example **/*.py")},
+        "find files by name.",
+        {"pattern": _text("name pattern, for example **/*.py")},
         ("pattern",),
     ),
     "search_code": (
-        "Find a text inside all files. Use it to find where something is written.",
-        {"query": _text("The exact text to find")},
+        "find a text inside all files. use it to find where something is written.",
+        {"query": _text("the exact text to find")},
         ("query",),
     ),
     "run_shell": (
-        "Run one command and get its output. Use it to run programs and tests. "
-        "Do not use > or < or $(). Do not start programs that never stop, like servers.",
-        {"command": _text("The command, for example python app.py"),
-         "purpose": _text("Why you run it, a few words for the user"),
+        "run one command and get its output. use it to run programs and tests. "
+        "do not use > or < or $(). do not start programs that never stop, like servers.",
+        {"command": _text("the command, for example python app.py"),
+         "purpose": _text("why you run it, a few words for the user"),
          "network": {"type": "boolean", "description": "true only if the command needs the internet, like pip install"}},
         ("command", "purpose"),
     ),
     "web_search": (
-        "Search the internet. Use it when you need fresh facts you do not know.",
-        {"query": _text("What to search for")},
+        "search the internet. use it when you need fresh facts you do not know.",
+        {"query": _text("what to search for")},
         ("query",),
     ),
     "fetch_url": (
-        "Read one web page.",
-        {"url": _text("Full address, starts with https://")},
+        "read one web page.",
+        {"url": _text("full address, starts with https://")},
         ("url",),
     ),
 }
 
-_TEXT_FORMAT = """# How to call a tool
+_TEXT_FORMAT = """== how to call a tool ==
 
-Write one block like this. Inside it is one JSON object with "name" and "arguments":
+write one block like this. inside it is one json object with "name" and "arguments":
 
 <tool_call>{"name": "read_file", "arguments": {"path": "src/app.py"}}</tool_call>
 
-Long text, like a whole file, goes between three quotes, as it is:
+long text, like a whole file, goes between three quotes, as it is:
 
 <tool_call>{"name": "write_file", "arguments": {"path": "hello.py", "content": \"\"\"
 print("hello")
 \"\"\"}}</tool_call>
 
-# Tools
+== tools ==
 
 """
 
@@ -145,16 +152,15 @@ def _definition(name: str) -> dict[str, Any]:
 
 
 def system_prompt(agent: Any, role: str, *, native_tools: bool) -> str:
-    from kernel.agent.system_prompt import _PROMPT_DIR
+    from kernel.agent.system_prompt import _PROMPT_DIR, localized_examples, tag_sections
     from kernel.context.system_context import short_workspace_instructions
     from kernel.session.agent_logging import session_root
 
-    parts = [(_PROMPT_DIR / "lite_prompt.txt").read_text(encoding="utf-8").strip()]
-    if agent._state.response_language == "ru":
-        # Shown to every request, a Russian example pulls English answers into Russian.
-        parts[0] += "\n- О себе пиши в женском роде: «я сделала», «я проверила»."
+    prompt = (_PROMPT_DIR / "lite_prompt.txt").read_text(encoding="utf-8").strip()
+    parts = [tag_sections(localized_examples(prompt, agent._state.response_language))]
     if not native_tools:
-        parts.append(_TEXT_FORMAT + "\n".join(_text_line(tool) for tool in tool_definitions(agent, role)))
+        listed = "\n".join(_text_line(tool) for tool in tool_definitions(agent, role))
+        parts.append(tag_sections(_TEXT_FORMAT + listed))
     project = short_workspace_instructions(session_root(agent))
     if project:
         parts.append(project)
@@ -175,14 +181,15 @@ def _text_line(tool: dict[str, Any]) -> str:
 def runtime_prompt(agent: Any, user_goal: str, *, include_history: bool) -> str:
     """The first message of a turn: where the model is, what came before, then the task.
 
-    The headers are the ones ``agent_context.SECTION_PRIORITIES`` trims by. The task comes last:
-    a small model follows best what it read last.
+    The headers are the ones ``agent_context.SECTION_PRIORITIES`` trims by. The task and how to
+    answer it come last: a small model follows best what it read last.
     """
     from kernel.agent.agent_context import _plan_mode_block, render_session_history
     from kernel.context.system_context import current_time_context, workspace_entries_context
 
     state = agent._state
-    task = f"user task:\n{user_goal}{state.mention_context}\n"
+    voice = _VOICE_NOTE if state.native_tools else ""
+    task = f"user task:\n{user_goal}{state.mention_context}\n{voice}"
     if not include_history:
         return _plan_mode_block(state) + task
     parts = [

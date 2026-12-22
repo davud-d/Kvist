@@ -204,7 +204,7 @@ def test_run_loop_create_task_finishes_only_on_the_models_final_answer(agent_fac
             "user_message": "Готово",
             "action": {
                 "type": "final_answer",
-                "args": {"message": "Создал hello.py и прочитал его обратно."},
+                "args": {"message": "Создала hello.py и прочитала его обратно."},
             },
         },
     ]
@@ -226,7 +226,7 @@ def test_run_loop_create_task_finishes_only_on_the_models_final_answer(agent_fac
     # Readiness is only a hint: the run waits for the model to finish it.
     assert call_count["value"] == 3
     assert "The task looks complete" not in prompts[-1]
-    assert result == "Создал hello.py и прочитал его обратно."
+    assert result == "Создала hello.py и прочитала его обратно."
     assert agent._state.step_logs[-1]["status"] == "final_answer"
     assert agent._state.run_status == "completed"
     assert (agent.executor.workspace / "hello.py").exists()
