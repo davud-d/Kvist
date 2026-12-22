@@ -45,13 +45,17 @@ def _turns(lines: list[str], started: float) -> list[ImportedTurn]:
     request: list[str] = []
     answer: list[str] = []
     in_request = False
+    # Aider ends the person's lines with a Markdown line break, which a "#### " heading in an answer lacks.
+    # The first such line of a run is the person's and shows whether this history kept the breaks.
+    first = next((line for line in lines if line.startswith(_USER_PREFIX)), "")
+    line_break = "  " if first.endswith("  ") else ""
     for line in lines:
-        if line.startswith(_USER_PREFIX):
+        if line.startswith(_USER_PREFIX) and line.endswith(line_break):
             if not in_request:
                 _close_turn(turns, request, answer)
                 request, answer, in_request = [], [], True
                 turns.append(ImportedTurn("", ts=started))
-            request.append(line[len(_USER_PREFIX):])
+            request.append(line[len(_USER_PREFIX):].rstrip())
         elif line.startswith(_STATUS_PREFIX):
             in_request = False
             if turns and line[len(_STATUS_PREFIX):].startswith(_APPLIED_EDIT):

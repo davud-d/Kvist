@@ -7,6 +7,12 @@ Two schemas live in one database. The current one keeps a message per row in
 keeps ``message`` rows whose ``part`` rows hold the same blocks. A session is
 read from the current tables when it has rows there, otherwise from the earlier
 ones. Child sessions (``parent_id`` set) belong to a sub-agent call.
+
+A request should be only what the person typed. In the earlier layout the
+program adds ``synthetic`` and ``ignored`` text parts to their message. In the
+current one it mostly writes rows of other types; a goal it words as a ``user``
+row is marked in ``metadata``, but a slash command's expanded template is a
+``user`` row with no mark, and is read as a request.
 """
 from __future__ import annotations
 
@@ -99,7 +105,8 @@ def _turns_v2(connection: sqlite3.Connection, session_id: str) -> list[ImportedT
         "SELECT type, data FROM session_message WHERE session_id = ? ORDER BY seq", (session_id,)
     ):
         data = json.loads(raw)
-        if kind == "user" and str(data.get("text", "")).strip():
+        by_goal = (data.get("metadata") or {}).get("source") == "goal"
+        if kind == "user" and not by_goal and str(data.get("text", "")).strip():
             created = (data.get("time") or {}).get("created")
             turns.append(ImportedTurn(data["text"].strip(), ts=millis_to_epoch(created)))
         elif kind == "assistant" and turns:
@@ -121,7 +128,11 @@ def _turns_v1(connection: sqlite3.Connection, session_id: str) -> list[ImportedT
             )
         ]
         if role == "user":
-            text = "\n\n".join(p["text"].strip() for p in parts if p.get("type") == "text" and p.get("text"))
+            text = "\n\n".join(
+                p["text"].strip()
+                for p in parts
+                if p.get("type") == "text" and p.get("text") and not p.get("synthetic") and not p.get("ignored")
+            )
             if text.strip():
                 created = (json.loads(raw).get("time") or {}).get("created")
                 turns.append(ImportedTurn(text.strip(), ts=millis_to_epoch(created)))

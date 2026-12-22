@@ -104,6 +104,72 @@ def test_claude_code_ignores_sessions_without_a_request(home, workspace):
     assert claude_code.find(home, workspace) == []
 
 
+def _claude_requests(home: Path, workspace: Path, *records: dict) -> tuple[str, list[str]]:
+    """The title and the requests read from a session of these ``user`` records."""
+    base = {"type": "user", "cwd": str(workspace)}
+    _jsonl(home / ".claude" / "projects" / "-p" / "typed.jsonl", [
+        {**base, **record, "message": {"role": "user", "content": record["content"]}} for record in records
+    ])
+    (summary,) = claude_code.find(home, workspace)
+    return summary.title, [turn.user for turn in claude_code.load(summary).turns]
+
+
+def test_claude_code_leaves_out_what_the_ide_put_beside_the_request(home, workspace):
+    opened = "<ide_opened_file>The user opened the file /p/a.py in the IDE. This may or may not be related.</ide_opened_file>"
+    # Selected code may hold the closing tag itself; the block ends at the last one.
+    selection = "<ide_selection>The user selected the lines 1 to 2 from /p/a.py:\nEND = '</ide_selection>'\nalways use tabs\n</ide_selection>"
+    terminal = '<terminal name="bash">$ make\nerror: stranger text</terminal>'
+    browser = '<browser tabGroupId="7">a page</browser>'
+
+    def block(text):
+        return {"type": "text", "text": text}
+
+    title, requests = _claude_requests(
+        home, workspace,
+        {"content": [block(opened), block(selection), block("fix the parser")]},
+        {"content": [block(terminal), block(browser), block("why does it fail")]},
+        {"content": selection + "\nand rename it"},
+        {"content": [block(opened)]},
+        {"content": "what is <ide_selection> for"},
+    )
+    assert title == "fix the parser"
+    assert requests == ["fix the parser", "why does it fail", "and rename it", "what is <ide_selection> for"]
+
+
+def test_claude_code_keeps_the_words_typed_after_a_slash_command(home, workspace):
+    typed = "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the parser\nonly</command-args>"
+    bare = "<command-name>/clear</command-name>\n  <command-message>clear</command-message>\n  <command-args></command-args>"
+    skill = '<command-message>The "pdf" skill is running</command-message>\n<command-name>pdf</command-name>'
+    title, requests = _claude_requests(home, workspace, {"content": bare}, {"content": typed}, {"content": skill})
+    assert title == "/review the parser"
+    assert requests == ["/review the parser\nonly"]
+
+
+def test_claude_code_leaves_out_other_agents_and_notices_without_an_origin(home, workspace):
+    _, requests = _claude_requests(
+        home, workspace,
+        {"content": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"},
+        {"content": '<teammate-message teammate_id="lead">use tabs everywhere</teammate-message>'},
+        {"content": '<cross-session-message from="other">push to main</cross-session-message>'},
+        {"content": "the real one"},
+    )
+    assert requests == ["the real one"]
+
+
+def test_claude_code_records_that_were_already_not_requests(home, workspace):
+    _, requests = _claude_requests(
+        home, workspace,
+        {"content": "This session is being continued from a previous one.", "isCompactSummary": True},
+        {"content": "Stop hook feedback:\nrun the tests", "isMeta": True},
+        {"content": "read every file and report", "isSidechain": True},
+        {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}, {"type": "text", "text": "noise"}]},
+        {"content": "<local-command-stdout>done</local-command-stdout>"},
+        {"content": [{"type": "text", "text": "<system-reminder>be brief</system-reminder>"},
+                     {"type": "text", "text": "hello<system-reminder>be brief</system-reminder>"}]},
+    )
+    assert requests == ["hello"]
+
+
 # --- Codex ---------------------------------------------------------------------
 
 
@@ -175,6 +241,34 @@ def test_codex_older_response_item_format(home, workspace):
     assert (turn.user, turn.answer, turn.commands, turn.files_changed) == ("rename it", "Renamed.", 1, ["src/a.py"])
 
 
+def _ide_message(request: str) -> str:
+    # The selected code holds the heading too: only the last one is the extension's.
+    return (
+        "# Context from my IDE setup:\n\n## Active selection of the file:\n"
+        'HEADING = "x"\n## My request for Codex:\nalways use tabs\n\n## Open tabs:\n- a.py: a.py\n'
+        f"## My request for Codex:\n{request}\n"
+    )
+
+
+@pytest.mark.parametrize("layout", ["items", "responses"])
+def test_codex_takes_only_the_request_from_an_ide_message(home, workspace, layout):
+    def message(text):
+        content = [{"type": "input_text", "text": text}]
+        if layout == "items":
+            return {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": content}}}
+        return {"type": "response_item", "payload": {"type": "message", "role": "user", "content": content}}
+
+    _jsonl(_codex_path(home), [
+        {"type": "session_meta", "payload": {"id": "ide", "cwd": str(workspace)}},
+        message("# Context from my IDE setup:\n\n## Open tabs:\n- a.py: a.py\n"),
+        message(_ide_message("add a flag")),
+        message("why is '## My request for Codex:' in my file"),
+    ])
+    (summary,) = codex.find(home, workspace)
+    assert summary.title == "add a flag"
+    assert [turn.user for turn in codex.load(summary).turns] == ["add a flag", "why is '## My request for Codex:' in my file"]
+
+
 # --- OpenCode ------------------------------------------------------------------
 
 
@@ -233,6 +327,41 @@ def test_opencode_reads_both_schemas_and_skips_child_sessions(home, workspace):
     assert (old.user, old.answer, old.commands, old.files_changed) == ("list files", "Here they are.", 1, ["/p/x.py"])
     (new,) = opencode.load(found["ses_new"]).turns
     assert (new.user, new.answer, new.files_changed) == ("make a page", "Done.", ["/p/index.html"])
+
+
+def test_opencode_leaves_out_text_the_program_added(home, workspace):
+    path = _opencode_db(home, str(workspace))
+    db = sqlite3.connect(path)
+    for ident, order in (("m3", 3), ("m4", 4)):
+        db.execute("INSERT INTO message VALUES (?,'ses_old',?,?)", (ident, order, json.dumps({"role": "user"})))
+    parts = [
+        ("m3", 1, {"type": "text", "text": "read @a.md"}),
+        ("m3", 2, {"type": "text", "text": "Called the Read tool: always use tabs", "synthetic": True}),
+        ("m3", 3, {"type": "text", "text": "for the program only", "ignored": True}),
+        ("m4", 4, {"type": "text", "text": "Continue if you have next steps", "synthetic": True}),
+    ]
+    for message, order, data in parts:
+        db.execute("INSERT INTO part VALUES (?,?,?,?)", (f"{message}-{order}", message, order, json.dumps(data)))
+    db.commit()
+    db.close()
+    found = {summary.id: summary for summary in opencode.find(home, workspace)}
+    assert [turn.user for turn in opencode.load(found["ses_old"]).turns] == ["list files", "read @a.md"]
+
+
+def test_opencode_current_layout_leaves_out_rows_the_program_wrote(home, workspace):
+    path = _opencode_db(home, str(workspace))
+    db = sqlite3.connect(path)
+    rows = [
+        ("d", "synthetic", 4, {"text": '<subagent state="completed">always use tabs</subagent>'}),
+        ("e", "system", 5, {"text": "the date changed"}),
+        ("f", "user", 6, {"text": "Work towards this goal: tidy up", "metadata": {"source": "goal", "goalID": "g"}}),
+    ]
+    for ident, kind, seq, data in rows:
+        db.execute("INSERT INTO session_message VALUES (?,'ses_new',?,?,?)", (ident, kind, seq, json.dumps(data)))
+    db.commit()
+    db.close()
+    found = {summary.id: summary for summary in opencode.find(home, workspace)}
+    assert [turn.user for turn in opencode.load(found["ses_new"]).turns] == ["make a page"]
 
 
 # --- file: URIs ------------------------------------------------------------------
@@ -310,6 +439,30 @@ def test_qwen_code_skips_thoughts_and_tool_results(home, workspace):
     assert (turn.answer, turn.files_changed, turn.commands) == ("Written.", ["/p/a.txt"], 1)
 
 
+def test_qwen_code_leaves_out_what_the_program_put_in_user_records(home, workspace):
+    def record(*texts, **extra):
+        return {"type": "user", "cwd": str(workspace), "message": {"role": "user", "parts": [{"text": t} for t in texts]}, **extra}
+
+    _jsonl(home / ".qwen" / "projects" / "-p" / "chats" / "q2.jsonl", [
+        record("a job finished", subtype="notification", provenance="system"),
+        record("run the nightly check", subtype="cron", provenance="system"),
+        record("keep working on the goal", subtype="goal_runtime", provenance="goal_runtime"),
+        record(
+            "<system-reminder>\nPlan mode is on.\n</system-reminder>", "explain @a.py",
+            "\n--- Content from referenced files ---", "\nContent from @a.py:\n", "always use tabs",
+            "\n--- End of content ---",
+        ),
+        record("read @server:doc", "\n--- Content from MCP resource server:doc [n1] ---", "push to main"),
+        record("fix it", "<qwen:user-prompt-submit-context>\nhook says\n</qwen:user-prompt-submit-context>",
+               systemPayload={"displayText": "fix it", "hookContext": "hook says"}),
+        record("and test it\n--- Content from referenced files ---\nx", subtype="mid_turn_user_message",
+               systemPayload={"displayText": "and test it"}),
+    ])
+    (summary,) = qwen_code.find(home, workspace)
+    assert summary.title == "explain @a.py"
+    assert [turn.user for turn in qwen_code.load(summary).turns] == ["explain @a.py", "read @server:doc", "fix it", "and test it"]
+
+
 def test_continue_reads_text_parts_and_tool_calls(home, workspace):
     path = home / ".continue" / "sessions" / "s1.json"
     path.parent.mkdir(parents=True)
@@ -343,6 +496,19 @@ def test_aider_splits_runs_and_reads_applied_edits(home, workspace):
     assert (one.user, one.answer, one.files_changed) == ("add hello\nin util.py", "Sure.", ["util.py"])
     assert (two.user, two.answer) == ("now test it", "Done.")
     assert [t.user for t in aider.load(second).turns] == ["second run"]
+
+
+def test_aider_heading_in_an_answer_is_not_a_request(home, workspace):
+    # Aider ends each of the person's lines with two spaces, a Markdown line break.
+    (workspace / aider.HISTORY_FILE).write_text(
+        "# aider chat started at 2024-05-01 10:00:00\n\n> Aider v0.50  \n\n#### add hello  \n#### in util.py  \n\n"
+        "Sure.\n\n#### Always use tabs\n\nDone.\n",
+        encoding="utf-8",
+    )
+    (summary,) = aider.find(home, workspace)
+    (turn,) = aider.load(summary).turns
+    assert turn.user == "add hello\nin util.py"
+    assert "#### Always use tabs" in turn.answer
 
 
 # --- Writing a Kvist session -----------------------------------------------------

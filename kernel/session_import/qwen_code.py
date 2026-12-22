@@ -4,10 +4,15 @@
 A fork of Gemini CLI that records one JSON object per line. ``user`` and
 ``assistant`` records carry Gemini-style ``message.parts``; tool results are
 separate records and are not requests. ``thought`` parts are the model's
-reasoning and are not part of the answer.
+reasoning and are not part of the answer. A ``user`` record with a ``subtype``
+was written by the program, unless it is a message sent in the middle of a
+turn. What the person did send also holds what was attached to it: reminders,
+then files and resources after the typed words.
+``systemPayload.displayText``, when there, is what was sent.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +30,9 @@ from kernel.session_import.model import (
 _FILE_TOOLS = frozenset({"write_file", "edit", "replace"})
 _SHELL_TOOLS = frozenset({"run_shell_command"})
 _PATH_KEYS = ("file_path", "absolute_path", "path")
+_TYPED_SUBTYPES = (None, "mid_turn_user_message")
+_REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|$)", re.DOTALL)
+_ATTACHED_RE = re.compile(r"--- Content from (?:referenced files|MCP resource )")
 
 
 def _parts(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -35,11 +43,13 @@ def _parts(record: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _request_text(record: dict[str, Any]) -> str:
     parts = _parts(record)
-    if any("functionResponse" in part for part in parts):
+    if record.get("subtype") not in _TYPED_SUBTYPES or any("functionResponse" in part for part in parts):
         return ""
-    return "\n\n".join(
-        part["text"].strip() for part in parts if isinstance(part.get("text"), str) and part["text"].strip()
-    )
+    payload = record.get("systemPayload")
+    shown = payload.get("displayText") if isinstance(payload, dict) else None
+    texts = [shown] if isinstance(shown, str) else [part.get("text") for part in parts]
+    text = "\n\n".join(text.strip() for text in texts if isinstance(text, str) and text.strip())
+    return _ATTACHED_RE.split(_REMINDER_RE.sub("", text), maxsplit=1)[0].strip()
 
 
 def find(home: Path, _workspace: Path) -> list[SessionSummary]:

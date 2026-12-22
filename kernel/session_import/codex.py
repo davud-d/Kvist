@@ -29,6 +29,8 @@ from kernel.session_import.model import (
 _ITEM_TYPES = frozenset({"message", "function_call", "custom_tool_call", "local_shell_call"})
 _SHELL_CALLS = frozenset({"shell", "exec_command", "container.exec", "local_shell_call"})
 _INJECTED_PREFIXES = ("<", "# AGENTS.md instructions", "# Context from my IDE")
+_IDE_CONTEXT = "# Context from my IDE setup:"
+_IDE_REQUEST = "\n## My request for Codex:"
 
 
 def _codex_home(home: Path) -> Path:
@@ -61,6 +63,17 @@ def _text_of(parts: object) -> str:
     ).strip()
 
 
+def _without_ide_context(text: str) -> str:
+    """The request of a message from the IDE extension, which puts open tabs and selected code before it.
+
+    The heading is looked for from the end: the selected code may hold one of its own.
+    """
+    if not text.startswith(_IDE_CONTEXT):
+        return text
+    _, heading, request = text.rpartition(_IDE_REQUEST)
+    return request.strip() if heading else ""
+
+
 def _item_completed(record: dict[str, Any]) -> dict[str, Any] | None:
     payload = record.get("payload")
     if record.get("type") != "event_msg" or not isinstance(payload, dict):
@@ -90,10 +103,12 @@ def _first_request(records: list[dict[str, Any]]) -> str:
     for record in records:
         item = _item_completed(record)
         if item and item.get("type") == "UserMessage":
-            return _text_of(item.get("content"))
+            text = _without_ide_context(_text_of(item.get("content")))
+            if text:
+                return text
         message = _response_item(record)
         if message and message.get("type") == "message" and message.get("role") == "user":
-            text = _text_of(message.get("content"))
+            text = _without_ide_context(_text_of(message.get("content")))
             if text and not text.startswith(_INJECTED_PREFIXES):
                 return text
     return ""
@@ -138,7 +153,7 @@ def _load_items(records: list[dict[str, Any]]) -> list[ImportedTurn]:
             continue
         kind = item.get("type")
         if kind == "UserMessage":
-            _start_turn(turns, _text_of(item.get("content")), record)
+            _start_turn(turns, _without_ide_context(_text_of(item.get("content"))), record)
         elif not turns:
             continue
         elif kind == "AgentMessage" and item.get("phase") != "commentary":
@@ -167,6 +182,8 @@ def _load_responses(records: list[dict[str, Any]]) -> list[ImportedTurn]:
 
 def _absorb_message(turns: list[ImportedTurn], item: dict[str, Any], record: dict[str, Any]) -> None:
     text = _text_of(item.get("content"))
+    if item.get("role") == "user":
+        text = _without_ide_context(text)
     if not text:
         return
     if item.get("role") == "user" and not text.startswith(_INJECTED_PREFIXES):
