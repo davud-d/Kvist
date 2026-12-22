@@ -459,7 +459,7 @@ def _extensions_block(self, language: str) -> str:
         )
     if self.skills.attached:
         parts.append("attached skills:\n" + self.skills.attached_instructions())
-    memory = memory_prompt_section(self, " ".join([self._state.user_goal, *self._state.task_updates]))
+    memory = memory_prompt_section(self, [self._state.user_goal, *self._state.task_updates], self._state.shown_before)
     if memory:
         parts.append("workspace memory:\n" + memory)
     helpers = getattr(self, "helpers", None)

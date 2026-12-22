@@ -938,6 +938,7 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     note = opening_note(state.response_language) if native and not lite else ""
     prior = _previous_native_turn(self, system_message) if step == 1 else None
     if prior:
+        state.shown_before = "\n".join(str(message.get("content")) for message in prior if message["role"] == "user")
         prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
         messages = [*prior, {"role": "user", "content": prompt, HEARD_KEY: len(state.task_updates)}]
         size = self._context_ledger.scaled(native_input_tokens(self, messages, state.native_tool_defs))
@@ -950,6 +951,8 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
             if smaller is not None and compaction_run.request_size(self, smaller) <= limit:
                 return smaller
 
+    # Built anew, the prompt is the whole conversation: nothing was shown before it.
+    state.shown_before = ""
     prompt = self._build_runtime_prompt(user_goal, step)
     overhead = system + note + json.dumps(state.native_tool_defs, ensure_ascii=False)
     prompt = self._trim_prompt_to_token_limit(overhead, prompt)

@@ -25,6 +25,7 @@ from kernel.memory import (
 )
 from kernel.memory.errors import MemoryStorageError
 from kernel.memory.legacy import legacy_notes_path
+from kernel.memory.page import Said
 from kernel.memory.retrieval import relevant
 from kernel.memory.text import query_terms
 from kernel.tests.conftest import NullUI, make_command
@@ -349,26 +350,73 @@ def test_query_terms_survive_russian_endings():
     assert "конфигурац" in query_terms("конфигурации")
 
 
-def test_retrieval_finds_records_across_inflections_and_skips_replaced_ones(store):
-    kept = _remember(store, "Тесты запускаются через pytest с локальной базой postgres", kind="project_fact")
+def test_a_finding_comes_back_across_inflections_and_a_replaced_one_does_not(store):
     old = _remember(store, "Запись конфигурации идёт через глобальную блокировку")
     new = _remember(store, "Запись конфигурации идёт через очередь")
     store.link(new.id, old.id, "supersedes", actor="agent", reason="очередь заменила блокировку")
 
-    picks = relevant([store], "почини тестов записи конфигурации", _tokens)
-    chosen = [pick.record.id for pick in picks]
-
-    assert kept.id in chosen and new.id in chosen and old.id not in chosen
+    assert [pick.record.id for pick in relevant([store], "почему очереди конфигураций зависают")] == [new.id]
 
 
-def test_retrieval_respects_the_budget_and_keeps_records_whole(store):
-    for index in range(30):
-        _remember(store, f"Module number {index} talks to the billing service through the gateway queue")
-    picks = relevant([store], "billing gateway queue module", _tokens, budget=200)
+def test_more_preferences_never_mean_less_project_memory(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    for index in range(12):
+        memory.remember(f"Любит правило номер {index}", kind="preference", trust="person", actor="person", scope="user")
+    for index in range(3):
+        memory.workspace.apply_extraction(
+            session=f"chat-2026101{index}-100000", first_seq=1, last_seq=2, key=f"r{index}", records=[],
+            actor="extractor", recap=memory.workspace.checked_recap(f"Собрали часть {index}.", []))
+    _remember(memory.workspace, "Гонка в очереди пробуждений роняет платформы на macOS")
 
-    assert 0 < len(picks) < 30
-    assert sum(_tokens(f"{pick.record.content}") for pick in picks) <= 200
-    assert all(pick.record.content.startswith("Module number") for pick in picks)
+    block = memory.prompt_block("опять платформы падают на очереди пробуждений", _tokens)
+
+    assert block.count("Любит правило") == 8
+    assert block.count("Собрали часть") == 1 and "Собрали часть 2." in block
+    assert "Гонка в очереди пробуждений" in block
+
+
+@pytest.mark.parametrize("message", ["привет", "продолжим", "сделай как было", "когда это будет сделано?", ""])
+def test_ordinary_words_bring_no_record(store, message):
+    for text in ("Привязка подписки идёт через кабинет", "Окно продолжения открывается голосом",
+                 "Когда сборка была сделана без ключа, она падает", "Как раньше, сборка идёт через make"):
+        _remember(store, text)
+
+    assert relevant([store], message) == []
+
+
+def test_a_name_alone_is_enough_and_the_closest_records_win(store):
+    for index in range(5):
+        _remember(store, f"Модуль queue_worker.py держит очередь номер {index}, предел billing-{index}00")
+    wanted = _remember(store, "Предел billing-900 задаёт поставщик")
+
+    picks = relevant([store], "подними billing-900")
+
+    assert picks[0].record.id == wanted.id and len(picks) <= 2
+
+
+def test_a_line_the_conversation_already_holds_is_not_shown_again(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    memory.remember("Обращаться на ты", kind="preference", trust="person", actor="person", scope="user")
+    memory.page.keep(Said("rule", "Называй полный путь", "путь целиком пиши"), origin="told", session="a")
+    first = memory.prompt_block("привет", _tokens)
+    memory.page.keep(Said("rule", "Не ставь трейлер", "без трейлера"), origin="told", session="b")
+
+    second = memory.prompt_block("привет", _tokens, shown_before=f"earlier\n{first}")
+
+    assert "Обращаться на ты" in first and "Называй полный путь" in first
+    assert "Не ставь трейлер" in second and "Обращаться на ты" not in second and "Называй полный путь" not in second
+    assert memory.prompt_block("привет", _tokens, shown_before=first + second) == ""
+
+
+def test_a_page_too_long_for_a_request_shows_what_was_said_most(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    for index in range(60):
+        memory.page.keep(Said("rule", f"Правило {index}: " + "слово " * 20, f"слова {index}"), origin="told", session="a")
+    memory.page.keep(Said("rule", "Правило 7: " + "слово " * 20, "слова 7"), origin="told", session="b")
+
+    block = memory.prompt_block("привет", _tokens)
+
+    assert _tokens(block) < 1200 and "Правило 7:" in block and block.count("Правило") < 61
 
 
 def test_the_prompt_block_marks_trust_and_cannot_be_closed_from_inside(tmp_path):
@@ -392,7 +440,7 @@ def test_a_record_whose_file_changed_since_is_flagged(tmp_path):
     import os
 
     os.utime(tmp_path / "config.py", (record.verified_at + 60, record.verified_at + 60))
-    picks = relevant([store], "config atomic writes", _tokens)
+    picks = relevant([store], "config atomic writes")
 
     assert picks[0].changed_files == ["config.py"]
 
@@ -848,7 +896,7 @@ def test_a_forgotten_recap_is_not_written_again_for_that_session(tmp_path):
     assert store.recap_of(_SESSION) is None
 
 
-def test_a_new_session_sees_the_latest_other_recaps_but_not_its_own(tmp_path):
+def test_a_new_session_sees_the_latest_other_recap_but_not_its_own(tmp_path):
     store = MemoryStore.for_workspace(tmp_path)
     for index in range(5):
         session = f"chat-2026101{index}-100000"
@@ -859,9 +907,8 @@ def test_a_new_session_sees_the_latest_other_recaps_but_not_its_own(tmp_path):
     block = MemoryService(tmp_path, with_user_scope=False).prompt_block("hello", _tokens,
                                                                          session="chat-20261014-100000")
 
-    assert "Session 3 built" in block and "Session 2 built" in block and "Session 1 built" in block
+    assert "Session 3 built" in block and "Session 2 built" not in block
     assert "Session 4 built" not in block and "Session 0 built" not in block
-    assert block.index("Session 3") < block.index("Session 2") < block.index("Session 1")
 
 
 def test_recaps_appear_in_inspect_but_not_in_the_models_search(tmp_path):

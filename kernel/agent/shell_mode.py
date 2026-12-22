@@ -219,3 +219,12 @@ def person_view(text: str) -> str:
     if images is not None:
         text = f"{text[: images.start()]}\n[What the attached images show is not the person's words.]"
     return text
+
+
+# What ``person_view`` leaves where it cut, and a turn the runtime started with no message at all.
+_RUNTIME_NOTE = re.compile(r"\n\[(?:The person|What the attached images)[^\]]*\]|\A\(Runtime: .*\)\Z", re.DOTALL)
+
+
+def typed_words(text: str) -> str:
+    """Only what the person typed in a request: memory is searched by their words, never by the runtime's or a file's."""
+    return _RUNTIME_NOTE.sub("", person_view(text)).removeprefix("The person answered a question the agent asked: ")

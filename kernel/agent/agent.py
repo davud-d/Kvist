@@ -227,26 +227,20 @@ def _no_response_message(language: str | None, detail: str | None) -> str:
     return f"The model did not return a response{suffix}. Try again, or use /provider to switch to a different provider."
 
 
-def _defanged_for_model(messages: list) -> list:
-    """The conversation as the model sees it: the people's messages with forged runtime tags defanged.
-
-    A copy: the stored history and the screen keep what the person wrote.
-    """
-    return [
-        {**message, "content": defang_prompt_boundary_tags(message["content"])} if message["role"] == "user" else message
-        for message in messages
-    ]
-
-
 def _wire_message(message: dict) -> dict:
-    """A stored chat message as a request carries it.
+    """A stored chat message as a request carries it; the stored history and the screen keep what the person wrote.
 
     A person's message is replayed exactly as it was first sent, runtime facts
-    and all: the provider's prompt cache covers only an unchanged prefix.
+    and all: the provider's prompt cache covers only an unchanged prefix. Runtime
+    tags forged inside it are defanged. A ``framed`` one had that done to the
+    person's part when it was built, so the runtime's own frames around memory
+    and file previews stand; one stored before that is defanged whole, as it was.
     """
-    wire = {key: value for key, value in message.items() if key != "sent"}
+    wire = {key: value for key, value in message.items() if key not in ("sent", "framed")}
     if "sent" in message:
         wire["content"] = message["sent"]
+    if message["role"] == "user" and not message.get("framed"):
+        wire["content"] = defang_prompt_boundary_tags(wire["content"])
     return wire
 
 
@@ -1628,6 +1622,7 @@ class LocalAgent:
             "role": "user",
             "content": user_goal,
             "sent": self._chat_turn_message(user_goal, offer_tag=use_tag, earlier=self._chat_history),
+            "framed": True,
         }
         self._chat_history.append(user_message)
 
@@ -1644,7 +1639,7 @@ class LocalAgent:
 
         # Re-trimmed so the runtime facts can't push the request over the hard input limit.
         wire_history = [_wire_message(message) for message in self._chat_history]
-        wire_history = self._trim_chat_messages_to_token_limit(_defanged_for_model(wire_history))
+        wire_history = self._trim_chat_messages_to_token_limit(wire_history)
 
         content = ""
         last_error: str | None = None
@@ -1741,7 +1736,8 @@ class LocalAgent:
             if offer_tag
             else ""
         )
-        memory = memory_prompt_section(self, user_goal)
+        shown_before = "\n".join(str(message.get("sent", message["content"])) for message in earlier if message["role"] == "user")
+        memory = memory_prompt_section(self, [user_goal], shown_before)
         memory_note = f"{memory}\n\n" if memory else ""
         # The hour lets a greeting at two in the night differ from one at noon.
         time_note = (
@@ -1751,8 +1747,9 @@ class LocalAgent:
         return (
             # First, as text that never changes: the person's words stay last, and the message's prefix stays cacheable.
             message_ethics() + "\n\n"
-            + model_note + host_note + cloud_note + workspace_note + message_note + memory_note + self._chat_session_context(earlier)
-            + time_note + _REPLY_END_NOTE + user_goal + self._state.mention_context
+            + model_note + host_note + cloud_note + workspace_note + message_note + memory_note
+            + defang_prompt_boundary_tags(self._chat_session_context(earlier))
+            + time_note + _REPLY_END_NOTE + defang_prompt_boundary_tags(user_goal) + self._state.mention_context
         )
 
     def _chat_session_context(self, earlier: list) -> str:
@@ -1911,7 +1908,7 @@ class LocalAgent:
         message = self._chat_turn_message(self._state.user_goal, offer_tag=False, earlier=self._chat_history[:-1])
         turn = {"role": "user", "content": f"{message}\n\n{_AFTER_TOOL_NOTE}"}
         history = [{"role": "system", "content": system_prompt}, *earlier, turn]
-        return self._trim_chat_messages_to_token_limit(_defanged_for_model(history))
+        return self._trim_chat_messages_to_token_limit(history)
 
     def _persist_end_session_log(self) -> None:
         """A chat turn has no run log of its own; one that used end_session gets one."""

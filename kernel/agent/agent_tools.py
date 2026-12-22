@@ -22,7 +22,7 @@ from kernel.protocol.protocol import AgentCommand
 from kernel.sandbox.auto_approval import Background, Classifier, ClassifierError, refusal_note
 from kernel.sandbox.redaction import redact_text
 from kernel.agent.scheduler import ScheduleError
-from kernel.agent.shell_mode import person_view
+from kernel.agent.shell_mode import person_view, typed_words
 from kernel.session.session_search import SessionSearchError, list_sessions, read_session, search_sessions
 from kernel.memory import MemoryPermissionError, MemoryService, MemoryStoreError, Source
 from kernel.memory.errors import MemoryProviderError
@@ -116,7 +116,8 @@ _MEMORY_NOTICE = ("Records say what was known when they were written; check a cl
 
 
 def memory_service(agent: Any) -> MemoryService:
-    return MemoryService(agent.executor.workspace, with_user_scope=True)
+    # How the person works is for the agent that talks to them: "discuss it first" would stop a helper halfway.
+    return MemoryService(agent.executor.workspace, with_user_scope=True, with_page=not agent.is_helper)
 
 
 def _memory(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -461,10 +462,13 @@ def standing_preferences(agent: Any) -> tuple[str, ...]:
         return ()
 
 
-def memory_prompt_section(agent: Any, text: str) -> str:
-    """Records relevant to ``text`` for a prompt; empty when none, or when memory cannot be read."""
+def memory_prompt_section(agent: Any, said: list[str], shown_before: str = "") -> str:
+    """What memory adds to a request whose words are ``said``, less what ``shown_before``, its conversation, holds;
+    empty when there is nothing to add, or when memory cannot be read."""
+    words = "\n".join(typed_words(text) for text in said)
     try:
-        return memory_service(agent).prompt_block(text, agent._count_tokens, getattr(agent, "current_session", ""))
+        return memory_service(agent).prompt_block(words, agent._count_tokens, getattr(agent, "current_session", ""),
+                                                  shown_before)
     except MemoryStoreError as error:
         # Memory is help, never a reason for a turn to fail.
         agent._ui.debug_print(f"[memory] not used in this prompt: {error}")

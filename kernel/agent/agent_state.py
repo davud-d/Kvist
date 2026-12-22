@@ -138,6 +138,8 @@ class RunState:
     system_cloud: str = ""
     user_goal: str = ""
     mention_context: str = ""
+    # What the conversation this turn's prompt joins already says: memory shows a line once per conversation.
+    shown_before: str = field(default="", repr=False, compare=False)
     create_goal: bool = False
     modify_goal: bool = False
     # Writes are hard-blocked, so only an authoritative source sets it: the

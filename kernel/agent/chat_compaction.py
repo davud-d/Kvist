@@ -43,16 +43,15 @@ def _is_runtime(entry: dict[str, Any]) -> bool:
 
 def _wire(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The conversation as the model is sent it, each message knowing its place in *history*."""
-    from kernel.agent.agent import _defanged_for_model, _wire_message
+    from kernel.agent.agent import _wire_message
 
     wire = []
     for index, entry in enumerate(history):
         if _is_runtime(entry):
             label = "compaction" if entry["sent"].startswith(_NOTICE_START) else "cut"
-            wire.append({**runtime_message(entry["sent"], label), INDEX_KEY: index})
+            wire.append({**runtime_message(defang_prompt_boundary_tags(entry["sent"]), label), INDEX_KEY: index})
         else:
             wire.append({**_wire_message(entry), INDEX_KEY: index})
-    wire = _defanged_for_model(wire)
     for message, entry in zip(wire, history):
         if _is_runtime(entry) or entry["role"] != "user" or not entry["content"] or "sent" not in entry:
             continue

@@ -245,7 +245,7 @@ def _session_checkpoint(data: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-_PERSISTED_MESSAGE_KEYS = ("role", "content", "reasoning_content", "sent")
+_PERSISTED_MESSAGE_KEYS = ("role", "content", "reasoning_content", "sent", "framed")
 
 
 def _serializable_chat_history(self) -> list[dict[str, Any]]:
