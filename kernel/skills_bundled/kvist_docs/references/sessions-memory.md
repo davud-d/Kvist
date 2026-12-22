@@ -39,12 +39,15 @@ Each record says who stated it: `person`, `observed` or `inferred`.
 
 - How the person likes to work has a page of its own. They just say it ("always give me the full path"):
   a line "noted: …" appears and the next conversation knows it. `/memory page` lists the lines with
-  the person's own words, `/memory undo` takes the last one back, `/memory meet` offers lines from
-  what they typed to other agents (asks first, keeps only what they agree to). The page grants no
-  permission: pushing, deleting and access are still asked about.
+  the person's own words, `/memory undo` takes the last change back (a line it replaced returns), the
+  `/memory` menu rewords or removes one, `/memory meet` offers lines from what they typed to other
+  agents (asks first, keeps only what they agree to). A rule for every project and an exception for this
+  one stand side by side, and the exception wins here. The page grants no permission: pushing, deleting
+  and access are still asked about. It lies beside `config.json` (`page.json`, `pages/`), not in the project.
 - The agent can say "remember …" / "forget …"; forgetting asks the person first.
 - `/memory status|page|undo|meet|pause|resume|inspect|why|forget|remember|remember-global|process`.
-  `pause` stops agent and skill writes and the listening for new lines. `process` has the fast model pick durable findings
+  `pause` stops agent and skill writes and the listening for new lines, `processing off` everything that is
+  sent for memory. `process` has the fast model pick durable findings
   from the session's finished turns (asks consent once); interactive interfaces then do it
   in the background after a session has been quiet for 10 minutes and on leaving it.
 - Credentials and personal data are refused, not stored redacted. Relevant records are

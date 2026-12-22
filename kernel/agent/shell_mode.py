@@ -223,8 +223,13 @@ def person_view(text: str) -> str:
 
 # What ``person_view`` leaves where it cut, and a turn the runtime started with no message at all.
 _RUNTIME_NOTE = re.compile(r"\n\[(?:The person|What the attached images)[^\]]*\]|\A\(Runtime: .*\)\Z", re.DOTALL)
+# A calendar run (``scheduled_run``): nobody typed it, and what it is about stands at its end.
+_SCHEDULED = re.compile(r"\A\(Runtime: .*?The instruction you recorded:\n\n(?P<task>.*)\)\Z", re.DOTALL)
 
 
 def typed_words(text: str) -> str:
-    """Only what the person typed in a request: memory is searched by their words, never by the runtime's or a file's."""
+    """What a request is about, to search memory by: the person's words, or a schedule's task; never the runtime's or a file's."""
+    scheduled = _SCHEDULED.match(text)
+    if scheduled is not None:
+        return scheduled["task"]
     return _RUNTIME_NOTE.sub("", person_view(text)).removeprefix("The person answered a question the agent asked: ")

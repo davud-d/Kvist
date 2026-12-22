@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from kernel.lazy import lazy_import
 
@@ -453,6 +455,17 @@ def _keep_verdict(self, model: str, supported: bool, reason: str, protocol: str)
 
 def _endpoint(self) -> str:
     return str(getattr(self.client, "base_url", "") or "")
+
+
+def served_nearby(self) -> bool:
+    """Whether the models run on this machine or in its network: such a server often answers one request at a time."""
+    host = urlsplit(_endpoint(self)).hostname or ""
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
 
 
 def wire_protocol(self, model: str) -> str:

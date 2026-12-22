@@ -185,6 +185,8 @@ pub struct App {
     /// The helpers' picker, and with it a helper's session when one is open.
     pub helpers: Option<Helpers>,
     stop_at: Option<Instant>,
+    /// `/memory` is with the core: getting acquainted sends many requests one after another and is stopped like a turn.
+    pub reading: bool,
     /// The first Esc on a filled message: a second press within `CONFIRM` clears it.
     clear_at: Option<Instant>,
     quit_at: Option<Instant>,
@@ -258,6 +260,7 @@ impl App {
             viewer: None,
             helpers: None,
             stop_at: None,
+            reading: false,
             clear_at: None,
             quit_at: None,
             toasts: Vec::new(),
@@ -443,6 +446,7 @@ impl App {
                 take_manifest(event);
             }
             Some("turn_end") => self.send_queued(now),
+            Some("command_result") => self.reading = false,
             Some("paths") => self.paths.answer(event),
             Some("compaction_context") => {
                 if let Some(viewer) = self.viewer.as_mut() {
@@ -1182,8 +1186,7 @@ impl App {
     /// Esc: while a turn runs, the second press stops it; otherwise the second press on a filled
     /// message clears it, so one Esc never loses what was written.
     fn escape(&mut self, now: Instant) {
-        // A compaction between turns is stopped like a turn: the core's `cancel` ends it with a `cancelled` event.
-        if self.session.busy || self.session.compacting() {
+        if self.can_stop() {
             self.clear_at = None;
             return self.stop(now);
         }
@@ -1200,9 +1203,14 @@ impl App {
         }
     }
 
+    /// A compaction between turns and a reading are stopped like a turn: the core's `cancel` ends them.
+    pub fn can_stop(&self) -> bool {
+        self.session.busy || self.session.compacting() || self.reading
+    }
+
     /// Esc once arms the stop; Esc again within a few seconds stops the turn and all it started.
     fn stop(&mut self, now: Instant) {
-        if !self.session.busy && !self.session.compacting() {
+        if !self.can_stop() {
             return;
         }
         if self.stop_armed(now) {
@@ -1433,6 +1441,7 @@ impl App {
     }
 
     fn run_slash(&mut self, name: &str, args: Vec<String>, now: Instant) {
+        self.reading = name == "memory";
         self.send(&json!({"type": "command", "name": name, "args": args}), now);
     }
 
@@ -2027,6 +2036,21 @@ mod tests {
         let idle = &mut App::new(Palette::new(crate::palette::Depth::True), now);
         idle.on_key(key(KeyCode::Esc), now);
         assert!(!idle.stop_armed(now), "nothing runs, nothing to stop");
+    }
+
+    #[test]
+    fn esc_twice_stops_a_reading_and_the_answer_ends_it() {
+        let now = Instant::now();
+        let mut app = app();
+        app.run_slash("effort", vec!["high".into()], now);
+        assert!(!app.can_stop(), "a command that is over at once has nothing to stop");
+        app.run_slash("memory", vec!["meet".into()], now);
+        app.on_key(key(KeyCode::Esc), now);
+        assert!(app.stop_armed(now));
+        app.on_key(key(KeyCode::Esc), now);
+        assert!(!app.stop_armed(now) && app.can_stop(), "stopped once; the core still has to say what it found");
+        app.on_core(&json!({"type": "command_result", "name": "memory", "ok": true, "message": ""}), now);
+        assert!(!app.can_stop());
     }
 
     #[test]

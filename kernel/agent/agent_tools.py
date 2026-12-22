@@ -11,6 +11,7 @@ guards, logs and untrusted-output wrapping treat them like any other action.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from kernel.agent.feedback import FeedbackError, save_draft
@@ -20,7 +21,7 @@ from kernel.plugins.builder import BuildError, check_draft, install_draft, scaff
 from kernel.plugins.skills import SkillUseError
 from kernel.protocol.protocol import AgentCommand
 from kernel.sandbox.auto_approval import Background, Classifier, ClassifierError, refusal_note
-from kernel.sandbox.redaction import redact_text
+from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.agent.scheduler import ScheduleError
 from kernel.agent.shell_mode import person_view, typed_words
 from kernel.session.session_search import SessionSearchError, list_sessions, read_session, search_sessions
@@ -290,7 +291,7 @@ def _ask_user(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
             if choice == _SKIP:
                 return {"status": "skipped", "answer": None}
             if choice != _OTHER:
-                _record_answer(agent, question, choice)
+                _record_answer(agent, question, choice, typed=choice not in {option["value"] for option in options})
                 return {"status": "answered", "answer": choice}
         text = agent._ui.prompt_text(question)
     finally:
@@ -299,7 +300,7 @@ def _ask_user(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
         return {"status": "cancelled", "answer": None}
     if not text.strip():
         return {"status": "skipped", "answer": None}
-    _record_answer(agent, question, text)
+    _record_answer(agent, question, text, typed=True)
     return {"status": "answered", "answer": text, "note": "Recorded with the person's follow-ups for this task."}
 
 
@@ -332,10 +333,12 @@ def _feedback(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _record_answer(agent: Any, question: str, answer: str) -> None:
+def _record_answer(agent: Any, question: str, answer: str, *, typed: bool) -> None:
     """The person's words go on the user channel (task follow-ups), never only into tool output."""
     agent._state.task_updates.append(f"Answer to your question «{question}»: {answer}")
-    agent.hear(answer, before=question)
+    if typed:
+        # An option they picked is the model's wording: nothing on their page may rest on it.
+        agent.hear(answer, before=question)
 
 
 _HANDLERS = {
@@ -361,7 +364,8 @@ def memory_model(agent: Any) -> ModelAccess:
     model = config.fast_model
 
     def ask(messages: list[dict[str, str]]) -> str:
-        request: dict[str, Any] = {"model": model, "messages": messages, "timeout": config.api_timeout,
+        # Masked here, for every caller, as the requests of the work itself are.
+        request: dict[str, Any] = {"model": model, "messages": redact_value(messages), "timeout": config.api_timeout,
                                    USAGE_KIND_KEY: "memory"}
         if _sends_temperature(agent, model):
             request["temperature"] = 0
@@ -371,10 +375,12 @@ def memory_model(agent: Any) -> ModelAccess:
         merge_reasoning_kwargs(request, config.provider, "low")
         try:
             response = _create_completion_with_reasoning_fallback(agent, request)
+            # A gateway may answer 200 with an error in the body: no choices is no answer either.
+            return str(safe_extract_completion_content(response, config.provider, model) or "")
         except Exception as error:  # noqa: BLE001 - wrapper clients raise their own types; all mean "no answer"
-            raise MemoryProviderError(f"the memory model did not answer: {_format_llm_error(error, config.provider)}; "
-                                      "nothing was stored and the batch will be read again") from None
-        return safe_extract_completion_content(response, config.provider, model)
+            reason = _format_llm_error(error, config.provider)
+            raise MemoryProviderError(f"the memory model did not answer: {reason}; "
+                                      "nothing was stored and the batch will be read again", reason) from None
 
     return ModelAccess(f"{config.provider} · {model}", ask, agent._count_tokens)
 
@@ -468,23 +474,33 @@ def memory_prompt_section(agent: Any, said: list[str], shown_before: str = "") -
     """What memory adds to a request whose words are ``said``, less what ``shown_before``, its conversation, holds;
     empty when there is nothing to add, or when memory cannot be read."""
     words = "\n".join(typed_words(text) for text in said)
+    return _memory_block(agent, lambda memory: memory.prompt_block(
+        words, agent._count_tokens, getattr(agent, "current_session", ""), shown_before))
 
-    def block() -> str:
-        return memory_service(agent).prompt_block(words, agent._count_tokens, getattr(agent, "current_session", ""),
-                                                  shown_before)
 
+def person_news(agent: Any, conversation: str, *, corrections: bool = False) -> str:
+    """How the person works, as far as ``conversation`` does not say it; with ``corrections`` only what it says wrong now."""
+    return _memory_block(agent, lambda memory: memory.person_block(agent._count_tokens, conversation,
+                                                                   corrections=corrections))
+
+
+def _memory_block(agent: Any, block: Callable[[MemoryService], str]) -> str:
+    memory = memory_service(agent)
     try:
         try:
-            return block()
+            text = block(memory)
         except MemoryForeignError:
             # The stranger's database is out of its place now: the second reading goes on without it.
-            return block()
+            text = block(memory)
         finally:
             _tell_set_aside(agent)
     except MemoryStoreError as error:
         # Memory is help, never a reason for a turn to fail.
         agent._ui.debug_print(f"[memory] not used in this prompt: {error}")
         return ""
+    if memory.problem:
+        agent._ui.debug_print(f"[memory] a part was not used in this prompt: {memory.problem}")
+    return text
 
 
 def _tell_set_aside(agent: Any) -> None:

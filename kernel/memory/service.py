@@ -13,11 +13,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kernel.memory.errors import MemoryNotFound, MemoryPermissionError, MemoryValidationError
-from kernel.memory.page import Page
-from kernel.memory.retrieval import MAX_PREFERENCES, relevant, render_block
+from kernel.memory.errors import (
+    MemoryForeignError,
+    MemoryNotFound,
+    MemoryPermissionError,
+    MemoryStoreError,
+    MemoryValidationError,
+)
+from kernel.memory.page import Line, Page
+from kernel.memory.retrieval import MAX_PREFERENCES, Pick, confirmed, relevant, render_block, shown
 from kernel.memory.schema import KINDS, STATUSES
 from kernel.memory.store import PERSON, USER_PREFIX, WORKSPACE_PREFIX, MemoryStore, Source
+from kernel.memory.told import listening
 from kernel.config.user_config import get_memory_paused, get_memory_processing_allowed
 
 SCOPES = ("workspace", "user")
@@ -29,6 +36,8 @@ class MemoryService:
         # Skills see only their workspace: the person's preferences are about the person.
         self.user = MemoryStore.for_user() if with_user_scope else None
         self.page = Page(workspace) if with_user_scope and with_page else None
+        # What the last block had to do without, for the log.
+        self.problem = ""
 
     def remember(self, content: str, *, kind: str, trust: str, actor: str, scope: str = "workspace",
                  topic: str = "", files: list[str] | None = None, sources: list[Source] | None = None) -> dict[str, Any]:
@@ -73,6 +82,7 @@ class MemoryService:
         if self.user is not None:
             stores["user"] = self.user.counts()
         return {"paused": get_memory_paused(), "processing_allowed": get_memory_processing_allowed(),
+                "listening": listening(),
                 "last_processed": self.workspace.last_processed(), "stores": stores}
 
     def prompt_block(self, text: str, count_tokens: Callable[[str], int], session: str = "",
@@ -82,8 +92,53 @@ class MemoryService:
         ``session`` is the conversation it is for (its own recap is not shown back to it) and
         ``shown_before`` the text that conversation already holds.
         """
-        lines = self.page.lines() if self.page is not None else []
-        return render_block(lines, relevant(self._stores(), text, session=session), count_tokens, shown_before)
+        return self._block(lambda: relevant(self._stores(), text, session=session), count_tokens, shown_before)
+
+    def person_block(self, count_tokens: Callable[[str], int], shown_before: str, *, corrections: bool = False) -> str:
+        """Only how the person works, less what ``shown_before`` holds: for a conversation that goes on.
+
+        ``corrections`` keeps to the lines it has shown already: the ones that read otherwise now or hold no more.
+        """
+        return self._block(lambda: confirmed(self._stores()), count_tokens, shown_before, corrections=corrections)
+
+    def _block(self, pick: Callable[[], list[Pick]], count_tokens: Callable[[str], int], shown_before: str, *,
+               corrections: bool = False) -> str:
+        """The page and the databases lie apart, so one that cannot be read costs only itself."""
+        self.problem = ""
+        lines: list[Line] = []
+        picks: list[Pick] = []
+        told = shown(shown_before)
+        holding = {line_id for line_id, holds in told.items() if holds}
+        try:
+            lines = self.page.lines() if self.page is not None else []
+        except MemoryStoreError as error:
+            self.problem = str(error)
+            holding = {line_id for line_id in holding if _is_record(line_id)}
+        try:
+            picks = pick()
+        except MemoryForeignError:
+            # It is out of its place now: asked again, the store answers.
+            raise
+        except MemoryStoreError as error:
+            self.problem = str(error)
+        holding -= {line.id for line in lines} | {found.record.id for found in picks}
+        if corrections:
+            lines = [line for line in lines if line.id in told]
+            picks = [found for found in picks if found.record.id in told]
+        return render_block(lines, picks, count_tokens, shown_before,
+                            taken_back={line_id for line_id in holding if not self._still_holds(line_id)})
+
+    def _still_holds(self, line_id: str) -> bool:
+        """Whether a preference shown earlier is only past the newest few now; a line of the page never is."""
+        if not _is_record(line_id):
+            return False
+        try:
+            return self._store_of(line_id).get(line_id).status == "active"
+        except MemoryNotFound:
+            return False
+        except MemoryStoreError:
+            # Not known: nothing is said about it.
+            return True
 
     def preferences(self) -> list[str]:
         """The person's active preferences, newest first; only the person can set one (the store enforces it)."""
@@ -115,3 +170,7 @@ class MemoryService:
         if actor != PERSON and get_memory_paused():
             raise MemoryPermissionError("the person paused memory: nothing is written until they resume it "
                                         "(/memory resume)")
+
+
+def _is_record(line_id: str) -> bool:
+    return line_id.startswith((USER_PREFIX, WORKSPACE_PREFIX))

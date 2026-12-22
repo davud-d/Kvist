@@ -4,29 +4,32 @@
 The person is the one actor every rule lets through: they confirm records,
 rewrite and forget what they confirmed, and pause what agents and skills
 write. Forgetting still asks first, because it cannot be undone. A line of the
-page of how the person works is taken back without a question: saying it again
+page of how the person works is removed without a question: saying it again
 puts it back.
 """
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
-from kernel.memory.errors import MemoryValidationError
+from kernel.memory.errors import MemoryPrivacyError, MemoryStoreError, MemoryValidationError
 from kernel.memory.extractor import ModelAccess, process_session
-from kernel.memory.page import Line, Page
+from kernel.memory.page import MAX_TEXT, Line, Page
 from kernel.memory.schema import RECORD_KINDS, STATUSES
 from kernel.memory.service import MemoryService
 from kernel.memory.store import PERSON, MemoryStore
-from kernel.memory.told import UNDONE, message_of
 from kernel.config.user_config import (
     get_memory_paused,
     get_memory_processing_allowed,
     save_memory_paused,
     save_memory_processing_allowed,
 )
+
+# Entered for the time of a long reading; what it gives says whether the person has stopped it.
+Stoppable = Callable[[], AbstractContextManager[Callable[[], bool]]]
 
 OPS = ("status", "list", "search", "get", "explain", "remember", "update", "forget", "link", "pause", "resume")
 SLASH_USAGE = (
@@ -84,17 +87,14 @@ def run_slash(workspace: Path, args: list[str], confirm: Callable[[str, str], bo
         return _set_processing(rest == "on", model, confirm, ru)
     if command == "page":
         return True, _page_text(Page(workspace).lines(), ru)
-    if command == "undo":
-        return True, _undo(Page(workspace), rest, ru)
-    if command == "meet":
-        # It asks line by line, and there is no dialog to ask in here.
-        return False, ("Для знакомства нужен открытый Kvist." if ru else "Getting acquainted needs an open Kvist.")
+    if command in ("undo", "meet"):
+        # The first changes the line on the screen that told of it, the second asks line by line: both need a conversation.
+        return False, ("Это работает в разговоре: открой Kvist и повтори команду." if ru else
+                       "This works in a conversation: open Kvist and repeat the command.")
     memory = MemoryService(workspace, with_user_scope=True)
     if command == "status":
-        count = len(Page(workspace).lines())
-        page_count = (f"Как с тобой работать, строк на странице: {count} (/memory page)" if ru else
-                      f"How you like to work, lines on the page: {count} (/memory page)")
-        return True, f"{_status_text(memory.status(), ru)}\n{page_count}"
+        status = memory.status()
+        return True, f"{_status_text(status, ru)}\n{_page_status(len(Page(workspace).lines()), status['listening'], ru)}"
     if command in ("pause", "resume"):
         save_memory_paused(command == "pause")
         return True, _PAUSE_TEXT[(command, ru)]
@@ -116,6 +116,32 @@ def run_slash(workspace: Path, args: list[str], confirm: Callable[[str, str], bo
         result = memory.forget(rest, actor=PERSON)
         return True, _forgotten_text(result, ru)
     return False, ("Использование: " if ru else "Usage: ") + SLASH_USAGE
+
+
+def _page_status(count: int, listening: bool, ru: bool) -> str:
+    if ru:
+        heard = ("новое замечаю в твоих сообщениях" if listening else
+                 "новое не записываю: память на паузе или разбор выключен")
+        return f"Как с тобой работать, строк на странице: {count} (/memory page); {heard}"
+    heard = "new ones are picked up from your messages" if listening else "nothing new is noted: memory is paused or reading is off"
+    return f"How you like to work, lines on the page: {count} (/memory page); {heard}"
+
+
+def refused_text(error: MemoryStoreError, ru: bool) -> str:
+    """Why a wording cannot stand on the page, in the person's language."""
+    if not ru:
+        return str(error)
+    if isinstance(error, MemoryPrivacyError):
+        return ("Похоже, в строке ключ, пароль или личные данные, такое я не храню. "
+                "Напиши, откуда это берётся, без самого значения.")
+    if isinstance(error, MemoryValidationError):
+        return f"Так записать не получится: нужны слова, и не длиннее {MAX_TEXT} символов."
+    return str(error)
+
+
+def nothing_to_undo_text(ru: bool) -> str:
+    return ("Отменять нечего. Посмотреть и убрать строки можно в /memory." if ru else
+            "There is nothing to take back. Look through the lines and remove one in /memory.")
 
 
 def empty_page_text(ru: bool) -> str:
@@ -150,16 +176,6 @@ def _line_text(line: Line, ru: bool) -> str:
     return f"{line.text}\n    «{line.quote}»\n    {' · '.join(fact for fact in facts if fact)}"
 
 
-def _undo(page: Page, line_id: str, ru: bool) -> str:
-    """Take back the line named, or without a name the one said last."""
-    if not line_id:
-        lines = page.lines()
-        if not lines:
-            return empty_page_text(ru)
-        line_id = max(lines, key=lambda line: line.said_at).id
-    return message_of(page.drop(line_id), UNDONE, ru)
-
-
 def _process(workspace: Path, session: str, model: ModelAccess | None, confirm: Callable[[str, str], bool],
              ru: bool) -> tuple[bool, str]:
     if model is None or not session:
@@ -179,8 +195,10 @@ def _set_processing(allowed: bool, model: ModelAccess | None, confirm: Callable[
                     ru: bool) -> tuple[bool, str]:
     if not allowed:
         save_memory_processing_allowed(False)
-        return True, ("Разбор разговоров выключен: ничего из них больше не отправляется." if ru else
-                      "Conversation processing is off: nothing from them is sent any more.")
+        return True, ("Разбор разговоров выключен: для памяти больше ничего не отправляется, и новых строк о том, как с "
+                      "тобой работать, не появится." if ru else
+                      "Conversation processing is off: nothing is sent for memory any more, and no new lines about how you "
+                      "like to work appear.")
     label = model.label if model else ("провайдер этого Kvist" if ru else "this Kvist's provider")
     title = ("Разрешить разбор разговоров для памяти?" if ru else "Allow conversations to be processed for memory?")
     details = (

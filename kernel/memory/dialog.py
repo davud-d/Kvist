@@ -20,6 +20,7 @@ from typing import Any
 from kernel.config.user_config import save_memory_paused
 from kernel.memory.commands import (
     _PAUSE_TEXT,
+    Stoppable,
     _date,
     _forgotten_text,
     _kind_text,
@@ -30,6 +31,7 @@ from kernel.memory.commands import (
     conversations_text,
     empty_page_text,
     explain_text,
+    refused_text,
     said_on_text,
 )
 from kernel.memory.errors import MemoryPrivacyError, MemoryStoreError, MemoryValidationError
@@ -91,9 +93,10 @@ def _one_line(text: str, width: int = 80) -> str:
 
 
 def run_dialog(workspace: Path, ui: Any, confirm: Callable[[str, str], bool], ru: bool, *,
-               model: ModelAccess | None, session: str) -> str:
+               model: ModelAccess | None, session: str, stoppable: Stoppable) -> str:
     """Run the dialog until the person leaves it; returns text to print afterwards, or ``""``."""
-    dialog = MemoryDialog(MemoryService(workspace, with_user_scope=True), workspace, ui, confirm, ru, model, session)
+    dialog = MemoryDialog(MemoryService(workspace, with_user_scope=True), workspace, ui, confirm, ru, model, session,
+                          stoppable)
     return dialog.run()
 
 
@@ -106,6 +109,7 @@ class MemoryDialog:
     ru: bool
     model: ModelAccess | None
     session: str
+    stoppable: Stoppable
 
     def run(self) -> str:
         notice = ""
@@ -169,7 +173,8 @@ class MemoryDialog:
         if choice == "meet":
             from kernel.memory.meet import run_dialog as get_acquainted
 
-            return "", get_acquainted(self.workspace, self.ui, self.confirm, self.ru, model=self.model)
+            return "", get_acquainted(self.workspace, self.ui, self.confirm, self.ru, model=self.model,
+                                      stoppable=self.stoppable)
         if choice in _FILTERS:
             matches = _FILTERS[choice][0]
             title = _pick(self.ru, _FILTERS[choice][1], _FILTERS[choice][2])
@@ -247,7 +252,7 @@ class MemoryDialog:
             changed = page.edit(line.id, text)
         except (MemoryPrivacyError, MemoryValidationError) as error:
             # Printed: a refused wording must not pass in silence where help_text is not drawn.
-            return "", str(error)
+            return "", refused_text(error, self.ru)
         return message_of(changed, CHANGED, self.ru), ""
 
     # --- lists ----------------------------------------------------------

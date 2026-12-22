@@ -429,6 +429,11 @@ export function App(props: AppProps) {
     core.current?.pause()
   }
 
+  // /memory meet sends many requests one after another; stopped, it offers what it has found by then.
+  const stopReading = (command: string) => {
+    if (command === "memory") core.current?.cancel()
+  }
+
   // The claude skin asks for a second press, as Claude Code does, so a stray one costs nothing.
   const askToExit = (letter: "C" | "D") => {
     if (props.skin !== "claude" || exitArmed.current === letter) return void quit()
@@ -453,12 +458,13 @@ export function App(props: AppProps) {
     if (key.ctrl && input === "c") {
       // The claude box clears what is typed before Ctrl+C means anything else.
       if (props.skin === "claude" && inputBox.current?.text && !current.running && !current.pending) return inputBox.current.clear()
-      // A command is not a turn: there is nothing to cancel in the core, and
+      // A command is not a turn: there is nothing to cancel in the core but a long reading, and
       // quitting would take the whole process down with it.
-      if (current.command) return current.pending ? answer(null) : undefined
+      if (current.command) return current.pending ? answer(null) : stopReading(current.command)
       if (current.running) return stop()
       return askToExit("C")
     }
+    if (key.escape && current.command && !current.pending) return stopReading(current.command)
     if (key.escape && stateRef.current.running && !stateRef.current.pending && props.skin === "claude") return pause()
     if (key.escape && stateRef.current.running && !stateRef.current.pending) {
       const now = Date.now()

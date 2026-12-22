@@ -399,6 +399,45 @@ def test_usage_without_a_limit_sends_no_usage_update(translator):
     assert updates == []
 
 
+def remembered(state: str, message: str) -> SimpleNamespace:
+    return event("remembered", state=state, message=message)
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"),
+    [
+        ("kept", "\n\nnoted: full paths · `/memory undo`\n\n"),
+        ("changed", "\n\nnoted: full paths · `/memory undo`\n\n"),
+        ("undone", "\n\nnoted: full paths\n\n"),
+    ],
+)
+def test_a_remembered_line_stands_on_its_own_and_offers_undo_while_it_holds(translator, state, shown):
+    updates = translator.translate(remembered(state, "noted: full paths"))
+
+    assert [u.kind for u in updates] == ["agent_message_chunk"]
+    assert texts_of(updates) == [shown]
+
+
+def test_a_remembered_line_is_shown_as_written_not_as_markdown(translator):
+    updates = translator.translate(remembered("undone", "noted: **never** [run](x) `rm` <b> a_b ~~c~~ &amp; \\ d\n# e"))
+
+    assert texts_of(updates) == [
+        "\n\nnoted: \\*\\*never\\*\\* \\[run\\](x) \\`rm\\` \\<b\\> a\\_b \\~\\~c\\~\\~ \\&amp; \\\\ d # e\n\n"
+    ]
+
+
+def test_a_remembered_line_waits_for_the_answer_being_written(translator):
+    translator.translate(event("stream_chunk", stream_id="s", text="The fix is in ", append=True))
+
+    assert translator.translate(remembered("undone", "forgot: tabs")) == []
+
+    translator.translate(event("stream_chunk", stream_id="s", text="the parser.", append=True))
+    commit = translator.translate(event("stream_commit", stream_id="s", text="The fix is in the parser."))
+
+    assert texts_of(commit) == ["\n\nforgot: tabs\n\n"]
+    assert texts_of(translator.translate(remembered("undone", "forgot: tabs"))) == ["\n\nforgot: tabs\n\n"]
+
+
 def test_error_is_visible_and_recorded(translator):
     updates = translator.translate(event("error", message="provider refused"))
 

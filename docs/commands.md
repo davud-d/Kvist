@@ -45,8 +45,8 @@ Type `/` to see the list your interface has. Some interfaces offer the same thro
 | `/permissions auto on` | A second model answers the questions instead of you. **Not safe** |
 | `/memory` | What Kvist remembers between sessions; look, forget, pause |
 | `/memory page` | How you like to work, in your own words: she adds a line when you say it |
-| `/memory undo` | Take back the line she remembered last |
-| `/memory meet` | Get acquainted: she reads what you typed to other agents and shows what she understood |
+| `/memory undo` | Take back the last change of that page; a line it had replaced comes back |
+| `/memory meet` | Get acquainted: she reads what you typed to other agents and shows what she understood. Esc stops the reading |
 | `/name` | What to call you |
 
 ## Kvist itself

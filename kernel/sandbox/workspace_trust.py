@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Which of a folder's ``.kvist`` files Kvist wrote itself, and so may be obeyed.
 
-``.kvist/permissions.json`` (rules that run commands outside the sandbox and skip approvals),
-``.kvist/schedules.json`` (turns the model starts on its own) and ``.kvist/memory/page.json`` (how the person wants
-the work done, in their words) are the person's decisions. The model cannot write them, but a folder arrives with its own ``.kvist`` through ``git clone`` or a zip, and then they would be someone
+``.kvist/permissions.json`` (rules that run commands outside the sandbox and skip approvals) and
+``.kvist/schedules.json`` (turns the model starts on its own) are the person's decisions. The model cannot write
+them, but a folder arrives with its own ``.kvist`` through ``git clone`` or a zip, and then they would be someone
 else's decisions obeyed as the person's.
 
 So every write Kvist makes to one of them records the SHA-256 of the file it produced in a trust store beside
@@ -37,8 +37,6 @@ from kernel.session.durable_json import (
 )
 
 SCHEDULES_RELATIVE_PATH = ".kvist/schedules.json"
-# How the person works in this project (``kernel.memory.page``): lines read as their own words.
-PAGE_RELATIVE_PATH = ".kvist/memory/page.json"
 TRUST_STORE_FILENAME = "trusted_files.json"
 # A file changes with every claimed schedule; the newest versions are the ones another core may still hold.
 _KEPT_HASHES = 64

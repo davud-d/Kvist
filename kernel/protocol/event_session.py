@@ -164,8 +164,9 @@ class EventSession:
     def open_request_ids(self) -> list[str]:
         return self._channel.open_request_ids()
 
-    def submit(self, user_goal: str, routed_role: str | None = None) -> None:
-        self._start_worker(self._run, (user_goal, routed_role))
+    def submit(self, user_goal: str, routed_role: str | None = None, **beside: str) -> None:
+        """Start a turn; ``beside`` is what came with the message (``typed``, ``attached`` of ``LocalAgent.run``)."""
+        self._start_worker(self._run, (user_goal, routed_role, beside))
 
     def submit_call(self, target: Callable[[], object]) -> None:
         """Run ``target`` on the worker thread so its dialogs can stream.
@@ -188,6 +189,9 @@ class EventSession:
         agent left running is stopped, and its wake listener moves over.
         """
         previous = self._agent
+        stop_listening = getattr(previous, "stop_listening", None)
+        if stop_listening is not None:
+            stop_listening()
         listener = getattr(previous, "wake_listener", None)
         if listener is not None:
             previous.wake_listener = None
@@ -223,9 +227,9 @@ class EventSession:
         self._worker_done = done
         worker.start()
 
-    def _run(self, user_goal: str, routed_role: str | None) -> None:
+    def _run(self, user_goal: str, routed_role: str | None, beside: dict[str, str]) -> None:
         try:
-            self.result = self._agent.run(user_goal, routed_role)
+            self.result = self._agent.run(user_goal, routed_role, **beside)
         except Exception as exc:
             # Surface the failure both to the caller (``self.error``) and to the
             # event stream, so a transport watching only events still sees it.
@@ -300,7 +304,7 @@ class EventSession:
             self._channel.emit(ErrorEvent(str(error)))
 
     def undo_remembered(self, line_id: str) -> None:
-        """The person took back a line Kvist had just remembered; a line already gone is reported."""
+        """The person took back a line Kvist had just remembered; only storage that fails is an error."""
         try:
             self._agent.undo_remembered(line_id)
         except ValueError as error:

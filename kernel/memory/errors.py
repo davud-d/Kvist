@@ -51,8 +51,14 @@ class MemoryForeignError(MemoryStorageError):
 
 
 class MemoryProviderError(MemoryStoreError):
+    """The model did not answer; ``reason`` is the provider's side of it, for a sentence of one's own."""
+
     code = "provider"
     retryable = True
+
+    def __init__(self, message: str, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class MemoryBusyError(MemoryStorageError):

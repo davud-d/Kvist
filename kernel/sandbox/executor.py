@@ -440,9 +440,9 @@ class SafeExecutor:
         # Sandbox honesty + policy-file notices — surfaced once by the
         # agent UI, not stderr.
         schedules_note = workspace_trust.untrusted_note(self.workspace, workspace_trust.SCHEDULES_RELATIVE_PATH)
-        page_note = workspace_trust.untrusted_note(self.workspace, workspace_trust.PAGE_RELATIVE_PATH)
-        notes = (self._terminal._sandbox_note, self._terminal._policy_note, schedules_note, page_note)
-        self.sandbox_note = "\n".join(note for note in notes if note)
+        self.sandbox_note = "\n".join(
+            note for note in (self._terminal._sandbox_note, self._terminal._policy_note, schedules_note) if note
+        )
         self.sandbox_mode = self._terminal.sandbox_mode.value
         self.workspace_is_home = self._terminal.workspace_is_home
 

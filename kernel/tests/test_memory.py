@@ -408,15 +408,111 @@ def test_a_line_the_conversation_already_holds_is_not_shown_again(tmp_path):
     assert memory.prompt_block("привет", _tokens, shown_before=first + second) == ""
 
 
-def test_a_page_too_long_for_a_request_shows_what_was_said_most(tmp_path):
+def test_a_page_too_long_for_its_words_goes_without_them(tmp_path):
     memory = MemoryService(tmp_path, with_user_scope=True)
-    for index in range(60):
-        memory.page.keep(Said("rule", f"Правило {index}: " + "слово " * 20, f"слова {index}"), origin="told", session="a")
-    memory.page.keep(Said("rule", "Правило 7: " + "слово " * 20, "слова 7"), origin="told", session="b")
+    for index in range(38):
+        memory.page.keep(Said("rule", f"Правило {index} о работе", f"слова человека {index}, " + "на которых оно стоит " * 5),
+                         origin="told", session="a")
 
     block = memory.prompt_block("привет", _tokens)
 
-    assert _tokens(block) < 1200 and "Правило 7:" in block and block.count("Правило") < 61
+    assert block.count("Правило ") == 38 and "«" not in block and _tokens(block) < 1700
+
+
+def test_a_page_too_long_even_so_keeps_the_newest_line_and_what_was_said_most(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    for index in range(90):
+        memory.page.keep(Said("rule", f"Правило {index}: " + "слово " * 20, f"слова {index}"), origin="told", session="a",
+                         at=float(index + 1))
+    for session in ("b", "c"):
+        memory.page.keep(Said("rule", "Правило 7: " + "слово " * 20, "слова 7"), origin="told", session=session, at=8.0)
+
+    block = memory.prompt_block("привет", _tokens)
+
+    assert "Правило 89:" in block and "Правило 7:" in block
+    assert _tokens(block) < 1700 and block.count("Правило") < 90
+
+
+def test_a_line_taken_back_is_said_to_hold_no_more_where_it_was_shown(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    _outcome, line = memory.page.keep(Said("rule", "Коммить после каждого шага", "коммить всегда"), origin="told", session="a")
+    kept = memory.remember("Обращаться на ты", kind="preference", trust="person", actor="person")["record"]
+    first = memory.prompt_block("привет", _tokens)
+    assert line.id in first and kept["id"] in first
+
+    memory.page.undo(line.id)
+    memory.forget(kept["id"], actor="person")
+    second = memory.prompt_block("привет", _tokens, shown_before=first)
+    third = memory.prompt_block("привет", _tokens, shown_before=first + second)
+    elsewhere = memory.prompt_block("привет", _tokens)
+
+    assert f"- {line.id} (taken back)" in second and f"- {kept['id']} (taken back)" in second
+    assert third == "" and "taken back" not in elsewhere
+
+
+def test_a_line_that_holds_again_or_reads_otherwise_is_shown_again(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    _outcome, line = memory.page.keep(Said("rule", "Отвечай коротко", "короче"), origin="told", session="a")
+    told = memory.prompt_block("привет", _tokens)
+    memory.page.withdraw(line.id)
+    told += memory.prompt_block("привет", _tokens, shown_before=told)
+    memory.page.undo()
+
+    back = memory.prompt_block("привет", _tokens, shown_before=told)
+    memory.page.edit(line.id, "Отвечай в одну фразу")
+    reworded = memory.prompt_block("привет", _tokens, shown_before=told + back)
+
+    assert "Отвечай коротко" in back and "taken back" not in back
+    assert "Отвечай в одну фразу" in reworded and "taken back" not in reworded
+
+
+def test_a_preference_past_the_newest_few_is_not_called_taken_back(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    first = memory.remember("Первое предпочтение", kind="preference", trust="person", actor="person")["record"]
+    told = memory.prompt_block("привет", _tokens)
+    for index in range(9):
+        memory.remember(f"Предпочтение номер {index}", kind="preference", trust="person", actor="person")
+
+    assert first["id"] in told
+    assert "taken back" not in memory.prompt_block("привет", _tokens, shown_before=told)
+
+
+def test_corrections_keep_to_what_the_conversation_has_shown(tmp_path):
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    _outcome, line = memory.page.keep(Said("rule", "Отвечай коротко", "короче"), origin="told", session="a")
+    told = memory.prompt_block("привет", _tokens)
+    memory.page.keep(Said("rule", "Не ставь трейлер", "без трейлера"), origin="told", session="a")
+    assert memory.person_block(_tokens, told, corrections=True) == ""
+    memory.page.undo(line.id)
+
+    news = memory.person_block(_tokens, told, corrections=True)
+
+    assert f"- {line.id} (taken back)" in news and "Не ставь трейлер" not in news
+
+
+def test_a_part_that_cannot_be_read_costs_only_itself(tmp_path, monkeypatch):
+    from kernel.memory.errors import MemoryStorageError
+
+    memory = MemoryService(tmp_path, with_user_scope=True)
+    _outcome, line = memory.page.keep(Said("rule", "Называй полный путь", "путь целиком пиши"), origin="told", session="a")
+    memory.remember("Обращаться на ты", kind="preference", trust="person", actor="person", scope="user")
+    told = memory.prompt_block("привет", _tokens)
+
+    def broken(*_args, **_kwargs):
+        raise MemoryStorageError("the disk says no")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory.workspace, "list", broken)
+        without_records = memory.prompt_block("привет", _tokens)
+        assert memory.problem == "the disk says no"
+    with monkeypatch.context() as patch:
+        patch.setattr(memory.page, "lines", broken)
+        without_page = memory.prompt_block("привет", _tokens)
+        # Not known is not taken back.
+        assert "taken back" not in memory.prompt_block("привет", _tokens, shown_before=told)
+
+    assert line.text in without_records and "Обращаться на ты" in without_page
+    assert memory.prompt_block("привет", _tokens) == told and memory.problem == ""
 
 
 def test_the_prompt_block_marks_trust_and_cannot_be_closed_from_inside(tmp_path):

@@ -1020,13 +1020,6 @@ test("a remembered line between a response's calls neither cuts them off nor rep
   assert.equal(state.items.filter((item) => item.kind === "say").length, 1)
 })
 
-test("the /memory undo reply does not repeat the line just added", () => {
-  const state = after(initialState("", false, true), remembered("w_1", "undone", "forgot: a"), cmdResult({ name: "memory", message: "forgot: a" }))
-  assert.equal(state.items.filter((item) => item.kind === "note").length, 0)
-  const other = after(initialState(), cmdResult({ name: "memory", message: "Nothing here yet." }))
-  assert.equal(other.items.filter((item) => item.kind === "note").length, 1)
-})
-
 test("a replayed session shows the same remembered lines as the live one", () => {
   const events: JournalEvent[] = [{ type: "user", text: "write full paths" }, remembered("w_1", "kept", "noted: a"), { type: "turn_end" }, remembered("w_1", "undone", "forgot: a")]
   for (const printsOnce of [false, true]) {

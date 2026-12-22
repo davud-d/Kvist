@@ -502,14 +502,16 @@ def get_memory_processing_allowed(config_path: Path | None = None) -> bool:
     return load_user_config(config_path).get(MEMORY_PROCESSING_KEY) is True
 
 
+def get_memory_processing_refused(config_path: Path | None = None) -> bool:
+    """Whether the person said that nothing is to be sent for memory; not the same as never having been asked."""
+    return load_user_config(config_path).get(MEMORY_PROCESSING_KEY) is False
+
+
 def save_memory_processing_allowed(allowed: bool, config_path: Path | None = None) -> None:
-    """Persist the consent; only the non-default ``true`` is stored, so revoking leaves no trace."""
+    """Persist the person's answer, a refusal too."""
 
     def update(payload: dict[str, object]) -> dict[str, object]:
-        if allowed:
-            payload[MEMORY_PROCESSING_KEY] = True
-        else:
-            payload.pop(MEMORY_PROCESSING_KEY, None)
+        payload[MEMORY_PROCESSING_KEY] = allowed
         return payload
 
     _update_user_config(update, config_path)

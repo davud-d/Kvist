@@ -190,32 +190,43 @@ def _is_config_dir(path: Path) -> bool:
         return False
 
 
-def _owner_verifies(state_dir: Path) -> bool:
+def _owner_nonce(state_dir: Path) -> str | None:
+    """The nonce of the folder's owner mark, or None when this computer's Kvist did not make the mark."""
     try:
         key = _read_key(_key_path())
     except OSError:
-        return False
+        return None
     if key is None:
-        return False
+        return None
     owner = state_dir / OWNER_FILENAME
     try:
         info = os.lstat(owner)
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_OWNER_BYTES:
-            return False
+            return None
         descriptor = os.open(owner, os.O_RDONLY | _NOFOLLOW | _CLOEXEC)
     except OSError:
-        return False
+        return None
     with os.fdopen(descriptor, "rb") as handle:
         raw = handle.read(MAX_OWNER_BYTES + 1)
     if len(raw) > MAX_OWNER_BYTES or not raw.endswith(b"\n"):
-        return False
+        return None
     parts = raw[:-1].decode("ascii", errors="replace").split(" ")
     if len(parts) != 3 or parts[0] != OWNER_TAG:
-        return False
+        return None
     _, nonce, claimed = parts
     if not _HEX64.fullmatch(nonce) or not _HEX64.fullmatch(claimed):
-        return False
-    return hmac.compare_digest(claimed, _mac(key, nonce))
+        return None
+    return nonce if hmac.compare_digest(claimed, _mac(key, nonce)) else None
+
+
+def folder_id(workspace: str | Path) -> str:
+    """A name for the folder to keep things about it under in the config folder.
+
+    The nonce of its owner mark, which goes along when the folder is renamed or moved. The home folder has no
+    mark (its ``.kvist`` is the config folder itself), so there the path stands for it.
+    """
+    nonce = _owner_nonce(_state_path(workspace)) or sha256(os.fsencode(_identity(workspace))).hexdigest()
+    return nonce[:32]
 
 
 def classify(workspace: str | Path) -> str:
@@ -230,7 +241,7 @@ def classify(workspace: str | Path) -> str:
         return OWNED
     if not stat.S_ISDIR(info.st_mode):
         return FOREIGN
-    return OWNED if _owner_verifies(path) else FOREIGN
+    return OWNED if _owner_nonce(path) else FOREIGN
 
 
 # --- ensure / adopt / quarantine -----------------------------------------------------------------------

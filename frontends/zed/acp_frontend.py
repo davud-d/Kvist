@@ -42,7 +42,9 @@ from acp.utils import normalize_result
 from acp_events import AcpEventTranslator
 from acp_stdio import stdio_streams
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
+from kernel.agent.shell_mode import shell_command
 from kernel.bestof.turns import TURN_COMMANDS
+from kernel.protocol.mentions import attached
 
 # Stable protocol version this agent implements. ``InitializeRequest`` may
 # carry a date string (Zed sends one); the SDK coerces it to an int before it
@@ -766,15 +768,20 @@ class KvistAcpAgent:
             raise RequestError.invalid_request(
                 {"reason": "a turn is already running on this session"}
             )
-        text, attachments = extract_prompt(prompt, session.workspace)
+        said = extract_prompt(prompt, session.workspace)
         session.translator.workspace_root = str(session.workspace)
 
-        command = parse_slash_command(text)
+        # A command is what the message opens with, and its words are the typed ones alone.
+        command = parse_slash_command(said.typed) if said.goal.startswith(_COMMAND_PREFIX) else None
         if command is not None:
-            await self._run_slash_command(session, command)
+            await self._run_slash_command(session, command, said.attached)
+        elif shell_command(said.goal) is not None:
+            # `!` runs the goal in a shell: nothing but the typed line may be in it.
+            await self._run_events(session, lambda: session.session.submit(said.typed))
         else:
-            goal = text if not attachments else f"{text}\n\n{attachments}"
-            await self._run_events(session, lambda: session.session.submit(goal))
+            await self._run_events(
+                session, lambda: session.session.submit(said.goal, typed=said.typed, attached=said.attached)
+            )
         return schema.PromptResponse(
             stop_reason=session.translator.stop_reason(),  # type: ignore[arg-type]
             usage=self._usage_model(session),
@@ -834,14 +841,16 @@ class KvistAcpAgent:
         await bridge.handle(pending, respond)
 
     async def _run_slash_command(
-        self, session: KvistAcpSession, command: tuple[str, list[str]]
+        self, session: KvistAcpSession, command: tuple[str, list[str]], beside: str
     ) -> None:
         name, args = command
         if name == _COMMAND_TERMINAL:
             await self._run_terminal_command(session)
             return
         if name in TURN_COMMANDS:
-            await self._run_turn_command(session, name, " ".join(args))
+            question = " ".join(args)
+            # What was attached goes with a typed question; by itself it is nobody's question.
+            await self._run_turn_command(session, name, question + beside if question else "")
             return
         handler = _stdio_commands().get(name)
         if handler is None:
@@ -1306,10 +1315,25 @@ class KvistAcpAgent:
 # --- Prompt content ----------------------------------------------------------
 
 
-def extract_prompt(blocks: list[Any], workspace: Path) -> tuple[str, list[str]]:
+@dataclass(frozen=True, slots=True)
+class PromptText:
+    """An ACP prompt as the core takes it: a file's sentence is never taken for the person's."""
+
+    # The message, with a mark where each attachment stood and the list of linked files at its end.
+    goal: str
+    # The person's words alone.
+    typed: str
+    # The attachments themselves, framed as data.
+    attached: str
+    # The workspace-relative paths of the linked files.
+    links: list[str]
+
+
+def extract_prompt(blocks: list[Any], workspace: Path) -> PromptText:
     """Flatten ACP prompt blocks into Kvist's goal text.
 
-    Text blocks keep their Markdown and their order. Resource links that point
+    Text blocks keep their Markdown and their order. An embedded resource leaves a mark
+    where it stood and goes beside the goal. Resource links that point
     inside the workspace are named in an ``Attached files`` section so the model
     knows which files the user attached; nothing is read here and no external
     URI is fetched — a resource link is a pointer the agent may look up through
@@ -1317,29 +1341,34 @@ def extract_prompt(blocks: list[Any], workspace: Path) -> tuple[str, list[str]]:
 
     :param blocks: the ACP prompt content blocks.
     :param workspace: the session's absolute working directory.
-    :returns: the goal text and the workspace-relative attached paths.
     """
-    texts: list[str] = []
-    attached: list[str] = []
+    parts: list[str] = []
+    typed: list[str] = []
+    resources: list[tuple[str, str]] = []
+    links: list[str] = []
     for block in blocks or []:
         kind = getattr(block, "type", None)
         if kind == "text":
             text = str(getattr(block, "text", "") or "")
             if text.strip():
-                texts.append(text)
+                parts.append(text)
+                typed.append(text)
         elif kind == "resource_link":
             path = _workspace_path(str(getattr(block, "uri", "") or ""), workspace)
             if path is not None:
-                attached.append(path)
+                links.append(path)
         elif kind == "resource":
-            text = getattr(getattr(block, "resource", None), "text", None)
+            resource = getattr(block, "resource", None)
+            text = getattr(resource, "text", None)
             if isinstance(text, str) and text.strip():
-                texts.append(text)
-    body = "\n\n".join(texts).strip()
-    if attached:
-        listing = "\n".join(f"- {item}" for item in attached)
-        body = f"{body}\n\nAttached files:\n{listing}".strip()
-    return body, attached
+                uri = str(getattr(resource, "uri", "") or "")
+                resources.append((_workspace_path(uri, workspace) or uri, text))
+                parts.append(f"[attachment {len(resources)}]")
+    goal = "\n\n".join(parts).strip()
+    if links:
+        listing = "\n".join(f"- {item}" for item in links)
+        goal = f"{goal}\n\nAttached files:\n{listing}".strip()
+    return PromptText(goal, "\n\n".join(typed).strip(), attached(resources), links)
 
 
 def _workspace_path(uri: str, workspace: Path) -> str | None:

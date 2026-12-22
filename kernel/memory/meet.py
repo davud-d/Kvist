@@ -21,12 +21,13 @@ from pathlib import Path
 from typing import Any
 
 from kernel.memory.errors import MemoryProviderError, MemoryStoreError, MemoryValidationError
+from kernel.memory.commands import Stoppable, refused_text
 from kernel.memory.extractor import MAX_BATCH_TOKENS, WITHHELD, ModelAccess, unfenced, without_private_lines
-from kernel.memory.page import KINDS, Page, Said, check, clean
+from kernel.memory.page import KINDS, Page, Said, check, clean, new_change
 from kernel.memory.text import content_hash, normalized
 from kernel.memory.told import own_words, said_so
 from kernel.session.durable_json import JsonStorageError
-from kernel.session_import import SOURCES, SourceUnreadable, find_sessions
+from kernel.session_import import SOURCES, SourceUnreadable, aider, find_sessions
 from kernel.session_import.model import SessionSummary, Source, is_inside
 
 MAX_LINES_PER_BATCH = 15
@@ -113,13 +114,13 @@ class _Known:
 
 
 def run_dialog(workspace: Path, ui: Any, confirm: Callable[[str, str], bool], ru: bool, *,
-               model: ModelAccess | None) -> str:
+               model: ModelAccess | None, stoppable: Stoppable) -> str:
     """Offer to read what the person typed to other agents; returns text to print, or ``""`` if they left."""
     if model is None:
-        return ("Чтобы познакомиться, нужен открытый Kvist с подключённым провайдером." if ru else
-                "Getting acquainted needs an open Kvist with a provider.")
+        return ("Чтобы познакомиться, открой Kvist и подключи провайдера." if ru else
+                "To get acquainted, open Kvist and connect a provider.")
     try:
-        return _Meeting(Path(workspace).resolve(), Page(workspace), ui, confirm, ru, model).run()
+        return _Meeting(Path(workspace).resolve(), Page(workspace), ui, confirm, ru, model, stoppable).run()
     except MemoryStoreError as error:
         return str(error)
 
@@ -132,6 +133,7 @@ class _Meeting:
     confirm: Callable[[str, str], bool]
     ru: bool
     model: ModelAccess
+    stoppable: Stoppable
     # What could not be read, said with the outcome.
     notes: list[str] = field(default_factory=list)
     # Older conversations one reading has no room for.
@@ -154,11 +156,15 @@ class _Meeting:
         known = [_Known(line.text, line.quote, line.when) for line in self.page.lines()]
         if not self._consent(batches, bool(known)):
             return self._pick("Хорошо, ничего не отправляла.", "All right, nothing was sent.")
-        found = self._read(batches, known)
-        if not found:
-            read = self._pick("Ничего, что стоило бы записать, я не нашла.", "I found nothing worth keeping.")
-            return self._with_notes(read)
-        return self._with_notes(self._keep(self._agree(found)))
+        with self.stoppable() as stopped:
+            read = self._read(batches, known, stopped)
+        found = [line.found for line in known if line.found is not None]
+        if found:
+            return self._with_notes(self._keep(self._agree(found)))
+        if not read:
+            # Not "I found nothing": nobody has looked.
+            return "\n".join(self.notes)
+        return self._with_notes(self._pick("Ничего, что стоило бы записать, я не нашла.", "I found nothing worth keeping."))
 
     # --- choosing what to read -------------------------------------------
 
@@ -166,6 +172,9 @@ class _Meeting:
         places: dict[tuple[str, str], _Place] = {}
         unreadable = []
         for source in SOURCES:
+            if source.key == aider.SOURCE.key:
+                # Its history lies in the project and comes with a clone: those may be somebody else's words.
+                continue
             try:
                 sessions = find_sessions(source, Path.home(), self.workspace)
             except SourceUnreadable:
@@ -296,28 +305,37 @@ class _Meeting:
             f"personal data are cut.{also}\nNothing is kept until you agree: you see every line first.")
         return self.confirm(self._pick("Прочитать эти разговоры?", "Read these conversations?"), details)
 
-    def _read(self, batches: list[list[_Message]], known: list[_Known]) -> list[_Proposed]:
+    def _read(self, batches: list[list[_Message]], known: list[_Known], stopped: Callable[[], bool]) -> int:
+        """Send the batches one by one, adding what they yield to ``known``; returns how many were read."""
         refused = self.page.refused()
         for number, batch in enumerate(batches, 1):
+            if stopped():
+                self._note_unread(self._pick("чтение остановлено", "the reading was stopped"), batches[number - 1:])
+                return number - 1
             self._notify("print_notice", self._pick(f"читаю: {number} из {len(batches)}",
                                                     f"reading: {number} of {len(batches)}"))
             try:
                 rows = _rows(self.model.ask(_request(batch, known)))
+            except MemoryProviderError as error:
+                # With the cause: a key that is not accepted, a limit and no connection are mended differently.
+                cause = f": {error.reason}" if error.reason else ""
+                self._note_unread(self._pick(f"модель не ответила{cause}", f"the model did not answer{cause}"),
+                                  batches[number - 1:])
+                return number - 1
             except MemoryStoreError as error:
                 self._notify("debug_print", f"[memory] the reading ended early: {error}")
-                self._note_unread(error, [message for rest in batches[number - 1:] for message in rest])
-                break
+                self._note_unread(self._pick("ответ модели не разобрать", "the model's answer could not be read"),
+                                  batches[number - 1:])
+                return number - 1
             _take(rows, batch, known, refused)
-        return [line.found for line in known if line.found is not None]
+        return len(batches)
 
-    def _note_unread(self, error: MemoryStoreError, unread: list[_Message]) -> None:
+    def _note_unread(self, why: str, batches: list[list[_Message]]) -> None:
+        unread = [message for batch in batches for message in batch]
         conversations = len({message.conversation for message in unread})
-        silent = isinstance(error, MemoryProviderError)
-        why = self._pick("модель не ответила" if silent else "ответ модели не разобрать",
-                         "the model did not answer" if silent else "the model's answer could not be read")
         self.notes.append(self._pick(
-            f"Не всё прочитано ({why}): осталось сообщений {len(unread)}, разговоров {conversations}.",
-            f"Not everything was read ({why}): messages left {len(unread)}, conversations {conversations}."))
+            f"Не всё прочитано ({why}). Осталось сообщений: {len(unread)}, разговоров: {conversations}.",
+            f"Not everything was read ({why}). Messages left: {len(unread)}, conversations: {conversations}."))
 
     # --- agreement -------------------------------------------------------
 
@@ -383,21 +401,25 @@ class _Meeting:
         try:
             check(Said(kind=line.kind, text=text, quote=line.quote), "meet")
         except MemoryStoreError as error:
-            self._notify("print_notice", str(error))
-            return str(error)
+            refused = refused_text(error, self.ru)
+            self._notify("print_notice", refused)
+            return refused
         line.text, line.approved = clean(text), True
         return ""
 
     # --- keeping ----------------------------------------------------------
 
     def _keep(self, lines: list[_Proposed]) -> str:
-        kept: set[str] = set()
+        # One change: "/memory undo" takes the whole acquaintance back, a single line is removed in /memory.
+        change = new_change()
+        kept: dict[str, None] = {}
         for line in lines:
             first, *others = line.conversations()
-            _outcome, placed = self.page.keep(line.said(), origin="meet", session=first, at=line.said_at)
+            _outcome, placed = self.page.keep(line.said(), origin="meet", session=first, at=line.said_at, change=change,
+                                              apart_from=kept)
             if placed is None:
                 continue
-            kept.add(placed.id)
+            kept[placed.id] = None
             for session in others:
                 self.page.keep(line.said(same_as=placed.id), origin="meet", session=session, at=line.said_at)
         count = len(kept)
@@ -405,8 +427,8 @@ class _Meeting:
             return self._pick("Ничего не запомнила.", "Nothing was kept.")
         return self._pick(
             f"Запомнила {count} {_plural(count, 'строку', 'строки', 'строк')} о том, как ты работаешь. "
-            "Посмотреть и поправить: /memory page.",
-            f"Lines kept about how you work: {count}. See and change them with /memory page.")
+            "Посмотреть и поправить: /memory.",
+            f"Lines kept about how you work: {count}. See and change them in /memory.")
 
     # --- small things -----------------------------------------------------
 
@@ -508,13 +530,14 @@ def _rows(reply: str) -> list[Any]:
 def _take(rows: list[Any], batch: list[_Message], known: list[_Known], refused: set[str]) -> None:
     """Add what the reply's rows rest on to the known lines; a row that does not hold up adds nothing."""
     by_id = {message.id: message for message in batch}
+    before = len(known)
     taken = 0
     for row in rows:
         checked = _checked_row(row, by_id)
         if checked is None:
             continue
         said, messages = checked
-        line = _known_line(said, known)
+        line = _known_line(said, known, before)
         if line is None and content_hash(said.quote) not in refused:
             proposed = _Proposed(f"l{len(known) + 1}", said.kind, said.text, said.quote, said.when, messages)
             known.append(_Known(said.text, said.quote, said.when, proposed))
@@ -545,10 +568,15 @@ def _checked_row(row: Any, by_id: dict[str, _Message]) -> tuple[Said, list[_Mess
     return said, messages
 
 
-def _known_line(said: Said, known: list[_Known]) -> _Known | None:
-    """The line that says this already: the one the model named, or one with the same text or words."""
+def _known_line(said: Said, known: list[_Known], before: int) -> _Known | None:
+    """The line that says this already: the one the model named, or one with the same text or words.
+
+    Only the ``before`` lines known when the reply came are matched by their words: one sentence can hold two
+    wishes, and then the reply itself made two lines of it.
+    """
     named = {f"c{number}": line for number, line in enumerate(known, 1)}.get(said.same_as)
     if named is not None:
         return named
     text, quote = normalized(said.text), normalized(said.quote)
-    return next((line for line in known if text == normalized(line.text) or quote == normalized(line.quote)), None)
+    return next((line for index, line in enumerate(known)
+                 if text == normalized(line.text) or (index < before and quote == normalized(line.quote))), None)

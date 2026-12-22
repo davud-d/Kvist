@@ -15,7 +15,7 @@ from typing import Any
 
 from kernel.config.user_config import save_auto_approval
 from kernel.sandbox import workspace_trust
-from kernel.sandbox.workspace_trust import PAGE_RELATIVE_PATH, SCHEDULES_RELATIVE_PATH
+from kernel.sandbox.workspace_trust import SCHEDULES_RELATIVE_PATH
 from kernel.sandbox.permission_policy import (
     POLICY_RELATIVE_PATH,
     RULE_LISTS,
@@ -30,7 +30,7 @@ Confirm = Callable[[str, str], bool]
 
 RULE_COMMANDS = ("allow", "host", "ask", "deny")
 # Files a folder can arrive with, which count only once Kvist wrote them or the person trusted them.
-TRUSTABLE_FILES = (POLICY_RELATIVE_PATH, SCHEDULES_RELATIVE_PATH, PAGE_RELATIVE_PATH)
+TRUSTABLE_FILES = (POLICY_RELATIVE_PATH, SCHEDULES_RELATIVE_PATH)
 
 AUTO_MODE_STARTUP_WARNING = (
     "Auto mode is ON and is NOT safe: a second model, not you, answers the approval questions. "
@@ -151,10 +151,9 @@ def state_text(agent, ru: bool) -> str:
         rules = getattr(policy, key)
         lines.append(f"{labels[key]}: " + (", ".join(rules) if rules else _pick(ru, "(пусто)", "(none)")))
     lines.append(_auto_state(agent, ru))
-    for path in (SCHEDULES_RELATIVE_PATH, PAGE_RELATIVE_PATH):
-        note = workspace_trust.untrusted_note(agent.executor.workspace, path)
-        if note:
-            lines.append(note)
+    schedules_note = workspace_trust.untrusted_note(agent.executor.workspace, SCHEDULES_RELATIVE_PATH)
+    if schedules_note:
+        lines.append(schedules_note)
     return "\n".join(lines)
 
 
@@ -297,14 +296,6 @@ _TRUST_BODY_RU = (
 )
 
 
-_PAGE_BODY = (
-    "{path} was not written by Kvist. It is the page of how you work: if you trust it, Kvist reads these lines in "
-    "every conversation in this folder as your own words. Read it before you agree.\n\n{content}"
-)
-_PAGE_BODY_RU = (
-    "{path} записан не Kvist. Это страница о том, как с тобой работать: если довериться ей, Kvist будет читать эти "
-    "строки в каждом разговоре в этой папке как твои собственные слова. Прочитай, прежде чем соглашаться.\n\n{content}"
-)
 _MEMORY_BODY = (
     "{path} is a memory file that was set aside: Kvist did not make it here. Records in it: {records}. If you trust "
     "it, Kvist uses it as this project's memory and takes its preferences as yours, in auto mode too. The one in "
@@ -343,8 +334,7 @@ def _trust(agent, confirm: Confirm, ru: bool) -> tuple[bool, str]:
                            "Everything in this folder's .kvist was written by Kvist: nothing to trust.")
     trusted: list[str] = []
     for path, found in pending:
-        text = (_PAGE_BODY_RU, _PAGE_BODY) if path == PAGE_RELATIVE_PATH else (_TRUST_BODY_RU, _TRUST_BODY)
-        body = text[0 if ru else 1].format(path=path, content=found.raw.decode("utf-8", "replace"))
+        body = (_TRUST_BODY_RU if ru else _TRUST_BODY).format(path=path, content=found.raw.decode("utf-8", "replace"))
         if not confirm(_pick(ru, f"Довериться {path}", f"Trust {path}"), body):
             return False, _pick(ru, f"{path} не принят и по-прежнему игнорируется.", f"{path} not trusted; it stays ignored.")
         try:

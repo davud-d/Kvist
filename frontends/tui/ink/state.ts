@@ -497,9 +497,6 @@ function commandNotes(state: State, event: Extract<CoreEvent, { type: "command_r
   if (event.name === "neighbors") {
     return push(state, id => ({ id, kind: "note", tone: "info", text: event.message }))
   }
-  // `/memory undo` answers with the line the `remembered` event before it has just put at the end of the feed.
-  const last = state.items.at(-1)
-  if (event.name === "memory" && last?.kind === "remembered" && last.message === event.message) return state
   const raw = event.name === "changes" ? event.message : englishOnly(event.message)
   let next = raw.trim() ? push(state, (id) => ({ id, kind: "note", tone: "info", text: clipText(raw, REPORT_LINES) })) : state
   const advisory = englishOnly(asText(effects.advisory)).trim()

@@ -212,6 +212,11 @@ def serve_session(
         session.submit(goal, routed_role=routed_role)
     try:
         pump(session, out_stream, in_reader, hello_event=hello)
+        # The answer is out. Test doubles do not listen.
+        finish_listening = getattr(session.agent, "finish_listening", None)
+        if finish_listening is not None:
+            finish_listening()
+            _stream_events(session, out_stream)
     finally:
         session.close()
 
@@ -752,6 +757,7 @@ def serve_session_multi(
                 # The cloud runner closes stdin on turn_end but keeps reading stdout until exit.
                 if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
                     session.agent.wait_for_session_title()
+                    session.agent.finish_listening()
                     _stream_events(session, out_stream)
                 return
             if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent)):

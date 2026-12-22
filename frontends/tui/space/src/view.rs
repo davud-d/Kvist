@@ -530,8 +530,7 @@ impl App {
         if self.session.closed.is_some() {
             return;
         }
-        let compacting = self.session.compacting();
-        if !self.session.busy && !compacting {
+        if !self.can_stop() {
             return;
         }
         // A compaction between turns shows its own life in the conversation: here only how to stop it.

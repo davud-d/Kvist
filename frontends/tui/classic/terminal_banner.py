@@ -966,6 +966,13 @@ class TerminalBannerUI:
                     index = 0
                     continue
 
+    def confirm(self, title: str, body: str = "") -> bool:
+        """A yes or no about what ``body`` says; Esc and nobody to ask are a no."""
+        return self.choose_option(
+            title, [{"value": "no", "label": "No / Нет"}, {"value": "yes", "label": "Yes / Да"}],
+            current_value="no", help_text=body,
+        ) == "yes"
+
     def prompt_text(
         self,
         title: str,

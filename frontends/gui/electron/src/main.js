@@ -223,8 +223,22 @@ async function stopRunner() {
   if (runner === active) runner = null
 }
 
+// A core that is done but still here: it may be reading the last message for how the person likes to work.
+// What starts meanwhile waits for it to leave.
+let leaving = Promise.resolve()
+
+function letLeave(active) {
+  leaving = new Promise((resolve) => {
+    active.once("exit", resolve)
+    active.once("process-error", resolve)
+  })
+}
+
 function attachRunner(active) {
-  active.on("event", (event) => send("kvist:event", event))
+  active.on("event", (event) => {
+    if (event.type === "final") letLeave(active)
+    send("kvist:event", event)
+  })
   active.on("diagnostic", (diagnostic) => { lastDiagnostic = diagnostic })
   active.on("protocol-error", (error) => send("kvist:protocol-error", { message: error.message }))
   active.on("process-error", (error) => send("kvist:process-error", { message: error.message }))
@@ -329,14 +343,11 @@ function registerSessionIpc() {
   ))
 }
 
-// The core that takes a remembered line back after its task; what starts meanwhile waits for it to leave.
-let undoing = Promise.resolve()
-
 function registerRunIpc() {
   ipcMain.handle("kvist:undo-remembered", async (_event, payload) => {
     const lineId = String(payload?.lineId || "")
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(lineId)) throw new Error("Unknown line.")
-    await undoing
+    await leaving
     // A running task's core takes the message itself.
     if (runner) return control("undo_remembered", { line_id: lineId })
     workspace = rememberWorkspace(payload?.workspace || workspace)
@@ -344,14 +355,11 @@ function registerRunIpc() {
     requireIdle()
     return launchRunner((active) => {
       active.undoRemembered(lineId, payload?.options || {})
-      undoing = new Promise((resolve) => {
-        active.once("exit", resolve)
-        active.once("process-error", resolve)
-      })
+      letLeave(active)
     })
   })
   ipcMain.handle("kvist:start", async (_event, payload) => {
-    await undoing
+    await leaving
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
@@ -359,7 +367,7 @@ function registerRunIpc() {
     return launchRunner((active) => active.start(payload?.goal || "", payload?.options || {}))
   })
   ipcMain.handle("kvist:resume", async (_event, payload) => {
-    await undoing
+    await leaving
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)
@@ -367,7 +375,7 @@ function registerRunIpc() {
     return launchRunner((active) => active.resume(payload?.options || {}))
   })
   ipcMain.handle("kvist:command", async (_event, payload) => {
-    await undoing
+    await leaving
     requireIdle()
     workspace = rememberWorkspace(payload?.workspace || workspace)
     await stateGate.ensure(workspace)

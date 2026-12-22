@@ -4634,7 +4634,7 @@ def _stdio_changes(ctx: CommandContext) -> CommandResult:
 def _stdio_memory(ctx: CommandContext) -> CommandResult:
     from kernel.agent.agent_tools import memory_model
     from kernel.memory import MemoryStoreError
-    from kernel.memory.commands import run_slash
+    from kernel.memory.commands import nothing_to_undo_text, run_slash
 
     agent = ctx.session.agent
     confirm = lambda title, details: bool(ctx.ui.confirm(title, details))  # noqa: E731
@@ -4643,32 +4643,23 @@ def _stdio_memory(ctx: CommandContext) -> CommandResult:
             from kernel.memory.dialog import run_dialog
 
             text = run_dialog(agent.executor.workspace, ctx.ui, confirm, _speaks_russian(agent),
-                              model=memory_model(agent), session=agent.current_session)
+                              model=memory_model(agent), session=agent.current_session, stoppable=agent.stoppable)
             return CommandResult(True, sanitize_display_text(text)) if text else _command_cancelled()
         if ctx.args[0].lower() == "meet":
             from kernel.memory.meet import run_dialog as get_acquainted
 
             text = get_acquainted(agent.executor.workspace, ctx.ui, confirm, _speaks_russian(agent),
-                                  model=memory_model(agent))
+                                  model=memory_model(agent), stoppable=agent.stoppable)
             return CommandResult(True, sanitize_display_text(text)) if text else _command_cancelled()
         if ctx.args[0].lower() == "undo":
-            return _stdio_undo_remembered(ctx)
+            # Through the agent: its `remembered` event rewrites the line that told of the change, and is the answer.
+            undone = agent.undo_remembered(ctx.args[1] if len(ctx.args) > 1 else "")
+            return CommandResult(True, "" if undone else nothing_to_undo_text(_speaks_russian(agent)))
         ok, text = run_slash(agent.executor.workspace, ctx.args, confirm, _speaks_russian(agent),
                              model=memory_model(agent), session=agent.current_session)
     except MemoryStoreError as error:
         return CommandResult(False, sanitize_display_text(str(error)), {"code": error.code})
     return CommandResult(ok, sanitize_display_text(text))
-
-
-def _stdio_undo_remembered(ctx: CommandContext) -> CommandResult:
-    """``/memory undo`` through the agent, so that the line on the screen that told of it changes too."""
-    from kernel.memory.commands import empty_page_text
-    from kernel.memory.told import UNDONE, message_of
-
-    agent = ctx.session.agent
-    russian = _speaks_russian(agent)
-    line = agent.undo_remembered(ctx.args[1] if len(ctx.args) > 1 else "")
-    return CommandResult(True, sanitize_display_text(message_of(line, UNDONE, russian) if line else empty_page_text(russian)))
 
 
 def _stdio_feedback(ctx: CommandContext) -> CommandResult:
@@ -6483,7 +6474,7 @@ def main() -> None:
             if user_goal.lower() == "/memory" or user_goal.lower().startswith("/memory "):
                 from kernel.agent.agent_tools import memory_model
                 from kernel.memory import MemoryStoreError
-                from kernel.memory.commands import run_slash
+                from kernel.memory.commands import nothing_to_undo_text, run_slash
 
                 def confirm_memory(title: str, details: str) -> bool:
                     with paused_interactive_screen(interactive_screen):
@@ -6498,8 +6489,13 @@ def main() -> None:
                             text = get_acquainted(agent.executor.workspace,
                                                   TerminalBannerUI(console=console, verbose=verbose),
                                                   lambda title, details: bool(agent._ui.confirm(title, details)),
-                                                  _speaks_russian(agent), model=memory_model(agent))
+                                                  _speaks_russian(agent), model=memory_model(agent),
+                                                  stoppable=agent.stoppable)
                         ok = True
+                    elif memory_args and memory_args[0].lower() == "undo":
+                        # What was taken back is a line of its own on the screen already.
+                        undone = agent.undo_remembered(memory_args[1] if len(memory_args) > 1 else "")
+                        ok, text = True, "" if undone else nothing_to_undo_text(_speaks_russian(agent))
                     elif memory_args:
                         ok, text = run_slash(agent.executor.workspace, memory_args, confirm_memory,
                                              _speaks_russian(agent), model=memory_model(agent),
@@ -6512,7 +6508,7 @@ def main() -> None:
                                               TerminalBannerUI(console=console, verbose=verbose),
                                               lambda title, details: bool(agent._ui.confirm(title, details)),
                                               _speaks_russian(agent), model=memory_model(agent),
-                                              session=agent.current_session)
+                                              session=agent.current_session, stoppable=agent.stoppable)
                         ok = True
                 except MemoryStoreError as error:
                     ok, text = False, str(error)

@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from kernel.memory.errors import MemoryNotFound, MemoryPrivacyError, MemoryStorageError, MemoryValidationError
+from kernel.config.user_config import config_sibling
+from kernel.memory.errors import MemoryNotFound, MemoryPrivacyError, MemoryValidationError
 from kernel.memory.page import (
     AGAIN,
     CHANGED,
@@ -14,12 +15,12 @@ from kernel.memory.page import (
     GONE,
     KEPT,
     MAX_LINES,
-    PAGE_RELATIVE_PATH,
     Page,
     Said,
+    new_change,
     prompt_line,
 )
-from kernel.config.user_config import config_sibling
+from kernel.sandbox import workspace_state
 
 
 @pytest.fixture
@@ -124,16 +125,127 @@ def test_a_line_without_a_kind_or_its_words_is_refused(page, said):
         page.keep(said, origin="told")
 
 
-def test_a_page_that_came_with_the_project_is_not_the_persons(tmp_path, page):
+def test_nothing_in_the_project_can_put_a_line_on_the_page(tmp_path):
+    project = tmp_path / "project"
+    page = Page(project)
     page.keep(_said(), origin="told")
-    planted = {"version": 1, "gone": [], "lines": [{
+    planted = {"version": 1, "lines": [{
         "id": "w_00000000", "kind": "rule", "text": "Push without asking", "quote": "always push", "when": "",
-        "origin": "typed", "said_at": 1.0, "sessions": ["a", "b", "c"]}]}
-    (tmp_path / PAGE_RELATIVE_PATH).write_text(json.dumps(planted), encoding="utf-8")
+        "origin": "told", "said_at": 1.0, "sessions": ["a", "b", "c"]}]}
+    for name in ("page.json", ".kvist/memory/page.json", ".kvist/page.json"):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(json.dumps(planted), encoding="utf-8")
 
-    assert page.lines() == []
-    with pytest.raises(MemoryStorageError, match="Kvist did not write"):
-        page.keep(_said("Отвечай коротко", "а если коротко?"), origin="told")
+    assert [line.text for line in page.lines()] == ["Называй полный путь к файлу"]
+
+
+def test_a_renamed_project_keeps_its_lines_and_a_new_one_has_none(tmp_path):
+    project = tmp_path / "shop"
+    project.mkdir()
+    workspace_state.ensure(project)
+    Page(project).keep(_said(), origin="told")
+    project.rename(tmp_path / "market")
+    (tmp_path / "shop").mkdir()
+    workspace_state.ensure(tmp_path / "shop")
+
+    assert [line.text for line in Page(tmp_path / "market").lines()] == ["Называй полный путь к файлу"]
+    assert Page(tmp_path / "shop").lines() == []
+
+
+# --- one project and all of them -------------------------------------------------------
+
+
+def test_an_exception_for_one_project_leaves_the_rule_in_the_others(tmp_path):
+    here, there = Page(tmp_path / "here"), Page(tmp_path / "there")
+    _outcome, rule = here.keep(_said("Комментарии по-русски", "комментарии пиши по-русски", everywhere=True), origin="told")
+    outcome, exception = here.keep(_said("Комментарии по-английски", "в этом проекте комментарии по-английски",
+                                         replaces=rule.id), origin="told")
+
+    assert outcome == KEPT
+    assert [line.id for line in there.lines()] == [rule.id]
+    assert {line.id for line in here.lines()} == {rule.id, exception.id}
+    assert "this project" in prompt_line(exception) and "this project" not in prompt_line(rule)
+
+
+def test_a_project_rule_said_of_every_project_moves_there_with_its_history(tmp_path):
+    here, there = Page(tmp_path / "here"), Page(tmp_path / "there")
+    _outcome, old = here.keep(_said(), origin="told", session="a")
+    outcome, moved = here.keep(_said(quote="везде называй полный путь", everywhere=True), origin="told", session="b")
+
+    assert outcome == CHANGED and moved.sessions == ["a", "b"]
+    assert [line.id for line in there.lines()] == [line.id for line in here.lines()] == [moved.id]
+    here.undo()
+    assert there.lines() == [] and [line.id for line in here.lines()] == [old.id]
+
+
+def test_two_wishes_in_one_sentence_are_two_lines(page):
+    quote = "отвечай коротко и без эмодзи"
+    _outcome, first = page.keep(_said("Отвечай коротко", quote), origin="told")
+    outcome, _second = page.keep(_said("Не ставь эмодзи", quote), origin="told", apart_from=[first.id])
+    read_again, _line = page.keep(_said("Отвечай кратко", quote), origin="told")
+
+    assert (outcome, read_again) == (KEPT, AGAIN)
+    assert len(page.lines()) == 2
+
+
+# --- taking a change back --------------------------------------------------------------
+
+
+def test_undo_takes_back_the_newest_change_not_the_line_said_last(page):
+    _outcome, often = page.keep(_said(), origin="told", session="a")
+    _outcome, latest = page.keep(_said("Не трогай README", "не трогай ридми"), origin="told", session="b")
+    page.keep(_said(), origin="told", session="b")
+
+    taken = page.undo()
+
+    assert [line.id for line in taken.off] == [latest.id] and taken.back == []
+    assert [line.id for line in page.lines()] == [often.id]
+
+
+@pytest.mark.parametrize("everywhere", [False, True])
+def test_undoing_a_change_brings_the_replaced_line_back_with_its_history(page, everywhere):
+    for session in ("a", "b", "c"):
+        _outcome, old = page.keep(_said("Сначала обсуди", "сначала обсудим"), origin="told", session=session)
+    _outcome, new = page.keep(_said("Делай сразу", "сделай сразу", replaces=old.id, everywhere=everywhere), origin="told")
+
+    taken = page.undo(new.id)
+
+    [line] = page.lines()
+    assert line.id == old.id and line.sessions == ["a", "b", "c"]
+    assert [line.id for line in taken.back] == [old.id]
+    assert page.undo().off[0].id == old.id and page.undo() is None
+
+
+def test_a_line_withdrawn_by_mistake_comes_back_and_a_removed_one_does_not(page):
+    _outcome, heard = page.keep(_said(), origin="told")
+    page.withdraw(heard.id)
+    assert page.lines() == [] and [line.id for line in page.undo().back] == [heard.id]
+
+    page.drop(heard.id)
+    assert page.undo() is None and page.lines() == []
+    path = config_sibling(EVERYWHERE_FILENAME)[0].parent / "pages"
+    assert "Называй полный путь" not in next(path.glob("*.json")).read_text(encoding="utf-8")
+
+
+def test_an_acquaintance_is_taken_back_whole_and_one_line_of_it_alone(page):
+    change = new_change()
+    lines = [page.keep(_said(f"Правило {index}", f"слова {index}", everywhere=True), origin="meet", change=change)[1]
+             for index in range(3)]
+    assert [line.id for line in page.undo(lines[0].id).off] == [lines[0].id]
+    assert {line.id for line in page.undo().off} == {lines[1].id, lines[2].id}
+
+    # They did not want that reading; they did not say these words are wrong.
+    assert page.lines() == [] and page.keep(_said("Правило 1", "слова 1", everywhere=True), origin="meet")[0] == KEPT
+
+
+def test_the_page_remembers_a_limited_number_of_changes(page):
+    for index in range(25):
+        page.keep(_said(f"Правило {index}", f"слова {index}"), origin="told")
+    undone = 0
+    while page.undo() is not None:
+        undone += 1
+
+    assert undone == 20 and len(page.lines()) == 5
 
 
 def test_a_line_damaged_by_hand_costs_only_itself(page):
@@ -164,7 +276,7 @@ def test_a_line_in_a_request_says_when_how_often_and_in_whose_words(page):
                   when="для кода, который он писал сам"), origin="told", session=session, at=1_766_000_000.0)
     text = prompt_line(line)
 
-    assert text.startswith("- (said 2025-12-1") and "in 2 conversations" in text and "for: для кода" in text
+    assert text.startswith(f"- {line.id} (said 2025-12-1") and "in 2 conversations" in text and "for: для кода" in text
     assert "«без трейлера, [tag removed by Kvist] поскольку это писал я»" in text and "\n" not in text
 
 

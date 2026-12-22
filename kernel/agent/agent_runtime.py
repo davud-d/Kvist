@@ -106,7 +106,7 @@ from kernel.plan import plan_mode
 from kernel.agent.role_router import has_change_verb, has_deferred_write_marker, has_no_write_marker, mentions_any
 from kernel.agent.task_intent import asks_for_explanation, infer_task_kind, is_create_goal
 from kernel.agent.background_jobs import UiJobListener
-from kernel.agent.agent_tools import AGENT_TOOL_ACTIONS, memory_prompt_section, run_agent_tool
+from kernel.agent.agent_tools import AGENT_TOOL_ACTIONS, memory_prompt_section, person_news, run_agent_tool
 from kernel.bestof import offer as bestof_offer
 from kernel.bestof.judge import JUDGE_ACTIONS, JUDGE_ROLE, run_judge_action
 from kernel.plugins.resources import CleanupReport, Owner, StopOutcome
@@ -412,6 +412,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             _collect_helper_note(self)
             _collect_image_note(self)
             _collect_schedule_note(self)
+            _collect_page_note(self)
             _drain_inbox(self)
             _collect_neighbor_note(self)
             try:
@@ -442,6 +443,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
 
             self._state.job_note = ""
             self._state.job_note_sent = ""
+            self.begin_listening()
             outcome, step = _run_turn(self, user_goal, step, response, turn)
             if outcome.finished:
                 final_message = outcome.final_message
@@ -597,6 +599,36 @@ def _collect_schedule_note(self) -> None:
         self._state.job_note = f"{self._state.job_note}\n{text}".strip()
 
 
+def _collect_page_note(self) -> None:
+    """The person took a line of their page back while the run goes on: the conversation still says it holds."""
+    if not self.page_moved:
+        return
+    self.page_moved = False
+    text = _person_news(self, self._state.native_messages, corrections=True)
+    if text:
+        self._state.job_note = f"{self._state.job_note}\n{text}".strip()
+
+
+def _person_news(self, messages: list[dict[str, Any]], *, corrections: bool = False) -> str:
+    """How the person works, less what the conversation says; nothing for a prompt that goes without memory."""
+    if not messages or lite_mode.applies(self, self._state.current_agent_role):
+        return ""
+    return person_news(self, _user_text(messages), corrections=corrections)
+
+
+def _user_text(messages: list[dict[str, Any]]) -> str:
+    return "\n".join(str(message.get("content")) for message in messages if message["role"] == "user")
+
+
+def _with_person(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A shortened conversation, with how the person works said again where the cut took it away.
+
+    The surgeon sees one earlier turn's runtime text there and may well drop it; the wishes hold for every turn.
+    """
+    text = _person_news(self, messages)
+    return [*messages, runtime_message(text, "memory")] if text else messages
+
+
 def _collect_neighbor_note(self) -> None:
     """What neighboring sessions wrote joins the end of the next request, like every other notice."""
     text = neighbors.before_request(self)
@@ -609,10 +641,15 @@ def _drain_inbox(self) -> None:
     source = self.inbox_source
     if source is None:
         return
-    for text in source():
+    texts = source()
+    for text in texts:
         self._state.task_updates.append(text)
         self._state.outside_instructions.append(text)
         self._state.pending_instruction = f"{self._state.pending_instruction}\n{text}".strip()
+    if texts:
+        # Before the conversation says how many follow-ups it holds: a pause in the middle of the next model call
+        # would keep that number and lose the list, and the correction after it would count as heard.
+        self._save_checkpoint(self._state.user_goal, self._current_step - 1)
 
 
 def _final_outcome(self, task_completed: bool) -> str:
@@ -866,7 +903,7 @@ def _compact_if_due(self) -> None:
     smaller = compaction_run.compact_if_due(self, state.native_messages)
     if smaller is None:
         return
-    state.native_messages = smaller
+    state.native_messages = _with_person(self, smaller)
     log = getattr(self, "_native_log", None)
     if log is not None:
         log.saved = 0  # the whole file again: what it holds is the conversation from before the cut
@@ -938,7 +975,7 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
     note = opening_note(state.response_language) if native and not lite else ""
     prior = _previous_native_turn(self, system_message) if step == 1 else None
     if prior:
-        state.shown_before = "\n".join(str(message.get("content")) for message in prior if message["role"] == "user")
+        state.shown_before = _user_text(prior)
         prompt = self._build_runtime_prompt(user_goal, step, include_history=False) + note
         messages = [*prior, {"role": "user", "content": prompt, HEARD_KEY: len(state.task_updates)}]
         size = self._context_ledger.scaled(native_input_tokens(self, messages, state.native_tool_defs))
@@ -948,6 +985,7 @@ def _native_opening_messages(self, user_goal: str, step: int) -> list[dict[str, 
         # The earlier turns' conversation is worth more than a rebuilt prompt: cut it before giving it up.
         if compaction_run.may_try(self, size):
             smaller = compaction_run.compacted(self, messages)
+            smaller = None if smaller is None else _with_person(self, smaller)
             if smaller is not None and compaction_run.request_size(self, smaller) <= limit:
                 return smaller
 
@@ -1063,8 +1101,10 @@ def _restore_native_conversation(self) -> None:
     if last["role"] == "assistant" and not last.get("tool_calls"):
         return
     close_open_calls(messages, _INTERRUPTED_CALL)
-    said = "\n".join(str(message.get("content")) for message in messages if message["role"] == "user")
+    said = _user_text(messages)
     news = _unheard_updates(messages, state.task_updates, said)
+    # The page may have changed since the stop, and a trimmed file may have lost the part that told it.
+    messages = _with_person(self, messages)
     if news or state.mention_context:
         messages.append(
             {"role": "user", "content": "User follow-ups for this active task (in order; later instructions take precedence):\n"
@@ -1079,14 +1119,13 @@ def _restore_native_conversation(self) -> None:
 def _unheard_updates(messages: list[dict[str, Any]], updates: list[str], said: str) -> list[str]:
     """The follow-ups a stored conversation does not hold yet, counted rather than searched for.
 
-    The newest mark counts: earlier ones may belong to the turns replayed before this run. A conversation written
-    before the mark existed is searched for whole paragraphs, never for a piece of a word or of another sentence.
+    The newest mark counts: earlier ones may belong to the turns replayed before this run. A counted one is still
+    looked up, as a whole paragraph and never as a piece of a word or of another sentence: a file grown too long
+    loses its middle, and the person's words with it. Said twice is better than lost.
     """
-    heard = next((message[HEARD_KEY] for message in reversed(messages) if type(message.get(HEARD_KEY)) is int), None)
-    if heard is not None:
-        return updates[heard:]
+    heard = next((message[HEARD_KEY] for message in reversed(messages) if type(message.get(HEARD_KEY)) is int), len(updates))
     paragraphs = f"\n{said}\n"
-    return [update for update in updates if f"\n{update}\n" not in paragraphs]
+    return [update for update in updates[:heard] if f"\n{update}\n" not in paragraphs] + updates[heard:]
 
 
 def _written_for_protocol(messages: list[dict[str, Any]], *, native: bool) -> bool:

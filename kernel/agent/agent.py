@@ -6,7 +6,9 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
@@ -51,14 +53,13 @@ from kernel.session.agent_logging import (
 )
 from kernel.agent import chat_compaction, lite_mode, scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
-from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section
+from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section, person_news
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
-from kernel.memory.page import Line
-from kernel.memory.told import Heard, Listener, message_of
+from kernel.memory.told import Heard, Listener, News
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
 from kernel.context.git_facts import GitFacts
-from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
+from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, served_nearby, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
 from kernel.agent.agent_runtime import (
     action_signature,
     build_cancellation_message,
@@ -124,7 +125,7 @@ from kernel.agent.scheduler import Scheduler
 from kernel.plugins.skills import SkillManager
 from kernel.protocol import mentions
 from kernel.plugins.resources import Owner, ResourceManager
-from kernel.agent.task_control import TaskControl
+from kernel.agent.task_control import PAUSED, TaskControl
 from kernel.config.performance_logger import PerfLogger
 from kernel.protocol.protocol import Action, AgentCommand
 from kernel.llm import price_source
@@ -246,6 +247,10 @@ def _wire_message(message: dict) -> dict:
     return wire
 
 
+def _text_length(messages: list[dict]) -> int:
+    return sum(len(message["content"]) for message in messages if isinstance(message.get("content"), str))
+
+
 def _end_session_command(args: dict[str, Any]) -> AgentCommand:
     return AgentCommand(plan_step="inspect", action=Action(type="end_session", args=args))
 
@@ -356,6 +361,10 @@ class LocalAgent:
             executor.workspace, lambda: memory_model(self), self._tell_remembered,
             lambda message: self._ui.debug_print(message),
         )
+        # The person's page changed since the last request; set from the listener's thread too.
+        self.page_moved = False
+        # The text of what an editor sent with the message being answered.
+        self._attached = ""
         # Only interactive frontends can show "restart"; headless runs must not swap the binary.
         if self.config.end_session_enabled and not self.is_helper:
             self_update.start(self._ui.print_notice, self._ui.debug_print)
@@ -670,6 +679,7 @@ class LocalAgent:
         except JsonStorageCorruptError:
             resumable = None
         session = self.new_session()
+        self.begin_listening()
         if self._memory_auto is not None:
             self._memory_auto.catch_up(exclude=session)
         return session, resumable
@@ -918,6 +928,7 @@ class LocalAgent:
         """The process is ending: stop helpers, skills, jobs and every owned resource; keep the checkpoint."""
         # Nothing stopped from here on may start a turn.
         self.wake_listener = None
+        self.stop_listening()
         if self._memory_auto is not None:
             self._memory_auto.close()
         if self.helpers is not None:
@@ -934,10 +945,37 @@ class LocalAgent:
         """Clear a pending interrupt so it cannot leak into the next turn, and mark the turn running."""
         self.control.begin()
 
-    def run(self, user_goal: str, routed_role: str | None = None, *, images: list[dict] | None = None) -> str:
+    @contextmanager
+    def stoppable(self) -> Iterator[Callable[[], bool]]:
+        """Work between turns that "stop" reaches as it reaches a turn; what it gives says whether it did.
+
+        A paused task keeps its pause: nothing of it is running, and a stop then is meant for it.
+        """
+        if self.control.state == PAUSED:
+            yield lambda: False
+            return
+        self._reset_cancel()
+        try:
+            yield self.control.interrupted
+        finally:
+            if self.control.interrupted():
+                # A frontend may have asked for a pause: there is no task here to keep for later.
+                self.control.request_cancel()
+                self.control.reached_safe_point()
+            else:
+                self.control.finish()
+
+    def run(self, user_goal: str, routed_role: str | None = None, *, images: list[dict] | None = None,
+            typed: str | None = None, attached: str = "") -> str:
+        """Carry out one request.
+
+        An editor may send files with the message: ``attached`` is their text as ``mentions.attached`` frames it, and
+        ``typed`` what of the goal the person wrote, without the marks of where the files stood.
+        """
         refusal = self._refuse_closed_session()
         if refusal is not None:
             return refusal
+        self._attached = attached
         from kernel.protocol.approved_goal import unpack_approval
         from kernel.vision.vision import unpack_goal, validate_images
         user_goal, allowed_command = unpack_approval(user_goal)
@@ -980,28 +1018,57 @@ class LocalAgent:
                 except PluginError as error:
                     self._ui.print_final(str(error), [], outcome="incomplete")
                     return str(error)
+            if typed is not None and typed_shell is None and plugin is None:
+                _, language_text = expand_prompt_command(typed)
             self.hear(language_text or "", self._last_answer())
             if active_task:
                 return self._resume_turn(user_goal, attachments, language_text)
             return self._run_turn(user_goal, routed_role, attachments, language_text=language_text)
         finally:
+            self._attached = ""
+            self.begin_listening()
             self._compact_after_turn()
             self._journal.end_turn()
             self._announce_turn_finished()
 
     def hear(self, words: str, before: str = "") -> None:
         """Read what the person typed for how they want the work done, beside the turn; ``before`` is what it answers."""
-        if self.is_helper or not self.config.memory_auto_processing:
-            return
-        self._listener.hear(Heard(words, self.current_session, before))
+        if self._talks_with_the_person():
+            self._listener.hear(Heard(words, self.current_session, before), later=served_nearby(self))
 
-    def undo_remembered(self, line_id: str = "") -> Line | None:
-        """Take back a line of the person's page, without an id the one said last; None when there is none."""
-        return self._listener.undo(line_id)
+    def begin_listening(self) -> None:
+        """Read what waited for the answer to be there, and what an earlier process had no time for."""
+        if self._talks_with_the_person():
+            self._listener.begin()
 
-    def _tell_remembered(self, line: Line, state: str, replaces: str) -> None:
-        message = message_of(line, state, self._state.response_language == "ru")
-        self._ui.print_remembered(line.id, state, line.text, line.quote, line.everywhere, message, replaces)
+    def finish_listening(self) -> None:
+        """Before a process that lives for one message ends: what it notes is still to be told."""
+        self._listener.finish()
+
+    def _talks_with_the_person(self) -> bool:
+        return self.config.interactive and not (self.config.lite_mode or self.is_helper or self.unattended)
+
+    def undo_remembered(self, line_id: str = "") -> bool:
+        """Take back a change of the person's page, the one ``line_id`` tells of or else the newest.
+
+        The ``remembered`` event says what came of it; False when there was nothing to take back.
+        """
+        return self._listener.undo(line_id) is not None
+
+    def stop_listening(self) -> None:
+        """What is not read yet is left for the agent that comes next, in this process or another."""
+        self._listener.close()
+
+    def _tell_remembered(self, news: News) -> None:
+        # The conversation may show the page as it was: its next request says what is no longer so.
+        self.page_moved = True
+        line = news.line
+        # A fresh core does not know yet in what language it answers them, but the line is in their own.
+        written = resolve_response_language(line.text) if line else ""
+        message = news.message("ru" in (self._state.response_language, written))
+        self._ui.print_remembered(
+            news.line_id, news.state, line.text if line else "", line.quote if line else "",
+            line.everywhere if line else False, message, news.replaces)
 
     def _last_answer(self) -> str:
         history = getattr(self, "_session_history", None) or []
@@ -1105,7 +1172,7 @@ class LocalAgent:
             self.executor.person_request = "" if woken else said
         else:
             said = self._take_persons_words()
-        self._state.mention_context = mentions.context(self, language_text or "")
+        self._state.mention_context = mentions.context(self, language_text or "") + self._attached
         self._warm_token_encoding()
 
         # ── Role routing: either passed from outside or detected locally ─────
@@ -1304,7 +1371,7 @@ class LocalAgent:
         self.skills.resume()
         if self.person_source is not None:
             self._take_persons_words()
-        self._state.mention_context = mentions.context(self, typed)
+        self._state.mention_context = mentions.context(self, typed) + self._attached
         if instruction or images:
             self._state.message_id = end_session.next_message_id(self, from_person=True)
             if images:
@@ -1654,8 +1721,10 @@ class LocalAgent:
         # Close to the limit the surgeon cuts the history first (visibly: the compaction event); the trimming
         # below still runs after it and is all that happens when the surgeon fails.
         self._chat_answer_chunks = []
+        cut = False
         try:
             if chat_compaction.compact_if_due(self):
+                cut = True
                 # What was cut stays cut even when this turn fails or is stopped.
                 history_before = list(self._chat_history[:-1])
         except (RunCancelled, KeyboardInterrupt) as error:
@@ -1663,8 +1732,15 @@ class LocalAgent:
             raise ChatRequestCancelled from error
 
         # Re-trimmed so the runtime facts can't push the request over the hard input limit.
-        wire_history = [_wire_message(message) for message in self._chat_history]
-        wire_history = self._trim_chat_messages_to_token_limit(wire_history)
+        whole = [_wire_message(message) for message in self._chat_history]
+        wire_history = self._trim_chat_messages_to_token_limit(whole)
+        if cut or _text_length(wire_history) < _text_length(whole):
+            # The message that told how the person works may be among what was cut.
+            told = person_news(self, "\n".join(message["content"] for message in wire_history if message["role"] == "user"))
+            if told:
+                user_message = self._chat_history[-1]
+                user_message["sent"] = f"{told}\n\n{user_message['sent']}"
+                wire_history[-1] = _wire_message(user_message)
 
         content = ""
         last_error: str | None = None

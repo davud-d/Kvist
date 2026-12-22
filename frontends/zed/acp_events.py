@@ -30,6 +30,8 @@ from kernel.ssh.messages import ui_language
 # Picks the heading language of a proposed plan from the plan text itself; the
 # translator is not told the turn's response language.
 _CYRILLIC = re.compile(r"[Ѐ-ӿ]")
+# What Markdown would read as emphasis, code, a link, HTML or an entity inside a line.
+_MARKDOWN = re.compile(r"([\\`*_\[\]<>~&])")
 
 # ACP ToolKind for each kind of the core's `tool` object (docs/TOOL_VIEW.md); a kind not listed is `other`.
 _TOOL_KINDS: dict[str, str] = {
@@ -112,6 +114,9 @@ class AcpEventTranslator:
     _hit_step_budget: bool = False
     _refused: bool = False
     _errors: list[str] = field(default_factory=list)
+    # A message is append-only: a line arriving while an answer is being written would cut it in two, so it waits.
+    _writing: bool = False
+    _held: list[AcpUpdate] = field(default_factory=list)
     # Absolute workspace root for ACP tool-call locations; empty keeps paths raw.
     workspace_root: str = ""
     # Language of the call labels; Zed tells the agent nothing of its own, so the locale decides.
@@ -131,6 +136,8 @@ class AcpEventTranslator:
         self._hit_step_budget = False
         self._refused = False
         self._errors.clear()
+        self._writing = False
+        self._held.clear()
 
     def end_turn(self) -> None:
         """Drop per-turn buffers so a later turn cannot inherit a snapshot."""
@@ -230,6 +237,18 @@ class AcpEventTranslator:
     def _on_artifact(self, event: Any) -> list[AcpUpdate]:
         return self._agent_text(f"\n\n_{event.caption or event.name}: {event.path}_\n\n")
 
+    def _on_remembered(self, event: Any) -> list[AcpUpdate]:
+        """A line of the person's page changed; not the answer, so it takes no part in deduplication."""
+        # The message quotes the person: one line, shown as written.
+        message = _MARKDOWN.sub(r"\\\1", " ".join(event.message.split()))
+        undo = " · `/memory undo`" if event.state in ("kept", "changed") else ""
+        chunk = helpers.update_agent_message(self._text(f"\n\n{message}{undo}\n\n"))
+        update = AcpUpdate("agent_message_chunk", chunk)
+        if self._writing:
+            self._held.append(update)
+            return []
+        return [update]
+
     def _on_user(self, event: Any) -> list[AcpUpdate]:
         """A stored prompt, replayed so a reloaded thread shows both sides.
 
@@ -256,14 +275,17 @@ class AcpEventTranslator:
         if not suffix:
             return []
         self._committed_bodies.add(self._streams[event.stream_id].text)
+        self._writing = True
         return [AcpUpdate("agent_message_chunk", helpers.update_agent_message(self._text(suffix)))]
 
     def _on_stream_commit(self, event: Any) -> list[AcpUpdate]:
         suffix = self._delta(self._streams, event.stream_id, event.text)
+        self._writing = False
+        held, self._held = self._held, []
         if not suffix:
-            return []
+            return held
         self._committed_bodies.add(event.text)
-        return [AcpUpdate("agent_message_chunk", helpers.update_agent_message(self._text(suffix)))]
+        return [AcpUpdate("agent_message_chunk", helpers.update_agent_message(self._text(suffix))), *held]
 
     def _on_reasoning_start(self, event: Any) -> list[AcpUpdate]:
         self._thoughts.setdefault(event.stream_id, _StreamState())

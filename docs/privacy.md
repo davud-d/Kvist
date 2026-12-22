@@ -22,18 +22,21 @@ from your files; Kvist says so at start.
 
 | Where | What |
 | --- | --- |
-| `<project>/.kvist/` | sessions, the change journal, logs, memory about the project, how you like to work in it |
-| `~/.kvist/page.json`, `~/.kvist/memory.db` | how you like to work in every project, and preferences you confirmed |
+| `<project>/.kvist/` | sessions, the change journal, logs, memory about the project |
+| `~/.kvist/page.json`, `~/.kvist/pages/` | how you like to work: in every project, and a file for each project of its own |
+| `~/.kvist/memory.db` | preferences you confirmed |
+| `~/.kvist/unheard.json` | a message or two that Kvist had no time to read for such words before it closed; the next start reads and removes them |
 | `~/.kvist/config.json` | provider, keys, settings |
 | `~/.kvist/plugins/` | skills, MCP servers and the folders where they keep their own tokens |
 
 ## What she remembers about you
 
 Only how you want the work done, in your own words, and nothing about your life. While you talk, a small request to
-the same provider that is answering you looks for such words in the message you just typed, never in files, command
-output or what other agents wrote. Every line shows up on the screen, `/memory page` lists them all and
-`/memory undo` takes the last one back. The lines go into later requests to the provider in use, and they never
-grant a permission. `/memory pause` stops the listening.
+the same provider that is answering you looks for such words in the message you just typed, never in files, attached
+ones included, in command output or in what other agents wrote. Known keys and passwords are masked first, as in every
+other request. Every line shows up on the screen, `/memory page` lists them all and `/memory undo` takes the last
+change back. The lines go into later requests to the provider in use, and they never grant a permission.
+`/memory pause` and `/memory processing off` stop the listening.
 
 `/memory meet` reads what you typed to other coding agents, in the folders you tick. Before anything is sent it says
 to which provider, how many messages and about how much text; a line is kept only when you agree to it.

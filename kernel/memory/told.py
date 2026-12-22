@@ -6,36 +6,42 @@ conversation knows a rule even when this one is closed a minute later. The model
 the runtime keeps a line when the words it claims to rest on stand in what the person typed, and
 the person sees every line appear and can take it back.
 
-The message goes to the provider that is answering it anyway, so nothing new leaves the machine.
-What the person's words are is decided by the caller: a command's output, a plugin's answer or a
-picture's description never gets here.
+The message goes to the provider that is answering it anyway, with its secrets masked the same way,
+so nothing new leaves the machine. What the person's words are is decided by the caller: a command's
+output, a plugin's answer, an attached file or an option the model wrote never gets here.
 """
 from __future__ import annotations
 
 import json
 import re
 import threading
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from kernel.config.user_config import get_memory_paused
-from kernel.memory.errors import MemoryStoreError, MemoryValidationError
+from kernel.config.user_config import config_sibling, get_memory_paused, get_memory_processing_refused
+from kernel.memory.errors import MemoryNotFound, MemoryStorageError, MemoryStoreError, MemoryValidationError
 from kernel.memory.extractor import ModelAccess, unfenced
-from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, Line, Page, Said
+from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, Line, Page, Said, TakenBack
+from kernel.sandbox.redaction import redact_text
+from kernel.session.durable_json import JsonStorageError, update_json_object
 
 # What became of a line, as the person is told.
 KEPT = "kept"
 UNDONE = "undone"
 
-MAX_LINES_PER_MESSAGE = 3
+# Somebody who writes their rules down in one message means all of them; more than this is a document they pasted.
+MAX_LINES_PER_MESSAGE = 25
 # "commit" or "да" says what to do now; a wish that outlives the task takes at least a few words.
 _MIN_WORDS = 3
 # A person's own words stand around what they paste; the middle of a long message is rarely theirs.
 _LONG_MESSAGE = 2400
 _KEPT_ENDS = 900
 _BEFORE_CHARS = 800
+_LAST_READING_SECONDS = 15
+_UNHEARD_FILENAME = "unheard.json"
+_KEPT_UNHEARD = 20
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "system" / "memory_told_prompt.txt"
 
@@ -50,61 +56,195 @@ class Heard:
     before: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class News:
+    """What became of the page, as the one line on the person's screen."""
+
+    state: str
+    russian: str
+    english: str
+    line_id: str = ""
+    line: Line | None = None
+    # The line this one stands for now.
+    replaces: str = ""
+
+    def message(self, russian: bool) -> str:
+        return self.russian if russian else self.english
+
+
 class Listener:
-    def __init__(self, workspace: Path, model: Callable[[], ModelAccess], tell: Callable[[Line, str, str], None],
+    """Reads the person's messages one at a time on a thread of its own."""
+
+    def __init__(self, workspace: Path, model: Callable[[], ModelAccess], tell: Callable[[News], None],
                  debug: Callable[[str], None]) -> None:
-        self._page = Page(workspace)
+        self._workspace = Path(workspace)
         self._model = model
         self._tell = tell
         self._debug = debug
-        # Two messages in a row must not each add the line the other is about to add.
-        self._reading = threading.Lock()
+        self._lock = threading.Lock()
+        # (folder, message): one may be left from a conversation in another project.
+        self._waiting: list[tuple[Path, Heard]] = []
+        self._thread: threading.Thread | None = None
+        self._closed = False
 
-    def hear(self, heard: Heard) -> None:
-        """Read a message beside the work it starts; the turn never waits for it."""
-        if len(_WORD_RE.findall(heard.words)) < _MIN_WORDS or get_memory_paused():
+    def hear(self, heard: Heard, *, later: bool = False) -> None:
+        """Read a message beside the work it starts; the turn never waits for it.
+
+        ``later`` leaves it until ``begin``: a server on this machine answers one request at a time,
+        and the person's answer must not stand in line behind the reading.
+        """
+        if len(_WORD_RE.findall(heard.words)) < _MIN_WORDS or not listening():
             return
-        threading.Thread(target=self.read, args=(heard,), daemon=True, name="kvist-told").start()
+        with self._lock:
+            self._waiting.append((self._workspace, heard))
+        if not later:
+            self.begin()
 
-    def read(self, heard: Heard) -> None:
-        """One reading, synchronously: what the thread does."""
-        words = own_words(heard.words)
-        with self._reading:
-            try:
-                known = self._page.lines()
-                reply = self._model().ask(build_messages(words, heard.before, known))
-                for said in proposals(reply, words, known):
-                    self._keep(said, heard.session)
-            except MemoryStoreError as error:
-                # Said again it is heard again; a turn never fails because of it.
-                self._debug(f"[memory] a message was not read for the page: {error}")
+    def begin(self) -> None:
+        """Read what waits, and what an earlier process left unread."""
+        with self._lock:
+            if self._closed:
+                return
+            # Under the lock, so that ``close`` finds here what was taken from the file.
+            self._waiting = self._take_left() + self._waiting
+            if not self._waiting or self._thread is not None:
+                return
+            self._thread = threading.Thread(target=self._work, daemon=True, name="kvist-told")
+            self._thread.start()
 
-    def undo(self, line_id: str = "") -> Line | None:
-        """Take a line back, without an id the one said last; None when the page is empty."""
-        if not line_id:
-            newest = max(self._page.lines(), key=lambda line: line.said_at, default=None)
-            if newest is None:
+    def finish(self) -> None:
+        """Wait a little for the reading going on: a process that lives for one message ends with its answer."""
+        with self._lock:
+            thread = self._thread
+        if thread is not None:
+            thread.join(_LAST_READING_SECONDS)
+
+    def close(self) -> None:
+        """The process ends, or another agent takes over: whoever comes next reads what is still unread."""
+        with self._lock:
+            self._closed = True
+            unread, self._waiting = self._waiting, []
+        if not unread:
+            return
+        rows = [{**asdict(heard), "words": redact_text(heard.words), "before": redact_text(heard.before)[-_BEFORE_CHARS:],
+                 "folder": str(folder)} for folder, heard in unread]
+        try:
+            _change_left(lambda kept: [*kept, *rows][-_KEPT_UNHEARD:])
+        except MemoryStorageError as error:
+            self._debug(f"[memory] a message was not read for the page: {error}")
+
+    def read(self, heard: Heard, folder: Path | None = None) -> None:
+        """One reading, synchronously: what the thread does for each message."""
+        page = Page(folder or self._workspace)
+        words = own_words(redact_text(heard.words))
+        try:
+            known = page.lines()
+            found = proposals(self._model().ask(build_messages(words, heard.before, known)), words, known)
+            if self._closed:
+                # Left for the next one, which would otherwise count it twice.
+                return
+            fresh: list[str] = []
+            for said in found:
+                self._keep(page, said, heard.session, fresh)
+        except MemoryStoreError as error:
+            # Said again it is heard again; a turn never fails because of it.
+            self._debug(f"[memory] a message was not read for the page: {error}")
+
+    def undo(self, line_id: str = "") -> News | None:
+        """Take back what the line's own "undo" stands for, without an id the newest change; None when there is none."""
+        try:
+            taken = Page(self._workspace).undo(line_id)
+        except MemoryNotFound:
+            # Taken back elsewhere meanwhile: what the person wanted is so already.
+            news = News(UNDONE, "этой строки на странице уже нет", "that line is no longer on the page", line_id)
+        else:
+            if taken is None:
                 return None
-            line_id = newest.id
-        line = self._page.drop(line_id)
-        self._tell(line, UNDONE, "")
-        return line
+            news = _taken_back(taken)
+        self._tell(news)
+        return news
 
-    def _keep(self, said: Said, session: str) -> None:
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                if self._closed or not self._waiting:
+                    self._thread = None
+                    return
+                folder, heard = first = self._waiting[0]
+            # Asked before every message: the person may have turned it off meanwhile.
+            if listening():
+                self.read(heard, folder)
+            with self._lock:
+                if first in self._waiting:
+                    self._waiting.remove(first)
+
+    def _keep(self, page: Page, said: Said, session: str, fresh: list[str]) -> None:
         if not said.text:
-            self.undo(said.replaces)
+            if said.replaces in {line.id for line in page.lines()}:
+                self._announce(page, news_of(UNDONE, page.withdraw(said.replaces)))
             return
         try:
-            outcome, line = self._page.keep(said, origin="told", session=session)
+            outcome, line = page.keep(said, origin="told", session=session, apart_from=fresh)
         except MemoryValidationError as error:
             self._debug(f"[memory] a line was not kept: {error}")
             return
-        if line is not None and outcome not in (AGAIN, GONE):
-            self._tell(line, CHANGED if outcome == CHANGED else KEPT, said.replaces)
+        if line is None or outcome in (AGAIN, GONE):
+            return
+        fresh.append(line.id)
+        self._announce(page, news_of(CHANGED, line, said.replaces) if outcome == CHANGED else news_of(KEPT, line))
+
+    def _announce(self, page: Page, news: News) -> None:
+        # A line of another project is nothing to this conversation, and could not be taken back from it.
+        if page.workspace == self._workspace or (news.line is not None and news.line.everywhere):
+            self._tell(news)
+
+    def _take_left(self) -> list[tuple[Path, Heard]]:
+        path, _boundary = config_sibling(_UNHEARD_FILENAME)
+        if not path.exists():
+            return []
+        taken: list[dict[str, Any]] = []
+
+        def take(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            taken.extend(kept)
+            return []
+
+        try:
+            _change_left(take)
+        except MemoryStorageError as error:
+            self._debug(f"[memory] messages left unread cannot be read: {error}")
+        return [(Path(row["folder"]), Heard(row["words"], row["session"], row["before"]))
+                for row in taken if _is_left_message(row) and Path(row["folder"]).is_dir()]
+
+
+def listening() -> bool:
+    """Whether messages are read for the page: not while memory is paused or its reading is turned off."""
+    return not get_memory_paused() and not get_memory_processing_refused()
+
+
+def _is_left_message(row: Any) -> bool:
+    return isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("folder", "words", "session", "before"))
+
+
+def _change_left(change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]) -> None:
+    """Rewrite the messages that no process has read yet."""
+    path, boundary = config_sibling(_UNHEARD_FILENAME)
+
+    def update(document: dict[str, Any]) -> dict[str, Any]:
+        kept = document.get("messages")
+        return {"version": 1, "messages": change(kept if isinstance(kept, list) else [])}
+
+    try:
+        # No recovery copy: a message is read once and is not to stay in one.
+        update_json_object(path, update, boundary=boundary, empty_as_missing=True, backup_existing=False)
+    except (JsonStorageError, OSError) as error:
+        raise MemoryStorageError(str(error)) from None
 
 
 # state -> (Russian, English); Kvist speaks of herself in the feminine and in small letters.
-_MESSAGES = {KEPT: ("запомнила", "noted"), CHANGED: ("поправила", "changed"), UNDONE: ("забыла", "forgot")}
+_RETURNED = "returned"
+_AS_BEFORE = "as before"
+_MESSAGES = {KEPT: ("запомнила", "noted"), CHANGED: ("поправила", "changed"), UNDONE: ("забыла", "forgot"),
+             _RETURNED: ("вернула", "brought back"), _AS_BEFORE: ("вернула, как было", "back as it was")}
 
 
 def message_of(line: Line, state: str, russian: bool) -> str:
@@ -113,8 +253,27 @@ def message_of(line: Line, state: str, russian: bool) -> str:
     return f"{_MESSAGES[state][0 if russian else 1]}: {line.text}{everywhere}"
 
 
+def news_of(state: str, line: Line, replaces: str = "", *, words: str = "") -> News:
+    words = words or state
+    return News(state, message_of(line, words, True), message_of(line, words, False), line.id, line, replaces)
+
+
+def _taken_back(taken: TakenBack) -> News:
+    if len(taken.off) > 1:
+        count = len(taken.off)
+        return News(UNDONE, f"забыла то, что записала вместе, строк: {count}", f"forgot what was noted together, lines: {count}")
+    if not taken.off:
+        # The page is as before a line was taken off it: that line is there again, and can be taken back again.
+        return news_of(KEPT, taken.back[0], words=_RETURNED)
+    if not taken.back:
+        return news_of(UNDONE, taken.off[0])
+    was = news_of(UNDONE, taken.back[0], words=_AS_BEFORE)
+    return News(UNDONE, was.russian, was.english, taken.off[0].id, taken.off[0])
+
+
 def build_messages(words: str, before: str, known: list[Line]) -> list[dict[str, str]]:
-    lines = "\n".join(f"{line.id}: {line.text}" + (f" (for: {line.when})" if line.when else "") for line in known)
+    lines = "\n".join(f"{line.id} ({'every project' if line.everywhere else 'this project'}): {line.text}"
+                      + (f" (for: {line.when})" if line.when else "") for line in known)
     context = f"== what Kvist said just before, for context only ==\n{before[-_BEFORE_CHARS:]}\n\n" if before.strip() else ""
     return [
         {"role": "system", "content": _PROMPT_PATH.read_text(encoding="utf-8").strip()},
@@ -139,7 +298,7 @@ def proposals(reply: str, words: str, known: list[Line]) -> list[Said]:
     return found[:MAX_LINES_PER_MESSAGE]
 
 
-def _proposal(row: Any, words: str, ids: set[str]) -> Said | None:
+def _proposal(row: Any, words: str, ids: Collection[str]) -> Said | None:
     if not isinstance(row, dict):
         return None
     fields = {key: value.strip() if isinstance(value, str) else "" for key, value in row.items()}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from contextlib import nullcontext
 from types import ModuleType
 
 import pytest
@@ -38,7 +39,8 @@ def memory(tmp_path, monkeypatch):
 
 
 def _dialog(tmp_path, ui, confirm=lambda *_: True):
-    return run_dialog(tmp_path / "project", ui, confirm, ru=False, model=None, session="")
+    return run_dialog(tmp_path / "project", ui, confirm, ru=False, model=None, session="",
+                      stoppable=lambda: nullcontext(lambda: False))
 
 
 def test_the_card_says_where_who_and_when_a_record_was_kept(tmp_path, memory):
@@ -200,7 +202,7 @@ def test_an_empty_page_is_answered_rather_than_listed(tmp_path, memory):
 def test_getting_acquainted_runs_from_the_menu_and_leaving_it_returns_there(tmp_path, memory, monkeypatch):
     calls, answers = [], ["", "2 lines kept"]
     stand_in = ModuleType("kernel.memory.meet")
-    stand_in.run_dialog = lambda workspace, ui, confirm, ru, *, model: (
+    stand_in.run_dialog = lambda workspace, ui, confirm, ru, *, model, stoppable: (
         calls.append((workspace, ui, ru, model)) or answers.pop(0))
     monkeypatch.setitem(sys.modules, "kernel.memory.meet", stand_in)
     ui = ScriptedUI(["meet", "meet"])

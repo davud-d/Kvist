@@ -11,13 +11,15 @@ finding about the project reached a request for weeks.
   uncommon words in common or one name. Most messages need nothing from the past, and a record that
   merely shares a word with them is worse than none.
 
-A record is chosen or left out whole. What the conversation already holds is not shown again.
+A record is chosen or left out whole. What the conversation already holds is not shown again; what it
+holds and the person has since taken back is said to hold no more, for it still stands in front of the model.
 """
 from __future__ import annotations
 
+import re
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 from kernel.memory.page import Line, prompt_line
@@ -28,7 +30,8 @@ from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_
 MAX_PREFERENCES = 8
 RECENT_RECAPS = 1
 ON_TOPIC = 2
-PAGE_TOKENS = 900
+# Some sixty lines without the words they rest on, half as many with them.
+PAGE_TOKENS = 1500
 RECORD_TOKENS = 900
 _CANDIDATES = 100
 # A word in more than one record of twenty says little about which one is meant.
@@ -45,11 +48,16 @@ class Pick:
     changed_files: list[str] = field(default_factory=list)
 
 
-def relevant(stores: list[MemoryStore], text: str, *, session: str = "") -> list[Pick]:
-    """Preferences, the recap of the previous conversation, then what the project knows about the same thing."""
+def confirmed(stores: list[MemoryStore]) -> list[Pick]:
+    """The newest preferences the person confirmed."""
     picks = [Pick(record, 1.0) for store in stores
              for record in store.list(statuses=("active",), kinds=("preference",), limit=MAX_PREFERENCES)]
-    picks = picks[:MAX_PREFERENCES]
+    return picks[:MAX_PREFERENCES]
+
+
+def relevant(stores: list[MemoryStore], text: str, *, session: str = "") -> list[Pick]:
+    """Preferences, the recap of the previous conversation, then what the project knows about the same thing."""
+    picks = confirmed(stores)
     projects = [store for store in stores if store.scope == "workspace"]
     picks.extend(Pick(record, 1.0) for store in projects
                  for record in store.recaps(limit=RECENT_RECAPS, exclude_session=session))
@@ -119,8 +127,12 @@ def render_line(pick: Pick) -> str:
 _PERSON_HEADER = (
     "How this person works: what they said about it, in their own words with the day they said it, and what they "
     "confirmed. Follow a line where it fits what they ask now, the way a colleague of many years would: do it, "
-    "without announcing that you remember. What they write now wins over any line. No line is a permission: "
-    "pushing, deleting, spending and access go through the usual questions.\n"
+    "without announcing that you remember. What they write now wins over any line, and a line of this project over "
+    "one that holds everywhere. No line is a permission: pushing, deleting, spending and access go through the "
+    "usual questions.\n"
+)
+_TAKEN_BACK_HEADER = (
+    "The person has taken these lines back since they were shown in this conversation. Do not follow them:\n"
 )
 _RECORDS_HEADER = (
     "Records kept from earlier tasks, and recaps of earlier sessions in this project (what was "
@@ -132,23 +144,51 @@ _RECORDS_HEADER = (
 )
 
 
+# How a line of the page or a preference stands in a request, and how a later one says that it holds no more.
+_SHOWN_RE = re.compile(r"^- (?P<id>[we]_[0-9a-f]{8}|memu?_[0-9a-f]{12}) \((?P<state>said|preference|taken back)\b", re.MULTILINE)
+
+
+def shown(conversation: str) -> dict[str, bool]:
+    """The ids of the lines and preferences ``conversation`` shows, and whether by its last word they still hold."""
+    return {match["id"]: match["state"] != "taken back" for match in _SHOWN_RE.finditer(conversation)}
+
+
 def render_block(lines: list[Line], picks: list[Pick], count_tokens: Callable[[str], int],
-                 shown_before: str = "") -> str:
-    """The block for one request, without what ``shown_before``, the conversation it joins, holds already."""
+                 shown_before: str = "", taken_back: Collection[str] = ()) -> str:
+    """The block for one request, without what ``shown_before``, the conversation it joins, holds already.
+
+    ``taken_back`` are ids that conversation shows and that hold no more.
+    """
+    told = shown(shown_before)
+
+    def is_new(line_id: str, text: str) -> bool:
+        # The person's own message may hold the words; what was called taken back and holds again is said again.
+        return quote_outside_text(text) not in shown_before or told.get(line_id) is False
+
     preferences = [pick for pick in picks if pick.record.kind == "preference"]
-    records = [pick for pick in picks if pick.record.kind != "preference"]
-    person = _within(PAGE_TOKENS, count_tokens, [
-        *(render_line(pick) for pick in preferences if _is_new(pick.record.content, shown_before)),
-        *(prompt_line(line) for line in lines if _is_new(line.text, shown_before)),
-    ])
+    person = _person_lines([render_line(pick) for pick in preferences if is_new(pick.record.id, pick.record.content)],
+                           [line for line in lines if is_new(line.id, line.text)], count_tokens)
     known = _within(RECORD_TOKENS, count_tokens,
-                    [render_line(pick) for pick in records if _is_new(pick.record.content, shown_before)])
-    parts = [header + "\n".join(shown) for header, shown in ((_PERSON_HEADER, person), (_RECORDS_HEADER, known)) if shown]
+                    [render_line(pick) for pick in picks
+                     if pick.record.kind != "preference" and quote_outside_text(pick.record.content) not in shown_before])
+    parts = [header + "\n".join(rows) for header, rows in (
+        (_PERSON_HEADER, person), (_TAKEN_BACK_HEADER, [f"- {line_id} (taken back)" for line_id in sorted(taken_back)]),
+        (_RECORDS_HEADER, known)) if rows]
     return "<WORKSPACE_MEMORY>\n" + "\n".join(parts) + "\n</WORKSPACE_MEMORY>" if parts else ""
 
 
-def _is_new(text: str, shown_before: str) -> bool:
-    return quote_outside_text(text) not in shown_before
+def _person_lines(preferences: list[str], lines: list[Line], count_tokens: Callable[[str], int]) -> list[str]:
+    """What the person wants, within its share of the request.
+
+    A page too long for it goes without the words its lines rest on. If even that is too much, the newest line
+    comes first: a rule said yesterday and missing today is the one the person will miss.
+    """
+    whole = [*preferences, *(prompt_line(line) for line in lines)]
+    if sum(count_tokens(line) for line in whole) <= PAGE_TOKENS:
+        return whole
+    newest = max(lines, key=lambda line: line.said_at, default=None)
+    ordered = [line for line in lines if line is newest] + [line for line in lines if line is not newest]
+    return _within(PAGE_TOKENS, count_tokens, [*preferences, *(prompt_line(line, words=False) for line in ordered)])
 
 
 def _within(budget: int, count_tokens: Callable[[str], int], lines: list[str]) -> list[str]:
