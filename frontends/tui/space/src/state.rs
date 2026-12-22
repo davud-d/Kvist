@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::code::CodeBlock;
 pub use crate::compaction::Compaction;
@@ -99,6 +99,18 @@ pub enum Item {
     Note { text: String, tone: Tone },
     /// A compaction of the context, one block for its whole life (`compaction` events of one id).
     Compaction(Compaction),
+    /// A line Kvist put on the person's page, or took off it (`remembered`); `message` is the core's whole text.
+    Remembered { id: String, message: String, undo: Undo },
+}
+
+/// The word that takes a remembered line back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undo {
+    Offered,
+    /// Pressed; the core has not answered yet.
+    Asked,
+    /// Nothing to take back: no word is drawn.
+    Closed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -366,7 +378,11 @@ impl Session {
             "context" => {
                 self.context = (count(event, "context_tokens").unwrap_or(0), count(event, "context_limit").unwrap_or(self.context.1));
             }
-            "error" => self.items.push(Item::Note { text: text("message"), tone: Tone::Error }),
+            "remembered" => self.remembered(event),
+            "error" => {
+                self.offer_undo_again();
+                self.items.push(Item::Note { text: text("message"), tone: Tone::Error });
+            }
             "neighbors" => self.neighbors = (count(event, "count").unwrap_or(0), count(event, "overlap").unwrap_or(0)),
             "neighbor_note" => {
                 let late = event.get("late").and_then(Value::as_bool) == Some(true);
@@ -401,6 +417,61 @@ impl Session {
             "stream_commit" | "reasoning_start" | "step" | "call_begin" | "call_stream" | "action_result" | "helper" | "final" | "turn_end"
             | "input_request" => self.talking = false,
             _ => {}
+        }
+    }
+
+    /// Taking a line back rewrites the very line that told of it, wherever it stands.
+    fn remembered(&mut self, event: &Value) {
+        let (id, message, state) = (text_of(event, "line_id"), text_of(event, "message"), text_of(event, "state"));
+        if message.is_empty() {
+            return;
+        }
+        if state == "undone" {
+            let shown = self.items.iter_mut().rev().find_map(|item| match item {
+                Item::Remembered { id: own, message, undo } if *own == id => Some((message, undo)),
+                _ => None,
+            });
+            if let Some((text, undo)) = shown {
+                *text = message;
+                *undo = Undo::Closed;
+                return;
+            }
+        }
+        // The line this one stands for is gone from the page: its word would take back nothing.
+        let replaced = text_of(event, "replaces");
+        for item in &mut self.items {
+            if let Item::Remembered { id: own, undo, .. } = item
+                && !replaced.is_empty()
+                && *own == replaced
+            {
+                *undo = Undo::Closed;
+            }
+        }
+        let offered = !id.is_empty() && matches!(state.as_str(), "kept" | "changed");
+        let undo = if offered { Undo::Offered } else { Undo::Closed };
+        self.items.push(Item::Remembered { id, message, undo });
+    }
+
+    /// The request that takes back the line at `index`, once: nothing while the core has not answered.
+    pub fn ask_undo(&mut self, index: usize) -> Option<Value> {
+        let Some(Item::Remembered { id, undo, .. }) = self.items.get_mut(index) else { return None };
+        if *undo != Undo::Offered {
+            return None;
+        }
+        *undo = Undo::Asked;
+        let request = json!({"type": "undo_remembered", "line_id": id});
+        self.revision += 1;
+        Some(request)
+    }
+
+    /// An error may be the core's answer to an undo, and it names no line: every unanswered word can be pressed again.
+    fn offer_undo_again(&mut self) {
+        for item in &mut self.items {
+            if let Item::Remembered { undo, .. } = item
+                && *undo == Undo::Asked
+            {
+                *undo = Undo::Offered;
+            }
         }
     }
 

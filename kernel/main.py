@@ -4645,11 +4645,30 @@ def _stdio_memory(ctx: CommandContext) -> CommandResult:
             text = run_dialog(agent.executor.workspace, ctx.ui, confirm, _speaks_russian(agent),
                               model=memory_model(agent), session=agent.current_session)
             return CommandResult(True, sanitize_display_text(text)) if text else _command_cancelled()
+        if ctx.args[0].lower() == "meet":
+            from kernel.memory.meet import run_dialog as get_acquainted
+
+            text = get_acquainted(agent.executor.workspace, ctx.ui, confirm, _speaks_russian(agent),
+                                  model=memory_model(agent))
+            return CommandResult(True, sanitize_display_text(text)) if text else _command_cancelled()
+        if ctx.args[0].lower() == "undo":
+            return _stdio_undo_remembered(ctx)
         ok, text = run_slash(agent.executor.workspace, ctx.args, confirm, _speaks_russian(agent),
                              model=memory_model(agent), session=agent.current_session)
     except MemoryStoreError as error:
         return CommandResult(False, sanitize_display_text(str(error)), {"code": error.code})
     return CommandResult(ok, sanitize_display_text(text))
+
+
+def _stdio_undo_remembered(ctx: CommandContext) -> CommandResult:
+    """``/memory undo`` through the agent, so that the line on the screen that told of it changes too."""
+    from kernel.memory.commands import empty_page_text
+    from kernel.memory.told import UNDONE, message_of
+
+    agent = ctx.session.agent
+    russian = _speaks_russian(agent)
+    line = agent.undo_remembered(ctx.args[1] if len(ctx.args) > 1 else "")
+    return CommandResult(True, sanitize_display_text(message_of(line, UNDONE, russian) if line else empty_page_text(russian)))
 
 
 def _stdio_feedback(ctx: CommandContext) -> CommandResult:
@@ -6472,7 +6491,16 @@ def main() -> None:
 
                 memory_args = user_goal.split()[1:]
                 try:
-                    if memory_args:
+                    if memory_args and memory_args[0].lower() == "meet":
+                        from kernel.memory.meet import run_dialog as get_acquainted
+
+                        with paused_interactive_screen(interactive_screen):
+                            text = get_acquainted(agent.executor.workspace,
+                                                  TerminalBannerUI(console=console, verbose=verbose),
+                                                  lambda title, details: bool(agent._ui.confirm(title, details)),
+                                                  _speaks_russian(agent), model=memory_model(agent))
+                        ok = True
+                    elif memory_args:
                         ok, text = run_slash(agent.executor.workspace, memory_args, confirm_memory,
                                              _speaks_russian(agent), model=memory_model(agent),
                                              session=agent.current_session)

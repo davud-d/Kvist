@@ -22,9 +22,21 @@ from your files; Kvist says so at start.
 
 | Where | What |
 | --- | --- |
-| `<project>/.kvist/` | sessions, the change journal, logs, memory about the project |
+| `<project>/.kvist/` | sessions, the change journal, logs, memory about the project, how you like to work in it |
+| `~/.kvist/page.json`, `~/.kvist/memory.db` | how you like to work in every project, and preferences you confirmed |
 | `~/.kvist/config.json` | provider, keys, settings |
 | `~/.kvist/plugins/` | skills, MCP servers and the folders where they keep their own tokens |
+
+## What she remembers about you
+
+Only how you want the work done, in your own words, and nothing about your life. While you talk, a small request to
+the same provider that is answering you looks for such words in the message you just typed, never in files, command
+output or what other agents wrote. Every line shows up on the screen, `/memory page` lists them all and
+`/memory undo` takes the last one back. The lines go into later requests to the provider in use, and they never
+grant a permission. `/memory pause` stops the listening.
+
+`/memory meet` reads what you typed to other coding agents, in the folders you tick. Before anything is sent it says
+to which provider, how many messages and about how much text; a line is kept only when you agree to it.
 
 ## Turning the background requests off
 

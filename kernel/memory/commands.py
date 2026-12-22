@@ -3,7 +3,9 @@
 
 The person is the one actor every rule lets through: they confirm records,
 rewrite and forget what they confirmed, and pause what agents and skills
-write. Forgetting still asks first, because it cannot be undone.
+write. Forgetting still asks first, because it cannot be undone. A line of the
+page of how the person works is taken back without a question: saying it again
+puts it back.
 """
 from __future__ import annotations
 
@@ -14,9 +16,11 @@ from typing import Any
 
 from kernel.memory.errors import MemoryValidationError
 from kernel.memory.extractor import ModelAccess, process_session
+from kernel.memory.page import Line, Page
 from kernel.memory.schema import RECORD_KINDS, STATUSES
 from kernel.memory.service import MemoryService
 from kernel.memory.store import PERSON, MemoryStore
+from kernel.memory.told import UNDONE, message_of
 from kernel.config.user_config import (
     get_memory_paused,
     get_memory_processing_allowed,
@@ -26,8 +30,8 @@ from kernel.config.user_config import (
 
 OPS = ("status", "list", "search", "get", "explain", "remember", "update", "forget", "link", "pause", "resume")
 SLASH_USAGE = (
-    "/memory [status] · inspect [words] · why <id> · forget <id> · remember <text> · remember-global <text> "
-    "· process [session] · processing on|off · pause · resume"
+    "/memory [status] · page · undo [id] · meet · inspect [words] · why <id> · forget <id> · remember <text> "
+    "· remember-global <text> · process [session] · processing on|off · pause · resume"
 )
 
 
@@ -78,9 +82,19 @@ def run_slash(workspace: Path, args: list[str], confirm: Callable[[str, str], bo
         return _process(workspace, rest or session, model, confirm, ru)
     if command == "processing" and rest in ("on", "off"):
         return _set_processing(rest == "on", model, confirm, ru)
+    if command == "page":
+        return True, _page_text(Page(workspace).lines(), ru)
+    if command == "undo":
+        return True, _undo(Page(workspace), rest, ru)
+    if command == "meet":
+        # It asks line by line, and there is no dialog to ask in here.
+        return False, ("Для знакомства нужен открытый Kvist." if ru else "Getting acquainted needs an open Kvist.")
     memory = MemoryService(workspace, with_user_scope=True)
     if command == "status":
-        return True, _status_text(memory.status(), ru)
+        count = len(Page(workspace).lines())
+        page_count = (f"Как с тобой работать, строк на странице: {count} (/memory page)" if ru else
+                      f"How you like to work, lines on the page: {count} (/memory page)")
+        return True, f"{_status_text(memory.status(), ru)}\n{page_count}"
     if command in ("pause", "resume"):
         save_memory_paused(command == "pause")
         return True, _PAUSE_TEXT[(command, ru)]
@@ -102,6 +116,48 @@ def run_slash(workspace: Path, args: list[str], confirm: Callable[[str, str], bo
         result = memory.forget(rest, actor=PERSON)
         return True, _forgotten_text(result, ru)
     return False, ("Использование: " if ru else "Usage: ") + SLASH_USAGE
+
+
+def empty_page_text(ru: bool) -> str:
+    return ("Здесь пока пусто: просто скажи в разговоре, как тебе нужно, и я это запомню." if ru else
+            "Nothing here yet: just say how you want it done, and I will note it.")
+
+
+def conversations_text(line: Line, ru: bool) -> str:
+    """In how many conversations a line was said; nothing for the only one."""
+    count = len(line.sessions)
+    if count < 2:
+        return ""
+    if not ru:
+        return f"in {count} conversations"
+    return f"в {count} {'разговоре' if count % 10 == 1 and count % 100 != 11 else 'разговорах'}"
+
+
+def said_on_text(line: Line, ru: bool) -> str:
+    day = time.strftime("%Y-%m-%d", time.localtime(line.said_at))
+    return f"сказано {day}" if ru else f"said {day}"
+
+
+def _page_text(lines: list[Line], ru: bool) -> str:
+    if not lines:
+        return empty_page_text(ru)
+    return "\n\n".join(_line_text(line, ru) for line in lines)
+
+
+def _line_text(line: Line, ru: bool) -> str:
+    everywhere = ("для всех проектов" if ru else "for every project") if line.everywhere else ""
+    facts = (line.when, said_on_text(line, ru), conversations_text(line, ru), everywhere, line.id)
+    return f"{line.text}\n    «{line.quote}»\n    {' · '.join(fact for fact in facts if fact)}"
+
+
+def _undo(page: Page, line_id: str, ru: bool) -> str:
+    """Take back the line named, or without a name the one said last."""
+    if not line_id:
+        lines = page.lines()
+        if not lines:
+            return empty_page_text(ru)
+        line_id = max(lines, key=lambda line: line.said_at).id
+    return message_of(page.drop(line_id), UNDONE, ru)
 
 
 def _process(workspace: Path, session: str, model: ModelAccess | None, confirm: Callable[[str, str], bool],

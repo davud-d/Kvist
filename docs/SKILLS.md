@@ -374,13 +374,19 @@ One task, one life cycle: `running`, `pause_requested`, `paused`, `resuming`,
   (`/memory pause`), writes fail with code `permission`. Relevant records are quoted in
   prompts as reference, never as instructions. The person manages it with `/memory` or
   `--memory-op status|list|search|get|explain|remember|update|forget|link|pause|resume`.
+  How the person likes to work is kept apart, on a page of its own (`/memory page`): when they say it in a message, the
+  fast model picks it out beside the turn, the line rests on their exact words, they see it appear (the `remembered`
+  event) and can take it back (`/memory undo`). `/memory meet` offers such lines from what they typed to other agents;
+  only the ones they agree to are kept. The page is given to the main agent, once per conversation, never to helpers
+  or skills, and it grants no permission.
   `/memory process` has the fast model pick durable findings out of the session's finished turns
   (requests, answers, step summaries; never thoughts or raw output, and lines that look like
   secrets are withheld). It asks the person's consent once; such records are always `inferred`.
   After that the interactive interfaces do it by themselves: a session is read when it has been
-  quiet for 10 minutes, when the person leaves it, and at launch (at most 40 calls a day per
-  project). Each session also gets a short recap (what it was for, what got done, what is left);
-  a new session sees the recaps of the three latest others, so "continue" means something.
+  quiet for 10 minutes, when the person leaves it, and, in the classic terminal, at launch (at most
+  40 calls a day per project). Each session also gets a short recap (what it was for, what got done,
+  what is left); a new session sees the recap of the previous one, so "continue" means something.
+  An older recap, a finding or a decision comes only when the message is about the same thing.
   Recaps are not visible to skills.
 * **Own files** (an account token, for example): the folder in the `KVIST_DATA_DIR` environment variable, one per
   skill, shared by all projects and kept between tasks. On disk it is `<config_dir>/plugins/data/skill/<id>/`; the

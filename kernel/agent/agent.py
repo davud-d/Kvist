@@ -995,12 +995,13 @@ class LocalAgent:
             return
         self._listener.hear(Heard(words, self.current_session, before))
 
-    def undo_remembered(self, line_id: str) -> None:
-        self._listener.undo(line_id)
+    def undo_remembered(self, line_id: str = "") -> Line | None:
+        """Take back a line of the person's page, without an id the one said last; None when there is none."""
+        return self._listener.undo(line_id)
 
-    def _tell_remembered(self, line: Line, state: str) -> None:
+    def _tell_remembered(self, line: Line, state: str, replaces: str) -> None:
         message = message_of(line, state, self._state.response_language == "ru")
-        self._ui.print_remembered(line.id, state, line.text, line.quote, line.everywhere, message)
+        self._ui.print_remembered(line.id, state, line.text, line.quote, line.everywhere, message, replaces)
 
     def _last_answer(self) -> str:
         history = getattr(self, "_session_history", None) or []

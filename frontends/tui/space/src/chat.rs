@@ -14,7 +14,7 @@ use crate::glyphs::glyphs;
 use crate::markdown::{self, wrap};
 use crate::palette::Palette;
 use crate::sidebar::fit;
-use crate::state::{Agent, HelperState, Item, Run, Session, Tone, Tool, titlecase};
+use crate::state::{Agent, HelperState, Item, Run, Session, Tone, Tool, Undo, titlecase};
 use crate::strings::{self, strings};
 use crate::typing::heading;
 
@@ -93,6 +93,7 @@ pub fn layout_with(session: &Session, width: u16, block_width: u16, palette: &Pa
             Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
             Item::Compaction(block) => crate::compaction::rows(&mut rows, index, block, width, palette, session.reads_context),
             Item::Aside { text, .. } => aside(&mut rows, text, width, palette),
+            Item::Remembered { message, undo, .. } => remembered(&mut rows, index, message, *undo, width, palette),
         }
         previous = Some(item);
     }
@@ -210,6 +211,49 @@ pub(crate) fn note(rows: &mut Vec<Row>, text: &str, tone: Tone, width: u16, pale
     let pad = " ".repeat(prefix.width());
     let lines = wrap(&[(text.to_string(), style)], usize::from(width), &[(prefix, style)], &[(pad, style)]);
     rows.extend(lines.into_iter().map(Row::plain));
+}
+
+/// "✓ noted: …  undo". Grey is for what can be pressed, so the line itself is white and only the word is grey;
+/// the row that holds the word names the item, and `view.rs` makes the word alone clickable.
+fn remembered(rows: &mut Vec<Row>, index: usize, message: &str, undo: Undo, width: u16, palette: &Palette) {
+    let text = Style::default().fg(palette.white);
+    let mark = (format!("{} ", glyphs().done), text);
+    let mut lines = wrap(&[(message.to_string(), text)], usize::from(width), &[mark], &[("  ".to_string(), text)]);
+    let color = match undo {
+        Undo::Offered => palette.gray,
+        Undo::Asked => palette.faint,
+        Undo::Closed => {
+            rows.extend(lines.into_iter().map(Row::plain));
+            return;
+        }
+    };
+    append_word(&mut lines, Span::styled(strings().undo, Style::default().fg(color)), usize::from(width), text);
+    let last = lines.len() - 1;
+    let target = (undo == Undo::Offered).then_some(index);
+    rows.extend(lines.into_iter().enumerate().map(|(n, line)| Row { target: target.filter(|_| n == last), ..Row::plain(line) }));
+}
+
+/// Puts `word` two cells after the text. Where it does not fit, the text's last word goes down with it, so
+/// that the word never stands cut off from what it takes back.
+fn append_word(lines: &mut Vec<Line<'static>>, word: Span<'static>, width: usize, style: Style) {
+    let two = Span::styled("  ", style);
+    let tail = two.width() + word.width();
+    let Some(last) = lines.last_mut() else { return };
+    if line_width(last) + tail <= width {
+        last.spans.extend([two, word]);
+        return;
+    }
+    let mut next = vec![two.clone()];
+    // Only a whole word, which has a blank before it: one longer than the line was cut into characters.
+    if let [_, .., blank, moved] = last.spans.as_slice()
+        && blank.content.trim().is_empty()
+        && two.width() + moved.width() + tail <= width
+    {
+        next.extend([moved.clone(), two]);
+        last.spans.truncate(last.spans.len() - 2);
+    }
+    next.push(word);
+    lines.push(Line::from(next));
 }
 
 fn thought(rows: &mut Vec<Row>, index: usize, text: &str, seconds: Option<f32>, open: bool, width: u16, palette: &Palette) {
@@ -466,6 +510,92 @@ mod tests {
                 assert_eq!(code.style.fg, Some(palette.inline_code));
                 assert_eq!(code.style.bg, Some(palette.raised));
             }
+        }
+    }
+
+    fn remembered_event(id: &str, state: &str, message: &str) -> serde_json::Value {
+        json!({"type": "remembered", "line_id": id, "state": state, "text": "write full paths", "quote": "full paths", "everywhere": false, "message": message, "later": 1})
+    }
+
+    #[test]
+    fn a_remembered_line_offers_its_word_and_taking_it_back_rewrites_that_very_line() {
+        let palette = Palette::new(Depth::True);
+        let (mut session, now) = (Session::new(), Instant::now());
+        let word = strings().undo;
+        let done = glyphs().done;
+        session.apply(&remembered_event("w_1", "kept", "noted: write full paths"), now, false);
+        session.apply(&json!({"type": "message", "markdown": "Fine."}), now, false);
+        let rows = layout(&session, 60, &palette, now);
+        assert_eq!(text(&rows), [format!("{done} noted: write full paths  {word}"), String::new(), "Fine.".into()]);
+        assert_eq!(rows[0].target, Some(0));
+        let styles: Vec<_> = rows[0].line.spans.iter().map(|s| (s.content.as_ref(), s.style.fg)).collect();
+        assert_eq!(styles.last(), Some(&(word, Some(palette.gray))), "the word is in the grey of what can be pressed");
+        assert!(styles[..styles.len() - 1].iter().all(|(_, fg)| *fg != Some(palette.gray)), "{styles:?}");
+
+        let request = session.ask_undo(0);
+        assert_eq!(request, Some(json!({"type": "undo_remembered", "line_id": "w_1"})));
+        assert_eq!(session.ask_undo(0), None, "asked once while the core has not answered");
+        let waiting = layout(&session, 60, &palette, now);
+        assert_eq!((waiting[0].target, waiting[0].line.spans.last().and_then(|s| s.style.fg)), (None, Some(palette.faint)));
+
+        session.apply(&remembered_event("w_1", "undone", "forgot: write full paths"), now, false);
+        let rows = layout(&session, 60, &palette, now);
+        assert_eq!(text(&rows), [format!("{done} forgot: write full paths"), String::new(), "Fine.".into()]);
+        assert!(rows.iter().all(|row| row.target.is_none()));
+        assert_eq!(session.ask_undo(0), None);
+    }
+
+    #[test]
+    fn a_line_that_was_replaced_offers_no_way_back_and_its_successor_does() {
+        let (mut session, now) = (Session::new(), Instant::now());
+        session.apply(&remembered_event("w_1", "kept", "noted: a"), now, false);
+        session.apply(&json!({"type": "remembered", "line_id": "w_2", "state": "changed", "message": "changed: b", "replaces": "w_1"}), now, false);
+        assert_eq!(session.ask_undo(0), None);
+        assert!(session.ask_undo(1).is_some());
+    }
+
+    #[test]
+    fn a_line_taken_back_that_is_not_on_screen_is_told_plainly() {
+        let palette = Palette::new(Depth::True);
+        let (mut session, now) = (Session::new(), Instant::now());
+        session.apply(&remembered_event("w_1", "changed", "changed: a"), now, false);
+        session.apply(&remembered_event("w_9", "undone", "forgot: b"), now, false);
+        let rows = layout(&session, 60, &palette, now);
+        let done = glyphs().done;
+        assert_eq!(text(&rows), [format!("{done} changed: a  {}", strings().undo), String::new(), format!("{done} forgot: b")]);
+        assert_eq!(rows.iter().map(|row| row.target).collect::<Vec<_>>(), [Some(0), None, None]);
+    }
+
+    #[test]
+    fn an_error_from_the_core_lets_the_word_be_pressed_again() {
+        let (mut session, now) = (Session::new(), Instant::now());
+        session.apply(&remembered_event("w_1", "kept", "noted: a"), now, false);
+        assert!(session.ask_undo(0).is_some());
+        session.apply(&json!({"type": "error", "message": "the memory is busy"}), now, false);
+        assert!(session.ask_undo(0).is_some());
+    }
+
+    #[test]
+    fn in_a_narrow_window_the_word_goes_down_with_the_last_word_of_the_text() {
+        let palette = Palette::new(Depth::True);
+        let now = Instant::now();
+        let (word, done) = (strings().undo, glyphs().done);
+        let mut session = Session::new();
+        session.apply(&remembered_event("w_1", "kept", "noted: write full paths"), now, false);
+        // The column of a 30-cell window: the text fills its line, the word has no room after it.
+        let rows = layout(&session, 26, &palette, now);
+        assert_eq!(text(&rows), [format!("{done} noted: write full"), format!("  paths  {word}")]);
+        assert_eq!(rows.iter().map(|row| row.target).collect::<Vec<_>>(), [None, Some(0)]);
+
+        // A path longer than the column is cut where the line ends; nothing is lost and the word stays at the end.
+        let path = "src/a/very/long/path/that/never/fits/in/one/row.rs";
+        for width in 12..48 {
+            let mut session = Session::new();
+            session.apply(&remembered_event("w_1", "kept", &format!("noted: {path}")), now, false);
+            let rows = layout(&session, width, &palette, now);
+            assert!(rows.iter().all(|row| line_width(&row.line) <= usize::from(width)), "{width}: {:?}", text(&rows));
+            let joined: String = text(&rows).iter().map(|row| row.trim_start()).collect();
+            assert!(joined.contains(path) && joined.ends_with(word), "{width}: {joined}");
         }
     }
 

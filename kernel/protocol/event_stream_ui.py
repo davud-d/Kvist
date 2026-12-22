@@ -412,9 +412,12 @@ class EventStreamUI:
     def print_neighbor_note(self, title: str, run: str, text: str, late: bool) -> None:
         self._channel.emit(NeighborNoteEvent(redact_text(title), run, redact_text(text), late))
 
-    def print_remembered(self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str) -> None:
+    def print_remembered(
+        self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str, replaces: str = ""
+    ) -> None:
         self._channel.emit(
-            RememberedEvent(line_id, state, redact_text(text), redact_text(quote), everywhere, redact_text(message))
+            RememberedEvent(line_id, state, redact_text(text), redact_text(quote), everywhere, redact_text(message),
+                            replaces)
         )
 
     def _flush_output(self) -> None:

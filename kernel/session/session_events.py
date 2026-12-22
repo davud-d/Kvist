@@ -945,9 +945,11 @@ class JournalingUI:
         self._events.print_neighbor_note(title, run, text, late)
         self._forward("print_neighbor_note", title, run, text, late)
 
-    def print_remembered(self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str) -> None:
-        self._events.print_remembered(line_id, state, text, quote, everywhere, message)
-        self._forward("print_remembered", line_id, state, text, quote, everywhere, message)
+    def print_remembered(
+        self, line_id: str, state: str, text: str, quote: str, everywhere: bool, message: str, replaces: str = ""
+    ) -> None:
+        self._events.print_remembered(line_id, state, text, quote, everywhere, message, replaces)
+        self._forward("print_remembered", line_id, state, text, quote, everywhere, message, replaces)
 
     def print_usage(self, usage: dict) -> None:
         self._events.print_usage(usage)

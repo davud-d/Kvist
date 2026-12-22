@@ -50,7 +50,7 @@ MAX_CALLS_PER_RUN = 4
 MAX_CANDIDATES = 10
 _KNOWN_RECORDS = 15
 _EXTRACTED_KINDS = ("project_fact", "decision")
-_WITHHELD = "[a line was withheld: it looked like a secret or personal data]"
+WITHHELD = "[a line was withheld: it looked like a secret or personal data]"
 _FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 _CANDIDATE_REF_RE = re.compile(r"^c\d+$")
 _KEY_BLOCK_RE = re.compile(r"-----BEGIN [^-\n]*(?:PRIVATE KEY|KEY BLOCK)-----.*?(?:-----END [^-\n]*-----|\Z)",
@@ -150,7 +150,7 @@ def collect(store: MemoryStore, session: str, after_seq: int) -> tuple[list[Even
         if text:
             event = entry["event"]
             tool_ok = event["type"] == "action_result" and event.get("ok") is True
-            events.append(Event(entry["seq"], event["type"], _filtered(text), tool_ok))
+            events.append(Event(entry["seq"], event["type"], without_private_lines(text), tool_ok))
     return events, boundary
 
 
@@ -385,21 +385,21 @@ def _event_text(event: dict[str, Any]) -> str:
     return ""
 
 
-def _filtered(text: str) -> str:
+def without_private_lines(text: str) -> str:
     """Withhold every line the privacy gate refuses; the rest reaches the model as written.
 
     A key block goes first and whole: line by line, its BEGIN line alone looks like
     nothing and its base64 lines pass, so a multi-line key would leak piece by piece.
     A block cut off before its END line is withheld to the end of the text.
     """
-    text = _KEY_BLOCK_RE.sub(_WITHHELD, text)
+    text = _KEY_BLOCK_RE.sub(WITHHELD, text)
     lines = []
     for line in text.splitlines():
         try:
             privacy.check_text(line, "line")
         except MemoryPrivacyError:
-            if not lines or lines[-1] != _WITHHELD:
-                lines.append(_WITHHELD)
+            if not lines or lines[-1] != WITHHELD:
+                lines.append(WITHHELD)
             continue
         lines.append(line)
     return "\n".join(lines)

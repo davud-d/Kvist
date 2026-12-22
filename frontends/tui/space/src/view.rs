@@ -32,6 +32,8 @@ use crate::typing::{self, Typewriter};
 pub enum Hit {
     /// Open or close a conversation item.
     Item(usize),
+    /// Take back the remembered line at this conversation item: its word only.
+    Undo(usize),
     /// Show a file's changes.
     File(usize),
     /// Open the text the context holds after the compaction at this conversation item.
@@ -62,6 +64,12 @@ pub enum Hit {
 }
 
 pub type Hits = Vec<(Rect, Hit)>;
+
+/// What is drawn over the conversation hides its words, and a press on the overlay must not take a
+/// remembered line back through it.
+fn cover(hits: &mut Hits, area: Rect) {
+    hits.retain(|(rect, hit)| !(matches!(hit, Hit::Undo(_)) && rect.intersects(area)));
+}
 
 /// Text at (`x`, `y`), at most `width` cells.
 pub fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, width: usize, style: Style) {
@@ -457,8 +465,14 @@ impl App {
             }
             put_line(buf, x, y, &line, limit);
             if let Some(target) = row.target {
-                let hit = if row.context { Hit::Context(target) } else { Hit::Item(target) };
-                self.hits.push((Rect::new(area.x, y, area.width, 1), hit));
+                if matches!(session.items.get(target), Some(Item::Remembered { .. })) {
+                    let word = line.spans.last().map_or(0, |span| span.width()) as u16;
+                    let start = x + (line_width(&line) as u16).saturating_sub(word);
+                    self.hits.push((Rect::new(start, y, word, 1).intersection(area), Hit::Undo(target)));
+                } else {
+                    let hit = if row.context { Hit::Context(target) } else { Hit::Item(target) };
+                    self.hits.push((Rect::new(area.x, y, area.width, 1), hit));
+                }
             }
             if let Some(index) = row.block
                 && self.helpers.as_ref().and_then(|h| h.child.as_ref()).is_none()
@@ -700,6 +714,7 @@ impl App {
         let y = if below { input.bottom() } else { input.y.saturating_sub(height) };
         let area = Rect::new(input.x, y, input.width, height);
         let russian = strings().russian;
+        cover(&mut self.hits, area);
         fill(buf, area, Style::default().bg(p.black));
         frame_box(buf, area, Style::default().fg(p.gray).bg(p.black));
         let name_width = slash::name_width().min(24) + 1;
@@ -883,13 +898,14 @@ impl App {
     }
 
     /// The core's notices, top right of the conversation (left of the side panel), newest on top.
-    fn toasts(&self, buf: &mut Buffer, main: Rect, now: Instant) {
+    fn toasts(&mut self, buf: &mut Buffer, main: Rect, now: Instant) {
         let p = self.palette;
         let width = main.width.saturating_sub(4).min(44);
         if width < 12 {
             return;
         }
         let mut y = main.y + 1;
+        let mut covered = Vec::new();
         for toast in self.live_toasts(now).iter().rev().take(4) {
             let style = Style::default().fg(if toast.error { p.red } else { p.white });
             let lines = wrap(&[(toast.text.clone(), style)], usize::from(width - 4), &[], &[]);
@@ -898,6 +914,7 @@ impl App {
             if area.bottom() > main.bottom() {
                 break;
             }
+            covered.push(area);
             fill(buf, area, Style::default().bg(p.black));
             frame_box(buf, area, Style::default().fg(if toast.error { p.red } else { p.gray }).bg(p.black));
             for (n, line) in lines.iter().enumerate() {
@@ -905,12 +922,16 @@ impl App {
             }
             y = area.bottom();
         }
+        for area in covered {
+            cover(&mut self.hits, area);
+        }
     }
 
     fn viewer_overlay(&mut self, buf: &mut Buffer, main: Rect) {
         let p = self.palette;
         let Some(viewer) = self.viewer.as_mut() else { return };
         let area = Rect::new(main.x + 2, main.y + 1, main.width.saturating_sub(4), main.height.saturating_sub(2));
+        cover(&mut self.hits, area);
         fill(buf, area, Style::default().bg(p.black));
         frame_box(buf, area, Style::default().fg(p.white).bg(p.black));
         let inner = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(3));

@@ -40,7 +40,7 @@ class _Model:
 
 def _listener(tmp_path, model) -> tuple[Listener, list, list]:
     told, debug = [], []
-    return Listener(tmp_path, model, lambda line, state: told.append((state, line.text)), debug.append), told, debug
+    return Listener(tmp_path, model, lambda line, state, replaces: told.append((state, line.text)), debug.append), told, debug
 
 
 def _read(listener, words=MESSAGE, session="chat-1"):
@@ -104,6 +104,26 @@ def test_a_line_is_changed_or_taken_back_by_what_they_say_later(tmp_path):
     assert told == [("changed", "не коммить, пока он не посмотрит")]
     assert told_back == [("undone", "не коммить, пока он не посмотрит")]
     assert Page(tmp_path).lines() == []
+
+
+def test_a_changed_line_names_the_one_it_stands_for(tmp_path):
+    _outcome, old = Page(tmp_path).keep(Said("rule", "коммить в конце", "в конце делай коммит"), origin="told")
+    replaced = []
+    row = _row(text="не коммить сам", quote="не коммить больше сам", where="project", replaces=old.id)
+    Listener(tmp_path, _Model(row), lambda _line, _state, replaces: replaced.append(replaces), str).read(
+        Heard("не коммить больше сам", "chat-1"))
+
+    assert replaced == [old.id]
+
+
+def test_undo_without_a_name_takes_back_what_was_said_last(tmp_path):
+    page = Page(tmp_path)
+    page.keep(Said("rule", "отвечай коротко", "а если коротко"), origin="told", at=1.0)
+    page.keep(Said("rule", "пиши путь", "путь целиком"), origin="told", at=2.0)
+    listener, told, _debug = _listener(tmp_path, _Model())
+
+    assert listener.undo().text == "пиши путь" and told == [("undone", "пиши путь")]
+    assert listener.undo().text == "отвечай коротко" and listener.undo() is None
 
 
 def test_an_id_that_is_not_on_the_page_is_ignored(tmp_path):

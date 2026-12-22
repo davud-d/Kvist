@@ -51,7 +51,7 @@ class Heard:
 
 
 class Listener:
-    def __init__(self, workspace: Path, model: Callable[[], ModelAccess], tell: Callable[[Line, str], None],
+    def __init__(self, workspace: Path, model: Callable[[], ModelAccess], tell: Callable[[Line, str, str], None],
                  debug: Callable[[str], None]) -> None:
         self._page = Page(workspace)
         self._model = model
@@ -68,7 +68,7 @@ class Listener:
 
     def read(self, heard: Heard) -> None:
         """One reading, synchronously: what the thread does."""
-        words = _own_words(heard.words)
+        words = own_words(heard.words)
         with self._reading:
             try:
                 known = self._page.lines()
@@ -79,9 +79,15 @@ class Listener:
                 # Said again it is heard again; a turn never fails because of it.
                 self._debug(f"[memory] a message was not read for the page: {error}")
 
-    def undo(self, line_id: str) -> Line:
+    def undo(self, line_id: str = "") -> Line | None:
+        """Take a line back, without an id the one said last; None when the page is empty."""
+        if not line_id:
+            newest = max(self._page.lines(), key=lambda line: line.said_at, default=None)
+            if newest is None:
+                return None
+            line_id = newest.id
         line = self._page.drop(line_id)
-        self._tell(line, UNDONE)
+        self._tell(line, UNDONE, "")
         return line
 
     def _keep(self, said: Said, session: str) -> None:
@@ -94,7 +100,7 @@ class Listener:
             self._debug(f"[memory] a line was not kept: {error}")
             return
         if line is not None and outcome not in (AGAIN, GONE):
-            self._tell(line, CHANGED if outcome == CHANGED else KEPT)
+            self._tell(line, CHANGED if outcome == CHANGED else KEPT, said.replaces)
 
 
 # state -> (Russian, English); Kvist speaks of herself in the feminine and in small letters.
@@ -141,14 +147,14 @@ def _proposal(row: Any, words: str, ids: set[str]) -> Said | None:
     text = fields.get("text", "")
     if not text and not replaces:
         return None
-    if fields.get("kind") not in KINDS or not _said_so(fields.get("quote", ""), words):
+    if fields.get("kind") not in KINDS or not said_so(fields.get("quote", ""), words):
         return None
     return Said(kind=fields["kind"], text=text, quote=fields["quote"], when=fields.get("when", ""),
                 everywhere=fields.get("where") == "everywhere", replaces=replaces,
                 same_as=fields.get("same_as", "") if fields.get("same_as") in ids else "")
 
 
-def _said_so(quote: str, words: str) -> bool:
+def said_so(quote: str, words: str) -> bool:
     """Whether the quote stands in the message word for word; case, spacing and punctuation may differ."""
     wanted = _plain(quote)
     return len(wanted.split()) >= 2 and f" {wanted} " in f" {_plain(words)} "
@@ -158,7 +164,8 @@ def _plain(text: str) -> str:
     return " ".join(_WORD_RE.findall(text.casefold().replace("ё", "е")))
 
 
-def _own_words(message: str) -> str:
+def own_words(message: str) -> str:
+    """A long message cut to its two ends, where the person's own words stand around what they pasted."""
     if len(message) <= _LONG_MESSAGE:
         return message
     return f"{message[:_KEPT_ENDS]}\n[... the middle of a long message is left out ...]\n{message[-_KEPT_ENDS:]}"

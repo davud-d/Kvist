@@ -5,6 +5,10 @@ It is built from the ``choose_option`` / ``prompt_text`` dialogs every frontend
 already renders, so the classic terminal and every ``stdio`` frontend get it
 without a screen of their own. The person is the actor of every change made
 here, exactly as with the text commands of ``commands.py``.
+
+The page of how they work comes first: it is what every conversation is told.
+Not every frontend draws a choice's ``help_text``, so what a person needs in
+order to decide about a line stands in the title and the options themselves.
 """
 from __future__ import annotations
 
@@ -23,13 +27,18 @@ from kernel.memory.commands import (
     _set_processing,
     _source_text,
     _status_text,
+    conversations_text,
+    empty_page_text,
     explain_text,
+    said_on_text,
 )
-from kernel.memory.errors import MemoryStoreError
+from kernel.memory.errors import MemoryPrivacyError, MemoryStoreError, MemoryValidationError
 from kernel.memory.extractor import ModelAccess
+from kernel.memory.page import CHANGED, Line, Page
 from kernel.memory.schema import KINDS, RECORD_KINDS
 from kernel.memory.service import MemoryService
 from kernel.memory.store import PERSON
+from kernel.memory.told import UNDONE, message_of
 
 _LIST_LIMIT = 2000
 _CARD_ITEMS = 3
@@ -120,7 +129,13 @@ class MemoryDialog:
 
     def _main_options(self, status: dict[str, Any]) -> list[dict[str, str]]:
         records = self._all_records()
-        options = []
+        options = [
+            {"value": "page", "label": f"{self._page_title()} ({len(Page(self.workspace).lines())})",
+             "description": _pick(self.ru, "что ты просишь делать всегда", "what you ask to be done every time")},
+            {"value": "meet", "label": _pick(self.ru, "Познакомиться…", "Get to know me…"),
+             "description": _pick(self.ru, "прочитать, что ты писал другим агентам",
+                                  "read what you typed to other agents")},
+        ]
         for name, (matches, title_ru, title_en, desc_ru, desc_en) in _FILTERS.items():
             count = sum(1 for record in records if matches(record))
             options.append({"value": name, "label": f"{_pick(self.ru, title_ru, title_en)} ({count})",
@@ -149,6 +164,12 @@ class MemoryDialog:
         return options
 
     def _main_action(self, choice: str, status: dict[str, Any]) -> tuple[str, str]:
+        if choice == "page":
+            return self._page_lines()
+        if choice == "meet":
+            from kernel.memory.meet import run_dialog as get_acquainted
+
+            return "", get_acquainted(self.workspace, self.ui, self.confirm, self.ru, model=self.model)
         if choice in _FILTERS:
             matches = _FILTERS[choice][0]
             title = _pick(self.ru, _FILTERS[choice][1], _FILTERS[choice][2])
@@ -168,6 +189,66 @@ class MemoryDialog:
 
     def _all_records(self) -> list[dict[str, Any]]:
         return self.memory.search("", kinds=RECORD_KINDS, include_inactive=True, limit=_LIST_LIMIT)
+
+    # --- how the person works -------------------------------------------
+
+    def _page_title(self) -> str:
+        return _pick(self.ru, "Как с тобой работать", "How you like to work")
+
+    def _page_lines(self) -> tuple[str, str]:
+        page = Page(self.workspace)
+        notice = ""
+        while True:
+            lines = page.lines()
+            if not lines:
+                # Printed rather than shown in a list: an empty list has no place every frontend draws.
+                return (notice, "") if notice else ("", empty_page_text(self.ru))
+            picked = self.ui.choose_option(
+                f"{self._page_title()} ({len(lines)})",
+                [self._page_row(line) for line in lines],
+                help_text=_join(notice, _pick(self.ru, "Enter — открыть строку, Esc — назад",
+                                              "Enter — open a line, Esc — back")),
+            )
+            if picked is None:
+                return "", ""
+            notice, final = self._line_card(page, picked)
+            if final:
+                return notice, final
+
+    def _page_row(self, line: Line) -> dict[str, str]:
+        parts = (f"«{line.quote}»", conversations_text(line, self.ru))
+        return {"value": line.id, "label": line.text, "description": " · ".join(part for part in parts if part)}
+
+    def _line_card(self, page: Page, line_id: str) -> tuple[str, str]:
+        line = page.find(line_id)
+        when_said = (said_on_text(line, self.ru), conversations_text(line, self.ru))
+        place = (_pick(self.ru, "для всех проектов", "for every project") if line.everywhere else
+                 _pick(self.ru, "только этот проект", "this project only"))
+        where_it_holds = (place, line.when)
+        action = self.ui.choose_option(line.text, [
+            {"value": "edit", "label": _pick(self.ru, "Изменить…", "Edit…"),
+             "description": _pick(self.ru, f"твои слова: «{line.quote}»", f"your words: «{line.quote}»")},
+            {"value": "drop", "label": _pick(self.ru, "Убрать", "Remove"),
+             "description": " · ".join(part for part in when_said if part)},
+            {"value": "back", "label": _pick(self.ru, "Назад", "Back"),
+             "description": " · ".join(part for part in where_it_holds if part)},
+        ])
+        if action == "edit":
+            return self._reword(page, line)
+        if action == "drop":
+            return message_of(page.drop(line.id), UNDONE, self.ru), ""
+        return "", ""
+
+    def _reword(self, page: Page, line: Line) -> tuple[str, str]:
+        text = self.ui.prompt_text(_pick(self.ru, "Как это записать?", "How should it read?"), current_value=line.text)
+        if text is None or not text.strip() or text.strip() == line.text:
+            return "", ""
+        try:
+            changed = page.edit(line.id, text)
+        except (MemoryPrivacyError, MemoryValidationError) as error:
+            # Printed: a refused wording must not pass in silence where help_text is not drawn.
+            return "", str(error)
+        return message_of(changed, CHANGED, self.ru), ""
 
     # --- lists ----------------------------------------------------------
 

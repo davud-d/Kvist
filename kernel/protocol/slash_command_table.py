@@ -180,6 +180,8 @@ def slash_commands_context() -> str:
         "devops, chat and universal. Known portable argument forms are "
         "/verbose true|false, /strime true|false (custom providers only), "
         "/headers set <Name> <value> (value {session} = this conversation's id), /headers remove <Name>, /headers clear, "
+        "/memory page (how the person likes to work, in their words), /memory undo (take back the line noted last), "
+        "/memory meet (offer lines from what they typed to other agents; asks first), "
         "/memory status|pause|resume, /memory inspect <words>, /memory why <id>, /memory forget <id>, "
         "/memory remember <text> (this project), /memory remember-global <text> (every project), "
         "/memory process (pick what is worth keeping from this session; asks consent once), "

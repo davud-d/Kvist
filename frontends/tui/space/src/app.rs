@@ -701,7 +701,8 @@ impl App {
         if !self.input_area.is_some_and(|area| area.contains(Position { x, y })) {
             self.input.unselect();
         }
-        if let Some(hit) = hit.filter(|h| !matches!(h, Hit::Item(_))) {
+        // What lies in the conversation acts on release, so a drag that starts on it selects text instead.
+        if let Some(hit) = hit.filter(|h| !matches!(h, Hit::Item(_) | Hit::Undo(_))) {
             return self.click(hit, now);
         }
         // A dialog is modal: a click off its buttons neither selects nor opens anything behind it.
@@ -855,6 +856,7 @@ impl App {
     pub(crate) fn click(&mut self, hit: Hit, now: Instant) {
         match hit {
             Hit::Item(index) => self.toggle(index, now),
+            Hit::Undo(index) => self.undo_remembered(index, now),
             Hit::Context(index) => self.open_context(index, now),
             Hit::Helper(row) => self.open_listed(row, now),
             Hit::Helpers => self.toggle_helpers(),
@@ -924,6 +926,12 @@ impl App {
         match helper {
             Some(name) => self.open_helper(&name, now),
             None => session.revision += 1,
+        }
+    }
+
+    fn undo_remembered(&mut self, index: usize, now: Instant) {
+        if let Some(request) = helpers::shown_mut(&mut self.session, &mut self.helpers).ask_undo(index) {
+            self.send(&request, now);
         }
     }
 
@@ -1831,6 +1839,83 @@ mod tests {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(terminal.backend().buffer()[(row.x + 1, row.y)].bg, app.palette.hover);
         assert_ne!(terminal.backend().buffer()[(row.x + 1, row.y + 1)].bg, app.palette.hover, "only the item under the pointer");
+    }
+
+    fn remembering_app() -> App {
+        let mut app = app();
+        let now = Instant::now();
+        app.on_core(&json!({"type": "user", "text": "write full paths"}), now);
+        app.on_core(&json!({"type": "remembered", "line_id": "w_1", "state": "kept", "message": "noted: write full paths"}), now);
+        app
+    }
+
+    fn screen(terminal: &Terminal<ratatui::backend::TestBackend>, row: Rect) -> String {
+        (row.left()..row.right()).map(|x| terminal.backend().buffer()[(x, row.y)].symbol()).collect()
+    }
+
+    #[test]
+    fn a_click_on_the_word_asks_once_to_take_the_remembered_line_back() {
+        let now = Instant::now();
+        let mut app = remembering_app();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(30, 20)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let word = hit_of(&app, Hit::Undo(1)).expect("the word can be clicked");
+        assert_eq!(screen(&terminal, word), strings().undo);
+        assert!(app.hit_at(word.x - 3, word.y).is_none(), "the text beside the word takes no click");
+
+        app.on_mouse(MouseEvent { kind: MouseEventKind::Moved, column: word.x, row: word.y, modifiers: KeyModifiers::NONE }, now);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(word.x, word.y)].bg, app.palette.hover);
+
+        // No core runs here, so a request that is sent shows as the notice that it is gone.
+        app.mouse_down(word.x, word.y, now);
+        assert!(app.toasts.is_empty(), "a press alone may become a selection");
+        app.mouse_up(word.x, word.y, now);
+        assert_eq!(app.toasts.len(), 1);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(hit_of(&app, Hit::Undo(1)).is_none(), "nothing to press while waiting");
+        app.mouse_down(word.x, word.y, now + MULTI_CLICK);
+        app.mouse_up(word.x, word.y, now + MULTI_CLICK);
+        assert_eq!(app.toasts.len(), 1, "not asked twice");
+    }
+
+    #[test]
+    fn an_overlay_over_the_word_takes_its_click_away() {
+        let mut app = remembering_app();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(hit_of(&app, Hit::Undo(1)).is_some());
+        app.viewer = Some(Viewer::new("report".into(), "a line".into()));
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(hit_of(&app, Hit::Undo(1)).is_none());
+    }
+
+    #[test]
+    fn a_stored_session_draws_the_remembered_line_as_the_live_one_did() {
+        let events = vec![
+            json!({"type": "user", "text": "write full paths"}),
+            json!({"type": "remembered", "line_id": "w_1", "state": "kept", "message": "noted: write full paths"}),
+            json!({"type": "remembered", "line_id": "w_2", "state": "kept", "message": "noted: ask first"}),
+            json!({"type": "turn_end"}),
+            json!({"type": "remembered", "line_id": "w_1", "state": "undone", "message": "forgot: write full paths"}),
+        ];
+        let drawn = |app: &mut App| {
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(30, 30)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let chat = app.chat_area.expect("the conversation is drawn");
+            (chat.top()..chat.bottom()).map(|y| screen(&terminal, Rect::new(chat.x, y, chat.width, 1))).collect::<Vec<_>>()
+        };
+        let mut live = app();
+        for event in &events {
+            live.on_core(event, Instant::now());
+        }
+        let mut stored = app();
+        stored.replay(History { events, has_more: false }, Instant::now());
+        let shown = drawn(&mut live);
+        assert_eq!(drawn(&mut stored), shown);
+        let text = shown.join(" ");
+        assert!(text.contains("forgot:") && text.contains("ask first"), "{shown:?}");
+        assert_eq!(text.matches(strings().undo).count(), 1, "{shown:?}");
     }
 
     #[test]

@@ -1179,7 +1179,8 @@ class RememberedEvent:
 
     ``state``: ``kept``, ``changed`` (it replaced an earlier line) or ``undone``. ``message`` is the whole thing to
     show, in the person's language; ``quote`` is their own words it rests on. Untrusted plain text. The line can be
-    taken back with ``{"type": "undo_remembered", "line_id"}``, during a turn too.
+    taken back with ``{"type": "undo_remembered", "line_id"}``, during a turn too. ``replaces`` is the id of the
+    line a ``changed`` one stands for: that one is gone.
     """
 
     line_id: str
@@ -1188,11 +1189,12 @@ class RememberedEvent:
     quote: str
     everywhere: bool
     message: str
+    replaces: str = ""
     type: ClassVar[str] = "remembered"
 
     def to_dict(self) -> dict:
         return {"type": self.type, "line_id": self.line_id, "state": self.state, "text": self.text,
-                "quote": self.quote, "everywhere": self.everywhere, "message": self.message}
+                "quote": self.quote, "everywhere": self.everywhere, "message": self.message, "replaces": self.replaces}
 
 
 @dataclass(slots=True)
