@@ -2,6 +2,31 @@
 
 [Русская версия](CONTRIBUTING.ru.md)
 
+Bug reports, fixes, documentation, translations and plugins are all welcome. You do not have to know the whole code.
+
+## Where to start
+
+- **Something is broken.** Open an [issue](https://github.com/davud-d/Kvist/issues): what you did, what you expected, what
+  happened, and the output of `/doctor`. Check that it holds no keys or private paths.
+- **A small fix.** Send a pull request right away.
+- **A new feature or a change in behaviour.** Open an issue first, so that nobody's work is wasted.
+- **Your own command or tool.** It may not need the core at all: see [plugins](docs/PLUGINS.md) and
+  [skills](docs/SKILLS.md).
+
+[How Kvist works](docs/architecture.md) explains the parts in ten minutes and says where to look.
+
+## Your first pull request
+
+1. Fork the repository and make a branch from `experimental`.
+2. Set up the environment (below) and see the quick tests pass.
+3. Write a test that fails, then the fix that makes it pass.
+4. Run the tests of what you touched, for example `.venv/bin/python -m pytest kernel/tests/test_executor.py`, and ruff.
+5. Open the pull request into `experimental` and say why the change is needed. CI runs the full set on Linux, Windows
+   and macOS.
+
+You may use AI tools; Kvist itself is written with one. You answer for the result: read it, test it, and be ready to
+explain it.
+
 ## Development environment
 
 You need Python 3.11 or newer.
@@ -16,7 +41,8 @@ python3 -m venv .venv
 
 On Windows use `py -m venv .venv` and `.venv\Scripts\python.exe`. The frontends
 need Node.js (and Bun for the OpenCode one); each has its own README with build
-steps. The layout of the repository is in [`CLAUDE.md`](CLAUDE.md).
+steps. The layout of the repository, the
+commands for every part and the known traps are in [`CLAUDE.md`](CLAUDE.md).
 
 ## Checks
 

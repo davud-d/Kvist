@@ -25,7 +25,7 @@ Kvist is a supervised tool, not a security boundary (see the
 - a secret (API key, token) reaching a log, a session file or a request to a
   service other than the one it belongs to;
 - an unintended outgoing request, compared with the table in
-  [What leaves your machine](README.md#what-leaves-your-machine).
+  [What leaves your machine](docs/privacy.md).
 
 On Windows and on Linux without Bubblewrap there is no network boundary for
 commands; Kvist says so at start and in every approval, so that is documented
