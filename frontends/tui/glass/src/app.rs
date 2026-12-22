@@ -484,6 +484,10 @@ impl App {
         self.sync_strip(now);
         self.poll_feed(now, pictures);
         self.session.tick(now);
+        // Whatever put text there (a request, a session opened again, a long reply), it gets the whole height.
+        if !self.session.items.is_empty() {
+            self.input_pos.go(1.0, now, 540, Ease::Burst);
+        }
         if matches!(self.phase, Phase::Splash) && self.splash_over(now, pictures) {
             self.phase = Phase::Main { since: now };
             self.input_rise.go(1.0, now, 600, Ease::Burst);
@@ -1109,18 +1113,15 @@ impl App {
             self.take_models(effects.get("models"));
         }
         let message = event.get("message").and_then(Value::as_str).unwrap_or("");
-        let mut text = core::localized(message, strings::russian());
-        let warnings: Vec<&str> = effects
-            .and_then(|e| e.get("warnings"))
-            .and_then(Value::as_array)
-            .map(|w| w.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        if let Some(first) = warnings.first() {
-            text = format!("{text} {first}");
-        }
+        let warning = effects.and_then(|e| e.get("warnings")).and_then(|w| w.get(0)).and_then(Value::as_str).unwrap_or("");
+        let parts: Vec<String> = [message, warning]
+            .iter()
+            .map(|part| core::localized(part, strings::russian()).trim_end().to_string())
+            .filter(|part| !part.trim().is_empty())
+            .collect();
+        let text = parts.join(" ");
         if text.trim().contains('\n') || text.chars().count() > TOAST_CHARS {
-            // Fenced, so a diff or a table keeps its lines instead of being read as Markdown.
-            return self.session.note(format!("````text\n{}\n````", text.trim_end()));
+            return self.session.note(parts.iter().map(|part| reply_block(part)).collect::<Vec<_>>().join("\n\n"));
         }
         self.notify(text, !ok, now);
     }
@@ -2533,6 +2534,22 @@ fn contains(rect: Rect, (x, y): (u16, u16)) -> bool {
     x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom()
 }
 
+/// A command's reply as Markdown that shows it as it was written: several lines (a diff, a table) keep
+/// their columns in a fence, while a sentence is prose and wraps between words.
+fn reply_block(text: &str) -> String {
+    if text.trim().contains('\n') {
+        return format!("````text\n{text}\n````");
+    }
+    let mut prose = String::with_capacity(text.len());
+    for c in text.trim().chars() {
+        if c.is_ascii_punctuation() {
+            prose.push('\\');
+        }
+        prose.push(c);
+    }
+    prose
+}
+
 fn workspace_label(workspace: &Path) -> String {
     let path = workspace.display().to_string();
     match std::env::var("HOME") {
@@ -2807,6 +2824,21 @@ mod tests {
     }
 
     #[test]
+    fn a_long_reply_is_prose_in_one_language_and_wraps_between_words() {
+        let warning = "Auto mode is ON and is NOT safe: a second model, not you, answers the approval questions. \
+            Turn it off with /permissions auto off. / Автоматический режим ВКЛЮЧЁН: отвечает вторая модель. Выключить: /permissions auto off.";
+        let mut app = main_app();
+        let now = Instant::now();
+        app.on_core(&json!({"type": "command_result", "name": "models", "ok": true, "message": "Models updated. / Модели обновлены.",
+            "effects": {"warnings": [warning]}}), now);
+        let shown = screen_text(&mut app, now);
+        let (here, other) = if strings::russian() { ("вторая модель", "second model") } else { ("second model", "вторая модель") };
+        assert!(shown.contains(here) && !shown.contains(other), "{shown}");
+        assert!(shown.contains("/permissions auto off") && !shown.contains('\\'), "{shown}");
+        assert_eq!(reply_block("a\n b"), "````text\na\n b\n````");
+    }
+
+    #[test]
     fn a_notice_is_a_toast_and_never_a_row_of_the_conversation() {
         let mut app = app();
         let now = Instant::now();
@@ -2920,6 +2952,18 @@ mod tests {
             json!({"type": "final", "message": "Done."}),
         ];
         History { events: events.to_vec(), has_more: false }
+    }
+
+    #[test]
+    fn a_session_opened_again_has_its_input_at_the_bottom_and_an_empty_one_in_the_middle() {
+        let mut app = main_app();
+        let mut pictures = Pictures::new(Gpu::new(None));
+        let now = Instant::now();
+        app.tick(now, &mut pictures);
+        assert_eq!(app.input_pos.target(), 0.0);
+        app.show_history(journal(), now);
+        app.tick(now, &mut pictures);
+        assert_eq!(app.input_pos.target(), 1.0);
     }
 
     #[test]
