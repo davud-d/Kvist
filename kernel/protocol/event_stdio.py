@@ -344,6 +344,8 @@ _RESUME = object()
 # Queued when helpers or jobs an answered turn left running end: the loop runs
 # `agent.wake` as a turn of its own, announced with a `wake` event.
 _WAKE = object()
+# Nothing to do but write what was queued between turns: the loop does that after every item.
+_FLUSH = object()
 # How often an idle loop with wake-ups on forwards events queued between turns.
 _IDLE_POLL_SECONDS = 0.1
 
@@ -412,6 +414,9 @@ def _read_multi(
                 continue
             if data is not None and data.get("type") in CORE_MESSAGES:
                 serve_core_message(session.agent, data)
+                with gate.lock:
+                    if not gate.busy:
+                        goal_queue.put(_FLUSH)
                 continue
             if data is not None and data.get("type") == STOP_MESSAGE:
                 if gate.side is not None:
@@ -808,6 +813,8 @@ def _serve_items(
             return
         if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent, WireEvent)):
             _write_event(item, out_stream)
+        elif item is _FLUSH:
+            pass
         elif item is _RESUME:
             _take_turn(session, gate)
             _run_resume(session, out_stream)

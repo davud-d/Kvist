@@ -161,7 +161,7 @@ def test_the_card_names_the_request_and_never_an_address_or_a_key(run_agent):
     assert (card["kind"], card["run_id"], card["provider"], card["model"], card["protocol"]) == (
         "run", "r1", "openrouter", "m", "chat")
     assert card["tools"] == run_agent._state.native_tool_defs
-    assert card["params"]["reasoning"] == {"effort": "low"}, "a question beside the work is answered fast"
+    assert card["params"]["reasoning"] == {"effort": "high"}, "another level would miss the prompt cache"
     assert not {"base_url", "url", "key", "api_key", "headers"} & set(card)
 
 
