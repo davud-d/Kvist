@@ -600,6 +600,7 @@ class CoreServices:
         executor = self._agent.executor
         try:
             target = executor._guard_env_file_access(path, read_only=True)
+            executor._refuse_declined_read(path, target)
         except Exception as error:  # noqa: BLE001 - the executor's guards raise several error types
             raise ServiceError("denied", redact_text(str(error))) from None
         if target.stat().st_size > _EXCHANGE_OUT_LIMIT:
@@ -626,7 +627,7 @@ class CoreServices:
         path = self._path(call, params, "files.write")
         executor = self._agent.executor
         try:
-            target = executor._resolve_path(path)
+            target = executor._guard_env_file_access(path)
             executor._guard_internal_agent_path(path, target)
         except Exception as error:  # noqa: BLE001 - the executor's guards raise several error types
             raise ServiceError("denied", redact_text(str(error))) from None
@@ -1554,7 +1555,7 @@ class CoreServices:
             raise _bad("path must end in .mp4")
         executor = self._agent.executor
         try:
-            target = executor._resolve_path(path)
+            target = executor._guard_env_file_access(path)
         except Exception as error:  # noqa: BLE001 - the executor's guards raise several error types
             raise ServiceError("denied", redact_text(str(error))) from None
         if target.exists():

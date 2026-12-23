@@ -176,3 +176,51 @@ def test_a_write_scope_is_checked_on_the_canonical_location(make_call, tmp_path)
         agent.skills.services.handle(call, "files.write", {"path": "out/../escape.txt", "content": "x"})
 
     assert not (tmp_path / "escape.txt").exists()
+
+
+def test_a_read_the_person_declined_is_not_handed_to_a_skill(make_call, tmp_path):
+    agent, call, _exchange = make_call(["files.read"])
+    (tmp_path / "shop.db").write_text("rows", encoding="utf-8")
+    agent.executor._note_declined_reads(["sqlite3", "shop.db"], None)
+
+    for method in ("files.read_bytes", "files.read"):
+        with pytest.raises(ServiceError, match="declined"):
+            agent.skills.services.handle(call, method, {"path": "shop.db"})
+
+
+@pytest.mark.parametrize("path", [".git/hooks/new", "closed/new", ".ssh/new", ".kvist/new", "../new"])
+def test_a_skill_makes_no_folder_where_it_may_not_write(make_call, tmp_path, path):
+    agent, call, _exchange = make_call(["files.write"], readonly=False)
+    (tmp_path / ".git" / "hooks").mkdir(parents=True)
+    (tmp_path / "closed").mkdir()
+    (tmp_path / "KVIST-IGNORE.md").write_text("closed\n", encoding="utf-8")
+
+    with pytest.raises(ServiceError) as error:
+        agent.skills.services.handle(call, "files.mkdir", {"path": path})
+
+    assert error.value.code == "denied"
+    assert not (tmp_path / path).exists()
+
+
+def test_a_skill_makes_an_ordinary_folder(make_call, tmp_path):
+    agent, call, _exchange = make_call(["files.write"], readonly=False)
+
+    agent.skills.services.handle(call, "files.mkdir", {"path": "out/pictures"})
+
+    assert (tmp_path / "out" / "pictures").is_dir()
+
+
+@pytest.mark.parametrize("path", [".git/new/a.mp4", "closed/new/a.mp4"])
+def test_a_screen_recording_is_not_written_where_a_skill_may_not_write(make_call, tmp_path, monkeypatch, path):
+    agent, call, _exchange = make_call(["files.write"], readonly=False)
+    call.skill.host = SimpleNamespace(screen=SimpleNamespace(fb_path=tmp_path / "fb"), owner=None)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "closed").mkdir()
+    (tmp_path / "KVIST-IGNORE.md").write_text("closed\n", encoding="utf-8")
+    monkeypatch.setattr("kernel.plugins.services.find_recorder", lambda: pytest.fail("the path was accepted"))
+
+    with pytest.raises(ServiceError) as error:
+        agent.skills.services._display_record_start(call, {"path": path})
+
+    assert error.value.code == "denied"
+    assert not (tmp_path / path).parent.exists()

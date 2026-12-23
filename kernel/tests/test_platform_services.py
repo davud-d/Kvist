@@ -773,6 +773,40 @@ def test_a_connection_is_not_sent_to_another_port_and_follows_its_own_redirects(
     assert _crm_request()["status"] == 200 and len(sent) == 3
 
 
+def _authorized_hops(monkeypatch, url, *locations) -> list[bool]:
+    """Send a request with credentials through these redirects; for each hop, whether they went along."""
+    sent: list[dict[str, str]] = []
+    queue = list(locations)
+
+    def one(method, url, headers, payload, timeout, policy, services):
+        sent.append(headers)
+        return (307, {"location": queue.pop(0)}, b"", False) if queue else (200, {}, b"ok", False)
+
+    monkeypatch.setattr("kernel.plugins.http_client._one", one)
+    request(method="GET", url=url, headers={"authorization": "Bearer made-up", "Cookie": "id=made-up", "Accept": "*/*"},
+            body=None, json_body=None, timeout=5, domains=["*"], services=None)
+    assert all(headers["Accept"] == "*/*" for headers in sent)
+    assert all(("authorization" in headers) == ("Cookie" in headers) for headers in sent)
+    return ["authorization" in headers for headers in sent]
+
+
+@pytest.mark.parametrize("location", [
+    "https://other.example.com/x", "//other.example.com/x", "https://sub.api.example.com/x",
+    "https://api.example.com:8443/x", "http://api.example.com/x",
+])
+def test_a_skills_credentials_stay_with_the_server_they_were_sent_to(monkeypatch, location):
+    hops = _authorized_hops(monkeypatch, "https://api.example.com/a", "/b", location, "https://api.example.com/c")
+
+    # They are not handed back either: by then the address was chosen by the other server.
+    assert hops == [True, True, False, False]
+
+
+def test_a_skills_credentials_follow_the_same_server_to_https(monkeypatch):
+    assert _authorized_hops(monkeypatch, "http://api.example.com/a", "https://api.example.com/a") == [True, True]
+    assert _authorized_hops(monkeypatch, "https://API.example.com/a", "https://api.example.com:443/b") == [True, True]
+    assert _authorized_hops(monkeypatch, "http://api.example.com:8080/a", "https://api.example.com/a") == [True, False]
+
+
 # --- files handed to a skill -------------------------------------------------
 
 

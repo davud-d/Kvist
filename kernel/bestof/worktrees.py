@@ -7,7 +7,8 @@ Layout, all under the repository root that contains the workspace::
     .kvist/bestof/<run_id>/<executor_id>/    the executor's worktree, branch kvist/bestof/<run_id>/<executor_id>
 
 Every executor starts from a snapshot commit S (HEAD plus the user's uncommitted and untracked work, without
-``.kvist`` and untracked secret files) that is built in a temporary index, so the user's index and files are never touched before accept().
+``.kvist`` and untracked closed files) that is built in a temporary index, so the user's index and files are never touched before accept().
+Closed are keys, credentials and what KVIST-IGNORE.md lists; one that is tracked stands in S as the sandbox's mask text.
 Accepting replays the winner's change S..W on top of the user's *current* HEAD as one new commit and then syncs only
 the files of that change, which keeps the user's other uncommitted edits uncommitted.
 
@@ -29,10 +30,11 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, Sequence
+from typing import Callable, Iterator, Sequence
 
-from kernel.sandbox.ignore_file import IGNORE_FILE_NAME
-from kernel.sandbox.secret_paths import is_secret_path
+from kernel.sandbox.ignore_file import IGNORE_FILE_NAME, fold_path
+from kernel.sandbox.sandbox import MASK_TEXT
+from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets, is_project_secret, is_secret_path
 from kernel.sandbox.host_programs import host_program, host_search_path
 from kernel.sandbox.terminal_git import git_config_keys
 
@@ -582,30 +584,107 @@ def _service_commit(cwd: Path, tree: str, parent: str, message: str) -> str:
     return _out(cwd, "commit-tree", tree, "-p", parent, "-m", message, env=_SERVICE_IDENTITY)
 
 
-def _untracked(cwd: Path) -> set[str]:
-    return set(_paths(_git(cwd, "ls-files", "--others", "--exclude-standard", "-z").stdout))
+def _listed(cwd: Path, *which: str, env: dict[str, str] | None = None) -> set[str]:
+    return set(_paths(_git(cwd, "ls-files", *which, "--exclude-standard", "-z", env=env).stdout))
 
 
-def _stage_all(cwd: Path, repo_root: Path, *excluded: str, env: dict[str, str] | None = None) -> None:
-    """`git add -A` of everything but Kvist's folder, `excluded` and the person's untracked secret files.
+def _closed_test(repo_root: Path, workspace_rel: Path) -> Callable[[str], bool]:
+    """Tells for a repository path whether that file is closed to Kvist: a key, credentials, or in KVIST-IGNORE.md.
 
-    Staging a file writes it into the repository for good, so a key that was never committed must not be staged:
-    not into the snapshot, and not into a result, where an executor's own file of that name would replace it.
+    The sandbox's mask of the person's own folder is asked too: it also holds the other names of such a file.
     """
-    secrets = _untracked(repo_root)
-    if cwd != repo_root:
-        # git add fails on a pathspec naming an ignored file, and an executor may have just ignored its own copy.
-        secrets &= _untracked(cwd)
-    secrets = [f":(exclude,literal){path}" for path in sorted(secrets) if is_secret_path(Path(path))]
-    specs = [".", _EXCLUDE_KVIST, *excluded, *secrets]
-    _git(cwd, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=_nul_joined(specs))
+    try:
+        files, folders = enumerate_secret_targets(repo_root / workspace_rel)
+    except UnsafeSecretPathError as error:
+        raise BestOfRefused(_both(
+            f"Cannot tell which files are closed, so best-of is refused: {error}",
+            f"Не удаётся понять, какие файлы закрыты, поэтому best-of отклонён: {error}",
+        )) from error
+    masked = {fold_path(path.relative_to(repo_root).as_posix()) for path in (*files, *folders)
+              if path.is_relative_to(repo_root)}
+    # Closed to the executors as well, but it must reach them: it is what closes the rest.
+    masked.discard(fold_path((workspace_rel / IGNORE_FILE_NAME).as_posix()))
+
+    def closed(path: str) -> bool:
+        parts = fold_path(path).split("/")
+        return is_project_secret(Path(path)) or any("/".join(parts[:count]) in masked for count in range(1, len(parts) + 1))
+
+    return closed
 
 
-def _make_snapshot(repo_root: Path, head: str) -> str:
+def _stage_all(
+    cwd: Path, repo_root: Path, closed: Callable[[str], bool], *excluded: str, env: dict[str, str] | None = None,
+) -> None:
+    """`git add -A` of everything but Kvist's folder, `excluded` and the person's closed files.
+
+    Staging a file writes it into the repository for good, so a key must not be staged: not into the snapshot,
+    and not into a result, where an executor's own file of that name would replace it.
+    """
+    # Named by pathspec only while git does not ignore them: git add fails on an exclude of an ignored file, and an
+    # executor may have just ignored its own copy. The tracked ones are the callers' to protect.
+    untracked = _listed(cwd, "--others", env=env)
+    kept_out = {path for path in untracked & _listed(repo_root, "--cached", "--others") if _is_closed_name(path, closed)}
+    if untracked <= kept_out and all(map(closed, _listed(cwd, "--cached", env=env))):
+        return  # git add calls it an error when only entries it must not touch match.
+    specs = [".", _EXCLUDE_KVIST, *excluded, *(f":(exclude,literal){path}" for path in sorted(kept_out))]
+    # In a sparse checkout git would otherwise take the bit _mask_closed sets off a file that is there.
+    _git(cwd, "-c", "sparse.expectFilesOutsideOfPatterns=true", "add", "-A", "--pathspec-from-file=-",
+         "--pathspec-file-nul", env=env, stdin=_nul_joined(specs))
+
+
+def _is_closed_name(path: str, closed: Callable[[str], bool]) -> bool:
+    return is_secret_path(Path(path)) or closed(path)
+
+
+def _mask_closed(repo_root: Path, closed: Callable[[str], bool], env: dict[str, str]) -> None:
+    """Put the mask text in place of every closed file of the index, so its content is not checked out into the copies.
+
+    The file stays there because it stays in an ordinary run: a build that names it finds it and reads the mask.
+    """
+    paths = [path for path in sorted(_listed(repo_root, "--cached", env=env)) if closed(path)]
+    if not paths:
+        return
+    mask = _mask_blob(repo_root, "-w")
+    entries = [f"100644 {mask}\t{path}" for path in paths]
+    _git(repo_root, "update-index", "-z", "--index-info", env=env, stdin=_nul_joined(entries))
+    # git add then leaves them as they are. Only this temporary index ever holds the bit.
+    _git(repo_root, "update-index", "--skip-worktree", "-z", "--stdin", env=env, stdin=_nul_joined(paths))
+
+
+def _mask_blob(cwd: Path, *options: str) -> str:
+    return _message(_git(cwd, "hash-object", *options, "--stdin", stdin=MASK_TEXT.encode("utf-8")).stdout)
+
+
+def _restore_closed(run: RunInfo, worktree: Path, closed: Callable[[str], bool]) -> None:
+    """Put the snapshot's entries of closed files back into the executor's index and take copies of the mask out of it.
+
+    An executor has only the mask in its hands: a folder it moved or deleted says nothing about the person's file
+    in it, and the mask text must not become a file of theirs.
+    """
+    mask = _mask_blob(worktree)
+    before = _entries(_git(worktree, "ls-tree", "-r", "-z", run.snapshot).stdout)
+    now = _entries(_git(worktree, "ls-files", "--stage", "-z").stdout)
+    persons = _listed(run.repo_root, "--cached", "--others")
+    kept = {path: entry for path, entry in before.items() if mask in entry.split() or closed(path)}
+    changed = [f"{entry}\t{path}" for path, entry in kept.items() if now.get(path, "").split()[:2] != entry.split()[::2]]
+    dropped = [f"0 {'0' * len(mask)}\t{path}" for path, entry in now.items() if path not in before
+               and (mask in entry.split() or path in persons and _is_closed_name(path, closed))]
+    if changed or dropped:
+        _git(worktree, "update-index", "--replace", "-z", "--index-info", stdin=_nul_joined([*dropped, *changed]))
+
+
+def _entries(raw: bytes) -> dict[str, str]:
+    """``git ls-tree`` or ``git ls-files --stage`` output as path -> mode, ids and the rest."""
+    return {path: entry for entry, _, path in (line.partition("\t") for line in _paths(raw))}
+
+
+def _make_snapshot(repo_root: Path, workspace_rel: Path, head: str) -> str:
+    closed = _closed_test(repo_root, workspace_rel)
     with tempfile.TemporaryDirectory(prefix="kvist-bestof-") as folder:
         env = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         _git(repo_root, "read-tree", head, env=env)
-        _stage_all(repo_root, repo_root, env=env)
+        _mask_closed(repo_root, closed, env)
+        _stage_all(repo_root, repo_root, closed, env=env)
         tree = _out(repo_root, "write-tree", env=env)
     return _service_commit(repo_root, tree, head, "Kvist best-of snapshot")
 
@@ -661,7 +740,7 @@ def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> Run
             raise BestOfRefused(_both(f"Best-of run {run_id} already exists", f"Прогон best-of {run_id} уже существует"))
         created = False
         try:
-            run.snapshot = _make_snapshot(start.repo_root, start.head)
+            run.snapshot = _make_snapshot(start.repo_root, start.workspace_rel, start.head)
             run.run_dir.mkdir(parents=True)
             _hide_from_git(run.run_dir.parent)
             for executor_id in executor_ids:
@@ -719,7 +798,9 @@ def record_result(run: RunInfo, executor_id: str) -> str:
             f"The worktree of executor {executor_id} is gone", f"Worktree исполнителя {executor_id} пропал",
         ))
     branch = run.executor_branch(executor_id)
-    _stage_all(worktree, run.repo_root, *_result_pathspecs(run))
+    closed = _closed_test(run.repo_root, run.workspace_rel)
+    _stage_all(worktree, run.repo_root, closed, *_result_pathspecs(run))
+    _restore_closed(run, worktree, closed)
     # The copy of the ignore list is not the executor's work, even once an edit of .gitignore lets git see it.
     # Not an exclude pathspec: git add fails when one names an ignored file.
     copied = (run.workspace_rel / IGNORE_FILE_NAME).as_posix()

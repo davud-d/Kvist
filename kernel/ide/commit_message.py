@@ -133,12 +133,21 @@ def drop_protected_files(files: list[FilePatch], workspace: Path | None = None) 
         return [
             item
             for item in files
-            if item.patch.strip()
-            and journal_path_violation(Path("."), item.path) is None
-            and not _is_closed(workspace, item.path)
+            if item.patch.strip() and _is_open(workspace, item)
         ]
     except IgnoreFileError as error:
         raise CommitMessageError(str(error)) from error
+
+
+def _is_open(workspace: Path, item: FilePatch) -> bool:
+    """A renamed or copied file still shows the lines of the old one, so every name in the patch counts."""
+    names = _patch_names(item.patch)
+    if names is None:
+        return False
+    return all(
+        journal_path_violation(Path("."), name) is None and not _is_closed(workspace, name)
+        for name in {item.path, *names}
+    )
 
 
 def _is_closed(workspace: Path, path: str) -> bool:
@@ -150,15 +159,67 @@ def _is_closed(workspace: Path, path: str) -> bool:
 
 
 # git quotes a name with unusual characters (any non-ASCII one by default), each side on its own.
-_QUOTED = r'(?:[^"\\]|\\.)*'
-_DIFF_FILE_RE = re.compile(rf'^diff --git (?:a/.+?|"a/{_QUOTED}") (?:b/(?P<b>.+)|"b/(?P<quoted>{_QUOTED})")$')
+_QUOTED = r'"(?:[^"\\]|\\.)*"'
+_HEADER = "diff --git "
+# A name with a quote in it is always quoted, so a header with a quoted side has one reading.
+_QUOTED_SIDE_RE = re.compile(rf'({_QUOTED}) ({_QUOTED}|[^"]+)|([^"]+) ({_QUOTED})')
+_MOVED_RE = re.compile(r"(?:rename|copy) (?:from|to) (.+)")
+_SIDE_RE = re.compile(r"(?:---|\+\+\+) (.+)")
+_BODY_STARTS = ("@@", "GIT binary patch", "Binary files ")
 
 
-def _header_path(header: re.Match[str]) -> str:
-    if header["b"] is not None:
-        return header["b"]
+def _unquoted(name: str) -> str:
+    if not name.startswith('"'):
+        return name
     # C escapes, with a non-ASCII character as the octal bytes of its UTF-8.
-    return header["quoted"].encode().decode("unicode_escape").encode("latin-1").decode("utf-8", errors="replace")
+    return name[1:-1].encode().decode("unicode_escape").encode("latin-1").decode("utf-8", errors="replace")
+
+
+def _header_names(sides: str, marked: list[str]) -> tuple[str, ...] | None:
+    """The old and the new name in ``a/X b/Y``, or None when the text can be split in more than one way.
+
+    ``marked`` holds the ``---`` and ``+++`` names, which settle such a text when they spell it exactly.
+    """
+    quoted = _QUOTED_SIDE_RE.fullmatch(sides)
+    middle = len(sides) // 2
+    if quoted is not None:
+        pair = [_unquoted(side) for side in quoted.groups() if side is not None]
+    elif sides[2:middle] == sides[middle + 3:]:
+        pair = [sides[:middle], sides[middle + 1:]]
+    elif " ".join(marked) == sides:
+        pair = marked
+    elif sides.count(" b/") == 1:
+        old, _, new = sides.partition(" b/")
+        pair = [old, f"b/{new}"]
+    else:
+        return None
+    # Other prefixes come from the person's git settings: where the name starts is not known then.
+    if not (pair[0].startswith("a/") and pair[1].startswith("b/")):
+        return None
+    return pair[0][2:], pair[1][2:]
+
+
+def _patch_names(patch: str) -> tuple[str, ...] | None:
+    """The names one file's patch gives it, the new one last; None when they cannot be told for certain."""
+    sides: str | None = None
+    moved: list[str] = []
+    marked: list[str] = []
+    for raw in patch.split("\n"):
+        line = raw.removesuffix("\r")
+        if line.startswith(_BODY_STARTS) or (sides is not None and line.startswith(_HEADER)):
+            break
+        if line.startswith(_HEADER):
+            sides = line.removeprefix(_HEADER)
+        elif (match := _MOVED_RE.fullmatch(line)) is not None:
+            moved.append(_unquoted(match[1]))
+        elif (match := _SIDE_RE.fullmatch(line)) is not None:
+            # A tab ends a name with spaces, and an editor's revision note follows it.
+            marked.append(_unquoted(match[1].split("\t", 1)[0]))
+    if moved:
+        return tuple(moved) if len(moved) == 2 else None
+    if sides is not None:
+        return _header_names(sides, marked)
+    return tuple(re.sub(r"^[ab]/", "", name) for name in marked if name != "/dev/null")
 
 
 def split_unified_diff(diff_text: str) -> list[FilePatch]:
@@ -171,22 +232,20 @@ def split_unified_diff(diff_text: str) -> list[FilePatch]:
     :param diff_text: ``git diff`` output, possibly empty.
     :returns: one entry per file section, in diff order.
     """
-    files: list[FilePatch] = []
-    current_path: str | None = None
-    current_lines: list[str] = []
-    for line in diff_text.splitlines():
-        header = _DIFF_FILE_RE.match(line)
-        if header is not None:
-            if current_path is not None:
-                files.append(FilePatch(path=current_path, patch="\n".join(current_lines)))
-            current_path = _header_path(header)
-            current_lines = [line]
-            continue
-        if current_path is not None:
-            current_lines.append(line)
-    if current_path is not None:
-        files.append(FilePatch(path=current_path, patch="\n".join(current_lines)))
-    return files
+    sections: list[list[str]] = []
+    # Only "\n" ends a line for git: a form feed or a "\r" inside a file's text must not start a section.
+    for line in diff_text.removesuffix("\n").split("\n"):
+        if line.startswith(_HEADER):
+            sections.append([line])
+        elif sections:
+            sections[-1].append(line)
+    return [_file_patch("\n".join(lines)) for lines in sections]
+
+
+def _file_patch(patch: str) -> FilePatch:
+    names = _patch_names(patch)
+    # With no certain name the header stands in for it: drop_protected_files keeps such a patch out.
+    return FilePatch(path=names[-1] if names else patch.split("\n", 1)[0].removeprefix(_HEADER), patch=patch)
 
 
 def _cut_to_tokens(text: str, max_tokens: int, encoding: Any) -> str:

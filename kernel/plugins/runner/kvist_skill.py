@@ -228,7 +228,9 @@ class Web(_Group):
 class Http(_Group):
     def request(self, method: str, url: str, *, headers: dict[str, str] | None = None,
                 body: str | None = None, json_body: Any = None, timeout: float = 20) -> dict[str, Any]:
-        """{status, headers, text, truncated}; redirects are followed only to allowed destinations."""
+        """{status, headers, text, truncated}; redirects are followed only to allowed destinations.
+
+        Authorization and Cookie stay behind when a redirect leaves the server they were sent to."""
         return self._call("request", method=method, url=url, headers=headers, body=body,
                           json=json_body, timeout=timeout)
 

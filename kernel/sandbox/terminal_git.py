@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from kernel.sandbox.git_output import deny_git_inside_git
 from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.command_policy import (
     GIT_INDEX_QUERY,
@@ -81,6 +82,12 @@ def git_config_keys(content: str) -> list[str]:
 def git_config_declares_filter_or_include(content: str) -> bool:
     """True when a repository config declares a filter or pulls in more config: both can run a program."""
     return any(key.startswith(("filter.", "include.", "includeif.")) for key in git_config_keys(content))
+
+
+def _archives_remotely(args: list[str]) -> bool:
+    """``--remote``, or a shortening Git may take for it, before the ``--`` that ends the options."""
+    options = args[:args.index("--")] if "--" in args else args
+    return any(option.startswith("--r") and "--remote".startswith(option.partition("=")[0]) for option in options)
 
 
 def _harden_git_arguments(args: list[str]) -> list[str]:
@@ -167,6 +174,13 @@ class GitValidationMixin:
             raise HardDenyError(
                 "Hard security denial: Git ref signature formatting is forbidden"
             )
+        if len(command) > 1:
+            deny_git_inside_git(command[1:])
+            if command[1].casefold() == "archive" and _archives_remotely(command[2:]):
+                raise HardDenyError(
+                    "Hard security denial: 'git archive --remote' is packed by another Git, which knows nothing of the "
+                    "closed files; archive the repository itself, without --remote"
+                )
         git_dir = self._git_metadata_directory(work_dir)
         subcommand = command[1].casefold() if len(command) > 1 else ""
         self._deny_git_repository_helpers(git_dir, subcommand)

@@ -4,7 +4,8 @@
 The destination rule is the network broker's (``net_broker.decide``): the
 skill's listed domains on public addresses, or a server of this task. Every
 redirect is followed by hand and decided again, so a redirect cannot carry a
-request to a destination the first check would have refused. The connection
+request to a destination the first check would have refused, and one that leaves
+the server takes no credentials along. The connection
 goes to the address that was checked — a second DNS answer cannot swap it —
 with the original host name for TLS verification and the Host header.
 """
@@ -24,6 +25,7 @@ MAX_REQUEST_BYTES = 1024 * 1024
 MAX_REDIRECTS = 5
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 _BLOCKED_HEADERS = frozenset({"host", "connection", "proxy-authorization", "transfer-encoding", "content-length"})
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie"})
 
 
 class HttpPolicyError(Exception):
@@ -52,7 +54,10 @@ def request(*, method: str, url: str, headers: dict[str, Any], body: Any, json_b
         hops.append(url)
         location = response_headers.get("location")
         if status in (301, 302, 303, 307, 308) and location:
-            url = urljoin(url, location)
+            target = urljoin(url, location)
+            if not _same_server(url, target):
+                clean_headers = {k: v for k, v in clean_headers.items() if k.lower() not in _CREDENTIAL_HEADERS}
+            url = target
             if status == 303 or (status in (301, 302) and method == "POST"):
                 method, payload = "GET", None
             continue
@@ -70,6 +75,12 @@ def _origin(url: str) -> tuple[str, str | None, int]:
     except ValueError:
         raise HttpPolicyError("the URL has no valid port") from None
     return parts.scheme, parts.hostname, port or (443 if parts.scheme == "https" else 80)
+
+
+def _same_server(url: str, target: str) -> bool:
+    """Whether credentials meant for ``url`` may go to ``target``: the same origin, or its move from http to https."""
+    here, there = _origin(url), _origin(target)
+    return here == there or (here == ("http", there[1], 80) and there == ("https", here[1], 443))
 
 
 def _payload(body: Any, json_body: Any) -> bytes | None:

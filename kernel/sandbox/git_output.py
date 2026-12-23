@@ -2,12 +2,16 @@
 """Keep the text of secret and closed files out of what Git prints.
 
 Inside the sandbox such a file reads as Kvist's mask, so ``git diff`` shows its whole committed text as
-removed lines, and ``git show`` or ``git log -p`` print it from history. Two layers hide it:
+removed lines, and ``git show`` or ``git log -p`` print it from history. Two layers hide it in a patch:
 
 * Git itself, through an attributes file that marks those paths ``-diff``: it then prints "Binary files
   differ" for them, also into a pipe.
 * A line filter over the command's output, for what overrides an attribute (the repository's own
   ``.gitattributes``, ``--text``, ``--binary``).
+
+``git grep`` and ``git archive`` print no patch and read the committed files, so they are given the open files
+only, through the same attributes file: ``export-ignore`` for the archive, and for the search an attribute with a
+name of its own, which one pathspec takes out however many files are closed.
 
 A blob shown by its object id (``git show <id>``) carries no path and cannot be told apart.
 """
@@ -16,24 +20,45 @@ from __future__ import annotations
 import functools
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
 import unicodedata
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from kernel.sandbox.command_policy import canonical_executable_name, unwrap_command
+from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored, load_ignore_list
 from kernel.sandbox.secret_paths import is_env_name, is_secret_path, secret_name_globs
+from kernel.sandbox.terminal_rules import split_chain
+from kernel.sandbox.terminal_types import HardDenyError
 
 HIDDEN_LINE = "[hidden by Kvist: a secret or closed file / скрыто Kvist: секретный или закрытый файл]\n"
+ARCHIVE_NOTE = (
+    "[Kvist leaves secret and closed files out of a git archive: .env, keys, certificates, what KVIST-IGNORE.md lists / "
+    "Kvist не кладёт в git archive секретные и закрытые файлы: .env, ключи, сертификаты и то, что названо в KVIST-IGNORE.md]\n"
+)
 
 # Subcommands whose output can hold file contents; "stash" and "status" only with the options below.
 _PRINTING = frozenset({
     "diff", "diff-index", "diff-tree", "diff-files", "show", "log", "reflog", "whatchanged",
-    "format-patch", "range-diff", "grep",
+    "format-patch", "range-diff", "grep", "archive",
 })
+_PATCHLESS = frozenset({"grep", "archive"})
+_ATTRIBUTES_FILE = "kvist-git-attributes"
+# "git grep" among the arguments of these is text to them, not a command.
+_TEXT_PROGRAMS = frozenset({"echo", "printf", "grep", "rg"})
+_GIT_RUNNERS = frozenset({"submodule", "bisect", "rebase"})
+_RUN_DIRECTLY = (
+    "Hard security denial: '{}' started by another command cannot be kept off the closed files; "
+    "run it directly, as a command of its own"
+)
+# -e and -f, alone or behind letters that take no value.
+_PATTERN_OPTION = re.compile(r"-[a-zA-Z]*[ef]")
+_ARCHIVE_LIST = frozenset({"-l", "--list"})
 _STASH_PRINTS = re.compile(r"show|-p|--patch")
 _STATUS_PRINTS = re.compile(r"-[a-z]*v[a-z]*|--verbose")
 _GIT_WORD = re.compile(r"(?<![\w.-])git(?:\.exe)?(?![\w.-])", re.IGNORECASE)
@@ -177,20 +202,59 @@ class GitHiding:
     workspace: Path
     targets: tuple[list[Path], list[Path]]
     prints_patches: bool
+    archives: bool
+    trees: tuple[Path, ...]
+    # Git may run in another repository than the one of ``work_dir``: a submodule has its own.
+    elsewhere: bool
+    # Not a fixed name: a .gitattributes in the project could take a known one off its files.
+    mark: str = field(default_factory=lambda: f"kvist-{secrets.token_hex(8)}")
 
-    def patch_filter(self) -> PatchFilter | None:
-        """The second layer for this command, or None when it prints no patch (``git grep``)."""
-        if not self.prints_patches:
-            return None
-        words = self.command_words
-        relative = _option_values(words, "--relative")
-        prefixes = _option_values(words, "--src-prefix") + _option_values(words, "--dst-prefix")
+    def narrow_greps(self, command: list[str], folder: Path | None) -> list[str]:
+        """``command`` with every ``git grep`` in it kept off the protected files: ``--text`` prints past ``-diff``.
+
+        ``folder`` is where ``environment`` writes the attributes file; None when this run cannot be given one.
+        """
+        segments, operators = split_chain(command)
+        narrowed: list[str] = []
+        for index, segment in enumerate(segments):
+            narrowed += operators[index - 1:index]
+            git = _grep_position(segment)
+            if git is None or not _has_pattern(segment[git:]):
+                narrowed += segment
+                continue
+            if folder is None:
+                raise HardDenyError(
+                    "Hard security denial: closed files cannot be kept out of 'git grep' in this run; use search_code"
+                )
+            # In the command itself too: a wrapper such as "env -i" or sudo takes the variables away.
+            narrowed += [*segment[:git + 1], "-c", f"core.attributesFile={folder / _ATTRIBUTES_FILE}", *segment[git + 1:]]
+            narrowed.append(f":(top,exclude,attr:{self.mark})")
+        return narrowed
+
+    def _closed_paths(self) -> dict[Path, None]:
+        """Every closed or masked path, once: a closed file that exists is among the targets too, and Git matches
+        every file against every line. Raises ``IgnoreFileError`` when KVIST-IGNORE.md cannot be read."""
+        listed = [self.workspace / rel for rel in load_ignore_list(self.workspace).paths]
+        return dict.fromkeys([*listed, *self.targets[0], *self.targets[1]])
+
+    def _roots(self, paths: Iterable[Path]) -> set[Path]:
+        """The repositories this command may print from: the one it runs in, or every one around and inside the workspace."""
+        if not self.elsewhere:
+            return {_repository_root(self.work_dir)}
+        starts = {self.work_dir, self.workspace, *(path.parent for path in paths if path.is_relative_to(self.workspace))}
+        return {folder for start in starts for folder in (start, *start.parents) if os.path.lexists(folder / ".git")}
+
+    def _name_test(self) -> Callable[[str], bool]:
+        """Tells for a path as Git prints it whether that file is protected."""
+        try:
+            roots = self._roots(self._closed_paths())
+        except IgnoreFileError:
+            return lambda _name: True
         # Paths in a patch are relative to the repository root, or to the folder --relative names (bare: here).
-        root = next((folder for folder in (self.work_dir, *self.work_dir.parents)
-                     if os.path.lexists(folder / ".git")), self.work_dir)
-        bases = {self.work_dir, root}
+        relative = _option_values(self.command_words, "--relative")
+        files, dirs = set(self.targets[0]), set(self.targets[1])
+        bases = {self.work_dir, _repository_root(self.work_dir), *self.trees, *roots}
         bases |= {base / folder for base in bases for folder in relative}
-        files, dirs = set(self.targets[0]), self.targets[1]
         workspace = self.workspace
 
         @functools.lru_cache(maxsize=4096)
@@ -199,7 +263,7 @@ class GitHiding:
                 return True
             for base in bases:
                 path = Path(os.path.normpath(base / name))
-                if path in files or any(path.is_relative_to(folder) for folder in dirs):
+                if path in files or not dirs.isdisjoint((path, *path.parents)):
                     return True
                 try:
                     if is_ignored(workspace, path):
@@ -208,6 +272,38 @@ class GitHiding:
                     return True
             return False
 
+        return protected_name
+
+    def thins_archive(self) -> bool:
+        """Whether ``git archive`` in this command had a protected file to leave out; True when that is not known."""
+        git = host_program("git")
+        protected_name = self._name_test()
+        archives = [rest for found, rest in _git_subcommands(list(self.command_words)) if found == "archive"]
+        for arguments in archives:
+            if _ARCHIVE_LIST.intersection(arguments):
+                continue
+            listings = [self._tree_names(git, word) for word in arguments if git and not word.startswith("-")]
+            known = [names for names in listings if names is not None]
+            if not known or any(protected_name(name) for names in known for name in names):
+                return True
+        return False
+
+    def _tree_names(self, git: str, revision: str) -> list[str] | None:
+        """The files of a tree, or None when ``revision`` names none (it is a path, or the value of an option)."""
+        done = subprocess.run(
+            [git, "--no-optional-locks", "ls-tree", "-r", "-z", "--name-only", "--full-name", revision],
+            cwd=self.work_dir, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            stdin=subprocess.DEVNULL, capture_output=True, check=False,
+        )
+        return [os.fsdecode(name) for name in done.stdout.split(b"\0") if name] if done.returncode == 0 else None
+
+    def patch_filter(self) -> PatchFilter | None:
+        """The second layer for this command, or None when it prints no patch (``git grep``, ``git archive``)."""
+        if not self.prints_patches:
+            return None
+        words = self.command_words
+        prefixes = _option_values(words, "--src-prefix") + _option_values(words, "--dst-prefix")
+        protected_name = self._name_test()
         sided = "--no-prefix" not in words
 
         @functools.lru_cache(maxsize=4096)
@@ -230,14 +326,40 @@ class GitHiding:
         """
         own = _own_attributes(env, self.work_dir, self.workspace) if keep_own else b""
         folder.mkdir(mode=0o700, exist_ok=True)
-        path = folder / "kvist-git-attributes"
-        path.write_bytes(own + _attribute_lines(self.workspace, self.work_dir, self.targets))
+        path = folder / _ATTRIBUTES_FILE
+        path.write_bytes(own + self._attribute_lines())
         count = int(env.get("GIT_CONFIG_COUNT", "0"))
         return {
             f"GIT_CONFIG_KEY_{count}": "core.attributesFile",
             f"GIT_CONFIG_VALUE_{count}": str(path),
             "GIT_CONFIG_COUNT": str(count + 1),
         }
+
+    def _attribute_lines(self) -> bytes:
+        """The attributes for every secret name at any depth and for every closed or masked path."""
+        try:
+            paths = self._closed_paths()
+        except IgnoreFileError:
+            return self._attribute_line("*").encode("utf-8")
+        names, suffixes, folders = secret_name_globs()
+        patterns = [_caseless(name) for name in names]
+        patterns += [f"{_caseless('.env.')}*", *(f"*{_caseless(suffix)}" for suffix in (".env", *suffixes))]
+        patterns += [f"**/{_caseless(folder)}/**" for folder in folders]
+        # An anchored pattern counts from a repository's root, or from the folder a command names by revision.
+        for root in self._roots(paths).union(self.trees):
+            for path in paths:
+                if path == root or not path.is_relative_to(root):
+                    continue
+                rel = path.relative_to(root).as_posix()
+                for form in {unicodedata.normalize("NFC", rel), unicodedata.normalize("NFD", rel)}:
+                    pattern = _caseless(form)
+                    patterns += [f"/{pattern}", f"/{pattern}/**"]
+        return "".join(map(self._attribute_line, patterns)).encode("utf-8", errors="surrogateescape")
+
+    def _attribute_line(self, pattern: str) -> str:
+        """Quoted, so that spaces and a leading "#" or "!" stay part of the pattern."""
+        quoted = pattern.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
+        return f'"{quoted}" -diff export-ignore {self.mark}\n'
 
 
 def patch_hiding(
@@ -251,7 +373,73 @@ def patch_hiding(
     subcommands = [found for found, rest in _git_subcommands(words) if _prints_contents(found, rest)]
     if not subcommands:
         return None
-    return GitHiding(tuple(words), work_dir, workspace, targets, any(found != "grep" for found in subcommands))
+    return GitHiding(
+        tuple(words), work_dir, workspace, targets, prints_patches=not _PATCHLESS.issuperset(subcommands),
+        archives="archive" in subcommands, trees=tuple(_named_trees(words, work_dir)),
+        elsewhere="submodule" in words,
+    )
+
+
+def _grep_position(segment: list[str]) -> int | None:
+    """Where the word ``git`` stands in a command that runs ``git grep``, also behind sudo, env, timeout and the like."""
+    inner = segment[1:] if segment and canonical_executable_name(segment[0]) == "sudo" else segment
+    while unwrapped := unwrap_command(inner):
+        inner = unwrapped
+    if not inner or not _is_git(inner[0]):
+        return None
+    subcommands = _git_subcommands(inner)
+    return len(segment) - len(inner) if subcommands and subcommands[0][0] == "grep" else None
+
+
+def _has_pattern(grep: list[str]) -> bool:
+    """False for a ``git grep`` with nothing to look for: it would take the added pathspec for its pattern."""
+    arguments = _git_subcommands(grep)[0][1]
+    return any(not argument.startswith("-") or _PATTERN_OPTION.match(argument) for argument in arguments)
+
+
+def deny_unseen_git(command: list[str]) -> None:
+    """Refuse a ``git grep`` that another program would start: its arguments are not Kvist's to add to."""
+    for segment in split_chain(command)[0]:
+        if canonical_executable_name(segment[0]) in _TEXT_PROGRAMS or _is_git(segment[0]):
+            continue
+        if _grep_position(segment) is None and any(found == "grep" for found, _rest in _git_subcommands(segment)):
+            raise HardDenyError(_RUN_DIRECTLY.format("git grep"))
+
+
+def deny_git_inside_git(arguments: list[str]) -> None:
+    """The same for the Git commands that run one: ``submodule foreach``, ``bisect run``, ``rebase --exec``."""
+    if arguments[0].casefold() not in _GIT_RUNNERS:
+        return
+    words = [word for argument in arguments[1:] for word in _shell_words(re.sub(r"^(?:--exec=|-x)", "", argument))]
+    for found, rest in _git_subcommands(words):
+        if found in _PATCHLESS:
+            raise HardDenyError(_RUN_DIRECTLY.format(f"git {found}"))
+
+
+def _shell_words(text: str) -> list[str]:
+    """The words of a line a shell would run, those of a line quoted inside it included."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return text.split()
+    nested = (_shell_words(word) if word != text and _GIT_WORD.search(word) and re.search(r"\s", word) else [word]
+              for word in words)
+    return [word for found in nested for word in found]
+
+
+def _repository_root(work_dir: Path) -> Path:
+    return next((folder for folder in (work_dir, *work_dir.parents) if os.path.lexists(folder / ".git")), work_dir)
+
+
+def _named_trees(words: list[str], work_dir: Path) -> set[Path]:
+    """The folders of ``<revision>:<folder>`` arguments: Git counts the paths it prints and matches from there."""
+    # Two of them can stand in one word, "A:folder..B:folder"; the word itself is kept for "A:../folder".
+    revisions = {part for word in words if ":" in word for part in (word, *re.split(r"\.{2,3}(?!/)", word))}
+    names = {revision.partition(":")[2] for revision in revisions} - {""}
+    return {Path(os.path.normpath(base / name)) for name in names for base in (work_dir, _repository_root(work_dir))}
 
 
 def _words(command: list[str]) -> list[str]:
@@ -268,11 +456,15 @@ def _words(command: list[str]) -> list[str]:
     return words
 
 
+def _is_git(word: str) -> bool:
+    return os.path.basename(word).casefold() in ("git", "git.exe")
+
+
 def _git_subcommands(words: list[str]) -> list[tuple[str, list[str]]]:
     """Every ``git <subcommand>`` among the words, with its own arguments."""
     found = []
     for start, word in enumerate(words):
-        if os.path.basename(word).casefold() not in ("git", "git.exe"):
+        if not _is_git(word):
             continue
         index = start + 1
         while index < len(words) and words[index].startswith("-"):
@@ -344,36 +536,6 @@ def _caseless(name: str) -> str:
         else:
             pattern.append("\\" + char if char in "*?[\\" else char)
     return "".join(pattern)
-
-
-def _attribute_line(pattern: str) -> str:
-    """Quoted, so that spaces and a leading "#" or "!" stay part of the pattern."""
-    quoted = pattern.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
-    return f'"{quoted}" -diff\n'
-
-
-def _attribute_lines(workspace: Path, work_dir: Path, targets: tuple[list[Path], list[Path]]) -> bytes:
-    """``-diff`` for every secret name at any depth and for every closed or masked path."""
-    try:
-        closed = [workspace / rel for rel in load_ignore_list(workspace).paths]
-    except IgnoreFileError:
-        return _attribute_line("*").encode("utf-8")
-    names, suffixes, folders = secret_name_globs()
-    patterns = [_caseless(name) for name in names]
-    patterns += [f"{_caseless('.env.')}*", *(f"*{_caseless(suffix)}" for suffix in (".env", *suffixes))]
-    patterns += [f"**/{_caseless(folder)}/**" for folder in folders]
-    paths = [*closed, *targets[0], *targets[1]]
-    # An anchored pattern counts from a repository's root: the workspace's, one above it or one nested in it.
-    starts = {work_dir, workspace, *(path.parent for path in paths if path.is_relative_to(workspace))}
-    roots = {folder for start in starts for folder in (start, *start.parents) if os.path.lexists(folder / ".git")}
-    for root in roots:
-        for path in paths:
-            if path == root or not path.is_relative_to(root):
-                continue
-            rel = path.relative_to(root).as_posix()
-            for form in {unicodedata.normalize("NFC", rel), unicodedata.normalize("NFD", rel)}:
-                patterns += [f"/{_caseless(form)}", f"/{_caseless(form)}/**"]
-    return "".join(map(_attribute_line, patterns)).encode("utf-8", errors="surrogateescape")
 
 
 def _own_attributes(env: dict[str, str], work_dir: Path, workspace: Path) -> bytes:

@@ -1198,3 +1198,192 @@ def test_a_partial_clone_config_does_not_make_best_of_contact_its_remote(repo, t
         drive_every_host_git_path(repo)
 
     assert not marker.exists()
+
+
+# ------------------------------------------------------------------ closed files stay out of the copies
+
+CLOSED = "PLACEHOLDER-CLOSED"
+
+
+def _close_files(repo: Path, folder: Path) -> dict[str, str]:
+    """Tracked, staged and untracked closed files below ``folder``, each with uncommitted closed text."""
+    committed = [".env", "deploy/server.key", "plans/next.txt", "private.txt"]
+    for name in ("deploy", "plans", "venv"):
+        (folder / name).mkdir(parents=True)
+    (folder / "KVIST-IGNORE.md").write_text("- private.txt\n- plans\n- loose.txt\n", encoding="utf-8")
+    for name in committed:
+        (folder / name).write_text(f"{CLOSED} committed\n", encoding="utf-8")
+    (folder / "venv" / "ca.pem").write_text("a package's own certificates\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "closed files")
+    for name in (*committed, "loose.txt", "plans/new.txt", "staged.key"):
+        (folder / name).write_text(f"{CLOSED} work in progress\n", encoding="utf-8")
+    git(repo, "add", str(folder / "staged.key"))
+    # Committed first and ignored later: git keeps tracking it.
+    with (repo / ".gitignore").open("a", encoding="utf-8") as handle:
+        handle.write(".env\n")
+    names = [*committed, "loose.txt", "plans/new.txt", "staged.key"]
+    return {name: (folder / name).read_text(encoding="utf-8") for name in names}
+
+
+@pytest.mark.parametrize("below", ["", "sub"])
+def test_closed_files_are_not_in_the_copies_and_accept_leaves_the_persons_alone(repo, below):
+    folder = repo / below
+    closed = _close_files(repo, folder)
+    before = git(repo, "status", "--porcelain")
+
+    run = worktrees.create_run(folder, "run1", ["one", "two"])
+
+    for executor_id in ("one", "two"):
+        copy = worktrees.executor_workspace(run, executor_id)
+        for path in run.worktree(executor_id).rglob("*"):
+            assert not path.is_file() or CLOSED not in path.read_text(encoding="utf-8", errors="replace"), path
+        # A tracked one is there as in an ordinary run, where the sandbox lays its mask over it.
+        assert "hidden by Kvist" in (copy / "deploy" / "server.key").read_text(encoding="utf-8")
+        assert not (copy / "loose.txt").exists() and not (copy / "staged.key").exists()
+        assert (copy / "venv" / "ca.pem").read_text(encoding="utf-8") == "a package's own certificates\n"
+        assert "private.txt" in (copy / "KVIST-IGNORE.md").read_text(encoding="utf-8")
+    # The person's uncommitted keys are written into no commit either.
+    assert "work in progress" not in git(repo, "log", "-p", "--branches", "--text", "--format=")
+
+    def edit(workspace: Path) -> None:
+        (workspace / "new.txt").write_text("the work\n", encoding="utf-8")
+        for name in closed:
+            (workspace / name).write_text("written by the executor\n", encoding="utf-8")
+
+    finished(run, "one", edit)
+
+    assert [change.path for change in worktrees.summary(run, "one").files] == [(Path(below) / "new.txt").as_posix()]
+    assert worktrees.accept(run, "one", "take one").accepted
+    assert {name: (folder / name).read_text(encoding="utf-8") for name in closed} == closed
+    assert git(repo, "status", "--porcelain") == before
+    assert CLOSED in git(repo, "show", f"HEAD:{(Path(below) / 'private.txt').as_posix()}")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs links")
+def test_the_other_names_of_a_closed_file_are_not_in_the_copies(repo):
+    (repo / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    (repo / "private.txt").write_text(CLOSED, encoding="utf-8")
+    os.link(repo / "private.txt", repo / "hard.txt")
+    (repo / "settings.txt").write_text(CLOSED, encoding="utf-8")
+    (repo / ".env").symlink_to("settings.txt")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "links")
+
+    run = worktrees.create_run(repo, "run1", ["one"])
+
+    copy = worktrees.executor_workspace(run, "one")
+    for name in ("private.txt", "hard.txt", "settings.txt", ".env"):
+        assert CLOSED not in (copy / name).read_text(encoding="utf-8")
+
+
+def test_an_unreadable_ignore_list_refuses_the_run_and_leaves_nothing(repo):
+    (repo / "KVIST-IGNORE.md").mkdir()
+
+    with pytest.raises(BestOfRefused) as refused:
+        worktrees.create_run(repo, "run1", ["one"])
+
+    assert_bilingual(str(refused.value))
+    assert "KVIST-IGNORE.md" in str(refused.value)
+    assert not (repo / ".kvist" / "bestof" / "run1").exists()
+    assert "kvist/bestof" not in git(repo, "branch", "--list", "--all")
+
+
+@pytest.fixture
+def closed_repo(repo) -> Path:
+    """A tracked closed file in a folder git ignores, and one beside an open file."""
+    (repo / "KVIST-IGNORE.md").write_text("docs/closed.md\nprivate\n", encoding="utf-8")
+    for name in ("certs/server.pem", "docs/closed.md", "private/plan.txt"):
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(f"{CLOSED} {name}\n", encoding="utf-8")
+    (repo / "docs" / "open.md").write_text("open\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "closed files")
+    return repo
+
+
+def _persons_closed_files(repo: Path) -> dict[str, str]:
+    names = ("certs/server.pem", "docs/closed.md", "private/plan.txt")
+    return {name: (repo / name).read_text(encoding="utf-8") for name in names}
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_tracked_closed_files_in_ignored_folders_do_not_stop_a_run(closed_repo, sparse):
+    with (closed_repo / ".gitignore").open("a", encoding="utf-8") as handle:
+        handle.write("certs/\nprivate/\n")
+    if sparse:
+        git(closed_repo, "config", "core.sparseCheckout", "true")
+        (closed_repo / ".git" / "info" / "sparse-checkout").write_text("/*\n!/private/\n", encoding="utf-8")
+    (closed_repo / "certs" / "server.pem").write_text(f"{CLOSED} new\n", encoding="utf-8")
+    before = _persons_closed_files(closed_repo)
+
+    run = worktrees.create_run(closed_repo, "run1", ["one"])
+    finished(run, "one", lambda workspace: replace_line(workspace / "a.txt", 1, "changed"))
+
+    assert CLOSED not in git(closed_repo, "grep", "-h", ".", run.snapshot, "--", "certs", "private")
+    assert [change.path for change in worktrees.summary(run, "one").files] == ["a.txt"]
+    assert worktrees.accept(run, "one", "take one").accepted
+    assert _persons_closed_files(closed_repo) == before
+
+
+def test_an_executor_that_ignores_a_folder_with_a_closed_file_keeps_its_result(closed_repo):
+    run = worktrees.create_run(closed_repo, "run1", ["one"])
+
+    finished(run, "one", lambda workspace: (workspace / ".gitignore").write_text("certs/\nprivate/\n", encoding="utf-8"))
+
+    assert [change.path for change in worktrees.summary(run, "one").files] == [".gitignore"]
+    # "S" marks an entry git was told to skip: a later git command there would not see its changes.
+    assert not [line for line in git(run.worktree("one"), "ls-files", "-v").splitlines() if line.startswith(("S", "s"))]
+    assert not [line for line in git(closed_repo, "ls-files", "-v").splitlines() if line.startswith(("S", "s"))]
+
+
+@pytest.mark.parametrize("by_git", [False, True])
+def test_a_folder_moved_by_an_executor_leaves_the_persons_closed_file_where_it_is(closed_repo, by_git):
+    before = _persons_closed_files(closed_repo)
+    run = worktrees.create_run(closed_repo, "run1", ["one"])
+
+    def edit(workspace: Path) -> None:
+        if by_git:
+            git(workspace, "mv", "docs", "manual")
+        else:
+            (workspace / "docs").rename(workspace / "manual")
+
+    finished(run, "one", edit)
+
+    assert {change.path for change in worktrees.summary(run, "one").files} == {"docs/open.md", "manual/open.md"}
+    assert worktrees.accept(run, "one", "take one").accepted
+    assert (closed_repo / "manual" / "open.md").is_file() and not (closed_repo / "docs" / "open.md").exists()
+    assert not (closed_repo / "manual" / "closed.md").exists()
+    assert _persons_closed_files(closed_repo) == before
+    assert "hidden by Kvist" not in git(closed_repo, "log", "-p", "--format=", "main")
+
+
+def test_what_an_executor_did_to_closed_files_is_not_its_result(closed_repo):
+    before = _persons_closed_files(closed_repo)
+    run = worktrees.create_run(closed_repo, "run1", ["one"])
+
+    def edit(workspace: Path) -> None:
+        (workspace / "docs" / "closed.md").unlink()
+        (workspace / "private" / "plan.txt").unlink()
+        (workspace / "private").rmdir()
+        (workspace / "private").write_text("a file now\n", encoding="utf-8")
+        (workspace / "certs" / "server.pem").write_text("other\n", encoding="utf-8")
+        (workspace / "new.txt").write_text("work\n", encoding="utf-8")
+        git(workspace, "add", "-A")
+
+    finished(run, "one", edit)
+
+    assert [change.path for change in worktrees.summary(run, "one").files] == ["new.txt"]
+    assert worktrees.accept(run, "one", "take one").accepted
+    assert _persons_closed_files(closed_repo) == before
+
+
+def test_a_repository_of_closed_files_only_can_start_a_run(tmp_path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / ".env").write_text(CLOSED, encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "keys")
+
+    run = worktrees.create_run(tmp_path, "run1", ["one"])
+
+    assert CLOSED not in (worktrees.executor_workspace(run, "one") / ".env").read_text(encoding="utf-8")

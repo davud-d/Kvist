@@ -90,7 +90,7 @@ from kernel.sandbox.terminal_git import GitValidationMixin
 from kernel.sandbox.terminal_hitl import _alt_screen, _enter_hitl, _exit_hitl, is_hitl_active  # noqa: F401  is_hitl_active is re-exported
 from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
-from kernel.sandbox.git_output import GitHiding, patch_hiding
+from kernel.sandbox.git_output import ARCHIVE_NOTE, GitHiding, deny_unseen_git, patch_hiding
 from kernel.sandbox.gpu import describe_gpu_access
 from kernel.sandbox.host_programs import protect_workspace
 from kernel.sandbox.terminal_limits import (
@@ -585,6 +585,7 @@ class TerminalExecutor(
         try:
             self._validate_executable_boundaries(command, work_dir, bindings)
             self._hard_validate(command, work_dir, bindings)
+            self._deny_unseen_git(command)
         finally:
             requested, self._run_outside = self._run_outside, None
         # Bound into the approved context now; nothing runs unless the question below allows them.
@@ -909,6 +910,7 @@ class TerminalExecutor(
             try:
                 self._validate_executable_boundaries(command, work_dir, bindings)
                 self._hard_validate(command, work_dir, bindings)
+                self._deny_unseen_git(command)
             except HardDenyError as error:
                 return _deny(str(error))
             finally:
@@ -1152,6 +1154,11 @@ class TerminalExecutor(
             self._shared_walk.targets = shared
         return shared[1]
 
+    def _deny_unseen_git(self, command: list[str]) -> None:
+        # In a benchmark's container a task may start what it needs, as in _hard_validate.
+        if self.sandbox_mode is not SandboxMode.CONTAINER:
+            deny_unseen_git(command)
+
     def _secret_targets(self, sandbox_mode: SandboxMode) -> tuple[list[Path], list[Path]]:
         if sandbox_mode is SandboxMode.HOST:
             # Nothing is masked on the host, so there is nothing to walk for.
@@ -1250,6 +1257,14 @@ class TerminalExecutor(
             raise TerminalError(f"Executable not found before process creation: {missing}")
 
         actual_command = self._materialize_executables(command_snapshot, bindings)
+        # Git prints nothing of a secret or closed file: told through an attributes file, filtered besides.
+        hiding = patch_hiding(command_snapshot, work_dir, self.workspace, secret_targets)
+        hides_by_file = hiding is not None and (
+            sandbox_mode is not SandboxMode.BUBBLEWRAP
+            or validated_external_tool_path(self._child_home, workspace) is not None
+        )
+        if hiding is not None:
+            actual_command = hiding.narrow_greps(actual_command, self._child_home if hides_by_file else None)
         if self._sudo_feed is not None:
             if not self._sudo_feed.serving:
                 raise HardDenyError("Hard security denial: sudo runs only after the person's approval and password")
@@ -1272,14 +1287,9 @@ class TerminalExecutor(
         isolated_service = (
             expose is not None and sandbox_mode is SandboxMode.BUBBLEWRAP and not network_allowed
         )
-        # Git prints nothing of a secret or closed file: told through an attributes file, filtered besides.
-        hiding = patch_hiding(command_snapshot, work_dir, self.workspace, secret_targets)
         tool_paths = self._external_tool_paths + venv_interpreter_roots(bindings)
         git_env: dict[str, str] = {}
-        if hiding is not None and (
-            sandbox_mode is not SandboxMode.BUBBLEWRAP
-            or validated_external_tool_path(self._child_home, workspace) is not None
-        ):
+        if hides_by_file:
             # The blank HOME made for this run; a command that keeps the person's own HOME keeps their attributes.
             git_env = hiding.environment(env, self._child_home, keep_own=env["HOME"] != str(self._child_home))
             tool_paths += (self._child_home,)
@@ -1372,6 +1382,8 @@ class TerminalExecutor(
         stderr = self._bound_output(outcome.stderr, outcome.stderr_truncated)
         if Path(command_snapshot[0]).name == "git" and secret_targets is not None:
             stdout = mark_masked_paths(stdout, secret_targets, Path(work_dir))
+        if hides_by_file and hiding.archives and outcome.returncode == 0 and hiding.thins_archive():
+            stderr = ARCHIVE_NOTE + stderr
         if outcome.timed_out:
             stderr = (
                 f"Timeout: command did not complete within {effective_timeout} sec\n"

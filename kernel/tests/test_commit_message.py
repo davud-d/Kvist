@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -396,3 +397,93 @@ def test_a_section_the_editor_joined_to_another_file_is_split_off(tmp_path, monk
     generate_commit_message(_payload([{"path": "a.py", "patch": joined}]))
 
     assert "CLOSED-CONTENT" not in json.dumps(fake_caller.requests, default=str)
+
+
+# --- A change with two names ---------------------------------------------------
+
+
+def _moved(header: str, *lines: str, body: str = "@@ -1 +1 @@\n CLOSED-CONTENT\n+x") -> str:
+    return "\n".join((f"diff --git {header}", *lines, body)) + "\n"
+
+
+@pytest.mark.parametrize("diff", [
+    _moved("a/private.txt b/notes.txt", "similarity index 90%", "rename from private.txt", "rename to notes.txt",
+           "--- a/private.txt", "+++ b/notes.txt"),
+    _moved("a/private.txt b/notes.txt", "similarity index 90%", "copy from private.txt", "copy to notes.txt",
+           "--- a/private.txt", "+++ b/notes.txt"),
+    _moved("a/notes.txt b/private.txt", "similarity index 90%", "rename from notes.txt", "rename to private.txt",
+           "--- a/notes.txt", "+++ b/private.txt"),
+    _moved("a/private.txt b/notes.txt", "similarity index 100%", "rename from private.txt", "rename to notes.txt", body=""),
+    _moved("a/.env b/settings.txt", "rename from .env", "rename to settings.txt"),
+    _moved('"a/\\321\\217/.env" b/settings.txt', 'rename from "\\321\\217/.env"', "rename to settings.txt"),
+    _moved('a/.env "b/\\321\\217.txt"', "--- a/.env", '+++ "b/\\321\\217.txt"'),
+    _moved("a/private.txt b/notes.txt"),
+    # Two readings of the header: only the lines below it tell the names, and with none of them it stays closed.
+    _moved("a/private.txt b/x b/y.txt", "rename from private.txt", "rename to x b/y.txt"),
+    _moved("a/private.txt b/x b/y.txt", "--- a/private.txt", "+++ b/x b/y.txt"),
+    _moved("a/private.txt b/x b/y.txt"),
+])
+def test_a_change_is_closed_by_either_of_its_names(tmp_path, monkeypatch, fake_caller, diff):
+    (tmp_path / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    kept = drop_protected_files(commit_message.split_unified_diff(diff + _diff_of("a/a.py b/a.py")), tmp_path)
+
+    assert [item.path for item in kept] == ["a.py"]
+    # An editor sends the new name only.
+    generate_commit_message(_payload([{"path": "notes.txt", "patch": diff}, _patch("a.py")]))
+    assert "CLOSED-CONTENT" not in json.dumps(fake_caller.requests, default=str)
+
+
+@pytest.mark.parametrize(("diff", "path"), [
+    (_moved("a/old.txt b/new.txt", "rename from old.txt", "rename to new.txt"), "new.txt"),
+    (_moved("a/x b/y.txt b/x b/y.txt", "--- a/x b/y.txt", "+++ b/x b/y.txt"), "x b/y.txt"),
+    (_moved("a/x b/y.txt b/z.txt", "--- a/x b/y.txt", "+++ b/z.txt"), "z.txt"),
+    (_moved("a/run.sh b/run.sh", "old mode 100644", "new mode 100755", body=""), "run.sh"),
+    (_moved("a/gone.txt b/gone.txt", "deleted file mode 100644", "--- a/gone.txt", "+++ /dev/null"), "gone.txt"),
+])
+def test_an_open_change_is_kept_under_its_new_name(tmp_path, diff, path):
+    kept = drop_protected_files(commit_message.split_unified_diff(diff), tmp_path)
+
+    assert [item.path for item in kept] == [path]
+
+
+def test_an_editor_patch_without_a_git_header_is_closed_by_its_old_name(tmp_path):
+    (tmp_path / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    patch = "Index: notes.txt\n=====\n--- a/{}\t(revision 1)\n+++ b/notes.txt\t(date 2)\n@@ -1 +1 @@\n x\n"
+
+    assert drop_protected_files([FilePatch(path="notes.txt", patch=patch.format("private.txt"))], tmp_path) == []
+    assert drop_protected_files([FilePatch(path="notes.txt", patch=patch.format("old.txt"))], tmp_path) != []
+
+
+@pytest.mark.parametrize("end", ["\r", "\f", "\u2028"])
+def test_a_header_inside_a_file_starts_no_section(tmp_path, end):
+    """Only "\\n" ends a line for git, so the rest of a closed file must not pass as another file's section."""
+    diff = _moved("a/.env b/.env", body=f"@@ -0,0 +1,2 @@\n+x{end}diff --git a/a.py b/a.py\n+CLOSED-CONTENT")
+
+    assert drop_protected_files(commit_message.split_unified_diff(diff), tmp_path) == []
+
+
+def test_a_real_rename_of_a_closed_file_never_reaches_the_model(tmp_path, monkeypatch, fake_caller):
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    (tmp_path / "KVIST-IGNORE.md").write_text("private.txt\n", encoding="utf-8")
+    (tmp_path / "private.txt").write_text("CLOSED-CONTENT\n" * 20, encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "start")
+    git("mv", "private.txt", "notes.txt")
+    (tmp_path / "notes.txt").write_text("CLOSED-CONTENT\n" * 20 + "more\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 2\n", encoding="utf-8")
+    diff = git("diff", "-M", "HEAD")
+    assert "rename from private.txt" in diff and "CLOSED-CONTENT" in diff
+    monkeypatch.chdir(tmp_path)
+
+    generate_commit_message(_payload([{"path": item.path, "patch": item.patch}
+                                      for item in commit_message.split_unified_diff(diff)]))
+
+    sent = json.dumps(fake_caller.requests, default=str)
+    assert "x = 2" in sent and "CLOSED-CONTENT" not in sent

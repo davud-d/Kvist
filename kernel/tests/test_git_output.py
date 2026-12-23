@@ -6,7 +6,9 @@ import os
 import random
 import re
 import subprocess
+import tarfile
 import time
+import unicodedata
 
 import pytest
 
@@ -78,6 +80,200 @@ def test_no_form_of_a_patch_shows_the_protected_text(repository, command):
     out = _shell(repository, command)
 
     assert "PLACEHOLDER" not in out, out
+
+
+@pytest.mark.parametrize("command", [
+    ["git", "grep", "PLACEHOLDER", "HEAD"],
+    ["git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+    ["git", "grep", "-an", "-e", "PLACEHOLDER", "HEAD", "--"],
+    ["git", "grep", "--text", "-h", "PLACEHOLDER", "HEAD", "--", "."],
+    ["git", "grep", "--cached", "-ha", "PLACEHOLDER", "|", "sort"],
+    ["git", "status", "&&", "git", "grep", "-a", "PLACEHOLDER", "HEAD", ";", "git", "log", "--oneline"],
+])
+def test_git_grep_searches_the_open_files_only(repository, command):
+    _commit(repository, {"open.txt": "PLACEHOLDER visible\n", ".gitattributes": "*.env diff\nplans/* diff\n"}, "third")
+
+    out = _shell(repository, command)
+
+    assert out.count("PLACEHOLDER") == 1 and "PLACEHOLDER visible" in out, out
+
+
+def test_git_grep_of_a_subfolder_leaves_out_what_is_closed_there(repository):
+    _commit(repository, {"sub/open.txt": "PLACEHOLDER visible\n", "sub/prod.env": "PLACEHOLDER-sub\n"}, "third")
+
+    out = _shell(repository, ["git", "grep", "-a", "PLACEHOLDER", "HEAD"], cwd="sub")
+
+    assert out.count("PLACEHOLDER") == 1 and "PLACEHOLDER visible" in out, out
+
+
+@pytest.mark.parametrize(("command", "cwd"), [
+    (["git", "diff", "HEAD~1:plans", "HEAD:plans"], None),
+    (["git", "diff", "HEAD~1:plans..HEAD:plans"], None),
+    (["git", "diff", "--text", "HEAD~1:./", "HEAD:plans/"], "plans"),
+    (["git", "diff", "--text", "HEAD~1:../plans", "HEAD:../plans"], "sub"),
+    (["git", "grep", "-a", "PLACEHOLDER", "HEAD:plans"], None),
+])
+def test_a_folder_named_by_revision_shows_no_closed_file(repository, command, cwd):
+    _commit(repository, {"plans/open.md": "one\n", "sub/a.txt": "a\n"}, "third")
+    _commit(repository, {"plans/open.md": "PLACEHOLDER visible\n", "plans/q3.md": "PLACEHOLDER-3\n"}, "fourth")
+
+    out = _shell(repository, command, **({"cwd": cwd} if cwd else {}))
+
+    assert out.count("PLACEHOLDER") == 1 and "PLACEHOLDER visible" in out, out
+
+
+@pytest.mark.parametrize(("tree", "cwd"), [("HEAD:plans", None), ("HEAD", "plans")])
+def test_an_archive_of_a_folder_holds_no_closed_file(repository, tree, cwd):
+    _commit(repository, {"plans/open.md": "one\n"}, "third")
+
+    _shell(repository, ["git", "archive", "-o", "release.tar", tree], **({"cwd": cwd} if cwd else {}))
+
+    with tarfile.open(repository / (cwd or "") / "release.tar") as archive:
+        assert [member.name for member in archive.getmembers() if member.isfile()] == ["open.md"]
+
+
+def test_a_plain_grep_for_these_words_is_not_changed(tmp_path):
+    hiding = patch_hiding(["git", "archive", "HEAD"], tmp_path, tmp_path, ([], []))
+
+    for command in (["grep", "git", "grep"], ["git", "log", "--grep", "git", "|", "grep", "grep"], ["git", "--version"]):
+        assert hiding.narrow_greps(command, tmp_path) == command
+
+
+def test_git_archive_holds_the_open_files_only_and_says_so(repository):
+    _git(repository, "tag", "both")
+
+    out = _shell(repository, ["git", "archive", "-o", "release.tar", "both"])
+
+    assert "KVIST-IGNORE.md" in out and "git archive" in out
+    with tarfile.open(repository / "release.tar") as archive:
+        files = {member.name for member in archive.getmembers() if member.isfile()}
+        assert files == {"main.py"}
+    assert "PLACEHOLDER" not in _shell(repository, ["git", "archive", "HEAD"])
+
+
+@pytest.mark.parametrize("remote", [["--remote=."], ["--remote", "."], ["--rem=."]])
+def test_an_archive_packed_by_another_git_is_refused(repository, remote):
+    with pytest.raises(ExecutorError, match="--remote"):
+        _shell(repository, ["git", "archive", *remote, "-o", "release.tar", "HEAD"])
+
+    assert not (repository / "release.tar").exists()
+
+
+def test_the_archive_note_is_given_only_when_something_was_left_out(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, {"main.py": "x\n"}, "first")
+    _commit(tmp_path, {".env": "PLACEHOLDER\n"}, "second")
+    executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
+
+    def told(*arguments: str) -> bool:
+        data = executor._run_shell(["git", "archive", *arguments]).data
+        assert data["returncode"] == 0
+        return "KVIST-IGNORE.md" in data["stderr"]
+
+    assert told("-o", "a.tar", "HEAD")
+    assert not told("-o", "b.tar", "HEAD~1")
+    assert not told("--list")
+
+
+@pytest.mark.parametrize("command", [
+    ["git", "submodule", "foreach", "git -C .. grep -a PLACEHOLDER HEAD"],
+    ["git", "submodule", "foreach", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+    ["git", "submodule", "foreach", "cd ..&&sh -c 'git grep -a PLACEHOLDER HEAD'"],
+    ["git", "submodule", "foreach", "git archive HEAD | tar -xO"],
+    ["git", "rebase", "--exec=git grep -a PLACEHOLDER HEAD", "HEAD~1"],
+    ["git", "bisect", "run", "git", "grep", "-a", "PLACEHOLDER"],
+    ["strace", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+])
+def test_a_search_started_by_another_command_is_refused(repository, command):
+    executor = SafeExecutor(repository, approvals=AllowAllApprovals())
+
+    for run in (lambda: executor._run_shell(command), lambda: executor._run_shell(command, sandbox="host", justification="x")):
+        with pytest.raises(ExecutorError, match="run it directly"):
+            run()
+
+
+@pytest.mark.parametrize("command", [
+    ["timeout", "5", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+    ["env", "-i", "PATH=/usr/bin:/bin", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+    ["nice", "git", "grep", "-a", "PLACEHOLDER", "HEAD", "|", "cat"],
+])
+def test_a_search_behind_a_wrapper_on_the_host_leaves_out_closed_files(repository, command):
+    _commit(repository, {"open.txt": "PLACEHOLDER visible\n"}, "third")
+
+    out = _shell(repository, command, sandbox="host", justification="check")
+
+    assert out.count("PLACEHOLDER") == 1 and "PLACEHOLDER visible" in out, out
+
+
+@pytest.mark.parametrize("command", [
+    ["git", "commit", "--allow-empty", "-m", "docs: when to use git grep and git archive --remote"],
+    ["git", "log", "--oneline", "--grep", "git grep"], ["echo", "use", "git", "grep"], ["git", "submodule", "status"],
+    ["git", "submodule", "foreach", "git status --short | cat"],
+])
+def test_words_about_a_search_are_not_a_search(repository, command):
+    _git(repository, "config", "user.name", "t")
+    _git(repository, "config", "user.email", "t@example.com")
+
+    data = SafeExecutor(repository, approvals=AllowAllApprovals())._run_shell(command).data
+
+    assert data["returncode"] == 0, data
+
+
+def test_a_long_list_of_names_in_two_unicode_forms_does_not_break_a_search(tmp_path):
+    names = [f"договоры/клиенты/Договор с покупателем йод {number}.txt" for number in range(1500)]
+    decomposed = unicodedata.normalize("NFD", names[1])
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "KVIST-IGNORE.md", "\n".join(names))
+    _commit(tmp_path, {names[0]: "PLACEHOLDER\n", decomposed: "PLACEHOLDER\n", "open.txt": "PLACEHOLDER visible\n"})
+
+    out = _shell(tmp_path, ["git", "grep", "-a", "PLACEHOLDER", "HEAD", "|", "head", "-n", "5"])
+
+    assert out.count("PLACEHOLDER") == 1 and "PLACEHOLDER visible" in out, out
+
+
+def test_a_closed_file_of_a_nested_repository_hides_nothing_in_the_parent(tmp_path):
+    _write(tmp_path, "KVIST-IGNORE.md", "nested/notes.md\n")
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, {"notes.md": "PLACEHOLDER visible\n", ".gitignore": "nested/\n.kvist/\n"})
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    _git(nested, "init", "-q")
+    _commit(nested, {"notes.md": "PLACEHOLDER-closed\n", "open.md": "open\n"})
+
+    assert "PLACEHOLDER visible" in _shell(tmp_path, ["git", "grep", "-a", "PLACEHOLDER", "HEAD"])
+    assert "notes.md" in _shell(tmp_path, ["git", "archive", "HEAD"])
+    assert "PLACEHOLDER" not in _shell(tmp_path, ["git", "grep", "-a", "PLACEHOLDER", "HEAD"], cwd="nested")
+    assert "PLACEHOLDER" not in _shell(tmp_path, ["git", "log", "-p", "--text"], cwd="nested")
+
+
+def test_a_search_without_a_pattern_gets_gits_own_answer(repository):
+    data = SafeExecutor(repository, approvals=AllowAllApprovals())._run_shell(["git", "grep"]).data
+
+    assert data["returncode"] == 128 and "no pattern given" in data["stderr"] and "attr:" not in data["stderr"]
+
+
+def test_a_patch_file_inside_an_archive_is_not_rewritten(repository):
+    patch = "diff --git a/.env b/.env\n+visible in an open file\n"
+    _commit(repository, {"fix.patch": patch}, "third")
+
+    _shell(repository, ["git", "archive", "-o", "release.tar", "HEAD"])
+
+    assert patch_hiding(["git", "archive", "HEAD"], repository, repository, ([], [])).patch_filter() is None
+    with tarfile.open(repository / "release.tar") as archive:
+        assert archive.extractfile("fix.patch").read().decode() == patch
+
+
+def test_an_unreadable_list_closes_every_file_to_grep_and_archive(tmp_path):
+    (tmp_path / "KVIST-IGNORE.md").mkdir()
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, {"a.txt": "PLACEHOLDER\n"})
+    hiding = patch_hiding(["git", "grep", "PLACEHOLDER"], tmp_path, tmp_path, ([], []))
+    grep = hiding.narrow_greps(["git", "grep", "-a", "PLACEHOLDER", "HEAD"], tmp_path / "home")
+    env = {**os.environ, **hiding.environment({}, tmp_path / "home", keep_own=False)}
+
+    assert subprocess.run(grep, cwd=tmp_path, capture_output=True, check=False).stdout == b""
+    packed = subprocess.run(["git", "archive", "HEAD"], cwd=tmp_path, env=env, capture_output=True, check=True).stdout
+    assert b"a.txt" not in packed
 
 
 @pytest.mark.parametrize("spec", [
