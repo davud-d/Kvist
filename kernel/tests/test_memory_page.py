@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 
 import pytest
 
@@ -166,25 +167,83 @@ def test_a_copy_of_a_project_starts_with_its_lines_and_goes_its_own_way(tmp_path
     assert [line.id for line in Page(shop).lines()] == [rule.id]
     assert [line.id for line in Page(clinic).lines()] == [euro.id]
 
-    # Nor does the copy become the project when the original is gone.
+    # A copy of the copy starts from the copy, and all of them keep their lines under another name.
+    shutil.copytree(clinic, tmp_path / "lab")
+    clinic.rename(tmp_path / "hospital")
     shutil.rmtree(shop)
-    assert [line.id for line in Page(clinic).lines()] == [euro.id]
-    assert [line.id for line in Page(clinic).undo().back] == [rule.id]
+    (tmp_path / "lab").rename(shop)
+    assert [line.id for line in Page(tmp_path / "hospital").lines()] == [line.id for line in Page(shop).lines()] == [euro.id]
+    _outcome, dates = Page(shop).keep(_said("Даты в ISO", "даты пиши в iso"), origin="told")
+    assert [line.id for line in Page(tmp_path / "hospital").undo().back] == [rule.id]
+    assert {line.id for line in Page(shop).lines()} == {euro.id, dates.id}
 
 
-def test_a_folder_the_person_trusts_anew_keeps_what_was_said_in_it(tmp_path):
+def test_what_is_said_in_a_copy_never_lands_in_an_original_that_was_moved_away(tmp_path):
+    shop, moved, copy = tmp_path / "shop", tmp_path / "shop-ru", tmp_path / "shop-eu"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    _outcome, rule = Page(shop).keep(_said("Цены в рублях", "цены тут в рублях"), origin="told")
+    shop.rename(moved)
+    shutil.copytree(moved, copy)
+    _outcome, euro = Page(copy).keep(_said("Цены в евро", "цены тут в евро", replaces=rule.id), origin="told")
+
+    assert [line.id for line in Page(moved).lines()] == [rule.id]
+    assert [line.id for line in Page(copy).lines()] == [euro.id]
+
+
+def test_a_copy_written_to_from_two_windows_gets_one_page(tmp_path):
+    shop, copy = tmp_path / "shop", tmp_path / "copy"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    Page(shop).keep(_said("Цены в рублях", "цены тут в рублях"), origin="told")
+    shutil.copytree(shop, copy)
+    windows = [threading.Thread(target=Page(copy).keep, args=(_said(f"Правило {index}", f"слова {index}"),),
+                                kwargs={"origin": "told"}) for index in range(6)]
+    for window in windows:
+        window.start()
+    for window in windows:
+        window.join()
+
+    assert {line.text for line in Page(copy).lines()} == {"Цены в рублях", *(f"Правило {index}" for index in range(6))}
+    assert len(Page(shop).lines()) == 1 and len(_project_files()) == 2
+
+
+def _project_files() -> list:
+    return list((config_sibling(EVERYWHERE_FILENAME)[0].parent / "pages").glob("*.json"))
+
+
+@pytest.mark.parametrize("lost", ["git clean took it", "a pull brought another"])
+def test_a_folder_that_lost_its_mark_keeps_what_was_said_in_it(tmp_path, lost):
     project, other = tmp_path / "shop", tmp_path / "other"
     for folder in (project, other):
         folder.mkdir()
         workspace_state.ensure(folder)
         Page(folder).keep(_said(f"Правило {folder.name}", f"слова {folder.name}"), origin="told")
-    # A pull brought somebody else's mark, and the person answered "yes, keep the folder".
-    (project / ".kvist" / "owner").write_text(f"kvist-owner-v1 {'a' * 64} {'b' * 64}\n", encoding="utf-8")
-    workspace_state.adopt(project)
+    if lost == "git clean took it":
+        shutil.rmtree(project / ".kvist")
+        workspace_state.ensure(project)
+    else:
+        (project / ".kvist" / "owner").write_text(f"kvist-owner-v1 {'a' * 64} {'b' * 64}\n", encoding="utf-8")
+        workspace_state.adopt(project)
 
     assert [line.text for line in Page(project).lines()] == ["Правило shop"]
+    Page(project).keep(_said("Ещё правило", "ещё слова"), origin="told")
+    assert {line.text for line in Page(project).lines()} == {"Правило shop", "Ещё правило"}
     assert [line.text for line in Page(other).lines()] == ["Правило other"]
-    assert len(list((config_sibling(EVERYWHERE_FILENAME)[0].parent / "pages").glob("*.json"))) == 2
+
+
+def test_a_project_put_in_the_place_of_another_is_not_told_its_lines(tmp_path):
+    shop, moved = tmp_path / "shop", tmp_path / "shop-2025"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    _outcome, rule = Page(shop).keep(_said(), origin="told")
+    shop.rename(moved)
+    (shop / ".kvist").mkdir(parents=True)
+    (shop / ".kvist" / "owner").write_text(f"kvist-owner-v1 {'a' * 64} {'b' * 64}\n", encoding="utf-8")
+    workspace_state.adopt(shop)
+
+    assert Page(shop).lines() == []
+    assert [line.id for line in Page(moved).lines()] == [rule.id]
 
 
 # --- one project and all of them -------------------------------------------------------
@@ -213,14 +272,50 @@ def test_a_project_rule_said_of_every_project_moves_there_with_its_history(tmp_p
     assert there.lines() == [] and [line.id for line in here.lines()] == [old.id]
 
 
-def test_two_wishes_in_one_sentence_are_two_lines(page):
-    quote = "отвечай коротко и без эмодзи"
-    _outcome, first = page.keep(_said("Отвечай коротко", quote), origin="told")
-    outcome, _second = page.keep(_said("Не ставь эмодзи", quote), origin="told", apart_from=[first.id])
-    read_again, _line = page.keep(_said("Отвечай кратко", quote), origin="told")
+def test_an_exception_said_of_every_project_ends_the_rule_it_was_an_exception_to(tmp_path):
+    here, there = Page(tmp_path / "here"), Page(tmp_path / "there")
+    _outcome, rule = here.keep(_said("Комментарии по-русски", "комментарии по-русски пиши", everywhere=True), origin="told")
+    _outcome, exception = here.keep(_said("Комментарии по-английски", "тут комментарии по-английски"), origin="told")
+    outcome, now = here.keep(_said("Комментарии по-английски", "давай везде по-английски", everywhere=True,
+                                   same_as=exception.id, replaces=rule.id), origin="told")
 
-    assert (outcome, read_again) == (KEPT, AGAIN)
-    assert len(page.lines()) == 2
+    assert outcome == CHANGED
+    assert [line.id for line in here.lines()] == [line.id for line in there.lines()] == [now.id]
+    here.undo()
+    assert {line.id for line in here.lines()} == {rule.id, exception.id} and [line.id for line in there.lines()] == [rule.id]
+
+
+def test_a_rule_for_every_project_can_be_narrowed_to_this_one(tmp_path):
+    here, there = Page(tmp_path / "here"), Page(tmp_path / "there")
+    _outcome, wide = here.keep(_said(everywhere=True), origin="told", session="a")
+    outcome, narrow = here.keep(_said(quote="нет, это только для этого проекта", replaces=wide.id), origin="told", session="b")
+
+    assert outcome == CHANGED and not narrow.everywhere and narrow.sessions == ["a", "b"]
+    assert [line.id for line in here.lines()] == [narrow.id] and there.lines() == []
+    here.undo()
+    assert [line.id for line in here.lines()] == [line.id for line in there.lines()] == [wide.id]
+
+
+def test_stock_words_that_change_one_line_are_not_another_line_said_again(page):
+    _outcome, _first = page.keep(_said("Не пушь без спроса", "больше так не делай"), origin="told")
+    _outcome, commits = page.keep(_said("Коммить после каждого шага", "коммить каждый шаг"), origin="told")
+    outcome, changed = page.keep(_said("Не коммить, пока он не посмотрит", "больше так не делай", replaces=commits.id),
+                                 origin="told")
+
+    assert outcome == CHANGED
+    assert {line.text for line in page.lines()} == {"Не пушь без спроса", changed.text}
+
+
+def test_the_same_words_are_the_same_wish_only_in_an_old_conversation_read_again(page):
+    quote = "отвечай коротко и без эмодзи"
+    _outcome, first = page.keep(_said("Отвечай коротко", quote), origin="meet")
+    outcome, _second = page.keep(_said("Не ставь эмодзи", quote), origin="meet", apart_from=[first.id])
+    read_again, _line = page.keep(_said("Отвечай кратко", quote), origin="meet")
+    assert (outcome, read_again) == (KEPT, AGAIN) and len(page.lines()) == 2
+
+    # Said anew, they are about whatever Kvist did just before.
+    said = [page.keep(_said(text, "больше так не делай"), origin="told")[0] for text in ("Не пушь", "Не создавай веток")]
+    assert said == [KEPT, KEPT] and len(page.lines()) == 4
 
 
 # --- taking a change back --------------------------------------------------------------
@@ -291,6 +386,28 @@ def test_a_change_with_nothing_left_of_it_is_passed_over(page):
 
     assert [line.id for line in page.undo().off] == [first.id]
     assert page.undo() is None
+
+
+def test_a_line_reworded_and_then_taken_back_does_not_return_in_its_old_words(page):
+    change = new_change()
+    lines = [page.keep(_said(f"Правило {index}", f"слова {index}"), origin="meet", change=change)[1] for index in range(3)]
+    page.edit(lines[0].id, "Правило другими словами")
+    page.undo(lines[0].id)
+
+    assert {line.id for line in page.undo().off} == {lines[1].id, lines[2].id}
+    assert page.lines() == [] and page.undo() is None
+
+
+def test_a_list_too_long_for_a_full_page_is_taken_back_without_a_trace(page, monkeypatch):
+    monkeypatch.setattr("kernel.memory.page.MAX_LINES", 4)
+    before = {page.keep(_said(f"Было {index}", f"прежние слова {index}"), origin="told", at=100.0 + index)[1].id
+              for index in range(4)}
+    change = new_change()
+    for index in range(6):
+        page.keep(_said(f"Правило {index}", f"слова {index}"), origin="meet", at=float(index), change=change)
+    page.undo()
+
+    assert {line.id for line in page.lines()} == before
 
 
 def test_a_change_another_window_has_just_taken_back_is_not_taken_back_twice(page, monkeypatch):

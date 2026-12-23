@@ -141,6 +141,8 @@ class RunState:
     # The framed text of what an editor sent with this task's messages: the goal only marks where it stood, and an
     # unsaved buffer cannot be read again, so it is kept with the task and with the turn.
     attached: str = ""
+    # A turn recorded as chat that the chat conversation does not hold: no model answered it, or none was asked.
+    outside_chat: bool = False
     # What the conversation this turn's prompt joins already says: memory shows a line once per conversation.
     shown_before: str = field(default="", repr=False, compare=False)
     create_goal: bool = False
@@ -239,6 +241,8 @@ class RunState:
     # Probes of this run that got no answer; the run asks again on its next step
     # until the count reaches the limit in agent_runtime, then stays on text.
     native_probe_failures: int = 0
+    # The provider took the probe and refused the tools of a real request: the run opens a text conversation anew.
+    native_refused: bool = False
     # Both APIs were already asked again after a refusal (agent_model.reprobe_wire).
     wire_reprobed: bool = False
     # The (mode, reason) last sent as a tool_mode event, so only a change is announced.

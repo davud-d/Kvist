@@ -89,6 +89,30 @@ def test_a_line_that_does_not_rest_on_their_words_is_not_kept(tmp_path, row):
     assert Page(tmp_path).lines() == [] and told == []
 
 
+@pytest.mark.parametrize("private", ["builds@acme-shop.ru", "+7 912 345-67-89", "4242 4242 4242 4242"])
+def test_a_line_with_an_address_in_it_does_not_cost_the_rules_said_after_it(tmp_path, private):
+    words = f"запомни: подписывай коммиты {private}, без спроса не пушь"
+    listener, told, debug = _listener(tmp_path, _Model(
+        _row(text=f"подписывай коммиты {private}", quote=f"подписывай коммиты {private}"),
+        _row(text="не пушь без спроса", quote="без спроса не пушь")))
+    _read(listener, words)
+
+    assert told == [("kept", "не пушь без спроса")] and len(debug) == 1
+
+
+def test_a_rule_taken_back_and_said_anew_for_this_project_holds_only_here(tmp_path):
+    here, there = Page(tmp_path / "here"), Page(tmp_path / "there")
+    _outcome, wide = here.keep(Said("rule", "называй ветки по номеру задачи", "ветки по номеру задачи", everywhere=True),
+                               origin="told")
+    quote = "нет, это только для этого проекта"
+    listener, _told, _debug = _listener(tmp_path / "here", _Model(
+        _row(text="называй ветки по номеру задачи", quote=quote, where="project"), _row(text="", quote=quote, replaces=wide.id)))
+    _read(listener, quote)
+
+    assert [(line.text, line.everywhere) for line in here.lines()] == [("называй ветки по номеру задачи", False)]
+    assert there.lines() == []
+
+
 def test_the_words_may_differ_in_case_spacing_and_punctuation_only():
     row = _row(quote="Не  говоришь полный путь к ней — откуда мне знать")
 
@@ -358,6 +382,8 @@ def test_a_message_meant_for_one_provider_is_not_read_by_another(tmp_path):
     at_home_again.begin()
     _finish(at_home_again)
     assert len(model.asked) == 1 and json.loads(path.read_text(encoding="utf-8"))["messages"] == []
+    # Naming the provider builds its client: a start with nothing left to read must not wait for that.
+    Listener(tmp_path, model, lambda _news: None, str, provider=lambda: pytest.fail("asked for the provider")).begin()
 
 
 def test_a_process_that_is_told_to_go_does_not_wait_for_the_reading(tmp_path):

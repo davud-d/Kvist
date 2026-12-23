@@ -55,9 +55,12 @@ def _wire(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for message, entry in zip(wire, history):
         if _is_runtime(entry) or entry["role"] != "user" or not entry["content"] or "sent" not in entry:
             continue
-        # The request is the person's words inside the message; where they occur once the split is certain, and
-        # where they do not (a short "ok" is also inside the runtime's words) the message is one piece.
+        # The request is the person's words, which end the message. In one sent when files still came after them the
+        # split is certain where the words occur once; else (a short "ok" is also in the runtime's) it is one piece.
         words = defang_prompt_boundary_tags(entry["content"])
+        if message["content"].endswith(words):
+            message[SPLIT_KEY] = (message["content"].removesuffix(words), words, "")
+            continue
         head, found, tail = message["content"].partition(words)
         if found and words not in tail:
             message[SPLIT_KEY] = (head, found, tail)
@@ -117,11 +120,12 @@ def _session_after(
         if asked["role"] != "user" or _is_runtime(asked) or answered["role"] != "assistant":
             continue
         goal = kept[index]["content"] if index in kept else asked["content"]
+        sent = str(kept[index].get("sent", "")) if index in kept else ""
         if index + 1 in kept:
             result = kept[index + 1]["content"]
         else:
             result = f"✂ dropped from the chat history to save room [originals: {archive}/]"
-        if (goal, result) == (asked["content"], answered["content"]):
+        if (goal, result, sent) == (asked["content"], answered["content"], str(asked.get("sent", ""))):
             continue
         for position in range(scanned, len(sessions)):
             entry = sessions[position]
@@ -131,7 +135,10 @@ def _session_after(
                 and entry.get("result") in (answered["content"], redact_value(answered["content"]))
             ):
                 entry["goal"], entry["result"] = redact_value(goal), redact_value(result)
-                # The turn's recorded model call holds the full reply; a later run would read it back from there.
+                # What is cut stays cut: a later run would read the file that came with the message back from here,
+                # and the full reply from the turn's recorded model call.
+                if entry.get("attached", "").strip() not in sent:
+                    entry["attached"] = f"✂ cut from the chat history to save room [originals: {archive}/]"
                 entry.pop("exchange_records", None)
                 entry.pop("exchange_run_id", None)
                 scanned = position + 1

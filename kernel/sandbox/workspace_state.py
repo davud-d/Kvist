@@ -12,7 +12,6 @@ and checks the same bytes, so the formats below are a contract with it.
 """
 from __future__ import annotations
 
-import contextlib
 import errno
 import hmac
 import os
@@ -172,8 +171,11 @@ def _mac(key: bytes, nonce_hex: str) -> str:
     return hmac.new(key, f"{OWNER_TAG}:{nonce_hex}".encode("ascii"), sha256).hexdigest()
 
 
-def _owner_line(key: bytes) -> str:
-    nonce = secrets.token_hex(32)
+def _new_nonce() -> str:
+    return secrets.token_hex(32)
+
+
+def _owner_line(key: bytes, nonce: str) -> str:
     return f"{OWNER_TAG} {nonce} {_mac(key, nonce)}\n"
 
 
@@ -223,11 +225,22 @@ def _owner_nonce(state_dir: Path) -> str | None:
 def folder_id(workspace: str | Path) -> str:
     """A name for the folder to keep things about it under in the config folder.
 
-    The nonce of its owner mark, which goes along when the folder is renamed or moved. The home folder has no
-    mark (its ``.kvist`` is the config folder itself), so there the path stands for it.
+    The nonce of its owner mark, which goes along when the folder is renamed or moved, and into a copy of it, until
+    ``mark_anew`` gives that one its own. The home folder has no mark (its ``.kvist`` is the config folder itself), so
+    there the path stands for it.
     """
-    nonce = _owner_nonce(_state_path(workspace)) or sha256(os.fsencode(_identity(workspace))).hexdigest()
+    return _folder_id_of(_owner_nonce(_state_path(workspace)) or sha256(os.fsencode(_identity(workspace))).hexdigest())
+
+
+def _folder_id_of(nonce: str) -> str:
     return nonce[:32]
+
+
+def mark_anew(workspace: str | Path, prepare: Callable[[str], None]) -> None:
+    """Give a copied folder a mark of its own. ``prepare`` gets its new ``folder_id`` while the old mark still stands."""
+    nonce = _new_nonce()
+    prepare(_folder_id_of(nonce))
+    _write_owner_file(_state_path(workspace), _read_or_create_key(), nonce)
 
 
 def classify(workspace: str | Path) -> str:
@@ -248,13 +261,13 @@ def classify(workspace: str | Path) -> str:
 # --- ensure / adopt / quarantine -----------------------------------------------------------------------
 
 
-def _write_owner_file(directory: Path, key: bytes) -> None:
+def _write_owner_file(directory: Path, key: bytes, nonce: str) -> None:
     """Write ``owner`` into ``directory`` so that it replaces whatever stands there, without following it."""
     temporary = directory / f"{OWNER_FILENAME}.tmp-{secrets.token_hex(8)}"
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC, 0o600)
     try:
         with os.fdopen(descriptor, "w", encoding="ascii", newline="\n") as handle:
-            handle.write(_owner_line(key))
+            handle.write(_owner_line(key, nonce))
         os.replace(temporary, directory / OWNER_FILENAME)
     except OSError:
         temporary.unlink(missing_ok=True)
@@ -267,7 +280,7 @@ def _create_owned(workspace: Path, key: bytes) -> bool:
     staging = workspace / f"{STATE_DIRNAME}.tmp-{secrets.token_hex(8)}"
     os.mkdir(staging, 0o700)
     try:
-        _write_owner_file(staging, key)
+        _write_owner_file(staging, key, _new_nonce())
         os.rename(staging, target)
     except OSError:
         shutil.rmtree(staging, ignore_errors=True)
@@ -328,14 +341,7 @@ def adopt(workspace: str | Path) -> None:
                 f"Не удалось проверить и переписать {path / 'change_journal.json'}, поэтому папка не принята; "
                 "ответьте НЕТ, чтобы убрать её в сторону."
             ) from error
-        _write_owner_file(path, _read_or_create_key())
-        # What the person said about working here is filed under the mark in the config folder.
-        from kernel.memory.errors import MemoryStorageError
-        from kernel.memory.page import follow_new_mark
-
-        with contextlib.suppress(MemoryStorageError):
-            # A page that cannot be read is said by /memory; the folder is theirs all the same.
-            follow_new_mark(root)
+        _write_owner_file(path, _read_or_create_key(), _new_nonce())
     mark_decided(root)
 
 

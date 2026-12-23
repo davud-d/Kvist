@@ -20,6 +20,7 @@ from kernel.agent.agent_context import (
     build_runtime_prompt,
     build_summary,
     compact_for_prompt,
+    earlier_files,
     format_dependency_versions_for_prompt,
     format_web_facts_for_prompt,
     truncate_for_prompt,
@@ -547,8 +548,11 @@ class LocalAgent:
             entry["exchange_records"] = list(self._state.exchange_records)
         if self._state.message_id:
             entry["msg_id"] = self._state.message_id
-        if self._state.attached:
-            entry["attached"] = self._state.attached
+        if self._attached:
+            # Of this message alone: the turn that was stopped has the task's earlier files.
+            entry["attached"] = self._attached
+        if self._state.outside_chat:
+            entry["outside_chat"] = True
         actions = [log for log in self._state.step_logs if "command" in log]
         if actions and ("exchange_records" not in entry or stopped_by_user):
             entry["actions"] = actions
@@ -1278,6 +1282,7 @@ class LocalAgent:
         """A shell-mode command the person stopped: kept for the next request, the model not woken."""
         self._reset_run_state()
         self._state.stopped_by_user = True
+        self._state.outside_chat = True
         message = "Команда остановлена." if self._last_response_language == "ru" else "Command stopped."
         self._ui.print_final(message, [], outcome="incomplete")
         self._add_to_session_history(request, "chat", message, stopped_by_user=True)
@@ -1803,6 +1808,7 @@ class LocalAgent:
         if not content:
             # All models exhausted — show friendly error, don't crash REPL
             self._chat_history = history_before
+            self._state.outside_chat = True
             fallback_msg = _no_response_message(self._state.response_language, last_error)
             # An event, not console text: a frontend over stdio never sees the console.
             self._ui.print_error(fallback_msg)
@@ -1853,21 +1859,23 @@ class LocalAgent:
             f"(Runtime fact: local time = {current_time_context()['current_time']})\n"
             f"({auto_approval_fact(self.auto_approval)})\n\n"
         )
+        files = f"{self._state.mention_context}{self._state.attached}".strip()
         return (
-            # First, as text that never changes: the person's words stay last, and the message's prefix stays cacheable.
+            # First, as text that never changes: the message's prefix stays cacheable.
             message_ethics() + "\n\n"
             + model_note + host_note + cloud_note + workspace_note + message_note + memory_note
-            + defang_prompt_boundary_tags(self._chat_session_context(earlier))
-            + time_note + _REPLY_END_NOTE + defang_prompt_boundary_tags(user_goal)
-            + self._state.mention_context + self._state.attached
+            + self._chat_session_context(earlier)
+            # The person's words stay last: a message too long for the window is cut in the middle, where the files are.
+            + time_note + (f"{files}\n\n" if files else "") + _REPLY_END_NOTE + defang_prompt_boundary_tags(user_goal)
         )
 
     def _chat_session_context(self, earlier: list) -> str:
         """The turns of this session that ``earlier``, the chat messages sent before, do not already tell."""
         entries = getattr(self, "_session_history", None) or []
         if any("sent" in message for message in earlier):
-            # Each sent message told what preceded it, so only what followed the last chat turn is new.
-            last_chat = max((index for index, entry in enumerate(entries) if entry.get("role") == "chat"), default=-1)
+            # Each sent message told what preceded it, so only what followed the last one is new.
+            last_chat = max((index for index, entry in enumerate(entries)
+                             if entry.get("role") == "chat" and not entry.get("outside_chat")), default=-1)
             entries = entries[last_chat + 1:]
         if not entries:
             return ""
@@ -1881,9 +1889,11 @@ class LocalAgent:
                 if reports <= scheduled_report.KEPT_IN_PROMPT:
                     history_lines.extend(scheduled_report.render(entry, "    "))
                 continue
-            history_lines.append(f"- [{entry['role']}] Asked: \"{entry['goal']}\"{entry.get('attached', '')}")
+            history_lines.append(f"- [{entry['role']}] Asked: \"{entry['goal']}\"")
             if entry.get("stopped_by_user"):
                 history_lines.append("    Status: the user stopped this turn before it finished.")
+            elif entry.get("outside_chat"):
+                history_lines.append("    Status: no model answered this message, and the person was told so.")
             # A chat reply is already in _chat_history as an assistant message.
             if entry["role"] != "chat" and entry.get("result"):
                 history_lines.append(f"    Answered: {entry['result']}")
@@ -1892,7 +1902,9 @@ class LocalAgent:
                 history_lines.append(f"    Action and result: {json.dumps(action, ensure_ascii=False, default=str)}")
             for output in entry.get("outputs", []):
                 history_lines.append(f"    Output: {output}")
-        return "\n".join(history_lines) + "\n\n---\n\n"
+        already = [str(message.get("sent", "")) for message in earlier]
+        files = earlier_files(entries, shown="\n".join([*already, self._state.attached]))
+        return defang_prompt_boundary_tags("\n".join(history_lines)) + files + "\n\n---\n\n"
 
     def _chat_reply(self, messages: list, model: str, *, hold_tag: bool, hold_thought: bool = False) -> str:
         """One chat reply, shown as it arrives; a reply that is the end_session tag is never shown."""

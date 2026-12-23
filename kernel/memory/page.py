@@ -12,7 +12,8 @@ The page lies in the config folder, never in the project: a file there can come 
 and would speak in the person's name. What holds everywhere is in ``page.json``; each project has a
 file of its own in ``pages/``, so no wrong filter can show one project's lines to another. A project
 is known by the mark on its ``.kvist`` folder, which a rename does not change. A copy of the folder
-carries the same mark; it starts with the lines of the original and goes its own way from there.
+carries the same mark: it reads the lines of the original, and with the first change made in it gets
+a mark and a page of its own. A folder that lost its mark finds its page by its place on the disk.
 
 Each file also keeps its last changes with the lines they took off (``log``), those made by hand in
 ``/memory`` too: any of them can be a mistake, and taking it back has to give the page as it was.
@@ -26,7 +27,6 @@ import uuid
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -35,13 +35,14 @@ from kernel.memory import privacy
 from kernel.memory.errors import MemoryNotFound, MemoryStorageError, MemoryValidationError
 from kernel.memory.text import content_hash, normalized
 from kernel.sandbox.redaction import quote_outside_text
-from kernel.sandbox.workspace_state import StateKeyError, folder_id
+from kernel.sandbox.workspace_state import StateKeyError, folder_id, mark_anew
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
-    delete_json_object,
+    exclusive_storage_lock,
     read_json_object,
     update_json_object,
+    write_json_object,
 )
 
 EVERYWHERE_FILENAME = "page.json"
@@ -126,7 +127,16 @@ class _Change:
 
     def counts(self, here: Collection[str]) -> bool:
         """Whether taking it back would change a page that holds the lines ``here``."""
-        return any(line_id in here for line_id in self.added) or any(line.id not in here for line in self.removed)
+        return any(line_id in here for line_id in self.added) or bool(self.returns(here, ()))
+
+    def returns(self, here: Collection[str], taken_off: Collection[str]) -> list[Line]:
+        """What comes back to a page that holds ``here`` when the change is reversed and ``taken_off`` went with it.
+
+        A line the change itself had put on (one it reworded, or a list too long for the page pushed off again) is not
+        a line that was there before: only the earlier wording of one that stood until now comes back.
+        """
+        return [line for line in self.removed
+                if line.id not in here and (line.id not in self.added or line.id in taken_off)]
 
 
 @dataclass(slots=True)
@@ -188,27 +198,30 @@ class Page:
         source read again. Said anew in a conversation, the same words count again. ``RETIRED`` comes
         with the line that went: "like everywhere again" ends an exception and adds nothing.
         ``change`` joins several calls into one change, taken back as one. ``apart_from`` are lines
-        read from the same message: they may rest on the same words and still be different wishes.
+        read from the same old message: they may rest on the same words and still be different wishes.
         """
         check(said, origin)
         moment = time.time() if at is None else at
         lines = self.lines()
-        known = _known(said, lines, apart_from)
+        known = _known(said, lines)
+        if known is None and origin == "meet":
+            known = _read_before(said, lines, apart_from)
         old = next((line for line in lines if line.id == said.replaces), None)
         # A rule for every project outlives an exception made in one of them: there the two stand side by side.
-        off = old if old is not None and (said.everywhere or not old.everywhere) else None
-        # Said of one project before and of all of them now: the line moves, with its history.
-        moves = known is not None and said.everywhere and not known.everywhere
-        if known is not None and not moves:
-            again = self._said_again(known, session, moment)
-            return (RETIRED, self.drop(off.id)) if off is not None and off.id != known.id else (AGAIN, again)
+        off = [old] if old is not None and old is not known and (said.everywhere or not old.everywhere) else []
+        if known is not None:
+            # "Everywhere now", or "no, only here" of the line it names: that line moves, with its history.
+            moves = known.everywhere != said.everywhere and (said.everywhere or old is known)
+            if not moves:
+                again = self._said_again(known, session, moment)
+                return (RETIRED, self.drop(off[0].id)) if off else (AGAIN, again)
+            off = [known, *off]
         if origin == "meet" and content_hash(clean(said.quote)) in self.refused():
             return GONE, None
-        off = known if moves else off
         line = Line(_new_id(said.everywhere), said.kind, clean(said.text), clean(said.quote), clean(said.when), origin,
-                    moment, _with_session(known.sessions if moves else [], session))
+                    moment, _with_session(known.sessions if known is not None else [], session))
         self._put(line, off, change or new_change())
-        return (CHANGED if off is not None else KEPT), line
+        return (CHANGED if off else KEPT), line
 
     def edit(self, line_id: str, text: str) -> Line:
         """The person's own wording of a line; the words it rests on stay as they were said."""
@@ -255,9 +268,10 @@ class Page:
         """The person said "not that" to a line offered from an old conversation: do not offer those words again."""
         self._update(EVERYWHERE_PREFIX, lambda sheet: sheet.gone.append(content_hash(clean(quote))))
 
-    def _put(self, line: Line, off: Line | None, change: str) -> None:
+    def _put(self, line: Line, off: list[Line], change: str) -> None:
+        """Put a line on in the place of those in ``off``, which may lie in both files."""
         def put(sheet: _Sheet) -> None:
-            replaced = sheet.without([off.id] if off is not None else [])
+            replaced = sheet.without([one.id for one in off])
             sheet.refuse(replaced)
             crowded = [min(sheet.lines, key=lambda one: (len(one.sessions), one.said_at))] if len(sheet.lines) >= MAX_LINES else []
             sheet.without([one.id for one in crowded])
@@ -265,14 +279,15 @@ class Page:
             sheet.lines.append(line)
             sheet.note(change, added=[line.id], removed=[*replaced, *crowded])
 
-        self._update(line.id, put)
-        if off is not None and off.everywhere != line.everywhere:
-            def take(sheet: _Sheet) -> None:
-                replaced = sheet.without([off.id])
-                sheet.refuse(replaced)
-                sheet.note(change, removed=replaced)
+        def take(sheet: _Sheet) -> None:
+            replaced = sheet.without([one.id for one in off])
+            sheet.refuse(replaced)
+            sheet.note(change, removed=replaced)
 
-            self._update(off.id, take)
+        self._update(line.id, put)
+        elsewhere = next((one for one in off if one.everywhere != line.everywhere), None)
+        if elsewhere is not None:
+            self._update(elsewhere.id, take)
 
     def _take_off(self, line_id: str, change: str = "") -> Line:
         line = self.find(line_id)
@@ -296,8 +311,7 @@ class Page:
                 return
             sheet.log.remove(change)
             off = sheet.without(change.added)
-            here = {line.id for line in sheet.lines}
-            back = [line for line in change.removed if line.id not in here]
+            back = change.returns({line.id for line in sheet.lines}, {line.id for line in off})
             returned = {line.id for line in back}
             gone = [line for line in off if line.id not in returned]
             # A whole list taken back was a reading they did not want, not words they turned down.
@@ -343,72 +357,105 @@ class Page:
     def _sheets(self) -> dict[str, _Sheet]:
         """The page's two files by the prefix of the ids they hold."""
         with _storage_errors():
-            return {prefix: _sheet(self._document(self._file(prefix))) for prefix in (PROJECT_PREFIX, EVERYWHERE_PREFIX)}
-
-    def _document(self, path: Path) -> dict[str, Any]:
-        document = read_json_object(path, boundary=_boundary(), empty_as_missing=True)
-        if document or path == config_sibling(EVERYWHERE_FILENAME)[0]:
-            return document
-        # A copy that has no file yet still has what was said in the original.
-        return read_json_object(_page_file(folder_id(self.workspace)), boundary=_boundary(), empty_as_missing=True)
+            return {PROJECT_PREFIX: _sheet(_read(self._file(PROJECT_PREFIX)) or self._left_behind()),
+                    EVERYWHERE_PREFIX: _sheet(_read(self._file(EVERYWHERE_PREFIX)))}
 
     def _file(self, line_id: str) -> Path:
-        if line_id.startswith(EVERYWHERE_PREFIX):
-            return config_sibling(EVERYWHERE_FILENAME)[0]
-        shared = _page_file(folder_id(self.workspace))
-        here = os.path.realpath(self.workspace)
-        own = shared.with_name(f"{shared.stem}-{sha256(os.fsencode(here)).hexdigest()[:8]}.json")
-        if own.exists():
-            return own
-        said_in = _folder_of(shared)
-        # The folder it was said in is still there, with the same mark: this one is a copy of it, not its new name.
-        is_copy = said_in not in ("", here) and os.path.isdir(said_in) and _page_file(folder_id(said_in)) == shared
-        return own if is_copy else shared
+        everywhere = line_id.startswith(EVERYWHERE_PREFIX)
+        return config_sibling(EVERYWHERE_FILENAME)[0] if everywhere else _project_file(folder_id(self.workspace))
 
     def _update(self, line_id: str, change: Callable[[_Sheet], None]) -> None:
         """Change the file that holds ids like ``line_id``."""
+        everywhere = line_id.startswith(EVERYWHERE_PREFIX)
+
         def update(document: dict[str, Any]) -> dict[str, Any]:
-            sheet = _sheet(document or self._document(path))
+            sheet = _sheet(document if document or everywhere else self._left_behind())
             change(sheet)
-            about = {} if line_id.startswith(EVERYWHERE_PREFIX) else {"folder": os.path.realpath(self.workspace)}
-            return {"version": 1, **about, "lines": [asdict(line) for line in sheet.lines],
-                    "gone": sheet.gone[-_KEPT_GONE:], "log": [asdict(entry) for entry in sheet.log[-_KEPT_CHANGES:]]}
+            return {"version": 1, **({} if everywhere else _place(self.workspace)),
+                    "lines": [asdict(line) for line in sheet.lines], "gone": sheet.gone[-_KEPT_GONE:],
+                    "log": [asdict(entry) for entry in sheet.log[-_KEPT_CHANGES:]]}
 
         with _storage_errors():
-            path = self._file(line_id)
-            update_json_object(path, update, boundary=_boundary(), empty_as_missing=True)
+            if not everywhere:
+                self._part_from_the_original()
+            update_json_object(self._file(line_id), update, boundary=_boundary(), empty_as_missing=True)
 
-
-def follow_new_mark(workspace: Path) -> None:
-    """The person kept a folder that had to be marked anew: what was said in it is filed under the new mark."""
-    with _storage_errors():
-        target, here = _page_file(folder_id(workspace)), os.path.realpath(workspace)
-        if target.exists():
+    def _part_from_the_original(self) -> None:
+        """Before the first change made in a copied folder: a mark of its own, and the lines of the original under it."""
+        if _is_of(_read(self._file(PROJECT_PREFIX)), self.workspace):
             return
-        for path in sorted(target.parent.glob("*.json")):
-            try:
-                document = read_json_object(path, boundary=_boundary(), empty_as_missing=True)
-            except JsonStorageCorruptError:
-                # Some other project's damaged file says nothing about this one.
-                continue
-            if document.get("folder") == here:
-                update_json_object(target, lambda _empty: document, boundary=_boundary(), empty_as_missing=True)
-                delete_json_object(path, boundary=_boundary())
-                return
+        with exclusive_storage_lock(_project_file("copies"), boundary=_boundary()):
+            document = _read(self._file(PROJECT_PREFIX))
+            # Another window may have done it meanwhile.
+            if not _is_of(document, self.workspace):
+                mark_anew(self.workspace, lambda mark: write_json_object(
+                    _project_file(mark), {**document, **_place(self.workspace)}, boundary=_boundary()))
+
+    def _left_behind(self) -> dict[str, Any]:
+        """What was said in this very folder under a mark it has lost: ``git clean`` took it, or a pull brought another."""
+        path = self._file(PROJECT_PREFIX)
+        if path not in _EARLIER:
+            _EARLIER[path] = _earlier_page(self.workspace)
+        earlier = _EARLIER[path]
+        return _read(earlier) if earlier is not None else {}
+
+
+# The file of a project that has none yet -> the one it had under an earlier mark. Looked for once: most never had one.
+_EARLIER: dict[Path, Path | None] = {}
+
+
+def _earlier_page(workspace: Path) -> Path | None:
+    place, found = _place(workspace), []
+    for path in _project_file("").parent.glob("*.json"):
+        try:
+            document = _read(path)
+        except JsonStorageCorruptError:
+            # Some other project's damaged file says nothing about this one.
+            continue
+        # By its place alone it could be another project's, moved away from here since.
+        if place["inode"] is not None and all(document.get(key) == value for key, value in place.items()):
+            found.append(path)
+    return max(found, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def _place(workspace: Path) -> dict[str, Any]:
+    """Where a project's folder is, as its file remembers it: a rename changes the first, a copy or a move the second."""
+    info = _stat(workspace)
+    return {"folder": os.path.realpath(workspace), "inode": info.st_ino or None if info is not None else None}
+
+
+def _is_of(document: dict[str, Any], workspace: Path) -> bool:
+    """Whether a project's file was written in this very folder, renamed since or not, and not in one it is a copy of."""
+    folder = document.get("folder")
+    if not isinstance(folder, str):
+        return True
+    there, here = _stat(folder), _stat(workspace)
+    if there is not None and here is not None:
+        if os.path.samestat(there, here):
+            return True
+        if folder_id(folder) == folder_id(workspace):
+            return False
+    # Nothing of the project stands at the old place: this is it under a new name, or a copy of one that was moved away.
+    return document.get("inode") in (None, _place(workspace)["inode"])
+
+
+def _stat(folder: str | Path) -> os.stat_result | None:
+    try:
+        return os.stat(folder)
+    except OSError:
+        return None
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return read_json_object(path, boundary=_boundary(), empty_as_missing=True)
 
 
 def _boundary() -> Path:
     return config_sibling(EVERYWHERE_FILENAME)[1]
 
 
-def _page_file(folder: str) -> Path:
-    return config_sibling(EVERYWHERE_FILENAME)[0].parent / PROJECTS_FOLDER / f"{folder}.json"
-
-
-def _folder_of(path: Path) -> str:
-    """The folder a project's file was last written for; "" when there is none."""
-    folder = read_json_object(path, boundary=_boundary(), empty_as_missing=True).get("folder")
-    return folder if isinstance(folder, str) else ""
+def _project_file(mark: str) -> Path:
+    return config_sibling(EVERYWHERE_FILENAME)[0].parent / PROJECTS_FOLDER / f"{mark}.json"
 
 
 def new_change() -> str:
@@ -456,18 +503,20 @@ def clean(text: str) -> str:
     return " ".join(visible.split())
 
 
-def _known(said: Said, lines: list[Line], apart_from: Collection[str]) -> Line | None:
-    """The line that says this already: the one named, or one with the same text or the same words."""
+def _known(said: Said, lines: list[Line]) -> Line | None:
+    """The line that says this already: the one named, or one with the same text."""
     named = next((line for line in lines if line.id == said.same_as), None)
-    if named is not None:
-        return named
-    text, quote = normalized(clean(said.text)), normalized(clean(said.quote))
-    for line in lines:
-        if normalized(line.text) == text:
-            return line
-        if normalized(line.quote) == quote and line.id != said.replaces and line.id not in apart_from:
-            return line
-    return None
+    text = normalized(clean(said.text))
+    return named or next((line for line in lines if normalized(line.text) == text), None)
+
+
+def _read_before(said: Said, lines: list[Line], apart_from: Collection[str]) -> Line | None:
+    """The line an old conversation gave already: the same words are the same wish there, however it is put this time.
+
+    Not so for words said anew: "больше так не делай" may be about another thing each time.
+    """
+    quote = normalized(clean(said.quote))
+    return next((line for line in lines if normalized(line.quote) == quote and line.id not in apart_from), None)
 
 
 def _with_session(sessions: list[str], session: str) -> list[str]:

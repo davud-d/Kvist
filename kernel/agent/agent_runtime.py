@@ -784,6 +784,7 @@ def _leave_native_tools(self, error: Exception) -> None:
 
     forget_native_tools(self, self._state.selected_action_model)
     self._state.native_tools = False
+    self._state.native_refused = True
     self._state.native_messages = []
     # The text conversation is written from its start, over the refused one.
     self._native_log = None
@@ -868,8 +869,9 @@ def _grow_conversation(self, user_goal: str, step: int) -> None:
     an unchanged prefix.
     """
     state = self._state
-    # After unanswered probes the saved conversation is this run's own text one, not one to resume.
-    if not state.native_messages and not state.native_probe_failures:
+    # Not one to resume: after unanswered probes the saved conversation is this run's own text one, after a refusal the
+    # refused one, whose system prompt says that actions are tool calls.
+    if not state.native_messages and not state.native_probe_failures and not state.native_refused:
         _restore_native_conversation(self)
     if not state.native_messages:
         state.native_messages = _native_opening_messages(self, user_goal, step)

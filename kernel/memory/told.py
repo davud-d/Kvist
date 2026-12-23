@@ -22,7 +22,13 @@ from pathlib import Path
 from typing import Any
 
 from kernel.config.user_config import config_sibling, get_memory_paused, get_memory_processing_refused
-from kernel.memory.errors import MemoryNotFound, MemoryStorageError, MemoryStoreError, MemoryValidationError
+from kernel.memory.errors import (
+    MemoryNotFound,
+    MemoryPrivacyError,
+    MemoryStorageError,
+    MemoryStoreError,
+    MemoryValidationError,
+)
 from kernel.memory.extractor import ModelAccess, unfenced
 from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, RETIRED, Line, Page, Said, TakenBack
 from kernel.sandbox.redaction import redact_text
@@ -152,9 +158,9 @@ class Listener:
             if self._closed:
                 # Left for the next one, which would otherwise count it twice.
                 return
-            fresh: list[str] = []
-            for said in found:
-                self._keep(page, said, heard.session, fresh)
+            # What is taken back goes first: "not everywhere, only here" may come as the line taken back and said anew.
+            for said in sorted(found, key=lambda said: bool(said.text)):
+                self._keep(page, said, heard.session)
         except MemoryStoreError as error:
             # Said again it is heard again; a turn never fails because of it.
             self._debug(f"[memory] a message was not read for the page: {error}")
@@ -187,14 +193,15 @@ class Listener:
                 if first in self._waiting:
                     self._waiting.remove(first)
 
-    def _keep(self, page: Page, said: Said, session: str, fresh: list[str]) -> None:
+    def _keep(self, page: Page, said: Said, session: str) -> None:
         if not said.text:
             if said.replaces in {line.id for line in page.lines()}:
                 self._announce(page, news_of(UNDONE, page.drop(said.replaces)))
             return
         try:
-            outcome, line = page.keep(said, origin="told", session=session, apart_from=fresh)
-        except MemoryValidationError as error:
+            outcome, line = page.keep(said, origin="told", session=session)
+        except (MemoryPrivacyError, MemoryValidationError) as error:
+            # Only this one: the rules said beside an e-mail address are still theirs.
             self._debug(f"[memory] a line was not kept: {error}")
             return
         if line is None or outcome in (AGAIN, GONE):
@@ -202,7 +209,6 @@ class Listener:
         if outcome == RETIRED:
             self._announce(page, news_of(UNDONE, line))
             return
-        fresh.append(line.id)
         self._announce(page, news_of(CHANGED, line, said.replaces) if outcome == CHANGED else news_of(KEPT, line))
 
     def _announce(self, page: Page, news: News) -> None:
@@ -215,16 +221,19 @@ class Listener:
         path, boundary = config_sibling(_UNHEARD_FILENAME)
         if not path.exists():
             return []
-        provider, taken = self._provider(), []
-
-        def take(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            taken.extend(row for row in kept if row["provider"] == provider)
-            return [row for row in kept if row["provider"] != provider]
-
+        taken: list[dict[str, Any]] = []
         try:
-            # Asked at every step of a task: the file is rewritten only when something in it is for us.
-            if not any(row["provider"] == provider for row in _left(read_json_object(path, boundary=boundary))):
+            # Asked at every start and every step: naming the provider builds its client, which a start must not wait
+            # for, and the file is rewritten only when something in it is for us.
+            left = _left(read_json_object(path, boundary=boundary))
+            provider = self._provider() if left else ""
+            if not any(row["provider"] == provider for row in left):
                 return []
+
+            def take(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                taken.extend(row for row in kept if row["provider"] == provider)
+                return [row for row in kept if row["provider"] != provider]
+
             _change_left(take)
         except (JsonStorageError, MemoryStorageError) as error:
             self._debug(f"[memory] messages left unread cannot be read: {error}")
