@@ -1791,7 +1791,12 @@ def _request_kwargs(agent: Any, model: str, messages: list[dict[str, Any]], max_
 
 def _complete(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens: int, *, owner: str) -> tuple[str, dict[str, int]]:
     from kernel.agent.agent_model import _cache_token_counts, _create_completion_with_reasoning_fallback, _emit_usage, _should_retry_model_error, _throttle_request_rate, safe_extract_completion_content
+    from kernel.llm.llm_clients import request_session_headers, side_session_id
 
+    request = _request_kwargs(agent, model, messages, max_tokens, False)
+    headers = request_session_headers(agent.config.provider, side_session_id(agent.llm_session_id, f"skill:{owner}"))
+    if headers:
+        request["extra_headers"] = headers
     attempts = max(1, int(agent.config.max_retries) + 1)
     started = time.monotonic()
     for attempt in range(attempts):
@@ -1799,7 +1804,7 @@ def _complete(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens
             raise ServiceError("paused" if agent.control.pause_requested() else "cancelled", "the task was stopped")
         _throttle_request_rate(agent)
         try:
-            reply = _create_completion_with_reasoning_fallback(agent, _request_kwargs(agent, model, messages, max_tokens, False))
+            reply = _create_completion_with_reasoning_fallback(agent, request)
             break
         except Exception as error:  # noqa: BLE001 - provider SDKs raise many types; classified below
             if attempt + 1 >= attempts or not _should_retry_model_error(error):

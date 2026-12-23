@@ -41,7 +41,7 @@ def test_enabled_env_values(monkeypatch, value):
 def setup_ui(provider="deepseek"):
     channel = FrontendChannel()
     ui = EventStreamUI(channel)
-    agent = SimpleNamespace(config=SimpleNamespace(provider=provider, fast_model="fast"), _count_tokens=len,
+    agent = SimpleNamespace(config=SimpleNamespace(provider=provider, fast_model="fast"), _count_tokens=len, llm_session_id="main",
                             client=SimpleNamespace(), _state=SimpleNamespace(selected_action_model="main"))
     ui.status_agent = lambda: agent
     return ui, channel

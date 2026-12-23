@@ -58,6 +58,7 @@ def _ask(agent: Any, text: str, current: str) -> str:
     from kernel.agent.agent_model import (
         _create_completion_with_reasoning_fallback, _emit_usage, _sends_temperature, safe_extract_completion_content,
     )
+    from kernel.llm.llm_clients import request_session_headers, side_session_id
     from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
     while agent._count_tokens(text) > 512:
@@ -74,6 +75,9 @@ def _ask(agent: Any, text: str, current: str) -> str:
     if _sends_temperature(agent, model):
         request["temperature"] = 0.2
     merge_reasoning_kwargs(request, config.provider, "false")
+    headers = request_session_headers(config.provider, side_session_id(agent.llm_session_id, "reasoning_status"))
+    if headers:
+        request["extra_headers"] = headers
     response = _create_completion_with_reasoning_fallback(agent, request)
     reply = safe_extract_completion_content(response, config.provider, model)
     _emit_usage(agent, model=model, input_tokens=agent._count_tokens(prompt + material),

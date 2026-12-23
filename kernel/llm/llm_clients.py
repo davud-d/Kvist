@@ -1134,8 +1134,8 @@ SESSION_HEADER_PLACEHOLDER = "{session}"
 
 # OpenCode Go routes by this header and rejects a request without it (HTTP 400 MissingSessionID; see
 # opencode.ai/docs/go). Zen's docs do not ask for it, so Zen gets none.
-# It rides on each request, not on the client: the main agent, every helper and the auto-mode classifier
-# share one client but must each look like their own conversation to the gateway.
+# It rides on each request, not on the client: the main agent, every helper and every kind of side call
+# (``side_session_id``) share one client but must each look like their own conversation to the gateway.
 _REQUEST_SESSION_HEADERS = {OPENCODE_GO_PROVIDER: "x-opencode-session"}
 
 
@@ -1145,6 +1145,15 @@ def takes_request_headers(provider: str) -> bool:
 
     key = normalize_provider(provider)
     return key not in (CHATGPT_PROVIDER, FREEFLOW_PROVIDER) and not uses_anthropic_protocol(key)
+
+
+def side_session_id(session_id: str, kind: str) -> str:
+    """The conversation id of one kind of side call (router, aside, memory...) made for ``session_id``.
+
+    Gateways route and cache by the id, and a side call has its own prompt: under its own id it stays out of
+    the main conversation's cache. The id is stable, so repeated calls of one kind share theirs.
+    """
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"kvist:{session_id}:{kind}"))
 
 
 def request_session_headers(provider: str, session_id: str) -> dict[str, str]:

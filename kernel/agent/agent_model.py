@@ -41,6 +41,7 @@ from kernel.agent.system_prompt import (
 from kernel.llm.provider_headers import SESSION_PLACEHOLDER, demanded_session_header, set_header
 from kernel.llm.llm_clients import (
     request_session_headers,
+    side_session_id,
     takes_request_headers,
     AnthropicCompatibleClient,
     fallback_candidates_for_model,
@@ -1956,6 +1957,14 @@ def _retry_with_xhigh(self, request_kwargs: dict[str, Any], key: tuple[str, str]
         return None
 
 
+def _request_session_id(self, request_kwargs: dict[str, Any]) -> str:
+    """The conversation a request belongs to: the agent's own, or that of its kind of side call."""
+    kind = request_kwargs.get(USAGE_KIND_KEY)
+    if kind is None or kind in OWN_USAGE_KINDS:
+        return self.llm_session_id
+    return side_session_id(self.llm_session_id, kind)
+
+
 def _retry_with_demanded_header(self, request_kwargs: dict[str, Any], error: Exception):
     """Resend once with the conversation-id header a gateway says is missing, and remember it for this provider.
 
@@ -1970,7 +1979,7 @@ def _retry_with_demanded_header(self, request_kwargs: dict[str, Any], error: Exc
         return None
     self._ui.debug_print(f"[headers] the gateway asked for {name}; retrying with it")
     response = _send_completion(
-        self, {**request_kwargs, "extra_headers": {**sent, name: self.llm_session_id}}
+        self, {**request_kwargs, "extra_headers": {**sent, name: _request_session_id(self, request_kwargs)}}
     )
     notify = getattr(self._ui, "print_notice", None)
     try:
@@ -1997,7 +2006,7 @@ def _create_completion_with_reasoning_fallback(self, request_kwargs: dict[str, A
     guessed from the model name and a new model is a guess that can be wrong.
     Effort is only dropped when the fallbacks are refused too.
     """
-    headers = request_session_headers(self.config.provider, self.llm_session_id)
+    headers = request_session_headers(self.config.provider, _request_session_id(self, request_kwargs))
     if headers and "extra_headers" not in request_kwargs:
         request_kwargs = {**request_kwargs, "extra_headers": headers}
     stripped = strip_reasoning_kwargs(request_kwargs)
