@@ -1101,6 +1101,42 @@ def test_only_interactive_cores_read_in_the_background(agent_factory):
     assert agent_factory(memory_auto_processing=True)._memory_auto is not None
 
 
+def test_sessions_an_earlier_run_left_are_read_once_per_process(tmp_path, monkeypatch):
+    from kernel.config.user_config import save_memory_processing_allowed
+
+    rows = [{"session": f"s{number}", "updated_at": number} for number in range(6)]
+    monkeypatch.setattr("kernel.session.session_search.list_sessions", lambda *_args, **_kwargs: rows)
+    auto, _notes = _auto(tmp_path, FakeModel())
+    read: list[str] = []
+    monkeypatch.setattr(auto, "enqueue", read.append)
+
+    auto.catch_up(exclude="s5")
+    # A refusal is not a catch-up done: consent given later in the same process still counts.
+    save_memory_processing_allowed(True)
+    auto.catch_up(exclude="s5")
+    auto.catch_up(exclude="s5")
+
+    deadline = time.time() + 5
+    while len(read) < 3 and time.time() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.05)
+    assert read == ["s4", "s3", "s2"]
+
+
+@pytest.mark.parametrize("nearby", [False, True])
+def test_the_first_turn_catches_up_in_every_interface(agent_factory, monkeypatch, nearby):
+    agent = agent_factory(memory_auto_processing=True)
+    monkeypatch.setattr("kernel.agent.agent.served_nearby", lambda _agent: nearby)
+    asked: list[str] = []
+    monkeypatch.setattr(agent._memory_auto, "catch_up", lambda exclude: asked.append(exclude))
+
+    agent._announce_turn_started()
+    assert asked == ([] if nearby else [agent.current_session])
+    agent._announce_turn_finished()
+    assert asked[-1:] == [agent.current_session]
+    agent._memory_auto.close()
+
+
 def test_leaving_a_session_hands_it_to_background_reading(agent_factory, monkeypatch):
     agent = agent_factory(memory_auto_processing=True)
     left: list[str] = []

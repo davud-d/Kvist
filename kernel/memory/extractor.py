@@ -43,7 +43,7 @@ from kernel.sandbox.redaction import defang_prompt_boundary_tags
 ACTOR = "extractor"
 # Raise when the prompt, the collector or the gate changes what a batch yields:
 # the idempotency key then lets the same events be read again under the new rules.
-EXTRACTION_VERSION = 4
+EXTRACTION_VERSION = 5
 POLICY_VERSION = 1
 MAX_BATCH_TOKENS = 12_000
 MAX_CALLS_PER_RUN = 4

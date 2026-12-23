@@ -2,9 +2,9 @@
 """Memory that keeps itself: sessions are read in the background, so Kvist is not a goldfish.
 
 An interactive core reads a session after it has been quiet for a while, as
-soon as the person leaves it (a new session, a switch), and at launch for the
-latest sessions an earlier run did not get to (closing Kvist never waits for
-a model). Nothing runs without the person's consent to processing, or while
+soon as the person leaves it (a new session, a switch), and once per process,
+at launch or with its first turn, the latest sessions an earlier run did not get
+to (closing Kvist never waits for a model). Nothing runs without the person's consent to processing, or while
 memory is paused; both are read again before every job, so revoking takes
 effect at once.
 
@@ -48,6 +48,7 @@ class AutoProcessor:
         self._timer: threading.Timer | None = None
         self._worker: threading.Thread | None = None
         self._closed = False
+        self._caught_up = False
 
     def turn_started(self) -> None:
         self._cancel_timer()
@@ -67,7 +68,19 @@ class AutoProcessor:
         self.enqueue(session)
 
     def catch_up(self, exclude: str) -> None:
-        """At launch: the latest sessions, in case an earlier run closed before reading them."""
+        """Once per process: the latest sessions, in case an earlier run closed before reading them.
+
+        On a thread of its own, since listing the sessions reads the disk and a turn may be starting.
+        """
+        if not _allowed():
+            return
+        with self._lock:
+            if self._closed or self._caught_up:
+                return
+            self._caught_up = True
+        threading.Thread(target=self._enqueue_latest, args=(exclude,), name="kvist-memory-catch-up", daemon=True).start()
+
+    def _enqueue_latest(self, exclude: str) -> None:
         from kernel.session.session_search import list_sessions
 
         try:

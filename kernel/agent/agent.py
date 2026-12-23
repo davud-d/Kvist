@@ -1368,6 +1368,9 @@ class LocalAgent:
             self._tray.turn_started()
         if self._memory_auto is not None:
             self._memory_auto.turn_started()
+            # A model server on this machine answers one request at a time: there the reading waits for the answer.
+            if not served_nearby(self):
+                self._memory_auto.catch_up(exclude=self.current_session)
         if self._recall is not None:
             self._recall.look(self.current_session)
 
@@ -1382,6 +1385,7 @@ class LocalAgent:
             self._tray.turn_finished()
         if self._memory_auto is not None:
             self._memory_auto.turn_finished(self.current_session)
+            self._memory_auto.catch_up(exclude=self.current_session)
 
     def _resume_turn(self, instruction: str = "", images: list[dict] | None = None, typed: str = "") -> str | None:
         self._reset_cancel()

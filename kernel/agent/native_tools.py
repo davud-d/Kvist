@@ -302,8 +302,8 @@ ACTION_TOOLS.update({
     ),
     "memory": ToolSpec(
         "Long-term memory kept across sessions: project facts, decisions with their reasons, and the person's "
-        "preferences. search or get records, explain where one came from, remember a durable finding, update one "
-        "(with the version you read and a reason), link records (supersedes replaces an older decision, "
+        "preferences. search or get records, explain where one came from, remember a durable finding (on your own "
+        "initiative, when it becomes clear or before the final answer: nobody has to ask for it), update one (with the version you read and a reason), link records (supersedes replaces an older decision, "
         "contradicts marks a conflict) or forget one (the person confirms). basis says how you know: observed (a "
         "tool result showed it), inferred (your conclusion), person (they confirm it in a dialog; a preference "
         "always is). Never store secrets or personal data.",
