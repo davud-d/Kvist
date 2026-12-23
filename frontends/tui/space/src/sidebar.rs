@@ -229,8 +229,10 @@ impl Panel<'_> {
             pen.text(&text, bold);
         }
         let model = [s.model.as_str(), s.provider.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ");
-        if !model.is_empty() {
-            pen.text(&fit(&model, usize::from(pen.width), false), Style::default().fg(p.gray));
+        if !model.is_empty() && pen.room() {
+            let area = Rect::new(pen.x, pen.y, pen.width, 1);
+            crate::model_icon::label(pen.buf, area, s, &model, "", Style::default().fg(p.gray));
+            pen.y += 1;
         }
     }
 

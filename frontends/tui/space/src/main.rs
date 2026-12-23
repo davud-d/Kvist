@@ -33,6 +33,7 @@ mod input;
 mod logo;
 mod markdown;
 mod mascot;
+mod model_icon;
 mod palette;
 mod ring;
 mod scanner;

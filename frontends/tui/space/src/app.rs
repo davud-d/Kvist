@@ -1616,11 +1616,15 @@ pub fn run(workspace: &Path, resume: Option<String>) -> io::Result<u8> {
     if let Err(error) = mascot::squirrel().upload(&mut out) {
         app.notify(error.to_string(), now);
     }
+    if app.pictures && let Err(error) = crate::model_icon::upload(&mut out) {
+        app.notify(error.to_string(), now);
+    }
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     terminal.clear()?;
     let result = run_loop(&mut app, &mut terminal);
     drop(app.core.take());
     app.winter.forget(&mut out)?;
+    if app.pictures { crate::model_icon::forget(&mut out)?; }
     mascot::forget(&mut out)?;
     term::leave()?;
     result?;

@@ -698,9 +698,12 @@ impl App {
         let scanning = self.session.busy && right.is_empty() && area.width > SCANNER_INSET * 2;
         let right_width = right.width() as u16;
         let taken = if scanning { SCANNER_INSET + 1 } else { right_width };
-        let left = fit(&left, usize::from(area.width.saturating_sub(taken + taken_by_helpers + 2)), false);
-        put(buf, area.x + 1 + taken_by_helpers, area.y, &left, usize::from(area.width.saturating_sub(taken_by_helpers)), Style::default().fg(p.gray));
-        if right_width + 2 + taken_by_helpers + left.width() as u16 <= area.width {
+        let width = area.width.saturating_sub(taken + taken_by_helpers + 2);
+        let row = Rect::new(area.x + 1 + taken_by_helpers, area.y, width, 1);
+        let role = self.session.role.as_str();
+        let prefix = if role.is_empty() || role == "false" { String::new() } else { format!("{role} · ") };
+        let used = crate::model_icon::label(buf, row, &self.session, &left, &prefix, Style::default().fg(p.gray));
+        if right_width + 2 + taken_by_helpers + used as u16 <= area.width {
             put(buf, area.right() - right_width - 1, area.y, &right, usize::from(right_width), Style::default().fg(p.faint));
         }
         if !scanning {
