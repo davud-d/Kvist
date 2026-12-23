@@ -116,7 +116,7 @@ editing the text or pressing Esc takes that Enter back.
   before and after and the cheap model's note under it (the marks and words say it as
   well as the colour, so a console or a monochrome terminal reads it too). `› Read what
   the context holds now` opens the text the model holds now in the scrollable viewer,
-  loaded page by page as you scroll (only when the core offers it). Esc twice stops a
+  loaded page by page as you scroll (only when the core offers it). Esc stops a
   compaction between turns, and a message written meanwhile waits, as during a turn. The
   side panel's context figure follows the cut, and a reopened session shows the same
   block, folded.
@@ -247,7 +247,9 @@ because the console's backgrounds are the 8 dark colours only.
 | `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
 | Shift+↑ / Shift+↓ | reasoning effort one level up / down; during a turn it applies from the next model request, as `/effort` and `/models` do |
 | Shift+Tab | cross-fades to the stars instead of the winter scene over 600 ms; pressed again, back as it was |
-| Esc Esc | stop the turn, or a compaction between turns; a message written meanwhile (it waits for the turn to end) comes back into the input, unsent |
+| Esc | stop at once: the answer and the running command end, the words already written, the task and background work stay, and your next message goes on from there. Pressed before Kvist has said or done anything, it takes the message back: the text returns to the input as if never sent |
+| Enter while Kvist works | the message reaches her at the next step of the same turn; after Esc it goes right away. One with pictures, `!` or `/command` waits for the turn's end |
+| ↑ in the empty input | takes the waiting messages back to edit |
 | ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |

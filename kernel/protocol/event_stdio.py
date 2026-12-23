@@ -45,11 +45,15 @@ from kernel.protocol.frontend_protocol import (
     InputRequestEvent,
     InputResponse,
     SessionEvent,
+    SteerEvent,
     WakeEvent,
     is_cancel_message,
     is_helper_stop_message,
+    is_interrupt_message,
     is_pause_message,
+    is_steer_message,
     is_undo_remembered_message,
+    is_unsteer_message,
 )
 from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.config.user_config import get_saved_provider_or_none
@@ -71,6 +75,9 @@ def _read_responses(session: EventSession, in_reader) -> None:
                 continue
             if is_cancel_message(data):
                 session.cancel()
+                continue
+            if is_interrupt_message(data):
+                session.interrupt(unsend=data.get("unsend") is True)
                 continue
             if is_pause_message(data):
                 session.pause()
@@ -403,6 +410,16 @@ def _read_multi(
             if data is not None and is_cancel_message(data):
                 session.cancel()
                 continue
+            if data is not None and is_interrupt_message(data):
+                session.interrupt(unsend=data.get("unsend") is True)
+                continue
+            if data is not None and is_steer_message(data):
+                _steer(session, data, goal_queue, gate)
+                continue
+            if data is not None and is_unsteer_message(data):
+                if session.unsteer(data["id"]):
+                    _refuse(session, goal_queue, gate, SteerEvent(data["id"], "returned"))
+                continue
             if data is not None and is_pause_message(data):
                 session.pause()
                 continue
@@ -526,6 +543,14 @@ def _refuse(
             session.emit(event)
         else:
             goal_queue.put(event)
+
+
+def _steer(session: EventSession, data: dict, goal_queue: queue.Queue, gate: _Gate) -> None:
+    """Words for the running turn: its run takes them before its next request, or they come back."""
+    with gate.lock:
+        if gate.turn and session.steer(data["id"], data["text"]):
+            return
+    _refuse(session, goal_queue, gate, SteerEvent(data["id"], "returned"))
 
 
 def _queue_turn_goal(
@@ -815,6 +840,8 @@ def _serve_items(
             _write_event(item, out_stream)
         elif item is _FLUSH:
             pass
+        elif isinstance(item, SteerEvent):
+            _write_event(item, out_stream)
         elif item is _RESUME:
             _take_turn(session, gate)
             _run_resume(session, out_stream)
@@ -863,10 +890,14 @@ def _finish_live(session: EventSession, gate: _Gate, lane: LiveLane, out_stream)
         with gate.lock:
             if gate.left or not lane.busy:
                 gate.turn = False
+                # What the turn ended before taking; none can come after this, so the next turn never gets it.
+                unheard = session.unheard()
                 break
         event = session.next_event(_IDLE_POLL_SECONDS)
         if event is not None:
             _write_event(event, out_stream)
+    for message_id in unheard:
+        _write_event(SteerEvent(message_id, "returned"), out_stream)
     # A model picked after the turn's last request: the next turn starts on it.
     model_switch.apply_pending(session.agent)
 

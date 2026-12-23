@@ -69,6 +69,8 @@ from kernel.protocol.frontend_protocol import (
     ContextEvent,
     UsageEvent,
     RememberedEvent,
+    SteerEvent,
+    UnsentEvent,
 )
 from kernel.sandbox.redaction import GrowingTextRedaction, redact_text, redact_value, shown_text
 
@@ -420,6 +422,14 @@ class EventStreamUI:
             RememberedEvent(line_id, state, redact_text(text), redact_text(quote), everywhere, redact_text(message),
                             replaces)
         )
+
+    def print_unsent(self, text: str) -> None:
+        """The message just sent was taken back; nothing of its turn stays."""
+        self._channel.emit(UnsentEvent(redact_text(text)))
+
+    def print_steer(self, message_id: str, text: str) -> None:
+        """The person's words joined the run that goes on."""
+        self._channel.emit(SteerEvent(message_id, "taken", redact_text(text)))
 
     def _flush_output(self) -> None:
         with self._output_lock:

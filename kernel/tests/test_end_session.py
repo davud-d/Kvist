@@ -942,6 +942,8 @@ def test_only_the_held_start_skips_the_render_throttle(tmp_path, monkeypatch):
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     ui = ChatUI()
     agent = _agent(tmp_path, ui)
+    # The clock below ticks as chunks are made; read ahead on a thread, they would all be made at once.
+    monkeypatch.setattr("kernel.agent.agent._until_cancelled", lambda cancel, stream: stream)
     times: list[float] = []
 
     @contextlib.contextmanager

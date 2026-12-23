@@ -565,7 +565,7 @@ impl App {
             }
             text.push_str(&format!("{} {}", self.queued.len(), s.queued_count));
         }
-        let hint = if self.stop_armed(now) { s.stop_again } else { s.stop_hint };
+        let hint = s.stop_hint;
         let hint_width = hint.width() as u16 + 2;
         let show_hint = !self.session.talking && hint_width < area.width && text.width() + usize::from(hint_width) <= usize::from(area.width);
         let text_width = area.width.saturating_sub(if show_hint { hint_width } else { 0 });
@@ -610,7 +610,15 @@ impl App {
             let compacting = !self.session.busy && self.session.compacting();
             let hint = match self.queued.first() {
                 None if self.input.shell => s.shell_placeholder.to_string(),
-                Some(next) => format!("{}: {}", if compacting { s.queued_for_compaction } else { s.queued }, next.replace('\n', " ")),
+                Some(next) => {
+                    let when = match next.state {
+                        _ if compacting => s.queued_for_compaction,
+                        crate::app::WaitState::Held => s.queued,
+                        _ => s.steering,
+                    };
+                    format!("{when}: {}  ·  {}", next.text.replace('\n', " "), s.recall_hint)
+                }
+                None if self.session.busy && self.session.steers => s.placeholder_steer.to_string(),
                 None if self.session.busy => s.placeholder_busy.to_string(),
                 None if compacting => s.placeholder_compacting.to_string(),
                 None => s.placeholder.to_string(),
@@ -1014,7 +1022,9 @@ mod tests {
         let mut app = App::new(Palette::new(crate::palette::Depth::True), now);
         app.session.busy = true;
         app.session.talking = true;
-        app.queued.extend(["one".to_string(), "two".to_string()]);
+        for text in ["one", "two"] {
+            app.queued.push(crate::app::Waiting { id: text.into(), text: text.into(), state: crate::app::WaitState::Held });
+        }
         let area = Rect::new(0, 0, 40, 1);
         let mut buf = Buffer::empty(area);
         app.status_line(&mut buf, area, true, now);

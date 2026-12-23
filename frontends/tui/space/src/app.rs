@@ -33,8 +33,10 @@ const SWITCH_FRONTEND: u8 = 64;
 const FRAME: Duration = Duration::from_millis(66);
 /// The loop sleeps on the terminal, so the core is looked at this often between frames.
 const CORE_POLL: Duration = Duration::from_millis(8);
-/// Esc a second time within this long stops the turn.
+/// Esc a second time within this long clears a filled message.
 const CONFIRM: Duration = Duration::from_secs(3);
+/// Esc again this soon after a stop is the same gesture, not another stop.
+const STOP_AGAIN: Duration = Duration::from_millis(600);
 /// How long a notice stays, and how long Ctrl+C waits for its second press.
 const TOAST: Duration = Duration::from_secs(5);
 /// Clicks closer together than this make a double or triple click.
@@ -186,6 +188,7 @@ pub struct App {
     pub viewer: Option<Viewer>,
     /// The helpers' picker, and with it a helper's session when one is open.
     pub helpers: Option<Helpers>,
+    /// The last stop asked for.
     stop_at: Option<Instant>,
     /// `/memory` is with the core: getting acquainted sends many requests one after another and is stopped like a turn.
     pub reading: bool,
@@ -204,8 +207,11 @@ pub struct App {
     press: Option<Press>,
     /// The last click: when, where and how many in a row.
     last_click: Option<(Instant, (u16, u16), u8)>,
-    /// Written while a turn runs: sent once it ends, back in the input if it is stopped.
-    pub(crate) queued: Vec<String>,
+    /// Written while a turn runs: the run takes it at its next step, or it is sent once the turn ends.
+    pub(crate) queued: Vec<Waiting>,
+    next_steer: u64,
+    /// The request the running turn answers, with its pictures: Esc gives it back while nothing has come of it.
+    last_sent: Option<(String, Vec<Attachment>)>,
     /// Pictures pasted into the input; each is named by an `[Image #N]` marker in it.
     pub attachments: Vec<Attachment>,
     next_image: u32,
@@ -275,6 +281,8 @@ impl App {
             press: None,
             last_click: None,
             queued: Vec::new(),
+            next_steer: 0,
+            last_sent: None,
             attachments: Vec::new(),
             next_image: 1,
             pictures: mascot::Look::from_env() == mascot::Look::Pictures,
@@ -284,9 +292,6 @@ impl App {
         }
     }
 
-    pub fn stop_armed(&self, now: Instant) -> bool {
-        self.stop_at.is_some_and(|at| now.saturating_duration_since(at) < CONFIRM)
-    }
 
     fn clear_armed(&self, now: Instant) -> bool {
         self.clear_at.is_some_and(|at| now.saturating_duration_since(at) < CONFIRM)
@@ -449,7 +454,12 @@ impl App {
                 take_manifest(event);
                 self.session.take_live_commands(event);
             }
-            Some("turn_end") => self.send_queued(now),
+            Some("turn_end") => {
+                self.last_sent = None;
+                self.send_queued(now);
+            }
+            Some("steer") => self.steer_answered(event, now),
+            Some("unsent") => self.take_message_back(event),
             Some("command_result") => self.reading = false,
             Some("paths") => self.paths.answer(event),
             Some("compaction_context") => {
@@ -888,10 +898,7 @@ impl App {
                 self.pick = index;
                 self.enter(now);
             }
-            Hit::Stop => {
-                self.stop_at = None;
-                self.cancel(now);
-            }
+            Hit::Stop => self.stop(now),
             Hit::Bottom => self.scroll = 0,
             Hit::Copy => {
                 self.context = None;
@@ -1036,6 +1043,7 @@ impl App {
             KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
             KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
             KeyCode::Char('t') if ctrl => self.fold_tasks(),
+            KeyCode::Up if !(ctrl || alt) && self.input.is_empty() && !self.queued.is_empty() => self.recall_queued(now),
             // As in OpenCode: ↓ with nowhere to go in the message opens the helpers.
             KeyCode::Down if !(ctrl || alt) && self.input.at_end() => self.toggle_helpers(),
             _ => self.write_key(key, now),
@@ -1205,12 +1213,15 @@ impl App {
         self.notify(strings().quit_again.to_string(), now);
     }
 
-    /// Esc: while a turn runs, the second press stops it; otherwise the second press on a filled
+    /// Esc: stops a running turn at once, as in Claude Code; otherwise the second press on a filled
     /// message clears it, so one Esc never loses what was written.
     fn escape(&mut self, now: Instant) {
         if self.can_stop() {
             self.clear_at = None;
             return self.stop(now);
+        }
+        if self.just_stopped(now) {
+            return;
         }
         if self.input.is_empty() {
             self.clear_at = None;
@@ -1230,17 +1241,22 @@ impl App {
         self.session.busy || self.session.compacting() || self.reading
     }
 
-    /// Esc once arms the stop; Esc again within a few seconds stops the turn and all it started.
+    /// Stops what runs. The task, its conversation and what works in the background stay, and a message that
+    /// waited goes next; one that nothing has come of yet returns to the input (`unsent`).
     fn stop(&mut self, now: Instant) {
-        if !self.can_stop() {
+        if !self.can_stop() || self.just_stopped(now) {
             return;
         }
-        if self.stop_armed(now) {
-            self.stop_at = None;
-            self.cancel(now);
-        } else {
-            self.stop_at = Some(now);
+        self.stop_at = Some(now);
+        if self.session.busy && self.session.interrupts {
+            return self.send(&json!({"type": "interrupt", "unsend": true}), now);
         }
+        self.cancel(now);
+    }
+
+    /// The second Esc of a quick double press: it must not stop the turn a waiting message has just begun.
+    fn just_stopped(&self, now: Instant) -> bool {
+        self.stop_at.is_some_and(|at| now.saturating_duration_since(at) < STOP_AGAIN)
     }
 
     fn viewer_key(&mut self, key: KeyEvent) {
@@ -1368,15 +1384,96 @@ impl App {
         // The core runs what it has queued even after a stop, so the message waits here for the turn to end
         // (or for the compaction between turns: the core would hold it too, but then the person could not take it back).
         if self.session.busy || self.session.compacting() {
-            self.queued.push(text);
-            return;
+            return self.queue(text, now);
         }
         self.send_goal(text, now);
         self.drop_attachments();
     }
 
+    /// A message written while Kvist works: offered to the running turn when the core takes such words.
+    /// One with pictures needs a turn of its own.
+    fn queue(&mut self, text: String, now: Instant) {
+        let offered = self.session.busy && self.session.steers && attach::markers(&text).is_empty();
+        self.next_steer += 1;
+        let id = format!("s{}", self.next_steer);
+        if offered {
+            self.send(&json!({"type": "steer", "id": id, "text": text}), now);
+        }
+        self.queued.push(Waiting { id, text, state: if offered { WaitState::Offered } else { WaitState::Held } });
+    }
+
+    /// The core's word on an offered message: the run has it, or it is this interface's again.
+    fn steer_answered(&mut self, event: &Value, now: Instant) {
+        let id = event.get("id").and_then(Value::as_str).unwrap_or("");
+        let Some(at) = self.queued.iter().position(|waiting| waiting.id == id) else { return };
+        if event.get("state").and_then(Value::as_str) == Some("taken") {
+            self.queued.remove(at);
+            return;
+        }
+        if self.queued[at].state == WaitState::Recalled {
+            let text = self.queued.remove(at).text;
+            self.back_to_input(&text);
+        } else {
+            self.queued[at].state = WaitState::Held;
+        }
+        if !self.session.busy && !self.session.compacting() {
+            self.send_queued(now);
+        }
+    }
+
+    /// ↑ in an empty input: what waits comes back to be edited, unless the run has it by then.
+    fn recall_queued(&mut self, now: Instant) {
+        let mut kept = Vec::new();
+        for mut waiting in std::mem::take(&mut self.queued) {
+            match waiting.state {
+                WaitState::Held => self.back_to_input(&waiting.text),
+                WaitState::Offered => {
+                    self.send(&json!({"type": "unsteer", "id": waiting.id}), now);
+                    waiting.state = WaitState::Recalled;
+                    kept.push(waiting);
+                }
+                WaitState::Recalled => kept.push(waiting),
+            }
+        }
+        self.queued = kept;
+    }
+
+    /// Under what is in the input already, in the order it was written.
+    fn back_to_input(&mut self, text: &str) {
+        let written = if self.input.is_empty() { text.to_string() } else { format!("{}\n{text}", self.input.text) };
+        self.input.set(&written);
+    }
+
+    /// Enter was pressed too early and Esc came in time: the message is in the input again, as if never sent.
+    /// Whatever was written after it belongs behind it.
+    fn take_message_back(&mut self, event: &Value) {
+        let (text, pictures) = self.last_sent.take().unwrap_or_else(|| {
+            (event.get("text").and_then(Value::as_str).unwrap_or("").to_string(), Vec::new())
+        });
+        for picture in pictures {
+            if self.pictures && let Err(error) = picture.upload(&mut io::stdout()) {
+                eprintln!("kvist-space: could not show a picture again: {error}");
+            }
+            self.attachments.push(picture);
+        }
+        let draft = self.input.text.clone();
+        self.input.set(&text);
+        if !draft.trim().is_empty() {
+            self.back_to_input(&draft);
+        }
+        for waiting in std::mem::take(&mut self.queued) {
+            match waiting.state {
+                WaitState::Held => self.back_to_input(&waiting.text),
+                // The turn is over, so the core gives these back in a moment.
+                _ => self.queued.push(Waiting { state: WaitState::Recalled, ..waiting }),
+            }
+        }
+        self.scroll = 0;
+    }
+
     fn send_goal(&mut self, text: String, now: Instant) {
         let goal = attach::pack(&text, &self.attached_in(&text));
+        self.last_sent = Some((text.clone(), self.attached_in(&text).into_iter().cloned().collect()));
         self.session.items.push(Item::User(text));
         self.session.tasks.next_request();
         self.session.start_turn(now);
@@ -1384,23 +1481,30 @@ impl App {
         self.send(&json!({"type": "goal", "text": goal}), now);
     }
 
-    /// The turn is over: the oldest message that waited for it goes now.
+    /// The turn is over: the oldest message that waited for it goes now, with the plain ones after it.
     fn send_queued(&mut self, now: Instant) {
-        if self.queued.is_empty() || self.session.closed.is_some() {
+        // The core still has to say of some whether the turn took them.
+        let settled = self.queued.iter().all(|waiting| waiting.state == WaitState::Held);
+        if self.queued.is_empty() || !settled || self.session.closed.is_some() {
             return;
         }
-        let text = self.queued.remove(0);
+        let mut text = self.queued.remove(0).text;
+        while plain(&text) && self.queued.first().is_some_and(|next| plain(&next.text)) {
+            text = format!("{text}\n\n{}", self.queued.remove(0).text);
+        }
         self.send_goal(text.clone(), now);
         self.release_attachments(&text);
     }
 
-    /// Stops the turn. Messages still waiting for it go back into the input, never to the core.
+    /// Stops a compaction, a reading, or the turn of a core without `interrupt`. Messages still waiting
+    /// for it go back into the input, never to the core.
     fn cancel(&mut self, now: Instant) {
         self.send(&json!({"type": "cancel"}), now);
         if self.queued.is_empty() {
             return self.notify(strings().stopped.to_string(), now);
         }
-        let mut text = std::mem::take(&mut self.queued).join("\n");
+        let waited: Vec<String> = std::mem::take(&mut self.queued).into_iter().map(|waiting| waiting.text).collect();
+        let mut text = waited.join("\n");
         if !self.input.is_empty() {
             text = format!("{text}\n{}", self.input.text);
         }
@@ -1512,6 +1616,29 @@ impl App {
             Err(error) => self.notify(error.to_string(), now),
         }
     }
+}
+
+/// A message that waits while Kvist works.
+#[derive(Debug)]
+pub(crate) struct Waiting {
+    pub(crate) id: String,
+    pub(crate) text: String,
+    pub(crate) state: WaitState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum WaitState {
+    /// Kept here until the turn ends.
+    Held,
+    /// The core has it and will say whether the run took it.
+    Offered,
+    /// Asked back from the core, for the input.
+    Recalled,
+}
+
+/// Words, not a line that runs something of its own.
+fn plain(text: &str) -> bool {
+    !text.starts_with(['!', '/'])
 }
 
 /// The commands the manifest says this core carries out (`via: "core"`), with the description the list shows.
@@ -1756,20 +1883,105 @@ mod tests {
     }
 
     #[test]
-    fn a_message_written_during_a_turn_waits_and_a_stop_gives_it_back() {
+    fn with_an_older_core_a_waiting_message_comes_back_on_a_stop() {
         let now = Instant::now();
         let mut app = app();
         app.session.apply(&json!({"type": "user", "text": "build it"}), now, false);
         app.input.set("and without checks");
         app.on_key(key(KeyCode::Enter), now);
-        assert_eq!((app.queued.as_slice(), app.session.items.len()), (["and without checks".to_string()].as_slice(), 1), "not sent yet");
+        assert_eq!((app.queued[0].text.as_str(), app.session.items.len()), ("and without checks", 1), "not sent yet");
 
-        app.on_key(key(KeyCode::Esc), now);
         app.on_key(key(KeyCode::Esc), now);
         assert!(app.queued.is_empty());
         assert_eq!(app.input.text, "and without checks");
         app.on_core(&json!({"type": "turn_end"}), now);
         assert_eq!(app.session.items.len(), 1, "a stopped turn sends nothing by itself");
+    }
+
+    /// A running turn of a core that takes `interrupt` and `steer`.
+    fn steered_app(goal: &str, now: Instant) -> App {
+        let mut app = app();
+        app.on_core(&json!({"type": "manifest", "interrupt": true, "steer": true}), now);
+        app.send_goal(goal.to_string(), now);
+        app
+    }
+
+    fn write(app: &mut App, text: &str, now: Instant) {
+        app.input.set(text);
+        app.on_key(key(KeyCode::Enter), now);
+    }
+
+    fn answer(app: &mut App, at: usize, state: &str, now: Instant) {
+        let (id, text) = (app.queued[at].id.clone(), app.queued[at].text.clone());
+        app.on_core(&json!({"type": "steer", "id": id, "state": state, "text": text}), now);
+    }
+
+    fn users(app: &App) -> Vec<&str> {
+        app.session.items.iter().filter_map(|item| if let Item::User(text) = item { Some(text.as_str()) } else { None }).collect()
+    }
+
+    #[test]
+    fn words_for_a_running_turn_enter_the_conversation_when_the_model_gets_them() {
+        let now = Instant::now();
+        let mut app = steered_app("build it", now);
+        write(&mut app, "without checks", now);
+        assert_eq!((users(&app), app.queued[0].state), (vec!["build it"], WaitState::Offered));
+        answer(&mut app, 0, "taken", now);
+        assert_eq!(users(&app), ["build it", "without checks"]);
+        app.on_core(&json!({"type": "turn_end"}), now);
+        assert!(app.queued.is_empty() && !app.session.busy, "nothing is sent twice");
+    }
+
+    #[test]
+    fn what_the_turn_did_not_take_goes_as_one_request_after_it() {
+        let now = Instant::now();
+        let mut app = steered_app("build it", now);
+        write(&mut app, "without checks", now);
+        write(&mut app, "and quickly", now);
+        app.on_key(key(KeyCode::Esc), now);
+        assert_eq!(app.queued.len(), 2, "a stop sends what waits, it does not drop it");
+        app.on_core(&json!({"type": "turn_end"}), now);
+        assert!(!app.session.busy, "the core has not said yet whether the turn took them");
+        answer(&mut app, 0, "returned", now);
+        assert!(!app.session.busy);
+        answer(&mut app, 1, "returned", now);
+        assert_eq!(users(&app), ["build it", "without checks\n\nand quickly"]);
+        assert!(app.session.busy && app.queued.is_empty());
+        app.on_key(key(KeyCode::Esc), now + Duration::from_millis(200));
+        assert_eq!(app.stop_at, Some(now), "the second Esc of a double press does not stop the new turn");
+    }
+
+    #[test]
+    fn up_in_the_empty_input_takes_waiting_words_back() {
+        let now = Instant::now();
+        let mut app = steered_app("build it", now);
+        write(&mut app, "withuot checks", now);
+        app.on_key(key(KeyCode::Up), now);
+        assert!(app.input.is_empty(), "the run may have taken them");
+        answer(&mut app, 0, "returned", now);
+        assert_eq!((app.input.text.as_str(), app.queued.len()), ("withuot checks", 0));
+        assert_eq!(users(&app), ["build it"]);
+    }
+
+    #[test]
+    fn a_message_stopped_in_time_is_in_the_input_again_as_if_never_sent() {
+        let now = Instant::now();
+        let mut app = steered_app("hello", now);
+        app.on_core(&json!({"type": "turn_end"}), now);
+        write(&mut app, "a mesage", now);
+        app.on_core(&json!({"type": "reasoning_start", "stream_id": "a"}), now);
+        write(&mut app, "one more thing", now);
+        app.input.set("a draft");
+        app.on_key(key(KeyCode::Esc), now);
+        app.on_core(&json!({"type": "final", "message": "Stopped."}), now);
+        app.on_core(&json!({"type": "unsent", "text": "a mesage"}), now);
+        assert_eq!(app.session.items.len(), 1, "only the first message is left");
+        app.on_core(&json!({"type": "turn_end"}), now);
+        answer(&mut app, 0, "returned", now);
+        assert_eq!(app.input.text, "a mesage\na draft\none more thing");
+        assert!(!app.session.busy && app.queued.is_empty());
+        app.on_key(key(KeyCode::Esc), now + Duration::from_millis(200));
+        assert!(!app.clear_armed(now), "the same gesture does not go on to clear the message");
     }
 
     #[test]
@@ -2055,31 +2267,26 @@ mod tests {
     }
 
     #[test]
-    fn esc_twice_stops_a_compaction_between_turns_too() {
+    fn esc_stops_a_compaction_between_turns_too() {
         let now = Instant::now();
         let mut app = compacting_app();
         assert!(!app.session.busy && app.session.compacting());
         app.on_key(key(KeyCode::Esc), now);
-        assert!(app.stop_armed(now), "the first Esc arms the stop, as during a turn");
-        app.on_key(key(KeyCode::Esc), now);
-        assert!(!app.stop_armed(now), "the second one stops it");
         assert!(app.live_toasts(now).iter().any(|t| t.text == strings().core_gone), "a `cancel` was sent (there is no core in a test to take it)");
         let idle = &mut App::new(Palette::new(crate::palette::Depth::True), now);
         idle.on_key(key(KeyCode::Esc), now);
-        assert!(!idle.stop_armed(now), "nothing runs, nothing to stop");
+        assert!(idle.live_toasts(now).is_empty(), "nothing runs, nothing to stop");
     }
 
     #[test]
-    fn esc_twice_stops_a_reading_and_the_answer_ends_it() {
+    fn esc_stops_a_reading_and_the_answer_ends_it() {
         let now = Instant::now();
         let mut app = app();
         app.run_slash("effort", vec!["high".into()], now);
         assert!(!app.can_stop(), "a command that is over at once has nothing to stop");
         app.run_slash("memory", vec!["meet".into()], now);
         app.on_key(key(KeyCode::Esc), now);
-        assert!(app.stop_armed(now));
-        app.on_key(key(KeyCode::Esc), now);
-        assert!(!app.stop_armed(now) && app.can_stop(), "stopped once; the core still has to say what it found");
+        assert!(app.can_stop(), "stopped once; the core still has to say what it found");
         app.on_core(&json!({"type": "command_result", "name": "memory", "ok": true, "message": ""}), now);
         assert!(!app.can_stop());
     }
@@ -2119,7 +2326,6 @@ mod tests {
         let mut app = compacting_app();
         app.input.set("wait for me");
         app.on_key(key(KeyCode::Enter), now);
-        app.on_key(key(KeyCode::Esc), now);
         app.on_key(key(KeyCode::Esc), now);
         assert_eq!((app.input.text.as_str(), app.queued.len()), ("wait for me", 0));
         app.on_core(&json!({"type": "compaction", "id": "c1", "state": "cancelled", "message": "stopped"}), now);

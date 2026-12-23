@@ -561,6 +561,8 @@ class SessionJournal:
         self._failed = False
         self._stopped = False
         self._pending_user: dict[str, Any] | None = None
+        # The journal's file and size before the open turn; None when it cannot be cut back to that.
+        self._turn_start: tuple[Path, int] | None = None
         self._turn = 0
         self._events = 0
         self._bytes = 0
@@ -591,6 +593,7 @@ class SessionJournal:
             if self._active:
                 return
             self._active = True
+            self._turn_start = None
             self._failed = False
             self._stopped = False
             self._reasoning = {}
@@ -617,6 +620,20 @@ class SessionJournal:
     def mark_stopped(self) -> None:
         with self._lock:
             self._stopped = True
+
+    def discard_turn(self) -> None:
+        """Close the open turn as if it had never been: what it wrote is cut off again."""
+        with self._lock:
+            if not self._active:
+                return
+            self._active = False
+            self._pending_user = None
+            self._reasoning = {}
+            if self._turn_start is None:
+                return
+            path, size = self._turn_start
+            self._stats.pop(path, None)
+            update_private_bytes(path, lambda raw: raw[:size], boundary=self._workspace)
 
     def end_turn(self) -> None:
         with self._lock:
@@ -748,6 +765,7 @@ class SessionJournal:
 
         update_private_bytes(path, update, boundary=self._workspace)
         self._stats[path] = result[0]
+        self._turn_start = None
 
     def _open_turn_on_disk(self, path: Path) -> None:
         goal = self._pending_user
@@ -756,6 +774,7 @@ class SessionJournal:
         self._pending_user = None
         if self._stats_for(path).turns >= MAX_SESSION_TURNS:
             self._compact(path)
+        self._turn_start = (path, path.stat().st_size if path.exists() else 0)
         stats = self._stats_for(path)
         self._turn = stats.next_turn
         stats.next_turn += 1
@@ -990,6 +1009,10 @@ class JournalingUI:
     ) -> None:
         self._events.print_remembered(line_id, state, text, quote, everywhere, message, replaces)
         self._forward("print_remembered", line_id, state, text, quote, everywhere, message, replaces)
+
+    def print_steer(self, message_id: str, text: str) -> None:
+        self._events.print_steer(message_id, text)
+        self._forward("print_steer", message_id, text)
 
     def print_usage(self, usage: dict) -> None:
         self._events.print_usage(usage)

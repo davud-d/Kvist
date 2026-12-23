@@ -61,7 +61,10 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
     args = command.action.args
     return bool(self.skills.tool_readonly(str(args.get("skill")), str(args.get("tool"))))
 
-from kernel.agent import btw_card, model_switch, neighbors
+from kernel.agent import btw_card, model_switch, neighbors, unsend
+from kernel.agent.cancellable_call import call_cancellable
+from kernel.context.language_policy import resolve_response_language
+from kernel.protocol import mentions
 from kernel.agent.call_view import add_call_view
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
@@ -345,6 +348,15 @@ def run_loop(self, user_goal: str, start_step: int) -> str:
         return _run_registered(self, user_goal, start_step)
 
 
+def _read_only_after(self, update: str, read_only: bool) -> bool:
+    """Whether the run may only read, once the person has added *update* to the task."""
+    if has_no_write_marker(update):
+        return True
+    if self._state.current_agent_role in _READ_ONLY_ROLES or self.force_read_only:
+        return read_only
+    return read_only and not (_is_modify_goal(update) or _is_create_goal(update))
+
+
 def _run_registered(self, user_goal: str, start_step: int) -> str:
     self._ui.start_live()
     self.executor.jobs.listener = UiJobListener(self._ui, on_finished=self._background_finished)
@@ -364,14 +376,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
         or self.force_read_only
     )
     for update in self._state.task_updates:
-        if has_no_write_marker(update):
-            read_only_goal = True
-        elif (
-            self._state.current_agent_role not in _READ_ONLY_ROLES
-            and not self.force_read_only
-            and (_is_modify_goal(update) or _is_create_goal(update))
-        ):
-            read_only_goal = False
+        read_only_goal = _read_only_after(self, update, read_only_goal)
     # "Don't change files until steps 1-4 are done" orders the work: no change
     # is owed while those stages are open, and writes stay possible after them.
     write_deferred = has_deferred_write_marker(user_goal)
@@ -405,8 +410,12 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
                 final_message = early_stop_message
                 break
 
-            if not _take_model_switch(self) and self._state.native_tools is None:
-                _decide_native_tools(self)
+            try:
+                if not _take_model_switch(self) and self._state.native_tools is None:
+                    _decide_native_tools(self)
+            except RunCancelled:
+                final_message = _stop_by_user(self)
+                break
             self._current_step = step
             loop_pre = time.monotonic()
             _collect_job_note(self)
@@ -416,6 +425,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             _collect_page_note(self)
             _collect_settings_note(self)
             _drain_inbox(self)
+            _hear_the_person(self)
             _collect_neighbor_note(self)
             try:
                 if self._state.native_tools:
@@ -430,6 +440,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
                 # ran, so exit through the same safe-stop finalization as a
                 # between-steps cancel — report rendered, session/checkpoint
                 # written, no half-applied work.
+                _keep_cut_words(self)
                 final_message = _stop_by_user(self)
                 break
             except NativeToolsRejected as error:
@@ -448,6 +459,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             self._state.job_note = ""
             self._state.job_note_sent = ""
             self._state.carried_to_model = False
+            unsend.begun(self)
             self.begin_listening()
             outcome, step = _run_turn(self, user_goal, step, response, turn)
             if outcome.finished:
@@ -523,6 +535,9 @@ def cleanup_summary(self, cleanup: CleanupReport | None) -> str:
 
 def _collect_job_note(self) -> None:
     """Fold what the background jobs printed since the last request into the pending note."""
+    if self.returned_note:
+        self._state.job_note = f"{self._state.job_note}\n{self.returned_note}".strip()
+        self.returned_note = ""
     text, job_ids = self.executor.jobs.take_note()
     if not text:
         return
@@ -551,6 +566,8 @@ def _end_of_turn_resources(self, *, answered: bool = False) -> CleanupReport | N
     a way to be woken stop helpers, skills, background jobs and every resource
     of this run, and report what could not be confirmed.
     """
+    if unsend.due(self):
+        return None
     if self.control.state == PAUSED:
         self.skills.pause()
         return None
@@ -665,6 +682,50 @@ def _drain_inbox(self) -> None:
         self._save_checkpoint(self._state.user_goal, self._current_step - 1)
 
 
+def _hear_the_person(self) -> None:
+    """What the person wrote since the last request becomes a follow-up of the task, as after a pause."""
+    if self.control.interrupted():
+        # No request is coming that would carry it: it goes back and begins the next turn.
+        return
+    messages = self.steering.take()
+    if not messages:
+        return
+    unsend.begun(self)
+    state = self._state
+    for message_id, text in messages:
+        said = f"While you work, the person wrote: {text}{mentions.context(self, text)}"
+        state.task_updates.append(said)
+        state.outside_instructions.append(said)
+        state.pending_instruction = f"{state.pending_instruction}\n{said}".strip()
+        state.read_only_goal = _read_only_after(self, text, state.read_only_goal)
+        state.response_language = resolve_response_language(text, previous_language=state.response_language)
+        notify = getattr(self._ui, "print_steer", None)
+        if notify is not None:
+            notify(message_id, text)
+        self.hear(text)
+    if state.read_only_goal:
+        state.create_goal = state.modify_goal = False
+    self._last_response_language = state.response_language
+    state.message_id = end_session.next_message_id(self, from_person=True)
+    self.renew_persons_words()
+    self._refresh_completion_requirements()
+    # For the reason ``_drain_inbox`` saves one.
+    self._save_checkpoint(state.user_goal, self._current_step - 1)
+
+
+def _keep_cut_words(self) -> None:
+    """The person read the beginning of the answer they stopped, so the conversation has it too."""
+    words, self._cut_words = feminine(self._cut_words).strip(), ""
+    if not words:
+        return
+    self._state.native_messages += [
+        assistant_message(NativeTurn(content=words)),
+        # A request cannot end on the model's own words, and a bare "go on" adds none of the person's.
+        runtime_message("The person stopped you in the middle of this answer.", "stop"),
+    ]
+    _persist_native_conversation(self)
+
+
 def _final_outcome(self, task_completed: bool) -> str:
     """"done" only for a run that finished and passed its completion gates; "closed" for end_session's close."""
     state = self._state
@@ -702,6 +763,9 @@ def _stop_by_user(self) -> str:
 
 
 def _build_pause_message(self) -> str:
+    if self.control.stopped_at_once():
+        return "Остановлено. Что сделать вместо этого?" if self._state.response_language == "ru" else (
+            "Stopped. What should Kvist do instead?")
     if self._state.response_language == "ru":
         return ("Работа на паузе: Kvist остановилась в безопасной точке, состояние задачи сохранено. "
                 "Напишите уточнение — она учтёт его и продолжит, — или «продолжай».")
@@ -758,7 +822,10 @@ def _decide_native_tools(self) -> None:
     from kernel.agent.agent_model import native_tools_verdict, resolve_action_model
 
     state = self._state
-    verdict, reason = native_tools_verdict(self, resolve_action_model(self))
+    model = resolve_action_model(self)
+    # A first meeting with a model asks it a question or two; a stop does not wait for the answers, which are
+    # kept for the next turn when they come.
+    verdict, reason = call_cancellable(self._cancel_event, lambda: native_tools_verdict(self, model))
     _announce_tool_mode(self, bool(verdict), reason)
     if verdict is not None:
         if verdict and state.native_probe_failures:
@@ -975,6 +1042,7 @@ def _compact_if_due(self) -> None:
     smaller = compaction_run.compact_if_due(self, state.native_messages)
     if smaller is None:
         return
+    unsend.begun(self)
     state.native_messages = _with_person(self, smaller)
     log = getattr(self, "_native_log", None)
     if log is not None:
@@ -1006,6 +1074,7 @@ def _persist_native_conversation(self) -> None:
         log = self._native_log = _NativeLog(run_id)
     if log.failed:
         return
+    unsend.before_native_write(self)
     start = log.saved if log.saved <= len(state.native_messages) else 0
     if start == len(state.native_messages):
         return

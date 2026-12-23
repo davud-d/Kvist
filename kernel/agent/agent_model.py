@@ -59,7 +59,7 @@ from kernel.llm.llm_clients import (
     MANUAL_MODEL_PROVIDERS,
 )
 from kernel.plan import end_session
-from kernel.agent import aside, image_generation, trajectory
+from kernel.agent import aside, image_generation, trajectory, unsend
 from kernel.plan import plan_mode
 from kernel.agent.agent_state import RunCancelled
 from kernel.agent.cancellable_call import IDLE, call_cancellable, iterate_cancellable
@@ -1072,6 +1072,8 @@ def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict
             raise StreamedArgumentsLost
         complete = True
     finally:
+        if not complete and self._cancel_event.is_set():
+            self._cut_words = speakable_prefix("".join(content))
         if not complete and request is not None:
             partial = {"interrupted": True, "content": "".join(content), "reasoning": "".join(reasoning),
                        "thinking_blocks": thinking_blocks, "text_after_calls": "".join(after_calls),
@@ -1626,6 +1628,7 @@ class _SpokenStream:
 
     def _push(self, words: str) -> None:
         if self._update is None:
+            unsend.begun(self._agent)
             aside.note_words(self._agent)
             self._update = self._stack.enter_context(self._ui.live_markdown())
         self._shown = words
@@ -1739,6 +1742,8 @@ def call_model_streaming(
         complete = True
     finally:
         text = "".join(chunks)
+        if not complete and self._cancel_event.is_set():
+            self._cut_words = speakable_prefix(text)
         if not complete:
             trajectory.note_call(self, kind="stream", protocol="text", model=model, messages=list(messages),
                                  tools=None, response={"interrupted": True, "content": text,

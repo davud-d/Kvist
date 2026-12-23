@@ -320,6 +320,27 @@ class EventSession:
         self._agent.request_pause()
         self._close_decision_dialog()
 
+    def interrupt(self, *, unsend: bool = False) -> None:
+        """Esc: the active run stops now. A dialog it waits in closes unanswered, which allows nothing.
+
+        ``unsend``: the frontend takes the message back when nothing has come of it yet (``unsent`` event).
+        """
+        if self._agent.request_interrupt(unsend_message=unsend):
+            self._channel.close_requests("cancelled", purpose=None)
+
+    def steer(self, message_id: str, text: str) -> bool:
+        """Leave the person's words for the run that goes on; False when they need a turn of their own."""
+        return self._agent.steering.offer(message_id, text)
+
+    def unsteer(self, message_id: str) -> bool:
+        return self._agent.steering.withdraw(message_id)
+
+    def unheard(self) -> list[str]:
+        """The ids of the words the ended turn did not take."""
+        # Transports drive test doubles too, which hear nothing.
+        steering = getattr(self._agent, "steering", None)
+        return [] if steering is None else [message_id for message_id, _text in steering.take()]
+
     def _close_decision_dialog(self) -> None:
         # Only a stop that reached a turn closes it; the flag is what the best-of turn reads to end on the stop.
         if self._agent.control.interrupted():

@@ -11,6 +11,8 @@ def test_build_manifest_keys():
     manifest = build_manifest()
     expected_keys = {
         "mentions", "path_mentions", "compaction_context",
+        "interrupt",
+        "steer",
         "roles",
         "effort_levels",
         "providers",

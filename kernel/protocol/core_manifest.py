@@ -49,6 +49,9 @@ def build_manifest(
         "path_mentions": True,
         # This core answers {"type": "compaction_context", "id": "c3"}: what the context held after that compaction.
         "compaction_context": True,
+        # This core takes {"type": "interrupt"} (Esc) and, during a turn, {"type": "steer", "id", "text"}.
+        "interrupt": True,
+        "steer": True,
         "roles": _roles(),
         "effort_levels": _effort_levels(),
         "providers": _providers(),

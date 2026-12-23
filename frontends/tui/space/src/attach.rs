@@ -45,6 +45,7 @@ const WINDOWS_PICTURE: &str = "Add-Type -AssemblyName System.Windows.Forms,Syste
 const WINDOWS_FILES: &str = "Add-Type -AssemblyName System.Windows.Forms; \
     [System.Windows.Forms.Clipboard]::GetFileDropList() | ForEach-Object { $_ }";
 
+#[derive(Clone)]
 pub struct Attachment {
     /// The N of its `[Image #N]` marker.
     pub id: u32,

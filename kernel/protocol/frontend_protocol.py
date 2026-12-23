@@ -1205,6 +1205,39 @@ class RememberedEvent:
 
 
 @dataclass(slots=True)
+class SteerEvent:
+    """What became of a ``steer`` message; every one gets exactly one of these.
+
+    ``taken``: the next model request carries it, and here it stands in the conversation. ``returned``: it did
+    not reach the model (the turn ended first, the person withdrew it, or it needs a turn of its own), so the
+    frontend still has it to send as a goal or to give back to the person.
+    """
+
+    id: str
+    state: str
+    text: str = ""
+    type: ClassVar[str] = "steer"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "id": self.id, "state": self.state, "text": self.text}
+
+
+@dataclass(slots=True)
+class UnsentEvent:
+    """The person's last message was taken back: the session is as it was before it.
+
+    Answers ``{"type": "interrupt", "unsend": true}`` when Kvist had said and done nothing yet. The frontend removes
+    the message and everything after it, and gives ``text`` back to the input; ``turn_end`` follows.
+    """
+
+    text: str
+    type: ClassVar[str] = "unsent"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "text": self.text}
+
+
+@dataclass(slots=True)
 class WakeEvent:
     """The core starts a turn nobody typed: helpers or jobs left running ended.
 
@@ -1430,6 +1463,11 @@ CANCEL_MESSAGE_TYPE = "cancel"
 # next safe point, and stop one helper agent ({"type": "helper_stop", "agent_id"}).
 PAUSE_MESSAGE_TYPE = "pause"
 HELPER_STOP_MESSAGE_TYPE = "helper_stop"
+# Esc: stop now and keep the task ({"type": "interrupt"}).
+INTERRUPT_MESSAGE_TYPE = "interrupt"
+# Words for the run that goes on ({"type": "steer", "id", "text"}), and taking them back ({"type": "unsteer", "id"}).
+STEER_MESSAGE_TYPE = "steer"
+UNSTEER_MESSAGE_TYPE = "unsteer"
 # Take back a line Kvist has just remembered ({"type": "undo_remembered", "line_id"}).
 UNDO_REMEMBERED_MESSAGE_TYPE = "undo_remembered"
 
@@ -1440,6 +1478,18 @@ def is_cancel_message(d: dict) -> bool:
 
 def is_pause_message(d: dict) -> bool:
     return d.get("type") == PAUSE_MESSAGE_TYPE
+
+
+def is_interrupt_message(d: dict) -> bool:
+    return d.get("type") == INTERRUPT_MESSAGE_TYPE
+
+
+def is_steer_message(d: dict) -> bool:
+    return d.get("type") == STEER_MESSAGE_TYPE and isinstance(d.get("id"), str) and isinstance(d.get("text"), str)
+
+
+def is_unsteer_message(d: dict) -> bool:
+    return d.get("type") == UNSTEER_MESSAGE_TYPE and isinstance(d.get("id"), str)
 
 
 def is_helper_stop_message(d: dict) -> bool:
@@ -1587,15 +1637,15 @@ class FrontendChannel:
             )
             waiter.event.set()
 
-    def close_requests(self, reason: str, *, purpose: str) -> list[str]:
-        """Stop waiting for the open requests of ``purpose``: tell the frontend (``input_closed``) and wake the waiters.
+    def close_requests(self, reason: str, *, purpose: str | None) -> list[str]:
+        """Stop waiting for the open requests of ``purpose`` (None: all of them): tell the frontend (``input_closed``) and wake the waiters.
 
         The waiting call returns an empty answer (no value, not approved), as for a request the frontend closed;
         an answer that arrives later is ignored. Returns the ids closed.
         """
         with self._lock:
             closing = [(request_id, waiter) for request_id, waiter in self._waiters.items()
-                       if waiter.purpose == purpose and waiter.response is None]
+                       if purpose in (None, waiter.purpose) and waiter.response is None]
             for request_id, waiter in closing:
                 waiter.response = InputResponse(request_id, value=None, approved=None)
         for request_id, waiter in closing:

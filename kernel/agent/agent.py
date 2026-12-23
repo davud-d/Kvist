@@ -116,6 +116,9 @@ from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
 from kernel.agent import btw_card
 from kernel.agent.model_switch import ModelSwitch
+from kernel.agent.steering import Steering
+from kernel.agent import unsend
+from kernel.agent.cancellable_call import call_cancellable, iterate_cancellable
 from kernel.agent.image_generation import ImageJobs
 from kernel.agent.prompt_commands import expand_prompt_command
 from kernel.agent.shell_mode import (
@@ -236,6 +239,14 @@ def _no_response_message(language: str | None, detail: str | None) -> str:
     return f"The model did not return a response{suffix}. Try again, or use /provider to switch to a different provider."
 
 
+def _until_cancelled(cancel: threading.Event, stream: Any) -> Iterator[Any]:
+    """The chunks of a chat stream; a stop ends the wait for the next one, however long the model is silent."""
+    try:
+        yield from iterate_cancellable(cancel, stream)
+    except RunCancelled as error:
+        raise ChatRequestCancelled from error
+
+
 def _wire_message(message: dict) -> dict:
     """A stored chat message as a request carries it; the stored history and the screen keep what the person wrote.
 
@@ -311,6 +322,15 @@ class LocalAgent:
         # not on RunState, so it survives a per-run state reset and is cleared
         # explicitly at the start of every turn. Transport-agnostic on purpose.
         self._cancel_event = threading.Event()
+        # What the person writes while a run goes on, until the run's next request.
+        self.steering = Steering()
+        # The words of an answer the person cut off, until the conversation has them.
+        self._cut_words = ""
+        # The session before the message being answered, while that message can still be taken back (unsend.py).
+        self._undo: unsend.TurnUndo | None = None
+        self._unsend_asked = False
+        # Background news a turn that was taken back had collected.
+        self.returned_note = ""
         # Pause, stop-all and their states; shares the interrupt event above.
         self.control = TaskControl(self._cancel_event)
         # /compact: asked for during a run (carried out before its next request), and the one running between turns.
@@ -545,6 +565,8 @@ class LocalAgent:
         stopped_by_user: bool = False,
     ) -> None:
         """Record a finished or user-stopped turn in session history for context."""
+        if stopped_by_user and unsend.due(self):
+            return
         entry = {
             "goal": user_goal,
             "role": role,
@@ -838,6 +860,36 @@ class LocalAgent:
         """
         return self.control.request_pause("user_paused")
 
+    def request_interrupt(self, *, unsend_message: bool = False) -> bool:
+        """Esc: stop now, the running command included, and keep the task, its conversation and background work.
+
+        The person's next message goes on from there. With ``unsend_message`` a turn that has shown and done
+        nothing yet is taken back whole (the UI's ``print_unsent``). False when nothing runs.
+        """
+        undo = self._undo
+        untouched = unsend_message and (undo is None or not undo.begun)
+        self._unsend_asked = unsend_message
+        return self.control.request_pause("user_paused", at_once=True, helpers=not untouched)
+
+    def _take_back_turn(self, state: str) -> bool:
+        """Undo the message the person stopped in time; False when this turn stays."""
+        undo, taken = self._undo, unsend.due(self)
+        self._undo, self._unsend_asked = None, False
+        if not taken:
+            return False
+        try:
+            unsend.restore(self, undo)
+        except (JsonStorageError, OSError) as error:
+            self._ui.print_error(f"The message stays in the session, it could not be taken back: {redact_text(str(error))} / "
+                                 f"Сообщение осталось в сессии, убрать его не вышло: {redact_text(str(error))}")
+            return False
+        self._listener.withdraw(undo.words)
+        self.control.take_back(state)
+        notify = getattr(self._ui, "print_unsent", None)
+        if notify is not None:
+            notify(undo.text)
+        return True
+
     def set_auto_approval(self, enabled: bool) -> None:
         """Turn auto mode on or off for this session; see ``sandbox/auto_approval.py``."""
         from kernel.agent.agent_tools import auto_classifier
@@ -1025,6 +1077,7 @@ class LocalAgent:
         attachments = validate_images(images) if images is not None else embedded
         self._store_attachments(attachments)
         active_task = self._peek_checkpoint() is not None
+        state_before = self.control.before_turn()
         if self.helpers is not None and user_goal.strip():
             self.helpers.person_wrote()
         labels = " ".join(f"[Image #{index + 1}]" for index in range(len(attachments)))
@@ -1058,21 +1111,28 @@ class LocalAgent:
                     return str(error)
             if typed is not None and typed_shell is None and plugin is None:
                 _, language_text = expand_prompt_command(typed)
-            self.hear(language_text or "", self._last_answer())
+            can_unsend = self.config.interactive and not self.is_helper and typed_shell is None and plugin is None
+            if can_unsend:
+                self._undo = unsend.remember(self, typed_goal, language_text or "")
+            self.hear(language_text or "", self._last_answer(), later=can_unsend)
             if active_task:
                 return self._resume_turn(user_goal, attachments, language_text)
             return self._run_turn(user_goal, routed_role, attachments, language_text=language_text)
         finally:
             self._attached = ""
+            if not self._take_back_turn(state_before):
+                self._compact_after_turn()
             self.begin_listening()
-            self._compact_after_turn()
             self._journal.end_turn()
             self._announce_turn_finished()
 
-    def hear(self, words: str, before: str = "") -> None:
-        """Read what the person typed for how they want the work done, beside the turn; ``before`` is what it answers."""
+    def hear(self, words: str, before: str = "", *, later: bool = False) -> None:
+        """Read what the person typed for how they want the work done, beside the turn; ``before`` is what it answers.
+
+        ``later`` waits for the turn's first response: until then the message may still be taken back.
+        """
         if self._talks_with_the_person():
-            self._listener.hear(Heard(words, self.current_session, before), later=served_nearby(self))
+            self._listener.hear(Heard(words, self.current_session, before), later=later or served_nearby(self))
 
     def begin_listening(self) -> None:
         """Read what waited for the answer to be there, and what an earlier process had no time for."""
@@ -1743,7 +1803,7 @@ class LocalAgent:
         if turns:
             context = f"{context}\n\n{turns}"
         try:
-            return route_role_decision_with_llm(
+            return call_cancellable(self._cancel_event, lambda: route_role_decision_with_llm(
                 user_goal=user_goal,
                 client=self.client,
                 model=self.config.fast_model,
@@ -1752,7 +1812,7 @@ class LocalAgent:
                 ),
                 context=context,
                 on_reply=self._count_router_call,
-            )
+            ))
         except Exception:
             # Fallback to keyword-based routing
             return RoleRouteResult(role=route_role(user_goal), source="keyword_fallback")
@@ -2161,8 +2221,10 @@ class LocalAgent:
         )
         started = time.monotonic()
         try:
-            stream = _create_completion_with_reasoning_fallback(self, stream_kwargs)
-        except KeyboardInterrupt as error:
+            stream = call_cancellable(
+                self._cancel_event, lambda: _create_completion_with_reasoning_fallback(self, stream_kwargs)
+            )
+        except (KeyboardInterrupt, RunCancelled) as error:
             raise ChatRequestCancelled from error
         complete = False
         try:
@@ -2224,7 +2286,7 @@ class LocalAgent:
 
         with self._ui.live_markdown() as update_markdown:
             reasoning_update = getattr(update_markdown, "reasoning", None)
-            for chunk in stream:
+            for chunk in _until_cancelled(self._cancel_event, stream):
                 # The same flag the action loop watches (see agent_model's
                 # stream loop). Without it a cancel requested from another
                 # thread — the GUI's only way to stop a turn — was ignored
@@ -2268,6 +2330,7 @@ class LocalAgent:
                     if not chunks and reasoning_update is not None and reasoning_chunks and not holding_thought:
                         reasoning_update("".join(reasoning_chunks))
                     chunks.append(text)
+                    unsend.begun(self)
                     if holding:
                         holding = end_session.tag_prefix_state("".join(chunks)) != "text"
                         if holding:

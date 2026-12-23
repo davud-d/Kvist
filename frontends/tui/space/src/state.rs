@@ -274,6 +274,9 @@ pub struct Session {
     pub commands: Vec<String>,
     /// The commands the core takes while a turn runs too (`live` in its manifest); none from an older core.
     pub live_commands: Vec<String>,
+    /// The core takes `interrupt` (Esc keeps the task) and `steer` (words for the running turn).
+    pub interrupts: bool,
+    pub steers: bool,
     pub closed: Option<String>,
     pub ready: bool,
     /// The core's manifest says it serves `compaction_context`: the text the context holds can be opened.
@@ -390,6 +393,13 @@ impl Session {
                 self.items.push(Item::User(text("text")));
                 self.tasks.next_request();
                 self.start_turn(now);
+            }
+            // What the person wrote during the turn stands where the model got it.
+            "steer" if text("state") == "taken" && !text("text").is_empty() => self.items.push(Item::User(text("text"))),
+            "unsent" => {
+                if let Some(at) = self.items.iter().rposition(|item| matches!(item, Item::User(_))) {
+                    self.items.truncate(at);
+                }
             }
             "wake" => self.start_turn(now),
             "stream_start" => {}
@@ -1137,6 +1147,8 @@ impl Session {
     }
 
     pub fn take_live_commands(&mut self, manifest: &Value) {
+        let offers = |key: &str| manifest.get(key).and_then(Value::as_bool) == Some(true);
+        (self.interrupts, self.steers) = (offers("interrupt"), offers("steer"));
         let entries = manifest.get("slash_commands").and_then(Value::as_array);
         self.live_commands = entries
             .into_iter()

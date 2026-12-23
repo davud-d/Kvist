@@ -4,6 +4,7 @@
 A pause and a full stop both interrupt the loop at its next safe point; they
 differ in what survives. A pause keeps the task's live resources (a dev server,
 the virtual screen, a helper's state) and waits for the person's next message.
+An interrupt (Esc) is a pause that does not wait for the running command: it ends.
 "Stop all" cancels the main agent, its helpers, the running calls and every
 process the task owns. Neither undoes anything already done.
 
@@ -60,6 +61,8 @@ class TaskControl:
         self._reason = ""
         self._pause = threading.Event()
         self._cancel = threading.Event()
+        # Ends the command that is running now: set by a cancel and by an interrupt, not by a plain pause.
+        self._halt = threading.Event()
         # The state before a turn that was handed over and has not begun yet; None when there is no such turn.
         self._before_turn: str | None = None
         self._children: list[TaskControl] = []
@@ -89,20 +92,33 @@ class TaskControl:
 
     @property
     def stop_event(self) -> threading.Event:
-        """Set by "stop all" alone: a pause lets the command that is running finish."""
-        return self._cancel
+        """Set by "stop all" and by an interrupt: a plain pause lets the command that is running finish."""
+        return self._halt
+
+    def stopped_at_once(self) -> bool:
+        """Whether the pause was an interrupt."""
+        return self._halt.is_set() and not self._cancel.is_set()
 
     # --- requests from outside the loop -----------------------------------
 
-    def request_pause(self, reason: str = "user_paused") -> bool:
-        """Ask the loop (and every helper) to stop at the next safe point and keep its state."""
+    def request_pause(self, reason: str = "user_paused", *, at_once: bool = False, helpers: bool = True) -> bool:
+        """Ask the loop (and every helper) to stop at the next safe point and keep its state.
+
+        ``at_once`` ends the command that is running too; a helper's own command still finishes. Without
+        ``helpers`` the ones an earlier turn left at work go on.
+        """
         with self._lock:
+            if at_once and self._state == PAUSE_REQUESTED:
+                self._halt.set()
+                return True
             if self._state not in (RUNNING, RESUMING, AWAITING_INPUT):
                 return False
             self._pause.set()
+            if at_once:
+                self._halt.set()
             self.interrupt.set()
             self._set(PAUSE_REQUESTED, reason)
-            children = list(self._children)
+            children = list(self._children) if helpers else []
         for child in children:
             child.request_pause("parent")
         return True
@@ -113,6 +129,7 @@ class TaskControl:
             if self._state in _FINAL:
                 return False
             self._cancel.set()
+            self._halt.set()
             self.interrupt.set()
             self._set(CANCELLING, reason)
             children = list(self._children)
@@ -148,9 +165,21 @@ class TaskControl:
                 # A chat reply does not say that it has ended.
                 self._state = COMPLETED
 
+    def before_turn(self) -> str:
+        """The state the turn that is about to begin found."""
+        with self._lock:
+            return self._state if self._before_turn is None else self._before_turn
+
+    def take_back(self, state: str) -> None:
+        """The turn that just stopped never was: the task is where ``before_turn`` had it."""
+        with self._lock:
+            self._clear()
+            self._state, self._reason = state, "user_paused" if state == PAUSED else ""
+
     def _clear(self) -> None:
         self._pause.clear()
         self._cancel.clear()
+        self._halt.clear()
         self.interrupt.clear()
 
     # --- transitions made by the loop -------------------------------------

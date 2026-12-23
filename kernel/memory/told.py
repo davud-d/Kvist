@@ -114,6 +114,14 @@ class Listener:
         if not later:
             self.begin()
 
+    def withdraw(self, words: str) -> None:
+        """The person took this message back before it was read."""
+        with self._lock:
+            for entry in reversed(self._waiting):
+                if entry[1].words == words:
+                    self._waiting.remove(entry)
+                    return
+
     def begin(self) -> None:
         """Read what waits, and what an earlier process left unread."""
         with self._lock:
