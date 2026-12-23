@@ -33,6 +33,7 @@ from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.live_lane import LiveLane
 from kernel.protocol.mentions import folder_choices
+from kernel.protocol.side_question import CORE_MESSAGES, STOP_MESSAGE, SideQuestions, WireEvent, serve_core_message
 from kernel.protocol.slash_command_table import LIVE_COMMANDS
 from kernel.protocol.tool_view import frontend_stream
 from kernel.sandbox.executor import SafeExecutor
@@ -363,6 +364,8 @@ class _Gate:
         self.left = False
         # Starts a command on the side lane; False when it is not one for a running turn.
         self.run_live: Callable[[_Command], bool] | None = None
+        # What answers /btw; None where the command is not served.
+        self.side: SideQuestions | None = None
 
 
 def _read_multi(
@@ -406,6 +409,13 @@ def _read_multi(
                 continue
             if data is not None and is_undo_remembered_message(data):
                 session.undo_remembered(data["line_id"])
+                continue
+            if data is not None and data.get("type") in CORE_MESSAGES:
+                serve_core_message(session.agent, data)
+                continue
+            if data is not None and data.get("type") == STOP_MESSAGE:
+                if gate.side is not None:
+                    gate.side.stop(str(data.get("btw_id")))
                 continue
             if data is not None and "request_id" in data:
                 response = InputResponse.from_dict(data)
@@ -498,9 +508,9 @@ def _refuse(
     session: EventSession,
     goal_queue: queue.Queue,
     gate: _Gate,
-    event: CommandResultEvent,
+    event: CommandResultEvent | WireEvent,
 ) -> None:
-    """Answer a command that will not run.
+    """Answer a command that will not run, or one served beside the loop.
 
     Mid-turn the running stream carries the answer out at once; when idle the
     loop is parked on the queue and nothing drains the channel, so the answer
@@ -548,6 +558,9 @@ def _queue_command(
             gate,
             _rejected(name, "Command args must be a list of strings."),
         )
+        return
+    if name == "btw" and gate.side is not None:
+        gate.side.ask(" ".join(args).strip())
         return
     refusal = turn_refusal(name, " ".join(args).strip()) if name in TURN_COMMANDS else None
     if refusal is not None:
@@ -746,7 +759,7 @@ def _next_item(session: EventSession, goal_queue: queue.Queue, out_stream, wake:
                 out_stream.flush()
 
 
-def _write_event(event: CommandResultEvent | PathsEvent | CompactionContextEvent, out_stream) -> None:
+def _write_event(event: CommandResultEvent | PathsEvent | CompactionContextEvent | WireEvent, out_stream) -> None:
     out_stream.write(json.dumps(event.to_dict()) + "\n")
     out_stream.flush()
 
@@ -793,7 +806,7 @@ def _serve_items(
                 session.agent.wait_for_session_title()
                 _stream_events(session, out_stream)
             return
-        if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent)):
+        if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent, WireEvent)):
             _write_event(item, out_stream)
         elif item is _RESUME:
             _take_turn(session, gate)
@@ -923,6 +936,8 @@ def serve_session_multi(
     context = CommandContext(session, ui, rebuild, routed_role)
     lane = LiveLane()
     gate.run_live = _live_runner(context, commands or {}, lane)
+    if "btw" in (commands or {}):
+        gate.side = SideQuestions(lambda: session.agent, lambda event: _refuse(session, goal_queue, gate, event))
     reader = threading.Thread(
         target=_read_multi,
         args=(session, in_reader, goal_queue, gate),
@@ -934,6 +949,8 @@ def serve_session_multi(
         with _leaving_on_signals(lambda: _leave(session, goal_queue, gate)):
             _serve_items(context, commands or {}, out_stream, goal_queue, gate, lane, wake=wake)
     finally:
+        if gate.side is not None:
+            gate.side.close()
         # The turn is over, unless the frontend broke off and there is nowhere to write to.
         session.abandon_turn()
         session.close()

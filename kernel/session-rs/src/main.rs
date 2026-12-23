@@ -26,10 +26,13 @@
 //! (`gateway.rs`): it answers a start at once with the `hello` and `manifest` the core sent last
 //! time in that folder and passes everything else through.
 //!
+//! `--btw` answers one `/btw` question about a session (`btw/mod.rs`), for a core without the gateway in front of it.
+//!
 //! `--tool-view` reads the core's events, one per line on stdin, and prints each as a frontend gets it
 //! (`tool_view.rs`); `test_tool_view_native.py` compares it with `kernel/protocol/tool_view.py`.
 
 mod attachments;
+mod btw;
 mod catalog;
 mod config;
 mod config_info;
@@ -185,6 +188,9 @@ fn main() -> ExitCode {
             }
             None => ExitCode::from(SERVED_BY_PYTHON),
         };
+    }
+    if arguments.len() == 1 && arguments[0] == "--btw" {
+        return btw::run_once().map_or(ExitCode::from(2), |()| ExitCode::SUCCESS);
     }
     if arguments.len() == 1 && arguments[0] == "--tool-view" {
         let mut out = std::io::stdout().lock();

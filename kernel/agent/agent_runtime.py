@@ -61,7 +61,7 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
     args = command.action.args
     return bool(self.skills.tool_readonly(str(args.get("skill")), str(args.get("tool"))))
 
-from kernel.agent import model_switch, neighbors
+from kernel.agent import btw_card, model_switch, neighbors
 from kernel.agent.call_view import add_call_view
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
@@ -1026,6 +1026,7 @@ def _persist_native_conversation(self) -> None:
         self._ui.debug_print(f"[native conversation] not saved, /resume will rebuild it: {redact_text(str(error))}")
         return
     log.saved = len(state.native_messages)
+    btw_card.note_run(self)
 
 
 _INTERRUPTED_CALL = (

@@ -154,7 +154,7 @@ def _slash_commands(served: frozenset[str]) -> list[dict[str, Any]]:
             entry["aliases"] = list(cmd.aliases)
         if cmd.name in served:
             entry["via"] = "core"
-            if cmd.name in LIVE_COMMANDS or cmd.name == "compact":
+            if cmd.name in LIVE_COMMANDS or cmd.name in ("compact", "btw"):
                 entry["live"] = True
         result.append(entry)
     return result

@@ -114,6 +114,7 @@ from kernel.sandbox.delete_intent import ANSWER_MARK, MESSAGE_BREAK
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
+from kernel.agent import btw_card
 from kernel.agent.model_switch import ModelSwitch
 from kernel.agent.image_generation import ImageJobs
 from kernel.agent.prompt_commands import expand_prompt_command
@@ -1825,6 +1826,7 @@ class LocalAgent:
                 user_message["sent"] = f"{told}\n\n{user_message['sent']}"
                 wire_history = self._trim_chat_messages_to_token_limit([_wire_message(message) for message in self._chat_history])
 
+        btw_card.note_chat(self, wire_history)
         content = ""
         last_error: str | None = None
 
@@ -1887,6 +1889,7 @@ class LocalAgent:
         if use_tag and end_session.tag_only(content):
             content = self._chat_end_session(wire_history, model, content, history_before)
         self._chat_history.append({"role": "assistant", "content": content})
+        btw_card.note_chat(self, [*wire_history, {"role": "assistant", "content": content}])
         return content
 
     def _chat_turn_message(self, user_goal: str, *, offer_tag: bool, earlier: list) -> str:

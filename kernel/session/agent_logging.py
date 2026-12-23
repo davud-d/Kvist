@@ -142,6 +142,15 @@ def get_exchange_path(self, session_name: str) -> Path:
     return session_root(self) / ".kvist" / "sessions" / f"{session_name}.exchanges.jsonl"
 
 
+def get_btw_path(self, session_name: str) -> Path:
+    """What /btw needs beside the conversation (kernel/agent/btw_card.py); its lifecycle is the session's own."""
+    if not is_valid_session_name(session_name):
+        raise ValueError(f"Invalid session name: {session_name!r}")
+    return validate_storage_path(
+        session_root(self) / ".kvist" / "sessions" / f"{session_name}.btw.json", session_root(self)
+    )
+
+
 def get_compaction_path(self, session_name: str) -> Path:
     """The folder the originals of the session's compactions are archived in; its lifecycle is the session's own."""
     if not is_valid_session_name(session_name):
@@ -161,6 +170,7 @@ def _delete_conversations(self, session: str) -> None:
     root = session_root(self)
     delete_native_conversation(get_native_path(self, session), root)
     delete_journal(get_exchange_path(self, session), root)
+    delete_journal(get_btw_path(self, session), root)
 
 
 def get_active_session_path(self):

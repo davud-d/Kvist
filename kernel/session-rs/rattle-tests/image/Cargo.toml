@@ -1,0 +1,17 @@
+[package]
+name = "btw-image"
+version = "0.0.0"
+edition = "2024"
+description = "The code of /btw behind one C function, linked into the Rattle tests (../run.sh)"
+publish = false
+
+[workspace]
+
+# The versions are those of ../../Cargo.toml: the modules are the same files.
+[dependencies]
+getrandom = "0.2.17"
+hmac = "0.13.0"
+sha2 = "0.11.2"
+regex = "1.13.1"
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+libc = "0.2.191"

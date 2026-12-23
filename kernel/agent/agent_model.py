@@ -1644,6 +1644,7 @@ def _note_thinking(self, text: str) -> None:
     Optional capability: UIs without ``set_thinking`` (headless, tests) are
     skipped, exactly like the ``print_usage`` usage channel.
     """
+    self._state.live_thinking = text
     narrator = getattr(self, "_narrator", None)
     if narrator is not None:
         narrator.note_reasoning(text)

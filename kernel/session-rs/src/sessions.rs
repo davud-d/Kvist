@@ -81,6 +81,7 @@ fn delete_compaction_archives(workspace: &Path, session: &str) -> Result<()> {
 fn delete_conversations(workspace: &Path, session: &str) -> Result<()> {
     journal::delete_native_conversation(&native_path(workspace, session)?, workspace)?;
     journal::delete_journal(&state_path(workspace, session)?.with_extension("exchanges.jsonl"), workspace)?;
+    journal::delete_journal(&state_path(workspace, session)?.with_extension("btw.json"), workspace)?;
     Ok(())
 }
 

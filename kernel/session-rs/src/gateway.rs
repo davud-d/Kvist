@@ -9,7 +9,8 @@
 //! the same ones are dropped, a different one is passed on (the frontend applies it again) and kept
 //! for the next launch. Everything else goes through byte for byte, both ways, except that a tool call
 //! on its way to the frontend is shown in the person's words (`tool_view.rs`, docs/TOOL_VIEW.md): the
-//! core is told so and leaves that to this program.
+//! core is told so and leaves that to this program, and that `/btw` is answered here (`btw/mod.rs`), beside the
+//! core and whatever it is busy with.
 //!
 //! On Linux the core is forked from the fork server when it has a warm one for this build (`zygote.rs`,
 //! `kernel/zygote.py`), which saves the interpreter and the imports; otherwise it is started as a process.
@@ -23,10 +24,12 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use sha2::{Digest, Sha256};
 
+use crate::btw::{Btw, Outlet};
 use crate::config;
 use crate::json::{self, Object, Value};
 use crate::owner;
@@ -286,15 +289,79 @@ fn start_core(request: &Request) -> Result<CoreIo, ExitCode> {
     Ok((Box::new(core_in), Box::new(core_out), Waiter::Process(child)))
 }
 
+/// The two ends that more than one thread writes to, a whole line at a time.
+#[derive(Clone)]
+struct Ends {
+    core: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
+}
+
+impl Ends {
+    fn to_core(&self, line: &[u8]) -> bool {
+        let mut core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
+        core.as_mut().is_some_and(|core| core.write_all(line).and_then(|()| core.flush()).is_ok())
+    }
+
+    fn close_core(&self) {
+        *self.core.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn to_frontend(&self, line: &str) -> io::Result<()> {
+        let mut out = io::stdout().lock();
+        writeln!(out, "{line}").and_then(|()| out.flush())
+    }
+}
+
+impl Outlet for Ends {
+    fn show(&self, event: &Object) {
+        let _ = self.to_frontend(&Value::Object(event.clone()).to_compact());
+    }
+
+    fn tell_core(&self, message: &Object) {
+        self.to_core(format!("{}\n", Value::Object(message.clone()).to_compact()).as_bytes());
+    }
+}
+
+/// Who answers `/btw`; `None` leaves it to the core: no folder of its own, or a host that turned the command off.
+fn side_answers(rest: &[String], ends: &Ends) -> Option<Arc<Btw>> {
+    let off = option(rest, "--commands-off").unwrap_or_default();
+    if option(rest, "--frontend") != Some("stdio-multi") || off.split(',').any(|name| name.trim() == "btw") {
+        return None;
+    }
+    let workspace = fs::canonicalize(option(rest, "--workspace")?).ok()?;
+    Some(Btw::new(workspace, Box::new(ends.clone())))
+}
+
+/// The frontend's lines go to the core as they come; before the core reads, the pipe holds them.
+fn pass_input(ends: &Ends, btw: Option<Arc<Btw>>) {
+    let mut input = BufReader::new(io::stdin());
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match input.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if btw.as_ref().is_some_and(|btw| std::str::from_utf8(&line).is_ok_and(|text| btw.take(text))) {
+            continue;
+        }
+        if !ends.to_core(&line) {
+            break;
+        }
+    }
+    ends.close_core();
+}
+
 pub fn run(request: &Request) -> ExitCode {
-    let (mut core_in, core_out, waiter) = match start_core(request) {
+    let (core_in, core_out, waiter) = match start_core(request) {
         Ok(started) => started,
         Err(code) => return code,
     };
-    // The frontend's lines go to the core as they come; before the core reads, the pipe holds them.
-    thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut core_in);
-    });
+    let ends = Ends { core: Arc::new(Mutex::new(Some(core_in))) };
+    let btw = side_answers(&request.rest, &ends);
+    {
+        let (ends, btw) = (ends.clone(), btw.clone());
+        thread::spawn(move || pass_input(&ends, btw));
+    }
 
     let early = early_workspace(&request.rest).and_then(|workspace| {
         let (config_file, _) = config::config_path_and_boundary().ok()?;
@@ -303,14 +370,15 @@ pub fn run(request: &Request) -> ExitCode {
         Some((workspace, config_dir, key))
     });
     let mut opening = Opening { sent_hello: None, sent_manifest: None, hello: None, manifest: None };
-    let mut out = io::stdout().lock();
     if let Some((workspace, config_dir, key)) = &early
         && let Some(cached) = read_cache(&cache_path(config_dir, workspace), key)
         && let Some(hello) = early_hello(cached.hello, workspace)
     {
-        let sent = writeln!(out, "{}", hello.to_compact())
-            .and_then(|()| writeln!(out, "{}", cached.manifest.to_compact()))
-            .and_then(|()| out.flush());
+        let hello_line = hello.to_compact();
+        if let Some(btw) = &btw {
+            btw.watch(&hello_line);
+        }
+        let sent = ends.to_frontend(&format!("{hello_line}\n{}", cached.manifest.to_compact()));
         if sent.is_ok() {
             opening.sent_hello = Some(hello);
             opening.sent_manifest = Some(cached.manifest);
@@ -327,7 +395,10 @@ pub fn run(request: &Request) -> ExitCode {
             Ok(_) => {}
         }
         let Some(shown) = tool_view::present_line(&line) else { continue };
-        if opening.passes(&shown) && (writeln!(out, "{shown}").is_err() || out.flush().is_err()) {
+        if let Some(btw) = &btw {
+            btw.watch(&shown);
+        }
+        if opening.passes(&shown) && ends.to_frontend(&shown).is_err() {
             break;
         }
         if !cached_now
@@ -341,7 +412,6 @@ pub fn run(request: &Request) -> ExitCode {
             }
         }
     }
-    drop(out);
     // The rest of the core's output, if the frontend went away first, is not waited for.
     let mut rest = Vec::new();
     let _ = reader.read_to_end(&mut rest);

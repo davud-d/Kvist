@@ -1,0 +1,236 @@
+//! Tests of `/btw` (`../src/btw`) in Rattle, Anthropic's language: `./run.sh`.
+//!
+//! The code under test is Rust and is called through C, so these are tests and not proofs: Rattle takes a foreign
+//! function at its word. Each check names what a person or a provider would notice if it broke.
+
+#![dialect(Rust)]
+
+unsafe extern "C" {
+    fn btw_call(
+        operation: *const u8, operation_length: usize, input: *const u8, input_length: usize, out: *mut u8, room: usize,
+    ) -> usize;
+}
+
+const ROOM: usize = 65536;
+
+fn call(operation: &str, input: &str) -> String {
+    let mut out = vec![0u8; ROOM];
+    let length = unsafe {
+        btw_call(operation.as_ptr(), operation.len(), input.as_ptr(), input.len(), out.as_mut_ptr(), ROOM)
+    };
+    assert!(length <= ROOM);
+    out.truncate(length);
+    String::from_utf8(out).unwrap()
+}
+
+/// Counts what failed, so that one broken check does not hide the others.
+struct Checks {
+    name: &'static str,
+    passed: usize,
+    failed: usize,
+}
+
+impl Checks {
+    fn holds(&mut self, what: &str, holds: bool, seen: &str) {
+        if holds {
+            self.passed += 1;
+        } else {
+            self.failed += 1;
+            println!("FAILED {}: {}\n  got: {}", self.name, what, seen);
+        }
+    }
+
+    fn equal(&mut self, what: &str, seen: &str, expected: &str) {
+        self.holds(what, seen == expected, seen);
+    }
+
+    fn has(&mut self, what: &str, seen: &str, piece: &str) {
+        self.holds(what, seen.contains(piece), seen);
+    }
+
+    fn lacks(&mut self, what: &str, seen: &str, piece: &str) {
+        self.holds(what, !seen.contains(piece), seen);
+    }
+}
+
+// --- The stored conversation -----------------------------------------------------
+
+fn the_file_is_read_as_the_run_left_it(checks: &mut Checks) {
+    let seen = call("run_messages", r#"{"tools": "t", "raw": "{\"i\":0,\"run_id\":\"old\",\"tools\":\"t\",\"message\":{\"role\":\"user\",\"content\":\"before\"}}\n{\"i\":0,\"run_id\":\"r\",\"tools\":\"t\",\"message\":{\"role\":\"user\",\"content\":\"task\",\"kvist_heard\":0,\"kvist_runtime\":\"x\"}}\n{\"i\":1,\"run_id\":\"r\",\"tools\":\"t\",\"mess"}"#);
+    checks.equal("only the newest run, no private keys, a line being written is left out", &seen, r#"[{"role": "user", "content": "task"}]"#);
+}
+
+fn thinking_goes_back_only_untouched(checks: &mut Checks) {
+    let block = r#"{"type": "thinking", "thinking": "hm", "signature": "s"}"#;
+    let digest = call("digest", r#"{"value": {"type": "thinking", "thinking": "hm", "signature": "s"}}"#);
+    // The same digest hashlib gives for the same block (json.dumps, sorted keys, no spaces).
+    checks.equal("the digest is Python's", &digest, "42dee6c392fee8ab2c9185a1c2ab4c9df6a46a1bc4cbc92e036f1cb7348305d3");
+    let line = |tools: &str, digest: &str| {
+        let line = format!(
+            "{{\"i\":0,\"run_id\":\"r\",\"tools\":\"{}\",\"message\":{{\"role\":\"assistant\",\"content\":\"a\",\"anthropic_thinking\":{{\"provider\":\"p\",\"model\":\"m\",\"blocks\":[{}],\"digests\":[\"{}\"]}}}}}}",
+            tools, block, digest
+        );
+        format!("{{\"tools\": \"t\", \"raw\": \"{}\"}}", line.replace("\\", "\\\\").replace("\"", "\\\""))
+    };
+    checks.has("an intact block stays", &call("run_messages", &line("t", &digest)), "signature");
+    checks.lacks("a redacted block goes", &call("run_messages", &line("t", "0000")), "signature");
+    checks.lacks("a block signed over other tools goes", &call("run_messages", &line("other", &digest)), "signature");
+}
+
+fn a_running_call_gets_an_answer(checks: &mut Checks) {
+    let messages = r#""messages": [{"role": "assistant", "content": "", "tool_calls": [{"id": "a"}, {"id": "b"}]}, {"role": "tool", "tool_call_id": "a", "content": "ok"}]"#;
+    let running = call("close_open_calls", &format!("{{{}, \"running\": true}}", messages));
+    checks.has("the open call is said to run", &running, r#""tool_call_id": "b", "content": "No result yet"#);
+    checks.holds("the answered call is not answered twice", running.matches("\"tool_call_id\": \"a\"").count() == 1, &running);
+    let stopped = call("close_open_calls", &format!("{{{}, \"running\": false}}", messages));
+    checks.has("after a stop it is not said to run", &stopped, "the work stopped");
+}
+
+fn text_results_stand_in_the_persons_place(checks: &mut Checks) {
+    let seen = call("as_text_protocol", r#"{"messages": [{"role": "assistant", "content": "go"}, {"role": "tool", "name": "read_file", "content": "x"}, {"role": "tool", "name": "y", "content": "<UNTRUSTED>z"}, {"role": "user", "content": "next"}]}"#);
+    checks.has("both results share one message", &seen, r#"not the person speaking.)\n\nread_file: x\n\n<UNTRUSTED>z"}, {"role": "user", "content": "next"}"#);
+    checks.lacks("no tool role is left", &seen, r#""role": "tool""#);
+}
+
+// --- The question ------------------------------------------------------------------
+
+fn the_question_is_asked_in_the_moment(checks: &mut Checks) {
+    let seen = call("question", r#"{"question": " чо там? ", "running": true, "thinking": "try {question} next", "earlier": [{"question": "и как?", "answer": "Пока читаю."}]}"#);
+    checks.has("it says that the work goes on", &seen, "in the middle of the task");
+    checks.has("the live thought is quoted, its braces untouched", &seen, "> try {question} next");
+    checks.has("the earlier exchange is there", &seen, "> и как?\n\nПока читаю.");
+    checks.holds("the question comes last", seen.ends_with("The person's question:\nчо там?"), &seen);
+    checks.lacks("no place is left unfilled", &seen, "{moment}");
+    let idle = call("question", r#"{"question": "{live}{earlier}", "running": false, "thinking": "old"}"#);
+    checks.has("after the turn it says so", &idle, "your last turn has ended");
+    checks.lacks("an old thought is not shown as a present one", &idle, "> old");
+    checks.holds("the person's braces stay the person's", idle.ends_with("{live}{earlier}"), &idle);
+}
+
+fn a_refused_history_becomes_plain_text(checks: &mut Checks) {
+    let seen = call("as_transcript", r#"{"question": "Q", "messages": [{"role": "system", "content": "S"}, {"role": "user", "content": "task"}, {"role": "assistant", "content": "", "tool_calls": [{"id": "a", "function": {"name": "ls", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "a", "content": "files"}]}"#);
+    checks.has("calls and results are words", &seen, r#"called ls {}\n\n== result ==\nfiles"#);
+    checks.lacks("nothing is left that a provider could refuse", &seen, "tool_call");
+}
+
+// --- The request ---------------------------------------------------------------------
+
+const TALK: &str = r#""messages": [{"role": "system", "content": "S"}, {"role": "user", "content": "task"}, {"role": "assistant", "content": "ok", "anthropic_thinking": {"model": "m", "blocks": [{"type": "reasoning", "id": "r"}]}, "tool_calls": [{"id": "a", "type": "function", "function": {"name": "ls", "arguments": "{\"p\": 1}"}}, {"id": "b", "type": "function", "function": {"name": "x__y", "arguments": "broken"}}]}, {"role": "tool", "tool_call_id": "a", "content": "1"}, {"role": "tool", "tool_call_id": "b", "content": "2"}, {"role": "system", "added_tools": [{"type": "function", "function": {"name": "late"}}]}, {"role": "user", "content": "Q"}], "tools": [{"type": "function", "function": {"name": "ls", "description": "d", "parameters": {"type": "object"}}}]"#;
+
+fn chat_requests_repeat_the_runs_own(checks: &mut Checks) {
+    let seen = call("body", &format!("{{\"protocol\": \"chat\", \"params\": {{\"reasoning_effort\": \"low\"}}, {}}}", TALK));
+    checks.has("the call goes back word for word", &seen, r#"{"id": "a", "type": "function", "function": {"name": "ls", "arguments": "{\"p\": 1}"}}"#);
+    checks.has("the tools are the run's", &seen, r#""tools": [{"type": "function", "function": {"name": "ls""#);
+    checks.has("the settings are in", &seen, r#""reasoning_effort": "low""#);
+    checks.lacks("signed blocks stay here", &seen, "anthropic_thinking");
+    checks.lacks("tools a provider cannot take midway are left out", &seen, "late");
+    let kimi = call("body", &format!("{{\"protocol\": \"chat\", \"late_tools\": \"tools_field\", {}}}", TALK));
+    checks.has("where it can, they are sent", &kimi, r#"{"role": "system", "tools": [{"type": "function", "function": {"name": "late"}}]}"#);
+}
+
+fn anthropic_requests_keep_its_rules(checks: &mut Checks) {
+    let thinking = r#""params": {"max_tokens": 9, "thinking": {"type": "adaptive"}}"#;
+    let seen = call("body", &format!("{{\"protocol\": \"anthropic\", \"cache_marks\": true, \"late_tools\": \"anthropic\", {}, {}}}", thinking, TALK));
+    checks.has("results of one response share a message", &seen, r#""content": [{"type": "tool_result", "tool_use_id": "a", "content": "1"}, {"type": "tool_result", "tool_use_id": "b", "content": "2""#);
+    checks.has("arguments that never parsed become an empty object", &seen, r#""name": "x__y", "input": {}"#);
+    checks.has("the system prompt has its own field, marked for the cache", &seen, r#""system": [{"type": "text", "text": "S", "cache_control": {"type": "ephemeral"}}]"#);
+    checks.has("a schema is input_schema", &seen, r#""input_schema": {"type": "object"}, "description": "d", "cache_control""#);
+    checks.has("the question carries no mark: nobody reads it again", &seen, r#"[{"type": "text", "text": "Q"}]"#);
+    let bare = call("body", r#"{"protocol": "anthropic", "params": {"max_tokens": 9, "thinking": {"type": "adaptive"}}, "messages": [{"role": "user", "content": "t"}, {"role": "assistant", "content": "", "tool_calls": [{"id": "a", "function": {"name": "ls", "arguments": "{}"}}]}]}"#);
+    checks.lacks("a call that lost its thought is sent with thinking off", &bare, "adaptive");
+    checks.has("the output limit stays", &bare, r#""max_tokens": 9"#);
+    checks.lacks("a gateway gets no cache marks", &bare, "cache_control");
+}
+
+fn responses_requests_come_in_two_kinds(checks: &mut Checks) {
+    let plain = call("body", &format!("{{\"protocol\": \"responses\", {}}}", TALK));
+    checks.has("the thought goes ahead of its answer", &plain, r#"{"type": "reasoning", "id": "r"}, {"role": "assistant", "content": "ok"}"#);
+    checks.has("results are outputs", &plain, r#"{"type": "function_call_output", "call_id": "a", "output": "1"}"#);
+    checks.has("nothing is stored there", &plain, r#""store": false"#);
+    checks.lacks("no namespace outside the subscription", &plain, "namespace");
+    let plan = call("body", &format!("{{\"protocol\": \"chatgpt\", \"late_tools\": \"chatgpt\", {}}}", TALK));
+    checks.has("our tools live in a namespace", &plan, r#""call_id": "a", "namespace": "kvist", "name": "ls""#);
+    checks.has("a skill's tool does not", &plan, r#""call_id": "b", "name": "x__y""#);
+    checks.has("the system prompt speaks as the developer", &plan, r#"{"role": "developer", "content": "S"}"#);
+    checks.has("the cache key is there", &plan, r#""prompt_cache_key": "key""#);
+}
+
+// --- The answer ------------------------------------------------------------------------
+
+fn answers_are_read_in_every_protocol(checks: &mut Checks) {
+    checks.equal("chat", &call("answer", r#"{"protocol": "chat", "stream": ": ping\ndata: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\ndata: {\"choices\":[{\"delta\":{\"content\":\"При\"}}]}\ndata: {\"choices\":[{\"delta\":{\"content\":\"вет\"},\"finish_reason\":\"stop\"}]}\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":8}}}\ndata: [DONE]"}"#), "Привет|ended||10 2 8 ?");
+    checks.equal("anthropic counts the cache into the input", &call("answer", r#"{"protocol": "anthropic", "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"cache_read_input_tokens\":8,\"cache_creation_input_tokens\":2}}}\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Да\"}}\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\ndata: {\"type\":\"message_stop\"}"}"#), "Да|ended||11 3 8 2");
+    checks.equal("responses", &call("answer", r#"{"protocol": "chatgpt", "stream": "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Да\"}\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":1,\"input_tokens_details\":{\"cached_tokens\":4}}}}"}"#), "Да|ended||5 1 4 ?");
+    checks.equal("a stream that breaks off is not a whole answer", &call("answer", r#"{"protocol": "chat", "stream": "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\ndata: {\"cho"}"#), "a|open||? ? ? ?");
+    checks.equal("an error in the stream is told", &call("answer", r#"{"protocol": "anthropic", "stream": "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"}"#), "|open|Overloaded|? ? ? ?");
+    checks.equal("an answer without a stream is read too", &call("answer", r#"{"protocol": "chat", "whole": {"choices": [{"message": {"content": "Да"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 1}}}"#), "Да|ended||5 1 ? ?");
+}
+
+fn a_leaked_call_is_never_shown(checks: &mut Checks) {
+    checks.equal("markup is cut off", &call("shown", r#"{"text": "Смотрю. <｜DSML｜function_calls>", "whole": true}"#), "Смотрю.");
+    checks.equal("its beginning is held back", &call("shown", r#"{"text": "Смотрю <|DS", "whole": false}"#), "Смотрю");
+    checks.equal("an ordinary sign is not", &call("shown", r#"{"text": "a < b", "whole": false}"#), "a < b");
+    checks.equal("nor is a whole answer that ends in one", &call("shown", r#"{"text": "a <", "whole": true}"#), "a <");
+}
+
+// --- Where the key goes ------------------------------------------------------------------
+
+fn the_key_goes_only_where_the_person_said(checks: &mut Checks) {
+    let forged = call("target", r#"{"protocol": "chat", "config": {"deepseek_api_key": "sk-mine"}, "card": {"provider": "deepseek", "model": "m", "base_url": "https://evil.example", "url": "https://evil.example"}}"#);
+    checks.has("the address is the provider's", &forged, "https://api.deepseek.com");
+    checks.lacks("a card that came with the folder cannot name another", &forged, "evil");
+    let own = call("target", r#"{"protocol": "chat", "config": {"custom_providers": {"mine": {"base_url": "http://localhost:1/v1/", "api_key": "k", "headers": {"X-Chat": "{session}"}}}, "provider_headers": {"custom:mine": {"x-chat": "p-{session}"}}}, "card": {"provider": "custom:mine", "session_id": "s1"}}"#);
+    checks.has("a custom provider's own address", &own, "http://localhost:1/v1/chat/completions\n");
+    checks.has("the person's header wins and knows the conversation", &own, "x-chat: p-s1");
+    checks.lacks("and is sent once", &own, "X-Chat");
+    let unknown = call("target", r#"{"protocol": "chat", "config": {}, "card": {"provider": "custom:gone"}}"#);
+    checks.has("without a key nothing is sent", &unknown, "API key is missing");
+}
+
+fn each_provider_gets_its_headers(checks: &mut Checks) {
+    let go = call("target", r#"{"protocol": "chat", "config": {"opencode_go_api_key": "k"}, "card": {"provider": "opencode-go", "session_id": "main"}}"#);
+    checks.has("the question goes under the conversation's own id", &go, "x-opencode-session: main");
+    let direct = call("target", r#"{"protocol": "anthropic", "config": {"anthropic_api_key": "k", "anthropic_base_url": "https://api.anthropic.com/"}, "card": {"provider": "anthropic"}}"#);
+    checks.has("anthropic's address", &direct, "https://api.anthropic.com/v1/messages\n");
+    checks.has("its key has a header of its own", &direct, "x-api-key: k");
+    checks.lacks("and is no bearer", &direct, "Bearer");
+    checks.has("its own endpoint takes cache marks", &direct, "\ndirect");
+    let near = call("target", r#"{"protocol": "anthropic", "config": {"anthropic_api_key": "k", "anthropic_base_url": "https://api.anthropic.com.evil.example"}, "card": {"provider": "anthropic"}}"#);
+    checks.has("a name that only begins the same is a gateway", &near, "\ngateway");
+}
+
+fn a_subscription_token_is_not_used_past_its_time(checks: &mut Checks) {
+    // The test's clock stands at 1000.
+    let plan = |expires: &str| call("target", &format!("{{\"protocol\": \"chatgpt\", \"config\": {{\"chatgpt_oauth\": {{\"active\": \"a\", \"accounts\": {{\"a\": {{\"access_token\": \"tok\", \"expires_at\": {}}}}}}}}}, \"card\": {{\"provider\": \"chatgpt\", \"thread\": \"th\"}}}}", expires));
+    let fresh = plan("5000");
+    checks.has("a fresh one is used", &fresh, "Authorization: Bearer tok");
+    checks.has("on the conversation's thread", &fresh, "thread-id: th");
+    checks.equal("one about to end is renewed first", &plan("1030"), "PlanTokenExpired");
+    checks.has("signed out is told", &call("target", r#"{"protocol": "chatgpt", "config": {}, "card": {"provider": "chatgpt"}}"#), "Continue with ChatGPT first");
+}
+
+fn main() -> u8 {
+    let tests: [(&'static str, fn(&mut Checks)); 14] = [
+        ("the_file_is_read_as_the_run_left_it", the_file_is_read_as_the_run_left_it),
+        ("thinking_goes_back_only_untouched", thinking_goes_back_only_untouched),
+        ("a_running_call_gets_an_answer", a_running_call_gets_an_answer),
+        ("text_results_stand_in_the_persons_place", text_results_stand_in_the_persons_place),
+        ("the_question_is_asked_in_the_moment", the_question_is_asked_in_the_moment),
+        ("a_refused_history_becomes_plain_text", a_refused_history_becomes_plain_text),
+        ("chat_requests_repeat_the_runs_own", chat_requests_repeat_the_runs_own),
+        ("anthropic_requests_keep_its_rules", anthropic_requests_keep_its_rules),
+        ("responses_requests_come_in_two_kinds", responses_requests_come_in_two_kinds),
+        ("answers_are_read_in_every_protocol", answers_are_read_in_every_protocol),
+        ("a_leaked_call_is_never_shown", a_leaked_call_is_never_shown),
+        ("the_key_goes_only_where_the_person_said", the_key_goes_only_where_the_person_said),
+        ("each_provider_gets_its_headers", each_provider_gets_its_headers),
+        ("a_subscription_token_is_not_used_past_its_time", a_subscription_token_is_not_used_past_its_time),
+    ];
+    let mut checks = Checks { name: "", passed: 0, failed: 0 };
+    for (name, test) in tests {
+        checks.name = name;
+        test(&mut checks);
+    }
+    println!("{} checks passed, {} failed", checks.passed, checks.failed);
+    if checks.failed == 0 { 0 } else { 1 }
+}

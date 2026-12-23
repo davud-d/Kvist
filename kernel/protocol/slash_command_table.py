@@ -46,6 +46,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         "Choose the provider and model the agent draws pictures with, or turn pictures off",
         aliases=("image_model", "images"),
     ),
+    SlashCommand("btw", "Ask how the work goes without stopping it: /btw <question>"),
     SlashCommand("role", "Choose auto, coder, devops or chat role"),
     SlashCommand("effort", "Set the model's reasoning effort level"),
     SlashCommand("mode", "Choose manual mode or accept edits mode (file changes go through unasked)"),
@@ -125,6 +126,7 @@ STDIO_ONLY_COMMANDS: tuple[SlashCommand, ...] = (
 
 # What ``stdio-multi`` carries out while a turn runs too: they only read, or change what the run looks up at its
 # next step. ``compact`` is not among them: the run does it itself, before its next request.
+# ``btw`` is not one either: it runs beside anything, on a program of its own (``side_question``).
 LIVE_COMMANDS = frozenset({"effort", "models", "mode", "catalog", "changes", "context"})
 
 
@@ -192,6 +194,8 @@ def slash_commands_context() -> str:
         "/memory remember <text> (this project), /memory remember-global <text> (every project), "
         "/memory process (pick what is worth keeping from this session; asks consent once), "
         "/memory processing on|off, "
+        "/btw <question> (asks you how the work goes, during a turn or after it; the answer stays out of the "
+        "conversation), "
         "/name (asks), /name <name or nickname>, /name clear (removes it), "
         + "/permissions allow|host|ask|deny|remove <command start> (rules for commands; host runs outside the sandbox), "
         "/permissions trust (the person reviews and trusts .kvist rules and schedules that came with the folder), "

@@ -8,9 +8,9 @@ use crate::json::{self, Value};
 
 /// The SDK's own user agent: some gateways (AnyModel behind Cloudflare) refuse
 /// a request that does not look like it.
-const OPENAI_USER_AGENT: &str = "OpenAI/Python 3.19.2";
-const ANTHROPIC_USER_AGENT: &str = "Anthropic/Python 0.84.0";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub const OPENAI_USER_AGENT: &str = "OpenAI/Python 3.19.2";
+pub const ANTHROPIC_USER_AGENT: &str = "Anthropic/Python 0.84.0";
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Protocol {

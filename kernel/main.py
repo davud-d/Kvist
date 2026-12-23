@@ -4766,6 +4766,16 @@ def _stdio_context(ctx: CommandContext) -> CommandResult:
     )
 
 
+def _stdio_btw(ctx: CommandContext) -> CommandResult:
+    """For a transport that waits for a command (ACP); ``stdio-multi`` answers beside whatever runs."""
+    from kernel.protocol.side_question import SideQuestions
+
+    answered: list[dict] = []
+    SideQuestions(lambda: ctx.session.agent, lambda event: answered.append(event.to_dict())).ask(" ".join(ctx.args)).join()
+    result = answered[-1]
+    return CommandResult(result["ok"], result["message"], result["effects"])
+
+
 def _stdio_compact(ctx: CommandContext) -> CommandResult:
     """Between turns, at once; during a turn the transport queues it (``request_compaction``) and never gets here."""
     from kernel.agent.compaction_command import compact_between_turns
@@ -5292,6 +5302,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "gmail": lambda ctx: _stdio_service_login(ctx, "gmail"),
     "telegram": lambda ctx: _stdio_service_login(ctx, "telegram"),
     "commit-message": _stdio_commit_message,
+    "btw": _stdio_btw,
     "role": _stdio_role,
     "effort": _stdio_effort,
     "mode": _stdio_mode,

@@ -13,6 +13,7 @@ Type `/` to see the list your interface has. Some interfaces offer the same thro
 | `/diff`, `/changes` | Changes of this session; changes of all sessions |
 | `/changes ownership` | Whose uncommitted changes these are: Kvist's, another session's or yours |
 | `/revert` | Undo the agent's file changes: the last request's or all |
+| `/btw <question>` | Ask how the work goes, during a turn or after it; the answer stays out of the conversation |
 | `/context`, `/compact` | How full the context is; cut a long conversation down |
 | `/status` | Session, role, provider and models |
 | `/best-of [N] <task>` | 2–6 attempts at one task, each in its own Git worktree; you take one result |

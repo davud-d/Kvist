@@ -19,6 +19,8 @@ back, and repeats until done. Several frontends drive the same Python core.
   with no Python first: `src/launch.rs`, Unix only; the installed wrapper runs it, exit code 3 = Python goes on)
   (Linux/macOS/BSD/Windows, optional; `kernel/session/native.py` and `kernel/config/native.py` hand requests to it, Python
   serves them when it is missing).
+  It also answers `/btw` (`src/btw/`, docs/UI_API.md §7) beside the core, in the gateway or as `kvist-session --btw`; there is
+  no Python twin, the core only writes `<session>.btw.json` (`kernel/agent/btw_card.py`). Never read an address or a key from it.
 - `kernel/recorder-rs/` — Rust crate `kvist-rec` (Linux): records the `app_screen` skill's virtual screen to MP4 with
   its own small H.264 encoder, about 10 MiB of memory; run by `kernel/plugins/recorder.py`.
 - `kernel/llm/catalog.json` — the provider, model, role, effort and API-setting tables, as data: Python loads it
@@ -60,6 +62,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m compileall -x '\.agent-workspace/|/workspace/' -q .
 
 cd kernel/session-rs && cargo test && cargo build --release   # then test_session_native.py compares it with Python
+kernel/session-rs/rattle-tests/run.sh   # tests of /btw in Rattle (x86-64 Linux; says how to get the compiler)
 cd kernel/recorder-rs && cargo test && cargo clippy --all-targets && cargo build --release   # tests decode with ffmpeg
 cd frontends/tui/ink && npm install && npm run build && npm test && npm run typecheck
 cd frontends/ide/vscode && npm test && npm run typecheck
