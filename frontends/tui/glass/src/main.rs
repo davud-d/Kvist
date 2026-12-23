@@ -20,6 +20,7 @@ mod diff;
 mod edit;
 mod execlog;
 mod farewell;
+mod flakes;
 mod highlight;
 mod kitty;
 mod layout;

@@ -40,6 +40,7 @@ use crate::remote::{self, Remote};
 use crate::screen::{Feed, Playing, Shown, VERSIONS_PER_PICTURE, load_image};
 use crate::screens;
 use crate::season;
+use crate::snow::{Order, Snow};
 use crate::slash::{self, Enter};
 use crate::strings::{self, strings};
 use crate::term;
@@ -2283,6 +2284,7 @@ impl App {
         let shown = |rect: Option<Rect>, tween: &Tween| rect.filter(|_| tween.target() > 0.0);
         let cards = [
             (SLOT_INPUT, Some(self.layout.input)),
+            (SLOT_READING, self.reading),
             (SLOT_LEFT, self.layout.left),
             (SLOT_BROWSER_CARD, self.layout.browser_card),
             (SLOT_HELPERS, shown(self.layout.helpers, &self.helpers_in)),
@@ -2294,6 +2296,23 @@ impl App {
             let near = (rect.y.saturating_sub(reach)..rect.y + reach).contains(&row);
             (near && (rect.x..rect.right()).contains(&column)).then_some((slot, rect))
         })
+    }
+
+    /// Tells the snow what the keys, the mouse and the falling flakes did since the last frame.
+    fn send_snow(&mut self, snow: Option<&Snow>, worker: &Worker) {
+        let (shaken, strokes) = (std::mem::take(&mut self.shaken), std::mem::take(&mut self.strokes));
+        let swept = std::mem::take(&mut self.swept);
+        let screen = self.grid.rows as f32 * self.grid.ch as f32;
+        let landings: Vec<_> = worker.landings.try_iter().collect();
+        let Some(snow) = snow else { return };
+        if shaken {
+            snow.order(Order::Shake(SLOT_INPUT));
+        }
+        if strokes > 0 {
+            snow.order(Order::Strokes(SLOT_INPUT, strokes));
+        }
+        swept.into_iter().for_each(|(slot, from, to)| snow.order(Order::Sweep(slot, from, to)));
+        landings.into_iter().for_each(|landing| snow.order(Order::Land(landing.slot, landing.at, landing.radius * screen)));
     }
 
     fn press_broom(&mut self, column: u16, row: u16) -> bool {
@@ -2704,23 +2723,18 @@ fn run_loop(caps: Caps, fps: u32, workspace: &Path, resume: Option<&str>) -> io:
         }
         app.tick(now, &mut pictures);
         worker.set_snow(app.snow);
-        pictures.set_snow(app.snow);
-        if std::mem::take(&mut app.shaken) {
-            pictures.shake(SLOT_INPUT);
-        }
-        pictures.stroke(SLOT_INPUT, std::mem::take(&mut app.strokes));
-        for (slot, from, to) in app.swept.drain(..) {
-            pictures.broom(slot, from, to);
-        }
+        pictures.set_snow(app.snow, period);
+        app.send_snow(pictures.snow(), &worker);
         terminal.draw(|frame| app.draw(frame, now))?;
         let scene = app.scene(now, &pictures);
-        pictures.show(&app.grid, &scene)?;
+        let ledges = pictures.show(&app.grid, &scene)?;
+        *worker.ledges.lock().expect("ledges lock") = ledges;
         pictures.gpu.flush(&mut out)?;
         app.flush_pointer(&mut out)?;
         app.flush_title()?;
 
         due = anim::next_frame(due, now, period);
-        let animating = app.animating(now);
+        let animating = app.animating(now) || pictures.snow().is_some_and(Snow::moving);
         let wake = if animating { due } else { now + IDLE_FRAME };
         wait_for_events(&mut app, &mut terminal, &mut pictures, &worker, wake, animating)?;
     }

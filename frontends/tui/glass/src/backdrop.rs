@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 
 use image::{RgbImage, RgbaImage};
 
+use crate::flakes::Sky;
+
 pub const PHOTO: &[u8] = include_bytes!("../assets/backdrop-night-forest.png");
 
 /// How many steps the backdrop takes from sharp to fully blurred.
@@ -38,7 +40,7 @@ pub struct Canvas {
 /// Runs `work(first_row, rows)` over horizontal bands of `buf` on several threads, so the load
 /// spreads over the cores instead of heating one. Bands are disjoint, so the result is the same
 /// as a single pass.
-fn par_rows(buf: &mut [u8], row_len: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
+pub(crate) fn par_rows(buf: &mut [u8], row_len: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
     let rows = buf.len() / row_len.max(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8).min(rows.max(1));
     if threads == 1 {
@@ -76,14 +78,14 @@ pub fn decode_photo() -> RgbImage {
     image::load_from_memory(PHOTO).expect("the bundled photograph decodes").to_rgb8()
 }
 
-/// `snow`: the moment of the snowfall to paint, `None` for a clear night.
-pub fn build(source: &RgbImage, width: u32, height: u32, with_rise: bool, snow: Option<f32>) -> Canvas {
+/// `snow`: the snowfall to paint, `None` for a clear night.
+pub fn build(source: &RgbImage, width: u32, height: u32, with_rise: bool, snow: Option<&Sky>) -> Canvas {
     // Let the terminal scale the textures instead of rebuilding full-window blurs 24 times a second.
     let scale = (960.0 / width as f32).min(540.0 / height as f32).min(1.0);
     let mut photo = cover(source, (width as f32 * scale).round().max(1.0) as u32,
         (height as f32 * scale).round().max(1.0) as u32);
-    if let Some(seconds) = snow {
-        crate::snow::fall(&mut photo, seconds);
+    if let Some(sky) = snow {
+        sky.paint(&mut photo);
     }
     let sharp = vignette(&photo);
     // Frosted textures have no fine detail; keeping them small avoids five redundant upscales per frame.

@@ -1,144 +1,128 @@
-// Snow in the forest. The flakes fall inside the backdrop picture, before it is blurred, so behind the
-// glass they are frosted like everything else there and never cross the text. What has fallen lies on
-// the upper edge of the cards as a slowly growing drift, which a broom sweeps off: a stroke for every
-// key pressed, or the mouse with its button held.
+// The snow lying on the cards, and the broom that sweeps it: a stroke for every key pressed, or the mouse with
+// its button held. It is a layer of its own above the glass, simulated and drawn on its own thread at the
+// interface's full frame rate, whatever the backdrop's video is doing.
 
-use std::sync::OnceLock;
-use std::time::Instant;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use image::{RgbImage, RgbaImage};
+use image::RgbaImage;
 
-/// The height the sizes and speeds below are given for: the backdrop's own.
-const REFERENCE: f32 = 540.0;
+use crate::flakes::{chance, clock, wind};
 
-#[derive(Clone, Copy)]
-enum Shape {
-    /// ✻: six bare arms, for flakes too small to show more.
-    Star,
-    /// ❄: arms with a pair of twigs. More of them would run together at this size.
-    Crystal,
+/// A card snow lies on, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    pub slot: u32,
+    pub width: u32,
+    pub cell: u32,
+    pub radius: f32,
 }
 
-struct Layer {
-    count: usize,
-    shape: Shape,
-    /// Length of an arm in backdrop pixels.
-    radius: f32,
-    /// Half the thickness of an arm, and how far its edge is smeared.
-    thick: f32,
-    blur: f32,
-    /// Heights of the picture a second.
-    speed: f32,
-    /// Sideways swing, in backdrop pixels.
-    sway: f32,
-    light: f32,
+pub enum Order {
+    /// The cards on the screen now.
+    Cards(Vec<Card>),
+    Strokes(u32, usize),
+    Sweep(u32, f32, f32),
+    Shake(u32),
+    /// A flake came down: the card, the share of its width, the radius in pixels.
+    Land(u32, f32, f32),
 }
 
-/// From the far trees to right before the lens; the nearest are out of focus: large and faint.
-const LAYERS: [Layer; 4] = [
-    Layer { count: 58, shape: Shape::Star, radius: 3.4, thick: 0.25, blur: 0.9, speed: 0.045, sway: 4.0, light: 0.50 },
-    Layer { count: 30, shape: Shape::Crystal, radius: 7.0, thick: 0.20, blur: 0.95, speed: 0.070, sway: 9.0, light: 0.52 },
-    Layer { count: 13, shape: Shape::Crystal, radius: 11.5, thick: 0.40, blur: 1.5, speed: 0.105, sway: 15.0, light: 0.46 },
-    Layer { count: 4, shape: Shape::Crystal, radius: 22.0, thick: 0.9, blur: 3.8, speed: 0.160, sway: 26.0, light: 0.22 },
-];
-/// Ice, not paper: a blue white.
-const ICE: [f32; 3] = [190.0, 220.0, 255.0];
-/// The cold glow around a flake, as a share of its own light.
-const GLOW: f32 = 0.16;
-
-/// A fixed number in 0..1 for flake `n`: the whole sky is a function of time and keeps no state.
-fn chance(n: u32) -> f32 {
-    let mut h = n.wrapping_mul(0x9E37_79B9) ^ 0x5BF0_3635;
-    h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA6B);
-    h = (h ^ (h >> 13)).wrapping_mul(0xC2B2_AE35);
-    ((h ^ (h >> 16)) >> 8) as f32 / 16_777_216.0
+/// The snow of one card, ready to be shown.
+pub struct Layer {
+    pub card: Card,
+    pub image: RgbaImage,
+    /// The height of the snow from left to right, in pixels.
+    pub crest: Vec<f32>,
 }
 
-/// Seconds on the clock the wind blows by: one for the falling snow and for the powder off the cards.
-pub fn clock(now: Instant) -> f32 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    now.saturating_duration_since(*START.get_or_init(|| now)).as_secs_f32()
+/// While nothing moves, the snow only gathers: this often is enough.
+const CALM_FRAME: Duration = Duration::from_millis(250);
+
+/// The thread the snow lives on.
+pub struct Snow {
+    orders: Sender<Order>,
+    /// The newest layers not yet shown.
+    layers: Arc<Mutex<HashMap<u32, Layer>>>,
+    moving: Arc<AtomicBool>,
 }
 
-/// Slow gusts that never quite repeat: (angular speed, strength, phase).
-const GUSTS: [(f32, f32, f32); 3] = [(0.21, 0.55, 0.0), (0.37, 0.30, 1.3), (0.93, 0.15, 4.0)];
+impl Snow {
+    pub fn start(period: Duration) -> Self {
+        let (orders, inbox) = mpsc::channel();
+        let layers = Arc::new(Mutex::new(HashMap::new()));
+        let moving = Arc::new(AtomicBool::new(false));
+        let (ready, busy) = (Arc::clone(&layers), Arc::clone(&moving));
+        thread::spawn(move || {
+            let mut drifts: Vec<(Card, Drift)> = Vec::new();
+            let mut drawn = Instant::now();
+            loop {
+                let due = drawn + if busy.load(Ordering::Relaxed) { period } else { CALM_FRAME };
+                match inbox.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                    Ok(order) => {
+                        obey(&mut drifts, order);
+                        inbox.try_iter().for_each(|order| obey(&mut drifts, order));
+                        // An order starts something: the next frame is a period after the last, not a calm one.
+                        busy.store(true, Ordering::Relaxed);
+                        if drawn + period > Instant::now() {
+                            continue;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                drawn = Instant::now();
+                let made: Vec<Layer> = thread::scope(|scope| {
+                    let tasks: Vec<_> = drifts.iter_mut().map(|(card, drift)| scope.spawn(|| drift.layer(*card, drawn))).collect();
+                    tasks.into_iter().map(|task| task.join().expect("drawing snow does not panic")).collect()
+                });
+                busy.store(drifts.iter().any(|(_, drift)| drift.moving()), Ordering::Relaxed);
+                let mut ready = ready.lock().expect("snow layers lock");
+                ready.extend(made.into_iter().map(|layer| (layer.card.slot, layer)));
+            }
+        });
+        Snow { orders, layers, moving }
+    }
 
-/// The wind now, -1..1.
-fn wind(seconds: f32) -> f32 {
-    GUSTS.iter().map(|(speed, strength, phase)| strength * (seconds * speed + phase).sin()).sum()
-}
+    pub fn order(&self, order: Order) {
+        // The thread ends only with this handle.
+        let _ = self.orders.send(order);
+    }
 
-/// How far that wind has carried a flake by now: its integral.
-fn carried(seconds: f32) -> f32 {
-    GUSTS.iter().map(|(speed, strength, phase)| -strength / speed * (seconds * speed + phase).cos()).sum()
-}
+    /// The layers drawn since the last call.
+    pub fn take(&self) -> Vec<Layer> {
+        self.layers.lock().expect("snow layers lock").drain().map(|(_, layer)| layer).collect()
+    }
 
-/// Paints the snow of the moment `seconds` over the picture.
-pub fn fall(image: &mut RgbImage, seconds: f32) {
-    let (width, height) = (image.width() as f32, image.height() as f32);
-    let scale = height / REFERENCE;
-    for (depth, layer) in LAYERS.iter().enumerate() {
-        for i in 0..layer.count {
-            let seed = (depth * 10_000 + i * 8) as u32;
-            let radius = (layer.radius * scale * (0.8 + 0.4 * chance(seed))).max(1.0);
-            let speed = layer.speed * (0.8 + 0.4 * chance(seed + 1));
-            // A flake glides from side to side like a leaf, and falls slowest at the ends of the swing,
-            // where it lies flattest on the air.
-            let phase = seconds * (0.5 + 0.5 * chance(seed + 3)) + chance(seed + 4) * std::f32::consts::TAU;
-            let glide = layer.sway * scale * phase.sin();
-            let lift = layer.sway * scale * 0.22 * (2.0 * phase).sin();
-            // Past both edges, so a flake neither pops up nor vanishes; the near ones feel the wind more, as they fall faster.
-            let (across, down) = (width + 6.0 * radius, height + 6.0 * radius);
-            let y = (chance(seed + 2) * down + seconds * speed * height + lift).rem_euclid(down) - 3.0 * radius;
-            let x = (chance(seed + 5) * across + glide + carried(seconds) * speed * height * 0.9).rem_euclid(across) - 3.0 * radius;
-            let turn = chance(seed + 6) * std::f32::consts::TAU + 0.5 * phase.cos() + seconds * (chance(seed + 7) - 0.5) * 0.4;
-            let tilt = 0.80 + 0.20 * (phase * 0.7 + chance(seed + 1) * 9.0).sin();
-            flake(image, (x, y), radius, (turn, tilt), layer, scale);
-        }
+    pub fn moving(&self) -> bool {
+        self.moving.load(Ordering::Relaxed)
     }
 }
 
-/// How far a point (relative to the centre, unturned) is from the lines of a flake with arms `radius` long.
-fn distance(shape: Shape, x: f32, y: f32, radius: f32) -> f32 {
-    use std::f32::consts::FRAC_PI_3;
-    // Every arm is the same, and so are its two sides: fold the plane into half a sixth of it.
-    let angle = y.atan2(x);
-    let folded = (angle - (angle / FRAC_PI_3).round() * FRAC_PI_3).abs();
-    let length = x.hypot(y);
-    let (along, off) = (length * folded.cos(), length * folded.sin());
-    let arm = segment(along, off, 0.0, radius, (1.0, 0.0));
-    match shape {
-        Shape::Star => arm,
-        Shape::Crystal => {
-            let twig = |at: f32, reach: f32| segment(along - radius * at, off, 0.0, radius * reach, (0.5, 0.866));
-            arm.min(twig(0.52, 0.38))
+fn obey(drifts: &mut Vec<(Card, Drift)>, order: Order) {
+    let mut on = |slot: u32, act: &mut dyn FnMut(&mut Drift, Card)| {
+        if let Some((card, drift)) = drifts.iter_mut().find(|(card, _)| card.slot == slot) {
+            act(drift, *card);
         }
-    }
-}
-
-/// The distance to a stretch of a line through the origin.
-fn segment(x: f32, y: f32, from: f32, to: f32, direction: (f32, f32)) -> f32 {
-    let t = (x * direction.0 + y * direction.1).clamp(from, to);
-    (x - direction.0 * t).hypot(y - direction.1 * t)
-}
-
-fn flake(image: &mut RgbImage, (x, y): (f32, f32), radius: f32, (turn, tilt): (f32, f32), layer: &Layer, scale: f32) {
-    let (width, height) = (image.width() as i32, image.height() as i32);
-    let (sin, cos) = turn.sin_cos();
-    let (thick, blur) = (layer.thick * scale, (layer.blur * scale).max(0.7));
-    let reach = radius * 1.35 + blur;
-    for py in ((y - reach).floor() as i32).max(0)..((y + reach).ceil() as i32).min(height) {
-        for px in ((x - reach).floor() as i32).max(0)..((x + reach).ceil() as i32).min(width) {
-            let (dx, dy) = (px as f32 + 0.5 - x, py as f32 + 0.5 - y);
-            // Seen at an angle, the flake is narrower across its tilt.
-            let (u, v) = ((dx * cos + dy * sin) / tilt, dy * cos - dx * sin);
-            let ice = 1.0 - ((distance(layer.shape, u, v, radius) - thick) / blur).clamp(0.0, 1.0);
-            let glow = (1.0 - dx.hypot(dy) / reach).max(0.0) * GLOW;
-            let cover = (ice * ice * (3.0 - 2.0 * ice) + glow).min(1.0) * layer.light;
-            for (channel, cold) in image.get_pixel_mut(px as u32, py as u32).0.iter_mut().zip(ICE) {
-                *channel = (*channel as f32 + (cold - *channel as f32).max(0.0) * cover) as u8;
+    };
+    match order {
+        Order::Cards(cards) => {
+            drifts.retain(|(old, _)| cards.iter().any(|card| card.slot == old.slot));
+            for card in cards {
+                match drifts.iter_mut().find(|(old, _)| old.slot == card.slot) {
+                    Some((old, _)) => *old = card,
+                    None => drifts.push((card, Drift::new(card.width as f32 / card.cell as f32, Instant::now()))),
+                }
             }
         }
+        Order::Strokes(slot, count) => on(slot, &mut |drift, _| (0..count).for_each(|_| drift.stroke())),
+        Order::Sweep(slot, from, to) => on(slot, &mut |drift, _| drift.sweep(from, to)),
+        Order::Shake(slot) => on(slot, &mut |drift, _| drift.shake()),
+        Order::Land(slot, at, radius) => on(slot, &mut |drift, card| drift.land(at, radius / card.cell as f32)),
     }
 }
 
@@ -151,6 +135,8 @@ const SETTLE_TIME: f32 = 25.0;
 /// Room above a card and at its sides: for the drift and for the snow the broom throws.
 const ROOM_ABOVE: f32 = 2.2;
 const ROOM_BESIDE: f32 = 2.0;
+/// How far below the edge the falling snow is seen before it is gone.
+const ROOM_BELOW: f32 = 6.0;
 /// The drift is a row of columns of snow, this many to a cell.
 const PER_CELL: f32 = 4.0;
 /// The steepest slope snow holds; anything steeper slides.
@@ -173,8 +159,12 @@ const MAX_CATCH_UP: f32 = 0.25;
 const GRAIN: f32 = 0.005;
 const GRAIN_LIFE: f32 = 2.4;
 const MAX_GRAINS: usize = 900;
+/// After the broom has stopped the heaps still slide for this long.
+const UNREST: f32 = 1.2;
+/// How much of a flake's round is snow on the card.
+const FLAKE_SNOW: f32 = 0.10;
 
-/// Pixels a card's picture gains at each side and above the card.
+/// How far a card's layer of snow reaches beyond its upper corners, in pixels: to each side, and up.
 pub fn drift_room(cell_height: u32) -> (u32, u32) {
     ((cell_height as f32 * ROOM_BESIDE).ceil() as u32, (cell_height as f32 * ROOM_ABOVE).ceil() as u32)
 }
@@ -221,13 +211,15 @@ pub struct Drift {
     /// The column the broom stands in and the way it goes: a wall the heap before it cannot slide back through.
     wall: Option<(usize, i32)>,
     played: Instant,
+    /// Seconds since something last disturbed the snow.
+    rest: f32,
     seed: u32,
 }
 
 impl Drift {
     pub fn new(across: f32, now: Instant) -> Self {
         let columns = vec![0.0; Self::count(across)];
-        Drift { across, columns, grains: Vec::new(), broom: 0.0, goal: 0.0, broom_speed: 0.0, hand: None, wall: None, played: now, seed: 0 }
+        Drift { across, columns, grains: Vec::new(), broom: 0.0, goal: 0.0, broom_speed: 0.0, hand: None, wall: None, played: now, rest: UNREST, seed: 0 }
     }
 
     fn count(across: f32) -> usize {
@@ -247,6 +239,22 @@ impl Drift {
             self.columns = (0..count).map(|i| self.columns[(i as f32 / (count - 1) as f32 * last).round() as usize]).collect();
         }
         self.across = across;
+    }
+
+    /// Something in it moves faster than snow gathers.
+    fn moving(&self) -> bool {
+        self.rest < UNREST || !self.grains.is_empty() || self.hand.is_some() || self.goal - self.broom > 1e-3
+    }
+
+    /// A flake with this radius became a part of the snow: a low mound as wide as itself.
+    fn land(&mut self, at: f32, radius: f32) {
+        let last = self.columns.len() as i32 - 1;
+        let middle = (at * last as f32).round() as i32;
+        let half = ((radius * PER_CELL).round() as i32).max(1);
+        let share = std::f32::consts::PI * radius * radius * FLAKE_SNOW * PER_CELL / ((half + 1) * (half + 1)) as f32;
+        for away in -half..=half {
+            self.columns[(middle + away).clamp(0, last) as usize] += share * (half + 1 - away.abs()) as f32;
+        }
     }
 
     /// A key was pressed: one more stroke of the broom.
@@ -302,6 +310,7 @@ impl Drift {
             i = next;
         }
         self.wall = Some((i as usize, way));
+        self.rest = 0.0;
     }
 
     /// Puts snow of a column in the air, split into grains.
@@ -347,6 +356,7 @@ impl Drift {
     fn play(&mut self, now: Instant) {
         let passed = now.saturating_duration_since(self.played).as_secs_f32();
         self.played = now;
+        self.rest += passed;
         let (gathered, settled) = (1.0 - (-passed / GATHER_TIME).exp(), 1.0 - (-passed / SETTLE_TIME).exp());
         for (i, column) in self.columns.iter_mut().enumerate() {
             let full = full_height((i as f32 + 0.5) / PER_CELL, self.across);
@@ -444,7 +454,7 @@ impl Drift {
                     return false;
                 }
             }
-            grain.age < GRAIN_LIFE
+            grain.age < GRAIN_LIFE && grain.y > -ROOM_BELOW
         });
         self.grains = grains;
     }
@@ -458,19 +468,14 @@ impl Drift {
         (self.columns[left] * (1.0 - share) + self.columns[right] * share) * cell
     }
 
-    /// The card with its snow: `drift_room` wider at each side and taller above than the card alone.
-    pub fn cover(&mut self, card: &RgbaImage, cell_height: u32, radius: f32, now: Instant) -> RgbaImage {
-        let (width, height) = card.dimensions();
+    /// The snow of `card` a moment later, as a see-through picture around the card's upper edge (see `drift_room`).
+    fn layer(&mut self, card: Card, now: Instant) -> Layer {
+        let Card { width, cell: cell_height, radius, .. } = card;
         let (beside, above) = drift_room(cell_height);
         let cell = cell_height as f32;
         self.resize(width as f32 / cell);
         self.play(now);
-        let mut out = RgbaImage::new(width + 2 * beside, height + above);
-        let row = out.width() as usize * 4;
-        for (y, from) in card.as_raw().chunks_exact(width as usize * 4).enumerate() {
-            let start = (above as usize + y) * row + beside as usize * 4;
-            out.as_mut()[start..start + from.len()].copy_from_slice(from);
-        }
+        let mut out = RgbaImage::new(width + 2 * beside, above + (cell * ROOM_BELOW) as u32);
         for x in 0..width {
             let middle = x as f32 + 0.5;
             let depth = self.depth(middle, cell);
@@ -481,7 +486,7 @@ impl Drift {
             let inset = (radius - middle.min(width as f32 - middle)).max(0.0);
             let edge = above as f32 + radius - (radius * radius - inset * inset).max(0.0).sqrt();
             let crest = (edge - depth).max(0.0);
-            for y in crest as u32..((edge + 1.0).ceil() as u32).min(height + above) {
+            for y in crest as u32..((edge + 1.0).ceil() as u32).min(out.height()) {
                 // One pixel past the edge, so no seam shows between the snow and the glass.
                 let cover = (y as f32 + 1.0 - crest).min(edge + 1.0 - y as f32).clamp(0.0, 1.0);
                 // Moonlight comes from above: bright at the crest, blue in the shade below.
@@ -490,12 +495,12 @@ impl Drift {
             }
         }
         for grain in &self.grains {
-            let fade = (2.0 * (1.0 - grain.age / GRAIN_LIFE)).min(1.0);
+            let fade = (2.0 * (1.0 - grain.age / GRAIN_LIFE)).min((grain.y + ROOM_BELOW) / 2.0).clamp(0.0, 1.0);
             // Powder is a loose cloud: larger and thinner than the snow in it.
             let size = (grain.snow / std::f32::consts::PI).sqrt() * cell * 1.4;
             pinch(&mut out, beside as f32 + grain.x * cell, above as f32 - grain.y * cell, size, 0.7 * fade);
         }
-        out
+        Layer { card, image: out, crest: self.columns.iter().map(|column| column * cell).collect() }
     }
 }
 
@@ -553,33 +558,6 @@ mod tests {
     }
 
     #[test]
-    fn snow_lights_the_picture_moves_and_fits_any_size() {
-        let night = RgbImage::from_pixel(320, 180, image::Rgb([10, 14, 24]));
-        let at = |seconds: f32| {
-            let mut picture = night.clone();
-            fall(&mut picture, seconds);
-            picture
-        };
-        assert_ne!(at(0.0), night);
-        assert_ne!(at(0.0), at(0.5));
-        assert_eq!(at(3.0), at(3.0));
-        assert!(at(1.0).pixels().zip(night.pixels()).all(|(snow, dark)| snow.0[0] >= dark.0[0]), "snow only lightens the night");
-        fall(&mut RgbImage::new(1, 1), 100_000.0);
-    }
-
-    #[test]
-    fn a_flake_has_six_equal_arms_and_only_a_crystal_has_twigs() {
-        let around = |shape, angle: f32, length: f32| distance(shape, angle.cos() * length, angle.sin() * length, 10.0);
-        for arm in 0..6 {
-            let angle = arm as f32 * std::f32::consts::FRAC_PI_3;
-            assert!(around(Shape::Star, angle, 9.0) < 0.01);
-            assert!(around(Shape::Star, angle + std::f32::consts::FRAC_PI_6, 9.0) > 4.0);
-        }
-        let twig = (5.2 + 1.8, 3.12);
-        assert!(distance(Shape::Crystal, twig.0, twig.1, 10.0) < 0.1 && distance(Shape::Star, twig.0, twig.1, 10.0) > 2.0);
-    }
-
-    #[test]
     fn a_drift_gathers_to_its_height_and_leaves_the_corners_bare() {
         let start = Instant::now();
         let mut drift = Drift::new(30.0, start);
@@ -592,18 +570,43 @@ mod tests {
         assert!(drift.columns[0] < 0.1);
     }
 
+    const CARD: Card = Card { slot: 6, width: 600, cell: 20, radius: 12.0 };
+
     #[test]
-    fn a_covered_card_keeps_its_own_picture_under_the_snow() {
-        let card = RgbaImage::from_pixel(600, 60, image::Rgba([12, 20, 36, 255]));
+    fn the_layer_holds_the_snow_on_the_edge_and_leaves_the_card_clear() {
         let start = Instant::now();
         let mut drift = Drift::new(30.0, start);
-        let bare = drift.cover(&card, 20, 12.0, start);
         let (beside, above) = drift_room(20);
-        assert_eq!(bare.dimensions(), (600 + 2 * beside, 60 + above));
-        assert_eq!(bare.get_pixel(300, above - 2).0[3], 0, "above the card there is nothing until snow lies there");
-        let snowy = drift.cover(&card, 20, 12.0, start + LONG);
-        assert!(snowy.get_pixel(300, above - 1).0[0] > 120, "snow stands on the edge");
-        assert_eq!(snowy.get_pixel(300, above + 3).0, [12, 20, 36, 255], "and not on the text");
+        let bare = drift.layer(CARD, start).image;
+        assert_eq!(bare.width(), 600 + 2 * beside);
+        assert_eq!(bare.get_pixel(300, above - 2).0[3], 0, "nothing until snow lies there");
+        let snowy = drift.layer(CARD, start + LONG);
+        assert!(snowy.image.get_pixel(300, above - 1).0[3] > 200, "snow stands on the edge");
+        assert_eq!(snowy.image.get_pixel(300, above + 3).0[3], 0, "and not on the text");
+        assert!(snowy.crest.iter().any(|height| *height > 4.0));
+    }
+
+    #[test]
+    fn a_flake_adds_a_mound_where_it_came_down() {
+        let (mut drift, _) = deep();
+        let (before, middle) = (lying(&drift), drift.columns[60]);
+        drift.land(0.5, 0.5);
+        assert!(drift.columns[60] > middle && lying(&drift) > before);
+        drift.land(1.0, 0.5);
+        drift.land(0.0, 0.5);
+    }
+
+    #[test]
+    fn the_thread_draws_fast_while_the_snow_moves_and_rests_after() {
+        let snow = Snow::start(Duration::from_millis(10));
+        snow.order(Order::Cards(vec![CARD]));
+        snow.order(Order::Land(6, 0.5, 40.0));
+        snow.order(Order::Sweep(6, 0.3, 0.6));
+        thread::sleep(Duration::from_millis(120));
+        assert!(snow.moving());
+        assert_eq!(snow.take().len(), 1, "only the newest layer of a card is kept");
+        thread::sleep(Duration::from_secs(4));
+        assert!(!snow.moving());
     }
 
     #[test]

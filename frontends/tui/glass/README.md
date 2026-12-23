@@ -74,8 +74,9 @@ checkout's build, and passes its own core in `KVIST_CORE_CMD`. Run directly,
   `~/.local/share/kvist/ffmpeg/ffmpeg`. Without it, a still backdrop remains
   and a notice explains why. The clip is embedded in the Rust binary.
 - From December to February it snows in the forest: the flakes fall in the backdrop, so
-  behind the glass they are blurred and never cross the text. What has fallen gathers on
-  the upper edge of the cards. Every key pressed is a stroke of a broom along the input;
+  behind the glass they are blurred and never cross the text. A flake that comes down on a
+  card stays there, and the snow gathers on its upper edge. That snow is a layer of its
+  own, simulated on its own thread at the full frame rate, not at the video's. Every key pressed is a stroke of a broom along the input;
   the mouse sweeps any card: hold the left button and move along its edge. The snow is
   simulated: the broom pushes a heap and throws powder, a steep heap slides, powder flies
   with the wind and settles, and what goes over the end falls. Sending a request leaves
