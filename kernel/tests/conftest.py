@@ -225,6 +225,20 @@ def _no_price_download(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_model_name_download(monkeypatch):
+    """The same for the model names of models.dev; the names one test kept must not reach the next."""
+    from kernel.llm import model_name_source, model_names
+
+    def offline(etag: str) -> tuple[None, str]:
+        raise OSError("tests do not touch the network")
+
+    monkeypatch.setattr(model_name_source, "_download", offline)
+    model_names.forget_kept()
+    yield
+    model_names.forget_kept()
+
+
+@pytest.fixture(autouse=True)
 def _shared_tiktoken_cache(monkeypatch):
     """Kvist keeps tiktoken's table under the config folder, which every test isolates; an empty one there would
     send each run to the network. Tests share tiktoken's own default cache instead."""

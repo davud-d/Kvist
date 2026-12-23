@@ -237,7 +237,7 @@ fn list_models(raw: &Value) -> Result<Served> {
     }
     models.sort();
     models.dedup();
-    let names = pairs(models.iter().filter(|id| !id.is_empty()).map(|id| (id.as_str(), Value::from(model_name(id)))).collect());
+    let names = pairs(models.iter().filter(|id| !id.is_empty()).map(|id| (id.as_str(), Value::from(model_name(id, &normalized)))).collect());
     let error = if succeeded || errors.is_empty() {
         Value::Null
     } else {

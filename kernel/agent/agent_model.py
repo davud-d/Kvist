@@ -82,6 +82,7 @@ from kernel.agent.native_tools import (
     native_role_prompt,
     request_messages,
 )
+from kernel.llm.model_names import model_name
 from kernel.llm.pricing import api_equivalent_cost, call_cost, plan_of
 from kernel.providers.chatgpt_client import UsageLimitReached
 from kernel.llm.reasoning_effort import (
@@ -1357,6 +1358,7 @@ def _emit_usage(
             "context_tokens": context.used,
             "context_limit": context.limit,
             "model": "" if side else str(model),
+            **({} if side else {"model_name": model_name(str(model), self.config.provider)}),
             "kind": str(kind),
             "step": int(getattr(self, "_current_step", 0) or 0),
             "duration_seconds": max(0.0, float(duration_seconds)),

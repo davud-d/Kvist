@@ -159,6 +159,26 @@ def test_model_names_are_read_identically(tmp_path, binary):
     assert named == NAMES
 
 
+@pytest.mark.parametrize("kept", [
+    {"etag": "x", "providers": {"deepseek": {"deepseek-flash": "DeepSeek V5 Flash 0115", "deepseek-v4-pro": 7},
+                                "opencode-go": "not names", "gemini": {"gemini-4-neon": "Neon"}}},
+    {"providers": []},
+    None,
+], ids=["kept", "misshapen", "broken-file"])
+def test_the_names_kept_from_the_network_are_read_identically(tmp_path, binary, kept):
+    seed = {"llm_models": {"opencode-go": {"fast": "deepseek-v4.1-flash"}, "gemini": {"fast": "models/gemini-4-neon"}}}
+    (tmp_path / "config.json").write_text(json.dumps(seed), encoding="utf-8")
+    (tmp_path / "model-names.json").write_text("{" if kept is None else json.dumps(kept), encoding="utf-8")
+    expected = run_python(tmp_path, "--config-info")
+    assert run_native(binary, tmp_path, "--config-info") == expected
+    names = {entry["id"]: entry["model_names"] for entry in expected[1]["providers"]}
+    fetched = bool(kept and kept["providers"])
+    assert names["deepseek"]["deepseek-flash"] == ("DeepSeek V5 Flash 0115" if fetched else "DeepSeek V4.1 Flash 1214")
+    assert names["deepseek"]["deepseek-v4-pro"] == "DeepSeek V4 Pro"
+    assert names["opencode-go"]["deepseek-v4.1-flash"] == "DeepSeek V4.1 Flash 1214"
+    assert names["gemini"]["models/gemini-4-neon"] == ("Neon" if fetched else "Gemini 4 Neon")
+
+
 def test_environment_overrides_are_read_identically(tmp_path, binary):
     environment = {
         "OPENAI_API_KEY": "sk-env",

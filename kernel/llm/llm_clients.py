@@ -1072,7 +1072,7 @@ def get_model_options(
             # The id stays in sight: two ids can read alike (a dated release, one model behind two gateways).
             return [
                 {"value": item, "label": name, "description": "" if name == item else item}
-                for item, name in model_names(live_ids).items()
+                for item, name in model_names(live_ids, normalize_provider(provider)).items()
             ]
     normalized_provider = normalize_provider(provider)
     if (

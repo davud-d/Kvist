@@ -3,7 +3,7 @@
 [English version](privacy.md) · [Вся документация](README.ru.md)
 
 Коротко: телеметрии нет. Код и запросы уходят только тому провайдеру модели, которого ты выберешь. Kvist
-ещё сама проверяет обновления и таблицу цен, это можно выключить.
+ещё сама проверяет обновления, цены и названия моделей, это можно выключить.
 
 ## Чего модель не видит
 
@@ -45,7 +45,9 @@
 
 ## Как выключить фоновые запросы
 
-`auto_update: false` в `~/.kvist/config.json` или `KVIST_AUTO_UPDATE=0` отключают проверку обновлений и загрузку цен.
+`auto_update: false` в `~/.kvist/config.json` или `KVIST_AUTO_UPDATE=0` отключают проверку обновлений и загрузку
+цен и названий моделей. Только названия отключает пункт «Model names online» в `/settings-api`
+(`"api_settings": {"online_model_names": false}`): тогда Kvist показывает те, с которыми она вышла.
 
 ## Все адреса
 
@@ -62,6 +64,7 @@
 | Проверка обновлений | `config/self_update.py`: `RELEASE_API` | `api.github.com` (простой GET списка релиза, в запросе ничего о тебе) | Вскоре после запуска, затем раз в 6 часов; `auto_update: false` или `KVIST_AUTO_UPDATE=0` отключают |
 | Загрузка обновления | `config/self_update.py`: `DOWNLOAD_BASE` | `github.com/davud-d/Kvist/releases` | Когда эта проверка нашла новую сборку или по команде `/update`; отключается вместе с проверкой |
 | Цены моделей | `llm/price_source.py`: `SOURCE_URL` | `raw.githubusercontent.com` (простой GET открытого файла цен LiteLLM, в запросе ничего о тебе); таблица хранится рядом с конфигурацией как `model-prices.json` | При запуске, когда сохранённая таблица старше суток; отключается вместе с проверкой обновлений |
+| Названия моделей | `llm/model_name_source.py`: `SOURCE_URL` | `models.dev` (простой GET открытого каталога моделей, в запросе ничего о тебе, даже какими моделями ты пользуешься); названия хранятся рядом с конфигурацией как `model-names.json` | При запуске, в фоне, когда сохранённые названия старше суток; отключает «Model names online» в `/settings-api` или отключение проверки обновлений, файл тогда удаляется |
 | Поиск в сети | `sandbox/executor.py`: `SafeExecutor._search_tavily`, `_search_brave`, `_search_exa`, `_search_gemini`, `_search_kvist_cloud` | `api.tavily.com`, `api.search.brave.com`, `api.exa.ai`, `generativelanguage.googleapis.com` (SearXNG: твой собственный адрес); на машине Kvist Cloud без твоего ключа — общий поиск облака (25 поисков в день и 190 в неделю на аккаунт) | Только выбранный вами движок, когда Kvist ищет в сети |
 | Чтение веб-страниц | `sandbox/executor.py`: `SafeExecutor._authorize_fetch_host` | страницы, которые открывает агент | Когда агент открывает страницу. О домене, который не разрешён заранее, Kvist сначала спрашивает |
 | Зависимости скиллов | `plugins/deps.py`: `PACKAGE_INDEX` | `pypi.org`, `files.pythonhosted.org` | При установке зависимостей скилла |

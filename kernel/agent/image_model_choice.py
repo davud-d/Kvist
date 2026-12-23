@@ -113,7 +113,7 @@ def _ask_model(ui: Any, provider: str) -> str | None:
     listed = {model.model for model in (builtin.standard, builtin.high_quality) if model} if builtin else set()
     for model in _catalog_image_models(provider):
         if model not in listed:
-            options.append({"value": model, "label": model_name(model),
+            options.append({"value": model, "label": model_name(model, provider),
                             "description": f"{model}, from the provider's catalog / {model}, из каталога провайдера"})
     if not options:
         return _ask_model_id(ui, provider)
@@ -157,9 +157,9 @@ def _saved_provider() -> str:
 
 
 def _pair(setup: ImageSetup) -> str:
-    text = model_name(setup.standard.model)
+    text = model_name(setup.standard.model, setup.provider)
     if setup.high_quality is not None:
-        text += f", high quality / высокое качество: {model_name(setup.high_quality.model)}"
+        text += f", high quality / высокое качество: {model_name(setup.high_quality.model, setup.provider)}"
     return text
 
 

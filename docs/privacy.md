@@ -3,7 +3,7 @@
 [Русская версия](privacy.ru.md) · [All documentation](README.md)
 
 In short: there is no telemetry. Your code and prompts go only to the model provider you choose. Kvist also checks
-for updates and for model prices by itself, and you can turn that off.
+for updates, model prices and model names by itself, and you can turn that off.
 
 ## What the model does not see
 
@@ -44,7 +44,9 @@ to which provider, how many messages and about how much text; a line is kept onl
 
 ## Turning the background requests off
 
-`auto_update: false` in `~/.kvist/config.json` or `KVIST_AUTO_UPDATE=0` stops the update check and the price download.
+`auto_update: false` in `~/.kvist/config.json` or `KVIST_AUTO_UPDATE=0` stops the update check and the download of model
+prices and names. The names alone are turned off by "Model names online" in `/settings-api`
+(`"api_settings": {"online_model_names": false}`): Kvist then shows the names it came with.
 
 ## Every address
 
@@ -61,6 +63,7 @@ Paths are relative to `kernel/`, so you can check this against the code.
 | Update check | `config/self_update.py`: `RELEASE_API` | `api.github.com` (a plain GET of the release list, nothing about you in the body) | Shortly after start, then every 6 hours; `auto_update: false` or `KVIST_AUTO_UPDATE=0` turns it off |
 | Update download | `config/self_update.py`: `DOWNLOAD_BASE` | `github.com/davud-d/Kvist/releases` | When that check finds a new build, or when you type `/update`; off with the check |
 | Model prices | `llm/price_source.py`: `SOURCE_URL` | `raw.githubusercontent.com` (a plain GET of LiteLLM's public price file, nothing about you in it); the table is kept beside your config as `model-prices.json` | At start, when the kept table is older than a day; off with the update check |
+| Model names | `llm/model_name_source.py`: `SOURCE_URL` | `models.dev` (a plain GET of its public model catalog, nothing about you in it, not even which models you use); the names are kept beside your config as `model-names.json` | At start, in the background, when the kept names are older than a day; off with "Model names online" in `/settings-api` or with the update check, and the file is then removed |
 | Web search | `sandbox/executor.py`: `SafeExecutor._search_tavily`, `_search_brave`, `_search_exa`, `_search_gemini`, `_search_kvist_cloud` | `api.tavily.com`, `api.search.brave.com`, `api.exa.ai`, `generativelanguage.googleapis.com` (SearXNG: your own address); on a Kvist Cloud machine with no key of your own, the cloud's shared search (25 searches a day, 190 a week per account) | Only the engine you chose, when the agent searches the web |
 | Reading web pages | `sandbox/executor.py`: `SafeExecutor._authorize_fetch_host` | the pages the agent opens | When the agent opens a page. For a domain that is not allowed yet, Kvist asks first |
 | Skill dependencies | `plugins/deps.py`: `PACKAGE_INDEX` | `pypi.org`, `files.pythonhosted.org` | When you install a skill's dependencies |

@@ -1357,7 +1357,8 @@ mark. The slugs come from `kernel/llm/catalog.json`; a frontend with no artwork 
 `model_names` maps the same ids to readable names (`claude-opus-5-5` → `Claude Opus 5.5`). `hello`, `catalog`,
 `list-models` and the commands that change the models carry the same map. Show the name, falling back to the id when
 it is missing (an older core), and always send the id back: two ids can share one name, so a picker shows both.
-The rules are in `kernel/llm/model_names.py`.
+The rules are in `kernel/llm/model_names.py`; names refreshed from models.dev come before them, so a name belongs
+to a provider: do not carry it over to the same id elsewhere.
 Before the lists come the saved choices: `saved_provider`, `saved_role` (`auto` when none) and `saved_effort`.
 
 ## 8i. Changing the saved configuration: `--config-op`

@@ -1096,7 +1096,7 @@
     "nvidia": "nvidia"
   },
   "model_names": {
-    "_note": "Spellings for a model's readable name (kernel/llm/model_names.py). words: how a word of an id is written when capitalizing it is not enough. dashed: names joined to their version with a dash (GPT-6, GLM-5.3). dated: vendors whose release date (month and day) is part of the name people use. served: ids that name no release although one is known to answer; the whole id is matched, since another gateway may still serve an older release under its own. Raise these with every DeepSeek update (api-docs.deepseek.com/updates; models.dev for OpenCode).",
+    "_note": "Spellings for a model's readable name (kernel/llm/model_names.py). words: how a word of an id is written when capitalizing it is not enough. dashed: names joined to their version with a dash (GPT-6, GLM-5.3). dated: vendors whose release date (month and day) is part of the name people use. served: per provider, ids that name no release although one is known to answer; used until the names of models.dev are fetched, and by whoever turned that off. models_dev: our provider id and the one models.dev has for it (kernel/llm/model_name_source.py).",
     "words": {
       "ai": "AI",
       "and": "and",
@@ -1139,11 +1139,60 @@
       "deepseek"
     ],
     "served": {
-      "deepseek-flash": "DeepSeek V4.1 Flash 1214",
-      "deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1214",
-      "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1214 Fast",
-      "deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash 1214 Free",
-      "deepseek-v4.1-flash-ultra-fast": "DeepSeek V4.1 Flash 1214 Ultra Fast"
+      "deepseek": {
+        "deepseek-flash": "DeepSeek V4.1 Flash 1214"
+      },
+      "opencode-go": {
+        "deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1214",
+        "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1214 Fast"
+      },
+      "opencode-zen": {
+        "deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1214",
+        "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1214 Fast",
+        "deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash 1214 Free",
+        "deepseek-v4.1-flash-ultra-fast": "DeepSeek V4.1 Flash 1214 Ultra Fast"
+      }
+    },
+    "models_dev": {
+      "anthropic": "anthropic",
+      "baseten": "baseten",
+      "cerebras": "cerebras",
+      "chatgpt": "openai",
+      "cohere": "cohere",
+      "databricks": "databricks",
+      "deepinfra": "deepinfra",
+      "deepseek": "deepseek",
+      "doubao": "volcengine",
+      "fireworks": "fireworks-ai",
+      "friendli": "friendli",
+      "gemini": "google",
+      "groq": "groq",
+      "inception": "inception",
+      "kimi": "kimi-code-plan-global",
+      "minimax": "minimax",
+      "mistral": "mistral",
+      "modelscope": "modelscope",
+      "moonshot": "moonshotai",
+      "nebius": "nebius",
+      "novita": "novita-ai",
+      "nvidia": "nvidia",
+      "openai": "openai",
+      "opencode-go": "opencode-go",
+      "opencode-zen": "opencode",
+      "openrouter": "openrouter",
+      "perplexity": "perplexity",
+      "qwen": "alibaba",
+      "sambanova": "sambanova",
+      "scaleway": "scaleway",
+      "siliconflow": "siliconflow",
+      "stepfun": "stepfun",
+      "together": "togetherai",
+      "vercel": "vercel",
+      "xai": "xai",
+      "xiaomi": "xiaomi",
+      "xiaomi-tokenplan": "xiaomi-token-plan-cn",
+      "zai": "zai",
+      "zhipu": "zhipuai"
     }
   },
   "model_brands": [
@@ -1278,6 +1327,18 @@
       "minimum": 0.0,
       "maximum": 120.0,
       "unit": "s",
+      "zero_label": "",
+      "env_var": ""
+    },
+    {
+      "key": "online_model_names",
+      "label": "Model names online",
+      "description": "Once a day, in the background, take the readable names of models from the public catalog models.dev, so that a model shows the release that answers now. Nothing about you is sent. Off makes no such request and uses the names Kvist came with.",
+      "kind": "bool",
+      "default": true,
+      "minimum": 0.0,
+      "maximum": 0.0,
+      "unit": "",
       "zero_label": "",
       "env_var": ""
     },

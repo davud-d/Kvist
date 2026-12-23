@@ -66,12 +66,12 @@ fn model_icons<'a>(models: impl Iterator<Item = &'a Value>) -> Object {
 }
 
 /// `_model_names`: the readable name of every model id a provider mentions.
-fn model_names<'a>(models: impl Iterator<Item = &'a Value>) -> Object {
+fn model_names<'a>(provider: &str, models: impl Iterator<Item = &'a Value>) -> Object {
     let mut names = Object::new();
     for model in models {
         let model = crate::pytext::strip(model.as_str().unwrap_or_default());
         if !model.is_empty() {
-            names.set(model, Value::from(model_name(model)));
+            names.set(model, Value::from(model_name(model, provider)));
         }
     }
     names
@@ -134,7 +134,7 @@ fn builtin_summary(config: &Object, provider: &'static str) -> Result<Object> {
     let option_values = options.iter().filter_map(|option| option.as_object()?.get("value"));
     let mentioned = || defaults.iter().map(|(_, model)| model).chain(saved.iter().map(|(_, model)| model)).chain(option_values.clone());
     let icons = model_icons(mentioned());
-    let names = model_names(mentioned());
+    let names = model_names(provider, mentioned());
     Ok(pairs(vec![
         ("auth_type", Value::from(match provider {
             CHATGPT => "oauth",
@@ -200,7 +200,7 @@ fn custom_summary(name: &str, info: &Object) -> Object {
     let saved = by_role(&models);
     let has_key = stripped_text(info.get("api_key")).is_some();
     let icons = model_icons(saved.iter().map(|(_, model)| model));
-    let names = model_names(saved.iter().map(|(_, model)| model));
+    let names = model_names(&provider, saved.iter().map(|(_, model)| model));
     pairs(vec![
         ("id", Value::from(provider.clone())),
         ("label", Value::from(providers::label(&provider))),

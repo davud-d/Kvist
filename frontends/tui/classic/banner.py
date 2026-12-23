@@ -497,8 +497,8 @@ def banner_available(console_width: int, console_height: int) -> bool:
 def _banner_fields(config) -> list[tuple[str, str]]:
     return [
         ("Provider:", sanitize_display_text(provider_label(config.provider))),
-        ("Fast:", sanitize_display_text(model_name(str(config.fast_model)))),
-        ("Smart:", sanitize_display_text(model_name(str(config.smart_model)))),
+        ("Fast:", sanitize_display_text(model_name(str(config.fast_model), config.provider))),
+        ("Smart:", sanitize_display_text(model_name(str(config.smart_model), config.provider))),
         ("Role:", sanitize_display_text(get_saved_role() or "auto")),
         ("Effort:", sanitize_display_text(str(getattr(config, "reasoning_effort", "medium")))),
         ("Commands:", "/commands"),

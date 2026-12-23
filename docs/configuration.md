@@ -151,7 +151,8 @@ rejects a prompt as too long, Kvist lowers the budget for that model and resends
 
 **`/settings-api`** edits transport settings saved under `api_settings` in the
 config: minimum gap between requests, timeout, retry count and backoff, loading
-the model catalog from `/v1/models` at launch, the in-run response cache and
+the model catalog from `/v1/models` at launch, the daily refresh of readable model
+names from models.dev ([what is sent](privacy.md)), the in-run response cache and
 model fallbacks. Only values that differ from the defaults are stored.
 `AGENT_API_INTERVAL` wins over the saved interval.
 

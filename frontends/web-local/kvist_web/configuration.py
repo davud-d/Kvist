@@ -102,7 +102,7 @@ def model_catalog(payload: dict) -> dict:
         # Provider errors can contain request bodies; don't send raw exceptions
         # containing freshly entered credentials back to the browser.
         raise ValueError("Could not load models. Check the API key, provider address and connection.")
-    return {"models": models, "model_names": model_names(models)}
+    return {"models": models, "model_names": model_names(models, entry["id"])}
 
 
 def save_configuration(payload: dict) -> dict:

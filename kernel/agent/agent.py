@@ -132,7 +132,7 @@ from kernel.plugins.resources import Owner, ResourceManager
 from kernel.agent.task_control import PAUSED, TaskControl
 from kernel.config.performance_logger import PerfLogger
 from kernel.protocol.protocol import Action, AgentCommand
-from kernel.llm import price_source
+from kernel.llm import model_name_source, price_source
 from kernel.llm.llm_clients import request_session_headers
 from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, redact_value
@@ -380,6 +380,7 @@ class LocalAgent:
         # Headless runs are billed too, so they refresh the price table like any other.
         if not self.is_helper:
             price_source.start()
+            model_name_source.start()
         self.resources = ResourceManager(executor.workspace)
         self.executor.service_dir_factory = self._service_dir
         self.skills = SkillManager(self)

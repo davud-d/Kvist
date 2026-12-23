@@ -24,15 +24,14 @@ NAMES = {
     "chatgpt-4o-latest": "ChatGPT-4o",
     "vendor/gpt-oss-120b": "GPT-OSS 120B",
     "models/gemini-3.1-pro-preview": "Gemini 3.1 Pro Preview",
-    # DeepSeek's releases are told apart by their dates; an id without one takes the release known to answer it.
+    # DeepSeek's releases are told apart by their dates.
     "deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
     "deepseek-ai/DeepSeek-V4.1-Flash-1214": "DeepSeek V4.1 Flash 1214",
     "accounts/fireworks/models/deepseek-v4p1-flash-1214": "DeepSeek V4.1 Flash 1214",
     "vendor/deepseek-v4-1-flash-1017:tee": "DeepSeek V4.1 Flash 1017 TEE",
     "deepseek-v4-pro-0813": "DeepSeek V4 Pro 0813",
     "deepseek-r1-0528": "DeepSeek R1 0528",
-    "deepseek-flash": "DeepSeek V4.1 Flash 1214",
-    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1214",
+    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
     "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
     "deepseek-v4-pro": "DeepSeek V4 Pro",
     "mistral-large-2411": "Mistral Large",
@@ -53,6 +52,12 @@ NAMES = {
 @pytest.mark.parametrize(("model_id", "name"), NAMES.items())
 def test_an_id_reads_as_its_vendor_names_the_model(model_id, name):
     assert model_name(model_id) == name
+
+
+def test_an_id_without_a_date_takes_the_release_known_to_answer_it_at_that_provider():
+    assert model_name("deepseek-flash", "deepseek") == "DeepSeek V4.1 Flash 1214"
+    assert model_name("deepseek-v4.1-flash", "opencode-go") == "DeepSeek V4.1 Flash 1214"
+    assert model_name("deepseek-v4.1-flash", "openrouter") == "DeepSeek V4.1 Flash"
 
 
 def test_no_id_has_no_name():
@@ -80,9 +85,9 @@ def test_a_live_catalog_is_offered_by_name_with_the_id_beside_it():
 
 
 def test_events_carry_the_name_beside_the_id():
-    hello = HelloEvent(models={"fast": "deepseek-flash", "smart": "deepseek-v4-pro"}).to_dict()
+    hello = HelloEvent(provider="deepseek", models={"fast": "deepseek-flash", "smart": "deepseek-v4-pro"}).to_dict()
     assert hello["models"] == {"fast": "deepseek-flash", "smart": "deepseek-v4-pro"}
     assert hello["model_names"] == {"deepseek-flash": "DeepSeek V4.1 Flash 1214", "deepseek-v4-pro": "DeepSeek V4 Pro"}
-    usage = UsageEvent(input_tokens=1, output_tokens=1, model="gpt-6-sol").to_dict()
+    usage = UsageEvent(input_tokens=1, output_tokens=1, model="gpt-6-sol", model_name="GPT-6 Sol").to_dict()
     assert (usage["model"], usage["model_name"]) == ("gpt-6-sol", "GPT-6 Sol")
     assert "model_name" not in UsageEvent(input_tokens=1, output_tokens=1).to_dict()

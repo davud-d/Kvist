@@ -711,7 +711,7 @@ def _run_list_models_op(raw: object) -> dict:
     required = required_secret_keys_for_provider(normalized, [])
     credentials = {key: api_key for key in required}
     models, error = fetch_available_models(normalized, credentials, force_refresh=True)
-    return {"ok": True, "provider": normalized, "models": sorted(models), "model_names": model_names(sorted(models)),
+    return {"ok": True, "provider": normalized, "models": sorted(models), "model_names": model_names(sorted(models), normalized),
             "error": error}
 
 
@@ -993,12 +993,12 @@ def _display_text(value: object, style: str = "") -> Text:
     return Text(sanitize_display_text(str(value)), style=style)
 
 
-def _print_model_row(label: str, model: str) -> None:
+def _print_model_row(label: str, model: str, provider: str = "") -> None:
     line = Text("  ")
     line.append(f"{sanitize_display_text(label):8s}", style="cyan")
     line.append(" ")
     if model:
-        line.append(sanitize_display_text(name_with_id(model)))
+        line.append(sanitize_display_text(name_with_id(model, provider)))
     else:
         line.append("not set", style="red")
     console.print(line)
@@ -2502,12 +2502,12 @@ def print_runtime_banner(config: AgentConfig, max_steps: int, verbose: bool, war
     )
     line.append(" | ")
     line.append(
-        f"Fast model: {sanitize_display_text(model_name(config.fast_model))}",
+        f"Fast model: {sanitize_display_text(model_name(config.fast_model, config.provider))}",
         style="green",
     )
     line.append(" | ")
     line.append(
-        f"Smart model: {sanitize_display_text(model_name(config.smart_model))}",
+        f"Smart model: {sanitize_display_text(model_name(config.smart_model, config.provider))}",
         style="bold yellow",
     )
     line.append(
@@ -3897,7 +3897,7 @@ def configure_openrouter_models_interactively(
     for role in MODEL_ROLES:
         model = current_models.get(role, "")
         label = role_labels.get(role, role)
-        _print_model_row(label, model)
+        _print_model_row(label, model, OPENROUTER_PROVIDER)
 
     # ── Menu ════════════════════════════════════════════════════════════
     picker_options, picker_is_live = _model_picker_options(OPENROUTER_PROVIDER)
@@ -4167,7 +4167,7 @@ def configure_manual_provider_models_interactively(
     console.print()
     console.print("[bold]Current models:[/bold]")
     for role in MODEL_ROLES:
-        _print_model_row(role_labels.get(role, role), current_models.get(role, ""))
+        _print_model_row(role_labels.get(role, role), current_models.get(role, ""), provider)
 
     picker_options, picker_is_live = _model_picker_options(provider)
 
@@ -4619,7 +4619,7 @@ def _stdio_catalog(ctx: CommandContext) -> CommandResult:
             chosen = {role: entry["saved_models"][role] or entry["defaults"][role] for role in MODEL_ROLES}
         models = sorted(set(options) | {model for model in chosen.values() if model})
         providers.append({"provider": entry["id"], "label": entry["label"], "current": current,
-                          "chosen": chosen, "models": models, "model_names": model_names(models)})
+                          "chosen": chosen, "models": models, "model_names": model_names(models, entry["id"])})
     return CommandResult(True, "", {"providers": providers})
 
 
@@ -4804,7 +4804,7 @@ def _provider_effects(config: AgentConfig, warnings: list[str]) -> dict:
             "fast": config.fast_model,
             "smart": config.smart_model,
         },
-        "model_names": model_names((config.fast_model, config.smart_model)),
+        "model_names": model_names((config.fast_model, config.smart_model), config.provider),
         "warnings": warnings,
     }
 
@@ -6638,8 +6638,8 @@ def main() -> None:
                     ("Session", session_name),
                     ("Role", saved_role),
                     ("Provider", provider_label(config.provider)),
-                    ("Fast model", name_with_id(config.fast_model)),
-                    ("Smart model", name_with_id(config.smart_model)),
+                    ("Fast model", name_with_id(config.fast_model, config.provider)),
+                    ("Smart model", name_with_id(config.smart_model, config.provider)),
                     (
                         "Execution",
                         f"{sandbox_mode}, net {net_state}, streaming {stream_state}",
