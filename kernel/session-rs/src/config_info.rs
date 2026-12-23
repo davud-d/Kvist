@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{OpError, Result};
 use crate::json::{Object, Value};
-use crate::providers::{self, CHATGPT, CUSTOM_PREFIX};
+use crate::providers::{self, CHATGPT, CUSTOM_PREFIX, OLLAMA};
 use crate::user_config::{self, py_str, stripped_text};
 
 /// The scope a ChatGPT sign-in must carry (`chatgpt_endpoints.PLAN_SCOPE`;
@@ -121,7 +121,11 @@ fn builtin_summary(config: &Object, provider: &'static str) -> Result<Object> {
     let option_values = options.iter().filter_map(|option| option.as_object()?.get("value"));
     let icons = model_icons(defaults.iter().map(|(_, model)| model).chain(saved.iter().map(|(_, model)| model)).chain(option_values));
     Ok(pairs(vec![
-        ("auth_type", Value::from(if provider == CHATGPT { "oauth" } else { "api_key" })),
+        ("auth_type", Value::from(match provider {
+            CHATGPT => "oauth",
+            OLLAMA => "none",
+            _ => "api_key",
+        })),
         ("id", Value::from(provider)),
         ("label", Value::from(providers::label(provider))),
         ("icon", Value::from(providers::provider_icon(provider))),

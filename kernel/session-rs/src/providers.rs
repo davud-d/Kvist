@@ -23,6 +23,8 @@ const DEEPSEEK: &str = "deepseek";
 const KIMI: &str = "kimi";
 const MOONSHOT: &str = "moonshot";
 const GEMINI: &str = "gemini";
+/// The person's own server: it asks for no key.
+pub const OLLAMA: &str = "ollama";
 
 pub fn model_roles() -> Vec<&'static str> {
     catalog::texts(&["model_roles"])
@@ -222,6 +224,9 @@ pub fn required_secret_keys(provider: &str, models: &[String]) -> Vec<String> {
     if provider == CHATGPT || is_custom(provider) {
         return Vec::new();
     }
+    if provider == OLLAMA {
+        return Vec::new();
+    }
     if provider != FREEFLOW {
         return vec![field(provider, "api_key_key").to_string()];
     }
@@ -285,6 +290,7 @@ mod tests {
     #[test]
     fn freeflow_needs_the_key_of_each_backend_its_models_use() {
         assert_eq!(required_secret_keys(FREEFLOW, &[]), ["gemini_api_key"]);
+        assert!(required_secret_keys(OLLAMA, &[]).is_empty());
         assert_eq!(required_secret_keys(FREEFLOW, &["openai/gpt-oss-120b".to_string()]), ["groq_api_key"]);
         assert_eq!(required_secret_keys("qwen", &[]), ["qwen_api_key"]);
     }
