@@ -6,15 +6,15 @@
   <link rel="icon" href="/assets/kvist-mark.svg"><link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
-  <div id="startup" class="startup" role="status" aria-live="polite"><img src="/assets/kvist-mark.svg" alt="" width="36" height="36"><div><strong>Kvist</strong><p id="startup-stage">Restoring your workspaces…</p><button id="retry-startup" hidden>Try again</button></div></div>
+  <div id="startup" class="startup" role="status" aria-live="polite"><img src="/assets/kvist-mark-white.svg" alt="" width="36" height="36"><div><strong>Kvist</strong><p id="startup-stage">Restoring your workspaces…</p><button id="retry-startup" hidden>Try again</button></div></div>
   <div id="app" class="app" hidden>
     <button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar" tabindex="-1"></button>
     <aside id="sidebar" class="sidebar" aria-label="Sessions and workspaces">
-      <header class="sidebar-head"><a class="brand" href="/" aria-label="Kvist home"><img src="/assets/kvist-mark.svg" alt="" width="25" height="25">Kvist</a><button id="search-button" class="icon-button" aria-label="Search sessions and workspaces" title="Quick open, Ctrl/Cmd+P" data-icon="search"></button></header>
+      <header class="sidebar-head"><a class="brand" href="/" aria-label="Kvist home"><img src="/assets/kvist-mark-white.svg" alt="" width="25" height="25">Kvist</a><button id="search-button" class="icon-button" aria-label="Search sessions and workspaces" title="Quick open, Ctrl/Cmd+P" data-icon="search"></button></header>
       <button id="new-session" class="new-session"><span data-icon="plus"></span>New session</button>
       <button id="inbox-button" class="inbox-button"><span data-icon="inbox"></span><span>Inbox</span><span id="inbox-count" class="badge" hidden>0</span></button>
       <nav id="navigation" class="navigation" aria-label="Sessions"></nav>
-      <footer class="sidebar-foot"><button id="add-workspace" class="quiet-button"><span data-icon="folder-plus"></span>Add workspace</button><button id="settings-button" class="quiet-button"><span data-icon="settings"></span>Settings</button><button id="commands-button" class="quiet-button command-hint"><kbd>⌘ / Ctrl K</kbd>Commands</button></footer>
+      <footer class="sidebar-foot"><button id="add-workspace" class="quiet-button"><span data-icon="folder-plus"></span>Add workspace</button><button id="settings-button" class="quiet-button"><span data-icon="settings"></span>Settings</button><button id="commands-button" class="quiet-button command-hint"><span data-icon="prompt"></span>Commands<kbd>⌘ / Ctrl K</kbd></button></footer>
     </aside>
     <main class="main">
       <header class="session-head"><button id="toggle-sidebar" class="icon-button" aria-label="Toggle sidebar" aria-expanded="true" data-icon="sidebar"></button><div class="session-identity"><h1 id="session-title">New session</h1><p><span id="session-path">Choose a workspace to begin</span><span id="session-server" hidden></span></p></div><div class="head-actions"><button data-view="files" aria-selected="false">Files</button><button data-view="diff" aria-selected="false">Diff</button><button data-view="terminal" aria-selected="false">Terminal</button><button id="more-tools" class="commands-head" aria-label="Commands" title="Commands, Ctrl+K"><i data-icon="more"></i><span>Commands</span></button></div></header>

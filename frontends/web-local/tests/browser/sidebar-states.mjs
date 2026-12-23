@@ -166,7 +166,7 @@ try {
         assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.navigation, .nav-group, .nav-session')].map(n => getComputedStyle(n).contentVisibility)).then(list => [...new Set(list)]), ['visible'], 'no content-visibility on the list');
     });
 
-    await check('rows: 28px, 13px, 14px indicator slot, title cut with an ellipsis only when it does not fit, title attribute', async () => {
+    await check('rows: 32px, 14px, 14px indicator slot, title cut with an ellipsis only when it does not fit, title attribute', async () => {
         const { page } = await open();
         const rows = await page.locator('.nav-session').evaluateAll(nodes => nodes.map(n => {
             const title = n.querySelector('.nav-title'), slot = n.querySelector('.nav-ind'), row = n.getBoundingClientRect(), t = title.getBoundingClientRect(), s = slot.getBoundingClientRect(), c = getComputedStyle(title);
@@ -174,7 +174,7 @@ try {
         }));
         assert.equal(rows.length, ROWS);
         for (const row of rows) {
-            assert.deepEqual([row.h, row.size, row.slot], [28, '13px', [14, 14]], JSON.stringify(row));
+            assert.deepEqual([row.h, row.size, row.slot], [32, '14px', [14, 14]], JSON.stringify(row));
             assert.deepEqual(row.ellipsis, ['ellipsis', 'nowrap', 'hidden'], row.text);
             assert(row.clear && !row.rowOverflow, `the title stays left of the slot: ${JSON.stringify(row)}`);
             assert.equal(row.cut, row.text === LONG, `${row.text}: scrollWidth over clientWidth only for the cut title`);
@@ -223,17 +223,16 @@ try {
             assert.equal(await weight(title), '400', title);
     });
 
-    await check('active row: --bg-2 fill and a 2px --accent bar inside the row', async () => {
+    await check('active row: --bg-2 fill and white text, no bar', async () => {
         const { page } = await open();
         const active = page.locator('.nav-session.active');
         assert.equal(await active.count(), 1);
-        const [fill, bar, current] = await active.evaluate(n => { const bg = getComputedStyle(n).backgroundColor, b = getComputedStyle(n, '::before'), r = n.getBoundingClientRect(); return [bg, { w: b.width, bg: b.backgroundColor, left: b.left, top: parseFloat(b.top), bottom: parseFloat(b.bottom), h: r.height }, n.getAttribute('aria-current')]; });
+        const look = await active.evaluate(n => { const s = getComputedStyle(n); return [s.backgroundColor, s.color, getComputedStyle(n, '::before').content, n.getAttribute('aria-current')]; });
         const probe = await page.evaluate(() => { const i = document.createElement('i'); i.style.background = 'var(--bg-2)'; document.body.append(i); const c = getComputedStyle(i).backgroundColor; i.remove(); return c; });
-        assert.deepEqual([fill, bar.w, bar.bg, bar.left, current], [probe, '2px', await tokenColor(page, 'accent'), '0px', 'page']);
-        assert(bar.top >= 0 && bar.bottom >= 0, 'the bar lies inside the row');
+        assert.deepEqual(look, [probe, await tokenColor(page, 'accent'), 'none', 'page']);
     });
 
-    await check('group header: 24px, 11px --text-3 name and server in separate elements 6px apart, shared chevron, no dot', async () => {
+    await check('group header: 28px, 12px --text-3 name and server in separate elements 6px apart, shared chevron, no dot', async () => {
         const { page } = await open();
         const text3 = await tokenColor(page, 'text-3');
         for (const [serverId, path, name] of GROUPS) {
@@ -242,7 +241,7 @@ try {
                 const gap = serverNode ? serverNode.getBoundingClientRect().left - nameNode.getBoundingClientRect().right : null;
                 return { h: head.height, size: s.fontSize, color: s.color, transform: s.textTransform, serverColor: serverNode && getComputedStyle(serverNode).color, server: serverNode?.textContent ?? null, gap, chevron: chevron && [chevron.getBoundingClientRect().width, chevron.getBoundingClientRect().height], expanded: n.getAttribute('aria-expanded'), title: n.title, text: n.textContent, tag: n.tagName };
             });
-            assert.deepEqual([info.h, info.size, info.color, info.transform, info.chevron, info.expanded, info.tag, info.title], [24, '11px', text3, 'none', [10, 10], 'true', 'BUTTON', path], `${name}: ${JSON.stringify(info)}`);
+            assert.deepEqual([info.h, info.size, info.color, info.transform, info.chevron, info.expanded, info.tag, info.title], [28, '12px', text3, 'none', [10, 10], 'true', 'BUTTON', path], `${name}: ${JSON.stringify(info)}`);
             if (serverId === 'local') assert.equal(info.server, null, 'the local server is not named');
             else assert.deepEqual([info.server, info.serverColor, Math.round(info.gap)], ['server-gz8q', text3, 6], JSON.stringify(info));
             assert(!info.text.includes('·'), `${name}: no dot in the header`);
@@ -290,7 +289,7 @@ try {
         const { page, requests } = await open();
         const button = page.locator('#new-session');
         const look = await button.evaluate(n => { const s = getComputedStyle(n), icon = n.querySelector('[data-icon="plus"]'); return { border: s.borderTopWidth, bg: s.backgroundColor, text: n.textContent.trim(), kbd: n.querySelectorAll('kbd').length, iconLeft: icon.getBoundingClientRect().left - n.getBoundingClientRect().left, iconSize: icon.firstElementChild.getBoundingClientRect().width, h: n.getBoundingClientRect().height }; });
-        assert.deepEqual([look.border, look.bg, look.text, look.kbd, look.h], ['0px', 'rgba(0, 0, 0, 0)', 'New session', 0, 28], JSON.stringify(look));
+        assert.deepEqual([look.border, look.bg, look.text, look.kbd, look.h], ['0px', 'rgba(0, 0, 0, 0)', 'New session', 0, 32], JSON.stringify(look));
         assert(look.iconLeft >= 0 && look.iconLeft <= 12, `the icon is at the left: ${look.iconLeft}`);
         await rowOf(page, 'Remote review').click();
         await page.waitForFunction(() => document.querySelector('#session-title').textContent === 'Remote review');
@@ -485,16 +484,16 @@ try {
         await shot(page, 'sessions-300');
     });
 
-    await check('group spacing: 12px between the last row of a group and the next header, no margin above the first group', async () => {
+    await check('group spacing: 20px between the last row of a group and the next header, no margin above the first group', async () => {
         const { page } = await open();
         await toggleOf(page, 'quiet').click(); // a collapsed group is a header only: its gap counts too
         const groups = await page.evaluate(() => [...document.querySelectorAll('.nav-group')].map(group => ({ margin: getComputedStyle(group).marginTop, head: group.querySelector('.nav-group-head').getBoundingClientRect().top, last: group.lastElementChild.getBoundingClientRect().bottom })));
         assert.equal(groups.length, GROUPS.length);
         assert.equal(groups[0].margin, '0px', 'the first group has no top margin');
         for (let i = 1; i < groups.length; i++) {
-            assert.equal(groups[i].margin, '12px', `group ${i}: top margin`);
+            assert.equal(groups[i].margin, '20px', `group ${i}: top margin`);
             const gap = groups[i].head - groups[i - 1].last;
-            assert(gap >= 12 - 0.01, `group ${i}: ${gap}px between the previous group's last line and its header`);
+            assert(gap >= 20 - 0.01, `group ${i}: ${gap}px between the previous group's last line and its header`);
         }
         await shot(page, 'group-spacing');
     });

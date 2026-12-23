@@ -9,6 +9,9 @@ import { callSeconds, formatDuration, groupStatus, isDenied, toolLabel, toolStat
 // An input block has a row only once it is answered or closed: until then the request is the pinned panel
 // above the input field (pending.js). The meta state has no row.
 
+// A request up to about four lines of the column is set as the heading of its turn, a longer one as text.
+const HEADING_CHARS = 280;
+
 const now = () => Date.now() / 1000;
 
 function messageRow(block) {
@@ -55,6 +58,7 @@ function drawMessage(feed, row, block) {
     // The answer is drawn by the markdown renderer while it streams, as it is when final: the commit then
     // changes no height (plain text while streaming grew by 207px at 1440px when the markdown replaced it).
     markdown(row.body, block.text);
+    if (block.kind === 'user') row.node.classList.toggle('long', String(block.text || '').length > HEADING_CHARS);
     row.text = block.text;
     row.streaming = streaming;
 }

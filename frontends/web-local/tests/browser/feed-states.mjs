@@ -181,19 +181,20 @@ try {
         await shot('tool-running');
     });
 
-    await check('tool ok: check, label --text at 500, target --text-3 and kept, time 12s, closed', async () => {
+    await check('tool ok: check, label --text-2 at 500 in the interface font, target --text-3 and kept, time 12s, closed', async () => {
         await show('tool-ok');
         const summary = page.locator('.tool summary').first();
         assert.equal(await summary.evaluate(n => getComputedStyle(n, '::before').content), '"✓"');
         assert.equal(await page.locator('.tool-target').textContent(), 'npm test', 'the target stays after the result');
         assert.equal(await page.locator('.tool-time').textContent(), '12s');
         assert.equal(await page.locator('.tool-status').evaluate(n => getComputedStyle(n).display), 'none', 'exit 0 shows no code');
-        assert.equal(await colorOf('.tool-label'), await token('text'));
+        assert.equal(await colorOf('.tool-label'), await token('text-2'), 'a finished call is dim');
         assert.equal(await colorOf('.tool-target'), await token('text-3'));
         const font = await page.locator('.tool-label').evaluate(n => { const s = getComputedStyle(n); return [s.fontFamily.split(',')[0], s.fontSize, s.fontWeight]; });
-        assert.deepEqual(font, ['"JetBrains Mono"', '12.5px', '500']);
+        assert.deepEqual(font, ['Onest', '13.5px', '500']);
+        assert.deepEqual(await page.locator('.tool-target').evaluate(n => { const s = getComputedStyle(n); return [s.fontFamily.split(',')[0], s.fontSize]; }), ['"JetBrains Mono"', '12.5px']);
         assert.equal(await page.locator('.tool').first().evaluate(n => n.open), false);
-        assert.equal(await summary.evaluate(n => n.getBoundingClientRect().height), 24);
+        assert.equal(await summary.evaluate(n => n.getBoundingClientRect().height), 28);
         assert.equal(await page.locator('.tool pre').first().isVisible(), false, 'the output is hidden while closed');
         await shot('tool-ok');
     });
@@ -323,7 +324,7 @@ try {
         await shot('times');
     });
 
-    await check('group header: status, chevron, "N calls" in --text-2 at 400, the distinct names in --text-3', async () => {
+    await check('group header: status, chevron, "N calls" in --text-2 at 500, the distinct names in --text-3', async () => {
         await show('batch-folded');
         const head = page.locator('.tool-group > summary');
         const at = await head.evaluate(n => { const x = s => n.querySelector(s).getBoundingClientRect().x, r = n.getBoundingClientRect(); return { mark: getComputedStyle(n, '::before').content, chevron: x('.chevron') - r.x, label: x('.tool-label') - r.x, target: x('.tool-target') - r.x, cursor: getComputedStyle(n).cursor }; });
@@ -332,7 +333,7 @@ try {
         assert.equal(at.cursor, 'pointer');
         assert.equal(await page.locator('.tool-group > summary .tool-label').textContent(), '3 calls');
         assert.equal(await colorOf('.tool-group > summary .tool-label'), await token('text-2'));
-        assert.equal(await page.locator('.tool-group > summary .tool-label').evaluate(n => getComputedStyle(n).fontWeight), '400');
+        assert.equal(await page.locator('.tool-group > summary .tool-label').evaluate(n => getComputedStyle(n).fontWeight), '500');
         assert.equal(await page.locator('.tool-group > summary .tool-text').textContent(), 'Read file, Search in files, Terminal');
         assert.equal(await colorOf('.tool-group > summary .tool-text'), await token('text-3'));
         const turn = () => page.locator('.tool-group > summary > .chevron').evaluate(n => getComputedStyle(n).transform);
@@ -409,7 +410,7 @@ try {
                 }
                 return { style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor, radius: s.borderTopLeftRadius, outer, clips, viewport: outer.left >= 0 && outer.top >= 0 && outer.right <= innerWidth && outer.bottom <= innerHeight };
             });
-            assert.deepEqual([ring.style, ring.width, ring.color, ring.radius], ['solid', '2px', await token('accent'), '4px'], `${name}: ${JSON.stringify(ring)}`);
+            assert.deepEqual([ring.style, ring.width, ring.color, ring.radius], ['solid', '2px', await token('accent'), '8px'], `${name}: ${JSON.stringify(ring)}`);
             assert(ring.clips.length > 0 && ring.clips.every(c => c.inside) && ring.viewport, `${name}: the ring is inside what clips it ${JSON.stringify(ring.clips)}`);
             const box = await summary.boundingBox(), x = Math.round(box.x), y = Math.round(box.y), w = Math.round(box.width), h = Math.round(box.height);
             const png = decodePng(await page.screenshot({ clip: { x, y, width: w, height: h } }));
@@ -427,7 +428,7 @@ try {
         }
     });
 
-    await check('reasoning streaming: "thinking Ns" in sans 13px --text-3, ticks once a second, one timer', async () => {
+    await check('reasoning streaming: "thinking Ns" in sans 13.5px --text-3, ticks once a second, one timer', async () => {
         const now = Date.now() / 1000;
         await reset();
         const baseline = await timers();
@@ -436,7 +437,7 @@ try {
         const first = await label.textContent();
         assert.match(first, /^thinking [5-6]s$/);
         assert.equal(await colorOf('.reasoning summary'), await token('text-3'));
-        assert.deepEqual(await page.locator('.reasoning summary').evaluate(n => { const s = getComputedStyle(n); return [s.fontFamily.includes('Mono'), s.fontSize]; }), [false, '13px']);
+        assert.deepEqual(await page.locator('.reasoning summary').evaluate(n => { const s = getComputedStyle(n); return [s.fontFamily.includes('Mono'), s.fontSize]; }), [false, '13.5px']);
         assert.equal(await timers() - baseline, 1);
         await page.waitForTimeout(2300);
         const later = Number((await label.textContent()).match(/\d+/)[0]);
@@ -467,7 +468,7 @@ try {
         assert.equal((await chevron()).transform, 'matrix(0, 1, -1, 0, 0, 0)', 'the chevron turns a quarter when the row opens');
         const body = await page.locator('.reasoning-body').evaluate(n => { const s = getComputedStyle(n); return { color: s.color, mono: s.fontFamily.includes('Mono'), size: s.fontSize, left: n.getBoundingClientRect().x }; });
         assert.equal(body.color, await token('text-2'));
-        assert.deepEqual([body.mono, body.size], [false, '13px']);
+        assert.deepEqual([body.mono, body.size], [false, '14px']);
         // the summary starts at the left edge of the other blocks and the body sits under the text of the summary
         const edges = await page.evaluate(() => { const box = document.querySelector('#feed-under-test').getBoundingClientRect(), user = document.querySelector('.message.user').getBoundingClientRect(), chevron = document.querySelector('.reasoning .chevron').getBoundingClientRect(), label = document.querySelector('.reasoning-label').getBoundingClientRect(), body = document.querySelector('.reasoning-body').getBoundingClientRect(); return { user: user.x, chevron: chevron.x - 1, label: label.x, body: body.x + 20 }; });
         assert.equal(edges.chevron, edges.user, 'the summary starts at the left edge of the column');
@@ -486,13 +487,13 @@ try {
         assert.equal(await page.locator('.reasoning summary').getAttribute('tabindex'), '-1');
     });
 
-    await check('plan carries a "plan" label 11px --text-3, lowercase and not transformed', async () => {
+    await check('plan carries a "plan" label 12px --text-3, lowercase and not transformed', async () => {
         await show('plan');
         const label = page.locator('.message-label');
         assert.equal(await label.textContent(), 'plan');
         assert.equal(await colorOf('.message-label'), await token('text-3'));
         const s = await label.evaluate(n => { const c = getComputedStyle(n); return [c.fontSize, c.textTransform]; });
-        assert.deepEqual(s, ['11px', 'none']);
+        assert.deepEqual(s, ['12px', 'none']);
         assert.match(await page.locator('.message-body').last().textContent(), /Replay missed events/);
         await shot('plan');
     });
@@ -512,11 +513,15 @@ try {
         await shot('notices');
     });
 
-    await check('long user message wraps inside the column and keeps its 2px --line-strong bar', async () => {
+    await check('user message: a short one heads its turn, a long one is set as text and wraps inside the column; no bar', async () => {
         await show('user-long');
         const body = page.locator('.message.user .message-body');
-        const style = await body.evaluate(n => { const s = getComputedStyle(n); return [s.borderLeftWidth, s.borderLeftColor, s.paddingLeft]; });
-        assert.deepEqual(style, ['2px', await token('line-strong'), '12px']);
+        const look = () => body.evaluate(n => { const s = getComputedStyle(n); return [s.fontSize, s.fontWeight, s.color, s.borderLeftWidth, s.paddingLeft]; });
+        const white = await token('accent');
+        assert.deepEqual(await look(), ['15px', '400', white, '0px', '0px']);
+        await page.locator('.message.user').evaluate(n => n.classList.remove('long'));
+        assert.deepEqual(await look(), ['18px', '500', white, '0px', '0px']);
+        await show('user-long');
         assert(await body.evaluate(n => n.scrollWidth <= n.clientWidth));
         await shot('user-long');
     });
@@ -713,6 +718,8 @@ try {
         await app.setViewportSize({ width: 1440, height: 900 });
     };
     const appToken = name => app.evaluate(name => { const n = document.createElement('i'); n.style.color = `var(--${name})`; document.body.append(n); const c = getComputedStyle(n).color; n.remove(); return c; }, name);
+    // The panel turns the tokens over, so its colors are read inside it.
+    const panelToken = name => app.evaluate(name => { const n = document.createElement('i'); n.style.color = `var(--${name})`; document.querySelector('#pending-input').append(n); const c = getComputedStyle(n).color; n.remove(); return c; }, name);
     const focusedId = () => app.evaluate(() => { const n = document.activeElement; return n.id || n.textContent.trim().slice(0, 12) || n.type || n.tagName; });
     const confirmEvent = (id, extra = {}) => request(id, 'confirm', { title: 'Run the test suite?', subject: { kind: 'command', command: 'npm test', reason: 'Verify the changes' }, remember_pattern: 'npm test', ...extra });
 
@@ -726,8 +733,8 @@ try {
         }
         await app.setViewportSize({ width: 1440, height: 900 });
         assert.equal((await edges()).panel[1], 760);
-        const box = await panel.evaluate(n => { const s = getComputedStyle(n); return [s.borderTopWidth, s.borderTopStyle, s.borderTopLeftRadius]; });
-        assert.deepEqual(box, ['1px', 'solid', '6px']);
+        const box = await panel.evaluate(n => { const s = getComputedStyle(n); return [s.borderTopWidth, s.backgroundColor, s.color, s.borderTopLeftRadius]; });
+        assert.deepEqual(box, ['0px', 'rgb(255, 255, 255)', 'rgb(0, 0, 0)', '14px'], 'the one white surface of the page');
         assert.equal(await panel.locator('h3').textContent(), 'Run the test suite?');
         // The heading is the question; the panel carries no sentence the event did not bring.
         assert.equal(await panel.locator(':scope > p').count(), 0, 'a request without body or help text has no line under the heading');
@@ -754,23 +761,24 @@ try {
             const style = getComputedStyle(reason);
             return { block: pre.textContent, reason: reason.textContent, inBlock: pre.contains(reason), below: reason.getBoundingClientRect().top >= pre.getBoundingClientRect().bottom, mono: style.fontFamily.includes('Mono'), color: style.color };
         });
-        assert.deepEqual(look, { block: 'npm test', reason: 'Verify the changes', inBlock: false, below: true, mono: false, color: await appToken('text-2') });
+        assert.deepEqual(look, { block: 'npm test', reason: 'Verify the changes', inBlock: false, below: true, mono: false, color: await panelToken('text-2') });
     });
 
-    await check('input pending: the panel border is --line-strong while focus is inside and --accent otherwise, never two accents', async () => {
-        const accent = await appToken('accent'), strong = await appToken('line-strong');
+    await check('input pending: the panel stays white with and without the focus, and the ring inside it is black', async () => {
+        const accent = await panelToken('accent'), white = 'rgb(255, 255, 255)';
+        assert.equal(accent, 'rgb(0, 0, 0)');
         const look = () => app.evaluate(() => {
             const box = document.querySelector('#pending-input'), node = document.activeElement, style = getComputedStyle(node);
-            return { inside: box.contains(node), panel: getComputedStyle(box).borderTopColor, ring: [style.outlineStyle, style.outlineWidth, style.outlineColor] };
+            return { inside: box.contains(node), panel: getComputedStyle(box).backgroundColor, ring: [style.outlineStyle, style.outlineWidth, style.outlineColor] };
         });
         await app.locator('#prompt').focus();
         await app.keyboard.press('Shift+Tab'); // the last control of the panel, by keyboard, so the ring shows
         const inside = await look();
-        assert.deepEqual(inside, { inside: true, panel: strong, ring: ['solid', '2px', accent] });
+        assert.deepEqual(inside, { inside: true, panel: white, ring: ['solid', '2px', accent] });
         await app.keyboard.press('Shift+Tab');
-        assert.deepEqual(await look(), { inside: true, panel: strong, ring: ['solid', '2px', accent] }, 'the border stays while the focus moves between controls');
+        assert.deepEqual(await look(), { inside: true, panel: white, ring: ['solid', '2px', accent] }, 'the ring moves between the controls');
         await app.evaluate(() => document.activeElement.blur());
-        assert.deepEqual((await look()).panel, accent, 'no focus inside: the panel border is the accent');
+        assert.deepEqual((await look()).panel, white, 'no focus inside: the panel is as white');
         assert.equal((await look()).inside, false);
     });
 
@@ -783,7 +791,7 @@ try {
         });
         assert.deepEqual(look.size, [14, 14]);
         assert(look.offset <= 1, `the centers of the flag and its text differ by ${look.offset}px`);
-        assert.equal(look.accent, await appToken('accent'));
+        assert.equal(look.accent, await panelToken('accent'));
         assert.equal(look.label, look.button);
     });
 
@@ -796,7 +804,7 @@ try {
         const row = answered('approved: run npm test');
         await row.waitFor();
         const look = await row.evaluate(n => { const s = getComputedStyle(n), m = getComputedStyle(n, '::before'); return { color: s.color, size: s.fontSize, mono: s.fontFamily.includes('Mono'), mark: m.content, markColor: m.color }; });
-        assert.deepEqual([look.color, look.size, look.mono, look.mark, look.markColor], [await appToken('text-2'), '13px', false, '"✓"', await appToken('ok')]);
+        assert.deepEqual([look.color, look.size, look.mono, look.mark, look.markColor], [await appToken('text-2'), '14px', false, '"✓"', await appToken('ok')]);
         await inputShot('input-confirm-answered');
     });
 
@@ -822,9 +830,9 @@ try {
         const proceed = panel.getByRole('button', { name: 'Continue' }), fill = () => proceed.evaluate(n => getComputedStyle(n).backgroundColor);
         await app.mouse.move(2, 2);
         assert.equal(await proceed.isEnabled(), true);
-        assert.equal(await fill(), await appToken('text'), 'Continue has its own fill without the pointer on it');
+        assert.equal(await fill(), await panelToken('accent'), 'Continue has its own fill without the pointer on it');
         await proceed.hover();
-        assert.equal(await fill(), await appToken('text-2'), 'under the pointer it takes the hover fill');
+        assert.equal(await fill(), await panelToken('text-2'), 'under the pointer it takes the hover fill');
         await inputShot('input-choice-pending');
         await panel.getByRole('radio', { name: 'slow' }).check();
         await panel.getByRole('button', { name: 'Continue' }).click();
@@ -847,8 +855,8 @@ try {
         const field = panel.getByRole('textbox');
         assert.equal(await field.inputValue(), 'main');
         assert(await field.evaluate(n => n === document.activeElement));
-        const look = await field.evaluate(n => { const s = getComputedStyle(n), p = getComputedStyle(n.closest('#pending-input')); return { field: s.borderTopColor, ring: [s.outlineStyle, s.outlineWidth, s.outlineColor], panel: p.borderTopColor }; });
-        assert.deepEqual(look, { field: await appToken('line-strong'), ring: ['solid', '2px', await appToken('accent')], panel: await appToken('line-strong') }, 'one accent: the ring of the field, not its border and not the panel');
+        const look = await field.evaluate(n => { const s = getComputedStyle(n), p = getComputedStyle(n.closest('#pending-input')); return { field: s.borderTopColor, ring: [s.outlineStyle, s.outlineWidth, s.outlineColor], panel: p.backgroundColor }; });
+        assert.deepEqual(look, { field: await panelToken('line-strong'), ring: ['solid', '2px', await panelToken('accent')], panel: await panelToken('bg-0') }, 'one accent: the ring of the field, not its border and not the panel');
         await inputShot('input-text-pending');
         await field.fill('feature/pinned-panel');
         await app.keyboard.press('Enter');

@@ -259,14 +259,14 @@ try {
     });
 
     // --- header
-    await check('header: title, the path under it in mono 12px --text-3, the server of a remote session beside it', async () => {
+    await check('header: title, the path under it in 12px --text-3 of the interface font, the server of a remote session beside it', async () => {
         const { page } = await open();
         const local = { path: await page.locator('#session-path').textContent(), server: await page.locator('#session-server').isHidden() };
         assert.deepEqual(local, { path: '/work/Kvist', server: true });
         const title = await rect(page, '#session-title'), path = await rect(page, '#session-path');
         assert(path.top >= title.bottom - 1, 'the path is under the title');
         const style = await pseudo(page, '#session-path');
-        assert.match(style.font, /JetBrains Mono/);
+        assert.match(style.font, /^"?Onest/);
         assert.deepEqual([style.size, style.color], ['12px', await tokenColor(page, 'text-3')]);
         await shot(page, 'header-local');
         await page.locator('.nav-session', { hasText: 'Remote review' }).click();
@@ -334,21 +334,22 @@ try {
     });
 
     // --- composer
-    await check('send button: disabled, aria-disabled and muted while there is nothing to send, enabled with text', async () => {
+    await check('send button: disabled, aria-disabled and without its white fill while there is nothing to send, enabled with text', async () => {
         const { page } = await open();
         const button = page.locator('#send-button');
-        const state = () => button.evaluate(n => ({ disabled: n.disabled, aria: n.getAttribute('aria-disabled'), opacity: getComputedStyle(n).opacity, cursor: getComputedStyle(n).cursor }));
+        const state = () => button.evaluate(n => ({ disabled: n.disabled, aria: n.getAttribute('aria-disabled'), fill: getComputedStyle(n).backgroundColor, cursor: getComputedStyle(n).cursor }));
         const empty = await state();
         assert.deepEqual([empty.disabled, empty.aria], [true, 'true']);
-        assert(Number(empty.opacity) < 1, 'muted');
+        assert.equal(empty.fill, await tokenColor(page, 'bg-2'), 'part of the field, not a white block');
         await button.hover({ force: true });
         const hover = await button.evaluate(n => getComputedStyle(n).backgroundColor);
         await page.mouse.move(700, 300);
         assert.equal(hover, await button.evaluate(n => getComputedStyle(n).backgroundColor), 'no hover change while disabled');
         await shot(page, 'composer-empty');
         await page.locator('#prompt').fill('Fix the build');
+        await page.mouse.move(700, 300);
         const filled = await state();
-        assert.deepEqual([filled.disabled, filled.aria, filled.opacity], [false, 'false', '1']);
+        assert.deepEqual([filled.disabled, filled.aria, filled.fill], [false, 'false', await tokenColor(page, 'accent')]);
         await shot(page, 'composer-text');
         await page.locator('#prompt').fill('   ');
         assert.equal((await state()).disabled, true, 'blank text is nothing to send');
@@ -391,14 +392,14 @@ try {
         await shot(page, 'palette');
     });
 
-    await check('attach button: a 28px paperclip in --text-2, --text on hover, a 2px inner --accent ring on focus, centred in the row', async () => {
+    await check('attach button: a 32px paperclip in --text-2, --text on hover, a 2px inner --accent ring on focus, centred in the row', async () => {
         const { page } = await open();
         const button = page.locator('.image-attach-button');
         assert.equal(await button.count(), 1);
         assert.equal((await button.textContent()).trim(), '', 'no "+" glyph');
         assert.equal(await button.locator('svg').count(), 1, 'an icon');
         const box = await rect(page, '.image-attach-button'), send = await rect(page, '#send-button');
-        assert.deepEqual([box.width, box.height], [28, 28]);
+        assert.deepEqual([box.width, box.height], [32, 32]);
         assert(Math.abs((box.top + box.height / 2) - (send.top + send.height / 2)) <= 0.5, 'centred with the send button');
         assert.equal(await button.evaluate(n => getComputedStyle(n).color), await tokenColor(page, 'text-2'));
         await button.hover();

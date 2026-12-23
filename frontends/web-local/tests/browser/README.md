@@ -31,7 +31,7 @@ or pointer; calls show a time from 2 s or when they failed; a group shows its di
 and its failed count; the keyboard focus ring is checked on a tool row, a group and reasoning against
 every clipping ancestor and in the screenshot pixels on all four sides. The pinned input panel runs in
 the app page with a navigation mock that reports the session as the server does (waiting with its
-`pending_input` while a request is open); its checks cover the panel border against focus-within, the
+`pending_input` while a request is open); its checks cover the white panel and the black focus ring in it, the
 command block and its reason line, the remember flag, the composer placeholder, the secret answer row and
 the agent state for every request kind. Every screenshot waits for the
 loaded sidebar and two frames, because a shot taken right after a viewport change can catch the
@@ -42,14 +42,14 @@ KVIST_WEB_URL=http://127.0.0.1:9671 node frontends/web-local/tests/browser/feed-
 ```
 
 `sidebar-states.mjs` runs the app with the API mocked in each of its own browser contexts and checks the
-sidebar: no workspace dropdown and no "Sessions" caption, the 28px row and its 14px indicator slot, one shape
+sidebar: no workspace dropdown and no "Sessions" caption, the 32px row and its 14px indicator slot, one shape
 and one aria-label for every `execution` value and for unread (waiting over failed over running over unread,
 an unknown value drawn empty and warned about once), the weight-600 title of an unread running session,
-the group header (24px, name and server 6px apart, shared chevron), the "+" of a group (hover, focus and
+the group header (28px, name and server 6px apart, shared chevron), the "+" of a group (hover, focus and
 `hover: none`, and the workspace it creates in), the New session button, collapsing by click, Enter and Space
 with the choice kept in `localStorage` (also with blocked or damaged storage), the indicator of a collapsed
 group, the Tab order, the 2px keyboard focus ring on all four sides, reduced motion, no horizontal scroll at
-1440, 1280 and 390, the 12px gap between groups (none above the first), the Inbox badge (hidden at 0, "99+" above
+1440, 1280 and 390, the 20px gap between groups (none above the first), the Inbox badge (hidden at 0, "99+" above
 99), the ring (2px `--accent` arc over a 25% track, at least 3:1 against `--bg-1`), and the render time of 300 sessions (median of 10 runs, at most 50 ms with
 `content-visibility` off). Screenshots at 1440×900 and 390×844 (drawer open) go to `KVIST_SHOTS` (default
 `/tmp/kvist-shots/4`).
@@ -68,7 +68,7 @@ the context figure (absent without data, mono 12px, first, 12px between items); 
 and the server of a remote session beside it; the open tab (`aria-selected`, 2px underline) and its keyboard ring on
 all four sides; the send button (disabled and `aria-disabled` while there is nothing to send, no hover change) and
 the hint against the real keys (Ctrl+Enter sends, Enter only breaks the line); no `#composer-tools`,
-`#server-switcher` or `#active-server-label` node; the paperclip (28px, colors, inner ring, centred); the hint and
+`#server-switcher` or `#active-server-label` node; the paperclip (32px, colors, inner ring, centred); the hint and
 the status line sharing the input's left edge and width; no dot separators; no horizontal scroll at 1440, 1280 and
 390. Screenshots at 1440×900 and 390×844 go to `KVIST_SHOTS` (default `/tmp/kvist-shots/5`). The server dialogs,
 whose selector is not rendered, open from the command palette in the other scenarios.

@@ -485,7 +485,7 @@ try {
         });
         assert.equal(group.expanded, 'true');
         assert(group.heights.every((h, i) => i === 0 || h >= group.heights[i - 1] - 0.5) && group.heights.some(h => h > 0 && h < group.heights.at(-1) - 1), `group rising: ${group.heights.map(Math.round)}`);
-        assert.equal(group.heights.at(-1), 56, 'ends at the height of its two rows');
+        assert.equal(group.heights.at(-1), 64, 'ends at the height of its two rows');
         // the chevron turns in --dur-fast
         assert.equal(await page.locator('#conversation .chevron').first().evaluate(n => getComputedStyle(n).transitionDuration), '0.1s');
     });

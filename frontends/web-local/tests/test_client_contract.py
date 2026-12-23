@@ -4,6 +4,8 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from kvist_web.http_api import ControllerHTTPServer, _api_route, client_root
 
 
@@ -98,9 +100,20 @@ def test_client_pending_input_and_navigation_stay_protocol_driven_and_session_sc
     assert "const generation = ++navigationGeneration" in app
 
 
-def test_mono_font_is_self_hosted_and_served_as_woff2():
+def test_the_page_is_true_black_and_no_token_has_a_hue():
     css = (CLIENT / "styles.css").read_text(encoding="utf-8")
-    assert "font-display: swap" in css and '"JetBrains Mono"' in css
+    assert re.search(r":root \{[^}]*--bg-0: #000;", css)
+    colors = re.findall(r"#([0-9a-f]{3}|[0-9a-f]{6})\b", css)
+    assert colors and not re.search(r"oklch\(|hsla?\(|rgba?\(", css)
+    for color in colors:
+        channels = list(color) if len(color) == 3 else [color[0:2], color[2:4], color[4:6]]
+        assert len(set(channels)) == 1, f"#{color} is not a gray"
+
+
+@pytest.mark.parametrize("name", ["JetBrainsMono", "Onest"])
+def test_fonts_are_self_hosted_and_served_as_woff2(name):
+    css = (CLIENT / "styles.css").read_text(encoding="utf-8")
+    assert "font-display: swap" in css and f"/assets/fonts/{name}.woff2" in css
     assert not re.search(r"https?:|//", css.replace("/*", "").replace("*/", ""))
 
     server = ControllerHTTPServer(("127.0.0.1", 0), SimpleNamespace(), admin_token="test")
@@ -108,7 +121,7 @@ def test_mono_font_is_self_hosted_and_served_as_woff2():
     thread.start()
     try:
         connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-        connection.request("GET", "/assets/fonts/JetBrainsMono.woff2")
+        connection.request("GET", f"/assets/fonts/{name}.woff2")
         font = connection.getresponse()
         body = font.read()
         assert font.status == 200
