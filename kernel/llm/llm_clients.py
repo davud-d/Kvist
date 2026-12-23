@@ -95,6 +95,10 @@ DEEPSEEK_BASE_URL_KEY: str = _CORE["deepseek"]["base_url_key"]
 DEEPSEEK_DEFAULT_BASE_URL: str = _CORE["deepseek"]["default_base_url"]
 
 
+OLLAMA_PROVIDER = "ollama"
+# The OpenAI SDK requires a nonempty value; local Ollama ignores it.
+_LOCAL_SDK_PLACEHOLDER = "ollama"
+
 MANUAL_MODEL_PROVIDERS: frozenset[str] = frozenset(MANUAL_OPENAI_PROVIDERS)
 # Manual-tier providers with curated static model options; the rest are typed or live-only.
 _CURATED_MANUAL_PROVIDERS: frozenset[str] = frozenset({KIMI_PROVIDER, "moonshot", "gemini"})
@@ -629,7 +633,8 @@ def _discovery_endpoints(normalized_provider: str, credentials: dict[str, str]) 
         # its own URL) must never silently fall through to some other
         # vendor's endpoint just because base_url ended up empty.
         if base_url:
-            add("openai", base_url, credentials.get(config["api_key_key"]), config["label"])
+            key = _LOCAL_SDK_PLACEHOLDER if normalized_provider == OLLAMA_PROVIDER else credentials.get(config["api_key_key"])
+            add("openai", base_url, key, config["label"])
     elif is_custom_provider(normalized_provider):
         from kernel.config.user_config import get_custom_provider_by_name
         info = get_custom_provider_by_name(extract_custom_provider_name(normalized_provider)) or {}
@@ -1096,6 +1101,8 @@ def required_secret_keys_for_provider(provider: str, models: list[str] | tuple[s
         return (DEEPSEEK_API_KEY_KEY,)
 
     if normalized_provider in MANUAL_OPENAI_PROVIDERS:
+        if normalized_provider == OLLAMA_PROVIDER:
+            return ()
         return (MANUAL_OPENAI_PROVIDERS[normalized_provider]["api_key_key"],)
 
     if is_custom_provider(normalized_provider):
@@ -1316,7 +1323,8 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
 
     if normalized_provider in MANUAL_OPENAI_PROVIDERS:
         config = MANUAL_OPENAI_PROVIDERS[normalized_provider]
-        api_key = credentials.get(config["api_key_key"], "").strip()
+        api_key = (_LOCAL_SDK_PLACEHOLDER if normalized_provider == OLLAMA_PROVIDER
+                   else credentials.get(config["api_key_key"], "").strip())
         if not api_key:
             raise RuntimeError(f"{config['label']} API key is missing.")
         base_url = credentials.get(config["base_url_key"], "").strip() or config["default_base_url"]

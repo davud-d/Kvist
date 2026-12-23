@@ -117,6 +117,12 @@
     "chatgpt"
   ],
   "manual_providers": {
+    "ollama": {
+      "label": "Ollama (local)",
+      "api_key_key": "ollama_api_key",
+      "base_url_key": "ollama_base_url",
+      "default_base_url": "http://127.0.0.1:11434/v1"
+    },
     "opencode-go": {
       "label": "OpenCode Go",
       "api_key_key": "opencode_go_api_key",
@@ -1045,6 +1051,7 @@
     "deepseek": "deepseek",
     "opencode-go": "opencode",
     "opencode-zen": "opencode",
+    "ollama": "ollama",
     "openrouter": "openrouter",
     "omniroute": "omniroute",
     "freeflow": "freeflow",

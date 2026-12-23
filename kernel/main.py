@@ -845,6 +845,7 @@ from kernel.llm.llm_clients import (
     OPENAI_PROVIDER,
     OPENCODE_GO_PROVIDER,
     OPENCODE_ZEN_PROVIDER,
+    OLLAMA_PROVIDER,
     OMNIROUTE_PROVIDER,
     OPENROUTER_PROVIDER,
     RELAY_PROVIDER,
@@ -2274,7 +2275,7 @@ def build_agent(
                 _display_text(f"{provider_display} models saved.", "green")
             )
 
-    if provider in MANUAL_OPENAI_PROVIDERS and can_ask:
+    if provider in MANUAL_OPENAI_PROVIDERS and provider != OLLAMA_PROVIDER and can_ask:
         manual_config = MANUAL_OPENAI_PROVIDERS[provider]
         api_key_key = manual_config["api_key_key"]
         base_url_key = manual_config["base_url_key"]

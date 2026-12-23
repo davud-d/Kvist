@@ -1059,7 +1059,8 @@ def test_manual_provider_config_is_well_formed():
             assert config["default_base_url"].startswith(("http://", "https://"))
         assert config["api_key_key"].endswith("_api_key")
         assert config["base_url_key"].endswith("_base_url")
-        assert llm_clients.required_secret_keys_for_provider(slug, []) == (config["api_key_key"],)
+        expected_keys = () if slug == "ollama" else (config["api_key_key"],)
+        assert llm_clients.required_secret_keys_for_provider(slug, []) == expected_keys
         assert llm_clients.provider_label(slug) == config["label"]
 
 
@@ -1270,3 +1271,23 @@ def test_race_base_urls_returns_none_when_key_rejected_everywhere(monkeypatch):
 
     assert winner is None
     assert all(item["status"] == "unauthorized" for item in results.values())
+
+
+def test_local_ollama_live_catalog_and_client_without_credentials(monkeypatch):
+    endpoint = "http://127.0.0.1:11434/v1"
+    calls = []
+
+    def list_models(key, base_url):
+        calls.append(base_url)
+        return [{"id": "qwen3:8b"}, {"id": "llama3:latest"}]
+
+    monkeypatch.setattr(llm_clients, "_list_models_via_openai", list_models)
+    models, error = llm_clients.fetch_available_models("ollama", {}, force_refresh=True)
+    assert error is None
+    assert calls == [endpoint]
+    assert {item["value"] for item in llm_clients.get_model_options("ollama", models)} == {
+        "llama3:latest", "qwen3:8b",
+    }
+    client = llm_clients.create_llm_client("ollama", {})
+    assert str(client.base_url).rstrip("/") == endpoint
+    client.close()

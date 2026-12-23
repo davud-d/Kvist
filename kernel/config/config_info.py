@@ -83,7 +83,7 @@ def _builtin_summary(provider: str) -> dict[str, Any]:
     saved = {role: saved_models.get(role, "") for role in MODEL_ROLES}
     options = _with_icons(get_model_options(normalized))
     return {
-        "auth_type": "oauth" if normalized == "chatgpt" else "api_key",
+        "auth_type": {"chatgpt": "oauth", "ollama": "none"}.get(normalized, "api_key"),
         "id": normalized,
         "label": provider_label(normalized),
         "icon": provider_icon(normalized),
