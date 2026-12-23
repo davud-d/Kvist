@@ -245,7 +245,7 @@ because the console's backgrounds are the 8 dark colours only.
 | Alt+Enter, Ctrl+J (Shift+Enter where the terminal reports it) | new line |
 | ↑ ↓ | rows of the message; on the first / last row to its start / end; pressed again there, earlier / later messages |
 | `/` | the command list (Classic's `slash.rs`, used as it is): ↑↓ walk it round, Tab completes, Enter runs the chosen one |
-| Shift+↑ / Shift+↓ | reasoning effort one level up / down (between turns) |
+| Shift+↑ / Shift+↓ | reasoning effort one level up / down; during a turn it applies from the next model request, as `/effort` and `/models` do |
 | Shift+Tab | cross-fades to the stars instead of the winter scene over 600 ms; pressed again, back as it was |
 | Esc Esc | stop the turn, or a compaction between turns; a message written meanwhile (it waits for the turn to end) comes back into the input, unsent |
 | ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |

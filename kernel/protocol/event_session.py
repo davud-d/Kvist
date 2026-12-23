@@ -222,6 +222,10 @@ class EventSession:
         """Events queued while no turn runs (a background job ending, a helper's approval request)."""
         return self._channel.drain()
 
+    def next_event(self, timeout: float):
+        """The next event of any source, or None when none came in ``timeout`` seconds."""
+        return self._channel.get(timeout=timeout)
+
     def emit(self, event) -> None:
         """Queue an out-of-band event from any thread, in stream order."""
         self._channel.emit(event)

@@ -61,7 +61,7 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
     args = command.action.args
     return bool(self.skills.tool_readonly(str(args.get("skill")), str(args.get("tool"))))
 
-from kernel.agent import neighbors
+from kernel.agent import model_switch, neighbors
 from kernel.agent.call_view import add_call_view
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
@@ -405,7 +405,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
                 final_message = early_stop_message
                 break
 
-            if self._state.native_tools is None:
+            if not _take_model_switch(self) and self._state.native_tools is None:
                 _decide_native_tools(self)
             self._current_step = step
             loop_pre = time.monotonic()
@@ -414,6 +414,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             _collect_image_note(self)
             _collect_schedule_note(self)
             _collect_page_note(self)
+            _collect_settings_note(self)
             _drain_inbox(self)
             _collect_neighbor_note(self)
             try:
@@ -435,6 +436,8 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
                 _leave_native_tools(self, error)
                 continue
             except Exception as error:
+                if _reopen_refused_conversation(self, error):
+                    continue
                 stop_message = _handle_model_error(self, step, error, loop_pre)
                 if stop_message:
                     final_message = stop_message
@@ -444,6 +447,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
 
             self._state.job_note = ""
             self._state.job_note_sent = ""
+            self._state.carried_to_model = False
             self.begin_listening()
             outcome, step = _run_turn(self, user_goal, step, response, turn)
             if outcome.finished:
@@ -611,6 +615,13 @@ def _collect_page_note(self) -> None:
         self._state.job_note = f"{self._state.job_note}\n{text}".strip()
 
 
+def _collect_settings_note(self) -> None:
+    """The person changed the model or the effort during the run: the conversation still names the old ones."""
+    text = model_switch.take_note(self)
+    if text:
+        self._state.job_note = f"{self._state.job_note}\n{text}".strip()
+
+
 def _person_news(self, messages: list[dict[str, Any]], *, corrections: bool = False) -> str:
     """How the person works, less what the conversation says; nothing for a prompt that goes without memory."""
     if not messages or lite_mode.applies(self, self._state.current_agent_role):
@@ -762,6 +773,63 @@ def _decide_native_tools(self) -> None:
         self._ui.debug_print(
             f"[native tools] {_PROBE_ATTEMPTS} probes without an answer; the rest of this run uses the text protocol"
         )
+
+
+def _take_model_switch(self) -> bool:
+    """Between two requests: go over to the model the person picked during the run. True when it is another one.
+
+    The conversation goes along when the new model speaks the same protocol; otherwise a new one opens with
+    the runtime prompt, which carries the recent results.
+    """
+    state = self._state
+    provider, native = self.config.provider, bool(state.native_tools)
+    if not model_switch.apply_pending(self):
+        return False
+    state.native_probe_failures = 0
+    state.wire_reprobed = False
+    # Sizes were measured in the old model's tokens and against its window.
+    self._context_ledger.scale = 1.0
+    state.compaction_sent = None
+    state.compaction_next_at = 0
+    state.native_tools = None
+    _decide_native_tools(self)
+    if bool(state.native_tools) != native:
+        _forget_conversation(self)
+        return True
+    if self.config.provider != provider:
+        # One vendor's own field, which another may refuse.
+        for message in state.native_messages:
+            message.pop("reasoning_content", None)
+    state.carried_to_model = bool(state.native_messages)
+    log = getattr(self, "_native_log", None)
+    if log is not None:
+        log.saved = 0  # the whole file again: it is kept under the model it was written for
+    return True
+
+
+def _reopen_refused_conversation(self, error: Exception) -> bool:
+    """The model the run went over to refuses the conversation of the one before: go on with a new one.
+
+    Vendors differ in what they demand of history (the form of call ids, reasoning beside every call), so the
+    refusal itself is the test. Once per switch.
+    """
+    from kernel.agent.agent_model import refuses_wire
+
+    state = self._state
+    if not state.carried_to_model or not refuses_wire(error):
+        return False
+    state.carried_to_model = False
+    _forget_conversation(self)
+    self._ui.debug_print(f"[model switch] the conversation was refused, opening a new one: {redact_text(str(error))}")
+    return True
+
+
+def _forget_conversation(self) -> None:
+    """The next request opens a new conversation; what is stored is not one to restore."""
+    self._state.native_messages = []
+    self._state.native_refused = True
+    self._state.job_note_sent = ""
+    self._native_log = None
 
 
 def _announce_tool_mode(self, native: bool, reason: str) -> None:

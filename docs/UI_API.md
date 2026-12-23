@@ -856,8 +856,19 @@ counts as yes, anything else (`false`, no answer, EOF) does nothing.
 
 **Rules**
 
-- A command runs **between turns** only. While a turn (or another command) is
-  running the core answers at once with `ok:false` and does not run it.
+- A command runs **between turns**. While a turn (or another command) is
+  running the core answers at once with `ok:false` and does not run it, except for
+  the **live** commands below.
+- **Live commands** run during a turn too: `effort`, `models`, `mode`, `catalog`,
+  `changes`, `context` (and `compact`, which is queued). The manifest marks them
+  with `live: true` in `slash_commands`; an older core marks none. They are served
+  one at a time in the order sent, beside the turn: their dialogs and
+  `command_result` come among the turn's events, and a dialog still open at
+  `turn_end` holds the next goal until it is answered. A new effort or model never
+  interrupts the request in flight: the run's **next model request** goes with it,
+  and the conversation continues. `effects` name the new values at once, so a
+  `usage` event of the old model may still follow. Running helpers keep the model
+  they started with.
 - Every accepted command ends with exactly one `command_result`; unlike a turn
   there is **no `turn_end`** (except for the commands that are turns, below).
   An unknown name, a missing name or malformed `args` also get a

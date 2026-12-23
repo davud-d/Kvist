@@ -133,9 +133,14 @@ def _slash_commands(served: frozenset[str]) -> list[dict[str, Any]]:
     """Every command a person can type, and how this core serves it.
 
     ``via`` is ``"core"`` (send a ``command`` message, which the frontend's own dialogs then follow) or absent (only the
-    Classic Legacy terminal has it, so a frontend does not offer it).
+    Classic Legacy terminal has it, so a frontend does not offer it). ``live`` marks what is taken during a turn too.
     """
-    from kernel.protocol.slash_command_table import SLASH_COMMANDS, STDIO_ONLY_COMMANDS, command_is_visible
+    from kernel.protocol.slash_command_table import (
+        LIVE_COMMANDS,
+        SLASH_COMMANDS,
+        STDIO_ONLY_COMMANDS,
+        command_is_visible,
+    )
 
     result: list[dict[str, Any]] = []
     for cmd in (*SLASH_COMMANDS, *STDIO_ONLY_COMMANDS):
@@ -149,6 +154,8 @@ def _slash_commands(served: frozenset[str]) -> list[dict[str, Any]]:
             entry["aliases"] = list(cmd.aliases)
         if cmd.name in served:
             entry["via"] = "core"
+            if cmd.name in LIVE_COMMANDS or cmd.name == "compact":
+                entry["live"] = True
         result.append(entry)
     return result
 

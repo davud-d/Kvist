@@ -447,6 +447,7 @@ impl App {
                 self.mentions = crate::mentions::read(event);
                 self.paths.manifest(event);
                 take_manifest(event);
+                self.session.take_live_commands(event);
             }
             Some("turn_end") => self.send_queued(now),
             Some("command_result") => self.reading = false,
@@ -1144,9 +1145,9 @@ impl App {
 
     /// Shift+↑ / Shift+↓: one reasoning-effort level up or down (the core's `effort` command). The new
     /// level shows at once, so quick presses add up; the core's answer confirms or corrects it.
+    /// During a turn the request in flight keeps its level, and the next one goes with the new.
     fn step_effort(&mut self, up: bool, now: Instant) {
-        // The core takes commands between turns only.
-        if self.session.busy || self.session.compacting() {
+        if !self.session.takes_now("effort") {
             return self.toast(strings().effort_busy.to_string(), true, now);
         }
         // "persistent" is costly and unattended: chosen with /effort, never reached by stepping.
@@ -2467,6 +2468,22 @@ mod tests {
             app.on_key(shift(KeyCode::Down), Instant::now());
         }
         assert_eq!(app.session.effort, "false");
+    }
+
+    #[test]
+    fn shift_arrows_change_the_effort_of_a_running_turn_when_the_core_takes_it() {
+        let now = Instant::now();
+        let mut app = app();
+        app.session.effort = "low".into();
+        app.session.start_turn(now);
+        let up = KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT);
+        app.on_key(up, now);
+        assert_eq!(app.session.effort, "low", "an older core refuses commands during a turn");
+        app.on_core(&json!({"type": "manifest", "slash_commands": [{"name": "effort", "via": "core", "live": true}, {"name": "new", "via": "core"}]}), now);
+        app.on_key(up, now);
+        app.on_key(up, now);
+        assert_eq!((app.session.effort.as_str(), app.session.busy), ("high", true));
+        assert!(!app.session.takes_now("new"));
     }
 
     #[test]

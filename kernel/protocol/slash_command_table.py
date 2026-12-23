@@ -123,6 +123,11 @@ STDIO_ONLY_COMMANDS: tuple[SlashCommand, ...] = (
 )
 
 
+# What ``stdio-multi`` carries out while a turn runs too: they only read, or change what the run looks up at its
+# next step. ``compact`` is not among them: the run does it itself, before its next request.
+LIVE_COMMANDS = frozenset({"effort", "models", "mode", "catalog", "changes", "context"})
+
+
 def command_is_visible(name: str) -> bool:
     if name not in ("gmail", "telegram"):
         return True

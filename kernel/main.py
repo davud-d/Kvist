@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 import sys
 import threading
@@ -810,7 +811,7 @@ from rich.text import Text
 
 from kernel.agent.agent import AgentConfig, LocalAgent
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
-from kernel.agent import lite_mode
+from kernel.agent import lite_mode, model_switch
 from kernel.protocol.event_stdio import CommandContext, CommandHandler, CommandResult
 from kernel.sandbox.executor import SafeExecutor
 from kernel.context.language_utils import choose_localized_text, detect_request_language
@@ -4312,7 +4313,10 @@ def _stdio_effort(ctx: CommandContext) -> CommandResult:
     if selected is None:
         return _command_cancelled()
     selected = normalize_effort(selected)
-    apply_reasoning_effort(agent, agent.config, selected)
+    if ctx.live:
+        model_switch.change_effort(agent, selected)
+    else:
+        apply_reasoning_effort(agent, agent.config, selected)
     note = ""
     try:
         save_reasoning_effort(selected)
@@ -4535,7 +4539,8 @@ def _stdio_models(ctx: CommandContext) -> CommandResult:
     """``models``: the picker; ``models FAST SMART``; ``models PROVIDER FAST SMART``.
 
     The three-argument form switches provider and models in one rebuild, for a
-    picker that lists every connected provider's models (``catalog``).
+    picker that lists every connected provider's models (``catalog``). During a
+    turn the running agent goes over to them before its next request.
     """
     agent = ctx.session.agent
     config = agent.config
@@ -4566,12 +4571,15 @@ def _stdio_models(ctx: CommandContext) -> CommandResult:
     if issues:
         return CommandResult(False, "\n".join(sanitize_display_text(issue) for issue in issues))
     try:
-        new_agent, new_config, warnings = ctx.rebuild(
-            provider_override=provider, models_override=selected
-        )
+        if ctx.live:
+            new_config, warnings = _switch_running_model(ctx, provider, selected), []
+        else:
+            new_agent, new_config, warnings = ctx.rebuild(
+                provider_override=provider, models_override=selected
+            )
+            ctx.session.replace_agent(new_agent)
     except RuntimeError as error:
         return CommandResult(False, sanitize_display_text(str(error)))
-    ctx.session.replace_agent(new_agent)
 
     note = ""
     try:
@@ -4586,9 +4594,48 @@ def _stdio_models(ctx: CommandContext) -> CommandResult:
         note = _save_failure_note(error)
     return CommandResult(
         True,
-        "Models updated." + note,
+        ("The next model request goes to the new model." if ctx.live else "Models updated.") + note,
         _provider_effects(new_config, warnings),
     )
+
+
+def _switch_running_model(ctx: CommandContext, provider: str, models: dict[str, str]) -> AgentConfig:
+    """Hand the running agent its next models; returns the config as it will be then.
+
+    Everything that can fail or ask (a missing key, a sign-in) happens here, while the turn goes on.
+    """
+    agent = ctx.session.agent
+    config = agent.config
+    waiting = agent.pending_model_switch
+    if waiting is not None and waiting.provider == provider:
+        client = waiting.client
+    elif waiting is None and config.provider == provider:
+        client = agent.client
+    else:
+        client = _client_for(ctx, provider, models)
+    stream = provider_supports_streaming(provider)
+    model_switch.request(agent, model_switch.ModelSwitch(provider, models["fast"], models["smart"], client, stream))
+    return dataclasses.replace(
+        config, provider=provider, fast_model=models["fast"], smart_model=models["smart"], stream=stream
+    )
+
+
+def _client_for(ctx: CommandContext, provider: str, models: dict[str, str]):
+    """A client for another provider, its missing key asked for in a dialog."""
+
+    def ask(label: str) -> str:
+        return ctx.ui.prompt_secret(title=label, help_text="Paste or type the value, then press Enter.") or ""
+
+    credentials = ensure_provider_credentials(
+        provider=provider,
+        validation_model=models["fast"],
+        required_keys=required_secret_keys_for_provider(provider, [models["fast"], models["smart"]]),
+        skip_validation=True,
+        prompt_secret_fn=ask,
+    )
+    if provider == FREEFLOW_PROVIDER:
+        credentials.update(load_available_credentials(("gemini_api_key", "groq_api_key")))
+    return create_llm_client(provider=provider, credentials=credentials, verbose=ctx.session.agent.config.verbose, defer_sdk=True)
 
 
 def _stdio_catalog(ctx: CommandContext) -> CommandResult:

@@ -114,6 +114,7 @@ from kernel.sandbox.delete_intent import ANSWER_MARK, MESSAGE_BREAK
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
+from kernel.agent.model_switch import ModelSwitch
 from kernel.agent.image_generation import ImageJobs
 from kernel.agent.prompt_commands import expand_prompt_command
 from kernel.agent.shell_mode import (
@@ -318,6 +319,12 @@ class LocalAgent:
         # The highest compaction number an attempt of this process used (see compaction_events.allocate_id).
         self._compaction_floor = 0
         self._idle_compaction = threading.Lock()
+        # A model picked while a run goes on waits here for the run's next request (model_switch.py).
+        self.pending_model_switch: ModelSwitch | None = None
+        # The model was changed that way: a checkpoint of this process may still name the one before.
+        self.model_switched = False
+        # The model or the effort changed during the run and the model has not been told yet.
+        self.settings_moved = False
         self._last_compaction_message = ""
         self.control.listeners.append(self._announce_task_state)
         self.service_session = service_session
@@ -1460,7 +1467,7 @@ class LocalAgent:
                 user_goal, previous_language=self._last_response_language
             )
         self._last_response_language = self._state.response_language
-        if not self._state.selected_action_model:
+        if not self._state.selected_action_model or self.model_switched:
             self._select_action_model_for_run()
         self._ui.debug_print(
             f"Restored from checkpoint: goal='{user_goal}', step={last_step}, progress={self._state.progress}%"

@@ -272,6 +272,8 @@ pub struct Session {
     /// The folder Space was started in, for an edit's surrounding context lines.
     pub workspace: Option<PathBuf>,
     pub commands: Vec<String>,
+    /// The commands the core takes while a turn runs too (`live` in its manifest); none from an older core.
+    pub live_commands: Vec<String>,
     pub closed: Option<String>,
     pub ready: bool,
     /// The core's manifest says it serves `compaction_context`: the text the context holds can be opened.
@@ -1127,6 +1129,21 @@ impl Session {
     /// `/name args` for the core, when it serves that command.
     pub fn serves(&self, name: &str) -> bool {
         self.commands.iter().any(|c| c.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether the core would take this command now rather than answer that it is busy.
+    pub fn takes_now(&self, name: &str) -> bool {
+        if self.busy { self.live_commands.iter().any(|c| c == name) } else { !self.compacting() }
+    }
+
+    pub fn take_live_commands(&mut self, manifest: &Value) {
+        let entries = manifest.get("slash_commands").and_then(Value::as_array);
+        self.live_commands = entries
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.get("live").and_then(Value::as_bool) == Some(true))
+            .map(|entry| text_of(entry, "name"))
+            .collect();
     }
 }
 

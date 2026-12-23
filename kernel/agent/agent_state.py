@@ -245,6 +245,8 @@ class RunState:
     native_probe_failures: int = 0
     # The provider took the probe and refused the tools of a real request: the run opens a text conversation anew.
     native_refused: bool = False
+    # The conversation was begun on another model, and the present one has not accepted it yet.
+    carried_to_model: bool = False
     # Both APIs were already asked again after a refusal (agent_model.reprobe_wire).
     wire_reprobed: bool = False
     # The (mode, reason) last sent as a tool_mode event, so only a change is announced.

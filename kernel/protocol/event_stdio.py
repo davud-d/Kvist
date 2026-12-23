@@ -20,10 +20,10 @@ import uuid
 from contextlib import contextmanager, redirect_stdout
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
-from kernel.agent import person_name
+from kernel.agent import model_switch, person_name
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session.durable_json import JsonStorageError
@@ -31,7 +31,9 @@ from kernel.session.session_titler import session_display_title
 from kernel.protocol import leave_signals
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
+from kernel.protocol.live_lane import LiveLane
 from kernel.protocol.mentions import folder_choices
+from kernel.protocol.slash_command_table import LIVE_COMMANDS
 from kernel.protocol.tool_view import frontend_stream
 from kernel.sandbox.executor import SafeExecutor
 from kernel.sandbox import workspace_state
@@ -273,6 +275,8 @@ class CommandContext:
     rebuild: Callable[..., tuple] | None
     routed_role: str | None
     args: list[str] = field(default_factory=list)
+    # A turn is running beside this command: change what it uses in place, never rebuild its agent.
+    live: bool = False
 
 
 CommandHandler = Callable[[CommandContext], CommandResult]
@@ -348,13 +352,17 @@ class _Gate:
 
     The reader sets ``busy`` when it queues a goal or command and the loop
     clears it once that work (and every refusal that raced its end) is written.
-    ``left``: the frontend is gone.
+    ``turn``: what occupies it is a turn of the agent, so ``run_live`` may serve
+    some commands beside it. ``left``: the frontend is gone.
     """
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.busy = False
+        self.turn = False
         self.left = False
+        # Starts a command on the side lane; False when it is not one for a running turn.
+        self.run_live: Callable[[_Command], bool] | None = None
 
 
 def _read_multi(
@@ -461,6 +469,7 @@ def _queue_turn(session: EventSession, goal_queue: queue.Queue, gate: _Gate, ite
     """Hand the loop a turn of the agent; the caller holds ``gate.lock``."""
     if not gate.busy:
         session.expect_turn()
+        gate.turn = True
     gate.busy = True
     goal_queue.put(item)
 
@@ -469,6 +478,7 @@ def _take_turn(session: EventSession, gate: _Gate) -> None:
     """The loop starts a turn of the person: a stop from now on is for it, and so is a frontend that has gone."""
     with gate.lock:
         session.expect_turn()
+        gate.turn = True
         if gate.left:
             session.abandon_turn()
 
@@ -550,6 +560,8 @@ def _queue_command(
                                             "В очереди: это произойдёт перед следующим запросом к модели.",
                                             {"queued": True}))
             return
+        if gate.turn and gate.run_live is not None and gate.run_live(_Command(name, args)):
+            return
         if gate.busy:
             session.emit(
                 _rejected(
@@ -563,6 +575,26 @@ def _queue_command(
             return
         gate.busy = True
         goal_queue.put(_Command(name, args))
+
+
+def _live_runner(
+    context: CommandContext, commands: dict[str, CommandHandler], lane: LiveLane
+) -> Callable[[_Command], bool]:
+    """What serves a command beside a running turn: its dialogs and its ``command_result`` join the turn's stream."""
+
+    def run(command: _Command) -> bool:
+        handler = commands.get(command.name)
+        if handler is None or command.name not in LIVE_COMMANDS:
+            return False
+
+        def job() -> None:
+            result = _guarded(handler, replace(context, args=command.args, live=True))
+            context.session.emit(CommandResultEvent(command.name, result.ok, result.message, result.effects))
+
+        lane.submit(job)
+        return True
+
+    return run
 
 
 def _run_command(
@@ -682,10 +714,12 @@ def _queue_wake(goal_queue: queue.Queue, gate: _Gate) -> None:
         goal_queue.put(_WAKE)
 
 
-def _run_wake(session: EventSession, out_stream) -> None:
+def _run_wake(session: EventSession, gate: _Gate, out_stream) -> None:
     """Run ``agent.wake`` as a turn; nothing at all when the news was already told."""
     if not session.agent.wake_due():
         return
+    with gate.lock:
+        gate.turn = True
     # The `job_finished` that caused the wake-up comes before the turn it opens.
     for event in session.drain_events():
         out_stream.write(json.dumps(event.to_dict()) + "\n")
@@ -745,6 +779,7 @@ def _serve_items(
     out_stream,
     goal_queue: queue.Queue,
     gate: _Gate,
+    lane: LiveLane,
     *,
     wake: bool,
 ) -> None:
@@ -765,7 +800,7 @@ def _serve_items(
             _run_resume(session, out_stream)
         elif item is _WAKE:
             if not gate.left:
-                _run_wake(session, out_stream)
+                _run_wake(session, gate, out_stream)
         elif isinstance(item, _Command) and item.name in TURN_COMMANDS:
             _take_turn(session, gate)
             _run_turn_command(session, item, out_stream)
@@ -784,6 +819,7 @@ def _serve_items(
         if follow_up is not None and not gate.left:
             name, question = follow_up
             _run_turn_command(session, _Command(name, [question]), out_stream)
+        _finish_live(session, gate, lane, out_stream)
         with gate.lock:
             # Refusals emitted while this item ran may have missed its
             # stream; flush them before the gate reopens.
@@ -795,6 +831,24 @@ def _serve_items(
                 goal_queue.put(_WAKE)
             else:
                 gate.busy = False
+
+
+def _finish_live(session: EventSession, gate: _Gate, lane: LiveLane, out_stream) -> None:
+    """Let the commands served beside the turn end (a picker may still be open), then keep what they changed.
+
+    Returns with the gate closed to new ones, so nothing runs beside a command between turns, which may
+    replace the agent.
+    """
+    while True:
+        with gate.lock:
+            if gate.left or not lane.busy:
+                gate.turn = False
+                break
+        event = session.next_event(_IDLE_POLL_SECONDS)
+        if event is not None:
+            _write_event(event, out_stream)
+    # A model picked after the turn's last request: the next turn starts on it.
+    model_switch.apply_pending(session.agent)
 
 
 def serve_session_multi(
@@ -829,7 +883,8 @@ def serve_session_multi(
 
     A ``{"type": "command", ...}`` line runs the matching entry of ``commands``
     in this same process between turns (its dialogs are ordinary input
-    requests) and ends with a ``command_result`` event.
+    requests) and ends with a ``command_result`` event. The ones in
+    ``LIVE_COMMANDS`` run during a turn too, on a thread of their own.
 
     ``serve_session`` (single turn) is untouched, so every pre-existing stdio
     frontend keeps its exact behavior.
@@ -866,6 +921,8 @@ def serve_session_multi(
     preload_sdks_in_background()
 
     context = CommandContext(session, ui, rebuild, routed_role)
+    lane = LiveLane()
+    gate.run_live = _live_runner(context, commands or {}, lane)
     reader = threading.Thread(
         target=_read_multi,
         args=(session, in_reader, goal_queue, gate),
@@ -875,7 +932,7 @@ def serve_session_multi(
 
     try:
         with _leaving_on_signals(lambda: _leave(session, goal_queue, gate)):
-            _serve_items(context, commands or {}, out_stream, goal_queue, gate, wake=wake)
+            _serve_items(context, commands or {}, out_stream, goal_queue, gate, lane, wake=wake)
     finally:
         # The turn is over, unless the frontend broke off and there is nowhere to write to.
         session.abandon_turn()

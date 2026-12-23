@@ -720,6 +720,9 @@ def call_native_action_model(
                 # once, and the same turn is asked again without it.
                 _TEMPERATURE_UNSUPPORTED.add((self.config.provider, model))
                 continue
+            if self._state.carried_to_model and refuses_wire(error):
+                # Most likely the history of the model before this one; the run opens a new conversation first.
+                raise
             # Once per run: two APIs that both half work must not be swapped back and forth.
             if refuses_wire(error) and not self._state.wire_reprobed and attempt < self.config.max_retries:
                 self._state.wire_reprobed = True
