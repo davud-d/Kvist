@@ -18,6 +18,7 @@ from pathlib import Path
 from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, start_approval_reminder
 from kernel.sandbox.terminal_rules import approval_line, is_chain
 from kernel.protocol.frontend_protocol import PURPOSE_BESTOF_DECISION, ErrorEvent, FrontendChannel, InputResponse
+from kernel.protocol.unified_diff import OVERWRITE_INTRO
 from kernel.sandbox.redaction import shown_text
 
 
@@ -116,8 +117,8 @@ class EventApprovalGate:
         subject = None
         if "overwrite" in title.lower() and "\n\n" in body:
             parts = body.split("\n\n", 1)
-            if parts[0].startswith("The agent wants to overwrite "):
-                path = parts[0].split("overwrite ", 1)[1].rstrip(":")
+            if parts[0].startswith(OVERWRITE_INTRO):
+                path = parts[0].removeprefix(OVERWRITE_INTRO).rstrip(":")
                 diff = parts[1] if len(parts) > 1 else ""
                 subject = {"kind": "overwrite", "path": shown_text(path), "diff": shown_text(diff)}
         response = self._channel.request(

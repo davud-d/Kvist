@@ -630,8 +630,9 @@ class MemoryStore:
                     "active" if confirmed_again else twin["status"],
                     "" if confirmed_again else twin["status_reason"], record_id))
         if stronger and trust == PERSON:
-            # The person confirmed what their question showed: an agent's earlier topic was not in it.
-            db.execute("UPDATE records SET topic = ? WHERE id = ?", (record.topic, record_id))
+            # The person confirmed what their question showed: an agent's earlier topic and files were not in it.
+            db.execute("UPDATE records SET topic = ?, files = ? WHERE id = ?",
+                       (record.topic, json.dumps(record.files), record_id))
         self._add_sources(db, record_id, record.sources or [Source(origin=actor)])
         _history(db, record_id, actor, "merged", f"the same content again ({trust})"
                  + ("; active again" if confirmed_again else ""))

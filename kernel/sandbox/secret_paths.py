@@ -252,6 +252,8 @@ def _add_unreached_closed(
         listed = load_ignore_list(workspace).paths
     except IgnoreFileError as error:
         raise UnsafeSecretPathError(str(error)) from error
+    # Sets, because both the list and what the walk found can hold thousands of paths.
+    files, folders = set(secret_files), set(secret_dirs)
     for rel in listed:
         path = workspace / rel
         try:
@@ -260,10 +262,11 @@ def _add_unreached_closed(
             continue
         if stat.S_ISLNK(info.st_mode):
             continue
-        if path in secret_files or any(_is_relative_to(path, folder) for folder in secret_dirs):
+        if path in files or not folders.isdisjoint((path, *path.parents)):
             continue
         if stat.S_ISDIR(info.st_mode):
             secret_dirs.append(path)
+            folders.add(path)
         elif stat.S_ISREG(info.st_mode):
             secret_files.append(path)
 

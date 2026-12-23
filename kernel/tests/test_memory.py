@@ -1140,3 +1140,31 @@ def test_confirming_an_inferred_record_stores_only_the_topic_the_person_saw(agen
 
     record = result["data"]["record"]
     assert record["trust"] == "person" and record["topic"] == stored
+
+
+@pytest.mark.parametrize("language, topic, about", [
+    ("en", "", "Files: deploy.py, docs/run.md"),
+    ("ru", "deploy", "Тема: deploy\nФайлы: deploy.py, docs/run.md"),
+])
+def test_the_question_names_the_files_the_record_is_tied_to(agent_factory, language, topic, about):
+    agent = _agent(agent_factory, answer=False)
+    agent._state.response_language = language
+
+    _tool(agent, op="remember", content="Deploys go out on Fridays", kind="decision", basis="person", topic=topic,
+          files=["deploy.py", "docs/run.md"])
+
+    assert agent._ui._ui.asked == [f"{about}\n\nDeploys go out on Fridays"]
+
+
+@pytest.mark.parametrize("confirmed_files", [[], ["Makefile"]])
+def test_confirming_an_inferred_record_stores_only_the_files_the_person_saw(agent_factory, confirmed_files):
+    agent = _agent(agent_factory, answer=True)
+    for name in ("never-shown.py", "Makefile"):
+        (agent.executor.workspace / name).write_text("x", encoding="utf-8")
+    record = {"op": "remember", "content": "The build uses make", "kind": "decision"}
+    assert _tool(agent, **record, basis="inferred", files=["never-shown.py"])["ok"]
+
+    result = _tool(agent, **record, basis="person", files=confirmed_files)
+
+    assert result["data"]["record"]["trust"] == "person"
+    assert result["data"]["record"]["files"] == confirmed_files

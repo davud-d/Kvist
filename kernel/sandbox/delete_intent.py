@@ -6,6 +6,9 @@ once deleted, so the agent may delete it only when the person's latest message a
 a deletion and says nothing against one. Any negated form ("не удаляй", "don't delete",
 "өчүрбө") anywhere in the message means no: a message that both asks and forbids is
 ambiguous, and an irreversible step waits until the person says it plainly.
+
+A paused and resumed task holds several messages. The newest one that asks for a deletion or
+forbids one decides; the rest ("yes, go on") say nothing of it, so the earlier request stands.
 """
 from __future__ import annotations
 
@@ -32,13 +35,37 @@ _NEGATED = (
     # Kyrgyz negative imperative and "not allowed": өчүрбө, өчүрбөгүлө, жок кылба, өчүрүүгө болбойт.
     re.compile(r"(?<!\w)(?:өчүрб\w*|жок\s+кылб\w*)", re.IGNORECASE),
     re.compile(rf"(?<!\w){_KY_DELETE}\s+(?:болбойт|керек\s+эмес)(?!\w)", re.IGNORECASE),
+    # "удалять не надо", "удалять пока нельзя"; not "удали что не нужно".
+    re.compile(
+        r"(?<!\w)(?:удалять|удаление|стирать|сносить)(?:\s+\w+)?\s+(?:не\s+(?:надо|нужно|стоит|следует|будем)|нельзя)(?!\w)",
+        re.IGNORECASE,
+    ),
+    # "archive them instead of deleting", "без удаления", "no more deletions", "delete nothing".
+    re.compile(
+        rf"(?<!\w)(?:(?:instead\s+of|without|вместо|без)\s+(?:{_EN_DELETE}|{_RU_DELETE})|no\s+(?:more\s+)?delet(?:ing|ions?)"
+        r"|delete\s+nothing)(?!\w)",
+        re.IGNORECASE,
+    ),
 )
+
+# Between the messages of one task, and before an answer to the agent's question (``shell_mode.task_words``).
+MESSAGE_BREAK = "\n\n[Later the person wrote:]\n"
+ANSWER_MARK = "The person answered a question the agent asked: "
 
 
 def asks_to_delete(text: str | None) -> bool:
-    """True when ``text`` asks for a deletion and nothing in it forbids one."""
-    if not text:
-        return False
-    if any(pattern.search(text) for pattern in _NEGATED):
-        return False
-    return _ASK.search(text) is not None
+    """True when the newest message of ``text`` that speaks of a deletion asks for it and forbids none."""
+    # A phone types "don’t" with a typographic apostrophe.
+    for message in reversed((text or "").replace("’", "'").split(MESSAGE_BREAK)):
+        if any(pattern.search(message) for pattern in _NEGATED):
+            return False
+        # An answer can only forbid: what it agreed to is the agent's text.
+        if _ASK.search(message) and not message.startswith(ANSWER_MARK):
+            return True
+    return False
+
+
+def names_file(text: str | None, name: str) -> bool:
+    """True when a message of ``text`` that is not an answer to the agent's question names the file ``name``."""
+    return any(name.casefold() in message.casefold() for message in (text or "").split(MESSAGE_BREAK)
+               if not message.startswith(ANSWER_MARK))

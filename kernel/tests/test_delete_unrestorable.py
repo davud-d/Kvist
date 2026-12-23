@@ -14,6 +14,7 @@ from kernel.sandbox.executor import ExecutorError, SafeExecutor
     "удали dump.rdb", "сотри этот файл", "снеси базу, она не нужна", "Удалите старый бэкап",
     "delete the old backup", "please remove cache.db", "just nuke it", "get rid of the .pyc files",
     "clear out the uploads folder", "wipe the scratch db",
+    "удали всё, что не нужно", "удали файлы, которые не нужны", "delete build, keep src",
     "dump.rdb файлын өчүр", "эски файлдарды өчүрүп сал", "бул файлды жок кыл",
 ])
 def test_a_request_to_delete_is_recognised(text):
@@ -23,6 +24,8 @@ def test_a_request_to_delete_is_recognised(text):
 @pytest.mark.parametrize("text", [
     "не удаляй dump.rdb", "удали build, но не удаляй src", "нельзя стирать логи", "не надо ничего сносить",
     "don't delete the backup", "do not remove it", "delete build but never delete src", "no need to remove anything",
+    "don’t delete it", "archive them instead of deleting", "tidy up without deleting anything", "удалять пока не надо",
+    "почисти без удаления файлов",
     "файлды өчүрбө", "эч нерсени өчүрбөгүлө", "бул файлды жок кылба", "аны өчүрүү болбойт",
 ])
 def test_any_negation_means_no(text):

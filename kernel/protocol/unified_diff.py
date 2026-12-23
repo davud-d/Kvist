@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
+# How ``_confirm_overwrite`` opens its body: the only approval whose body is a diff.
+OVERWRITE_INTRO = "The agent wants to overwrite "
 
 # Stands for the core's "\\ patch truncated" line, so a cut change never reads as a whole one.
 CUT_ROW = "[patch truncated: the rest is not shown / остальное не показано]"
@@ -105,7 +107,8 @@ def confirmation_renderable(body: str, columns: int, fit: bool = True):
     """Rich renderable for an approval body: the diff as removed/added columns, else plain text.
 
     ``body`` is "<intro>\\n\\n<unified diff>" as built by ``_confirm_overwrite``;
-    a body without hunks is shown as it is. ``fit`` cuts the diff to the window's height.
+    any other body is shown as it is, because a file to be deleted may itself hold a line that
+    looks like a hunk header. ``fit`` cuts the diff to the window's height.
     """
     from rich.console import Group
     from rich.text import Text
@@ -113,7 +116,7 @@ def confirmation_renderable(body: str, columns: int, fit: bool = True):
     from kernel.sandbox.redaction import sanitize_display_text
 
     intro, _, diff = body.partition("\n\n")
-    rows = parse_unified_diff(diff)
+    rows = parse_unified_diff(diff) if intro.startswith(OVERWRITE_INTRO) else []
     if not rows:
         return Text(sanitize_display_text(body))
 

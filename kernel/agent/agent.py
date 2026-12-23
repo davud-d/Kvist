@@ -54,7 +54,7 @@ from kernel.session.agent_logging import (
 )
 from kernel.agent import chat_compaction, lite_mode, scheduled_report, trajectory
 from kernel.agent.scheduled_run import run_scheduled
-from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section, person_news
+from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_section, person_news, persons_request
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
 from kernel.memory.told import Heard, Listener, News
@@ -110,6 +110,7 @@ from kernel.agent.agent_web import (
     summarize_search_results,
 )
 from kernel.sandbox.auto_approval import workspace_facts
+from kernel.sandbox.delete_intent import ANSWER_MARK, MESSAGE_BREAK
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.executor import SafeExecutor
 from kernel.agent.helpers import HelperManager
@@ -120,6 +121,7 @@ from kernel.agent.shell_mode import (
     person_view,
     run_typed_command,
     shell_command,
+    task_words,
     without_shell_output,
 )
 from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
@@ -1292,8 +1294,16 @@ class LocalAgent:
         """
         words = self.person_source()
         if words and words != self.executor.person_request:
-            self.executor.person_request = words
+            if words.rpartition(MESSAGE_BREAK)[2].startswith(ANSWER_MARK):
+                self.executor.continue_request(words)
+            else:
+                self.executor.person_request = words
         return words
+
+    def renew_persons_words(self) -> None:
+        """Give the guards all that the person said for this task."""
+        if self.person_source is None:
+            self.executor.continue_request(task_words([self._state.user_goal, *self._state.task_updates]))
 
     def _record_run_turn(self, user_goal: str, result: str) -> None:
         self._add_to_session_history(
@@ -1411,6 +1421,7 @@ class LocalAgent:
             self._take_persons_words()
         self._state.mention_context = mentions.context(self, typed)
         self._state.attached += self._attached
+        self._state.user_goal = user_goal
         if instruction or images:
             self._state.message_id = end_session.next_message_id(self, from_person=True)
             if images:
@@ -1425,6 +1436,8 @@ class LocalAgent:
             self._state.paused_by_user = False
             self._save_checkpoint(user_goal, start_step - 1)
         self._state.paused_by_user = False
+        # The guards still hold the words of the last turn, which may be another session's; a new process holds none.
+        self.renew_persons_words()
 
         # Environment facts are recomputed for the current machine rather than
         # restored: run() sets them, resume() must too or the prompt shows blanks.
@@ -1454,6 +1467,13 @@ class LocalAgent:
         # effect: start NEW from step 1 rather than reviving the superseded run.
         if resumed_phase == "starting":
             start_step = 1
+        # A helper shares the main agent's gate, and what that one was allowed ahead is not the helper's to drop.
+        if self.auto_approval and not self.is_helper:
+            # What was allowed ahead was chosen for the words before the pause, or for another session's task.
+            self.executor.approvals.preapprove(
+                persons_request(self), workspace_facts(self.executor.workspace), self.skills.preapprovable(),
+                self.executor.workspace,
+            )
         result = self._run_loop(user_goal, start_step=start_step)
         self._record_run_turn(instruction or user_goal, result)
         return result

@@ -80,3 +80,11 @@ def test_the_approval_preview_fits_the_window_and_says_what_is_left_out():
     assert any("README.md" in row for row in rows[:5])
     assert any("Paragraph 0" in row for row in rows)
     assert any("more lines" in row for row in rows)
+
+
+def test_a_file_to_be_deleted_is_shown_whole_even_when_it_holds_a_patch():
+    text = "KEEP THIS NOTE\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\nLAST LINE"
+
+    out = _render(f"The agent wants to delete notes.md:\n\n{text}", 80)
+
+    assert [line for line in text.splitlines() if line not in out] == []

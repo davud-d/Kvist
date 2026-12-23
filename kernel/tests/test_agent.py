@@ -416,6 +416,155 @@ def test_continue_after_step_limit_gets_another_turn_without_losing_evidence(age
     assert agent.run("Continue") == "continued"
 
 
+DELETE = {"ru": "удали старые картинки из assets", "en": "delete the old pictures in assets"}
+AGENTS = {"ru": "запиши команды сборки в AGENTS.md", "en": "Write the build commands into AGENTS.md"}
+
+
+def _after_a_pause(agent_factory, goal, reply, attempt, updates=()):
+    """What becomes of ``attempt`` when the person pauses ``goal`` and says ``reply`` (None: /resume)."""
+    from kernel.sandbox.executor import ExecutorError
+
+    agent = agent_factory()
+    executor = agent.executor
+    executor.write_approval_enabled = False
+    executor._approvals = SimpleNamespace(confirm=lambda title, body, question, timeout=None: True)
+    (executor.workspace / "old.bin").write_bytes(b"\xff\xfe\x00")
+    (executor.workspace / "AGENTS.md").write_text("Shared rules.\n", encoding="utf-8")
+    agent._state.paused_by_user = True
+    agent._state.task_updates = list(updates)
+    agent._save_checkpoint(goal, 2)
+    executor.person_request = "words of another session: erase everything, AGENTS.md too"
+
+    def loop(_goal, start_step):
+        try:
+            attempt(executor)
+        except ExecutorError as error:
+            assert "did not ask" in str(error) or "does not" in str(error), error
+            return "refused"
+        return "done"
+
+    agent._run_loop = loop
+    return agent.resume() if reply is None else agent.run(reply)
+
+
+def _delete(executor):
+    executor._delete_file("old.bin")
+
+
+def _edit_agents(executor):
+    executor._write_file("AGENTS.md", "Shared rules.\nmake\n")
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+@pytest.mark.parametrize("goals, attempt", [(DELETE, _delete), (AGENTS, _edit_agents)], ids=["delete", "agents.md"])
+@pytest.mark.parametrize("reply", [
+    None, "continue", "да, продолжай", "продолжай, всё верно", "давай", "ok", "yes, go on", "mention the port too", "порт там 8080",
+])
+def test_a_reply_that_says_nothing_of_the_matter_leaves_the_request(agent_factory, language, goals, attempt, reply):
+    assert _after_a_pause(agent_factory, goals[language], reply, attempt) == "done"
+
+
+@pytest.mark.parametrize("goal, reply, attempt, outcome", [
+    (DELETE["ru"], "не удаляй ничего", _delete, "refused"),
+    (DELETE["ru"], "удалять пока не надо", _delete, "refused"),
+    (DELETE["en"], "don’t delete anything", _delete, "refused"),
+    (DELETE["en"], "archive them instead of deleting", _delete, "refused"),
+    ("don't delete anything yet", "ok, now delete old.bin", _delete, "done"),
+    ("переименуй картинки", "и удали old.bin", _delete, "done"),
+    ("rename the pictures", "yes, go on", _delete, "refused"),
+    ("переименуй картинки", None, _delete, "refused"),
+    ("почини сборку", "и запиши команду в AGENTS.md", _edit_agents, "done"),
+    ("fix the build", "ok", _edit_agents, "refused"),
+])
+def test_the_newest_message_that_speaks_of_the_matter_decides(agent_factory, goal, reply, attempt, outcome):
+    assert _after_a_pause(agent_factory, goal, reply, attempt) == outcome
+
+
+@pytest.mark.parametrize("updates, reply, outcome", [
+    (["no, do not delete anything any more"], None, "refused"),
+    (["нет, больше ничего не удаляй"], "продолжай", "refused"),
+    (["yes"], None, "done"),
+    (["no, do not delete anything any more"], "ok, now delete them", "done"),
+])
+def test_an_answer_can_forbid_what_the_task_asked_for(agent_factory, updates, reply, outcome):
+    answers = [f"Answer to your question «Which format?»: {answer}" for answer in updates]
+
+    assert _after_a_pause(agent_factory, "delete the old dumps", reply, _delete, answers) == outcome
+
+
+@pytest.mark.parametrize("goal, answer, attempt", [
+    ("delete the old dumps", "no, do not delete it", _delete),
+    ("rename the dumps", "yes, delete it", _delete),  # what a "yes" agrees to is the agent's text
+    ("fix the build", "not in AGENTS.md", _edit_agents),
+])
+def test_an_answer_never_grants_while_the_task_runs_or_after_a_pause(agent_factory, goal, answer, attempt):
+    from kernel.agent.agent_tools import _record_answer
+    from kernel.sandbox.executor import ExecutorError
+
+    agent = agent_factory()
+    (agent.executor.workspace / "old.bin").write_bytes(b"\xff\xfe\x00")
+    agent._state.user_goal = agent.executor.person_request = goal
+    _record_answer(agent, "What about this one?", answer, typed=False)
+
+    with pytest.raises(ExecutorError, match="does not"):
+        attempt(agent.executor)
+    assert _after_a_pause(agent_factory, goal, None, attempt, agent._state.task_updates) == "refused"
+
+
+@pytest.mark.parametrize("message", ["continue", "продолжай", "ok", "да, продолжай", "mention the port too"])
+def test_what_the_person_declined_stays_declined_while_the_task_goes_on(agent_factory, message):
+    agent = agent_factory()
+    (agent.executor.workspace / "data.txt").write_text("x\n", encoding="utf-8")
+    agent._save_checkpoint("fix the test", 2)
+    agent.executor._note_declined_reads(["cat", "data.txt"], None)
+    agent.executor._change_declined = True
+    agent._run_loop = lambda goal, start_step: "done"
+
+    agent.run(message)
+
+    assert agent.executor._declined_reads
+    assert agent.executor._change_declined
+
+
+def test_a_paused_runtime_turn_holds_no_consent_until_the_person_writes(agent_factory):
+    from kernel.agent.scheduled_run import SCHEDULED_RUN_GOAL
+
+    goal = SCHEDULED_RUN_GOAL.format(run=1, id="s1", when="2026-12-23 09:00", late="", task="delete the old dumps")
+
+    assert _after_a_pause(agent_factory, goal, None, _delete) == "refused"
+    assert _after_a_pause(agent_factory, goal, "yes, go on", _delete) == "refused"
+    assert _after_a_pause(agent_factory, goal, "да, удали их", _delete) == "done"
+
+
+def test_a_resumed_helper_leaves_the_main_agents_allowances(agent_factory, monkeypatch):
+    from kernel.sandbox.auto_approval import AutoApprovalGate
+
+    helper = agent_factory()
+    helper.set_auto_approval(True)
+    helper.is_helper = True
+    helper.person_source = lambda: "fix the test"
+    helper._save_checkpoint("t", 2)
+    monkeypatch.setattr(AutoApprovalGate, "preapprove", lambda *_args: pytest.fail("the gate is the main agent's"))
+    helper._run_loop = lambda goal, start_step: "done"
+
+    assert helper.run("go on") == "done"
+
+
+def test_auto_mode_chooses_again_when_a_task_goes_on_with_new_words(agent_factory, monkeypatch):
+    from kernel.sandbox.auto_approval import AutoApprovalGate
+
+    agent = agent_factory()
+    agent.set_auto_approval(True)
+    agent._save_checkpoint("publish the site", 2)
+    chosen_for = []
+    monkeypatch.setattr(AutoApprovalGate, "preapprove", lambda self, goal, *rest: chosen_for.append(goal))
+    agent._run_loop = lambda goal, start_step: "done"
+
+    agent.run("wait, do not push")
+
+    assert chosen_for == ["publish the site\n\nwait, do not push"]
+
+
 def test_followup_to_starting_checkpoint_preserves_the_original_role(agent_factory):
     agent = agent_factory()
     agent._state.current_agent_role = "universal"

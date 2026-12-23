@@ -14,6 +14,7 @@ from kernel.sandbox.executor import ExecutorError, SafeExecutor
 from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored, load_ignore_list
 from kernel.sandbox.scratchpad import Scratchpad
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets, secret_mask_digest
+from kernel.sandbox.terminal_types import HardDenyError
 from kernel.session.change_journal import build_diff_report
 from kernel.tests.conftest import AllowAllApprovals, requires_posix
 
@@ -285,6 +286,49 @@ def test_a_command_naming_a_closed_path_is_hard_denied(workspace):
     ):
         with pytest.raises(ExecutorError, match="closed to Kvist"):
             executor._run_shell(command)
+
+
+@pytest.mark.parametrize("command", [
+    ["push", "origin", "main:vault"], ["push", "origin", ":vault"], ["push", "origin", "+main:private/notes.txt"],
+    ["fetch", "origin", "main:vault"], ["pull", "origin", "main:vault"],
+])
+def test_a_branch_named_like_a_closed_path_is_not_that_path(workspace, command):
+    SafeExecutor(workspace)._terminal._validate_common_tokens(command, "git", work_dir=workspace)
+
+
+@pytest.mark.parametrize("command", [
+    ["show", "HEAD:vault/deep.txt"], ["show", ":vault/deep.txt"], ["diff", "HEAD:main.py", "HEAD:vault/deep.txt"],
+    # A tag can point at a file: the source of a refspec is a revision as anywhere else.
+    ["push", ".", "HEAD:vault/deep.txt:refs/tags/x"], ["fetch", ".", "HEAD:vault/deep.txt:refs/tags/x"],
+    ["push", "origin", "main:main", "vault/deep.txt"], ["log", "-L", "1,5:vault/deep.txt"],
+])
+def test_a_closed_file_named_by_its_revision_stays_closed(workspace, command):
+    with pytest.raises(HardDenyError, match="closed to Kvist"):
+        SafeExecutor(workspace)._terminal._validate_common_tokens(command, "git", work_dir=workspace)
+
+
+def test_a_long_list_is_not_folded_again_for_every_name(workspace, monkeypatch):
+    (workspace / "KVIST-IGNORE.md").write_text("".join(f"closed/{i}.txt\n" for i in range(1000)), encoding="utf-8")
+    assert is_ignored(workspace, "closed/7.txt")
+    folded = []
+    monkeypatch.setattr("kernel.sandbox.ignore_file.fold_path", lambda path: folded.append(path) or path.casefold())
+
+    assert is_ignored(workspace, "closed/8.txt") and not is_ignored(workspace, "main.py")
+
+    assert folded == ["closed/8.txt", "main.py"]
+
+
+def test_a_listed_path_in_a_dependency_folder_is_masked_once(workspace):
+    (workspace / "node_modules" / "own" / "deep").mkdir(parents=True)
+    (workspace / "node_modules" / "own" / "deep" / "a.txt").write_text("x\n", encoding="utf-8")
+    (workspace / "node_modules" / "b.txt").write_text("x\n", encoding="utf-8")
+    (workspace / "KVIST-IGNORE.md").write_text(
+        "node_modules/own\nnode_modules/own/deep\nnode_modules/own/deep/a.txt\nnode_modules/b.txt\n", encoding="utf-8")
+
+    files, dirs = enumerate_secret_targets(workspace)
+
+    assert dirs == [workspace / "node_modules" / "own"]
+    assert files == [workspace / "KVIST-IGNORE.md", workspace / "node_modules" / "b.txt"]
 
 
 def test_the_mask_covers_the_listed_files_folders_and_the_list(workspace):

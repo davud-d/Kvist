@@ -18,7 +18,7 @@ import os
 import posixpath
 import stat
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 IGNORE_FILE_NAME = "KVIST-IGNORE.md"
@@ -41,9 +41,15 @@ class IgnoreList:
 
     paths: tuple[str, ...]
     inodes: frozenset[tuple[int, int]]
+    # Folded once: every name in a patch is checked against the list, and folding a long one each time took
+    # longer than the patch itself.
+    _folded: frozenset[str] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_folded", frozenset(fold_path(path) for path in self.paths))
 
     def folded(self) -> frozenset[str]:
-        return frozenset(fold_path(path) for path in self.paths)
+        return self._folded
 
 
 def fold_path(path: str) -> str:

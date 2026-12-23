@@ -50,6 +50,8 @@ from kernel.sandbox.terminal_types import CommandNotAllowedError, ExecutableBind
 
 # ``-m`` alone or after argument-less ``git commit`` letters (``-am``): the message is the next argument.
 _GIT_MESSAGE_FLAG_RE = re.compile(r"-[aeqsvn]*m")
+# Their arguments are refspecs, ``<source>:<name of a branch or tag>``.
+_GIT_REFSPEC_SUBCOMMANDS = frozenset({"push", "fetch", "pull"})
 
 def _argument_path_fragments(token: str) -> set[str]:
     """Return direct and common attached option/response path candidates."""
@@ -525,12 +527,16 @@ class ArgumentValidationMixin:
                 "Hard security denial: credential-bearing command arguments are forbidden"
             )
         prose = _git_message_values(tokens) if executable == "git" else frozenset()
+        refspecs = executable == "git" and not _GIT_REFSPEC_SUBCOMMANDS.isdisjoint(tokens[:1])
         # A secret anywhere in the command is the reason given, before any path's question.
         for token_index, token in enumerate(tokens):
             if token_index not in prose:
                 self._check_secret_token(token)
                 if executable == "git" and ":" in token:
-                    self._check_closed_revision(token, work_dir or self.workspace)
+                    # What follows the last colon of a refspec names a branch, never a file. Its source is still
+                    # read as a revision: "HEAD:secret:refs/tags/x" would put a closed file under a tag.
+                    revision = token.rpartition(":")[0] if refspecs and not token.startswith("-") else token
+                    self._check_closed_revision(revision, work_dir or self.workspace)
         for token_index, token in enumerate(tokens):
             if "\x00" in token:
                 raise HardDenyError(

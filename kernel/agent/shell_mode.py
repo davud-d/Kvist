@@ -19,6 +19,7 @@ from typing import Any
 
 from kernel.protocol.action_result import build_action_result
 from kernel.protocol.protocol import Action, AgentCommand
+from kernel.sandbox.delete_intent import ANSWER_MARK, MESSAGE_BREAK
 from kernel.sandbox.process_tree import ProcessSupervisionError, run_supervised
 
 SHELL_PREFIX = "!"
@@ -207,7 +208,7 @@ def person_view(text: str) -> str:
     # First: a question is the model's text and may be framed like any of the marks below.
     answer = _ANSWER.match(text)
     if answer is not None:
-        return f"The person answered a question the agent asked: {text[answer.end():]}"
+        return f"{ANSWER_MARK}{text[answer.end():]}"
     text = without_shell_output(text)
     plugin = _PLUGIN.search(text)
     if plugin is not None:
@@ -221,6 +222,15 @@ def person_view(text: str) -> str:
     return text
 
 
+# A turn the runtime started: the background work that ended, a schedule that came due.
+_STARTED_BY_RUNTIME = re.compile(r"\A\(Runtime: .*\)\Z", re.DOTALL)
+
+
+def task_words(messages: list[str]) -> str:
+    """What the person said in the messages of one task, for the guards that read it as consent (``delete_intent``)."""
+    return MESSAGE_BREAK.join(person_view(text) for text in messages if not _STARTED_BY_RUNTIME.match(text))
+
+
 # What ``person_view`` leaves where it cut, and a turn the runtime started with no message at all.
 _RUNTIME_NOTE = re.compile(r"\n\[(?:The person|What the attached images)[^\]]*\]|\A\(Runtime: .*\)\Z", re.DOTALL)
 # A calendar run (``scheduled_run``): nobody typed it, and what it is about stands at its end.
@@ -232,4 +242,4 @@ def typed_words(text: str) -> str:
     scheduled = _SCHEDULED.match(text)
     if scheduled is not None:
         return scheduled["task"]
-    return _RUNTIME_NOTE.sub("", person_view(text)).removeprefix("The person answered a question the agent asked: ")
+    return _RUNTIME_NOTE.sub("", person_view(text)).removeprefix(ANSWER_MARK)

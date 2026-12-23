@@ -159,7 +159,7 @@ def _remember(agent: Any, memory: MemoryService, args: dict[str, Any]) -> dict[s
     # person's own words, so only the person can say they are: never auto mode's classifier.
     if basis == "person" or kind == "preference":
         _confirm(agent, "remember", content, person_only=True, topic=str(args.get("topic") or ""),
-                 everywhere=args.get("scope") == "user")
+                 files=tuple(str(path) for path in args.get("files") or ()), everywhere=args.get("scope") == "user")
         actor, basis = "person", "person"
     sources = [Source(origin="agent", session=agent.current_session, run_id=str(getattr(agent, "_run_id", "") or ""))]
     sources += [Source(origin="agent", session=str(item["session"]), event_seq=int(item["seq"]))
@@ -178,7 +178,8 @@ def _forget(agent: Any, memory: MemoryService, record_id: str) -> dict[str, Any]
 
 
 def _confirm(
-    agent: Any, purpose: str, content: str, *, person_only: bool, topic: str = "", everywhere: bool = False
+    agent: Any, purpose: str, content: str, *, person_only: bool, topic: str = "", files: tuple[str, ...] = (),
+    everywhere: bool = False,
 ) -> None:
     """Ask the person, or auto mode's classifier unless ``person_only``; refuse when nobody can answer,
     since a guess would outlive this conversation."""
@@ -191,10 +192,11 @@ def _confirm(
         "forget": ("Забыть эту запись навсегда?", "Forget this record for good?"),
     }
     title, body = titles[purpose][0 if ru else 1], redact_text(content)
-    # The topic is stored and printed in later prompts, so it is part of what the person says yes to.
-    topic = " ".join(topic.split())
-    if topic:
-        body = f"{'Тема' if ru else 'Topic'}: {redact_text(topic)}\n\n{body}"
+    # The topic and the files are stored and printed in later prompts, so they are part of what the person says yes to.
+    labelled = (("Тема" if ru else "Topic", topic), ("Файлы" if ru else "Files", ", ".join(files)))
+    about = "\n".join(f"{label}: {redact_text(' '.join(text.split()))}" for label, text in labelled if text.strip())
+    if about:
+        body = f"{about}\n\n{body}"
     agent.control.awaiting_input(True)
     try:
         approved = bool(agent._ui.confirm(title, body)) if person_only else agent.confirm_action(title, body)
@@ -344,6 +346,7 @@ def _tasks(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
 def _record_answer(agent: Any, question: str, answer: str, *, typed: bool) -> None:
     """The person's words go on the user channel (task follow-ups), never only into tool output."""
     agent._state.task_updates.append(f"Answer to your question «{question}»: {answer}")
+    agent.renew_persons_words()
     if typed:
         # An option they picked is the model's wording: nothing on their page may rest on it.
         agent.hear(answer, before=question)
@@ -420,13 +423,6 @@ def auto_classifier(agent: Any) -> Classifier:
             raise ClassifierError(_format_llm_error(error, config.provider)) from None
         return safe_extract_completion_content(response, config.provider, model)
 
-    def request() -> str:
-        # What the person wrote: the rest of a request is anyone's text.
-        if agent.person_source is not None:
-            return agent.person_source()
-        state = agent._state
-        return "\n\n".join(person_view(text) for text in [state.user_goal, *state.task_updates])
-
     def background() -> Background:
         from kernel.context.system_context import workspace_instructions_context
 
@@ -438,7 +434,15 @@ def auto_classifier(agent: Any) -> Classifier:
             instructions, tuple(recent_steps(agent)), earlier_turns(agent), standing_preferences(agent), journal
         )
 
-    return Classifier(ask, request, background)
+    return Classifier(ask, lambda: persons_request(agent), background)
+
+
+def persons_request(agent: Any) -> str:
+    """What the person wrote for the current task: the rest of a request is anyone's text."""
+    if agent.person_source is not None:
+        return agent.person_source()
+    state = agent._state
+    return "\n\n".join(person_view(text) for text in [state.user_goal, *state.task_updates])
 
 
 def earlier_turns(agent: Any) -> str:

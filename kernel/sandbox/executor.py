@@ -69,7 +69,7 @@ from kernel.sandbox.secret_paths import (
     workspace_inode_names,
 )
 from kernel.sandbox.approvals import ApprovalGate, DenyApprovalGate, TerminalApprovalGate, nobody_answers, person_confirms
-from kernel.sandbox.delete_intent import asks_to_delete
+from kernel.sandbox.delete_intent import asks_to_delete, names_file
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.git_guard import GitGuard
 from kernel.sandbox.git_ownership import review_git_write, writes_git
@@ -568,6 +568,10 @@ class SafeExecutor:
         self._person_request = text
         self._declined_reads.clear()
         self._change_declined = False
+
+    def continue_request(self, text: str) -> None:
+        """What the person said for a task that goes on: what they declined in it stays declined."""
+        self._person_request = text
 
     def _note_declined_reads(self, command: list[str], cwd: str | None) -> None:
         """Remember the workspace files a declined command names, so another tool cannot read them instead.
@@ -1456,7 +1460,7 @@ class SafeExecutor:
         # AGENTS.md is read by every agent on the project, some maybe working right now: Kvist
         # changes it only when the person's own message names it, never to keep her notes.
         if target == self.workspace / SHARED_INSTRUCTIONS_FILE and \
-                SHARED_INSTRUCTIONS_FILE.casefold() not in (self.person_request or "").casefold():
+                not names_file(self.person_request, SHARED_INSTRUCTIONS_FILE):
             raise ExecutorError(
                 f"{SHARED_INSTRUCTIONS_FILE} is the project's shared file for every agent working on it, and the "
                 "person's message does not ask to change it, so it was left as it is. Notes and lessons go in "
