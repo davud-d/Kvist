@@ -24,6 +24,8 @@ from kernel.sandbox.auto_approval import Background, Classifier, ClassifierError
 from kernel.sandbox.redaction import redact_text, redact_value
 from kernel.agent.scheduler import ScheduleError
 from kernel.agent.shell_mode import person_view, typed_words
+from kernel.memory.recall import render
+from kernel.memory.retrieval import with_part
 from kernel.session.session_search import SessionSearchError, list_sessions, read_session, search_sessions
 from kernel.memory import MemoryPermissionError, MemoryService, MemoryStoreError, Source
 from kernel.memory.errors import MemoryForeignError, MemoryProviderError
@@ -474,8 +476,17 @@ def memory_prompt_section(agent: Any, said: list[str], shown_before: str = "") -
     """What memory adds to a request whose words are ``said``, less what ``shown_before``, its conversation, holds;
     empty when there is nothing to add, or when memory cannot be read."""
     words = "\n".join(typed_words(text) for text in said)
-    return _memory_block(agent, lambda memory: memory.prompt_block(
+    block = _memory_block(agent, lambda memory: memory.prompt_block(
         words, agent._count_tokens, getattr(agent, "current_session", ""), shown_before))
+    return with_part(block, _brought_up(agent, words, shown_before))
+
+
+def _brought_up(agent: Any, words: str, shown_before: str) -> str:
+    """Earlier turns that the message, or Kvist's answer before it, bring up; none for what the runtime started itself."""
+    recall = getattr(agent, "_recall", None)
+    if recall is None or not words.strip():
+        return ""
+    return render(recall.find(words, agent._last_finished_answer(), session=agent.current_session), shown_before)
 
 
 def person_news(agent: Any, conversation: str, *, corrections: bool = False) -> str:

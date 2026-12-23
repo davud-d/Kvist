@@ -44,6 +44,11 @@ Each record says who stated it: `person`, `observed` or `inferred`.
   agents (asks first, keeps only what they agree to). A rule for every project and an exception for this
   one stand side by side, and the exception wins here. The page grants no permission: pushing, deleting
   and access are still asked about. It lies beside `config.json` (`page.json`, `pages/`), not in the project.
+- Earlier turns of the project come back by themselves: when the words of a message, or of the agent's own last
+  answer, match an old conversation, up to three short lines stand beside the message, each saying which words
+  brought it up, whose they were, when it was and where to open it. The agent sees them, the screen does not show
+  them. The search runs on this computer without a model (index in `recall/` beside `config.json`); weak
+  matches bring up nothing. `/memory pause` stops it.
 - The agent can say "remember …" / "forget …"; forgetting asks the person first.
 - `/memory status|page|undo|meet|pause|resume|inspect|why|forget|remember|remember-global|process`.
   `pause` stops agent and skill writes and the listening for new lines, `processing off` everything that is

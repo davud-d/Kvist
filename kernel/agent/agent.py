@@ -58,6 +58,7 @@ from kernel.agent.agent_tools import earlier_turns, memory_model, memory_prompt_
 from kernel.agent.permission_journal import PermissionJournal
 from kernel.memory.auto import AutoProcessor
 from kernel.memory.told import Heard, Listener, News
+from kernel.memory.recall import Recall
 from kernel.context.context_meter import ContextLedger, begin_call, note_generated, note_pending
 from kernel.context.git_facts import GitFacts
 from kernel.agent.agent_model import call_action_model, call_model, call_model_streaming, _create_completion_with_reasoning_fallback, _create_json_completion, count_tokens, init_tiktoken_encoding, warm_token_encoding, _TOKEN_ENCODING_UNINITIALIZED, prefer_smart_model, safe_extract_completion_content, append_reasoning_delta, safe_extract_reasoning_delta, safe_extract_stream_delta, select_action_model_for_run, endpoint, served_nearby, trim_prompt_to_token_limit, trim_chat_messages_to_token_limit
@@ -357,6 +358,10 @@ class LocalAgent:
             AutoProcessor(executor.workspace, lambda: memory_model(self), lambda message: self._ui.debug_print(message))
             if self.config.memory_auto_processing and not self.is_helper
             else None
+        )
+        self._recall = (
+            Recall(executor.workspace, lambda message: self._ui.debug_print(message))
+            if self.config.memory_auto_processing and not self.is_helper else None
         )
         self._listener = Listener(
             executor.workspace, lambda: memory_model(self), self._tell_remembered,
@@ -1098,6 +1103,11 @@ class LocalAgent:
         history = getattr(self, "_session_history", None) or []
         return str(history[-1].get("result", "")) if history and isinstance(history[-1], dict) else ""
 
+    def _last_finished_answer(self) -> str:
+        """Kvist's own words before this message; not the runtime's notice of a turn that was stopped."""
+        history = self._session_history
+        return "" if history and history[-1].get("stopped_by_user") else self._last_answer()
+
     def _compact_after_turn(self) -> None:
         """A /compact the run ended before reaching is carried out now, so the next turn replays the smaller conversation."""
         from kernel.agent.compaction_command import compact_after_turn
@@ -1348,6 +1358,8 @@ class LocalAgent:
             self._tray.turn_started()
         if self._memory_auto is not None:
             self._memory_auto.turn_started()
+        if self._recall is not None:
+            self._recall.look(self.current_session)
 
     def prefetch_git_facts(self) -> None:
         """Read the next request's git facts while the person is still typing it."""

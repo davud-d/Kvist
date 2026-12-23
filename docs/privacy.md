@@ -25,6 +25,7 @@ from your files; Kvist says so at start.
 | `<project>/.kvist/` | sessions, the change journal, logs, memory about the project |
 | `~/.kvist/page.json`, `~/.kvist/pages/` | how you like to work: in every project, and a file for each project of its own. Each also keeps its last 20 changes, removed lines included, so that `/memory undo` can bring one back |
 | `~/.kvist/memory.db` | preferences you confirmed |
+| `~/.kvist/recall/` | an index of what you wrote and what Kvist answered, a file for each project, so that an earlier conversation comes back by itself. It is made on this computer without a model; a deleted session leaves it when the next message is written |
 | `~/.kvist/unheard.json` | a message or two that Kvist had no time to read for such words before it closed; the next start with the same provider reads and removes them, no other provider gets them |
 | `~/.kvist/config.json` | provider, keys, settings |
 | `~/.kvist/plugins/` | skills, MCP servers and the folders where they keep their own tokens |

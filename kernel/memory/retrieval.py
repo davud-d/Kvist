@@ -27,6 +27,7 @@ from kernel.memory.store import MemoryStore, Record
 from kernel.memory.text import topic_words
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text
 
+_OPEN, _CLOSE = "<WORKSPACE_MEMORY>\n", "\n</WORKSPACE_MEMORY>"
 MAX_PREFERENCES = 8
 RECENT_RECAPS = 1
 ON_TOPIC = 2
@@ -174,7 +175,14 @@ def render_block(lines: list[Line], picks: list[Pick], count_tokens: Callable[[s
     parts = [header + "\n".join(rows) for header, rows in (
         (_PERSON_HEADER, person), (_TAKEN_BACK_HEADER, [f"- {line_id} (taken back)" for line_id in sorted(taken_back)]),
         (_RECORDS_HEADER, known)) if rows]
-    return "<WORKSPACE_MEMORY>\n" + "\n".join(parts) + "\n</WORKSPACE_MEMORY>" if parts else ""
+    return _OPEN + "\n".join(parts) + _CLOSE if parts else ""
+
+
+def with_part(block: str, part: str) -> str:
+    """``block`` with one more part at its end; either may be empty."""
+    if not part:
+        return block
+    return block.removesuffix(_CLOSE) + "\n\n" + part + _CLOSE if block else _OPEN + part + _CLOSE
 
 
 def _person_lines(preferences: list[str], lines: list[Line], count_tokens: Callable[[str], int]) -> list[str]:
