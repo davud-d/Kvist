@@ -166,7 +166,7 @@ class EventSession:
 
     def submit(self, user_goal: str, routed_role: str | None = None, **beside: str) -> None:
         """Start a turn; ``beside`` is what came with the message (``typed``, ``attached`` of ``LocalAgent.run``)."""
-        self._start_worker(self._run, (user_goal, routed_role, beside))
+        self._start_worker(self._run, (user_goal, routed_role, beside), turn=True)
 
     def submit_call(self, target: Callable[[], object]) -> None:
         """Run ``target`` on the worker thread so its dialogs can stream.
@@ -179,7 +179,7 @@ class EventSession:
 
     def submit_resume(self) -> None:
         """Resume the active session's checkpoint instead of running a new goal."""
-        self._start_worker(self._run_resume, ())
+        self._start_worker(self._run_resume, (), turn=True)
 
     def replace_agent(self, agent) -> None:
         """Adopt a rebuilt agent (provider/model switch) for the next run.
@@ -207,17 +207,22 @@ class EventSession:
         """Queue an out-of-band event from any thread, in stream order."""
         self._channel.emit(event)
 
-    def _start_worker(self, target, args: tuple) -> None:
+    def _start_worker(self, target, args: tuple, *, turn: bool = False) -> None:
         if self.is_running():
             raise RuntimeError("A run is already active on this session.")
         self.result = None
         self.error = None
         done = threading.Event()
+        control = self._agent.control
+        if turn:
+            # The person sees a task from here on, and may stop it before the agent has begun it.
+            control.expect()
 
         def work() -> None:
             try:
                 target(*args)
             finally:
+                control.settle()
                 done.set()
                 # Without it ``events`` notices the end only at its next poll, 50 ms later.
                 self._channel.wake()
@@ -312,6 +317,10 @@ class EventSession:
 
     def close(self, timeout: float = 5.0) -> None:
         self._channel.close()
+        # First, as the worker may be waiting for just that: a message still being read is left for the next start.
+        stop_listening = getattr(self._agent, "stop_listening", None)
+        if stop_listening is not None:
+            stop_listening()
         worker = self._worker
         if worker is not None:
             worker.join(timeout=timeout)

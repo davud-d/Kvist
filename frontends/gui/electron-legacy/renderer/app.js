@@ -1660,6 +1660,7 @@ async function requestPause() {
 
 async function requestStopAll() {
   if (!running) return
+  const task = runStats.startedAt
   setActivity(TASK_STATE_TEXT.cancelling, { busy: true })
   try {
     await window.kvist.stopAll()
@@ -1668,7 +1669,7 @@ async function requestStopAll() {
   }
   // The core stops at its next safe point; a core that does not answer is
   // ended by process, which also ends what it owns (die-with-parent sandboxes).
-  window.setTimeout(() => { if (running) void window.kvist.stop() }, 15000)
+  window.setTimeout(() => { if (running && runStats.startedAt === task) void window.kvist.stop() }, 15000)
 }
 
 pauseButton.addEventListener("click", () => void requestPause())
@@ -2252,10 +2253,10 @@ window.kvist.onProcessError(({ message, idle }) => {
   setActivity("Kvist process failed", { error: true })
 })
 window.kvist.onExit(({ expected, code, idle }) => {
-  // One process = one run: a clean exit (code 0) is normal completion. Abnormal
-  // exits are surfaced separately via process-error, and an idle core ended its
-  // turn before: the one on screen may be the next.
-  if (expected || idle || code !== 0) return
+  // One process = one run: a clean exit (code 0) is normal completion, and one the app ended is over too. Other
+  // exits are surfaced separately via process-error, and an idle core ended its turn before: the one on screen may
+  // be the next.
+  if (idle || (!expected && code !== 0)) return
   endWithoutFinal()
 })
 

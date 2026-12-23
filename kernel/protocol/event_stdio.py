@@ -218,7 +218,8 @@ def serve_session(
         # Test doubles do not listen.
         finish_listening = getattr(session.agent, "finish_listening", None)
         if finish_listening is not None:
-            finish_listening()
+            # On the session's thread, so that each thing noted is told when it comes and not after the last one.
+            session.submit_call(finish_listening)
             _stream_events(session, out_stream)
     finally:
         session.close()

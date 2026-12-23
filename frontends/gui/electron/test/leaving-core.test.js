@@ -13,6 +13,7 @@ const folder = fs.mkdtempSync(path.join(os.tmpdir(), "kvist-leaving-"))
 const handlers = {}
 const sent = []
 const listeners = new Set()
+const appEvents = {}
 
 function send(channel, payload) {
   sent.push({ channel, payload })
@@ -42,7 +43,7 @@ class BrowserWindow {
 }
 
 const electron = {
-  app: { whenReady: () => Promise.resolve(), on() {}, quit() {}, getPath: () => folder, isPackaged: false },
+  app: { whenReady: () => Promise.resolve(), on: (name, handler) => { appEvents[name] = handler }, quit() {}, getPath: () => folder, isPackaged: false },
   BrowserWindow,
   Menu: { setApplicationMenu() {} },
   dialog: { showErrorBox: (_title, message) => { throw new Error(message) } },
@@ -88,6 +89,30 @@ for (const [name, payload] of [["kvist:new-session", undefined], ["kvist:start",
     assert.deepEqual(sent.filter(exited).map(({ payload: exit }) => [exit.idle, exit.code]), [[true, 0]])
   })
 }
+
+test("a stop that comes while a start still waits is for that start", { timeout: 20000 }, async () => {
+  await handlers["kvist:stop"]()
+  sent.length = 0
+  const starting = handlers["kvist:start"]({}, { goal: "hello" })
+  assert.deepEqual(handlers["kvist:stop-all"]({}), { ok: true })
+  await starting
+
+  // Nothing was launched, and the window is told that its task is over.
+  assert.deepEqual(sent.map(({ channel, payload }) => [channel, payload.idle]), [["kvist:exit", false]])
+})
+
+test("the app waits for its core before it quits", { timeout: 20000 }, async () => {
+  await handlers["kvist:stop"]()
+  await handlers["kvist:start"]({}, { goal: "hello" })
+  await happened(turnEnded)
+  let prevented = 0
+  const quit = new Promise((resolve) => { electron.app.quit = resolve })
+  appEvents["before-quit"]({ preventDefault: () => { prevented += 1 } })
+  await quit
+  appEvents["before-quit"]({ preventDefault: () => { prevented += 1 } })
+
+  assert.equal(prevented, 1)
+})
 
 test("a task that is still running refuses what cannot share the folder with it", { timeout: 20000 }, async () => {
   await handlers["kvist:stop"]()

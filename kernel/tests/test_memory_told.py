@@ -409,6 +409,17 @@ def test_a_process_that_is_told_to_go_does_not_wait_for_the_reading(tmp_path):
     assert len(json.loads(config_sibling("unheard.json")[0].read_text(encoding="utf-8"))["messages"]) == 1
 
 
+def test_a_message_that_comes_when_nobody_is_there_to_see_the_line_is_left_for_the_next_start(tmp_path):
+    model = _Model(_row())
+    listener, told, _debug = _listener(tmp_path, model)
+    listener.close()
+    listener.hear(Heard(MESSAGE, "chat-1"))
+
+    assert model.asked == [] and told == []
+    [row] = json.loads(config_sibling("unheard.json")[0].read_text(encoding="utf-8"))["messages"]
+    assert row["words"] == MESSAGE
+
+
 def test_a_reading_cut_off_by_the_end_is_left_and_not_kept_twice(tmp_path):
     asked, go = threading.Event(), threading.Event()
 

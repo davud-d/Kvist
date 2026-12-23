@@ -526,13 +526,16 @@
 
   async function stopTask() {
     if (!state.running) return
+    const task = state.startedAt
     try {
       await root.kvist.stopAll()
     } catch (error) {
       K.toast(error.message, { kind: "error" })
     }
-    // A task that ignores "stop all" is killed after a grace period.
-    root.setTimeout(() => { if (state.running) void root.kvist.stop().catch(() => {}) }, 15000)
+    // A task that ignores "stop all" is killed after a grace period; not the one started after it.
+    root.setTimeout(() => {
+      if (state.running && state.startedAt === task) void root.kvist.stop().catch(() => {})
+    }, 15000)
   }
 
   async function undoRemembered(item) {

@@ -192,8 +192,8 @@ def test_the_acquaintance_asks_and_keeps_in_the_real_classic_terminal(workspace,
     reply = {"lines": [{"kind": "rule", "text": "Ask first", "when": "", "quote": "ask me first", "messages": ["m1"]}]}
     monkeypatch.setattr(meet, "SOURCES", (source,))
     monkeypatch.setattr(agent_tools, "memory_model", lambda agent: ModelAccess("fake", lambda _: json.dumps(reply), len))
-    # Tick the only place, go down to "read", answer the question, then take everything that was found.
-    keys = iter(["enter", "down", "enter", *consent, "enter"])
+    # Tick the only place, go down to "read", answer the question, then go up to "all correct".
+    keys = iter(["enter", "down", "enter", *consent, "up", "enter"])
     monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(terminal_banner.TerminalBannerUI, "_read_menu_key", lambda self: next(keys))
     ui = terminal_banner.TerminalBannerUI(console=main.Console(file=io.StringIO(), force_terminal=True, width=100))

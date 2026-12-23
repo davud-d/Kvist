@@ -21,6 +21,7 @@ each line
 - "same_as": the id of a known line that says this already; nothing new is written then, only that it was said again.
 - "replaces": the id of a known line this one changes. when they take a line back and put nothing in its place, "text" is empty and "replaces" names the line.
 - an exception for this project alone ("в этом проекте комментарии по-английски") changes nothing elsewhere: it is a new line with "where": "project" and an empty "replaces". each known line says where it holds.
+- when they say that a line noted for every project was meant for this one only ("нет, это только здесь"), the line itself changes: its text again, "where": "project", and its id in "replaces".
 
 a message that sets out several rules gives several lines, every one of them; one sentence may hold two wishes, and then they share its quote.
 

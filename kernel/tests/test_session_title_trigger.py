@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 
 def _session_path(agent, name: str):
@@ -43,6 +45,39 @@ def test_second_turn_does_not_start_generation_again(agent_factory):
     assert len(calls) == 1
 
 
+def test_a_session_whose_core_went_before_its_name_came_is_named_by_the_next(agent_factory):
+    """The desktop app runs a core for each message and sends one off when the next message comes."""
+    first = agent_factory()
+    first._start_title_generation = lambda *_args: None
+    first._add_to_session_history("fix the login bug", "coder", "Fixed it.")
+
+    second = agent_factory()
+    second._load_session()
+    calls: list[tuple] = []
+    second._start_title_generation = lambda *args: calls.append(args)
+    second._add_to_session_history("now also the logout bug", "coder", "Fixed that too.")
+    second._add_to_session_history("thanks", "coder", "You are welcome.")
+
+    assert calls == [(second.current_session, "fix the login bug", "Fixed it.")]
+
+
+def test_a_core_that_ends_with_its_answer_waits_for_the_name_until_it_is_sent_off(agent_factory):
+    agent = agent_factory()
+    named = threading.Event()
+    agent._title_thread = threading.Thread(target=named.wait, args=(10,), daemon=True)
+    agent._title_thread.start()
+    threading.Timer(0.2, named.set).start()
+    agent.finish_listening()
+    assert named.is_set()
+
+    agent._title_thread = threading.Thread(target=threading.Event().wait, args=(10,), daemon=True)
+    agent._title_thread.start()
+    started = time.monotonic()
+    threading.Timer(0.05, agent.stop_listening).start()
+    agent.finish_listening()
+    assert time.monotonic() - started < 5
+
+
 def test_stopped_turn_does_not_start_generation(agent_factory):
     agent = agent_factory()
     calls: list[tuple] = []
@@ -78,9 +113,10 @@ def test_store_session_title_never_overwrites_a_manual_title(agent_factory):
     assert agent._session_title == "My custom title"
 
 
-def test_resuming_does_not_restart_the_initial_generation(agent_factory):
+def test_resuming_a_named_session_does_not_name_it_again(agent_factory):
     agent = agent_factory()
     agent._session_history = [{"goal": "earlier turn", "role": "coder", "result": "ok"}]
+    agent._session_title = "Earlier turn"
     calls: list[tuple] = []
     agent._start_title_generation = lambda *args: calls.append(args)
 

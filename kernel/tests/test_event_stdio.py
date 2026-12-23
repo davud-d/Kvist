@@ -147,6 +147,34 @@ def test_the_turn_is_over_before_the_core_waits_for_what_it_still_notes(agent_fa
     assert types[-3:] == ["message", "turn_end", "remembered"]
 
 
+def test_what_is_noted_after_the_turn_is_told_at_once_and_an_ended_input_ends_the_wait(agent_factory):
+    channel = FrontendChannel()
+    agent = agent_factory(stream=False)
+    agent._ui = EventStreamUI(channel)
+    told, gone = threading.Event(), threading.Event()
+
+    class Output(io.StringIO):
+        def write(self, text: str) -> int:
+            if '"remembered"' in text:
+                told.set()
+            return super().write(text)
+
+    def finish_listening() -> None:
+        agent._ui.print_remembered("w_1", "kept", "answer briefly", "briefly please", False, "noted: answer briefly", "")
+        assert told.wait(5) and gone.wait(5)
+
+    def silence():
+        told.wait(10)
+        yield from ()
+
+    agent.run = lambda *_args, **_kwargs: agent._ui.print_user_markdown("Hello!")
+    agent.finish_listening, agent.stop_listening = finish_listening, gone.set
+    session = EventSession(channel, agent)
+    event_stdio.serve_session(session, out_stream=Output(), in_reader=silence(), goal="hi")
+
+    assert session.error is None
+
+
 def test_launch_hello_reports_resumable_checkpoint(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_LLM_PROVIDER", "openai")
     from kernel.sandbox.executor import SafeExecutor

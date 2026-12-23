@@ -365,7 +365,9 @@ The cross-process, cross-language boundary. Rules:
   warnings) to **stderr**, so you can parse stdout line-by-line safely.
 - **Ordering:** stdout is strictly ordered. The first line is always `hello`; a run
   ends with a `final` (or `error`) event and `turn_end`, a chat reply with `turn_end`
-  alone. Only `remembered` and `session_title` can follow before the stream closes.
+  alone. What the core did beside the turn can follow before the stream closes:
+  `remembered`, `session_title` and the `usage` of their requests. By then the person
+  may have sent the next task, so none of it ends or belongs to that one.
 - **Blocking model:** the agent runs on a worker thread and blocks on each
   `input_request` until it sees a matching `input_response`. If you never answer, it
   waits; if the process/stream closes, pending confirmations **deny** (fail-closed).
@@ -755,7 +757,9 @@ kvist --workspace WS --frontend stdio --resume
 The stream is the ordinary §8 stream; if there is no checkpoint **in any
 session**, the core emits an `error` event ("No saved checkpoint to resume.")
 and ends the run. Otherwise the core activates the session that holds it, so
-the `hello` event's `session` may differ from the one you launched in.
+the `hello` event's `session` may differ from the one you launched in. Keep stdin
+open here too: an ended input means that nobody is there, so questions are answered
+"no", and a pause or a stop has no way in.
 
 ---
 
@@ -1118,7 +1122,8 @@ Skills (installable packages, see [SKILLS.md](SKILLS.md)) reach a frontend throu
 the additive events `skill`, `screen`, `helper`, `artifact` and `task_state` (§7). A
 frontend that ignores them keeps working.
 
-**Inbound control messages** (`--frontend stdio`, `stdio-multi`; one JSON object per line):
+**Inbound control messages** (`--frontend stdio`, `stdio-multi`; one JSON object per line). A `cancel` or `pause`
+sent right after the goal, before the core has begun it, is for that turn:
 
 | Message | Effect |
 |---|---|

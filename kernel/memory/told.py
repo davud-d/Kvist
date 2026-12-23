@@ -106,6 +106,10 @@ class Listener:
         if len(_WORD_RE.findall(heard.words)) < _MIN_WORDS or not listening():
             return
         with self._lock:
+            if self._closed:
+                # Nobody is there any more to see what it brings (the input ended at once): the next start reads it.
+                self._leave([(self._workspace, heard)])
+                return
             self._waiting.append((self._workspace, heard))
         if not later:
             self.begin()
@@ -122,14 +126,17 @@ class Listener:
             self._thread = threading.Thread(target=self._work, daemon=True, name="kvist-told")
             self._thread.start()
 
-    def finish(self) -> None:
-        """Wait a little for the reading going on: a process that lives for one message ends with its answer."""
+    def finish(self, *beside: threading.Thread) -> None:
+        """Wait a little for the reading going on: a process that lives for one message ends with its answer.
+
+        ``beside`` is other work the process does not outlive. Closed meanwhile (whoever comes next has the message
+        already), neither is waited for.
+        """
         with self._lock:
-            thread = self._thread
+            threads = [*beside, *([self._thread] if self._thread is not None else [])]
         deadline = time.monotonic() + _LAST_READING_SECONDS
-        # Closed meanwhile, the message is already left for whoever comes next.
-        while thread is not None and thread.is_alive() and not self._closed and time.monotonic() < deadline:
-            thread.join(_LOOK_AGAIN_SECONDS)
+        while any(thread.is_alive() for thread in threads) and not self._closed and time.monotonic() < deadline:
+            time.sleep(_LOOK_AGAIN_SECONDS)
 
     def close(self) -> None:
         """The process ends, or another agent takes over: whoever comes next reads what is still unread."""

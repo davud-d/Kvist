@@ -244,3 +244,26 @@ test("a dismissed core goes when its turn is over, not before", async () => {
   const [exit] = await once(runner, "exit")
   assert.equal(exit.expected, true)
 })
+
+test("a resumed task can be paused, stopped and answered", () => {
+  const child = fakeChild()
+  const runner = new KvistProcess({ workspace: "/tmp/project", command: "kvist", spawnImpl: () => child })
+  let stdin = ""
+  child.stdin.on("data", (chunk) => { stdin += chunk.toString("utf8") })
+  runner.resume()
+  assert.equal(child.stdin.writableEnded, false)
+
+  runner.control("pause")
+  assert.deepEqual(stdin.trim().split("\n").map((line) => JSON.parse(line)), [{ type: "pause" }])
+})
+
+test("a task the app leaves is paused, not left to go on with nobody watching", async () => {
+  const child = fakeChild()
+  const runner = new KvistProcess({ workspace: "/tmp/project", command: "kvist", spawnImpl: () => child })
+  let stdin = ""
+  child.stdin.on("data", (chunk) => { stdin += chunk.toString("utf8") })
+  runner.start("change the files")
+  await runner.stop()
+
+  assert.deepEqual(JSON.parse(stdin.trim().split("\n").at(-1)), { type: "pause" })
+})

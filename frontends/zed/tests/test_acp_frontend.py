@@ -36,6 +36,8 @@ from acp_frontend import (
     terminal_launch_argv,
 )
 
+from kernel.agent.task_control import TaskControl
+
 
 @pytest.fixture(autouse=True)
 def configured_provider(monkeypatch):
@@ -65,6 +67,7 @@ class FakeAgent:
         self.goals: list[str] = []
         self.beside: list[tuple[str | None, str]] = []
         self.cancelled = 0
+        self.control = TaskControl()
 
     def new_session(self):
         from kernel.session.session_store import SessionStore

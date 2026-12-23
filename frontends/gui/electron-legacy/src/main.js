@@ -603,9 +603,11 @@ app.whenReady().then(async () => {
   app.quit()
 })
 
-app.on("before-quit", () => {
-  if (runner) runner.failClosedPending()
-  void stopRunner()
+app.on("before-quit", (event) => {
+  if (!runner) return
+  // The timers that end a core which does not go by itself die with the app, so the app waits for it.
+  event.preventDefault()
+  void stopRunner().finally(() => app.quit())
 })
 
 app.on("window-all-closed", () => {

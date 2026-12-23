@@ -28,7 +28,7 @@ class _UI:
         self.notices: list[str] = []
 
     def choose_option(self, title, options, current_value="", help_text=""):
-        self.shown.append({"title": title, "options": options})
+        self.shown.append({"title": title, "options": options, "current": current_value})
         return self.choices.pop(0)
 
     def prompt_text(self, title, current_value="", help_text=""):
@@ -288,6 +288,15 @@ def test_a_stop_ends_the_reading_and_offers_what_was_found(workspace, agent):
 
     assert len(model.asked) == 2 and [line.text for line in Page(workspace).lines()] == [RULE]
     assert "чтение остановлено" in outcome and "Осталось сообщений: 2, разговоров: 2" in outcome
+
+
+def test_an_enter_meant_for_something_else_agrees_to_nothing(workspace, agent):
+    agent(one=[_turn(WISH)])
+    ui = _UI("p0", "read", "done")
+    _run(workspace, ui, _Model([_row("m1")]))
+    found = ui.shown[-1]
+
+    assert found["options"][0]["value"] == "all" and found["current"] == found["options"][1]["value"]
 
 
 def test_an_interrupt_from_the_keyboard_ends_the_reading_and_not_kvist(workspace, agent):

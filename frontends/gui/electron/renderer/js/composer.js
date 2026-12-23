@@ -8,6 +8,7 @@
 
   const MAX_IMAGES = 8
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+  const DOUBLE_CLICK_MS = 600
   const MAX_PROMPT_HEIGHT = 220
 
   const ROLES = [
@@ -245,6 +246,7 @@
 
     // --- state ------------------------------------------------------------------------------
     setRunning(running) {
+      if (running && !this.running) this.runningSince = Date.now()
       this.running = running
       this.updateSend()
       this.input.placeholder = this.placeholder()
@@ -302,7 +304,8 @@
     // --- submit ----------------------------------------------------------------------------
     submit() {
       if (this.running) {
-        this.host.onStop()
+        // The second click of a double one falls on the button that has just become "Stop".
+        if (Date.now() - this.runningSince > DOUBLE_CLICK_MS) this.host.onStop()
         return
       }
       const text = this.input.value.trim()

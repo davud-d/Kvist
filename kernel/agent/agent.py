@@ -574,7 +574,8 @@ class LocalAgent:
         if not is_conversation_turn(safe_entry, user_ids):
             return
         turns = conversation_turns(self._session_history, user_ids)
-        if len(turns) == 1:
+        if not self._session_title and self._title_requested_for != self.current_session:
+            # Not only at the first turn: a core that lives for one message may be sent off before it has the name.
             self._request_session_title(*turns[0])
         elif len(turns) % REVIEW_TURNS == 0:
             review = TitleReview(self._session_title, turns)
@@ -1049,8 +1050,8 @@ class LocalAgent:
             self._listener.begin()
 
     def finish_listening(self) -> None:
-        """Before a process that lives for one message ends: what it notes is still to be told."""
-        self._listener.finish()
+        """Before a process that lives for one message ends: what it notes, and what the session is called, is still to be told."""
+        self._listener.finish(*[thread for thread in [self._title_thread] if thread is not None])
 
     def _talks_with_the_person(self) -> bool:
         """Whether there is somebody to listen to, who sees what is noted: the cloud's pages do not show it yet."""
@@ -1675,6 +1676,9 @@ class LocalAgent:
         if self.config.lite_mode:
             # One prompt serves every request there; only a ban on changes needs its own role.
             return RoleRouteResult(role="reader" if has_no_write_marker(user_goal) else "universal", source="direct")
+        if self.control.interrupted():
+            # Stopped before it began: no model is asked for a turn that will not run.
+            return RoleRouteResult(role=route_role(user_goal), source="keyword_fallback")
         context = f"workspace: {current_workspace_context(self.executor.workspace)}"
         turns = earlier_turns(self)
         if turns:
@@ -1716,6 +1720,12 @@ class LocalAgent:
             self._chat_history[0] = {"role": "system", "content": system_prompt}
 
         use_tag = end_session.available(self, "chat")
+
+        if self.control.interrupted():
+            # Stopped before it began: no model is asked, and the next message tells what this one was.
+            self._state.outside_chat = True
+            self._chat_answer_chunks = []
+            raise ChatRequestCancelled
 
         # Snapshot before the turn mutates history: a cancelled or failed turn
         # must not leave a user message that no answer ever replies to.

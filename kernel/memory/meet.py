@@ -346,7 +346,8 @@ class _Meeting:
     def _agree(self, found: list[_Proposed]) -> list[_Proposed]:
         """The lines the person agreed to; a refused one is remembered as refused at once."""
         lines = sorted(found, key=lambda line: (len(line.conversations()), line.said_at), reverse=True)
-        current = "all"
+        # Not on "all": the list comes up by itself after the reading, maybe under an Enter meant for something else.
+        current = lines[0].key
         notice = ""
         while lines:
             title = self._pick(f"Вот что я поняла о том, как ты работаешь ({len(lines)})",

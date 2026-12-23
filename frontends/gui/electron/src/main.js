@@ -284,7 +284,30 @@ function launchRunner(launch) {
   return { ok: true }
 }
 
+// Starts that wait for the folder's check or for the core before them; a stop or a pause that comes meanwhile is for them.
+const starting = new Set()
+
+async function startRunner(payload, launch) {
+  const start = { stopped: false }
+  starting.add(start)
+  try {
+    await requireIdle()
+    workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+  } finally {
+    starting.delete(start)
+  }
+  if (!start.stopped) return launchRunner(launch)
+  // The window hears of it as it does of a core that went without an answer.
+  send("kvist:exit", { code: 0, signal: null, expected: true, idle: false })
+  return { ok: true }
+}
+
 function control(type, extra) {
+  if (starting.size && (type === "cancel" || type === "pause")) {
+    for (const start of starting) start.stopped = true
+    return { ok: true }
+  }
   if (!runner) return { ok: false }
   runner.control(type, extra)
   return { ok: true }
@@ -374,24 +397,12 @@ function registerRunIpc() {
       letLeave(active)
     })
   })
-  ipcMain.handle("kvist:start", async (_event, payload) => {
-    await requireIdle()
-    workspace = rememberWorkspace(payload?.workspace || workspace)
-    await stateGate.ensure(workspace)
-    return launchRunner((active) => active.start(payload?.goal || "", payload?.options || {}))
-  })
-  ipcMain.handle("kvist:resume", async (_event, payload) => {
-    await requireIdle()
-    workspace = rememberWorkspace(payload?.workspace || workspace)
-    await stateGate.ensure(workspace)
-    return launchRunner((active) => active.resume(payload?.options || {}))
-  })
-  ipcMain.handle("kvist:command", async (_event, payload) => {
-    await requireIdle()
-    workspace = rememberWorkspace(payload?.workspace || workspace)
-    await stateGate.ensure(workspace)
-    return launchRunner((active) => active.runTurnCommand(payload?.name, payload?.args, payload?.options || {}))
-  })
+  ipcMain.handle("kvist:start", (_event, payload) =>
+    startRunner(payload, (active) => active.start(payload?.goal || "", payload?.options || {})))
+  ipcMain.handle("kvist:resume", (_event, payload) =>
+    startRunner(payload, (active) => active.resume(payload?.options || {})))
+  ipcMain.handle("kvist:command", (_event, payload) =>
+    startRunner(payload, (active) => active.runTurnCommand(payload?.name, payload?.args, payload?.options || {})))
   ipcMain.handle("kvist:foreign-state-answer", (_event, payload) => {
     const answer = payload?.answer === "trust" || payload?.answer === "set-aside" ? payload.answer : null
     stateAnswers.get(String(payload?.workspace || ""))?.(answer)
@@ -599,9 +610,11 @@ app.whenReady().then(async () => {
   app.quit()
 })
 
-app.on("before-quit", () => {
-  if (runner) runner.failClosedPending()
-  void stopRunner()
+app.on("before-quit", (event) => {
+  if (!runner) return
+  // The timers that end a core which does not go by itself die with the app, so the app waits for it.
+  event.preventDefault()
+  void stopRunner().finally(() => app.quit())
 })
 
 app.on("window-all-closed", () => {

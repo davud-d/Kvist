@@ -59,6 +59,8 @@ class TaskControl:
         self._reason = ""
         self._pause = threading.Event()
         self._cancel = threading.Event()
+        # The state before a turn that was handed over and has not begun yet; None when there is no such turn.
+        self._before_turn: str | None = None
         self._children: list[TaskControl] = []
         self.history: list[StateChange] = []
         self.listeners: list[Callable[[str, str], None]] = []
@@ -112,13 +114,37 @@ class TaskControl:
             child.request_cancel("parent")
         return True
 
+    # --- a turn on its way to the loop -------------------------------------
+
+    def expect(self) -> None:
+        """A turn was handed over and begins in a moment: a stop or a pause from now on is meant for it."""
+        with self._lock:
+            self._before_turn = self._state
+            self._clear()
+            # Said to nobody: the turn itself announces that it runs.
+            self._state = RUNNING
+
+    def settle(self) -> None:
+        """The turn that was expected is over; one that never began leaves everything as it was."""
+        with self._lock:
+            if self._before_turn is not None:
+                self._clear()
+                self._state, self._before_turn = self._before_turn, None
+
+    def _clear(self) -> None:
+        self._pause.clear()
+        self._cancel.clear()
+        self.interrupt.clear()
+
     # --- transitions made by the loop -------------------------------------
 
     def begin(self, resumed: bool = False) -> None:
         with self._lock:
-            self._pause.clear()
-            self._cancel.clear()
-            self.interrupt.clear()
+            expected, self._before_turn = self._before_turn is not None, None
+            if expected and self.interrupt.is_set():
+                # Stopped on its way here: it ends at its first safe point.
+                return
+            self._clear()
             self._set(RESUMING if resumed else RUNNING, "")
 
     def running(self) -> None:

@@ -138,8 +138,8 @@ class KvistProcess extends EventEmitter {
       this.emit("exit", { code, signal, expected: this.stopping || this.dismissed })
     })
 
-    if (resume) child.stdin.end()
-    else child.stdin.write(goal + "\n")
+    // A resumed task has no goal line; its input stays open all the same, for answers, a pause and a stop.
+    if (!resume) child.stdin.write(goal + "\n")
   }
 
   handleEvent(event) {
@@ -240,6 +240,9 @@ class KvistProcess extends EventEmitter {
     if (!child) return Promise.resolve()
     this.stopping = true
     this.failClosedPending()
+    // An ended input alone does not stop a run: without a word it goes on for seconds with nobody watching. Paused, it
+    // can be resumed at the next launch.
+    if (!this.turnOver && child.stdin.writable) child.stdin.write('{"type": "pause"}\n')
     child.stdin.end()
 
     return new Promise((resolve) => {

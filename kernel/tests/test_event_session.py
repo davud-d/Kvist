@@ -49,6 +49,7 @@ class _FinalAgent:
 
     def __init__(self, ui: EventStreamUI) -> None:
         self._ui = ui
+        self.control = TaskControl()
 
     def run(self, user_goal: str, routed_role: str | None = None) -> str:
         _ = user_goal, routed_role
@@ -100,6 +101,47 @@ def test_in_process_chat_run_streams_terminal_event(tmp_path):
     assert any(isinstance(event, _TERMINAL_EVENTS) for event in events)
     assert session.error is None
     assert session.result == "Hello **world**"
+
+
+def _stopped_on_its_way(tmp_path, stop: str, role: str) -> tuple[LocalAgent, list]:
+    """A turn the person stops after it was handed over and before the agent has begun it."""
+    channel = FrontendChannel()
+    agent = LocalAgent(
+        FakeLLMClient(content="Hello"), SafeExecutor(tmp_path),
+        AgentConfig(persist_logs=False, api_request_interval=0, stream=False), ui=EventStreamUI(channel),
+    )
+    on_its_way, run = threading.Event(), agent.run
+    agent.run = lambda *args, **kwargs: on_its_way.wait(10) and run(*args, **kwargs)
+    session = EventSession(channel, agent)
+    session.submit("write the file", routed_role=role)
+    getattr(session, stop)()
+    on_its_way.set()
+    return agent, _drain(session)
+
+
+@pytest.mark.parametrize("role", ["coder", "chat"])
+@pytest.mark.parametrize(("stop", "state"), [("cancel", "cancelled"), ("pause", "paused")])
+def test_a_stop_that_comes_before_the_turn_has_begun_is_for_it(tmp_path, stop, state, role):
+    agent, _events = _stopped_on_its_way(tmp_path, stop, role)
+
+    assert agent.client.requests == []
+    assert agent._session_history[-1]["stopped_by_user"] is True
+    assert role == "chat" or agent.control.state == state
+    # The stop is over with that turn: the next one runs, and knows of it.
+    agent.run("hello", "chat")
+    assert "write the file" in json.dumps(agent.client.requests[-1]["messages"])
+
+
+def test_a_turn_that_never_began_leaves_a_paused_task_paused():
+    control = TaskControl()
+    control.begin()
+    control.request_pause()
+    control.reached_safe_point()
+
+    control.expect()
+    assert control.state == RUNNING and control.request_cancel()
+    control.settle()
+    assert control.state == "paused" and not control.interrupted()
 
 
 def test_input_request_round_trip_delivers_value():
@@ -290,6 +332,7 @@ class _ResumableAgent:
 
     def __init__(self, result: str | None) -> None:
         self._result = result
+        self.control = TaskControl()
 
     def resume(self) -> str | None:
         return self._result
