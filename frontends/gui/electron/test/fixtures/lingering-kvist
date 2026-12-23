@@ -16,7 +16,9 @@ if (args.includes("--state-op")) {
   emit({ ok: true, active_session: "chat-1", session_items: [] })
 } else {
   const input = readline.createInterface({ input: process.stdin })
-  input.once("line", (line) => {
+  input.on("line", (line) => {
+    // What else it was told, in an event the window hears after the turn too.
+    if (line.startsWith("{")) return emit({ type: "session_title", session: "chat-1", title: line })
     emit({ type: "hello", protocol_version: 1 })
     emit({ type: "message", markdown: `You said: ${line}` })
     emit({ type: "turn_end" })

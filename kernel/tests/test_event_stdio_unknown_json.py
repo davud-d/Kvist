@@ -36,6 +36,12 @@ class _Session:
     def emit(self, event) -> None:
         self.emitted.append(event)
 
+    def expect_turn(self) -> None:
+        pass
+
+    def abandon_turn(self) -> None:
+        pass
+
     def close(self) -> None:
         self.calls.append(("close",))
 

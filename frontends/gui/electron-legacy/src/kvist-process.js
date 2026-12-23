@@ -5,6 +5,10 @@ const { spawn } = require("node:child_process")
 
 const { PROTOCOL_VERSION } = require("./protocol-state")
 
+// How long a core may take to go once it is told to stop: it ends the running command and writes down where the task
+// stands. Killed before that, nobody knows what the command did, and the task cannot be continued.
+const LEAVE_MS = 10000
+
 class NdjsonDecoder {
   constructor(onValue, onError) {
     this.buffer = ""
@@ -82,6 +86,7 @@ class KvistProcess extends EventEmitter {
     this.stopping = false
     this.turnOver = false
     this.dismissed = false
+    this.toldToStopAt = 0
   }
 
   start(goal, options = {}) {
@@ -221,6 +226,7 @@ class KvistProcess extends EventEmitter {
     if (!["pause", "cancel", "helper_stop", "takeover"].includes(type)) {
       throw new TypeError("Unknown control message.")
     }
+    if (type === "cancel") this.toldToStopAt ||= Date.now()
     this.child.stdin.write(JSON.stringify({ ...extra, type }) + "\n")
   }
 
@@ -240,10 +246,13 @@ class KvistProcess extends EventEmitter {
     if (!child) return Promise.resolve()
     this.stopping = true
     this.failClosedPending()
-    // An ended input alone does not stop a run: without a word it goes on for seconds with nobody watching. Paused, it
-    // can be resumed at the next launch.
-    if (!this.turnOver && child.stdin.writable) child.stdin.write('{"type": "pause"}\n')
+    // An ended input alone does not stop a run: without a word it goes on for seconds with nobody watching. A pause
+    // would wait for the running command. Either way the task can be resumed at the next launch.
+    if (!this.turnOver && child.stdin.writable) this.control("cancel")
     child.stdin.end()
+    // Told by the Stop button before, it has had a part of its time.
+    this.toldToStopAt ||= Date.now()
+    const left = Math.max(500, this.toldToStopAt + LEAVE_MS - Date.now())
 
     return new Promise((resolve) => {
       let settled = false
@@ -255,11 +264,11 @@ class KvistProcess extends EventEmitter {
       child.once("exit", finish)
       const terminateTimer = setTimeout(() => {
         if (this.child === child) child.kill("SIGTERM")
-      }, 500)
+      }, left)
       const killTimer = setTimeout(() => {
         if (this.child === child) child.kill("SIGKILL")
         finish()
-      }, 2500)
+      }, left + 2000)
       terminateTimer.unref()
       killTimer.unref()
     })

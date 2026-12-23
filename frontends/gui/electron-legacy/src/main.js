@@ -23,6 +23,8 @@ let workspace = null
 let lastDiagnostic = ""
 let projectStore = null
 
+const BUSY_MESSAGE = "Finish or interrupt the current task first."
+
 function argumentValue(name) {
   const index = process.argv.indexOf(name)
   if (index === -1) return null
@@ -314,7 +316,7 @@ async function requireIdle() {
     await leaving.gone
     leaving = null
   }
-  if (runner) throw new Error("Finish or interrupt the current task first.")
+  if (runner) throw new Error(BUSY_MESSAGE)
 }
 
 function attachRunner(active) {
@@ -345,6 +347,56 @@ function attachRunner(active) {
     send("kvist:exit", { code, signal, expected, idle })
     if (runner === active) runner = null
   })
+}
+
+function launchRunner(launch) {
+  // Another start may have come first while this one waited.
+  if (runner) throw new Error(BUSY_MESSAGE)
+  lastDiagnostic = ""
+  const command = resolveCommand()
+  const active = new KvistProcess({
+    workspace,
+    command: command.command,
+    prefixArgs: command.prefixArgs,
+  })
+  runner = active
+  attachRunner(active)
+  launch(active)
+  return { ok: true }
+}
+
+// Starts that wait for the folder's check or for the core before them; a stop or a pause that comes meanwhile is for them.
+const starting = new Set()
+
+async function startRunner(payload, launch) {
+  const start = { told: "" }
+  starting.add(start)
+  try {
+    await requireIdle()
+    workspace = rememberWorkspace(payload?.workspace || workspace)
+    await stateGate.ensure(workspace)
+  } finally {
+    starting.delete(start)
+  }
+  if (start.told === "cancel") {
+    // The window hears of it as it does of a core that went without an answer.
+    send("kvist:exit", { code: 0, signal: null, expected: true, idle: false })
+    return { ok: true }
+  }
+  const launched = launchRunner(launch)
+  // A paused task is kept for later, so its message has to reach a core first.
+  if (start.told === "pause") runner.control("pause")
+  return launched
+}
+
+function control(type, extra) {
+  if (starting.size && (type === "cancel" || type === "pause")) {
+    for (const start of starting) if (start.told !== "cancel") start.told = type
+    return { ok: true }
+  }
+  if (!runner) return { ok: false }
+  runner.control(type, extra)
+  return { ok: true }
 }
 
 function registerIpc() {
@@ -435,41 +487,10 @@ function registerIpc() {
     return { status, navigation: await navigationSnapshot() }
   })
 
-  ipcMain.handle("kvist:start", async (_event, payload) => {
-    await requireIdle()
-    workspace = rememberWorkspace(payload?.workspace || workspace)
-    await stateGate.ensure(workspace)
-    if (runner) throw new Error("A Kvist task is already running.")
-    lastDiagnostic = ""
-    const command = resolveCommand()
-    const active = new KvistProcess({
-      workspace,
-      command: command.command,
-      prefixArgs: command.prefixArgs,
-    })
-    runner = active
-    attachRunner(active)
-    active.start(payload?.goal || "", payload?.options || {})
-    return { ok: true }
-  })
-
-  ipcMain.handle("kvist:resume", async (_event, payload) => {
-    await requireIdle()
-    workspace = rememberWorkspace(payload?.workspace || workspace)
-    await stateGate.ensure(workspace)
-    if (runner) throw new Error("A Kvist task is already running.")
-    lastDiagnostic = ""
-    const command = resolveCommand()
-    const active = new KvistProcess({
-      workspace,
-      command: command.command,
-      prefixArgs: command.prefixArgs,
-    })
-    runner = active
-    attachRunner(active)
-    active.resume(payload?.options || {})
-    return { ok: true }
-  })
+  ipcMain.handle("kvist:start", (_event, payload) =>
+    startRunner(payload, (active) => active.start(payload?.goal || "", payload?.options || {})))
+  ipcMain.handle("kvist:resume", (_event, payload) =>
+    startRunner(payload, (active) => active.resume(payload?.options || {})))
 
   ipcMain.handle("kvist:respond", (_event, payload) => {
     if (!runner) throw new Error("Kvist is no longer running.")
@@ -482,30 +503,13 @@ function registerIpc() {
     return { ok: true }
   })
 
-  ipcMain.handle("kvist:pause", () => {
-    if (!runner) return { ok: false }
-    runner.control("pause")
-    return { ok: true }
-  })
-
-  ipcMain.handle("kvist:takeover", () => {
-    if (!runner) return { ok: false }
-    runner.control("takeover")
-    return { ok: true }
-  })
-
-  ipcMain.handle("kvist:stop-all", () => {
-    if (!runner) return { ok: false }
-    runner.control("cancel")
-    return { ok: true }
-  })
-
+  ipcMain.handle("kvist:pause", () => control("pause"))
+  ipcMain.handle("kvist:takeover", () => control("takeover"))
+  ipcMain.handle("kvist:stop-all", () => control("cancel"))
   ipcMain.handle("kvist:stop-helper", (_event, payload) => {
-    if (!runner) return { ok: false }
     const agentId = String(payload?.agentId || "")
     if (!/^h[0-9]{1,3}$/.test(agentId)) throw new Error("Unknown helper.")
-    runner.control("helper_stop", { agent_id: agentId })
-    return { ok: true }
+    return control("helper_stop", { agent_id: agentId })
   })
 
   // The agent's screen viewer listens on 127.0.0.1 with its own token; only
@@ -604,9 +608,12 @@ app.whenReady().then(async () => {
 })
 
 app.on("before-quit", (event) => {
+  // One that still waits would leave its core behind, with no app to end it.
+  for (const start of starting) start.told = "cancel"
   if (!runner) return
-  // The timers that end a core which does not go by itself die with the app, so the app waits for it.
+  // The timers that end a core which does not go by itself die with the app, so the app waits for it, out of sight.
   event.preventDefault()
+  windowRef?.hide()
   void stopRunner().finally(() => app.quit())
 })
 

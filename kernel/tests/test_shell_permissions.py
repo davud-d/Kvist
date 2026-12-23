@@ -51,7 +51,7 @@ def shell(tmp_path, monkeypatch):
     monkeypatch.setattr(terminal, "host_network_launcher", lambda allowed: None if allowed else sys.executable)
     monkeypatch.setattr(terminal, "run_supervised", lambda argv, **kw: calls.append((argv, kw)) or SimpleNamespace(
         stdout=b"ok", stderr=b"", stdout_truncated=False, stderr_truncated=False,
-        timed_out=False, returncode=0,
+        timed_out=False, cancelled=False, returncode=0,
     ))
     # Keep real validation and context comparison; only OS spawning is faked.
     append_allow_rule(tmp_path, "echo *")

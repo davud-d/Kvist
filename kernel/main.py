@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import time
 import urllib.parse
 from contextlib import contextmanager
@@ -870,6 +871,7 @@ from kernel.context.system_context import ensure_workspace_instructions
 from kernel.config.system_workspace import system_workspace_path
 from kernel.plugins.bundled import sync_bundled
 from kernel.plugins.registry import SkillRegistry
+from kernel.protocol import leave_signals
 from kernel.protocol.ui import AgentUI
 from bestof_turns import run_follow_up_turn, run_turn_goal
 from window_title import pop_window_title, push_window_title, set_window_title
@@ -5895,10 +5897,19 @@ def main() -> None:
     # This loop starts the best-of turn the person agreed to right after the turn that offered it
     # (run_follow_up_turn below), so the model may offer it here.
     agent.bestof_follow_up = True
+    leaving = threading.Event()
+
+    def leave(_number: int, _frame: object) -> None:
+        # Ctrl+C that also ends this loop; what follows a closed window (a second SIGHUP) finds it on its way out.
+        if not leaving.is_set():
+            leaving.set()
+            raise KeyboardInterrupt
+
+    give_back_signals = leave_signals.take(leave)
     try:
         startup_resume = bool(args.resume)
         push_window_title()
-        while True:
+        while not leaving.is_set():
             # /new, /session, /rename and a resume all land on the right title here.
             set_window_title(getattr(agent, "_session_title", None))
             if startup_resume:
@@ -7141,14 +7152,17 @@ Support:
         save_session_for_shutdown(agent)
         interrupted = True
     finally:
-        release_terminal(interactive_screen, use_session_screen)
-        pop_window_title()
-        # Leaving Kvist ends what its tasks still own (a paused task's server,
-        # browser or helper); a checkpoint stays for /resume. Test doubles of
-        # the agent have no shutdown.
-        shutdown = getattr(agent, "shutdown", None)
-        if shutdown is not None:
-            shutdown("app_closed")
+        try:
+            release_terminal(interactive_screen, use_session_screen)
+            pop_window_title()
+        finally:
+            # Leaving Kvist ends what its tasks still own (a paused task's server,
+            # browser or helper), a terminal that is gone already or not; a checkpoint
+            # stays for /resume. Test doubles of the agent have no shutdown.
+            shutdown = getattr(agent, "shutdown", None)
+            if shutdown is not None:
+                shutdown("app_closed")
+            give_back_signals()
 
     if restart_session is not None:
         # No goodbye: the person is not leaving. The interface is chosen again as this launch chose it.

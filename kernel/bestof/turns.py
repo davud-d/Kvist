@@ -127,7 +127,12 @@ def _run(agent: Any, typed: str, question: str, runner: TurnRunner) -> TurnResul
     state.response_language = resolve_response_language(question, previous_language=agent._last_response_language)
     agent._last_response_language = state.response_language
     try:
-        result = runner(agent, question)
+        if agent.control.interrupted():
+            # Before its members and worktrees are made, only to be dropped.
+            result = TurnResult(False, "Stopped before it began. / Остановлено до начала.",
+                                agent._build_cancellation_message(), stopped=True, effects={"stopped": True})
+        else:
+            result = runner(agent, question)
     except Exception:
         agent.control.finish(failed=True)
         raise

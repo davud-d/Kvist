@@ -17,8 +17,8 @@ import queue
 import sys
 import threading
 import uuid
-from contextlib import redirect_stdout
-from collections.abc import Callable
+from contextlib import contextmanager, redirect_stdout
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import ClassVar
@@ -28,6 +28,7 @@ from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_titler import session_display_title
+from kernel.protocol import leave_signals
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.mentions import folder_choices
@@ -86,6 +87,17 @@ def _read_responses(session: EventSession, in_reader) -> None:
             )
     finally:
         session.close()
+
+
+@contextmanager
+def _leaving_on_signals(leave: Callable[[], None]) -> Iterator[None]:
+    """SIGTERM and SIGHUP call ``leave``, on a thread of its own: the one they land on may hold the locks it needs."""
+    give_back = leave_signals.take(
+        lambda *_: threading.Thread(target=leave, name="kvist-leave", daemon=True).start())
+    try:
+        yield
+    finally:
+        give_back()
 
 
 def _stream_events(session: EventSession, out_stream) -> None:
@@ -210,19 +222,26 @@ def serve_session(
         session.submit(first_line.strip(), routed_role=routed_role)
     else:
         session.submit(goal, routed_role=routed_role)
-    try:
-        pump(session, out_stream, in_reader, hello_event=hello)
-        # The answer is out, and the frontend need not wait for what is still being noted.
-        out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
-        out_stream.flush()
-        # Test doubles do not listen.
-        finish_listening = getattr(session.agent, "finish_listening", None)
-        if finish_listening is not None:
-            # On the session's thread, so that each thing noted is told when it comes and not after the last one.
-            session.submit_call(finish_listening)
-            _stream_events(session, out_stream)
-    finally:
+
+    def leave() -> None:
+        session.abandon_turn()
         session.close()
+
+    try:
+        with _leaving_on_signals(leave):
+            pump(session, out_stream, in_reader, hello_event=hello)
+            # The answer is out, and the frontend need not wait for what is still being noted.
+            out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
+            out_stream.flush()
+            # Test doubles do not listen.
+            finish_listening = getattr(session.agent, "finish_listening", None)
+            if finish_listening is not None:
+                # On the session's thread, so that each thing noted is told when it comes and not after the last one.
+                session.submit_call(finish_listening)
+                _stream_events(session, out_stream)
+    finally:
+        # The turn is over, unless the frontend broke off and there is nowhere to write to.
+        leave()
 
 
 def serve_stdio(session: EventSession) -> None:
@@ -329,11 +348,13 @@ class _Gate:
 
     The reader sets ``busy`` when it queues a goal or command and the loop
     clears it once that work (and every refusal that raced its end) is written.
+    ``left``: the frontend is gone.
     """
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.busy = False
+        self.left = False
 
 
 def _read_multi(
@@ -350,8 +371,8 @@ def _read_multi(
     ``command`` message, or — for any text line — the next turn's goal, handed
     to the loop via ``goal_queue``. A line that is a JSON object but none of
     the messages (a typo of ``cancel``, a ``goal`` without text) is refused
-    with a ``command_result``; JSON that is not an object stays a text goal. On EOF it closes the session (unblocking
-    any pending input request) and releases the loop.
+    with a ``command_result``; JSON that is not an object stays a text goal. On EOF it stops the turn that runs,
+    closes the session (unblocking any pending input request) and releases the loop.
     """
     gate = gate if gate is not None else _Gate()
     try:
@@ -411,11 +432,36 @@ def _read_multi(
                 _queue_turn_goal(session, turn, goal_queue, gate)
                 continue
             with gate.lock:
-                gate.busy = True
-                goal_queue.put(stripped)
+                _queue_turn(session, goal_queue, gate, stripped)
     finally:
-        session.close()
-        goal_queue.put(_STDIN_EOF)
+        _leave(session, goal_queue, gate)
+
+
+def _leave(session: EventSession, goal_queue: queue.Queue, gate: _Gate) -> None:
+    """The frontend is gone, as the end of the input or a signal says: the turn stops and the loop is released."""
+    with gate.lock:
+        if gate.left:
+            return
+        gate.left = True
+        session.abandon_turn()
+    session.close()
+    goal_queue.put(_STDIN_EOF)
+
+
+def _queue_turn(session: EventSession, goal_queue: queue.Queue, gate: _Gate, item: object) -> None:
+    """Hand the loop a turn of the agent; the caller holds ``gate.lock``."""
+    if not gate.busy:
+        session.expect_turn()
+    gate.busy = True
+    goal_queue.put(item)
+
+
+def _take_turn(session: EventSession, gate: _Gate) -> None:
+    """The loop starts a turn of the person: a stop from now on is for it, and so is a frontend that has gone."""
+    with gate.lock:
+        session.expect_turn()
+        if gate.left:
+            session.abandon_turn()
 
 
 def _unknown_message(data: dict) -> CommandResultEvent:
@@ -461,8 +507,7 @@ def _queue_turn_goal(
         _refuse(session, goal_queue, gate, _rejected(name, refusal))
         return
     with gate.lock:
-        gate.busy = True
-        goal_queue.put(_Command(name, [question]))
+        _queue_turn(session, goal_queue, gate, _Command(name, [question]))
 
 
 def _queue_command(
@@ -504,8 +549,11 @@ def _queue_command(
                 )
             )
             return
+        if name == "resume" or name in TURN_COMMANDS:
+            _queue_turn(session, goal_queue, gate, _RESUME if name == "resume" else _Command(name, args))
+            return
         gate.busy = True
-        goal_queue.put(_RESUME if name == "resume" else _Command(name, args))
+        goal_queue.put(_Command(name, args))
 
 
 def _run_command(
@@ -543,7 +591,7 @@ def _run_turn_command(session: EventSession, command: _Command, out_stream) -> N
     """
     agent = session.agent
     question = " ".join(command.args).strip()
-    session.submit_call(lambda: run_turn(agent, command.name, question))
+    session.submit_call(lambda: run_turn(agent, command.name, question), turn=True)
     _stream_events(session, out_stream)
     out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
     out_stream.flush()
@@ -571,6 +619,8 @@ def _run_resume(session: EventSession, out_stream) -> None:
     its closed-session reply, whatever checkpoints exist elsewhere.
     """
     if not session.agent.is_session_closed() and not _announce_resume(session, out_stream):
+        # It was queued as a turn, and none begins.
+        session.agent.control.settle()
         return
     session.submit_resume()
     _stream_events(session, out_stream)
@@ -632,7 +682,7 @@ def _run_wake(session: EventSession, out_stream) -> None:
         out_stream.write(json.dumps(event.to_dict()) + "\n")
     out_stream.write(json.dumps(WakeEvent().to_dict()) + "\n")
     out_stream.flush()
-    session.submit_call(session.agent.wake)
+    session.submit_call(session.agent.wake, turn=True)
     _stream_events(session, out_stream)
     out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
     out_stream.flush()
@@ -680,6 +730,64 @@ def run_command_handler(handler: CommandHandler, context: CommandContext) -> Com
     return _guarded(handler, context)
 
 
+def _serve_items(
+    context: CommandContext,
+    commands: dict[str, CommandHandler],
+    out_stream,
+    goal_queue: queue.Queue,
+    gate: _Gate,
+    *,
+    wake: bool,
+) -> None:
+    """Serve what the reader queues, one item after another, until the frontend is gone."""
+    session = context.session
+    while True:
+        item = _next_item(session, goal_queue, out_stream, wake)
+        if item is _STDIN_EOF:
+            # The cloud runner closes stdin on turn_end but keeps reading stdout until exit.
+            if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
+                session.agent.wait_for_session_title()
+                _stream_events(session, out_stream)
+            return
+        if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent)):
+            _write_event(item, out_stream)
+        elif item is _RESUME:
+            _take_turn(session, gate)
+            _run_resume(session, out_stream)
+        elif item is _WAKE:
+            if not gate.left:
+                _run_wake(session, out_stream)
+        elif isinstance(item, _Command) and item.name in TURN_COMMANDS:
+            _take_turn(session, gate)
+            _run_turn_command(session, item, out_stream)
+        elif isinstance(item, _Command):
+            _run_command(session, item, commands, context, out_stream)
+        else:
+            _take_turn(session, gate)
+            session.submit(item, routed_role=context.routed_role)
+            _stream_events(session, out_stream)
+            # A chat reply ends without `final`, so the stream alone cannot
+            # tell a frontend the turn is over.
+            out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
+            out_stream.flush()
+        # Before anything queued meanwhile: the person said yes to this, so it is the next turn.
+        follow_up = take_follow_up(session.agent)
+        if follow_up is not None and not gate.left:
+            name, question = follow_up
+            _run_turn_command(session, _Command(name, [question]), out_stream)
+        with gate.lock:
+            # Refusals emitted while this item ran may have missed its
+            # stream; flush them before the gate reopens.
+            _stream_events(session, out_stream)
+            if not goal_queue.empty():
+                continue
+            # Work that ended while this item ran had no idle loop to wake.
+            if wake and session.agent.wake_due():
+                goal_queue.put(_WAKE)
+            else:
+                gate.busy = False
+
+
 def serve_session_multi(
     session: EventSession,
     *,
@@ -707,7 +815,8 @@ def serve_session_multi(
     The process and its agent outlive every turn: ``hello`` is emitted once, a
     single reader thread owns stdin for the process lifetime, and each goal line
     drives one submit + event drain. Cancellation (phase 1) interrupts only the
-    turn it targets; the process keeps serving. EOF on stdin ends the process.
+    turn it targets; the process keeps serving. EOF on stdin, SIGTERM and SIGHUP
+    stop the turn that runs, as a cancel does, and end the process.
 
     A ``{"type": "command", ...}`` line runs the matching entry of ``commands``
     in this same process between turns (its dialogs are ordinary input
@@ -727,6 +836,7 @@ def serve_session_multi(
     )
     goal_queue: queue.Queue = queue.Queue()
     if resume:
+        session.expect_turn()
         goal_queue.put(_RESUME)
     gate = _Gate()
     # This loop starts the best-of turn the person agreed to after the turn that offered it (below), so the
@@ -755,48 +865,11 @@ def serve_session_multi(
     reader.start()
 
     try:
-        while True:
-            item = _next_item(session, goal_queue, out_stream, wake)
-            if item is _STDIN_EOF:
-                # The cloud runner closes stdin on turn_end but keeps reading stdout until exit.
-                if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
-                    session.agent.wait_for_session_title()
-                    _stream_events(session, out_stream)
-                return
-            if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent)):
-                _write_event(item, out_stream)
-            elif item is _RESUME:
-                _run_resume(session, out_stream)
-            elif item is _WAKE:
-                _run_wake(session, out_stream)
-            elif isinstance(item, _Command) and item.name in TURN_COMMANDS:
-                _run_turn_command(session, item, out_stream)
-            elif isinstance(item, _Command):
-                _run_command(session, item, commands or {}, context, out_stream)
-            else:
-                session.submit(item, routed_role=context.routed_role)
-                _stream_events(session, out_stream)
-                # A chat reply ends without `final`, so the stream alone cannot
-                # tell a frontend the turn is over.
-                out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
-                out_stream.flush()
-            # Before anything queued meanwhile: the person said yes to this, so it is the next turn.
-            follow_up = take_follow_up(session.agent)
-            if follow_up is not None:
-                name, question = follow_up
-                _run_turn_command(session, _Command(name, [question]), out_stream)
-            with gate.lock:
-                # Refusals emitted while this item ran may have missed its
-                # stream; flush them before the gate reopens.
-                _stream_events(session, out_stream)
-                if not goal_queue.empty():
-                    continue
-                # Work that ended while this item ran had no idle loop to wake.
-                if wake and session.agent.wake_due():
-                    goal_queue.put(_WAKE)
-                else:
-                    gate.busy = False
+        with _leaving_on_signals(lambda: _leave(session, goal_queue, gate)):
+            _serve_items(context, commands or {}, out_stream, goal_queue, gate, wake=wake)
     finally:
+        # The turn is over, unless the frontend broke off and there is nowhere to write to.
+        session.abandon_turn()
         session.close()
 
 

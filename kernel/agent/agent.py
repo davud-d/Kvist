@@ -574,10 +574,12 @@ class LocalAgent:
         if not is_conversation_turn(safe_entry, user_ids):
             return
         turns = conversation_turns(self._session_history, user_ids)
-        if not self._session_title and self._title_requested_for != self.current_session:
-            # Not only at the first turn: a core that lives for one message may be sent off before it has the name.
+        # Not only at the first turn: a core that lives for one message may be sent off before it has the name.
+        nameless = not self._session_title and self._title_requested_for != self.current_session
+        if nameless and len(turns) < REVIEW_TURNS:
             self._request_session_title(*turns[0])
-        elif len(turns) % REVIEW_TURNS == 0:
+        elif nameless or len(turns) % REVIEW_TURNS == 0:
+            self._title_requested_for = self.current_session
             review = TitleReview(self._session_title, turns)
             self._start_title_generation(self.current_session, "", "", review)
 
@@ -590,7 +592,11 @@ class LocalAgent:
         """Start the initial title once, including the early checkpoint path."""
         if self._title_manual or self._session_title or self.is_helper or self._title_requested_for == self.current_session:
             return
-        if self._state.message_id and self._state.message_id not in self._message_ledger["user_ids"]:
+        user_ids = set(self._message_ledger["user_ids"])
+        if self._state.message_id and self._state.message_id not in user_ids:
+            return
+        if not agent_reply and conversation_turns(self._session_history, user_ids):
+            # Nameless after earlier answers: its name comes from them, once this turn has its own.
             return
         self._title_requested_for = self.current_session
         self._start_title_generation(self.current_session, user_goal, agent_reply)
@@ -1552,7 +1558,7 @@ class LocalAgent:
                     f"manually; the checkpoint is kept. Start over with /new if "
                     f"needed."
                 )
-            self.console.print(Text(message, style="yellow"))
+            self._ui.print_final(message, [], outcome="incomplete")
             return message
 
         path = str(pending.get("path", "?"))
@@ -1570,7 +1576,7 @@ class LocalAgent:
                 f"checkpoint is kept. Fix the state and retry /resume, or start "
                 f"over with /new."
             )
-        self.console.print(Text(message, style="yellow"))
+        self._ui.print_final(message, [], outcome="incomplete")
         return message
 
     _reset_run_state = reset_run_state

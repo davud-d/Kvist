@@ -1127,13 +1127,18 @@ sent right after the goal, before the core has begun it, is for that turn:
 
 | Message | Effect |
 |---|---|
-| `{"type": "cancel"}` | **Stop all.** Cancels the turn, the helpers and every resource of the task (processes, runners, virtual screens, ports). The checkpoint is kept, so `resume` continues. |
-| `{"type": "pause"}` | **Pause.** The main agent and every helper stop at their next safe point. `task_state` goes `pause_requested` → `paused`; the turn ends with `final` carrying `paused: true`, then `turn_end`. The task keeps its dev server, virtual screen and helpers; the person's next message continues the same task. |
+| `{"type": "cancel"}` | **Stop all.** Cancels the turn, the helpers and every resource of the task (processes, runners, virtual screens, ports); a shell command that is running ends at once. The checkpoint is kept, so `resume` continues. |
+| `{"type": "pause"}` | **Pause.** The main agent and every helper stop at their next safe point; a command that runs on its own finishes first. `task_state` goes `pause_requested` → `paused`; the turn ends with `final` carrying `paused: true`, then `turn_end`. The task keeps its dev server, virtual screen and helpers; the person's next message continues the same task. |
 | `{"type": "helper_stop", "agent_id": str}` | Stops one helper. The main agent is told and does not restart it by itself; a helper stopped by the person stays stopped until the person writes again. An unknown id is reported as an `error` event. |
 | `{"type": "undo_remembered", "line_id": str}` | Takes back a line from a `remembered` event, during a turn too. The core answers with `remembered` whose `state` is `undone`, also when the line was gone already; an `error` event means that the page could not be written. `/memory undo [id]` does the same as a command, and its `command_result` has an empty `message`: the event has said it. |
 
 Frontends bind Escape to pause and Ctrl+C (or a separate "Stop all" button) to cancel.
 A pause request while nothing runs does nothing.
+
+**When the frontend goes.** With `stdio-multi` the end of the core's input stops the turn that runs, as `cancel`
+does, and the process exits. With `stdio` a run goes on without its input, every question answered "no": send
+`cancel` first when nobody is left to watch it. Either way give the core a few seconds before killing it: killed in
+the middle of a command, it cannot know what the command did, and `resume` only says so.
 
 **Previews.** A `screen` event's URLs point to the core's loopback viewer. Rules for
 frontends: show `stream_url` in an `<img>` (or the frame URL periodically), let the person

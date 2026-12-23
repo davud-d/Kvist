@@ -241,6 +241,23 @@ def test_resume_aborts_safely_on_ambiguous_pending(agent_factory):
     assert agent._peek_checkpoint() is not None
 
 
+@pytest.mark.parametrize("pending", [
+    {"step": 1, "action_kind": "side_effect", "action_type": "run_shell"},
+    {"step": 1, "path": "z.txt", "pre_digest": "a", "intended_digest": "b"},
+])
+@pytest.mark.parametrize("go_on", [lambda agent: agent.resume(), lambda agent: agent.run("what did the tests show?")])
+def test_every_interface_hears_why_an_interrupted_task_does_not_go_on(agent_factory, pending, go_on):
+    agent = agent_factory()
+    (agent.executor.workspace / "z.txt").write_text("MYSTERY\n", encoding="utf-8", newline="")
+    said = []
+    agent._ui.print_final = lambda message, user_messages=None, outcome="done": said.append((message, outcome))
+    agent._save_checkpoint("run the tests", 1, pending_action=pending)
+
+    message = go_on(agent)
+
+    assert message and said == [(message, "incomplete")]
+
+
 # --- Finding 1: real process-boundary crash test ------------------------------
 
 _CRASH_SCRIPT = r'''

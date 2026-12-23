@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -977,6 +978,49 @@ def test_bye_and_interrupt_share_one_shutdown_path(tmp_path, monkeypatch):
         main.main()
     assert exit_info.value.code == 130
     assert len(saves) == 1
+
+
+class _WindowAgent:
+    current_session = "default"
+    _ui = _ShutdownUI()
+    client = object()
+
+    def start_fresh_session(self):
+        return self.current_session, None
+
+    def is_session_closed(self):
+        return False
+
+    def save_session(self):
+        pass
+
+
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGTERM"])
+def test_a_closed_terminal_window_ends_the_turn_and_then_kvist(tmp_path, monkeypatch, name):
+    """At once dead, Kvist could not say later what the running command did, and the task could not go on."""
+    number = getattr(signal, name, None)
+    if number is None or signal.getsignal(number) is not signal.SIG_DFL:
+        pytest.skip(f"{name} is not there or not free")
+    ended = []
+
+    class FakeAgent(_WindowAgent):
+        def run(self, user_goal, routed_role=None):
+            # As the agent's own loop takes a Ctrl+C; a second signal on the way out changes nothing.
+            with pytest.raises(KeyboardInterrupt):
+                signal.raise_signal(number)
+            signal.raise_signal(number)
+            ended.append(user_goal)
+            return "stopped"
+
+        def shutdown(self, reason):
+            ended.append(reason)
+
+    # One line of input: asking for another would fail the test.
+    _run_main_with_agent(tmp_path, monkeypatch, FakeAgent(), ["run the tests"])
+    main.main()
+
+    assert ended == ["run the tests", "app_closed"]
+    assert signal.getsignal(number) is signal.SIG_DFL
 
 
 def test_configure_custom_provider_interactively_url_normalization(monkeypatch):

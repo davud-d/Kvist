@@ -149,6 +149,8 @@ def _shell_summary(data: dict[str, Any], error: str) -> str:
         return f"Started background job {data['job_id']}"
     if data.get("timed_out"):
         return "Command timed out"
+    if data.get("stopped"):
+        return "Command stopped"
     code = data.get("returncode")
     if code is None:
         return _one_line(f"Command failed: {error}" if error else "Command failed")

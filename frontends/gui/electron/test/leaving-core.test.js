@@ -37,6 +37,7 @@ class BrowserWindow {
     this.webContents = { send, on() {}, once() {}, setWindowOpenHandler() {} }
   }
   loadFile() {}
+  hide() {}
   on() {}
   once() {}
   isDestroyed() { return false }
@@ -99,6 +100,27 @@ test("a stop that comes while a start still waits is for that start", { timeout:
 
   // Nothing was launched, and the window is told that its task is over.
   assert.deepEqual(sent.map(({ channel, payload }) => [channel, payload.idle]), [["kvist:exit", false]])
+})
+
+test("a pause that comes while a start still waits keeps the message", { timeout: 20000 }, async () => {
+  await handlers["kvist:stop"]()
+  sent.length = 0
+  const starting = handlers["kvist:start"]({}, { goal: "hello" })
+  assert.deepEqual(handlers["kvist:pause"]({}), { ok: true })
+  await starting
+
+  await happened(({ payload }) => payload.title === '{"type":"pause"}')
+  assert.ok(sent.some(({ payload }) => payload.markdown === "You said: hello"))
+})
+
+test("quitting while a start still waits leaves no core behind", { timeout: 20000 }, async () => {
+  await handlers["kvist:stop"]()
+  sent.length = 0
+  const starting = handlers["kvist:start"]({}, { goal: "hello" })
+  appEvents["before-quit"]({ preventDefault: () => assert.fail("there is no core to wait for") })
+  await starting
+
+  assert.deepEqual(sent.map(({ channel }) => channel), ["kvist:exit"])
 })
 
 test("the app waits for its core before it quits", { timeout: 20000 }, async () => {

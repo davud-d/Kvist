@@ -1613,7 +1613,7 @@ def test_a_delegated_command_runs_the_way_run_shell_runs_it(tmp_path, monkeypatc
     monkeypatch.setenv("AGENT_SANDBOX_NET", "allow")
     started: list[list[str]] = []
     monkeypatch.setattr(terminal_module, "run_supervised", lambda argv, **kwargs: started.append(argv) or SimpleNamespace(
-        stdout=b"", stderr=b"", stdout_truncated=False, stderr_truncated=False, timed_out=False, returncode=0))
+        stdout=b"", stderr=b"", stdout_truncated=False, stderr_truncated=False, timed_out=False, cancelled=False, returncode=0))
     executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
     looked: list[Path] = []
     monkeypatch.setattr(executor._git_guard, "inspect", lambda workspace: looked.append(workspace) or [])

@@ -219,7 +219,7 @@ class TerminalExecutor(
         # Set by the caller around one command to watch its output live; the
         # captured, bounded result is unaffected.
         self.output_sink: Callable[[str], None] | None = None
-        # Set by the caller for a command that runs on a thread other than the one that gets Ctrl+C.
+        # Set by the caller around one command: a stop from another thread, where Ctrl+C does not reach, ends it.
         self.cancel_event: threading.Event | None = None
         self.workspace = workspace.resolve()
         protect_workspace(self.workspace)
@@ -1377,12 +1377,16 @@ class TerminalExecutor(
                 f"Timeout: command did not complete within {effective_timeout} sec\n"
                 + stderr
             )
+        elif outcome.cancelled:
+            # The exit code alone reads as a crash of the command.
+            stderr = "Stopped by the person: the command did not complete\n" + stderr
         return TerminalResult(
             command=command_snapshot,
             returncode=outcome.returncode,
             stdout=stdout,
             stderr=stderr,
             timed_out=outcome.timed_out,
+            stopped=outcome.cancelled,
         )
 
     def _hand_to_jobs(

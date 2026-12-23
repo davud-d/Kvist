@@ -111,7 +111,8 @@ def test_the_core_answers_a_paths_request_between_turns(tmp_path):
     from kernel.protocol.event_stdio import _read_multi
 
     (tmp_path / "a.txt").write_text("a")
-    session = SimpleNamespace(agent=SimpleNamespace(executor=SimpleNamespace(workspace=tmp_path)), close=lambda: None)
+    session = SimpleNamespace(agent=SimpleNamespace(executor=SimpleNamespace(workspace=tmp_path)),
+                              abandon_turn=lambda: None, close=lambda: None)
     goals = queue.Queue()
     _read_multi(session, [json.dumps({"type": "paths", "query": ""})], goals)
     assert goals.get_nowait().to_dict() == {"type": "paths", "query": "", "items": ["@file:a.txt"]}

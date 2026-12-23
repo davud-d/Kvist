@@ -61,6 +61,29 @@ def test_a_session_whose_core_went_before_its_name_came_is_named_by_the_next(age
     assert calls == [(second.current_session, "fix the login bug", "Fixed it.")]
 
 
+def test_a_session_still_nameless_after_five_answers_is_named_by_all_of_them(agent_factory):
+    """By then a name made from the first message alone is refused as late, and each message would ask for one."""
+    first = agent_factory()
+    first._start_title_generation = lambda *_args: None
+    for number in range(1, 6):
+        first._add_to_session_history(f"question {number}", "coder", f"Answer {number}.")
+
+    last = agent_factory()
+    last._load_session()
+    calls: list[tuple] = []
+    last._start_title_generation = lambda *args: calls.append(args)
+    last._request_session_title("question 6")
+    assert calls == []
+    last._add_to_session_history("question 6", "coder", "Answer 6.")
+
+    [(session, goal, reply, review)] = calls
+    assert (session, goal, reply, review.current) == (last.current_session, "", "", None)
+    assert [asked for asked, _answer in review.turns] == [f"question {number}" for number in range(1, 7)]
+    assert last._store_session_title(session, "Six questions", review)
+    last._add_to_session_history("question 7", "coder", "Answer 7.")
+    assert len(calls) == 1
+
+
 def test_a_core_that_ends_with_its_answer_waits_for_the_name_until_it_is_sent_off(agent_factory):
     agent = agent_factory()
     named = threading.Event()

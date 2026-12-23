@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import queue
+import signal
 import threading
 import time
 
@@ -386,6 +387,32 @@ def test_with_wake_ups_events_between_turns_are_written_at_once():
     thread.join(timeout=3.0)
 
     assert "turn_end" not in _types(out)
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_signal_ends_the_core_as_the_end_of_its_input_does(name):
+    """A closed terminal window sends SIGHUP: at once dead, the core could not say what the running command did."""
+    number = getattr(signal, name, None)
+    if number is None or signal.getsignal(number) is not signal.SIG_DFL:
+        pytest.skip(f"{name} is not there or not free")
+    channel = FrontendChannel()
+    out = _Collector()
+
+    def handler(agent, ui, goal):
+        agent.control.begin()
+        assert signal.getsignal(number) is not signal.SIG_DFL
+        signal.raise_signal(number)
+        assert agent.control.stop_event.wait(5)
+        ui.print_final("stopped")
+
+    reader = _ScriptedReader()
+    reader.push("go")
+    # On the main thread, where a core serves and signals arrive; the input stays open.
+    event_stdio.serve_session_multi(
+        EventSession(channel, _ScriptAgent(EventStreamUI(channel), handler)), out_stream=out, in_reader=reader)
+
+    assert _types(out)[-2:] == ["final", "turn_end"]
+    assert signal.getsignal(number) is signal.SIG_DFL
 
 
 def test_without_the_wake_flag_the_agent_gets_no_listener():

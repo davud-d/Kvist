@@ -168,14 +168,22 @@ class EventSession:
         """Start a turn; ``beside`` is what came with the message (``typed``, ``attached`` of ``LocalAgent.run``)."""
         self._start_worker(self._run, (user_goal, routed_role, beside), turn=True)
 
-    def submit_call(self, target: Callable[[], object]) -> None:
-        """Run ``target`` on the worker thread so its dialogs can stream.
+    def submit_call(self, target: Callable[[], object], *, turn: bool = False) -> None:
+        """Run ``target`` on the worker thread so its dialogs can stream; ``turn``: it runs a turn of the agent.
 
         A command wizard blocks on input requests; running it off the caller's
         thread lets ``events()`` keep delivering those requests. The return
         value lands in ``result`` like a run's answer does.
         """
-        self._start_worker(self._run_call, (target,))
+        self._start_worker(self._run_call, (target,), turn=turn)
+
+    def expect_turn(self) -> None:
+        """A turn is queued and nothing runs before it: a stop that comes first is meant for it."""
+        self._agent.control.expect()
+
+    def abandon_turn(self) -> None:
+        """The frontend is gone. On its own the turn would go on with every question answered "no"."""
+        self._agent.control.abandon()
 
     def submit_resume(self) -> None:
         """Resume the active session's checkpoint instead of running a new goal."""

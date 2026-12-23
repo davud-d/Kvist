@@ -15,6 +15,8 @@ class TerminalResult:
     stdout: str
     stderr: str
     timed_out: bool = False
+    # The person stopped the task while the command ran.
+    stopped: bool = False
     denied: bool = False
     # Set when the command was started in the background: the process is still
     # running and this is the id of its job, not an outcome.

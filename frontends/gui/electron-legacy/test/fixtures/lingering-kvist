@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+"use strict"
+
+// A core whose turn is over while it still reads the person's message: it leaves only when its input ends.
+const readline = require("node:readline")
+
+const args = process.argv.slice(2)
+
+function emit(event) {
+  process.stdout.write(JSON.stringify(event) + "\n")
+}
+
+if (args.includes("--state-op")) {
+  emit({ state: "owned" })
+} else if (args.includes("--session-op")) {
+  emit({ ok: true, active_session: "chat-1", session_items: [] })
+} else {
+  const input = readline.createInterface({ input: process.stdin })
+  input.on("line", (line) => {
+    // What else it was told, in an event the window hears after the turn too.
+    if (line.startsWith("{")) return emit({ type: "session_title", session: "chat-1", title: line })
+    emit({ type: "hello", protocol_version: 1 })
+    emit({ type: "message", markdown: `You said: ${line}` })
+    emit({ type: "turn_end" })
+  })
+  input.once("close", () => {
+    emit({ type: "usage", input_tokens: 1, output_tokens: 1 })
+    emit({ type: "session_title", session: "chat-1", title: "Hello" })
+  })
+}

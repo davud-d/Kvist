@@ -2,19 +2,25 @@
 """Phase 1: safe, transport-agnostic cancellation of an action-loop run.
 
 Cancellation stops the loop at a safe point (between steps, or while consuming a
-model stream) without aborting an action already in flight and without rolling
-back the work the agent already did.
+model stream) without rolling back the work the agent already did. An action
+already in flight finishes, except a shell command: that one the stop ends.
 """
 from __future__ import annotations
 
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
+from kernel.agent import agent_runtime
 from kernel.protocol import event_stdio
 from kernel.agent.agent_state import RunCancelled
 from kernel.protocol.frontend_protocol import is_cancel_message
+from kernel.sandbox.executor import ExecutionResult, SafeExecutor
+from kernel.tests.conftest import AllowAllApprovals, requires_posix
+from kernel.tests.test_background_jobs import PYTHON
 
 
 def _prepare_loop_agent(agent_factory, **overrides):
@@ -101,7 +107,7 @@ def test_cancellation_message_is_localized(agent_factory):
     assert "stopped" in en_message.lower()
 
 
-# ── Level 3 boundary: an in-flight action is never aborted ───────────────────
+# ── Level 3 boundary: an in-flight action finishes, a shell command does not ─
 
 
 def test_a_stop_that_arrives_with_the_response_leaves_its_calls_unrun(agent_factory):
@@ -149,6 +155,78 @@ def test_an_action_already_executing_completes_after_a_stop(agent_factory):
     written = agent.executor.workspace / "kept.py"
     assert written.read_text() == "print('kept')\n"
     assert agent.control.state == "cancelled"
+
+
+def _agent_that_runs(agent_factory, code: str):
+    """An agent whose first answer is a command and whose next one ends the task."""
+    agent = _prepare_loop_agent(agent_factory)
+    agent.executor = SafeExecutor(agent.executor.workspace, approvals=AllowAllApprovals())
+    command = {"command": [PYTHON, "-c", code], "network": True, "justification": "test"}
+    answers = iter([json.dumps({"action": {"type": "run_shell", "args": command}}), "All right."])
+    agent._call_action_model = lambda prompt: next(answers)
+    return agent
+
+
+@requires_posix
+def test_a_stop_ends_the_command_that_runs_and_the_task_can_be_continued(agent_factory):
+    agent = _agent_that_runs(agent_factory, "import time; print('begun', flush=True); time.sleep(30)")
+    agent._ui.print_action_output = lambda *_args, **_kwargs: agent.request_cancel()
+    started = time.monotonic()
+
+    agent.run("run the checks", routed_role="coder")
+
+    assert time.monotonic() - started < 15
+    assert agent.control.state == "cancelled"
+    assert "Stopped by the person: the command did not complete" in agent._last_result_detail
+    # It did not end by itself, so nothing about it is unknown: the task goes on where it was.
+    assert agent.resume() == "All right."
+
+
+def _interrupt(*_args, **_kwargs):
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize("together", [False, True])
+def test_ctrl_c_in_a_command_is_a_stop_and_not_a_crash(agent_factory, monkeypatch, together):
+    """In the terminal it lands on the thread that runs the command, and the next message goes on with the task."""
+    agent = _prepare_loop_agent(agent_factory)
+    actions = [{"type": "run_shell", "args": {"command": ["pytest", name]}} for name in (["a", "b"] if together else ["a"])]
+    answers = iter([json.dumps({"actions": actions}), "All right."])
+    agent._call_action_model = lambda prompt: next(answers)
+    agent.executor.runs_alongside_others = lambda command: together
+    if together:
+        # The commands have threads of their own, and this one waits for them.
+        monkeypatch.setattr(agent_runtime, "wait", _interrupt)
+        monkeypatch.setattr(agent.executor, "execute", lambda command: ExecutionResult(
+            ok=False, action_type="run_shell", data={"command": ["pytest"], "returncode": -9, "stopped": True}))
+    else:
+        monkeypatch.setattr(agent.executor, "execute", _interrupt)
+
+    agent.run("run the checks", routed_role="coder")
+
+    assert agent.control.state == "cancelled" and agent._state.stopped_by_user
+    assert agent.run("go on without the tests") == "All right."
+
+
+@requires_posix
+def test_a_pause_lets_the_command_that_runs_finish(agent_factory):
+    agent = _agent_that_runs(agent_factory, "import time; print('begun', flush=True); time.sleep(1); print('done')")
+    agent._ui.print_action_output = lambda *_args, **_kwargs: agent.request_pause()
+
+    agent.run("run the checks", routed_role="coder")
+
+    assert agent.control.state == "paused"
+    assert "done" in agent._last_result_detail and "Stopped" not in agent._last_result_detail
+
+
+def test_the_stop_of_an_earlier_action_is_not_left_on_the_terminal(agent_factory):
+    agent = _agent_that_runs(agent_factory, "print('one')")
+    seen = []
+    agent.executor.execute = lambda command: seen.append(agent.executor._terminal.cancel_event) or (_ for _ in ()).throw(
+        RuntimeError("the command broke"))
+    agent.run("run the checks", routed_role="coder")
+    assert seen == [agent.control.stop_event]
+    assert agent.executor._terminal.cancel_event is None
 
 
 # ── Level 2: cancellation while consuming a model stream ──────────────────────

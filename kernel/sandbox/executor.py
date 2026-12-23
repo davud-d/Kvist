@@ -672,6 +672,10 @@ class SafeExecutor:
         """Watch the output of the shell command about to run; ``None`` stops."""
         self._terminal.output_sink = sink
 
+    def set_stop_event(self, stop: threading.Event | None) -> None:
+        """What ends the shell command about to run; ``None`` leaves only Ctrl+C."""
+        self._terminal.cancel_event = stop
+
     def set_job_context(self, purpose: str, call_id: str) -> None:
         """Label the background job the next ``run_shell`` call may start."""
         self._job_purpose = purpose
@@ -3472,6 +3476,7 @@ class SafeExecutor:
                 "stdout": self._sanitize_internal_paths_in_text(result.stdout),
                 "stderr": "" if drop_stderr else self._sanitize_internal_paths_in_text(result.stderr),
                 "timed_out": result.timed_out,
+                **({"stopped": True} if result.stopped else {}),
                 **({"path_note": path_note} if path_note else {}),
                 **({"port_note": port_note} if port_note else {}),
                 **({"gpu_note": result.gpu_note} if result.gpu_note else {}),

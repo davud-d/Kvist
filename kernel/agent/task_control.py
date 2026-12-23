@@ -33,6 +33,7 @@ IDLE = "idle"
 STATES = frozenset({RUNNING, PAUSE_REQUESTED, PAUSED, RESUMING, CANCELLING, CANCELLED, COMPLETED, FAILED,
                     AWAITING_INPUT, IDLE})
 _FINAL = frozenset({CANCELLED, COMPLETED, FAILED})
+_ACTIVE = frozenset({RUNNING, RESUMING, AWAITING_INPUT, PAUSE_REQUESTED})
 
 # Why a task was stopped; recorded so a report never says "stopped" without who or what.
 STOP_REASONS = frozenset({"user_paused", "user_cancelled", "app_closed", "timeout", "error", "crash", "parent"})
@@ -86,6 +87,11 @@ class TaskControl:
     def interrupted(self) -> bool:
         return self.interrupt.is_set()
 
+    @property
+    def stop_event(self) -> threading.Event:
+        """Set by "stop all" alone: a pause lets the command that is running finish."""
+        return self._cancel
+
     # --- requests from outside the loop -----------------------------------
 
     def request_pause(self, reason: str = "user_paused") -> bool:
@@ -114,11 +120,19 @@ class TaskControl:
             child.request_cancel("parent")
         return True
 
+    def abandon(self) -> None:
+        """Nobody is there any more: a turn that runs, or is on its way, stops, and its task can be resumed."""
+        if self.state in _ACTIVE:
+            self.request_cancel("app_closed")
+
     # --- a turn on its way to the loop -------------------------------------
 
     def expect(self) -> None:
         """A turn was handed over and begins in a moment: a stop or a pause from now on is meant for it."""
         with self._lock:
+            if self._before_turn is not None:
+                # Said by the one who queued it already, and a stop may have come since.
+                return
             self._before_turn = self._state
             self._clear()
             # Said to nobody: the turn itself announces that it runs.
@@ -130,6 +144,9 @@ class TaskControl:
             if self._before_turn is not None:
                 self._clear()
                 self._state, self._before_turn = self._before_turn, None
+            elif self._state in _ACTIVE:
+                # A chat reply does not say that it has ended.
+                self._state = COMPLETED
 
     def _clear(self) -> None:
         self._pause.clear()

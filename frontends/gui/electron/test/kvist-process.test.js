@@ -257,7 +257,7 @@ test("a resumed task can be paused, stopped and answered", () => {
   assert.deepEqual(stdin.trim().split("\n").map((line) => JSON.parse(line)), [{ type: "pause" }])
 })
 
-test("a task the app leaves is paused, not left to go on with nobody watching", async () => {
+test("a task the app leaves is stopped, not left to go on with nobody watching", async () => {
   const child = fakeChild()
   const runner = new KvistProcess({ workspace: "/tmp/project", command: "kvist", spawnImpl: () => child })
   let stdin = ""
@@ -265,5 +265,28 @@ test("a task the app leaves is paused, not left to go on with nobody watching", 
   runner.start("change the files")
   await runner.stop()
 
-  assert.deepEqual(JSON.parse(stdin.trim().split("\n").at(-1)), { type: "pause" })
+  assert.deepEqual(JSON.parse(stdin.trim().split("\n").at(-1)), { type: "cancel" })
 })
+
+for (const [when, waited, limit] of [["at once", 0, 10000], ["after Stop did not help", 15000, 500]]) {
+  test(`a core told to stop has time to end its command before it is killed: ${when}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1 })
+    const child = fakeChild()
+    const signals = []
+    child.stdin.removeAllListeners("finish")
+    child.kill = (signal) => signals.push(signal)
+    const runner = new KvistProcess({ workspace: "/tmp/project", command: "kvist", spawnImpl: () => child })
+    runner.start("run the tests")
+    if (waited) runner.control("cancel")
+    t.mock.timers.tick(waited)
+
+    const gone = runner.stop()
+    t.mock.timers.tick(limit - 1)
+    assert.deepEqual(signals, [])
+    t.mock.timers.tick(1)
+    assert.deepEqual(signals, ["SIGTERM"])
+    t.mock.timers.tick(2000)
+    assert.deepEqual(signals, ["SIGTERM", "SIGKILL"])
+    await gone
+  })
+}

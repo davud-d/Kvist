@@ -53,7 +53,7 @@ def bwrap_shell(tmp_path, monkeypatch):
     spawned: list[list[str]] = []
     monkeypatch.setattr(terminal, "run_supervised", lambda argv, **kw: spawned.append(argv) or SimpleNamespace(
         stdout=b"ok", stderr=b"", stdout_truncated=False, stderr_truncated=False,
-        timed_out=False, returncode=0,
+        timed_out=False, cancelled=False, returncode=0,
     ))
     return executor, gate, spawned
 

@@ -894,7 +894,7 @@ class KvistAcpAgent:
             return
         agent = session.session.agent
         await self._run_events(
-            session, lambda: session.session.submit_call(lambda: run_turn(agent, name, question))
+            session, lambda: session.session.submit_call(lambda: run_turn(agent, name, question), turn=True)
         )
 
     async def _run_terminal_command(self, session: KvistAcpSession) -> None:

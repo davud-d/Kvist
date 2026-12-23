@@ -288,7 +288,7 @@ function launchRunner(launch) {
 const starting = new Set()
 
 async function startRunner(payload, launch) {
-  const start = { stopped: false }
+  const start = { told: "" }
   starting.add(start)
   try {
     await requireIdle()
@@ -297,15 +297,20 @@ async function startRunner(payload, launch) {
   } finally {
     starting.delete(start)
   }
-  if (!start.stopped) return launchRunner(launch)
-  // The window hears of it as it does of a core that went without an answer.
-  send("kvist:exit", { code: 0, signal: null, expected: true, idle: false })
-  return { ok: true }
+  if (start.told === "cancel") {
+    // The window hears of it as it does of a core that went without an answer.
+    send("kvist:exit", { code: 0, signal: null, expected: true, idle: false })
+    return { ok: true }
+  }
+  const launched = launchRunner(launch)
+  // A paused task is kept for later, so its message has to reach a core first.
+  if (start.told === "pause") runner.control("pause")
+  return launched
 }
 
 function control(type, extra) {
   if (starting.size && (type === "cancel" || type === "pause")) {
-    for (const start of starting) start.stopped = true
+    for (const start of starting) if (start.told !== "cancel") start.told = type
     return { ok: true }
   }
   if (!runner) return { ok: false }
@@ -611,9 +616,12 @@ app.whenReady().then(async () => {
 })
 
 app.on("before-quit", (event) => {
+  // One that still waits would leave its core behind, with no app to end it.
+  for (const start of starting) start.told = "cancel"
   if (!runner) return
-  // The timers that end a core which does not go by itself die with the app, so the app waits for it.
+  // The timers that end a core which does not go by itself die with the app, so the app waits for it, out of sight.
   event.preventDefault()
+  windowRef?.hide()
   void stopRunner().finally(() => app.quit())
 })
 

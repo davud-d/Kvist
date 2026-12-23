@@ -254,6 +254,81 @@ def test_cancel_in_round_one_ends_the_turn_without_a_verdict_and_stops_the_membe
     assert client.of("verdict") == []
 
 
+@pytest.fixture
+def stop_first(monkeypatch):
+    """The loop takes nothing before the stop has been read: the core was still starting when the person wrote."""
+    read = threading.Event()
+    take = event_stdio._next_item
+    monkeypatch.setattr(event_stdio, "_next_item", lambda *args: read.wait(10) and take(*args))
+    for name in ("cancel", "pause"):
+        stop = getattr(EventSession, name)
+        monkeypatch.setattr(EventSession, name, lambda self, stop=stop: (stop(self), read.set()))
+
+
+@pytest.mark.parametrize("kind", ["cancel", "pause"])
+@pytest.mark.parametrize("line", [
+    "explain the project to me", f"/council {QUESTION}",
+    json.dumps({"type": "command", "name": "council", "args": [QUESTION]}), "/best-of 2 add a line to a.txt",
+])
+def test_a_stop_read_before_the_loop_took_the_turn_is_for_it(served, stop_first, monkeypatch, line, kind):
+    monkeypatch.setattr("kernel.bestof.run.request_refusal", lambda _question: None)
+    client = CouncilClient()
+    stdio = served(client)
+    stdio.reader.push(line)
+    stdio.reader.push(json.dumps({"type": kind}))
+    stdio.out.wait_for(lambda event: event["type"] == "turn_end", 20)
+
+    assert client.requests == []
+    assert [event["outcome"] for event in stdio.out.events() if event["type"] == "final"] == ["incomplete"]
+    assert not any(kind.startswith(("council_", "bestof_")) for kind in stdio.types())
+    # Over with that turn: the next one runs.
+    stdio.command("council", QUESTION)
+    assert stdio.out.wait_for(lambda event: event["type"] == "command_result" and event["ok"], 20)
+    stdio.finish()
+
+
+def test_an_interface_that_goes_ends_the_turn_that_runs_and_the_one_behind_it(served):
+    """Left alone, a turn goes on with every question answered "no", and calls the task done when it gets nowhere."""
+    hold = hold_all()
+    client = CouncilClient(hold=hold)
+    stdio = served(client)
+    try:
+        stdio.command("council", QUESTION)
+        wait_until(lambda: client.requests)
+        stdio.reader.push("explain the project to me")
+        stdio.finish()
+    finally:
+        for event in hold.values():
+            event.set()
+
+    assert {request.phase for request in client.requests} == {"card"}
+    assert [event for event in stdio.journal() if event["type"] == "turn_end"] == [
+        {"type": "turn_end", "stopped_by_user": True}] * 2
+    # What the person wrote last is kept for the next start.
+    assert stdio.agent._session_history[-1]["goal"] == "explain the project to me"
+
+
+def test_an_interface_that_goes_after_a_chat_reply_stops_nothing(served):
+    """The cloud ends the input at ``turn_end`` and reads on: the conversation must not look stopped."""
+    stdio = served()
+    stdio.reader.push("hello, how are you today?")
+    stdio.out.wait_for(lambda event: event["type"] == "turn_end", 20)
+    assert stdio.agent.control.state == "completed"
+    stdio.finish()
+
+    assert stdio.out.events()[-1]["type"] == "turn_end"
+    assert not stdio.agent.control.interrupted()
+
+
+def test_a_stop_before_a_resume_that_finds_nothing_leaves_no_turn_behind(served, stop_first):
+    stdio = served()
+    stdio.command("resume")
+    stdio.reader.push(json.dumps({"type": "cancel"}))
+    assert stdio.result("resume")["ok"] is False
+    assert stdio.agent.control.state == "idle" and not stdio.agent.control.interrupted()
+    stdio.finish()
+
+
 def test_a_failed_council_is_still_a_turn_with_a_failed_command_result(served):
     bad = verdict_text("nobody")
     stdio = served(CouncilClient({("chooser", "verdict"): [bad, bad]}))

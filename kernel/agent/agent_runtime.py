@@ -1665,6 +1665,10 @@ def _execute_shells_together(self, calls: list[tuple[int, AgentCommand]]) -> lis
             while wait(futures, timeout=_INTERRUPT_POLL_SECONDS).not_done:
                 if self.control.interrupted():
                     cancel.set()
+        except KeyboardInterrupt:
+            # As in _stopped_by_key; here each command still says what it had printed.
+            self.control.request_cancel("user_cancelled")
+            cancel.set()
         except BaseException:
             cancel.set()
             raise
@@ -1975,9 +1979,17 @@ def _execute_action(
         self.executor.set_output_sink(functools.partial(watch_output, step, call_id=command.call_id))
     if command.action.type == "run_shell":
         self.executor.set_job_context(command.action.description, command.call_id)
+    # Not only for run_shell: a skill's tool may run one too.
+    self.executor.set_stop_event(self.control.stop_event)
     try:
         feedback = self._execute_command(command)
+    except KeyboardInterrupt:
+        # A read is simply done again, and the digests of a file say later whether it was written.
+        if pending_action is None or pending_action["action_kind"] != "side_effect":
+            raise
+        feedback = _stopped_by_key(self, command)
     finally:
+        self.executor.set_stop_event(None)
         self.executor.set_output_sink(None)
         if pending_action is not None:
             self.executor.end_action_transaction()
@@ -1989,6 +2001,16 @@ def _execute_action(
     if pending_action is not None:
         self._save_checkpoint(user_goal, step)
     return outcome
+
+
+def _stopped_by_key(self, command: AgentCommand) -> dict[str, Any]:
+    """Ctrl+C landed in the action and has ended it: the task stops as it does on "stop all" from a window.
+
+    Left on record as in flight, the action would read as one that a crash cut off, and the task could not go on.
+    """
+    self.control.request_cancel("user_cancelled")
+    feedback = self._build_error_feedback(command.action.type, "Stopped by the person: the action did not complete")
+    return {**feedback, "data": {"stopped": True}}
 
 
 def _finish_action(
