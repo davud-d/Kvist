@@ -9,6 +9,7 @@ const test = require("node:test")
 
 const git = require("../src/git")
 const { listWorkspaceFiles } = require("../src/workspace-files")
+const { parseUnifiedDiff } = require("../renderer/js/diff.js")
 
 process.env.GIT_AUTHOR_NAME = "Test"
 process.env.GIT_AUTHOR_EMAIL = "test@example.invalid"
@@ -49,6 +50,65 @@ test("splitPatchByFile gives one unified diff per file", () => {
   const parts = git.splitPatchByFile("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n")
   assert.deepEqual(parts.map((part) => part.path), ["x", "y"])
   assert.match(parts[1].patch, /\+d/)
+})
+
+// git allows these names on a POSIX disk only.
+test("a file is sent for the commit message only under its own name, however git writes it", { skip: process.platform === "win32" }, async () => {
+  const dir = makeRepo()
+  const names = ["a.py", "a\"quote.txt", "back\\slash.txt", "tab\there.txt", "x b", "файл.txt"]
+  fs.mkdirSync(path.join(dir, "x b"))
+  names[4] = path.join("x b", "a.py") // "a/x b/a.py b/x b/a.py" splits in three ways
+  for (const name of names) fs.writeFileSync(path.join(dir, name), "one\n")
+  fs.writeFileSync(path.join(dir, "old name.txt"), "moved\n".repeat(9))
+  await git.gitCommit(dir, { message: "init", paths: [...names, "old name.txt"] })
+  names.forEach((name, index) => fs.writeFileSync(path.join(dir, name), `text ${index}\rdiff --git a/a.py b/a.py\u2028diff --git a/a.py b/a.py\n`))
+  execFileSync("git", ["mv", "old name.txt", "new \"name\".txt"], { cwd: dir })
+  execFileSync("git", ["config", "diff.mnemonicPrefix", "true"], { cwd: dir })
+
+  const files = git.splitPatchByFile((await git.gitDiff(dir)).patch)
+
+  const byPath = Object.fromEntries(files.map((file) => [file.path, file.patch]))
+  assert.deepEqual(Object.keys(byPath).sort(), [...names, "new \"name\".txt"].sort())
+  names.forEach((name, index) => assert.deepEqual(byPath[name].match(/text \d/g), [`text ${index}`], name))
+  // The core reads both names of a move from the header, so it stays as git wrote it.
+  assert.match(byPath["new \"name\".txt"], /^diff --git a\/old name\.txt "b\/new \\"name\\"\.txt"\n/)
+})
+
+test("the names the commit dialog shows are names a commit takes, moves and removals included", { skip: process.platform === "win32" }, async () => {
+  const dir = makeRepo()
+  const names = ["a.py", "a\"quote.txt", "back\\slash.txt", "tab\there.txt", "x b/a.py", "файл.txt", "gone.txt", "staged-gone.txt"]
+  fs.mkdirSync(path.join(dir, "x b"))
+  for (const name of names) fs.writeFileSync(path.join(dir, name), `${name}\n`)
+  for (const name of ["moved.txt", "moved \"too\".txt"]) fs.writeFileSync(path.join(dir, name), `${name}\n`.repeat(9))
+  await git.gitCommit(dir, { message: "init", paths: [...names, "moved.txt", "moved \"too\".txt"] })
+  for (const name of names.slice(0, 6)) fs.writeFileSync(path.join(dir, name), "two\n")
+  fs.rmSync(path.join(dir, "gone.txt"))
+  execFileSync("git", ["rm", "-q", "staged-gone.txt"], { cwd: dir })
+  execFileSync("git", ["mv", "moved.txt", "new.txt"], { cwd: dir })
+  execFileSync("git", ["mv", "moved \"too\".txt", "новое \"имя\".txt"], { cwd: dir })
+  fs.writeFileSync(path.join(dir, "fresh \"one\"\t.txt"), "fresh\n")
+
+  const shown = parseUnifiedDiff((await git.gitDiff(dir)).patch).map((file) => file.path)
+  assert.deepEqual([...shown].sort(), [...names, "new.txt", "новое \"имя\".txt", "fresh \"one\"\t.txt"].sort())
+  await git.gitCommit(dir, { message: "all of it", paths: shown })
+
+  assert.deepEqual((await git.gitInfo(dir)).files, [])
+  const kept = execFileSync("git", ["ls-tree", "-rz", "--name-only", "HEAD"], { cwd: dir, encoding: "utf8" }).split("\0").filter(Boolean)
+  assert.deepEqual(kept.sort(), [...names.slice(0, 6), "new.txt", "новое \"имя\".txt", "fresh \"one\"\t.txt"].sort())
+})
+
+test("a move takes its old name along, but not a new file under that name nor a move nobody chose", async () => {
+  const dir = makeRepo()
+  for (const name of ["one.txt", "two.txt", "three.txt"]) fs.writeFileSync(path.join(dir, name), `${name}\n`.repeat(9))
+  await git.gitCommit(dir, { message: "init", paths: ["one.txt", "two.txt", "three.txt"] })
+  for (const name of ["one", "two", "three"]) execFileSync("git", ["mv", `${name}.txt`, `${name}-moved.txt`], { cwd: dir })
+  fs.writeFileSync(path.join(dir, "two.txt"), "a file of its own\n")
+
+  await git.gitCommit(dir, { message: "two moves", paths: ["one-moved.txt", "two-moved.txt"] })
+
+  const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD"], { cwd: dir, encoding: "utf8" }).trim().split("\n")
+  assert.deepEqual(tree, ["one-moved.txt", "three.txt", "two-moved.txt", "two.txt"])
+  assert.match(execFileSync("git", ["show", "HEAD:two.txt"], { cwd: dir, encoding: "utf8" }), /^two\.txt/)
 })
 
 test("not a repository", async () => {
@@ -99,6 +159,31 @@ test("modified tracked files count lines against HEAD", async () => {
   const info = await git.gitInfo(dir)
   assert.equal(info.added, 2)
   assert.equal(info.removed, 0)
+})
+
+test("a folder below the repository's top has its own names, its new files in the diff, and commits", async () => {
+  const dir = makeRepo()
+  const opened = path.join(dir, "пакет с пробелом", "app")
+  fs.mkdirSync(path.join(opened, "src"), { recursive: true })
+  fs.writeFileSync(path.join(opened, "src", "a.txt"), "one\n")
+  await git.gitCommit(opened, { message: "init", paths: ["src/a.txt"] })
+  fs.writeFileSync(path.join(opened, "src", "a.txt"), "two\n")
+  fs.writeFileSync(path.join(opened, "new.txt"), "fresh\n")
+  fs.writeFileSync(path.join(dir, "outside.txt"), "not of this folder\n")
+
+  const info = await git.gitInfo(opened)
+  assert.deepEqual(info.files.map((file) => [file.path, file.untracked]), [["src/a.txt", false], ["new.txt", true]])
+  assert.deepEqual([info.added, info.removed], [1, 1])
+
+  const { patch } = await git.gitDiff(opened)
+  // The commit dialog takes its names from the patch (panels.js) and asks for the message by them (main.js).
+  assert.deepEqual(git.splitPatchByFile(patch).map((file) => file.path), ["src/a.txt", "new.txt"])
+  assert.match(patch, /\+fresh/)
+  assert.doesNotMatch(patch, /not of this folder/)
+
+  await git.gitCommit(opened, { message: "Both", paths: info.files.map((file) => file.path) })
+  assert.deepEqual((await git.gitInfo(opened)).files, [])
+  assert.deepEqual((await git.gitInfo(dir)).files.map((file) => file.path), ["outside.txt"])
 })
 
 // A repository that names a program in every place git reads one from during a look at the working tree.
@@ -350,8 +435,11 @@ test("a repository whose core.worktree is a folder above it still lists its chan
 
   const info = await git.gitInfo(dir)
 
-  assert.deepEqual(info.files.map((file) => file.path), ["dotfiles/rc"])
+  // The name inside the opened folder: the one from the repository's top is no path a commit made here could take.
+  assert.deepEqual(info.files.map((file) => file.path), ["rc"])
   assert.match((await git.gitDiff(dir)).patch, /\+two/)
+  await git.gitCommit(dir, { message: "rc", paths: ["rc"] })
+  assert.deepEqual((await git.gitInfo(dir)).files, [])
 })
 
 test("a submodule whose git folder is gone leaves the branch in place", posix, async () => {

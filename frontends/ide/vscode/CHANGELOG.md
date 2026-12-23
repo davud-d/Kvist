@@ -10,6 +10,7 @@
 - `Kvist` submenu in the editor context menu: Rewrite as Senior, Translate Selection, Explain and Fix, each with a diff preview before applying
 
 ### Fixed
+- A request to overwrite a file shows the whole change: a long diff opens in full with one press
 - Windows: the core and its helper runs no longer open a console window
 - A core that stops unexpectedly shows its last error output in the chat, and the next message starts it again in the same conversation (no window reload)
 

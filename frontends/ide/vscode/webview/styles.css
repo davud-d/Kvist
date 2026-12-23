@@ -369,6 +369,9 @@ body.vscode-light .cursor-glow { mix-blend-mode: normal; background: radial-grad
 .code-row.del .sign { color: #f85149; }
 .code-row.ctx .code-text, .code-row.meta .code-text { color: var(--muted); }
 .code-more { padding: 2px 12px 2px 14px; color: var(--muted); }
+button.code-more { color: var(--vscode-foreground); text-decoration: underline; }
+/* A whole diff scrolls in its own box, so the answer stays within reach. */
+.dialog .code { max-height: 320px; overflow: auto; flex: none; }
 .names { margin: 4px 0 2px; padding: 0; list-style: none; font-family: var(--vscode-editor-font-family); font-size: .9em; }
 .names li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.7; }
 

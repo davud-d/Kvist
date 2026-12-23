@@ -691,9 +691,9 @@
     if (!request) return
     const panel = h("div", { class: "request", role: "alertdialog", "aria-label": request.title })
     panel.append(h("div", { class: "request-title" }, K.icon(request.kind === "confirm" ? "shield" : "info", 16), h("span", {}, request.title)))
-    if (request.subject?.kind === "overwrite" && request.subject.diff) {
+    if (request.subject?.kind === "overwrite") {
       const files = K.diff.parseUnifiedDiff(request.subject.diff)
-      panel.append(h("div", { class: "request-diff" }, files.length ? files.map((file) => K.diff.renderDiffFile(file, { open: true })) : h("pre", { class: "term" }, request.subject.diff)))
+      panel.append(h("div", { class: "request-diff" }, files.length ? files.map((file) => K.diff.renderDiffFile(file, { open: true })) : h("pre", { class: "term" }, request.subject.diff || `Overwrite ${request.subject.path}`)))
     } else if (request.subject?.kind === "command") {
       panel.append(h("pre", { class: "term request-command" }, h("span", { class: "prompt" }, "$ "), request.subject.command || ""))
       if (request.subject.reason) panel.append(h("div", { class: "request-body" }, request.subject.reason))

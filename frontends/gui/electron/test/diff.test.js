@@ -81,8 +81,21 @@ test("a no-newline marker is kept as a meta line, not counted", () => {
   assert.ok(files[0].hunks[0].lines.some((line) => line.type === "meta"))
 })
 
+test("a copy is named by its new name", () => {
+  const files = parseUnifiedDiff('diff --git a/x b/y.py b/new.py\nsimilarity index 100%\ncopy from x b/y.py\ncopy to "n\\303\\251w.py"\n')
+  assert.deepEqual(files.map((file) => file.path), ["néw.py"])
+})
+
 test("empty and junk input give no files", () => {
   assert.deepEqual(parseUnifiedDiff(""), [])
   assert.deepEqual(parseUnifiedDiff(null), [])
   assert.deepEqual(parseUnifiedDiff("hello\nworld"), [])
+})
+
+test("a file whose name git puts in quotes is a file of its own, not more of the one before it", () => {
+  const files = parseUnifiedDiff([
+    "diff --git a/a.py b/a.py", "--- a/a.py", "+++ b/a.py", "@@ -1 +1 @@", "-a", "+b",
+    'diff --git "a/q\\"x.txt" "b/q\\"x.txt"', '--- "a/q\\"x.txt"', '+++ "b/q\\"x.txt"', "@@ -1 +1 @@", "-c", "+d", "",
+  ].join("\n"))
+  assert.deepEqual(files.map((file) => [file.path, file.added, file.removed]), [["a.py", 1, 1], ['q"x.txt', 1, 1]])
 })

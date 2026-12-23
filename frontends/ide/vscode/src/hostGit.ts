@@ -168,11 +168,14 @@ async function filtersOff(root: string): Promise<{ filters: string[]; submodules
     return { filters, submodules };
 }
 
+// Whatever diff.noprefix or diff.mnemonicPrefix say, the names are read as a/ and b/.
+const PREFIXES = ['--src-prefix=a/', '--dst-prefix=b/'];
+
 // The working tree against HEAD; "" when there is nothing to compare with.
 export async function workingDiff(root: string): Promise<string> {
     const { filters, submodules } = await filtersOff(root);
     try {
-        return await runGit(root, root, [...filters, 'diff', '--no-ext-diff', '--no-textconv', ...submodules, '--binary', 'HEAD', '--']);
+        return await runGit(root, root, [...filters, 'diff', '--no-ext-diff', '--no-textconv', ...PREFIXES, ...submodules, '--binary', 'HEAD', '--']);
     } catch (error) {
         console.error('Failed to get diff:', error);
         return '';

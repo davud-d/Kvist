@@ -1006,6 +1006,11 @@ kbd {
   white-space: pre-wrap;
 }
 
+.request-command {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
 .request-help {
   margin: 8px 0 0 22px;
   color: var(--text-muted);
@@ -2140,8 +2145,8 @@ kbd {
 .diff-cell {
   display: flex;
   min-width: 0;
-  overflow: hidden;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text-muted);
 }
 
@@ -2165,14 +2170,17 @@ kbd {
 
 .diff-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .diff-more {
   grid-column: 1 / -1;
-  padding: 2px 12px;
-  color: var(--text-muted);
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 /* Running background jobs above the composer: label, run time and the newest output lines. */

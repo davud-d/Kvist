@@ -114,7 +114,7 @@ export function createMock(emit) {
     }
     if (lower.includes("approve")) {
       script(agent, [[60, { type: "route", role: "devops", source: "llm" }], [0, { type: "live_start" }]]);
-      ask(agent, { kind: "confirm", title: "Run this command?", subject: { kind: "command", command: ["npm", "install", "left-pad"], reason: "installs a dependency" }, remember_pattern: "npm install *" }, (answer) => {
+      ask(agent, { kind: "confirm", title: "Run this command?", subject: { kind: "command", command: "npm install left-pad", reason: "installs a dependency" }, remember_pattern: "npm install *" }, (answer) => {
         script(agent, [[80, { type: "final", message: answer.approved ? "Installed." : "Skipped the install.", user_messages: [], outcome: "done" }], [20, { type: "turn_end" }]]);
       });
       return;

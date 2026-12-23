@@ -7,9 +7,39 @@
   const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/
   const MAX_RENDERED_LINES = 600
 
+  const HEADER = "diff --git "
+  const ESCAPED = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 }
+
+  // git writes a name with a quote, a backslash or a control character in quotes, as C does, bytes in octal.
+  function unquoted(name) {
+    if (!name.startsWith('"')) return name
+    const bytes = name.slice(1, -1).split(/(\\(?:[0-7]{3}|.))/).flatMap((part) => {
+      const code = part.startsWith("\\") ? part.slice(1) : ""
+      if (code.length === 3) return [parseInt(code, 8)]
+      return code in ESCAPED ? [ESCAPED[code]] : [...new TextEncoder().encode(code || part)]
+    })
+    return new TextDecoder().decode(new Uint8Array(bytes))
+  }
+
+  // The name both sides of a header give: the second half, whatever " b/" stands inside it. "" for a moved file,
+  // which its `rename to` names, and for a header that is none of git's.
+  function headerName(line) {
+    const sides = line.slice(HEADER.length)
+    const side = unquoted(sides.slice((sides.length + 1) / 2))
+    return side.startsWith("b/") ? side.slice(2) : ""
+  }
+
+  const movedName = (line) => unquoted(line.replace(/^(?:rename|copy) (?:from|to) /, ""))
+
+  // The name of one file's section of a patch.
+  function sectionName(lines) {
+    const moved = lines.find((line) => /^(?:rename|copy) to /.test(line))
+    return moved ? movedName(moved) : headerName(lines[0])
+  }
+
   function stripPrefix(value) {
     if (value === "/dev/null") return value
-    return value.replace(/^[ab]\//, "").replace(/\t.*$/, "")
+    return unquoted(value.replace(/\t.*$/, "")).replace(/^[ab]\//, "")
   }
 
   // Parses both `git diff` output (several files, "diff --git" headers) and the
@@ -18,6 +48,8 @@
     const files = []
     let file = null
     let hunk = null
+    // The header or a move has named the file already; a bare patch is named by its "---" and "+++" lines.
+    let named = false
     let oldNo = 0
     let newNo = 0
 
@@ -28,29 +60,29 @@
     }
 
     for (const raw of String(text || "").split("\n")) {
-      const git = /^diff --git a\/(.+) b\/(.+)$/.exec(raw)
-      if (git) {
-        startFile(git[2])
-        file.oldPath = git[1]
+      if (raw.startsWith(HEADER)) {
+        startFile(headerName(raw))
+        named = file.path !== ""
         continue
       }
       if (raw.startsWith("--- ") && !hunk) {
         const path = stripPrefix(raw.slice(4))
         if (!file) startFile(path === "/dev/null" ? "" : path)
         if (path === "/dev/null") file.status = "added"
-        else file.oldPath = path
+        else if (!named) file.oldPath = path
         continue
       }
       if (raw.startsWith("+++ ") && file && !hunk) {
         const path = stripPrefix(raw.slice(4))
         if (path === "/dev/null") file.status = "deleted"
-        else file.path = path
+        else if (!named) file.path = path
         continue
       }
       if (!file) continue
       if (raw.startsWith("new file mode")) { file.status = "added"; continue }
       if (raw.startsWith("deleted file mode")) { file.status = "deleted"; continue }
-      if (raw.startsWith("rename from ")) { file.status = "renamed"; file.oldPath = raw.slice(12); continue }
+      if (raw.startsWith("rename from ")) { file.status = "renamed"; file.oldPath = movedName(raw); continue }
+      if (!hunk && /^(?:rename|copy) to /.test(raw)) { file.path = movedName(raw); named = true; continue }
       if (raw.startsWith("Binary files") || raw.startsWith("GIT binary patch")) { file.binary = true; continue }
 
       const header = HUNK.exec(raw)
@@ -166,5 +198,5 @@
 
   K.diff = { parseUnifiedDiff, renderDiffFile, renderBody, counts }
 
-  if (typeof module === "object" && module.exports) module.exports = { parseUnifiedDiff }
+  if (typeof module === "object" && module.exports) module.exports = { parseUnifiedDiff, sectionName }
 })(typeof window !== "undefined" ? window : globalThis)

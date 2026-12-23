@@ -9,6 +9,8 @@ const path = require("node:path")
 const { execFile } = require("node:child_process")
 const { promisify } = require("node:util")
 
+const { sectionName } = require("../renderer/js/diff.js")
+
 const execFileAsync = promisify(execFile)
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -20,6 +22,8 @@ const MAX_SUBMODULES = 500
 // Kvist keeps its own state in the project; it is never part of a review or commit.
 const NOT_KVIST = [":(exclude).kvist"]
 const NO_DIFF_PROGRAMS = ["--no-ext-diff", "--no-textconv"]
+// Whatever diff.noprefix or diff.mnemonicPrefix say, the names are read as a/ and b/.
+const PREFIXES = ["--src-prefix=a/", "--dst-prefix=b/"]
 
 // The opened folder may come from anywhere, and its repository config can name programs for git to run.
 const NO_REPOSITORY_PROGRAMS = ["-c", "core.fsmonitor=false"]
@@ -204,15 +208,21 @@ async function baseRevision(workspace) {
   }
 }
 
+// `status --porcelain -z` names every file from the top of the repository, and the opened folder may lie below it:
+// this is the part to take off ("" at the top). `diff` does the same for itself with --relative.
+async function folderPrefix(workspace) {
+  return (await git(workspace, ["rev-parse", "--show-prefix"])).replace(/\r?\n$/, "")
+}
+
 // `status --porcelain -z` entries are "XY path" and, for a rename, "XY new\0old".
-function parseStatus(raw) {
+function parseStatus(raw, prefix = "") {
   const entries = []
   const parts = raw.split("\0")
   for (let index = 0; index < parts.length; index += 1) {
     const item = parts[index]
     if (item.length < 4) continue
     const code = item.slice(0, 2)
-    entries.push({ path: item.slice(3), code, untracked: code === "??" })
+    entries.push({ path: item.slice(3 + prefix.length), code, untracked: code === "??" })
     if (code[0] === "R" || code[0] === "C") index += 1
   }
   return entries
@@ -221,10 +231,11 @@ function parseStatus(raw) {
 async function gitInfo(workspace) {
   if (!(await isRepository(workspace))) return { isRepo: false }
   const { filters, submodules } = await filtersOff(workspace)
+  const prefix = await folderPrefix(workspace)
   const [branchRaw, statusRaw, numstat] = await Promise.all([
     git(workspace, ["branch", "--show-current"], { allowFailure: true }),
     git(workspace, [...filters, "status", "--porcelain", "-z", "--untracked-files=all", ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
-    git(workspace, [...filters, "diff", await baseRevision(workspace), "--numstat", ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...filters, "diff", await baseRevision(workspace), "--numstat", "--relative", ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
   ])
   let branch = branchRaw.trim()
   if (!branch) {
@@ -238,7 +249,7 @@ async function gitInfo(workspace) {
     added += Number(plus) || 0
     removed += Number(minus) || 0
   }
-  return { isRepo: true, branch, files: parseStatus(statusRaw), added, removed }
+  return { isRepo: true, branch, files: parseStatus(statusRaw, prefix), added, removed }
 }
 
 function newFilePatch(relative, text, mode = "100644") {
@@ -292,11 +303,12 @@ async function gitDiff(workspace) {
   if (!(await isRepository(workspace))) return { isRepo: false, patch: "" }
   const base = await baseRevision(workspace)
   const { filters, submodules } = await filtersOff(workspace)
+  const prefix = await folderPrefix(workspace)
   const [tracked, statusRaw] = await Promise.all([
-    git(workspace, [...filters, "diff", base, "--no-color", ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
+    git(workspace, [...filters, "diff", base, "--no-color", "--relative", ...PREFIXES, ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
     git(workspace, [...filters, "status", "--porcelain", "-z", "--untracked-files=all", ...submodules, "--", ".", ...NOT_KVIST], { allowFailure: true }),
   ])
-  const extra = await untrackedPatches(workspace, parseStatus(statusRaw))
+  const extra = await untrackedPatches(workspace, parseStatus(statusRaw, prefix))
   const patch = [tracked, ...extra].join("\n")
   return { isRepo: true, patch: patch.length > MAX_DIFF_BYTES ? patch.slice(0, MAX_DIFF_BYTES) : patch }
 }
@@ -314,29 +326,45 @@ function checkedRelativePaths(workspace, paths) {
   })
 }
 
+const isOnDisk = (workspace, file) => fs.lstatSync(path.join(workspace, file), { throwIfNoEntry: false }) !== undefined
+
+// The old names of the chosen files that were moved: the review shows a move as one file under its new name, and
+// without the old one the commit would keep it.
+async function movedFrom(workspace, files) {
+  const { filters, submodules } = await filtersOff(workspace)
+  const raw = await git(workspace, [...filters, "diff", await baseRevision(workspace), "--name-status", "-z", "--relative", ...NO_DIFF_PROGRAMS, ...submodules, "--", ".", ...NOT_KVIST])
+  const parts = raw.split("\0")
+  const old = []
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    if (!/^[RC]/.test(parts[index])) continue
+    const [from, to] = [parts[index + 1], parts[index + 2]].map(path.normalize)
+    // A file made anew under the old name is one of its own, chosen or not.
+    if (parts[index][0] === "R" && files.includes(to) && !isOnDisk(workspace, from)) old.push(from)
+    index += 1
+  }
+  return old
+}
+
 async function gitCommit(workspace, { message, paths }) {
   const text = String(message || "").trim()
   if (!text) throw new Error("The commit message is empty.")
   const files = checkedRelativePaths(workspace, paths)
-  await git(workspace, ["add", "--", ...files], { byPerson: true })
-  await git(workspace, ["commit", "-m", text, "--", ...files], { byPerson: true })
+  // `add` knows no file that is gone from the disk and from the index; the commit takes its removal by itself.
+  const present = files.filter((file) => isOnDisk(workspace, file))
+  if (present.length) await git(workspace, ["add", "--", ...present], { byPerson: true })
+  await git(workspace, ["commit", "-m", text, "--", ...files, ...(await movedFrom(workspace, files))], { byPerson: true })
   const subject = (await git(workspace, ["log", "-1", "--pretty=%h %s"])).trim()
   return { ok: true, commit: subject }
 }
 
 // The payload `--commit-message` expects: one unified diff per selected file.
 function splitPatchByFile(patch) {
-  const files = []
-  let current = null
+  const sections = []
   for (const line of patch.split("\n")) {
-    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line)
-    if (header) {
-      current = { path: header[2], lines: [] }
-      files.push(current)
-    }
-    if (current) current.lines.push(line)
+    if (line.startsWith("diff --git ")) sections.push([line])
+    else sections.at(-1)?.push(line)
   }
-  return files.map((file) => ({ path: file.path, patch: file.lines.join("\n") }))
+  return sections.map((lines) => ({ path: sectionName(lines), patch: lines.join("\n") }))
 }
 
 module.exports = {

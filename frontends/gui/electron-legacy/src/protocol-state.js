@@ -31,6 +31,7 @@
     "error",
     "usage",
     "input_request",
+    "input_closed",
     "session_ended",
     "job_started",
     "job_output",
@@ -109,7 +110,16 @@
         this.pendingRequests.set(event.request_id, event)
       }
 
+      if (event.type === "input_closed") {
+        this.pendingRequests.delete(event.request_id)
+      }
+
       return { kind: event.type, event }
+    }
+
+    // Two can wait at once (a helper asks while the main agent does); they are answered in the order they came.
+    nextRequest() {
+      return this.pendingRequests.values().next().value ?? null
     }
 
     createResponse(requestId, answer) {

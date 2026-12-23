@@ -98,8 +98,9 @@ export interface CodeLine {
   kind: "ctx" | "add" | "del" | "plain"
 }
 
-export function CodeBlock({ lines, more }: { lines: CodeLine[]; more: number }) {
-  const width = String(Math.max(1, ...lines.map((line) => line.no ?? 0))).length
+// `onMore` draws the rest: a card of the feed only says how much it leaves out, a question must be readable whole.
+export function CodeBlock({ lines, more, onMore }: { lines: CodeLine[]; more: number; onMore?: () => void }) {
+  const width = String(lines.reduce((widest, line) => Math.max(widest, line.no ?? 0), 1)).length
   return (
     <div class="code" style={{ "--nw": `${width}ch` }}>
       {lines.map((line, i) => (
@@ -109,7 +110,8 @@ export function CodeBlock({ lines, more }: { lines: CodeLine[]; more: number }) 
           <span class="code-text">{line.text || " "}</span>
         </div>
       ))}
-      {more > 0 ? <div class="code-more">… {more} more lines</div> : null}
+      {more > 0 && !onMore ? <div class="code-more">… {more} more lines</div> : null}
+      {more > 0 && onMore ? <button class="code-more" onClick={onMore}>Show {more} more lines</button> : null}
     </div>
   )
 }
@@ -120,8 +122,8 @@ export function fileLines(content: string, first: number, sign: string, kind: Co
   return { lines: shown.map((line, i) => ({ no: first + i, sign, text: line, kind })), more: all.length - shown.length }
 }
 
-export function diffRows(rows: DiffRow[]): { lines: CodeLine[]; more: number } {
-  const shown = rows.slice(0, DIFF_ROWS)
+export function diffRows(rows: DiffRow[], limit = DIFF_ROWS): { lines: CodeLine[]; more: number } {
+  const shown = rows.slice(0, limit)
   const lines = shown.map((row): CodeLine =>
     row.kind === "ctx" ? { no: row.newNo, sign: " ", text: row.text, kind: "ctx" }
     : row.kind === "del" ? { no: row.oldNo, sign: "−", text: row.text, kind: "del" }

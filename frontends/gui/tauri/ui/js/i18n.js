@@ -103,7 +103,10 @@ export function t(key) {
 
 export function localized(message) {
   const text = String(message ?? "");
-  const at = text.indexOf(" / ");
-  if (at < 0) return text;
-  return lang.current === "ru" ? text.slice(at + 3) : text.slice(0, at);
+  const parts = text.split(" / ");
+  const half = parts.length / 2;
+  const [en, ru] = [parts.slice(0, half).join(" / "), parts.slice(half).join(" / ")];
+  // A slash of the text's own ("Delete a / b?") divides no languages, and neither side of it may be lost.
+  if (!Number.isInteger(half) || /[а-яё]/i.test(en) || !/[а-яё]/i.test(ru)) return text;
+  return lang.current === "ru" ? ru : en;
 }

@@ -1,6 +1,6 @@
 import { mountMentions } from "./mentions.js";
 import { mountImageAttachments } from "./image-attachments.js"
-import { renderOverwriteDiff } from "./overwrite-diff.js"
+import { renderRequestSubject } from "./overwrite-diff.js"
 "use strict"
 
 const { ProtocolState } = window.KvistProtocol
@@ -1345,6 +1345,7 @@ async function answerRequest(requestId, answer) {
     const response = protocol.createResponse(requestId, answer)
     await window.kvist.respond(response)
     requestHost.replaceChildren()
+    if (showNextRequest()) return
     setRunning(true)
     setActivity("Kvist is continuing…", { busy: true })
   } catch (error) {
@@ -1359,8 +1360,16 @@ function actionButton(label, className, onClick) {
   return button
 }
 
+// The one on screen keeps its place and what was typed into it; the next is drawn when it is gone.
+function showNextRequest() {
+  const request = protocol.nextRequest()
+  if (request && requestHost.childElementCount === 0) showInputRequest(request)
+  return request !== null
+}
+
 function showInputRequest(request) {
   const panel = createElement("section", "request-panel")
+  panel.dataset.request = request.request_id
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return
     event.preventDefault()
@@ -1374,14 +1383,7 @@ function showInputRequest(request) {
     createElement("span", "request-icon", "△"),
     createElement("span", "", request.title || "Input required"),
   )
-  content.append(heading)
-  const subject = request.subject
-  const diffView = subject?.kind === "overwrite" ? renderOverwriteDiff(subject.diff || "", createElement) : null
-  if (diffView) {
-    content.append(createElement("div", "request-body", subject.path ? `Overwrite ${subject.path}` : "File overwrite"), diffView)
-  } else if (request.body) {
-    content.append(createElement("div", "request-body", request.body))
-  }
+  content.append(heading, ...renderRequestSubject(request, createElement))
   if (request.help_text) content.append(createElement("div", "request-help", request.help_text))
 
   const actions = createElement("div", "request-actions")
@@ -1575,7 +1577,13 @@ function handleEvent(event) {
       setActivity("Kvist reported an error", { error: true })
       break
     case "input_request":
-      showInputRequest(event)
+      showNextRequest()
+      break
+    case "input_closed":
+      // The core waits for this answer no more: its time ran out or the turn was stopped.
+      if (requestHost.firstElementChild?.dataset.request !== event.request_id) break
+      requestHost.replaceChildren()
+      if (!showNextRequest()) setRunning(running)
       break
     case "job_started":
       jobs.set(event.job_id, {

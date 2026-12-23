@@ -196,13 +196,48 @@ interface CommitFile {
 }
 
 function splitDiffIntoFiles(diff: string): CommitFile[] {
-    const matches = [...diff.matchAll(/^diff --git a\/(.*?) b\/(.*?)$/gm)];
-    if (matches.length === 0 && diff.trim()) {
+    const sections: string[][] = [];
+    // Only "\n" ends a line for git: a "\r" or a U+2028 inside a file's text must not start another file.
+    for (const line of diff.split('\n')) {
+        if (line.startsWith(HEADER)) {
+            sections.push([line]);
+        } else {
+            sections.at(-1)?.push(line);
+        }
+    }
+    if (sections.length === 0 && diff.trim()) {
         return [{ path: '.', patch: diff }];
     }
-    return matches.map((match, index) => {
-        const start = match.index ?? 0;
-        const end = index + 1 < matches.length ? (matches[index + 1].index ?? diff.length) : diff.length;
-        return { path: path.normalize(match[2]), patch: diff.slice(start, end) };
+    return sections.map((lines) => ({ path: path.normalize(newName(lines)), patch: lines.join('\n') }));
+}
+
+const HEADER = 'diff --git ';
+
+/** The name a file's section gives it, or "" when the header is none of git's. */
+function newName(lines: string[]): string {
+    const moved = lines.find((line) => /^(?:rename|copy) to /.test(line));
+    if (moved) {
+        return unquoted(moved.slice(moved.indexOf(' to ') + 4));
+    }
+    // Both sides name one file then, so the second half is the name, whatever " b/" stands inside it.
+    const sides = lines[0].slice(HEADER.length);
+    const side = unquoted(sides.slice((sides.length + 1) / 2));
+    return side.startsWith('b/') ? side.slice(2) : '';
+}
+
+const ESCAPED: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/** git writes a name with unusual characters (any non-ASCII one by default) in quotes, as C does, bytes in octal. */
+function unquoted(name: string): string {
+    if (!name.startsWith('"')) {
+        return name;
+    }
+    const parts = name.slice(1, -1).split(/(\\(?:[0-7]{3}|.))/).map((part) => {
+        const code = part.startsWith('\\') ? part.slice(1) : '';
+        if (code.length === 3) {
+            return Buffer.from([parseInt(code, 8)]);
+        }
+        return code in ESCAPED ? Buffer.from([ESCAPED[code]]) : Buffer.from(code || part);
     });
+    return Buffer.concat(parts).toString('utf8');
 }

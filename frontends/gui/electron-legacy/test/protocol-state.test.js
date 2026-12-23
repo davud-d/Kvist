@@ -100,6 +100,19 @@ test("preserves request_id and shapes each input response", () => {
   })
 })
 
+test("requests that wait together are drawn one after another, a closed one not at all", () => {
+  const protocol = new ProtocolState()
+  protocol.consume({ type: "hello", protocol_version: 1 })
+  assert.equal(protocol.nextRequest(), null)
+  for (const id of ["a", "b", "c"]) protocol.consume({ type: "input_request", request_id: id, kind: "confirm" })
+  assert.equal(protocol.nextRequest().request_id, "a")
+  protocol.createResponse("a", true)
+  assert.equal(protocol.consume({ type: "input_closed", request_id: "b", reason: "timeout" }).kind, "input_closed")
+  assert.equal(protocol.nextRequest().request_id, "c")
+  protocol.createResponse("c", false)
+  assert.equal(protocol.nextRequest(), null)
+})
+
 test("passes background job events through to the renderer", () => {
   const protocol = new ProtocolState()
   protocol.consume({ type: "hello", protocol_version: 1 })

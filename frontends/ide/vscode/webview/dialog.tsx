@@ -92,10 +92,11 @@ function TextDialog({ request, answer }: { request: InputRequest; answer: Answer
 
 // Removed lines on red and added lines on green, as in the transcript's edit cards.
 function OverwriteDiff({ diff }: { diff: string }) {
+  const [whole, setWhole] = useState(false)
   const rows = parseUnifiedDiff(diff)
   if (rows.length === 0) return <pre class="output">{diff}</pre>
-  const { lines, more } = diffRows(rows)
-  return <CodeBlock lines={lines} more={more} />
+  const { lines, more } = diffRows(rows, whole ? rows.length : undefined)
+  return <CodeBlock lines={lines} more={more} onMore={() => setWhole(true)} />
 }
 
 function Approval({ request, answer }: { request: InputRequest; answer: Answer }) {

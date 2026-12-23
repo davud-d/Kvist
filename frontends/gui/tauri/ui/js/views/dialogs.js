@@ -22,10 +22,13 @@ function button(label, onClick, variant = "") {
 }
 
 function diffRows(diff) {
+  const lines = String(diff ?? "").split("\n");
+  // The file names stand above the first hunk; below it "--- x" is a removed line "-- x".
+  const hunk = lines.findIndex((line) => line.startsWith("@@"));
   return h(
     "div",
     { class: "diff" },
-    String(diff ?? "").split("\n").filter((l) => !l.startsWith("---") && !l.startsWith("+++")).map((line) => h("div", { class: `diff-line ${line.startsWith("@@") ? "hunk" : line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx"}` }, line)),
+    lines.slice(Math.max(0, hunk)).map((line) => h("div", { class: `diff-line ${line.startsWith("@@") ? "hunk" : line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx"}` }, line)),
   );
 }
 
@@ -33,14 +36,14 @@ function approval(agent, request) {
   const subject = request.subject;
   const done = (approved, remember = false) => answer(agent, request, { approved, remember });
   const body = subject.kind === "command"
-    ? [h("pre", { class: "call-output" }, (subject.command ?? []).join(" ")), subject.reason ? h("p", { class: "dim" }, subject.reason) : null]
+    ? [h("pre", { class: "call-output" }, subject.command), subject.reason ? h("p", { class: "dim" }, subject.reason) : null]
     : [h("div", { class: "dialog-path" }, subject.path), diffRows(subject.diff)];
   const always = request.remember_pattern ? button(`${t("allow always")}: ${request.remember_pattern}`, () => done(true, true)) : null;
   return {
-    focus: ".btn.primary",
+    focus: ".btn.refuse",
     title: localized(request.title) || (subject.kind === "command" ? "Run this command?" : "Overwrite this file?"),
     tone: "warn",
-    content: [...body, countdown(request), buttons(button(t("allow once"), () => done(true), "primary"), always, button(t("deny"), () => done(false)))],
+    content: [...body, countdown(request), buttons(button(t("allow once"), () => done(true), "primary"), always, button(t("deny"), () => done(false), "refuse"))],
     cancel: () => done(false),
   };
 }
@@ -48,9 +51,9 @@ function approval(agent, request) {
 function confirmDialog(agent, request) {
   const done = (approved) => answer(agent, request, { approved });
   return {
-    focus: ".btn.primary",
+    focus: ".btn.refuse",
     title: localized(request.title),
-    content: [request.body ? h("pre", { class: "call-output" }, localized(request.body)) : null, countdown(request), buttons(button(t("yes"), () => done(true), "primary"), button(t("no"), () => done(false)))],
+    content: [request.body ? h("pre", { class: "call-output" }, request.body) : null, countdown(request), buttons(button(t("yes"), () => done(true), "primary"), button(t("no"), () => done(false), "refuse"))],
     cancel: () => done(false),
   };
 }
@@ -89,7 +92,7 @@ function choiceDialog(agent, request) {
   return {
     focus: "input",
     title: localized(request.title),
-    content: [request.help_text ? h("p", { class: "dim" }, localized(request.help_text)) : null, options.length > 7 ? filter : null, list, countdown(request)],
+    content: [request.body ? h("pre", { class: "call-output" }, request.body) : null, request.help_text ? h("p", { class: "dim" }, localized(request.help_text)) : null, options.length > 7 ? filter : null, list, countdown(request)],
     cancel: () => answer(agent, request, { value: null }),
   };
 }
@@ -102,7 +105,7 @@ function textDialog(agent, request) {
   return {
     focus: "input",
     title: localized(request.title),
-    content: [request.body ? h("p", { class: "dim" }, localized(request.body)) : null, request.help_text ? h("p", { class: "dim" }, localized(request.help_text)) : null, input, buttons(button(t("ok"), submit, "primary"), button(t("cancel"), () => answer(agent, request, { value: null })))],
+    content: [request.body ? h("p", { class: "dim" }, request.body) : null, request.help_text ? h("p", { class: "dim" }, localized(request.help_text)) : null, input, buttons(button(t("ok"), submit, "primary"), button(t("cancel"), () => answer(agent, request, { value: null })))],
     cancel: () => answer(agent, request, { value: null }),
   };
 }
@@ -129,6 +132,11 @@ export function makeDialog(agent) {
     }
   });
   const scrim = h("div", { class: "scrim", data: { request: request.request_id } }, card);
-  queueMicrotask(() => (card.querySelector(spec.focus) ?? card).focus());
+  queueMicrotask(() => {
+    // A person in the middle of a message keeps the focus: the next space or Enter is meant for it, not for the answer.
+    const typing = document.activeElement;
+    if (typing?.value && typing.matches("textarea, input")) return;
+    (card.querySelector(spec.focus) ?? card).focus();
+  });
   return scrim;
 }
