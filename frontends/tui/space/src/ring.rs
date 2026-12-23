@@ -1,7 +1,7 @@
 // The ring beside the task in progress. Nothing of its motion is prepared: it
 // picks a mood by chance (glide, rush, rest, turn back) and how long to keep it,
-// and a heavy arc follows with inertia. Speed stretches the arc and heats its
-// colour; at rest it draws in to one dot that breathes, then sets off again.
+// and the arc follows with inertia. Speed heats its colour; at rest it breathes,
+// then sets off again.
 
 use std::time::Instant;
 
@@ -12,14 +12,12 @@ use crate::glyphs::glyphs;
 use crate::palette::Palette;
 use crate::view::put;
 
-/// Turns per second. Faster than this the eye loses the direction at the backdrop's frame rate.
-const FASTEST: f32 = 1.4;
+/// Turns per second. Faster than this the arc would skip places at the winter backdrop's beat.
+const FASTEST: f32 = 2.05;
 /// Seconds in which the speed covers most of the way to a new one: the arc's weight.
-const INERTIA: f32 = 0.38;
-/// The share of the ring lit at full speed.
-const LONGEST: f32 = 0.72;
+const INERTIA: f32 = 0.22;
 /// Seconds of one breath at rest.
-const BREATH: f32 = 1.6;
+const BREATH: f32 = 0.9;
 /// A longer gap between frames (a stopped terminal) does not count as motion.
 const LONGEST_STEP: f32 = 0.3;
 
@@ -83,29 +81,19 @@ impl Ring {
         let rested = self.wanted == 0.0;
         let chance = self.rng.unit();
         (self.wanted, self.left) = if chance < 0.4 {
-            (way * self.rng.between(0.35, 0.9), self.rng.between(1.2, 4.0))
+            (way * self.rng.between(0.8, 1.6), self.rng.between(0.8, 2.6))
         } else if chance < 0.65 {
-            (way * self.rng.between(1.05, FASTEST), self.rng.between(0.6, 1.8))
+            (way * self.rng.between(1.6, FASTEST), self.rng.between(0.5, 1.5))
         } else if chance < 0.85 && !rested {
-            (0.0, self.rng.between(0.9, 2.8))
+            (0.0, self.rng.between(0.5, 1.4))
         } else {
-            (-way * self.rng.between(0.4, 1.1), self.rng.between(1.0, 3.0))
+            (-way * self.rng.between(0.8, 1.8), self.rng.between(0.7, 2.0))
         };
     }
 
-    /// The lit dots of a ring of `dots`, bit 0 at the top left and on clockwise: the head's and those behind it.
-    fn lit(&self, dots: u32) -> u8 {
-        let head = self.at(dots);
-        let share = LONGEST * (self.speed.abs() / FASTEST).min(1.0);
-        let length = ((share * dots as f32).round() as u32).max(1);
-        (0..length).fold(0, |mask, back| {
-            let dot = if self.speed < 0.0 { head + back } else { head + dots - back };
-            mask | 1 << (dot % dots)
-        })
-    }
-
-    fn at(&self, dots: u32) -> u32 {
-        ((self.head * dots as f32) as u32).min(dots - 1)
+    /// The arc's place among `places` of the ring.
+    fn at(&self, places: usize) -> usize {
+        ((self.head * places as f32) as usize).min(places - 1)
     }
 
     /// 0 an ember, 1 full orange: the speed's heat, or the breath of an arc that has almost stopped.
@@ -115,17 +103,9 @@ impl Ring {
         (moving * 1.4 + (1.0 - moving) * (0.25 + 0.6 * breathing)).min(1.0)
     }
 
-    /// Two cells at (`x`, `y`); the one with the head is the brighter.
     pub fn draw(&self, buf: &mut Buffer, x: u16, y: u16, palette: &Palette) {
-        let g = glyphs();
-        let (left, right) = (g.ring)(self.lit(g.ring_dots));
-        // Clockwise from the top left, the right cell holds the first half of the dots after that one.
-        let head_right = (1..=g.ring_dots / 2).contains(&self.at(g.ring_dots));
-        let heat = self.heat();
-        for (at, cell, bright) in [(x, left, !head_right), (x + 1, right, head_right)] {
-            let color = palette.glow(if bright { heat } else { heat * 0.45 });
-            put(buf, at, y, cell.encode_utf8(&mut [0; 4]), 1, Style::default().fg(color));
-        }
+        let places = glyphs().ring;
+        put(buf, x, y, places[self.at(places.len())], 1, Style::default().fg(palette.glow(self.heat())));
     }
 }
 
@@ -133,15 +113,16 @@ impl Ring {
 mod tests {
     use super::*;
 
-    const FRAME: f32 = 0.066;
+    // The winter backdrop's beat, the slowest one the ring is drawn at.
+    const FRAME: f32 = 0.08;
 
-    /// A minute of motion: (speed, head, lit dots) of every frame.
-    fn minute(seed: u64) -> Vec<(f32, f32, u8)> {
+    /// A minute of motion: (speed, head, place) of every frame.
+    fn minute(seed: u64) -> Vec<(f32, f32, usize)> {
         let mut ring = Ring::new(seed);
         (0..900)
             .map(|_| {
                 ring.step(FRAME);
-                (ring.speed, ring.head, ring.lit(8))
+                (ring.speed, ring.head, ring.at(6))
             })
             .collect()
     }
@@ -150,8 +131,8 @@ mod tests {
     fn it_rushes_rests_and_turns_back_and_never_the_same_way_twice() {
         for seed in 1..40 {
             let frames = minute(seed * 7919);
-            assert!(frames.iter().any(|f| f.0.abs() > 0.9), "seed {seed}: it never rushed");
-            assert!(frames.iter().any(|f| f.2.count_ones() == 1), "seed {seed}: it never came to a dot");
+            assert!(frames.iter().any(|f| f.0.abs() > 1.4), "seed {seed}: it never rushed");
+            assert!(frames.iter().any(|f| f.0.abs() < 0.05), "seed {seed}: it never rested");
             assert!(frames.iter().any(|f| f.0 > 0.2) && frames.iter().any(|f| f.0 < -0.2), "seed {seed}: one way only");
         }
         assert_ne!(minute(11), minute(13));
@@ -164,22 +145,11 @@ mod tests {
             let mut still = 0;
             for pair in frames.windows(2) {
                 still = if pair[1].2 == pair[0].2 { still + 1 } else { 0 };
-                assert!((still as f32) * FRAME < 5.0, "seed {seed}: still for five seconds");
-                assert!((pair[1].0 - pair[0].0).abs() < 0.5, "seed {seed}: the speed jumped");
+                assert!((still as f32) * FRAME < 2.5, "seed {seed}: still for too long");
+                assert!((pair[1].0 - pair[0].0).abs() < 1.2, "seed {seed}: the speed jumped");
                 let moved = (pair[1].1 - pair[0].1).abs();
-                assert!(moved.min(1.0 - moved) <= 0.125, "seed {seed}: a dot was skipped");
+                assert!(moved.min(1.0 - moved) <= 1.0 / 6.0, "seed {seed}: a place was skipped");
             }
         }
-    }
-
-    #[test]
-    fn the_arc_trails_behind_its_head_either_way() {
-        let mut ring = Ring::new(1);
-        (ring.head, ring.speed) = (0.51, FASTEST);
-        assert_eq!(ring.lit(8), 0b1001_1111);
-        ring.speed = -FASTEST;
-        assert_eq!(ring.lit(8), 0b1111_0011);
-        ring.speed = 0.0;
-        assert_eq!(ring.lit(8), 0b0001_0000);
     }
 }

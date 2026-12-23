@@ -24,8 +24,8 @@ pub const WIDTH: u16 = 42;
 const LIST_ROWS: usize = 3;
 /// What the task list leaves below itself: a gap, then sources and files with a heading and a row each.
 const LISTS_LEAST: usize = 6;
-/// The column of marks before the tasks: the ring's two cells and a space.
-const MARK: u16 = 3;
+/// The column of marks before the tasks: one and a space.
+const MARK: u16 = 2;
 
 #[derive(Default)]
 struct ListWindow {

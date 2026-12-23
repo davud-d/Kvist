@@ -8,10 +8,8 @@ pub struct Glyphs {
     /// The spinner's families, one after another every few seconds: braille dots, a block
     /// pulse, an orbit, arrows, moon phases. The console gets the plain set alone.
     pub spinners: &'static [&'static [&'static str]],
-    /// The ring of the task in progress (ring.rs), two cells wide: how many dots it has, and its cells with
-    /// some of them lit. Bit 0 is the dot at the top left, the rest go on clockwise.
-    pub ring_dots: u32,
-    pub ring: fn(u8) -> (char, char),
+    /// The ring of the task in progress (ring.rs): a solid arc at each place on its edge, clockwise from the top left.
+    pub ring: &'static [&'static str],
     /// A task not started yet.
     pub waiting: &'static str,
     /// Sparks of the burst that ends a turn.
@@ -65,8 +63,7 @@ const UNICODE: Glyphs = Glyphs {
         &["◐", "◓", "◑", "◒"],
         &["←", "↖", "↑", "↗", "→", "↘", "↓", "↙"],
     ],
-    ring_dots: 8,
-    ring: braille_ring,
+    ring: &["◜", "◠", "◝", "◞", "◡", "◟"],
     waiting: "○",
     spark: &["✦", "✧", "*", "+", "·"],
     scan_on: "■",
@@ -109,8 +106,7 @@ const UNICODE: Glyphs = Glyphs {
 
 const CONSOLE: Glyphs = Glyphs {
     spinners: &[&["|", "/", "-", "\\"]],
-    ring_dots: 4,
-    ring: console_ring,
+    ring: &["┌", "┐", "┘", "└"],
     waiting: "·",
     spark: &["*", "+", ".", "·"],
     scan_on: "■",
@@ -151,31 +147,6 @@ const CONSOLE: Glyphs = Glyphs {
     dash: "-",
 };
 
-/// Two braille cells are 4×4 dots; the ring is the 8 on the edge without the corners.
-fn braille_ring(lit: u8) -> (char, char) {
-    // Each dot's cell (0 left, 1 right) and its bit in the braille block.
-    const DOTS: [(usize, u32); 8] = [(0, 0x08), (1, 0x01), (1, 0x10), (1, 0x20), (1, 0x40), (0, 0x80), (0, 0x04), (0, 0x02)];
-    let mut cells = [0x2800; 2];
-    for (index, (cell, bit)) in DOTS.iter().enumerate() {
-        if lit >> index & 1 == 1 {
-            cells[*cell] |= bit;
-        }
-    }
-    let shown = |code| char::from_u32(code).unwrap_or(' ');
-    (shown(cells[0]), shown(cells[1]))
-}
-
-/// The console's font has no braille: four dots, a high and a low one in each cell.
-fn console_ring(lit: u8) -> (char, char) {
-    let cell = |high: u8, low: u8| match (lit >> high & 1, lit >> low & 1) {
-        (1, 1) => ':',
-        (1, _) => '°',
-        (_, 1) => '.',
-        _ => ' ',
-    };
-    (cell(0, 3), cell(1, 2))
-}
-
 pub fn for_term(term: &str, windows_console: bool) -> &'static Glyphs {
     if term == "linux" || windows_console { &CONSOLE } else { &UNICODE }
 }
@@ -212,15 +183,12 @@ mod tests {
         for family in g.spinners {
             all.extend(*family);
         }
+        all.extend(g.ring);
         all.extend(g.spark);
         all.extend(g.corners);
         all.extend(g.star_far.iter().chain(g.star_mid).chain(g.star_near));
         for symbol in all {
             assert!(symbol.chars().all(|c| c.is_ascii() || CP437.contains(c)), "{symbol}");
-        }
-        for lit in 0..1 << g.ring_dots {
-            let (left, right) = (g.ring)(lit);
-            assert!([left, right].iter().all(|c| c.is_ascii() || CP437.contains(*c)), "{left}{right}");
         }
     }
 }

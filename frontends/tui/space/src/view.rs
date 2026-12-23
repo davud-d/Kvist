@@ -549,7 +549,7 @@ impl App {
             let doing = tasks.now_doing().unwrap_or(s.working).trim_end_matches(['.', '…']);
             // A long task gives way to the clock and the way to stop.
             let room = usize::from(area.width).saturating_sub(time.width() + s.stop_hint.width() + 16);
-            let mark = if ringed { "  " } else { fx::spinner(now, self.start) };
+            let mark = if ringed { " " } else { fx::spinner(now, self.start) };
             format!("{mark} {}{}  {time}", fit(doing, room.max(s.working.width()), false), glyphs().ellipsis)
         };
         if alone && tasks.live && !text.is_empty() {
@@ -572,7 +572,7 @@ impl App {
         if !text.is_empty() {
             put_band(buf, area.x, area.y, &text, text_width, &p, now.saturating_duration_since(self.start).as_secs_f32());
         }
-        if ringed && text_width >= 2 {
+        if ringed && text_width >= 1 {
             self.ring.draw(buf, area.x, area.y, &p);
         }
         if show_hint {
