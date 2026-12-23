@@ -18,25 +18,30 @@ from kernel.llm.catalog import CATALOG
 
 _WORDS: dict[str, str] = CATALOG["model_names"]["words"]
 _DASHED = frozenset(CATALOG["model_names"]["dashed"])
+_DATED: tuple[str, ...] = tuple(CATALOG["model_names"]["dated"])
 
 # Release dates, "latest" and a cloud's revision ("-v1:0") do not name a model.
 _TAIL = re.compile(
     r"(?:[-_:@](?:latest|v[0-9]+:[0-9]+|[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}-[0-9]{4}|[0-9]{4}))+$",
     re.IGNORECASE,
 )
+# The release of a vendor in ``dated``: "DeepSeek V4.1 Flash 1017" and "... 1214" are different models to people.
+_MONTH_DAY = re.compile(r"[-_:@]([0-9]{4})$")
 # A region and a vendor before the name, as Bedrock writes them ("us.anthropic.claude-..."); "FLUX.1" has neither.
 _VENDOR = re.compile(r"^(?:[A-Za-z]+\.)+([A-Za-z])")
 _SEPARATORS = re.compile(r"[-_:@\s\[\]]+")
 _SHORT_NUMBER = re.compile(r"^[0-9]{1,2}$")
-_VERSION = re.compile(r"^[0-9]{1,2}(?:\.[0-9]{1,2})*$")
+_VERSION = re.compile(r"^v?[0-9]{1,2}(?:\.[0-9]{1,2})*$")
 _GLUED = re.compile(r"^([a-z]{2,})([0-9][0-9.]*)$")
 _SIZE = re.compile(r"^[0-9]+(?:\.[0-9]+)?[bkme]$")
 _LETTER_VERSION = re.compile(r"^[a-z][0-9]")
+# Fireworks writes the point of a version as "p": "v4p1".
+_POINT = re.compile(r"^(v[0-9]+)p([0-9]+)$")
 _OPENAI_O = re.compile(r"^o[0-9]")
 
 
 def _curated_names() -> dict[str, str]:
-    names: dict[str, str] = {}
+    names: dict[str, str] = dict(CATALOG["model_names"]["served"])
     for options in CATALOG["model_options"].values():
         for option in options:
             # "(legacy)" is advice for the picker, not a part of the name.
@@ -55,6 +60,7 @@ def _word(token: str) -> str:
     lower = token.lower()
     if lower in _WORDS:
         return _WORDS[lower]
+    lower = _POINT.sub(r"\1.\2", lower)
     glued = _GLUED.match(lower)
     if glued:
         # A version stuck to the name stays stuck, as the vendor writes it ("Qwen3.8").
@@ -83,10 +89,14 @@ def model_name(model_id: str) -> str:
     text = str(model_id or "").strip()
     if text in _CURATED:
         return _CURATED[text]
-    bare = _TAIL.sub("", _VENDOR.sub(r"\1", text.rsplit("/", 1)[-1]))
+    last = _VENDOR.sub(r"\1", text.rsplit("/", 1)[-1])
+    bare = _TAIL.sub("", last)
     tokens = _joined_versions([token for token in _SEPARATORS.split(bare) if token])
     if not tokens:
         return text
+    release = _MONTH_DAY.search(last)
+    if release and any(vendor in last.lower() for vendor in _DATED):
+        tokens.append(release[1])
     name = _word(tokens[0])
     for previous, token in zip(tokens, tokens[1:]):
         dashed = previous.lower() in _DASHED and (token[0] in "0123456789" or token.lower() == "oss")

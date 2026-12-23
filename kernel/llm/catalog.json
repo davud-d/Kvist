@@ -845,8 +845,8 @@
       },
       {
         "value": "deepseek-flash",
-        "label": "DeepSeek Flash (V4.1)",
-        "description": "Served by DeepSeek-V4.1-Flash-1214; fast and cost-effective, 1M context"
+        "label": "DeepSeek V4.1 Flash 1214",
+        "description": "Fast and cost-effective, 1M context"
       }
     ],
     "openrouter": [
@@ -1096,7 +1096,7 @@
     "nvidia": "nvidia"
   },
   "model_names": {
-    "_note": "Spellings for a model's readable name (kernel/llm/model_names.py). words: how a word of an id is written when capitalizing it is not enough. dashed: names joined to their version with a dash (GPT-6, GLM-5.3).",
+    "_note": "Spellings for a model's readable name (kernel/llm/model_names.py). words: how a word of an id is written when capitalizing it is not enough. dashed: names joined to their version with a dash (GPT-6, GLM-5.3). dated: vendors whose release date (month and day) is part of the name people use. served: ids that name no release although one is known to answer; the whole id is matched, since another gateway may still serve an older release under its own. Raise these with every DeepSeek update (api-docs.deepseek.com/updates; models.dev for OpenCode).",
     "words": {
       "ai": "AI",
       "and": "and",
@@ -1124,6 +1124,7 @@
       "qwq": "QwQ",
       "starcoder": "StarCoder",
       "swe": "SWE",
+      "tee": "TEE",
       "tts": "TTS",
       "vl": "VL",
       "with": "with",
@@ -1133,7 +1134,17 @@
       "chatgpt",
       "glm",
       "gpt"
-    ]
+    ],
+    "dated": [
+      "deepseek"
+    ],
+    "served": {
+      "deepseek-flash": "DeepSeek V4.1 Flash 1214",
+      "deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1214",
+      "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash 1214 Fast",
+      "deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash 1214 Free",
+      "deepseek-v4.1-flash-ultra-fast": "DeepSeek V4.1 Flash 1214 Ultra Fast"
+    }
   },
   "model_brands": [
     [
