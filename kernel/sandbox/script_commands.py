@@ -88,7 +88,9 @@ _PRINT_OPTIONS = re.compile(r"-(?:[nlrNaoO]+|u\d|-)?")
 # Variables that decide which program a name starts or make a program run something else.
 _REFUSED_VARIABLES = frozenset({
     "PATH", "path", "ENV", "CDPATH", "cdpath", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT4", "PROMPT_COMMAND",
-    "EXECIGNORE", "NODE_OPTIONS", "RUBYOPT", "PERL5OPT", "MAKEFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "RIPGREP_CONFIG_PATH",
+    "EXECIGNORE", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONINSPECT", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX",
+    "PYTHONEXECUTABLE", "PYTHONPLATLIBDIR", "PYTHONWARNINGS", "PYTHONBREAKPOINT", "NODE_OPTIONS", "RUBYOPT", "PERL5OPT",
+    "MAKEFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "RIPGREP_CONFIG_PATH",
     "NULLCMD", "READNULLCMD", "FPATH", "fpath", "MODULE_PATH", "module_path", "ZDOTDIR", "commands", "functions",
     "aliases", "galiases", "saliases", "builtins", "options", "precmd_functions", "preexec_functions",
     "chpwd_functions", "periodic_functions", "zshexit_functions", "zshaddhistory_functions",
@@ -120,6 +122,10 @@ class Invocation:
     writes: tuple[tuple[str, bool, str | None], ...] = ()
     # The readings are all there can be: no word of it is left to the run.
     complete: bool = True
+    # Its input comes from another command, a file or a heredoc.
+    reads_input: bool = False
+    # Variables are set for it alone (x=1 command), so it runs in an environment of its own.
+    own_environment: bool = False
 
     def forms(self) -> tuple[tuple[str, ...], ...]:
         """Every way the command may read; a word only the run knows stays COMPUTED."""
@@ -132,6 +138,8 @@ class ScriptPlan:
     functions: frozenset[str]
     # The commands among them that belong to the shell itself: no program answers to these names.
     built_in: frozenset[str]
+    # Each variable the script sets, with every value its text says; None when the run may give it another.
+    variables: tuple[tuple[str, tuple[str, ...] | None], ...] = ()
 
 
 def plan_of(script: list[str]) -> ScriptPlan:
@@ -156,6 +164,7 @@ def plan_of_line(command: list[str]) -> ScriptPlan:
     invocations: list[Invocation] = []
     functions: frozenset[str] = frozenset()
     built_in: frozenset[str] = frozenset()
+    variables: tuple[tuple[str, tuple[str, ...] | None], ...] = ()
     for segment in split_chain(command)[0]:
         if not is_script(segment):
             invocations.append(Invocation(tuple(segment)))
@@ -164,7 +173,8 @@ def plan_of_line(command: list[str]) -> ScriptPlan:
         invocations += plan.invocations
         functions |= plan.functions
         built_in |= plan.built_in
-    return ScriptPlan(tuple(invocations), functions, built_in)
+        variables += plan.variables
+    return ScriptPlan(tuple(invocations), functions, built_in, variables)
 
 
 def commands_of(command: list[str]) -> list[list[str]]:
@@ -200,19 +210,28 @@ def _plan(text: str, shell: str, depth: int) -> ScriptPlan:
     values = _Values(script)
     invocations: list[Invocation] = []
     functions = set(script.functions)
+    variables = values.said()
     for command in script.commands:
         targets = tuple(dict.fromkeys(found for word in command.targets for found in values.of(word) or [COMPUTED]))
         folder = tuple(values.only(step) for step in command.folder)
         words = _unwrapped(command.words)
         code = _nested_code(words, command)
+        fed = command.piped or command.has_input or command.stdin is not None
+        sets = command.sets_variables and bool(words)
         if code is not None:
             # trap runs its text in this shell, sh -c in another one.
             inner = _plan(code, words[0].text if words[0].text in SCRIPT_SHELLS else shell, depth + 1)
             if targets:
                 writes = tuple((name, append, None) for name, append in values.written(command))
                 invocations.append(Invocation((), targets, _names_home(command), folder, writes=writes))
-            invocations += [replace(item, folder=(*folder, *item.folder)) for item in inner.invocations]
+            invocations += [
+                replace(
+                    item, folder=(*folder, *item.folder), reads_input=item.reads_input or fed,
+                    own_environment=item.own_environment or sets,
+                ) for item in inner.invocations
+            ]
             functions |= inner.functions
+            variables += inner.variables
             continue
         _check_command(words, script.functions)
         argv = _with_visible_code(words, command)
@@ -222,9 +241,10 @@ def _plan(text: str, shell: str, depth: int) -> ScriptPlan:
             argv, targets, _names_home(command), folder, values.readings(words, argv),
             tuple((name, append, said) for name, append in values.written(command)),
             complete=all(values.complete(word) for word in words),
+            reads_input=fed, own_environment=sets,
         ))
     built_in = SHELL_BUILTINS.intersection(item.argv[0] for item in invocations if item.argv)
-    return ScriptPlan(tuple(invocations), frozenset(functions), built_in)
+    return ScriptPlan(tuple(invocations), frozenset(functions), built_in, variables)
 
 
 class _Values:
@@ -236,6 +256,7 @@ class _Values:
 
     def __init__(self, script: Script) -> None:
         self._given: dict[str, list[tuple[Word, bool]]] = {}
+        self._script_names = frozenset(script.assigned)
         for name, word, added in script.given:
             self._given.setdefault(name, []).append((word, added))
         self._shifted = False
@@ -275,6 +296,11 @@ class _Values:
             for place, word in enumerate(args, start=1):
                 for parameter in (str(place), "@", "*"):
                     self._given.setdefault(parameter, []).append((word, False))
+
+    def said(self) -> tuple[tuple[str, tuple[str, ...] | None], ...]:
+        """Every variable the script sets; positional parameters are no variables."""
+        names = [name for name in self._given.keys() | self._script_names if not name.isdigit() and name not in "@*"]
+        return tuple((name, tuple(self._known.get(name, ())) if self._is_known(name, frozenset()) else None) for name in sorted(names))
 
     def of(self, word: Word) -> list[str]:
         """Every text the script itself says the word may turn into."""

@@ -196,6 +196,12 @@ def append_allow_rule(workspace: Path, pattern: str) -> None:
     _append_rule(workspace, "allow", pattern)
 
 
+def append_allow_rules(workspace: Path, patterns: tuple[str, ...]) -> None:
+    """The parts of one approved script, saved together."""
+    for pattern in patterns:
+        _append_rule(workspace, "allow", pattern)
+
+
 def append_rule(workspace: Path, key: str, pattern: str) -> None:
     """Persist ``pattern`` in one of the rule lists (``/permissions``)."""
     if key not in RULE_LISTS:

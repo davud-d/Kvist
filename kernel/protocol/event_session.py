@@ -40,24 +40,32 @@ class EventApprovalGate:
         self._channel = channel
         self._mode = mode
         self._workspace = Path(workspace) if workspace else None
-        self._remembered_pattern: str | None = None
+        self._remembered: tuple[str, ...] = ()
+        # Of the thread that asks: a helper's question may come between another's offer and its own.
+        self._offered = threading.local()
+
+    def offer_script_rules(self, rules: tuple[str, ...]) -> None:
+        self._offered.rules = rules
 
     def confirm_command(
         self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
     ) -> bool:
-        self._remembered_pattern = None
+        self._remembered = ()
+        offered, self._offered.rules = getattr(self._offered, "rules", ()), ()
         if self._mode == "deny":
             return False
         # Shell-join for display, operators of a chain bare as sh runs them.
         command_str = approval_line(command, folder)
         # Intrinsic DANGEROUS commands must never be saved; the remember option
-        # is shown only when the pattern is eligible. A rule matches one command,
-        # so a chain or a script gets none: the policy judges each of its parts apart.
+        # is shown only when the pattern is eligible. A rule matches one command: a chain
+        # gets none, and a script the rules of its parts, which the terminal works out.
         from kernel.sandbox.command_policy import RiskLevel, assess_command
         from kernel.sandbox.permission_policy import literal_pattern
         assessment = assess_command(command, role="coder")
         eligible = assessment.risk != RiskLevel.DANGEROUS and not is_chain(command) and not is_script(command)
-        remember_pattern = literal_pattern(command) if eligible else None
+        pattern = literal_pattern(command) if eligible else None
+        rules = offered if is_script(command) else (pattern,) if pattern else ()
+        remember_pattern = "; ".join(rules) or None
 
         response = self._channel.request(
             "confirm",
@@ -68,8 +76,8 @@ class EventApprovalGate:
             timeout=timeout,
         )
         _raise_if_timed_out(response)
-        if response.approved is True and response.remember is True and remember_pattern and self._workspace:
-            self._remembered_pattern = remember_pattern
+        if response.approved is True and response.remember is True and self._workspace:
+            self._remembered = rules
         return response.approved is True
 
     def confirm_fetch_domain(self, host: str, url: str, timeout: float | None = None) -> FetchDecision:
@@ -92,9 +100,9 @@ class EventApprovalGate:
         return "deny"
 
     def commit_remembered_rule(self) -> None:
-        pattern, self._remembered_pattern = self._remembered_pattern, None
-        if pattern:
-            self._save_allow_pattern(pattern)
+        rules, self._remembered = self._remembered, ()
+        if rules:
+            self._save_allow_rules(rules)
 
     def waiting_confirm_command(self) -> threading.Timer | None:
         # The frontend shows the request, but a window the user is not looking at cannot say so.
@@ -108,7 +116,7 @@ class EventApprovalGate:
 
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None) -> bool:
         _ = question
-        # `_remembered_pattern` is left alone: it belongs to the command approved
+        # `_remembered` is left alone: it belongs to the command approved
         # last, which may still be running while a helper asks about a file.
         if self._mode == "deny":
             return False
@@ -132,13 +140,13 @@ class EventApprovalGate:
         _raise_if_timed_out(response)
         return response.approved is True
 
-    def _save_allow_pattern(self, pattern: str) -> None:
-        """Append the pattern to project allow rules."""
+    def _save_allow_rules(self, rules: tuple[str, ...]) -> None:
+        """Append the patterns to project allow rules."""
         if not self._workspace:
             return
-        from kernel.sandbox.permission_policy import append_allow_rule
+        from kernel.sandbox.permission_policy import append_allow_rules
         try:
-            append_allow_rule(self._workspace, pattern)
+            append_allow_rules(self._workspace, rules)
         except (OSError, ValueError) as error:
             # Best-effort: the approval itself already went through.
             print(f"Failed to save allow rule: {error}", file=sys.stderr)

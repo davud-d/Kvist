@@ -277,8 +277,14 @@ syntax makes the text a script. It runs in zsh, else bash, else sh, always the s
 without startup files. On Windows it is MSYS2 when it is installed, else PowerShell; `cmd` keeps its
 few built-in commands and runs no scripts. A script adds syntax and no rights:
 
-- It always asks, and the question shows the text as written. No `allow` or `host` rule covers a
-  script, and "don't ask again" is not offered for one. `deny` and `ask` rules hold for every command in it.
+- It asks, and the question shows the text as written. "Don't ask again" (inside the Linux sandbox) saves a
+  rule for each of its commands and for each file it writes (`> out.txt`). A later script made only of
+  allowed and harmless commands runs without a question, in any order, as long as at least one of them
+  has such a rule and the whole gives nothing to warn about. Inside a script a rule covers exactly the
+  command it names. The script is still asked about when something in it could change what an allowed
+  program does: another folder (`cd`), input given to it, a variable set for it, a file the script fills
+  with text of its own. A `host` rule never covers a script. `deny` and `ask` rules hold for every
+  command in it.
 - Kvist lists every command in the script, also inside loops, functions, `$( )` and heredocs, and
   holds each to the rules of a command run alone: `rm`, `sudo`, secret files and the rest stay refused.
 - What would hide a command is refused: a command name out of a variable, `eval`, `alias`, code piped
@@ -294,13 +300,18 @@ few built-in commands and runs no scripts. A script adds syntax and no rights:
   rules hold for the commands in it, and the question names the dangerous ones.
   In auto mode a file changed since Kvist started is left to you; the project's own goes to the
   classifier with that list.
+- Python is read before it runs, in a script or alone: the file or the `-c` code, and the project's own
+  modules it imports. If code changed in this session deletes or moves files, starts programs, may write
+  over your files or hides what it does (`exec` of a computed string, `ctypes`), the question names the
+  file and the line. An `allow` or `host` rule does not answer for such code, and in auto mode only you can.
+  Your older code runs by its rules as before. For `pytest` and `unittest` these findings only inform.
 - `git add`, `git commit` and the other git writes run as commands of their own.
 - In auto mode the classifier may answer for a script inside the Linux sandbox. Where nothing confines
   it (host mode, macOS, Windows, Linux without Bubblewrap) only you can.
 
 This reading keeps a script honest about what it starts; the sandbox is what limits it. It reads the
-shell, not other languages: what Python, Node or a compiled program does is seen only as its text in the
-question, and a value a script takes from a file or a program's output is not known beforehand. A program
+shell and the project's Python: installed packages, Node and compiled programs are not read, and tangled
+Python may pass unnoticed. A value a script takes from a file or a program's output is not known beforehand. A program
 the script runs can do in the sandbox whatever a program run alone can. Files a script writes are not in the
 change journal, so `/revert` does not bring them back.
 

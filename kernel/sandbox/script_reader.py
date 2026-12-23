@@ -94,6 +94,10 @@ class ScriptCommand:
     stdin: Word | None = None
     # Its input comes from a redirect of any kind.
     has_input: bool = False
+    # Its input is, or may be, what another command prints.
+    piped: bool = False
+    # Variables are set for it alone: x=1 command.
+    sets_variables: bool = False
     # The targets it writes, and whether each is appended to.
     writes: list[tuple[Word, bool]] = field(default_factory=list)
     # The target of every ``cd`` before it that it still stands under, in order.
@@ -161,6 +165,9 @@ class _Reader:
         self.line: list[Word | str] = []
         self._pending: list[_Heredoc] = []
         self._new_line = False
+        # The next command stands after a "|"; from a "| while" or "| {" on, any command may read that pipe.
+        self._after_pipe = False
+        self._piped_group = False
 
     # -- lists and compound commands ------------------------------------------
 
@@ -194,6 +201,7 @@ class _Reader:
         if operator == "&" and self.text.startswith(("!", "|"), self.pos):
             raise ScriptError("'&!' and '&|' are one sign in zsh and two in other shells; write '&' and a new line")
         self._new_line = False
+        self._after_pipe = operator in ("|", "|&")
         if operator == "|&":
             self._not_in_sh("|&")
         if operator in ("|&", "&"):
@@ -207,11 +215,13 @@ class _Reader:
         if self.text.startswith("((", self.pos):
             end = self._arithmetic_end(self.pos + 2)
             if end is not None:
+                self._after_pipe = False
                 self._not_in_sh("(( ))")
                 self.plain = False
                 self._arithmetic(self.pos + 2, end)
                 return
         if self.text[self.pos] == "(":
+            self._piped_group = self._piped_group or self._after_pipe
             self.plain = False
             self.pos += 1
             self._nested()
@@ -251,7 +261,7 @@ class _Reader:
                 started = True
                 continue
             if not command.words and self._assignment():
-                started = True
+                started = command.sets_variables = True
                 continue
             if self.text[self.pos] == "(":
                 raise ScriptError(
@@ -260,6 +270,7 @@ class _Reader:
             word = self._word(arrays=bool(command.words) and command.words[0].text in _DECLARING)
             bare = not word.quoted and not word.computed
             if bare and not started and self._reserved(word.text):
+                self._piped_group = self._piped_group or self._after_pipe
                 return
             if bare and word.text in ("{", "}"):
                 raise ScriptError(f"'{word.text}' has to stand where a command starts: put a ';' or a new line before it")
@@ -272,6 +283,8 @@ class _Reader:
             self.line.append(word)
         if command.words or command.targets or command.has_input:
             command.folder = self._folder
+            command.piped = self._after_pipe or self._piped_group
+            self._after_pipe = False
             self.script.commands.append(command)
             self._change_folder(command.words)
 

@@ -314,6 +314,16 @@ def confirm_command_in(
     return gate.confirm_command(command, reason, folder=folder, **options)
 
 
+def offer_script_rules(gate: object, rules: tuple[str, ...]) -> None:
+    """Tell the gate which rules "don't ask again" would save for the script asked about next.
+
+    Optional for a gate: one that does not know scripts can be remembered offers nothing.
+    """
+    offer = getattr(gate, "offer_script_rules", None)
+    if offer is not None:
+        offer(rules)
+
+
 def nobody_answers(gate: object) -> bool:
     """True for a gate with no person behind it: one that refuses everything or allows everything."""
     return bool(getattr(gate, "nobody_answers", False))

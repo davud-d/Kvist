@@ -39,6 +39,7 @@ from kernel.sandbox.approvals import (
     ApprovalTimedOut,
     TerminalApprovalGate,
     confirm_command_in,
+    offer_script_rules,
     nobody_answers,
     person_confirms,
     shown_command,
@@ -48,7 +49,7 @@ from kernel.sandbox.auto_approval import refusal_note
 from kernel.agent.background_jobs import BackgroundLaunch, JobLimitError
 from kernel.sandbox.permission_policy import (
     PermissionPolicy,
-    append_allow_rule,
+    append_allow_rules,
     grants,
     literal_pattern,
     load_policy,
@@ -505,7 +506,7 @@ class TerminalExecutor(
 
         Without auto mode the questions that follow reach the person anyway, with the same sentences in them.
         """
-        reasons = list(dict.fromkeys(self._run_effects.dangers))
+        reasons = self._run_effects.for_person()
         if sandbox_mode not in (SandboxMode.BUBBLEWRAP, SandboxMode.CONTAINER) and any(
             is_script(segment) for segment in self._split_pipe_segments(command)
         ):
@@ -652,6 +653,13 @@ class TerminalExecutor(
         )
         assessment = self._assess_risk(command, role)
         self._run_effects = self._command_effects(command, work_dir)
+        ruled, decision = decision, self._decision_with_text(command, work_dir, decision, self._run_effects)
+        if ruled != decision and self._host_by_rule:
+            self._host_by_rule = False
+            self._run_justification = (
+                "a project host rule names this command, but code it runs is new in this session / "
+                "host-правило проекта называет команду, но код, который она запускает, появился в этой сессии"
+            )
         # A rule the person wrote for this very command already answered for what it does.
         if decision != "allow" and not self._person_agrees_first(command, sandbox_mode, assessment) or not self._confirm_run_capabilities(
             command, initial_context
@@ -796,6 +804,8 @@ class TerminalExecutor(
             reason = f"{reason}. {NETWORK_UNENFORCED_NOTE}"
         if self._sudo_feed is not None:
             reason = f"{SUDO_REASON}. {reason}"
+        rules = self._rules_for_script(command, self.workspace / self._run_folder) if offer_rule else ()
+        offer_script_rules(self._approvals, rules)
         if not (self._person_agreed or self._ask_user and self._request_user_approval(command, reason)):
             return TerminalResult(
                 command=command,
@@ -811,7 +821,7 @@ class TerminalExecutor(
         result = execute_authorized()
         # A rule that outlives the session is never the classifier's to grant.
         if offer_rule and not getattr(self._approvals, "auto_active", False):
-            self._offer_allow_rule(command)
+            self._offer_allow_rule(command, rules)
         self._approvals.commit_remembered_rule()
         return result
 
@@ -898,7 +908,7 @@ class TerminalExecutor(
 
         def _ask(reason: str, risk: str | None = None) -> dict:
             reasons = [reason, *([effects.text()] if effects.text() else [])]
-            return {"verdict": "ask", "reasons": reasons, "risk": risk, "person_only": bool(effects.dangers)}
+            return {"verdict": "ask", "reasons": reasons, "risk": risk, "person_only": bool(effects.for_person())}
 
         def _allow(reason: str, risk: str | None = None) -> dict:
             return {"verdict": "allow", "reasons": [reason], "risk": risk}
@@ -965,6 +975,7 @@ class TerminalExecutor(
             finally:
                 outside, self._run_outside = self._run_outside, None
         effects = self._command_effects(command, work_dir)
+        decision = self._decision_with_text(command, work_dir, decision, effects)
         if outside:
             return _ask(
                 "paths outside the workspace are asked about for each run: "
@@ -1081,6 +1092,14 @@ class TerminalExecutor(
             )
         return "ask" if "ask" in verdicts else decision
 
+    def _decision_with_text(self, command: list[str], work_dir: Path, decision: str | None, effects: Effects) -> str | None:
+        """``decision`` once it is known what the line does: new code lifts an allow, known commands give a script one."""
+        if decision == "allow" and effects.code:
+            return None
+        if decision is None and self._script_is_known(command, work_dir):
+            return "allow"
+        return decision
+
     def program_rule(self, command: list[str]) -> str | None:
         """``deny``, ``ask``, ``allow`` or None for a program started outside ``run``, judged as ``run`` judges a command."""
         self._refresh_policy()
@@ -1153,13 +1172,13 @@ class TerminalExecutor(
         self._policy = policy
         self._policy_note = note
 
-    def _offer_allow_rule(self, command: list[str]) -> None:
+    def _offer_allow_rule(self, command: list[str], script_rules: tuple[str, ...] = ()) -> None:
         """After an interactive approval, offer "always allow in this repo"."""
         # In auto mode the classifier would answer it, and a rule is the person's to add, never its.
-        # A rule matches one command, never a line of them (_policy_decision judges each part apart).
-        if not sys.stdin.isatty() or is_chain(command) or is_script(command) or getattr(self._approvals, "auto_active", False):
+        # A rule matches one command, never a line of them; a script is kept as the rules of its parts.
+        if not sys.stdin.isatty() or is_chain(command) or is_script(command) and not script_rules or getattr(self._approvals, "auto_active", False):
             return
-        pattern = _suggest_allow_pattern(command)
+        pattern = "; ".join(script_rules) or _suggest_allow_pattern(command)
         if pattern is None:
             return
         try:
@@ -1176,7 +1195,7 @@ class TerminalExecutor(
         if not accepted:
             return
         try:
-            append_allow_rule(self.workspace, pattern)
+            append_allow_rules(self.workspace, script_rules or (pattern,))
         except (OSError, ValueError) as error:
             print(f"Failed to save allow rule: {error}", file=sys.stderr)
             return

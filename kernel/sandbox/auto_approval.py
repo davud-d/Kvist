@@ -41,7 +41,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, confirm_command_in
+from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, confirm_command_in, offer_script_rules
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, shown_text
@@ -627,6 +627,10 @@ class AutoApprovalGate:
             self._lapsed.pop(granted, None)
         self._note("command", "person_allowed", line, "allowed when the person came back to the question")
         return True
+
+    def offer_script_rules(self, rules: tuple[str, ...]) -> None:
+        # A rule outlives the session, so it is offered only when the person answers every question.
+        offer_script_rules(self._inner, rules if self.classifier is None else ())
 
     def confirm_command(
         self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",

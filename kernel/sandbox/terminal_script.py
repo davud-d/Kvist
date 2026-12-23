@@ -27,6 +27,7 @@ from kernel.sandbox.script_commands import (
     ScriptPlan,
     plan_of,
 )
+from kernel.sandbox.script_memory import ScriptMemoryMixin
 from kernel.sandbox.script_effects import INTERPRETERS, SOURCE, ScriptEffectsMixin, Texts, folder_of
 from kernel.sandbox.script_shells import script_shell
 from kernel.sandbox.terminal_env import _controlled_child_path
@@ -57,7 +58,7 @@ def read_plan(script: list[str]) -> ScriptPlan:
         raise HardDenyError(f"Hard security denial: this script cannot be checked: {error}") from error
 
 
-class ScriptValidationMixin(ScriptEffectsMixin):
+class ScriptValidationMixin(ScriptMemoryMixin, ScriptEffectsMixin):
     """Validation of scripts (``is_script``) for TerminalExecutor.
 
     Instance attributes expected from TerminalExecutor.__init__: ``workspace``, ``sandbox_mode``, ``_allowed``,

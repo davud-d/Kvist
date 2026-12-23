@@ -32,6 +32,7 @@ from kernel.sandbox.terminal_paths import (
     _path_identity,
     _sha256_file,
 )
+from kernel.sandbox.script_commands import plan_of_line
 from kernel.sandbox.script_shells import script_shell
 from kernel.sandbox.terminal_env import system_exec_path
 from kernel.sandbox.terminal_rules import (
@@ -586,6 +587,8 @@ class ExecutableBindingMixin(ScriptValidationMixin):
     def _hash_referenced_files(self, command: list[str], work_dir: Path) -> list[tuple[str, str]]:
         paths: dict[str, Path] = {}
         copied = self._copied_code(command, work_dir)
+        if self.sandbox_mode is not SandboxMode.CONTAINER:
+            copied += self._python_files(plan_of_line(command), work_dir)
         for segment in self._split_pipe_segments(command):
             for path in [*self._referenced_files_for_segment(segment, work_dir), *copied]:
                 if not path.exists():

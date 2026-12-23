@@ -26,6 +26,7 @@ from kernel.sandbox.command_policy import (
     is_find_action_token,
     unwrap_command,
 )
+from kernel.sandbox.python_effects import PythonEffectsMixin
 from kernel.sandbox.sandbox import SandboxMode
 from kernel.sandbox.script_commands import COMPUTED, Invocation, ScriptError, ScriptPlan, plan_of_line, plan_script
 from kernel.sandbox.self_info import script_commands
@@ -72,13 +73,21 @@ Texts = tuple[str, ...] | None
 
 @dataclass(slots=True)
 class Effects:
-    """Sentences for the question. Auto mode leaves a command with ``dangers`` to the person; ``notes`` only inform."""
+    """Sentences for the question. Auto mode leaves a command with ``dangers`` to the person; ``notes`` only inform.
+
+    ``code`` holds what a program's own text of this session does: a danger that no allow rule answers for, since the
+    rule was given to a name and the text behind the name is new.
+    """
 
     dangers: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    code: list[str] = field(default_factory=list)
+
+    def for_person(self) -> list[str]:
+        return list(dict.fromkeys([*self.dangers, *self.code]))
 
     def text(self) -> str:
-        return "; ".join(dict.fromkeys([*self.dangers, *self.notes]))
+        return "; ".join(dict.fromkeys([*self.dangers, *self.code, *self.notes]))
 
 
 def folder_of(item: Invocation, work_dir: Path) -> Path | None:
@@ -209,7 +218,7 @@ def _language(argv: tuple[str, ...] | list[str], text: str) -> str:
     return "shell" if reader in _SHELLS else "python" if reader in _PYTHONS else "other"
 
 
-class ScriptEffectsMixin:
+class ScriptEffectsMixin(PythonEffectsMixin):
     """Checks of a command line as a whole, for TerminalExecutor.
 
     Instance attributes expected from TerminalExecutor.__init__: ``workspace``, ``sandbox_mode``, ``_run_sandbox`` and
@@ -335,6 +344,7 @@ class ScriptEffectsMixin:
         pending = [(plan, self._written_files(plan, work_dir), 0)]
         while pending:
             plan, written, depth = pending.pop()
+            found += self._python_commands(plan, work_dir, written)
             for item, path, _before in self._code_runs(plan, work_dir):
                 texts = written[path] if path in written else (_text_of(path) or "",)
                 for text in texts or ():
@@ -390,6 +400,9 @@ class ScriptEffectsMixin:
                     f"{path.name} ещё не существует, увидеть заранее, что он сделает, нельзя"
                 )
         self._add_build_effects(effects, plan, work_dir, written)
+        code, notes = self._python_effects(plan, work_dir, written)
+        effects.code += [f"{where}{sentence}" for sentence in code]
+        effects.notes += notes
 
     def _add_build_effects(self, effects: Effects, plan: ScriptPlan, work_dir: Path, written: dict[Path, Texts]) -> None:
         for item in self._program_calls(plan):
@@ -501,6 +514,7 @@ class ScriptEffectsMixin:
             said.dangers.append(f"{path.name} runs / {path.name} выполняет: {'; '.join(list(dict.fromkeys(found))[:_MAX_NAMED])}")
         (effects.dangers if recent else effects.notes).extend(said.dangers)
         effects.notes.extend(said.notes)
+        effects.code.extend(said.code)
 
 
 _OVER_UNKNOWN = (
