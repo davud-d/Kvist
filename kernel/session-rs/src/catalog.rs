@@ -62,6 +62,8 @@ mod tests {
                 assert!(models.as_object().unwrap().get(role).and_then(Value::as_str).is_some());
             }
         }
+        assert!(entries(&["model_names", "words"]).all(|(_, spelling)| spelling.as_str().is_some()));
+        assert!(!texts(&["model_names", "dashed"]).is_empty());
         for pair in value(&["model_brands"]).as_array().unwrap() {
             let pair = pair.as_array().unwrap();
             regex::Regex::new(pair[0].as_str().unwrap()).unwrap();

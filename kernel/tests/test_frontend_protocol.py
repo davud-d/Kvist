@@ -183,6 +183,7 @@ def test_hello_event_carries_optional_runtime_configuration():
         "protocol_version": 1,
         "provider": "omniroute",
         "models": {"fast": "f", "smart": "s"},
+        "model_names": {"f": "F", "s": "S"},
         "role": "devops",
         "approval_mode": "deny",
     }

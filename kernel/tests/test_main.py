@@ -553,7 +553,8 @@ def test_startup_banner_renders_dynamic_values_as_literal_safe_text(
 
     rendered = capture.export_text()
     assert "[/cyan][red]markup[/red]" in rendered
-    assert "[bold]literal[/bold]" in rendered
+    # A model is shown by its name, which has no brackets left to read as markup.
+    assert "Fast model: Bold |" in rendered
     assert "\x1b" not in rendered
     assert "\u202e" not in rendered
     assert "\x08" not in rendered
@@ -1280,7 +1281,8 @@ def test_list_models_op_returns_the_sorted_id_list(monkeypatch):
 
     reply = main._run_list_models_op({"provider": "anymodel", "api_key": "test-key"})
 
-    assert reply == {"ok": True, "provider": "anymodel", "models": ["m/a", "m/b"], "error": None}
+    assert reply == {"ok": True, "provider": "anymodel", "models": ["m/a", "m/b"],
+                     "model_names": {"m/a": "A", "m/b": "B"}, "error": None}
 
 
 def test_list_models_op_reports_a_failed_catalog(monkeypatch):

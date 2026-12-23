@@ -25,6 +25,7 @@ from kernel.llm.llm_clients import (
     required_secret_keys_for_provider,
     resolve_models_for_provider,
 )
+from kernel.llm.model_names import model_names
 from kernel.llm.reasoning_effort import normalize_effort
 from kernel.config.user_config import (
     get_custom_providers,
@@ -62,6 +63,15 @@ def _model_icons(*groups: Any) -> dict[str, str]:
     return icons
 
 
+def _model_names(*groups: Any) -> dict[str, str]:
+    """Readable name of every model id a provider mentions, as ``_model_icons`` lists them."""
+    names: dict[str, str] = {}
+    for group in groups:
+        values = group.values() if isinstance(group, dict) else [item.get("value") for item in group]
+        names.update(model_names(str(value or "").strip() for value in values))
+    return names
+
+
 def _empty_roles() -> dict[str, str]:
     return {role: "" for role in MODEL_ROLES}
 
@@ -93,6 +103,7 @@ def _builtin_summary(provider: str) -> dict[str, Any]:
         "saved_models": saved,
         "options": options,
         "model_icons": _model_icons(defaults, saved, options),
+        "model_names": _model_names(defaults, saved, options),
         "has_credentials": not missing,
         "missing_keys": missing,
     }
@@ -115,6 +126,7 @@ def _custom_summary(name: str, info: dict[str, Any]) -> dict[str, Any]:
         "saved_models": saved_models,
         "options": [],
         "model_icons": _model_icons(saved_models),
+        "model_names": _model_names(saved_models),
         "base_url": str(info.get("base_url", "")).strip(),
         "has_credentials": has_key,
         "missing_keys": [] if has_key else ["API key"],

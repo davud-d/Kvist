@@ -123,7 +123,7 @@
       K.clear(this.chips.model)
       this.chips.model.append(...[
         K.brand(entry?.model_icons?.[model] || entry?.icon || "", entry?.label || model, 16),
-        model ? h("span", { class: "model-name" }, model) : null,
+        model ? h("span", { class: "model-name", title: model }, entry?.model_names?.[model] || model) : null,
         h("span", { class: "chip-text" }, entry?.label || (model ? "" : "Choose a model")),
         K.icon("chevronDown", 14),
       ].filter(Boolean))

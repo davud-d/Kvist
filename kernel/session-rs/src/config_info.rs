@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{OpError, Result};
 use crate::json::{Object, Value};
+use crate::model_names::model_name;
 use crate::providers::{self, CHATGPT, CUSTOM_PREFIX, OLLAMA};
 use crate::user_config::{self, py_str, stripped_text};
 
@@ -64,6 +65,18 @@ fn model_icons<'a>(models: impl Iterator<Item = &'a Value>) -> Object {
     icons
 }
 
+/// `_model_names`: the readable name of every model id a provider mentions.
+fn model_names<'a>(models: impl Iterator<Item = &'a Value>) -> Object {
+    let mut names = Object::new();
+    for model in models {
+        let model = crate::pytext::strip(model.as_str().unwrap_or_default());
+        if !model.is_empty() {
+            names.set(model, Value::from(model_name(model)));
+        }
+    }
+    names
+}
+
 /// `_normalize_provider_models`: the model per role, only the ones set.
 pub fn clean_models(models: Option<&Value>) -> Object {
     let models = models.and_then(Value::as_object);
@@ -119,7 +132,9 @@ fn builtin_summary(config: &Object, provider: &'static str) -> Result<Object> {
         })
         .collect();
     let option_values = options.iter().filter_map(|option| option.as_object()?.get("value"));
-    let icons = model_icons(defaults.iter().map(|(_, model)| model).chain(saved.iter().map(|(_, model)| model)).chain(option_values));
+    let mentioned = || defaults.iter().map(|(_, model)| model).chain(saved.iter().map(|(_, model)| model)).chain(option_values.clone());
+    let icons = model_icons(mentioned());
+    let names = model_names(mentioned());
     Ok(pairs(vec![
         ("auth_type", Value::from(match provider {
             CHATGPT => "oauth",
@@ -135,6 +150,7 @@ fn builtin_summary(config: &Object, provider: &'static str) -> Result<Object> {
         ("saved_models", Value::Object(saved)),
         ("options", Value::Array(options)),
         ("model_icons", Value::Object(icons)),
+        ("model_names", Value::Object(names)),
         ("has_credentials", Value::Bool(missing.is_empty())),
         ("missing_keys", texts(missing)),
     ]))
@@ -184,6 +200,7 @@ fn custom_summary(name: &str, info: &Object) -> Object {
     let saved = by_role(&models);
     let has_key = stripped_text(info.get("api_key")).is_some();
     let icons = model_icons(saved.iter().map(|(_, model)| model));
+    let names = model_names(saved.iter().map(|(_, model)| model));
     pairs(vec![
         ("id", Value::from(provider.clone())),
         ("label", Value::from(providers::label(&provider))),
@@ -194,6 +211,7 @@ fn custom_summary(name: &str, info: &Object) -> Object {
         ("saved_models", Value::Object(saved)),
         ("options", Value::Array(Vec::new())),
         ("model_icons", Value::Object(icons)),
+        ("model_names", Value::Object(names)),
         ("base_url", info.get("base_url").cloned().unwrap_or(Value::from(""))),
         ("has_credentials", Value::Bool(has_key)),
         ("missing_keys", texts(if has_key { Vec::new() } else { vec!["API key".to_string()] })),

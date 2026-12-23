@@ -4,7 +4,7 @@
 import { api } from '/assets/utils/api.js';
 import { state, busy, subscribe } from '/assets/state/store.js';
 import { esc, modal, closeModal, toast } from '/assets/utils/ui.js';
-import { configurationOf, configuredModel, currentServer, refreshConfiguration, saveDefaults, showModel } from '/assets/features/configuration.js';
+import { configurationOf, configuredModel, currentServer, modelName, refreshConfiguration, saveDefaults, showModel } from '/assets/features/configuration.js';
 
 const area = document.querySelector('.composer-area');
 // A closed session takes the input out of the DOM, so the chips are kept as references.
@@ -16,7 +16,7 @@ menu.setAttribute('role', 'menu');
 menu.hidden = true;
 let openKind = null, pending = null;
 const catalogs = new Map();
-const label = (kind, value) => kind === 'effort' && value === 'false' ? 'off' : value;
+const label = (kind, value) => kind === 'model' ? modelName(value) : kind === 'effort' && value === 'false' ? 'off' : value;
 const live = () => Boolean(state.selected && state.hello);
 const providerOf = info => [...info.providers, ...info.custom_providers].find(p => p.id === (live() && state.hello.provider || info.provider));
 function values() {
@@ -100,8 +100,8 @@ function modelMenu() {
             list.append(filter);
         }
         for (const m of models.some(m => m.value === current) || !current ? models : [{ value: current }, ...models]) {
-            const node = item(m.label || m.value, m.value === current ? 'Current model' : m.description || `From your ${p.label} catalog`, () => apply('model', m.value), m.value === current);
-            node.dataset.model = m.value.toLowerCase();
+            const node = item(m.label || modelName(m.value), m.value === current ? 'Current model' : m.description || `From your ${p.label} catalog`, () => apply('model', m.value), m.value === current);
+            node.dataset.model = `${m.value} ${m.label || ''}`.toLowerCase();
             list.append(node);
         }
         focusFirst();

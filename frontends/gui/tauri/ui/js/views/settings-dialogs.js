@@ -36,8 +36,11 @@ export async function openCatalog(agent) {
     const entry = providers.find((p) => p.provider === pick.provider);
     pick.fast ||= entry.chosen.fast;
     pick.smart ||= entry.chosen.smart;
+    // Two models that read alike differ by their ids.
+    const names = entry.models.map((m) => entry.model_names?.[m] ?? m);
+    const label = (m, i) => (names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : `${names[i]} (${m})`);
     const select = (role) => {
-      const el = h("select", { class: "field", onchange: () => (pick[role] = el.value) }, entry.models.map((m) => h("option", { value: m, selected: m === pick[role] }, m)));
+      const el = h("select", { class: "field", onchange: () => (pick[role] = el.value) }, entry.models.map((m, i) => h("option", { value: m, selected: m === pick[role], title: m }, label(m, i))));
       return h("label", { class: "field-row" }, h("span", {}, role), el);
     };
     fill(body, 

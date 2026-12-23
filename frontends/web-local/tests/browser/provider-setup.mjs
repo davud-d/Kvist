@@ -76,7 +76,7 @@ try {
  assert(await page.locator('#model-pick').isVisible());
  await key.fill('qa-valid-key'); await key.blur();
  await page.locator('#model-note').getByText('2 models available.').waitFor();
- assert.deepEqual(await page.locator('#model-pick option').allTextContents(),['example/fast','example/smart','Other model ID…']);
+ assert.deepEqual(await page.locator('#model-pick option').allTextContents(),['Fast','Smart','Other model ID…']);
  await page.locator('#model-pick').selectOption('');
  assert(await page.locator('[name=fast]').isVisible());
  assert.equal(await page.evaluate(()=>document.activeElement?.name),'fast');

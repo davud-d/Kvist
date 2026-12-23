@@ -14,6 +14,7 @@ import {
   NEEDS_RIGHTS,
   choiceRows,
   filteredModels,
+  modelLabel,
   offeredProviders,
   type SetupState,
   type Target,
@@ -648,11 +649,12 @@ function build(input: SceneInput, width: number, listRows: number): Built {
       const note = state.models.status === "failed" ? strings.modelsCatalogFailed : matches.length === 0 && state.filter ? strings.modelsNone : ""
       if (note) lines.push(text(truncate(note, width), "dim"))
       const shown = matches.slice(first, first + listRows)
-      // The id column is only as wide as the longest id on screen, so the multiplier after it has room.
-      const idWidth = Math.min(width - 10, Math.max(0, ...shown.map((id) => id.length)))
+      // The name column is only as wide as the longest name on screen, so the id after it has room.
+      const nameWidth = Math.min(width - 10, Math.max(0, ...shown.map((id) => modelLabel(state, id).length)))
       shown.forEach((id, offset) => {
         const index = first + offset
-        lines.push(optionRow(index, index === state.modelIndex, id, "", "", width, idWidth, false))
+        const name = modelLabel(state, id)
+        lines.push(optionRow(index, index === state.modelIndex, name, name === id ? "" : `  ${id}`, "", width, nameWidth, false))
       })
       lines.push(...failureLines(state, strings, width))
       lines.push(blank(), buttons(button(strings.continue, "primary", "primary"), button(strings.back, "back", "secondary")))

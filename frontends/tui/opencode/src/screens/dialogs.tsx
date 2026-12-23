@@ -127,7 +127,10 @@ interface CatalogProvider {
   current: boolean
   chosen: { fast: string; smart: string }
   models: string[]
+  model_names?: Record<string, string>
 }
+
+const nameOf = (provider: CatalogProvider, model: string) => provider.model_names?.[model] ?? model
 
 // A model picked in the list says which of the two it becomes.
 function DialogUseAs(props: { provider: CatalogProvider; model: string }) {
@@ -138,13 +141,13 @@ function DialogUseAs(props: { provider: CatalogProvider; model: string }) {
     dialog.clear()
     kvist
       .run("models", [props.provider.provider, fast, smart])
-      .then((result) => toast.show({ message: result.ok ? `Using ${props.model}` : englishOnly(result.message), variant: result.ok ? "success" : "error" }))
+      .then((result) => toast.show({ message: result.ok ? `Using ${nameOf(props.provider, props.model)}` : englishOnly(result.message), variant: result.ok ? "success" : "error" }))
       .catch((error: Error) => kvist.note(error.message, "warn"))
   }
   const { chosen } = props.provider
   return (
     <DialogSelect
-      title={`Use ${props.model} as`}
+      title={`Use ${nameOf(props.provider, props.model)} as`}
       options={[
         { title: "Fast model", value: "fast", description: "routine steps, answers" },
         { title: "Smart model", value: "smart", description: "hard steps, after errors" },
@@ -171,7 +174,8 @@ export function DialogModel() {
   const options = (): DialogSelectOption<{ provider: CatalogProvider; model: string }>[] =>
     (catalog() ?? []).flatMap((provider) =>
       provider.models.map((model) => ({
-        title: model,
+        title: nameOf(provider, model),
+        description: nameOf(provider, model) === model ? undefined : model,
         value: { provider, model },
         category: provider.label,
         footer: [provider.chosen.fast === model ? "fast" : "", provider.chosen.smart === model ? "smart" : ""].filter(Boolean).join(" · ") || undefined,

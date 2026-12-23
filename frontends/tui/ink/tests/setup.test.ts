@@ -3,7 +3,7 @@ import { test } from "node:test"
 
 import { FRAME_FILL, sampleBackdrop, sampleCells, sampleFramed } from "../setup/backdrop.js"
 import { detectColorLevel, toXterm256 } from "../setup/color.js"
-import { choiceRows, chosenComponents, initialState, update, type Action, type SetupState, type Update } from "../setup/flow.js"
+import { choiceRows, chosenComponents, filteredModels, initialState, update, type Action, type SetupState, type Update } from "../setup/flow.js"
 import { parseInput } from "../setup/keys.js"
 import { scriptCommand } from "../setup/ops.js"
 import { pictureSize, renderPicture } from "../setup/picture.js"
@@ -198,6 +198,15 @@ test("sessions of other agents are offered after the interface and before Kvist 
   assert.deepEqual([failed.step, failed.error], ["import", "locked"])
   assert.deepEqual(send(atImport, key("char", "s")).effect, { type: "finish", outcome: { kind: "frontend", value: "tui" } })
   assert.equal(send(atImport, key("escape")).state.step, "interface")
+})
+
+test("a model of the live catalog is found by its name and connected by its id", () => {
+  const listing = send(typed(send(send(send(send(ready(), key("enter")).state, key("down")).state, key("down")).state, key("enter")).state, "sk-key"), key("enter"))
+  const reply = { ok: true as const, provider: "openrouter", models: ["a/gpt-6-sol", "b/two"], model_names: { "a/gpt-6-sol": "GPT-6 Sol", "b/two": "Two" } }
+  const state = typed(send(listing.state, { type: "models", reply }).state, "6 sol")
+  assert.deepEqual(filteredModels(state), ["a/gpt-6-sol"])
+  const effect = send(state, key("enter")).effect
+  assert.equal(effect?.type === "connect" && effect.model, "a/gpt-6-sol")
 })
 
 test("a provider without default models picks one from the live catalog or types an id", () => {

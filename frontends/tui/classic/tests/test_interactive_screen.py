@@ -388,18 +388,18 @@ def test_config_replacement_clears_long_model_tail(screen_runtime):
             smart_model=long_model,
         )
     )
-    _wait_until(lambda: "claude-sonnet-4.5" in _rendered_text(screen_runtime))
+    _wait_until(lambda: "Claude Sonnet 4.5" in _rendered_text(screen_runtime))
 
     replacement = AgentConfig(
         fast_model="x",
         smart_model="x",
     )
     screen_runtime.screen.set_config(replacement)
-    _wait_until(lambda: "Fast:     [x]" in _rendered_text(screen_runtime))
+    _wait_until(lambda: "Fast:     [X]" in _rendered_text(screen_runtime))
     text = _rendered_text(screen_runtime)
 
-    assert "claude-sonnet-4.5" not in text
-    assert "Smart:    [x]" in text
+    assert "Claude Sonnet 4.5" not in text
+    assert "Smart:    [X]" in text
 
 
 def test_stream_slot_commits_once_beside_pinned_status(screen_runtime):

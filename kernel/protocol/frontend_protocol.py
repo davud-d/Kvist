@@ -8,6 +8,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
+from kernel.llm.model_names import model_name, model_names
+
 
 PROTOCOL_VERSION = 1
 
@@ -63,6 +65,7 @@ class HelloEvent:
             payload["provider"] = self.provider
         if self.models is not None:
             payload["models"] = self.models
+            payload["model_names"] = model_names(self.models.values())
         if self.role is not None:
             payload["role"] = self.role
         if self.approval_mode is not None:
@@ -910,6 +913,8 @@ class UsageEvent:
             payload["cache_read_tokens"] = self.cache_read_tokens
         if self.cache_write_tokens is not None:
             payload["cache_write_tokens"] = self.cache_write_tokens
+        if self.model:
+            payload["model_name"] = model_name(self.model)
         if self.cost_usd is not None:
             payload["cost_usd"] = self.cost_usd
             payload["cost_approx"] = self.cost_approx

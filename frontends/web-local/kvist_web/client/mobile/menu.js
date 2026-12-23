@@ -54,7 +54,7 @@ export function openMenu({ title, rows = [], back = null, text = null, note = ''
         field.autocomplete = 'off';
         field.oninput = () => {
             const needle = field.value.trim().toLowerCase();
-            nodes.forEach((node, index) => { node.hidden = !rows[index].label.toLowerCase().includes(needle); });
+            nodes.forEach((node, index) => { node.hidden = !`${rows[index].label} ${rows[index].hint || ''}`.toLowerCase().includes(needle); });
         };
         body.append(field);
     }

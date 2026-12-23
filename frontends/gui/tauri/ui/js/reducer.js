@@ -24,6 +24,7 @@ export function createAgent(id, workspace, session = "") {
     routedRole: "",
     provider: "",
     models: {},
+    modelNames: {},
     effort: "",
     verbose: false,
     manifest: null,
@@ -73,6 +74,11 @@ function touch(agent, item) {
 function placeBefore(agent, item, anchor) {
   agent.items.splice(agent.items.indexOf(item), 1);
   agent.items.splice(agent.items.indexOf(anchor), 0, item);
+}
+
+/** What a model is called; its id from a core that sends no names. */
+export function modelLabel(agent, id) {
+  return agent.modelNames[id] ?? id;
 }
 
 export function addNote(agent, text, tone = "muted") {
@@ -222,6 +228,7 @@ function applyEffects(agent, name, effects = {}) {
   if (effects.verbose !== undefined) agent.verbose = effects.verbose;
   if (effects.provider) agent.provider = effects.provider;
   if (effects.models) agent.models = effects.models;
+  if (effects.model_names) agent.modelNames = effects.model_names;
   if (typeof effects.session === "string") {
     const switched = effects.changed === true || effects.session !== agent.session;
     agent.session = effects.session;
@@ -245,6 +252,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
     case "hello":
       agent.provider = ev.provider ?? agent.provider;
       agent.models = ev.models ?? agent.models;
+      agent.modelNames = ev.model_names ?? agent.modelNames;
       agent.role = ev.role ?? agent.role;
       agent.effort = ev.effort ?? agent.effort;
       agent.session = ev.session ?? agent.session;

@@ -58,7 +58,7 @@ def test_model_catalog_is_read_only_and_does_not_echo_provider_errors(monkeypatc
         assert credentials['deepseek_api_key'] == 'test-only-secret'
         return ['example/model'], None
     monkeypatch.setattr(service.llm, 'fetch_available_models', discover)
-    assert service.model_catalog(payload()) == {'models': ['example/model']}
+    assert service.model_catalog(payload()) == {'models': ['example/model'], 'model_names': {'example/model': 'Model'}}
     assert user_config.load_user_config() == {}
     monkeypatch.setattr(service.llm, 'fetch_available_models', lambda *a, **k: ([], 'test-only-secret'))
     with pytest.raises(ValueError) as error:
@@ -209,7 +209,7 @@ def test_chatgpt_saved_credentials_never_leave_core(monkeypatch):
         {'client_id': 'oaiapp_test', 'subject': 'subject', 'email': 'user@example.test'})
     user_config.save_user_config({auth.STORE_KEY: {'active': 'account', 'host_id': 'host', 'accounts': {'account': record}}})
     monkeypatch.setattr(service.llm, 'fetch_available_models', lambda *a, **k: (['gpt-6.1-sol'], None))
-    assert service.model_catalog({'provider': 'chatgpt', 'credentials': {}}) == {'models': ['gpt-6.1-sol']}
+    assert service.model_catalog({'provider': 'chatgpt', 'credentials': {}}) == {'models': ['gpt-6.1-sol'], 'model_names': {'gpt-6.1-sol': 'GPT-6.1 Sol'}}
     info = service.save_configuration(payload(provider='chatgpt', credentials={}, models={'fast': 'gpt-6.1-sol', 'smart': 'gpt-6.1-sol'}))
     assert not info['setup_required']
     entry = next(p for p in info['providers'] if p['id'] == 'chatgpt')

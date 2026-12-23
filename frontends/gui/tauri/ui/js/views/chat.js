@@ -4,7 +4,7 @@ import { mountMentions } from "../mentions.js";
 
 import { activate, pause, runCommand, sendGoal, stopAll, takeOver, undoRemembered, wake } from "../actions.js";
 import { sessionOp } from "../bridge.js";
-import { summary } from "../reducer.js";
+import { modelLabel, summary } from "../reducer.js";
 import { basename, fill, frameThrottle, h, icon, keyedList } from "../dom.js";
 import { t } from "../i18n.js";
 import { coolDown, formatSeconds, shimmerColor, spinnerWord, tokenCount } from "../spinner.js";
@@ -64,7 +64,7 @@ export function mountChat(root) {
     fill(chips, 
       h("span", { class: "chip" }, t(stateLabel)),
       role ? h("span", { class: "chip role" }, role) : null,
-      agent.models?.fast ? h("span", { class: "chip model", title: `${agent.provider}: ${agent.models.fast} / ${agent.models.smart}` }, agent.models.smart || agent.models.fast) : null,
+      agent.models?.fast ? h("span", { class: "chip model", title: `${agent.provider}: ${agent.models.fast} / ${agent.models.smart}` }, modelLabel(agent, agent.models.smart || agent.models.fast)) : null,
       agent.effort ? h("span", { class: "chip" }, `${t("effort")}: ${agent.effort}`) : null,
     );
     const { tokens, limit } = agent.context;

@@ -940,7 +940,7 @@ def test_resolve_accessible_models_empty_catalog_is_noop():
 
 def test_get_model_options_from_live_catalog_overrides_static():
     options = llm_clients.get_model_options("openai", ["zeta", "alpha"])
-    assert [(item["value"], item["label"]) for item in options] == [("alpha", "alpha"), ("zeta", "zeta")]
+    assert [(item["value"], item["label"]) for item in options] == [("alpha", "Alpha"), ("zeta", "Zeta")]
 
     # Empty live catalog falls back to the static curated hints.
     fallback = llm_clients.get_model_options("openai", [])

@@ -228,6 +228,10 @@ function createElement(tag, className, text) {
   return element
 }
 
+function modelLabel(summary, id) {
+  return summary?.model_names?.[id] || id
+}
+
 function updateConfigChips() {
   const shown = runtimeConfig || runOptions
   const role = shown.role || "auto"
@@ -237,7 +241,7 @@ function updateConfigChips() {
   const model = models.smart || models.fast || "models"
   roleButton.textContent = role
   approvalButton.textContent = approvalMode
-  modelButton.textContent = `${provider} · ${model}`
+  modelButton.textContent = `${provider} · ${modelLabel(providerSummary(provider), model)}`
   modelButton.title = [
     `Provider: ${provider}`,
     `Fast: ${models.fast || "saved"}`,
@@ -830,9 +834,9 @@ function renderModelFields() {
     if (!summary) {
       hint.textContent = ""
     } else if (summary.saved_models[role]) {
-      hint.textContent = `Saved: ${summary.saved_models[role]}`
+      hint.textContent = `Saved: ${modelLabel(summary, summary.saved_models[role])}`
     } else if (summary.defaults[role]) {
-      hint.textContent = `Default: ${summary.defaults[role]}`
+      hint.textContent = `Default: ${modelLabel(summary, summary.defaults[role])}`
     } else {
       hint.textContent = summary.requires_manual_models ? "Required for this provider" : ""
     }
@@ -2596,7 +2600,7 @@ function populateGlobalSettings() {
       const hint = createElement("small", "field-hint")
       const defaultModel = currentSummary?.defaults?.[role]
       if (defaultModel) {
-        hint.textContent = `Default: ${defaultModel}`
+        hint.textContent = `Default: ${modelLabel(currentSummary, defaultModel)}`
       }
       field.append(hint)
 

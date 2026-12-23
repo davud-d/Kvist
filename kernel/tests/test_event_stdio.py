@@ -109,6 +109,7 @@ def test_launch_runs_real_local_agent_over_ndjson(monkeypatch, tmp_path):
             "fast": "gpt-5-mini",
             "smart": "gpt-5-mini",
         },
+        "model_names": {"gpt-5-mini": "GPT-5 Mini"},
         "role": "chat",
         "approval_mode": "deny",
         "session": "default",

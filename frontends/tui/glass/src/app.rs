@@ -960,7 +960,7 @@ impl App {
                 self.agent.effort = text("effort");
                 // A core on a server says where it works (`machine:/folder`); this screen's own folder is only a stand-in.
                 self.location = text("location");
-                self.take_models(event.get("models"));
+                self.take_models(event);
             }
             "manifest" => self.take_manifest(event, now),
             "paths" => self.paths.answer(event),
@@ -1039,9 +1039,14 @@ impl App {
         }
     }
 
-    fn take_models(&mut self, models: Option<&Value>) {
-        let Some(models) = models else { return };
-        let field = |key: &str| models.get(key).and_then(Value::as_str).map(str::to_string);
+    /// The names to show for the models of a `hello` or a command's effects; the id from a core that sends no names.
+    fn take_models(&mut self, said: &Value) {
+        let Some(models) = said.get("models") else { return };
+        let names = said.get("model_names");
+        let field = |key: &str| {
+            let id = models.get(key).and_then(Value::as_str)?;
+            Some(names.and_then(|names| names.get(id)).and_then(Value::as_str).unwrap_or(id).to_string())
+        };
         if let Some(fast) = field("fast") {
             self.agent.fast = fast;
         }
@@ -1119,7 +1124,7 @@ impl App {
             if let Some(effort) = effects.get("effort").and_then(Value::as_str) {
                 self.agent.effort = effort.to_string();
             }
-            self.take_models(effects.get("models"));
+            self.take_models(effects);
         }
         let message = event.get("message").and_then(Value::as_str).unwrap_or("");
         let warning = effects.and_then(|e| e.get("warnings")).and_then(|w| w.get(0)).and_then(Value::as_str).unwrap_or("");

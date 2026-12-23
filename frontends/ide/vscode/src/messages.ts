@@ -46,7 +46,7 @@ export type ToWebview =
     | { type: 'history'; name: string; events: JournalEvent[]; hasMore: boolean }
     | { type: 'needsSetup'; providers: ProviderInfo[] }
     | { type: 'setupResult'; ok: boolean; error?: string }
-    | { type: 'modelList'; provider: string; ok: boolean; models: string[]; error?: string }
+    | { type: 'modelList'; provider: string; ok: boolean; models: string[]; modelNames?: Record<string, string>; error?: string }
     | { type: 'showSettings' }
     // The end of a Kvist Cloud sign-in in the system browser: the address that gives the framed cloud page its
     // session, or null with what went wrong.

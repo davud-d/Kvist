@@ -2,7 +2,7 @@ import { api } from "/assets/utils/api.js";
 import { state, serverOf, sessionOf, update, keyOf, busy, stateLabel, execution } from "/assets/state/store.js";
 import { $, el, markdown, toast } from "/assets/utils/ui.js";
 import { renderInspector, scheduleInspector } from "/assets/features/views.js";
-import { configuredModel } from '/assets/features/configuration.js';
+import { configuredModel, modelName } from '/assets/features/configuration.js';
 import { initialState, reduce, reducesLive, LATE_LINE_READS_MS } from '/assets/features/blocks.js';
 import { createFeed } from '/assets/features/feed.js';
 import { appear, canAnimate } from '/assets/utils/motion.js';
@@ -177,7 +177,7 @@ export function showPlace(serverId, workspace) {
     server.textContent = entry ? entry.server.name : '';
 }
 export function renderMetadata() {
-    modelLabel.textContent = state.model || configuredModel();
+    modelLabel.textContent = modelName(state.model || configuredModel());
     document.dispatchEvent(new CustomEvent('kvist:configuration'));
     const c = state.context;
     $('#context-button').hidden = !c?.context_limit;
@@ -261,6 +261,8 @@ export function applyEvent(event, { initial = false, durableReplay = false, seq,
         state.context = event;
         if (event.model)
             state.model = event.model;
+        if (event.model_name)
+            state.modelNames[event.model] = event.model_name;
         renderMetadata();
     }
     else if (kind === 'context') {

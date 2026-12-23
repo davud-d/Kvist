@@ -1095,6 +1095,46 @@
     "inception": "inception",
     "nvidia": "nvidia"
   },
+  "model_names": {
+    "_note": "Spellings for a model's readable name (kernel/llm/model_names.py). words: how a word of an id is written when capitalizing it is not enough. dashed: names joined to their version with a dash (GPT-6, GLM-5.3).",
+    "words": {
+      "ai": "AI",
+      "and": "and",
+      "awq": "AWQ",
+      "chatgpt": "ChatGPT",
+      "codellama": "Code Llama",
+      "deepseek": "DeepSeek",
+      "ernie": "ERNIE",
+      "exaone": "EXAONE",
+      "for": "for",
+      "gguf": "GGUF",
+      "glm": "GLM",
+      "gpt": "GPT",
+      "hd": "HD",
+      "internlm": "InternLM",
+      "it": "IT",
+      "lfm": "LFM",
+      "mimo": "MiMo",
+      "minimax": "MiniMax",
+      "moe": "MoE",
+      "ocr": "OCR",
+      "of": "of",
+      "olmo": "OLMo",
+      "oss": "OSS",
+      "qwq": "QwQ",
+      "starcoder": "StarCoder",
+      "swe": "SWE",
+      "tts": "TTS",
+      "vl": "VL",
+      "with": "with",
+      "xl": "XL"
+    },
+    "dashed": [
+      "chatgpt",
+      "glm",
+      "gpt"
+    ]
+  },
   "model_brands": [
     [
       "claude|fable|opus|sonnet|haiku",

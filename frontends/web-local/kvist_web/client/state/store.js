@@ -3,7 +3,7 @@ export const state = {
     navigation: { servers: [], inbox: [] }, selected: null, workspace: null,
     events: [], eventSeq: 0, liveCursor: 0, liveEpoch: '', inspectorTab: 'activity',
     diffReport: '', execution: 'idle', usage: { input: 0, output: 0, calls: 0 },
-    context: null, model: '', hello: null, modelInfo: new Map(), drafts: new Map(), transport: 'connecting',
+    context: null, model: '', modelNames: {}, hello: null, modelInfo: new Map(), drafts: new Map(), transport: 'connecting',
     openView: '',
 };
 export function update(change) { change(state); for (const listener of listeners)

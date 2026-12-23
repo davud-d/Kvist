@@ -711,7 +711,8 @@ def _run_list_models_op(raw: object) -> dict:
     required = required_secret_keys_for_provider(normalized, [])
     credentials = {key: api_key for key in required}
     models, error = fetch_available_models(normalized, credentials, force_refresh=True)
-    return {"ok": True, "provider": normalized, "models": sorted(models), "error": error}
+    return {"ok": True, "provider": normalized, "models": sorted(models), "model_names": model_names(sorted(models)),
+            "error": error}
 
 
 def _setup_workspace(raw: object) -> Path:
@@ -863,6 +864,7 @@ from kernel.llm.llm_clients import (
 from kernel.sandbox.redaction import sanitize_display_text
 from kernel.sandbox import workspace_state
 from kernel.sandbox.sandbox import NETWORK_UNENFORCED_NOTE, SandboxMode, network_isolation_available
+from kernel.llm.model_names import model_name, model_names, name_with_id
 from kernel.llm.custom_provider import (
     CustomProviderError,
     normalize_custom_provider_payload,
@@ -996,7 +998,7 @@ def _print_model_row(label: str, model: str) -> None:
     line.append(f"{sanitize_display_text(label):8s}", style="cyan")
     line.append(" ")
     if model:
-        line.append(sanitize_display_text(model))
+        line.append(sanitize_display_text(name_with_id(model)))
     else:
         line.append("not set", style="red")
     console.print(line)
@@ -2500,12 +2502,12 @@ def print_runtime_banner(config: AgentConfig, max_steps: int, verbose: bool, war
     )
     line.append(" | ")
     line.append(
-        f"Fast model: {sanitize_display_text(config.fast_model)}",
+        f"Fast model: {sanitize_display_text(model_name(config.fast_model))}",
         style="green",
     )
     line.append(" | ")
     line.append(
-        f"Smart model: {sanitize_display_text(config.smart_model)}",
+        f"Smart model: {sanitize_display_text(model_name(config.smart_model))}",
         style="bold yellow",
     )
     line.append(
@@ -4585,14 +4587,7 @@ def _stdio_models(ctx: CommandContext) -> CommandResult:
     return CommandResult(
         True,
         "Models updated." + note,
-        {
-            "provider": new_config.provider,
-            "models": {
-                "fast": new_config.fast_model,
-                "smart": new_config.smart_model,
-            },
-            "warnings": warnings,
-        },
+        _provider_effects(new_config, warnings),
     )
 
 
@@ -4624,7 +4619,7 @@ def _stdio_catalog(ctx: CommandContext) -> CommandResult:
             chosen = {role: entry["saved_models"][role] or entry["defaults"][role] for role in MODEL_ROLES}
         models = sorted(set(options) | {model for model in chosen.values() if model})
         providers.append({"provider": entry["id"], "label": entry["label"], "current": current,
-                          "chosen": chosen, "models": models})
+                          "chosen": chosen, "models": models, "model_names": model_names(models)})
     return CommandResult(True, "", {"providers": providers})
 
 
@@ -4809,6 +4804,7 @@ def _provider_effects(config: AgentConfig, warnings: list[str]) -> dict:
             "fast": config.fast_model,
             "smart": config.smart_model,
         },
+        "model_names": model_names((config.fast_model, config.smart_model)),
         "warnings": warnings,
     }
 
@@ -6642,8 +6638,8 @@ def main() -> None:
                     ("Session", session_name),
                     ("Role", saved_role),
                     ("Provider", provider_label(config.provider)),
-                    ("Fast model", config.fast_model),
-                    ("Smart model", config.smart_model),
+                    ("Fast model", name_with_id(config.fast_model)),
+                    ("Smart model", name_with_id(config.smart_model)),
                     (
                         "Execution",
                         f"{sandbox_mode}, net {net_state}, streaming {stream_state}",

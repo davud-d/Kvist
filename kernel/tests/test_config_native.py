@@ -28,6 +28,7 @@ from kernel.config import native as config_native
 from kernel.llm.catalog import CATALOG
 from kernel.providers.chatgpt_endpoints import PLAN_SCOPE
 from kernel.session import native
+from kernel.tests.test_model_names import NAMES
 
 ROOT = Path(__file__).parents[2]
 CRATE = ROOT / "kernel" / "session-rs" / "src"
@@ -149,6 +150,13 @@ def test_the_model_brand_patterns_need_no_lookaround():
 @pytest.mark.parametrize("seed", [None, {}, SEEDED_CONFIG], ids=["no-file", "empty", "seeded"])
 def test_the_saved_configuration_is_read_identically(tmp_path, binary, seed):
     run_both(tmp_path, binary, seed, [("get-config", None), ("--config-info", None), ("get-api-settings", None)])
+
+
+def test_model_names_are_read_identically(tmp_path, binary):
+    providers = {f"p{number}": {"base_url": "http://localhost/v1", "models": {"fast": model_id}} for number, model_id in enumerate(NAMES)}
+    ((_code, info),) = run_both(tmp_path, binary, {"custom_providers": providers}, [("--config-info", None)])
+    named = {model_id: name for entry in info["custom_providers"] for model_id, name in entry["model_names"].items()}
+    assert named == NAMES
 
 
 def test_environment_overrides_are_read_identically(tmp_path, binary):
@@ -346,7 +354,8 @@ def test_a_live_model_list_is_read_identically(tmp_path, binary, stand_in):
         ],
         OPENAI_BASE_URL=stand_in,
     )
-    assert answers[0] == (0, {"ok": True, "provider": "openai", "models": ["gpt-a", "gpt-b"], "error": None})
+    assert answers[0] == (0, {"ok": True, "provider": "openai", "models": ["gpt-a", "gpt-b"],
+                              "model_names": {"gpt-a": "GPT A", "gpt-b": "GPT B"}, "error": None})
 
 
 def test_a_refused_model_list_is_reported_by_both(tmp_path, binary, stand_in):

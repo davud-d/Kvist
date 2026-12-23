@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 from kernel.context.language_utils import choose_localized_text
 from kernel.llm import model_facts, model_list_cache
 from kernel.llm.catalog import CATALOG
+from kernel.llm.model_names import model_names
 from kernel.llm.prompt_prefix import split_style_tail
 from kernel.llm.provider_registry import ANYMODEL_PROVIDER, KIMI_PROVIDER, MANUAL_OPENAI_PROVIDERS
 from kernel.sandbox.host_programs import keep_platform_from_starting_programs
@@ -1068,7 +1069,11 @@ def get_model_options(
     if available_models is not None:
         live_ids = sorted({str(item).strip() for item in available_models if str(item).strip()})
         if live_ids:
-            return [{"value": item, "label": item, "description": ""} for item in live_ids]
+            # The id stays in sight: two ids can read alike (a dated release, one model behind two gateways).
+            return [
+                {"value": item, "label": name, "description": "" if name == item else item}
+                for item, name in model_names(live_ids).items()
+            ]
     normalized_provider = normalize_provider(provider)
     if (
         normalized_provider == OMNIROUTE_PROVIDER

@@ -480,7 +480,7 @@ def test_the_dialog_saves_a_typed_model_and_the_session_takes_it(agent_factory, 
 
     ok, message = image_model_choice.run(agent, ui)
 
-    assert ok is True and "FLUX.1-schnell" in message
+    assert ok is True and "FLUX.1 Schnell" in message
     assert ui.asked[0][1] == ["auto", "together", "off"]
     assert get_saved_image_model() == ("together", "black-forest-labs/FLUX.1-schnell")
     assert agent.images.setup(agent).standard.model == "black-forest-labs/FLUX.1-schnell"

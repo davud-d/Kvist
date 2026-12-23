@@ -22,6 +22,14 @@ test("hello fills the header info and prints the banner once", () => {
   assert.equal(state.items.filter((item) => item.kind === "banner").length, 1)
 })
 
+test("the header shows what the model is called, and its id when the core sends no name", () => {
+  const named = feed({ ...hello, models: { fast: "gpt-6-sol" }, model_names: { "gpt-6-sol": "GPT-6 Sol" } })
+  assert.equal(named.info.model, "GPT-6 Sol")
+  const effects = { models: { fast: "claude-opus-5-5" }, model_names: { "claude-opus-5-5": "Claude Opus 5.5" } }
+  const switched = reduce(named, { type: "event", event: { type: "command_result", name: "models", ok: true, message: "", effects }, now: 1000 })
+  assert.equal(switched.info.model, "Claude Opus 5.5")
+})
+
 // Behind the native gateway the core's own hello can follow an early one that differed (docs/UI_API.md, "The native gateway").
 test("a second, different hello replaces the header info and leaves the conversation alone", () => {
   const first = feed(hello, { type: "user", text: "asked" } as CoreEvent)

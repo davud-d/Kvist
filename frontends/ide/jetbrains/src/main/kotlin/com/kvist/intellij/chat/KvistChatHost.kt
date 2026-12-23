@@ -307,6 +307,7 @@ internal class KvistChatHost(
             addProperty("provider", provider)
             addProperty("ok", result.booleanField("ok") == true)
             add("models", jsonArray(result.stringList("models")))
+            result.getAsJsonObject("model_names")?.let { add("modelNames", it) }
             result.stringField("error")?.let { addProperty("error", it) }
         })
     }

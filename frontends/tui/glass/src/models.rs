@@ -20,6 +20,8 @@ pub struct ProviderModels {
     pub fast: String,
     pub smart: String,
     pub models: Vec<String>,
+    /// What each of `models` is called, in the same order.
+    pub names: Vec<String>,
 }
 
 impl ProviderModels {
@@ -67,6 +69,8 @@ impl ModelPicker {
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect();
+                let named = |id: &String| entry.get("model_names").and_then(|names| names.get(id)).and_then(Value::as_str);
+                let names = models.iter().map(|id| named(id).unwrap_or(id).to_string()).collect();
                 let id = text("provider");
                 (!id.is_empty() && !models.is_empty()).then(|| ProviderModels {
                     label: if text("label").is_empty() { id.clone() } else { text("label") },
@@ -75,6 +79,7 @@ impl ModelPicker {
                     fast: chosen("fast"),
                     smart: chosen("smart"),
                     models,
+                    names,
                 })
             })
             .collect();
@@ -95,7 +100,9 @@ impl ModelPicker {
                 .models
                 .iter()
                 .enumerate()
-                .filter(|(_, model)| needle.is_empty() || label_matches || model.to_lowercase().contains(&needle))
+                .filter(|(m, model)| {
+                    label_matches || model.to_lowercase().contains(&needle) || provider.names[*m].to_lowercase().contains(&needle)
+                })
                 .map(|(m, _)| m)
                 .collect();
             if models.is_empty() {
@@ -264,6 +271,21 @@ mod tests {
         assert_eq!(p.rows(), vec![Row::Header(0), Row::Model(0, 0)]);
         p.query = "deepseek".into();
         assert_eq!(p.rows().len(), 3);
+    }
+
+    #[test]
+    fn a_model_is_found_by_its_name_and_by_its_id_and_chosen_by_id() {
+        let mut p = ModelPicker::from_catalog(&json!({"providers": [{"provider": "anthropic", "current": true,
+            "chosen": {"fast": "claude-opus-5-5", "smart": "claude-opus-5-5"}, "models": ["claude-opus-5-5", "unnamed"],
+            "model_names": {"claude-opus-5-5": "Claude Opus 5.5"}}]}))
+        .unwrap();
+        assert_eq!(p.providers[0].names, ["Claude Opus 5.5", "unnamed"]);
+        for query in ["opus 5.5", "opus-5-5"] {
+            p.query = query.into();
+            p.refilter();
+            assert_eq!(p.rows(), vec![Row::Header(0), Row::Model(0, 0)]);
+        }
+        assert_eq!(p.choice().unwrap()[1], "claude-opus-5-5");
     }
 
     #[test]

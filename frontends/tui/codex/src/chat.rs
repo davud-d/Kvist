@@ -512,7 +512,8 @@ impl Chat {
 
     fn on_hello(&mut self, event: &Value) {
         // Applied every time: behind the native gateway a second hello can correct the first.
-        let model = event.pointer("/models/smart").and_then(Value::as_str).unwrap_or("");
+        let id = event.pointer("/models/smart").and_then(Value::as_str).unwrap_or("");
+        let model = event.get("model_names").and_then(|names| names.get(id)).and_then(Value::as_str).unwrap_or(id);
         let effort = event.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty() && *e != "false");
         self.model_label = match effort {
             Some(effort) => format!("{model} {effort}"),
@@ -1085,6 +1086,8 @@ mod tests {
         assert_eq!(chat.model_label, "m");
         chat.on_core_event(&json!({"type": "hello", "protocol_version": 1, "session": "s", "models": {"smart": "n"}, "effort": "high"}));
         assert_eq!((chat.model_label.as_str(), chat.session_name.as_str()), ("n high", "s"));
+        chat.on_core_event(&json!({"type": "hello", "protocol_version": 1, "session": "s", "models": {"smart": "gpt-6-sol"}, "model_names": {"gpt-6-sol": "GPT-6 Sol"}}));
+        assert_eq!(chat.model_label, "GPT-6 Sol");
         chat.on_core_event(&json!({"type": "manifest", "plugin_problems": ["a: broken"]}));
         chat.on_core_event(&json!({"type": "manifest", "plugin_problems": ["a: broken", "b: broken"]}));
         assert_eq!(chat.plugin_problems_shown, ["a: broken", "b: broken"]);

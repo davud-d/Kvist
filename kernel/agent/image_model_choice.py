@@ -28,6 +28,7 @@ from kernel.llm.llm_clients import (
     provider_label,
     required_secret_keys_for_provider,
 )
+from kernel.llm.model_names import model_name
 from kernel.llm.provider_registry import MANUAL_OPENAI_PROVIDERS
 
 _AUTO = "auto"
@@ -112,7 +113,8 @@ def _ask_model(ui: Any, provider: str) -> str | None:
     listed = {model.model for model in (builtin.standard, builtin.high_quality) if model} if builtin else set()
     for model in _catalog_image_models(provider):
         if model not in listed:
-            options.append({"value": model, "label": model, "description": "from the provider's catalog / из каталога провайдера"})
+            options.append({"value": model, "label": model_name(model),
+                            "description": f"{model}, from the provider's catalog / {model}, из каталога провайдера"})
     if not options:
         return _ask_model_id(ui, provider)
     options.append({"value": _OTHER, "label": "Other… / Другая…", "description": "Type a model id / Ввести id модели"})
@@ -155,9 +157,9 @@ def _saved_provider() -> str:
 
 
 def _pair(setup: ImageSetup) -> str:
-    text = setup.standard.model
+    text = model_name(setup.standard.model)
     if setup.high_quality is not None:
-        text += f", high quality / высокое качество: {setup.high_quality.model}"
+        text += f", high quality / высокое качество: {model_name(setup.high_quality.model)}"
     return text
 
 

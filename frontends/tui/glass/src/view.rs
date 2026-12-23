@@ -1657,7 +1657,14 @@ fn draw_models(p: &mut Painter, app: &App, picker: Option<&ModelPicker>, open: f
                     p.fill(card.x as i32 + 1, y, card.width as i32 - 2, MOON);
                 }
                 let style = Style::default().fg(if chosen { INK } else { FOG }).add_modifier(if chosen { Modifier::BOLD } else { Modifier::empty() });
-                p.text(x + 2, y, &text::fit(id, (right - x - 22).max(8) as usize), style);
+                let name = &entry.names[model];
+                let room = (right - x - 22).max(8) as usize;
+                let end = p.text(x + 2, y, &text::fit(name, room), style);
+                // The id tells apart two models that read alike.
+                let left = room.saturating_sub(text::width(name) + 2);
+                if name != id && left >= 8 {
+                    p.text(end + 2, y, &text::fit(id, left), st(if chosen { INK_SOFT } else { DUSK }));
+                }
                 let roles: Vec<&str> = [(Role::Smart, &entry.smart, s.smart), (Role::Fast, &entry.fast, s.fast)]
                     .iter()
                     .filter(|(_, used, _)| *used == id)

@@ -10,6 +10,7 @@ use crate::config_info::{self, clean_headers, clean_models};
 use crate::error::{OpError, Result};
 use crate::http::{self, Endpoint, Failure, Protocol};
 use crate::json::{self, Object, Value};
+use crate::model_names::model_name;
 use crate::providers::{self, CHATGPT, CUSTOM_PREFIX, OPENAI};
 use crate::pytext;
 use crate::redaction;
@@ -236,6 +237,7 @@ fn list_models(raw: &Value) -> Result<Served> {
     }
     models.sort();
     models.dedup();
+    let names = pairs(models.iter().filter(|id| !id.is_empty()).map(|id| (id.as_str(), Value::from(model_name(id)))).collect());
     let error = if succeeded || errors.is_empty() {
         Value::Null
     } else {
@@ -245,6 +247,7 @@ fn list_models(raw: &Value) -> Result<Served> {
         ("ok", Value::Bool(true)),
         ("provider", Value::from(normalized)),
         ("models", Value::Array(models.into_iter().map(Value::from).collect())),
+        ("model_names", Value::Object(names)),
         ("error", error),
     ])))
 }

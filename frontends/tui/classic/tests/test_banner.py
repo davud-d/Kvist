@@ -102,8 +102,8 @@ def test_short_content_produces_a_narrower_banner(monkeypatch):
         smart_model="x",
     )
     long_config = AgentConfig(
-        fast_model=LONG_MODEL,
-        smart_model=LONG_MODEL,
+        fast_model="a-model-whose-very-name-is-long-enough-to-fill-the-banner",
+        smart_model="x",
     )
 
     short_text = _plain_text(
@@ -116,7 +116,7 @@ def test_short_content_produces_a_narrower_banner(monkeypatch):
     long_width = len(long_text.split("\n", 1)[0])
 
     assert short_width == 85
-    assert long_width == 111
+    assert long_width == BANNER_WIDTH
     assert short_width < long_width
 
 

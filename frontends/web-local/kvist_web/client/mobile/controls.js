@@ -13,8 +13,9 @@ const effortLabel = value => (value === 'false' ? 'off' : value);
 
 // ctx: selection(), hello() (what the core said about itself), busy(), createSession(), stop(), toast(text).
 export function createControls(ctx) {
+    const modelId = () => ctx.hello().models?.fast || ctx.hello().model || '';
     const current = {
-        model: () => ctx.hello().models?.fast || ctx.hello().model || '',
+        model: () => { const id = modelId(); return ctx.hello().model_names?.[id] || id; },
         reasoning: () => effortLabel(String(ctx.hello().effort ?? '')),
         role: () => ctx.hello().role || '',
     };
@@ -67,12 +68,12 @@ export function createControls(ctx) {
                 note = t('modelsFailed');
             }
         }
-        const now = current.model();
+        const now = modelId();
         const smart = hello.models?.smart && hello.models.smart !== hello.models.fast ? hello.models.smart : null;
         openMenu({
             title: t('model'), back: main, note, filter: models.length > 8,
             rows: models.map(model => ({
-                label: model.label || model.value, checked: model.value === now,
+                label: model.label || model.value, hint: model.label && model.label !== model.value ? model.value : '', checked: model.value === now,
                 onPick: () => apply(selection, 'model', [model.value, smart || model.value]),
             })),
         });

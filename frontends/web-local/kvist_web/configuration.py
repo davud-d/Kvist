@@ -17,6 +17,7 @@ from kernel.providers.chatgpt_auth import account_status
 # The manifest's own builders: the status chips need roles and reasoning levels with
 # their descriptions before any core of a session is running.
 from kernel.protocol.core_manifest import _effort_levels, _roles
+from kernel.llm.model_names import model_names
 from kernel.llm.reasoning_effort import EFFORT_LEVELS
 
 _lock = threading.RLock()
@@ -101,7 +102,7 @@ def model_catalog(payload: dict) -> dict:
         # Provider errors can contain request bodies; don't send raw exceptions
         # containing freshly entered credentials back to the browser.
         raise ValueError("Could not load models. Check the API key, provider address and connection.")
-    return {"models": models}
+    return {"models": models, "model_names": model_names(models)}
 
 
 def save_configuration(payload: dict) -> dict:

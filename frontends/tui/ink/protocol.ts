@@ -61,7 +61,7 @@ export interface ToolView {
 
 export type CoreEvent =
   | { type: "manifest"; mentions?: string[]; slash_commands: { name: string }[]; plugin_commands?: { name: string; description: string }[]; plugin_problems?: string[] }
-  | { type: "hello"; protocol_version: number; provider?: string; models?: Record<string, string>; role?: string; approval_mode?: string; session?: string; has_checkpoint?: boolean; effort?: string; kvist_version?: string; workspace?: string; location?: string; auto_approval?: boolean; edit_mode?: string; state_pending?: boolean }
+  | { type: "hello"; protocol_version: number; provider?: string; models?: Record<string, string>; model_names?: Record<string, string>; role?: string; approval_mode?: string; session?: string; has_checkpoint?: boolean; effort?: string; kvist_version?: string; workspace?: string; location?: string; auto_approval?: boolean; edit_mode?: string; state_pending?: boolean }
   | { type: "live_start" }
   | { type: "live_stop" }
   | { type: "status"; user_message: string; status: string; step: number; progress: number; plan_step: string; is_error: boolean }
@@ -96,7 +96,7 @@ export type CoreEvent =
   | { type: "artifact"; name: string; mime: string; path: string; caption: string; skill: string; preview?: string }
   // `agent_id` marks a helper's call: spend of the conversation, with the main agent's context and no model.
   // `side` marks any call that is not the conversation itself (classifier, title, a helper): spend only.
-  | { type: "usage"; input_tokens: number; output_tokens: number; context_tokens: number; context_limit: number; model: string; kind: string; step: number; agent_id?: string; side?: boolean }
+  | { type: "usage"; input_tokens: number; output_tokens: number; context_tokens: number; context_limit: number; model: string; model_name?: string; kind: string; step: number; agent_id?: string; side?: boolean }
   | { type: "context"; context_tokens: number; context_limit: number; prompt: number; generated: number; pending: number }
   // A line a fast model says in the agent's own voice while the agent works (never the action model's
   // words: `from_model` is always false). While `done` is false `text` is the next piece to append to the

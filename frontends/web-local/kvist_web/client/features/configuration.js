@@ -16,6 +16,12 @@ export async function saveDefaults(change, serverId = currentServer()) {
     configurations.set(serverId, saved);
     return changed(saved);
 }
+// What a model is called: the session's core knows its own models, the configuration the rest.
+export function modelName(id) {
+    const info = configurations.get(currentServer());
+    const entries = [...(info?.providers || []), ...(info?.custom_providers || [])];
+    return state.modelNames[id] || state.hello?.model_names?.[id] || entries.find(p => p.model_names?.[id])?.model_names[id] || id;
+}
 export function configuredModel() {
     const info = configurations.get(currentServer());
     if (!info || info.available === false) return 'Choose model';
@@ -26,7 +32,7 @@ export async function refreshConfiguration(serverId = currentServer(), offer = f
     const info = await api.configuration(serverId);
     configurations.set(serverId, info);
     if (serverId === currentServer()) {
-        if (!state.model) modelLabel.textContent = configuredModel();
+        if (!state.model) modelLabel.textContent = modelName(configuredModel());
         if (offer && info.setup_required) setupRequired(info, serverId);
     }
     return changed(info);
@@ -135,7 +141,7 @@ export async function showModel() {
                 changed(saved);
                 form.querySelectorAll('[data-credential]').forEach(n => n.value = '');
                 if (root.isConnected) closeModal();
-                if (!state.model && currentServer() === serverId) modelLabel.textContent = configuredModel();
+                if (!state.model && currentServer() === serverId) modelLabel.textContent = modelName(configuredModel());
                 toast('Defaults saved for new sessions.');
             } catch (error) {
                 if (root.isConnected) { status.textContent = error.message; status.className = 'inline-error'; buttons.forEach(b => b.disabled = false); }

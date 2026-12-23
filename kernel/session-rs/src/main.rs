@@ -44,6 +44,7 @@ mod journal;
 mod json;
 #[cfg(unix)]
 mod launch;
+mod model_names;
 mod owner;
 mod providers;
 mod pytext;

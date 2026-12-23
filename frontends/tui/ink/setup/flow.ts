@@ -140,7 +140,7 @@ export interface SetupState {
   provider: ProviderInfo | null
   key: string
   cursor: number
-  models: { status: "loading" | "ready" | "failed"; all: string[] }
+  models: { status: "loading" | "ready" | "failed"; all: string[]; names?: Record<string, string> }
   filter: string
   filterCursor: number
   modelIndex: number
@@ -212,9 +212,13 @@ export function providerOptionCount(state: SetupState): number {
   return offeredProviders(state).length + 1
 }
 
+export function modelLabel(state: SetupState, id: string): string {
+  return state.models.names?.[id] ?? id
+}
+
 export function filteredModels(state: SetupState): string[] {
   const needle = state.filter.trim().toLowerCase()
-  return needle ? state.models.all.filter((id) => id.toLowerCase().includes(needle)) : state.models.all
+  return needle ? state.models.all.filter((id) => `${id} ${modelLabel(state, id)}`.toLowerCase().includes(needle)) : state.models.all
 }
 
 function wrap(index: number, delta: number, count: number): number {
@@ -619,7 +623,7 @@ export function update(state: SetupState, action: Action, strings: { keyEmpty: s
       if (state.step !== "models") return { state }
       if (!action.reply.ok) return { state: { ...state, models: { status: "failed", all: [] }, error: action.reply.error, errorKind: "connect" } }
       const all = action.reply.models
-      return { state: { ...state, models: { status: all.length ? "ready" : "failed", all }, error: "" } }
+      return { state: { ...state, models: { status: all.length ? "ready" : "failed", all, names: action.reply.model_names }, error: "" } }
     }
     case "connected":
       // An answer that arrives after the person pressed Esc is not theirs any more.

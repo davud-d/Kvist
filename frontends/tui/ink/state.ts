@@ -478,7 +478,7 @@ function applyEffects(state: State, effects: Record<string, unknown>): State {
   const provider = asText(effects.provider)
   if (provider) info.provider = provider
   const model = asText(record(effects.models).fast)
-  if (model) info.model = model
+  if (model) info.model = asText(record(effects.model_names)[model]) || model
   const session = asText(effects.session)
   if (session) info.session = session
   const title = asText(effects.title)
@@ -604,7 +604,8 @@ function applyEvent(state: State, event: CoreEvent, now: number): State {
       const model = models.fast ?? models.default ?? Object.values(models)[0] ?? ""
       const info = {
         provider: event.provider ?? "",
-        model,
+        // The readable name: `info.model` is only ever shown, never sent back.
+        model: event.model_names?.[model] ?? model,
         role: event.role ?? state.info.role,
         session: event.session ?? "",
         kvistVersion: event.kvist_version ?? state.info.kvistVersion,

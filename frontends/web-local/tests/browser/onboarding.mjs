@@ -60,7 +60,7 @@ try {
     await paste(page, page.locator('#setup-key'), 'qa-valid-key');                       // 2
     await page.getByText('The key works. 3 models available.').waitFor();
     await page.locator('#setup-model').selectOption('gpt-5.6-luna');                  // 3
-    const model = 'gpt-5.6-luna';
+    const model = 'GPT-5.6 Luna';
     await shot(page, `first-run-ready-${viewport.width}`);
     await page.locator('#setup-start').click();                                          // 4
     await page.locator('.setup').waitFor({ state: 'detached' });
@@ -147,7 +147,7 @@ try {
     assert.equal(await page.locator('[data-credential=deepseek_api_key]').inputValue(), '');
     await page.keyboard.press('Escape'); await page.locator('#modal').waitFor({ state: 'hidden' });
     await page.locator('#model-selector').click();
-    await page.getByRole('menuitemradio', { name: /^kr\/claude-sonnet-4\.5/ }).click();
+    await page.getByRole('menuitemradio', { name: /^Claude Sonnet 4\.5/ }).click();
     await page.locator('.toast').getByText('Models updated.').waitFor({ timeout: 30000 }).catch(() => { });
     for (const value of [secret, wrong]) {
       assert(!(await kept()).includes(value), 'not in the page after a reload, the dialog or a model change');
@@ -182,7 +182,7 @@ try {
     assert.equal(await empty.locator('.starter').count(), 4);
     assert(await empty.getByText('for commands, such as changing the model.').isVisible());
     assert.equal(await page.locator('#prompt').getAttribute('placeholder'), 'Message Kvist, or type / for commands');
-    await page.locator('#model-label').getByText('kr/claude-sonnet-4.5', { exact: true }).waitFor();
+    await page.locator('#model-label').getByText('Claude Sonnet 4.5', { exact: true }).waitFor();
     await page.locator('#effort-chip .chip-value').getByText('medium', { exact: true }).waitFor();
     await shot(page, `empty-session-${viewport.width}`);
     await empty.getByRole('button', { name: 'Review my uncommitted changes' }).click();
@@ -206,14 +206,14 @@ try {
     const { context, page, errors } = await open(base);
     await sendTask(page, 'Explain this project');
     const model = page.locator('#model-selector');
-    assert.equal(await model.getAttribute('aria-label'), 'Model: kr/claude-sonnet-4.5');
+    assert.equal(await model.getAttribute('aria-label'), 'Model: Claude Sonnet 4.5');
     await model.click();
     await page.locator('.chip-menu .menu-head').getByText('DeepSeek models. Applies to this session and new ones.').waitFor();
-    await page.getByRole('menuitemradio', { name: /^gpt-5\.6-luna/ }).waitFor();
-    assert.equal(await page.getByRole('menuitemradio', { name: /^kr\/claude-sonnet-4\.5/ }).getAttribute('aria-checked'), 'true');
+    await page.getByRole('menuitemradio', { name: /^GPT-5\.6 Luna/ }).waitFor();
+    assert.equal(await page.getByRole('menuitemradio', { name: /^Claude Sonnet 4\.5/ }).getAttribute('aria-checked'), 'true');
     await shot(page, 'model-menu');
-    await page.getByRole('menuitemradio', { name: /^gpt-5\.6-luna/ }).click();
-    await page.locator('#model-label').getByText('gpt-5.6-luna', { exact: true }).waitFor({ timeout: 30000 });
+    await page.getByRole('menuitemradio', { name: /^GPT-5\.6 Luna/ }).click();
+    await page.locator('#model-label').getByText('GPT-5.6 Luna', { exact: true }).waitFor({ timeout: 30000 });
     await page.locator('.toast').getByText('Models updated.').waitFor();
     await page.locator('#model-selector.pending').waitFor({ state: 'detached' });
     await shot(page, 'model-switched');

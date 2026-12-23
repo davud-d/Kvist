@@ -166,7 +166,7 @@
       const listed = provider.options?.length
         ? provider.options.map((option) => ({ value: option.value, label: option.label || option.value, description: option.description || "", icon: option.icon || provider.model_icons?.[option.value] || "" }))
         : [...new Set([provider.defaults?.fast, provider.defaults?.smart, provider.saved_models?.fast, provider.saved_models?.smart].filter(Boolean))]
-          .map((value) => ({ value, label: value, description: "", icon: provider.model_icons?.[value] || "" }))
+          .map((value) => ({ value, label: provider.model_names?.[value] || value, description: "", icon: provider.model_icons?.[value] || "" }))
       return listed.map((model) => ({ ...model, roles: roleOf(model.value) }))
     }
 

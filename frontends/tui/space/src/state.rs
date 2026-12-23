@@ -264,6 +264,7 @@ pub struct Session {
     pub name: String,
     pub title: String,
     pub provider: String,
+    /// The model's readable name, or its id from a core that sends no name.
     pub model: String,
     pub role: String,
     pub effort: String,
@@ -543,8 +544,8 @@ impl Session {
         self.ready = true;
         self.provider = text_of(event, "provider");
         // A session starts on the fast model; each `usage` then names the model that really answered.
-        if let Some(fast) = event.get("models").and_then(|m| m.get("fast")).and_then(Value::as_str) {
-            self.model = fast.to_string();
+        if let Some(fast) = fast_model_name(event) {
+            self.model = fast;
         }
         self.role = text_of(event, "role");
         self.effort = text_of(event, "effort");
@@ -1029,7 +1030,7 @@ impl Session {
         if event["kind"] != "reasoning_status"
             && let Some(model) = event.get("model").and_then(Value::as_str).filter(|m| !m.is_empty())
         {
-            self.model = model.to_string();
+            self.model = event.get("model_name").and_then(Value::as_str).unwrap_or(model).to_string();
         }
     }
 
@@ -1059,8 +1060,8 @@ impl Session {
         if let Some(provider) = effects.get("provider").and_then(Value::as_str) {
             self.provider = provider.to_string();
         }
-        if let Some(fast) = effects.get("models").and_then(|m| m.get("fast")).and_then(Value::as_str) {
-            self.model = fast.to_string();
+        if let Some(fast) = fast_model_name(&effects) {
+            self.model = fast;
         }
         if let Some(role) = effects.get("role").and_then(Value::as_str) {
             self.role = role.to_string();
@@ -1177,6 +1178,13 @@ fn ask_of(event: &Value) -> Ask {
     }
 }
 
+/// What the fast model of a `hello` or a command's effects is called; its id from a core that sends no names.
+fn fast_model_name(said: &Value) -> Option<String> {
+    let id = said.get("models")?.get("fast")?.as_str()?;
+    let name = said.get("model_names").and_then(|names| names.get(id)).and_then(Value::as_str);
+    Some(name.unwrap_or(id).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1287,6 +1295,10 @@ mod tests {
         assert_eq!(s.model, "pro");
         feed(&mut s, &[json!({"type": "command_result", "name": "models", "ok": true, "message": "x / y", "effects": {"models": {"fast": "mini", "smart": "max"}}})]);
         assert_eq!(s.model, "mini");
+        feed(&mut s, &[json!({"type": "hello", "models": {"fast": "gpt-6-sol"}, "model_names": {"gpt-6-sol": "GPT-6 Sol"}})]);
+        assert_eq!(s.model, "GPT-6 Sol");
+        feed(&mut s, &[json!({"type": "usage", "input_tokens": 1, "output_tokens": 1, "model": "gpt-6-astra", "model_name": "GPT-6 Astra"})]);
+        assert_eq!(s.model, "GPT-6 Astra");
     }
 
     #[test]

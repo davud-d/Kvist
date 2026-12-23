@@ -119,6 +119,13 @@ const DEMO_SECONDS: u64 = 4;
 const DEMO_WORK_SECONDS: u64 = 10;
 
 /// How long `--demo` stays in a state before it goes on to the next.
+/// What the fast model of a `hello` or a command's effects is called; its id from a core that sends no names.
+fn fast_model_name(said: &Value) -> Option<String> {
+    let id = said.get("models")?.get("fast")?.as_str()?;
+    let name = said.get("model_names").and_then(|names| names.get(id)).and_then(Value::as_str);
+    Some(name.unwrap_or(id).to_string())
+}
+
 fn demo_seconds(state: OrbState) -> u64 {
     if state == OrbState::Working { DEMO_WORK_SECONDS } else { DEMO_SECONDS }
 }
@@ -713,8 +720,8 @@ impl Voice {
             "hello" => {
                 self.core_ready = true;
                 self.provider = text("provider").to_string();
-                if let Some(model) = event.pointer("/models/fast").and_then(Value::as_str) {
-                    self.model = model.to_string();
+                if let Some(model) = fast_model_name(event) {
+                    self.model = model;
                 }
                 // A launch opens its own session, as the other interfaces do: the last one's
                 // context would otherwise be answered from. The person can come back to it from the menu.
@@ -751,7 +758,8 @@ impl Voice {
             "command_result" => self.on_command_result(event, now),
             "usage" => {
                 if !text("model").is_empty() {
-                    self.model = text("model").to_string();
+                    let name = text("model_name");
+                    self.model = if name.is_empty() { text("model") } else { name }.to_string();
                 }
                 let (used, limit) = (event.get("context_tokens").and_then(Value::as_f64), event.get("context_limit").and_then(Value::as_f64));
                 if let (Some(used), Some(limit)) = (used, limit)
@@ -962,8 +970,8 @@ impl Voice {
         if let Some(provider) = effect("provider").and_then(Value::as_str) {
             self.provider = provider.to_string();
         }
-        if let Some(model) = effect("models").and_then(|m| m.get("fast")).and_then(Value::as_str) {
-            self.model = model.to_string();
+        if let Some(model) = event.get("effects").and_then(fast_model_name) {
+            self.model = model;
         }
         let moved = effect("changed").and_then(Value::as_bool) == Some(true) || (ok && name == "new");
         if moved && matches!(name, "new" | "session") {
@@ -3337,6 +3345,8 @@ mod tests {
         assert_eq!(voice.turn, Turn::Working);
         voice.on_core(&json!({"type": "usage", "model": "pro", "context_tokens": 25_000, "context_limit": 100_000}), now);
         assert_eq!(voice.model, "pro");
+        voice.on_core(&json!({"type": "usage", "model": "gpt-6-sol", "model_name": "GPT-6 Sol", "context_tokens": 25_000, "context_limit": 100_000}), now);
+        assert_eq!(voice.model, "GPT-6 Sol");
         assert_eq!(voice.context, Some(0.25));
         voice.on_core(&json!({"type": "turn_end"}), now);
         assert_eq!(voice.turn, Turn::Idle);

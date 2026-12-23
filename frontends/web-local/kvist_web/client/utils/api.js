@@ -26,9 +26,16 @@ function post(resource, body = {}) {
         body: JSON.stringify(body),
     }).then(decode);
 }
-// A catalog reply as the pickers want it: {value, label} per model.
+// A catalog reply as the pickers want it: {value, label, description} per model. A server with an older Kvist
+// sends no names; the id is shown then.
 function catalogEntries(reply) {
-    return { ...reply, models: reply.models.map(value => ({ value, label: value })) };
+    const names = reply.models.map(value => reply.model_names?.[value] || value);
+    return { ...reply, models: reply.models.map((value, index) => {
+        const name = names[index];
+        // A plain <select> has no room for a description: two models that read alike differ by their ids.
+        const shared = names.indexOf(name) !== names.lastIndexOf(name);
+        return { value, label: shared ? `${name} (${value})` : name, description: name === value ? '' : value };
+    }) };
 }
 function ref(selection) {
     return { server_id: selection.serverId, workspace: selection.workspace, session: selection.session };

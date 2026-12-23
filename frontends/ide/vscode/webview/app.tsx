@@ -178,7 +178,7 @@ export function App() {
           setSetupError("")
           return setNeedsSetup(null)
         case "modelList":
-          return setModelList({ provider: message.provider, busy: false, options: message.models, error: message.ok ? message.error ?? "" : message.error || "Could not load models." })
+          return setModelList({ provider: message.provider, busy: false, options: message.models, names: message.modelNames, error: message.ok ? message.error ?? "" : message.error || "Could not load models." })
       }
     }
     const stop = onMessage(handle)
