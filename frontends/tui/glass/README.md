@@ -113,6 +113,14 @@ the mouse.
 | | double / triple click | pour over a word / a line and copy it |
 | Esc | click elsewhere | let the water drain (while a pool is on the glass, Esc drains it first) |
 | Ctrl+C | | empty the input; on an empty one a second press quits |
+| `/btw <question>` + Enter | | ask how the work goes, during a turn or after it |
+| `c`, Esc in the `/btw` panel | wheel over it | copy the answer, close the panel; ↑ / ↓ and PageUp / PageDown scroll it |
+
+`/btw <question>` asks beside the work: the turn goes on, nothing is queued and
+nothing is added to the conversation. The answer streams into a glass panel in
+the input's place, at most about three fifths of the window. Esc closes it and
+stops an unfinished answer, never the turn. An approval or a question of the
+running turn opens over it, and the panel is still there once it is answered.
 
 Selecting text is pouring water on the glass. The left button lets a drop fall
 where it is pressed; dragging pours, and the water runs along the text after

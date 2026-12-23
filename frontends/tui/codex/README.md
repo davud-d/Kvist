@@ -78,6 +78,14 @@ turn, Ctrl+T opens the transcript, Ctrl+C twice quits, `?` shows the shortcuts. 
 confirmation `y`, `a` and `n` answer at once. Full screen: the wheel, PgUp/PgDn,
 Ctrl+Home/Ctrl+End and End scroll.
 
+`/btw <question>` asks how the work goes, during a turn or after it: nothing is queued
+or added to the conversation, and the answer streams into a panel in the input's place,
+at most about three fifths of the screen. In it `c` copies the whole answer (with
+Space's `clipboard.rs`), ↑/↓, PgUp/PgDn and, in full screen, the wheel over it scroll,
+and Esc or Ctrl+C closes it, stopping an unfinished answer and never the turn. An
+approval or a question of the running turn opens over it, and the panel is back once
+it is answered.
+
 ## Tests
 
 ```bash

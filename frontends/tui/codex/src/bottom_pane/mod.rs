@@ -18,6 +18,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::time::Duration;
 
+mod aside_view;
 mod bottom_pane_view;
 mod chat_composer;
 mod chat_composer_history;
@@ -69,6 +70,9 @@ pub(crate) struct BottomPane {
     /// Queued user messages to show above the composer while a turn is running.
     queued_user_messages: QueuedUserMessages,
     context_window_percent: Option<i64>,
+
+    /// The `/btw` panel: shown in the composer's place, under any view of the stack.
+    pub(crate) aside: aside_view::AsideView,
 }
 
 pub(crate) struct BottomPaneParams {
@@ -93,7 +97,9 @@ impl BottomPane {
             params.disable_paste_burst,
         );
         composer.set_scrolls_in_place(params.scrolls_in_place);
+        let aside = aside_view::AsideView::new(params.app_event_tx.clone(), params.frame_requester.clone());
         Self {
+            aside,
             composer,
             view_stack: Vec::new(),
             app_event_tx: params.app_event_tx,
@@ -139,6 +145,11 @@ impl BottomPane {
             }
             self.request_redraw();
             InputResult::None
+        } else if self.aside.is_open() {
+            // Its keys stop here: Esc closes the panel, not the turn.
+            self.aside.handle_key_event(key_event);
+            self.sync_interrupt_hint();
+            InputResult::None
         } else {
             // If a task is running and a status line is visible, allow Esc to
             // send an interrupt even while the composer has focus.
@@ -175,6 +186,10 @@ impl BottomPane {
                 self.show_ctrl_c_quit_hint();
             }
             event
+        } else if self.aside.is_open() {
+            self.aside.close();
+            self.sync_interrupt_hint();
+            CancellationEvent::Handled
         } else if self.composer_is_empty() {
             CancellationEvent::NotHandled
         } else {
@@ -194,7 +209,7 @@ impl BottomPane {
             if needs_redraw {
                 self.request_redraw();
             }
-        } else {
+        } else if !self.aside.is_open() {
             let needs_redraw = self.composer.handle_paste(pasted);
             if needs_redraw {
                 self.request_redraw();
@@ -248,9 +263,7 @@ impl BottomPane {
                     self.frame_requester.clone(),
                 ));
             }
-            if let Some(status) = self.status.as_mut() {
-                status.set_interrupt_hint_visible(true);
-            }
+            self.sync_interrupt_hint();
             self.request_redraw();
         } else {
             // Hide the status indicator when a task completes, but keep other modal views.
@@ -265,11 +278,36 @@ impl BottomPane {
         }
     }
 
-    pub(crate) fn set_interrupt_hint_visible(&mut self, visible: bool) {
+    /// "esc to interrupt" is not offered while Esc closes the `/btw` panel.
+    pub(crate) fn sync_interrupt_hint(&mut self) {
+        let visible = !self.aside.is_open();
         if let Some(status) = self.status.as_mut() {
             status.set_interrupt_hint_visible(visible);
             self.request_redraw();
         }
+    }
+
+    /// `/btw <question>`.
+    pub(crate) fn ask_aside(&mut self, question: &str) {
+        self.aside.ask(question);
+        self.sync_interrupt_hint();
+    }
+
+    /// See `AsideView::take`.
+    pub(crate) fn take_aside_event(&mut self, event: &serde_json::Value) -> Option<Option<String>> {
+        let notice = self.aside.take(event)?;
+        self.sync_interrupt_hint();
+        Some(notice)
+    }
+
+    /// The panel has the keyboard: it is open and no view stands over it.
+    pub(crate) fn aside_has_keys(&self) -> bool {
+        self.view_stack.is_empty() && self.aside.is_open()
+    }
+
+    pub(crate) fn fill_composer(&mut self, text: &str) {
+        self.composer.fill(text);
+        self.request_redraw();
     }
 
     pub(crate) fn set_context_window_percent(&mut self, percent: Option<i64>) {
@@ -308,7 +346,7 @@ impl BottomPane {
     /// Nothing covers the input: no dialog and no command popup, as Codex
     /// wants before it shows its pet.
     pub(crate) fn no_modal_or_popup_active(&self) -> bool {
-        self.active_view().is_none() && !self.composer.popup_active()
+        self.active_view().is_none() && !self.aside.is_open() && !self.composer.popup_active()
     }
 
     /// The commands offered after `/`.
@@ -390,7 +428,8 @@ impl BottomPane {
             }
             let mut flex2 = FlexRenderable::new();
             flex2.push(1, RenderableItem::Owned(flex.into()));
-            flex2.push(0, RenderableItem::Borrowed(&self.composer));
+            let input: &dyn Renderable = if self.aside.is_open() { &self.aside } else { &self.composer };
+            flex2.push(0, RenderableItem::Borrowed(input));
             RenderableItem::Owned(Box::new(flex2))
         }
     }

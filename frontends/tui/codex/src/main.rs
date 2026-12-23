@@ -9,8 +9,14 @@ mod app;
 mod app_event;
 mod app_event_sender;
 mod bottom_pane;
+// Glass's `/btw`: what its panel shows and which events are its own.
+#[path = "../../glass/src/btw.rs"]
+mod btw;
 mod calls;
 mod chat;
+// Space's clipboard, used as it is.
+#[path = "../../space/src/clipboard.rs"]
+mod clipboard;
 mod color;
 mod core;
 mod custom_terminal;
@@ -37,6 +43,7 @@ mod status_indicator_widget;
 mod streaming;
 mod strings;
 mod style;
+mod term;
 mod terminal_palette;
 mod text_formatting;
 mod tui;

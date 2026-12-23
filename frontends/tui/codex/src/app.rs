@@ -284,7 +284,13 @@ impl App {
             TuiEvent::Key(key_event) => self.handle_key_event(tui, key_event),
             // Many terminals turn newlines into \r when pasting.
             TuiEvent::Paste(pasted) => self.chat.handle_paste(pasted.replace('\r', "\n")),
-            TuiEvent::Mouse(mouse) if self.mode == Mode::Full => self.conversation.handle_mouse_event(tui, mouse),
+            TuiEvent::Mouse(mouse) if self.mode == Mode::Full => {
+                if self.chat.bottom_pane().aside.wheel(mouse) {
+                    tui.frame_requester().schedule_frame();
+                } else {
+                    self.conversation.handle_mouse_event(tui, mouse);
+                }
+            }
             TuiEvent::Mouse(_) => {}
             TuiEvent::Draw => self.draw(tui)?,
         }
@@ -311,10 +317,12 @@ impl App {
             tui.frame_requester().schedule_frame();
             return;
         }
-        if self.mode == Mode::Full && self.conversation.handle_key_event(tui, key_event) {
+        // The `/btw` panel's arrows and pages are its own.
+        let conversation_keys = self.mode == Mode::Full && !self.chat.bottom_pane().aside_has_keys();
+        if conversation_keys && self.conversation.handle_key_event(tui, key_event) {
             return;
         }
-        if self.mode == Mode::Full && key_event.code == KeyCode::End && self.conversation.scrolled_back().is_some() {
+        if conversation_keys && key_event.code == KeyCode::End && self.conversation.scrolled_back().is_some() {
             self.conversation.scroll_to_end();
             tui.frame_requester().schedule_frame();
             return;
@@ -390,6 +398,8 @@ impl App {
             tui.frame_requester().schedule_frame();
             return Ok(());
         }
+        let rows = tui.terminal.size()?.height;
+        self.chat.bottom_pane().aside.set_screen_rows(rows);
         match self.mode {
             Mode::Inline => self.draw_inline(tui),
             Mode::Full => self.draw_full(tui),

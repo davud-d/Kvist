@@ -53,6 +53,8 @@ pub struct Shape {
     pub diff: bool,
     /// Rows the attached pictures add to the top of the input card.
     pub attach_rows: u16,
+    /// Rows of the `/btw` panel, which takes the input's place at the bottom; 0 without one.
+    pub aside_rows: u16,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -102,10 +104,13 @@ pub fn compute(grid: &Grid, shape: &Shape) -> Layout {
         }
     };
 
-    let input_h = shape.input_lines.clamp(1, crate::view::INPUT_ROWS as u16) + 2 + shape.attach_rows;
+    let (input_h, input_at_bottom) = match shape.aside_rows {
+        0 => (shape.input_lines.clamp(1, crate::view::INPUT_ROWS as u16) + 2 + shape.attach_rows, shape.input_at_bottom),
+        panel => (panel.min(status_row.saturating_sub(1 + TOP)), 1.0),
+    };
     let bottom_y = status_row.saturating_sub(1 + input_h) as f32;
     let middle_y = (rows / 2).saturating_sub(input_h / 2 + 1) as f32;
-    let input_y = (middle_y + (bottom_y - middle_y) * shape.input_at_bottom.clamp(0.0, 1.0)).round() as u16;
+    let input_y = (middle_y + (bottom_y - middle_y) * input_at_bottom.clamp(0.0, 1.0)).round() as u16;
     let input = Rect::new(center_x, input_y, center_w, input_h);
     let transcript = Rect::new(center_x, TOP, center_w, input_y.saturating_sub(TOP + 1));
 
@@ -204,7 +209,7 @@ mod tests {
     }
 
     fn shape(at_bottom: f32) -> Shape {
-        Shape { left_rows: 5, browser: Some(BROWSER_ASPECT), input_lines: 1, input_at_bottom: at_bottom, diff: false, attach_rows: 0 }
+        Shape { left_rows: 5, browser: Some(BROWSER_ASPECT), input_lines: 1, input_at_bottom: at_bottom, diff: false, attach_rows: 0, aside_rows: 0 }
     }
 
     #[test]

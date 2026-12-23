@@ -251,11 +251,19 @@ because the console's backgrounds are the 8 dark colours only.
 | Enter while Kvist works | the message reaches her at the next step of the same turn; after Esc it goes right away. One with pictures, `!` or `/command` waits for the turn's end |
 | ↑ in the empty input | takes the waiting messages back to edit |
 | ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |
+| `/btw <question>` | ask how the work goes, during a turn or after it (below) |
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |
 | Ctrl+N | new session |
 | Ctrl+T | fold or unfold the task list |
 | `/tui` | another interface |
+
+`/btw <question>` asks beside the work: the turn goes on, nothing is queued and
+nothing is added to the conversation. The answer streams into a panel in the
+input's place, at most about three fifths of the screen; ↑↓, PgUp / PgDn and the
+wheel over it scroll a longer one, `c` copies all of it, Esc closes it (an
+unfinished answer is stopped, the turn is not). An approval or a question of the
+running turn opens over it, and the panel is back once it is answered.
 
 Dialogs: ↑↓ or ←→ and Enter, `y` / `a` (always) / `n` for approvals, digits for
 choices, Esc to cancel. The footer names no keys: Enter, new lines and quitting

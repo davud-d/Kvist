@@ -13,6 +13,7 @@ use ratatui::layout::{Position, Rect};
 use serde_json::{Value, json};
 
 use crate::attach::{self, Attachment};
+use crate::btw::Btw;
 use crate::chat::Row;
 use crate::clipboard;
 use crate::core::{self, Core, History, Message};
@@ -186,6 +187,10 @@ pub struct App {
     mentions: Vec<String>,
     paths: crate::mentions::Paths,
     pub viewer: Option<Viewer>,
+    /// The question asked beside the work (`/btw`) and its panel.
+    pub btw: Btw,
+    /// Where that panel was last drawn, so the wheel over it scrolls it.
+    pub btw_area: Option<Rect>,
     /// The helpers' picker, and with it a helper's session when one is open.
     pub helpers: Option<Helpers>,
     /// The last stop asked for.
@@ -221,6 +226,9 @@ pub struct App {
     title_sent: String,
     quit: bool,
     exit_code: u8,
+    /// Everything sent to the core, for tests that have no core to receive it.
+    #[cfg(test)]
+    sent: Vec<Value>,
 }
 
 impl App {
@@ -267,6 +275,8 @@ impl App {
             mentions: Vec::new(),
             paths: Default::default(),
             viewer: None,
+            btw: Btw::default(),
+            btw_area: None,
             helpers: None,
             stop_at: None,
             reading: false,
@@ -289,6 +299,8 @@ impl App {
             title_sent: term::PRODUCT.to_string(),
             quit: false,
             exit_code: 0,
+            #[cfg(test)]
+            sent: Vec::new(),
         }
     }
 
@@ -351,6 +363,8 @@ impl App {
     }
 
     pub(crate) fn send(&mut self, message: &Value, now: Instant) {
+        #[cfg(test)]
+        self.sent.push(message.clone());
         let Some(core) = self.core.as_mut() else {
             self.notify(strings().core_gone.to_string(), now);
             return;
@@ -420,6 +434,7 @@ impl App {
             self.session.busy = false;
             self.session.finish_streams(now);
             self.session.abandon_compaction(strings().core_gone);
+            self.btw.abandon(strings().core_gone);
             let text = format!("{}: {why} ({log})", strings().core_gone);
             self.session.items.push(Item::Note { text: text.clone(), tone: crate::state::Tone::Error });
             self.session.revision += 1;
@@ -430,9 +445,20 @@ impl App {
 
     fn on_core(&mut self, event: &Value, now: Instant) {
         let russian = strings().russian;
+        // A side question is not the session's: its events and its result change nothing but its panel.
+        if let Some(taken) = self.btw.take(event, russian) {
+            if let Some(stop) = taken.send {
+                self.send(&stop, now);
+            }
+            if let Some(notice) = taken.notice {
+                self.toast(notice, true, now);
+            }
+            return;
+        }
         for effect in self.session.apply(event, now, russian) {
             match effect {
                 Effect::Switched(name) => {
+                    self.close_btw(now);
                     self.helpers = None;
                     // The text a compaction left belongs to the session it was asked in.
                     if self.viewer.as_ref().is_some_and(|viewer| viewer.paging.is_some()) {
@@ -562,7 +588,8 @@ impl App {
         if self.text_dialog() {
             return self.answer.insert(text);
         }
-        if self.session.asks.front().is_some() || self.core_error.is_some() && !self.session.ready || self.session.closed.is_some() {
+        // The `/btw` panel stands where the input is: nothing is written behind it.
+        if self.session.asks.front().is_some() || self.core_error.is_some() && !self.session.ready || self.session.closed.is_some() || self.btw.panel().is_some() {
             return;
         }
         // A helper's session takes no typing; over the picker a paste gives the input back.
@@ -855,6 +882,9 @@ impl App {
             self.dialog_scroll = if up { self.dialog_scroll.saturating_sub(WHEEL_ROWS) } else { self.dialog_scroll + WHEEL_ROWS };
             return;
         }
+        if self.btw_area.is_some_and(|a| a.contains(Position { x, y })) {
+            return self.scroll_btw(if up { -(WHEEL_ROWS as isize) } else { WHEEL_ROWS as isize });
+        }
         if self.context.is_none() && self.session.asks.is_empty() && self.sidebar_scroll.wheel(x, y, up) {
             return;
         }
@@ -994,6 +1024,9 @@ impl App {
         }
         if self.session.asks.front().is_some() {
             return self.dialog_key(key, now);
+        }
+        if self.btw.panel().is_some() {
+            return self.btw_key(key, now);
         }
         if self.helpers.is_some() {
             return self.helpers_key(key, now);
@@ -1197,6 +1230,9 @@ impl App {
         if self.session.asks.front().is_some() {
             return self.answer_front(false, now);
         }
+        if self.btw.panel().is_some() {
+            return self.close_btw(now);
+        }
         if self.helpers.is_some() {
             return self.leave_helpers();
         }
@@ -1270,6 +1306,40 @@ impl App {
             KeyCode::Home => viewer.scroll = 0,
             KeyCode::End => viewer.scroll = usize::MAX / 2,
             _ => {}
+        }
+    }
+
+    /// Keys while the `/btw` panel is in the input's place. None of them reaches the running turn.
+    fn btw_key(&mut self, key: KeyEvent, now: Instant) {
+        let modified = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Esc => self.close_btw(now),
+            // The same key on the Russian layout types a Cyrillic letter.
+            KeyCode::Char('c' | 'с') if !modified => {
+                let answer = self.btw.panel().map(|panel| panel.answer.clone()).unwrap_or_default();
+                self.copy_text(&answer, now);
+            }
+            KeyCode::Up => self.scroll_btw(-1),
+            KeyCode::Down => self.scroll_btw(1),
+            KeyCode::PageUp => self.scroll_btw(-10),
+            KeyCode::PageDown => self.scroll_btw(10),
+            _ => {}
+        }
+    }
+
+    /// The drawing keeps the line inside the answer.
+    fn scroll_btw(&mut self, rows: isize) {
+        if let Some(panel) = self.btw.panel_mut() {
+            panel.scroll = panel.scroll.saturating_add_signed(rows);
+        }
+    }
+
+    fn close_btw(&mut self, now: Instant) {
+        // One Esc stops a turn: the second of a quick double press must not reach past the panel to it.
+        self.stop_at = Some(now);
+        self.btw_area = None;
+        if let Some(stop) = self.btw.close() {
+            self.send(&stop, now);
         }
     }
 
@@ -1364,6 +1434,10 @@ impl App {
 
     fn submit(&mut self, now: Instant) {
         let Some(text) = self.input.message() else { return };
+        // A bare `/btw` waits for its question.
+        if text.trim() == "/btw" && self.session.serves("btw") {
+            return self.input.set("/btw ");
+        }
         self.input.take();
         self.input.remember(&text);
         if let Some(core) = &self.core {
@@ -1373,6 +1447,18 @@ impl App {
         if let Some(command) = text.strip_prefix('/') {
             let mut words = command.split_whitespace();
             let name = slash::canonical(words.next().unwrap_or(""));
+            // Asked beside the work: sent at once whatever runs, with the question as one piece.
+            if name == "btw" && self.session.serves("btw") {
+                let question = command.split_once(char::is_whitespace).map_or("", |(_, rest)| rest.trim());
+                for message in self.btw.ask(question) {
+                    self.send(&message, now);
+                }
+                // Nothing will answer a question asked of a core that has stopped.
+                if self.core_error.is_some() {
+                    self.btw.abandon(strings().core_gone);
+                }
+                return;
+            }
             let args: Vec<String> = words.map(str::to_string).collect();
             // `council`, `best-of`, `/website` and the plugins are turns: their line goes as a request,
             // which shows it as asked.
@@ -2717,6 +2803,124 @@ mod tests {
         assert_eq!(app.menu().first().map(|c| c.name.as_str()), Some("/new"));
         app.on_key(key(KeyCode::Up), Instant::now());
         assert_eq!(app.chosen(), app.menu().len() - 1, "up from the first row goes round to the last");
+    }
+
+    /// A turn is running, the core serves `/btw` and the backdrop is off.
+    fn working_app() -> App {
+        let mut app = App::new(Palette::new(crate::palette::Depth::True), Instant::now());
+        app.winter.set_mode_at(crate::winter::Mode::Off, Some(Instant::now() - Duration::from_secs(1)));
+        app.on_core(&json!({"type": "hello", "session": "s", "commands": ["new", "role", "btw"]}), Instant::now());
+        app.on_core(&json!({"type": "user", "text": "fix the parser"}), Instant::now());
+        app
+    }
+
+    fn ask(app: &mut App, question: &str) {
+        app.input.set(&format!("/btw {question}"));
+        app.on_key(key(KeyCode::Enter), Instant::now());
+    }
+
+    fn btw(app: &mut App, id: &str, state: &str, text: &str) {
+        app.on_core(&json!({"type": "btw", "btw_id": id, "question": "q", "state": state, "text": text}), Instant::now());
+    }
+
+    /// The frame as text, a line a row, the stars taken out.
+    fn frame(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        app.field = Field::new(1);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_string();
+        (0..height).map(row).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn a_question_during_a_turn_opens_a_panel_and_leaves_the_turn_alone() {
+        let mut app = working_app();
+        ask(&mut app, "how is it going");
+        assert_eq!(app.sent, [json!({"type": "command", "name": "btw", "args": ["how is it going"]})]);
+        assert!(app.input.is_empty() && app.queued.is_empty() && app.session.busy);
+        assert_eq!(app.session.items.len(), 1, "nothing is added to the conversation");
+        let asking = frame(&mut app, 80, 24);
+        assert!(asking.contains("/btw how is it going") && asking.contains(strings().thinking), "{asking}");
+        assert!(!asking.contains(strings().placeholder_busy), "the panel is in the input's place: {asking}");
+        assert!(!asking.contains(strings().stop_hint), "Esc closes the panel now");
+
+        btw(&mut app, "a", "started", "");
+        btw(&mut app, "a", "delta", "I am reading **the parser**");
+        app.on_core(&json!({"type": "usage", "kind": "btw", "side": true, "model": "", "context_tokens": 500, "context_limit": 1000}), Instant::now());
+        app.on_core(&json!({"type": "command_result", "name": "btw", "ok": true, "message": "I am reading", "effects": {"btw_id": "a"}}), Instant::now());
+        let shown = frame(&mut app, 80, 24);
+        println!("{shown}");
+        assert!(shown.contains("I am reading the parser") && shown.contains(strings().btw_keys), "{shown}");
+        assert!(app.live_toasts(Instant::now()).iter().all(|toast| !toast.text.contains("I am reading")), "no notice repeats it");
+        assert_eq!(app.session.context, (500, 1000), "the core's figure for the conversation");
+    }
+
+    #[test]
+    fn esc_closes_the_panel_stops_the_answer_and_not_the_turn() {
+        let mut app = working_app();
+        ask(&mut app, "status");
+        btw(&mut app, "a", "started", "");
+        app.on_key(key(KeyCode::Esc), Instant::now());
+        app.on_key(key(KeyCode::Esc), Instant::now());
+        assert!(app.btw.panel().is_none() && app.session.busy);
+        assert_eq!(app.sent.last(), Some(&json!({"type": "btw_stop", "btw_id": "a"})));
+        assert_eq!(app.sent.len(), 2, "neither press reaches the turn");
+    }
+
+    #[test]
+    fn a_dialog_of_the_turn_comes_before_the_panel_and_the_panel_after_it() {
+        let mut app = working_app();
+        ask(&mut app, "status");
+        app.on_core(&json!({"type": "input_request", "request_id": "r", "kind": "confirm", "title": "Run it?", "body": "rm x"}), Instant::now());
+        app.prepare_dialog();
+        let asked = frame(&mut app, 80, 24);
+        assert!(asked.contains("Run it?") && !asked.contains("/btw status"), "{asked}");
+        app.on_key(key(KeyCode::Char('y')), Instant::now());
+        assert_eq!(app.sent.last(), Some(&json!({"request_id": "r", "approved": true, "remember": false})));
+        assert!(frame(&mut app, 80, 24).contains("/btw status"));
+    }
+
+    #[test]
+    fn a_long_answer_scrolls_inside_a_panel_of_three_fifths_of_the_screen() {
+        let mut app = working_app();
+        ask(&mut app, "status");
+        btw(&mut app, "a", "started", "");
+        let answer: String = (1..=40).map(|n| format!("- line {n}\n")).collect();
+        btw(&mut app, "a", "done", &answer);
+        let top = frame(&mut app, 80, 20);
+        let panel = app.btw_area.expect("the panel is drawn");
+        assert_eq!(panel.height, 12);
+        assert!(top.contains("line 1") && !top.contains("line 40") && top.contains(strings().btw_scroll), "{top}");
+        app.on_key(key(KeyCode::PageDown), Instant::now());
+        app.wheel(panel.x + 4, panel.y + 4, false);
+        app.on_key(key(KeyCode::Down), Instant::now());
+        let lower = frame(&mut app, 80, 20);
+        assert!(lower.contains("line 15") && !lower.contains("line 1 "), "{lower}");
+        for _ in 0..9 {
+            app.on_key(key(KeyCode::PageDown), Instant::now());
+        }
+        assert!(frame(&mut app, 80, 20).contains("line 40"), "the end is the last row");
+        for (width, height) in [(120, 8), (40, 6), (16, 4), (8, 2)] {
+            frame(&mut app, width, height);
+        }
+    }
+
+    #[test]
+    fn a_bare_btw_waits_for_its_question_and_a_failure_before_an_answer_is_a_notice() {
+        let mut app = working_app();
+        app.input.set("/bt");
+        assert_eq!(app.menu().first().map(|c| c.name.as_str()), Some("/btw"));
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert_eq!(app.input.text, "/btw ");
+        app.on_key(key(KeyCode::Enter), Instant::now());
+        assert!(app.input.text == "/btw " && app.sent.is_empty() && app.btw.panel().is_none());
+
+        ask(&mut app, "status");
+        app.reading = true;
+        app.on_core(&json!({"type": "command_result", "name": "btw", "ok": false, "message": "Not installed. / Не установлена.", "effects": {}}), Instant::now());
+        assert!(app.btw.panel().is_none() && app.reading && app.session.busy, "nothing else is touched");
+        assert!(app.live_toasts(Instant::now()).iter().any(|toast| toast.text == crate::core::localized("Not installed. / Не установлена.", strings().russian)));
     }
 
     #[test]

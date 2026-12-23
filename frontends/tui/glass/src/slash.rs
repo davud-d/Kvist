@@ -25,7 +25,7 @@ const fn command(name: &'static str, en: &'static str, ru: &'static str) -> Comm
     Command { name, en, ru, needs_argument: false }
 }
 
-pub const COMMANDS: [Command; 45] = [
+pub const COMMANDS: [Command; 46] = [
     command("help", "Show the commands", "Показать команды"),
     command("new", "Start a new session (the current one is kept)", "Начать новую сессию (текущая сохранится)"),
     command("session", "Pick a session, or /session <name> to switch", "Выбрать сессию или /session <имя>"),
@@ -49,6 +49,10 @@ pub const COMMANDS: [Command; 45] = [
     Command {
         needs_argument: true,
         ..command("council", "Four angles on one question: /council <question>", "Четыре стороны одного вопроса: /council <вопрос>")
+    },
+    Command {
+        needs_argument: true,
+        ..command("btw", "Ask how the work goes without stopping it: /btw <question>", "Спросить о ходе работы, не останавливая: /btw <вопрос>")
     },
     command("context", "Context size of the model and how much is used", "Размер контекста и сколько занято"),
     command("memory", "What Kvist remembers: inspect, why, forget, pause", "Что помнит Kvist: inspect, why, forget, pause"),

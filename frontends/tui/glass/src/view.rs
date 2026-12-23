@@ -10,6 +10,7 @@ use ratatui::style::{Color, Modifier, Style};
 use crate::anim::Ease;
 use crate::calls::{self, Fold};
 use crate::app::{App, Modal, Pane, Phase};
+use crate::btw;
 use crate::dialog::{Answer, Ask, Body};
 use crate::diff;
 use crate::layout::{self, BROWSER_ASPECT, MARGIN_X};
@@ -146,7 +147,10 @@ pub fn draw(app: &App, buf: &mut Buffer, now: Instant) -> Drawn {
         Some(_) => draw_pane(&mut p, app, ms, &mut drawn),
         None => draw_transcript(&mut p, app, now, ms, &mut drawn),
     };
-    draw_input(&mut p, app, now, &mut drawn);
+    match &app.aside {
+        Some(text) => draw_aside(&mut p, app, text, &mut drawn),
+        None => draw_input(&mut p, app, now, &mut drawn),
+    }
     draw_strip(&mut p, app, now, &mut drawn);
     draw_menu(&mut p, app, now, &mut drawn);
     draw_hints(&mut p, app);
@@ -915,6 +919,71 @@ fn draw_pane(p: &mut Painter, app: &App, ms: u128, drawn: &mut Drawn) -> Option<
     Some(card)
 }
 
+/// The `/btw` panel's text, wrapped for its card: the question (three rows at most) and the answer.
+pub struct AsideText {
+    pub question: Vec<Line>,
+    pub answer: Vec<Line>,
+}
+
+/// The card's rows that hold neither: its padding, the two gaps and the keys.
+const ASIDE_FRAME: u16 = 5;
+
+pub fn aside_text(panel: &btw::Panel, card_width: u16, ms: u128) -> AsideText {
+    let s = strings();
+    let width = card_width.saturating_sub(6).max(12) as usize;
+    let mut question = text::wrap(&vec![span("/btw ", FOG), span(panel.question.as_str(), MIST)], width);
+    if question.len() > 3 {
+        question.truncate(3);
+        question[2] = vec![span("…", MIST)];
+    }
+    let width = width - 2;
+    let mut answer = if panel.answer.is_empty() { Vec::new() } else { markdown::render_with_math(&panel.answer, width, None).0 };
+    match &panel.phase {
+        btw::Phase::Answering if answer.is_empty() => answer.push(vec![span(theme::spinner(ms), MOON), span(format!(" {}…", s.thinking), MIST)]),
+        btw::Phase::Failed(why) => answer.extend(text::wrap(&vec![span(why.as_str(), ROSEHIP)], width)),
+        btw::Phase::Stopped => answer.push(vec![span(s.state_stopped, DUSK)]),
+        btw::Phase::Answering | btw::Phase::Done => {}
+    }
+    AsideText { question, answer }
+}
+
+/// The panel's rows for its text, at most about three fifths of a window `rows` tall.
+pub fn aside_height(text: &AsideText, rows: u16) -> u16 {
+    let fixed = text.question.len() as u16 + ASIDE_FRAME;
+    let most = (rows * 3 / 5).max(fixed + 1);
+    fixed + text.answer.len().clamp(1, usize::from(most - fixed)) as u16
+}
+
+/// The answer's rows a card this tall shows.
+pub fn aside_rows(text: &AsideText, card: Rect) -> usize {
+    usize::from(card.height.saturating_sub(text.question.len() as u16 + ASIDE_FRAME))
+}
+
+/// The `/btw` panel in the input's place: the question, the answer and the keys.
+fn draw_aside(p: &mut Painter, app: &App, text: &AsideText, drawn: &mut Drawn) {
+    let Some(panel) = app.btw.panel() else { return };
+    let card = app.layout.input;
+    let x = card.x as i32 + 3;
+    let mut y = card.y as i32 + 1;
+    for line in &text.question {
+        p.line(x, y, line);
+        y += 1;
+    }
+    y += 1;
+    let rows = aside_rows(text, card);
+    for line in text.answer.iter().skip(panel.scroll).take(rows) {
+        p.line(x + 2, y, line);
+        y += 1;
+    }
+    let s = strings();
+    let mut keys = vec![span("c", MIST), span(format!(" {}", s.btw_copy), DUSK), span("    esc", MIST), span(format!(" {}", s.btw_close), DUSK)];
+    if text.answer.len() > rows {
+        keys.extend([span("    ↑↓", MIST), span(format!(" {}", s.btw_scroll), DUSK)]);
+    }
+    p.line(x, card.bottom() as i32 - 2, &keys);
+    drawn.hits.push((card, Hit::Input));
+}
+
 /// The most rows the input shows at once; longer text scrolls inside it.
 pub const INPUT_ROWS: usize = 8;
 
@@ -1189,7 +1258,7 @@ fn draw_banner(p: &mut Painter, app: &App, card: Rect, notice: &str, kind: Banne
 }
 
 fn draw_hints(p: &mut Painter, app: &App) {
-    if app.modal.is_some() || app.input_locked() {
+    if app.modal.is_some() || app.input_locked() || app.aside.is_some() {
         return;
     }
     let s = strings();

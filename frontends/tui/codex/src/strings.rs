@@ -107,6 +107,12 @@ pub struct Strings {
     pub frontend_voice: &'static str,
     pub frontend_classic: &'static str,
     pub frontend_needs_launcher: &'static str,
+    // The `/btw` panel.
+    pub btw_copy: &'static str,
+    pub btw_copied: &'static str,
+    pub btw_close: &'static str,
+    pub btw_scroll: &'static str,
+    pub btw_stopped: &'static str,
     /// The squirrel's line on 19 November (Ink's heist.ts).
     pub heist_line: &'static str,
 }
@@ -203,6 +209,11 @@ static EN: Strings = Strings {
     frontend_voice: "talk to Kvist: an orb, a microphone and a voice",
     frontend_classic: "the original prompt_toolkit interface",
     frontend_needs_launcher: "Switching interfaces works when this one is started by kvist",
+    btw_copy: "to copy",
+    btw_copied: "copied",
+    btw_close: "to close",
+    btw_scroll: "to scroll",
+    btw_stopped: "Stopped",
     heist_line: "Not my keys. Don't ask where I got them.",
 };
 
@@ -298,6 +309,11 @@ static RU: Strings = Strings {
     frontend_voice: "говори с Kvist: шар, микрофон и голос",
     frontend_classic: "исходный интерфейс на prompt_toolkit",
     frontend_needs_launcher: "Сменить интерфейс можно, когда этот запущен через kvist",
+    btw_copy: "скопировать",
+    btw_copied: "скопировано",
+    btw_close: "закрыть",
+    btw_scroll: "прокрутка",
+    btw_stopped: "Остановлено",
     heist_line: "Ключи не мои. Не спрашивай, откуда.",
 };
 

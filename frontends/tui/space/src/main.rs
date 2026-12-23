@@ -8,6 +8,9 @@
 
 #[path = "../../glass/src/core.rs"]
 mod core;
+// Glass's `/btw`: what its panel shows and which events are its own.
+#[path = "../../glass/src/btw.rs"]
+mod btw;
 // The farewell every Kvist interface prints on exit, Classic's file used as it is.
 #[path = "../../glass/src/farewell.rs"]
 mod farewell;

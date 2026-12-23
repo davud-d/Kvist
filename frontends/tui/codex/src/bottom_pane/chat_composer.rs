@@ -237,6 +237,13 @@ impl ChatComposer {
         self.sync_command_popup();
     }
 
+    /// Puts `text` in the input with the caret after it, for a command that waits for its argument.
+    pub(crate) fn fill(&mut self, text: &str) {
+        self.set_text_content(text.to_string());
+        self.textarea.set_cursor(text.len());
+        self.sync_command_popup();
+    }
+
     pub(crate) fn clear_for_ctrl_c(&mut self) -> Option<String> {
         if self.is_empty() {
             return None;

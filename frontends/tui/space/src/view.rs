@@ -14,6 +14,7 @@ use ratatui::text::Line;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Viewer};
+use crate::btw::{Panel as Aside, Phase};
 use crate::chat::{self, line_width};
 use crate::fx;
 use crate::glyphs::glyphs;
@@ -21,7 +22,7 @@ use crate::helpers;
 use crate::logo;
 use crate::scanner;
 use crate::slash;
-use crate::markdown::{keep_indent, wrap};
+use crate::markdown::{self, keep_indent, wrap};
 use crate::palette::Palette;
 use crate::sidebar::{self, Panel, fit};
 use crate::state::{AskKind, Item, Session};
@@ -176,6 +177,65 @@ pub fn areas(screen: Rect, boxed: u16, home: bool, strip: u16) -> Areas {
     Areas { main, chat, status, strip, input, footer, sidebar, home }
 }
 
+/// The `/btw` panel takes the place of the input and the footer: the whole width of the main
+/// column, at its bottom. The status line and the conversation end above it.
+fn with_aside(mut areas: Areas, height: u16) -> Areas {
+    let main = areas.main;
+    areas.input = Rect::new(main.x, main.bottom() - height, main.width, height);
+    areas.status.y = areas.input.y.saturating_sub(1);
+    areas.strip.height = 0;
+    areas.footer.height = 0;
+    areas.chat.height = if areas.home {
+        areas.chat.height.min(areas.status.y.saturating_sub(areas.chat.y))
+    } else {
+        areas.status.y.saturating_sub(areas.chat.y + 1)
+    };
+    areas
+}
+
+/// Cells left of the `/btw` panel's question; its answer and keys stand two cells further in.
+const ASIDE_INDENT: u16 = 2;
+
+/// The `/btw` panel's text, wrapped: the question (three rows at most) and the answer.
+struct AsideText {
+    question: Vec<Line<'static>>,
+    answer: Vec<Line<'static>>,
+}
+
+impl AsideText {
+    fn new(aside: &Aside, width: u16, p: &Palette, spinner: &str) -> AsideText {
+        let text = usize::from(width.saturating_sub(ASIDE_INDENT * 3).max(10));
+        let spans = [("/btw ".to_string(), Style::default().fg(p.white)), (aside.question.clone(), Style::default().fg(p.gray))];
+        let mut question = wrap(&spans, text, &[], &[]);
+        if question.len() > 3 {
+            question.truncate(3);
+            question[2] = Line::styled(glyphs().ellipsis, Style::default().fg(p.gray));
+        }
+        let answer_width = text.saturating_sub(usize::from(ASIDE_INDENT)).max(10);
+        let mut answer = match aside.answer.is_empty() {
+            true => Vec::new(),
+            false => markdown::render(&aside.answer, answer_width as u16, p, Style::default().fg(p.white)),
+        };
+        let said = |words: &str, color| wrap(&[(words.to_string(), Style::default().fg(color))], answer_width, &[], &[]);
+        match &aside.phase {
+            Phase::Answering if answer.is_empty() => answer = said(&format!("{spinner} {}", strings().thinking), p.gray),
+            Phase::Failed(why) => answer.extend(said(why, p.red)),
+            Phase::Stopped => answer.extend(said(strings().stopped, p.gray)),
+            Phase::Answering | Phase::Done => {}
+        }
+        AsideText { question, answer }
+    }
+
+    /// The panel's rows: the rule, the question, the answer between two gaps and the keys, at most
+    /// about three fifths of the screen.
+    fn height(&self, screen: u16, main: u16) -> u16 {
+        let fixed = self.question.len() as u16 + 4;
+        let most = (screen * 3 / 5).max(fixed + 1);
+        let answer = self.answer.len().clamp(1, usize::from(most - fixed)) as u16;
+        (fixed + answer).min(main)
+    }
+}
+
 /// The streaming code block spans the main area on wide terminals and shrinks
 /// with a narrow one: centered, two cells in from the edges when they fit.
 fn block_span(main: Rect) -> (u16, u16) {
@@ -250,7 +310,18 @@ impl App {
             Some(picker) => helpers::height(picker.listed(&self.session).len()),
             None => (input_rows.len() as u16).clamp(1, 8) + 2,
         };
-        let areas = areas(screen, boxed, home, strip);
+        let mut areas = areas(screen, boxed, home, strip);
+        // A dialog of the running turn comes before the `/btw` panel, which is back once it is answered.
+        let aside = self
+            .btw
+            .panel()
+            .filter(|_| self.session.asks.is_empty())
+            .map(|panel| AsideText::new(panel, areas.main.width, &palette, fx::spinner(now, self.start)));
+        if let Some(text) = &aside {
+            let height = text.height(screen.height, areas.main.height);
+            areas = with_aside(areas, height);
+        }
+        self.btw_area = None;
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         // A turn just ended: a fountain of sparks from the status line.
         if self.was_busy && !self.session.busy {
@@ -275,6 +346,10 @@ impl App {
         self.status_line(frame.buffer_mut(), areas.status, areas.sidebar.is_none(), now);
         self.attachment_strip(frame.buffer_mut(), areas.strip);
         let cursor = match &self.helpers {
+            _ if aside.is_some() => {
+                self.input_area = None;
+                None
+            }
             Some(picker) => {
                 self.input_area = None;
                 helpers::draw_panel(frame.buffer_mut(), areas.input, picker, &self.session, &palette, &mut self.hits);
@@ -285,7 +360,10 @@ impl App {
                 self.input_box(frame.buffer_mut(), areas.input, now)
             }
         };
-        self.footer(frame.buffer_mut(), areas.footer, now);
+        match &aside {
+            Some(text) => self.aside_panel(frame.buffer_mut(), areas.input, text),
+            None => self.footer(frame.buffer_mut(), areas.footer, now),
+        }
         if let Some(area) = areas.sidebar {
             let panel = Panel {
                 session: &self.session,
@@ -308,7 +386,7 @@ impl App {
         } else if self.viewer.is_some() {
             self.viewer_overlay(frame.buffer_mut(), areas.main);
             cursor = None;
-        } else {
+        } else if aside.is_none() {
             self.slash_list(frame.buffer_mut(), areas.input, areas.main, areas.home);
         }
         self.toasts(frame.buffer_mut(), areas.main, now);
@@ -567,7 +645,8 @@ impl App {
         }
         let hint = s.stop_hint;
         let hint_width = hint.width() as u16 + 2;
-        let show_hint = !self.session.talking && hint_width < area.width && text.width() + usize::from(hint_width) <= usize::from(area.width);
+        // Under an open `/btw` panel Esc closes the panel, so the way to stop is not offered.
+        let show_hint = self.btw.panel().is_none() && !self.session.talking && hint_width < area.width && text.width() + usize::from(hint_width) <= usize::from(area.width);
         let text_width = area.width.saturating_sub(if show_hint { hint_width } else { 0 });
         if !text.is_empty() {
             put_band(buf, area.x, area.y, &text, text_width, &p, now.saturating_duration_since(self.start).as_secs_f32());
@@ -580,6 +659,38 @@ impl App {
             put(buf, x, area.y, &format!(" {hint} "), usize::from(hint_width), Style::default().fg(p.gray));
             self.hits.push((Rect::new(x, area.y, hint_width, 1), Hit::Stop));
         }
+    }
+
+    /// The `/btw` panel: a rule, the question, the answer and the keys. Not a part of the conversation.
+    fn aside_panel(&mut self, buf: &mut Buffer, area: Rect, text: &AsideText) {
+        let p = self.palette;
+        cover(&mut self.hits, area);
+        fill(buf, area, Style::default().bg(p.black));
+        self.btw_area = Some(area);
+        put(buf, area.x, area.y, &glyphs().rule.repeat(usize::from(area.width)), usize::from(area.width), Style::default().fg(p.gray));
+        let width = area.width.saturating_sub(ASIDE_INDENT * 2);
+        let mut y = area.y + 1;
+        for line in &text.question {
+            put_line(buf, area.x + ASIDE_INDENT, y, line, width);
+            y += 1;
+        }
+        let x = area.x + ASIDE_INDENT * 2;
+        let width = area.width.saturating_sub(ASIDE_INDENT * 3);
+        y += 1;
+        let keys_at = area.bottom().saturating_sub(1);
+        let rows = usize::from(keys_at.saturating_sub(y + 1));
+        let most = text.answer.len().saturating_sub(rows);
+        let first = self.btw.panel_mut().map_or(0, |panel| {
+            panel.scroll = panel.scroll.min(most);
+            panel.scroll
+        });
+        for line in text.answer.iter().skip(first).take(rows) {
+            put_line(buf, x, y, line, width);
+            y += 1;
+        }
+        let s = strings();
+        let keys = if most > 0 { format!("{} · {}", s.btw_scroll, s.btw_keys) } else { s.btw_keys.to_string() };
+        put(buf, x, keys_at, &keys, usize::from(width), Style::default().fg(p.faint));
     }
 
     /// The input box; returns where the cursor goes.

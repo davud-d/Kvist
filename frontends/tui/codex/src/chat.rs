@@ -333,6 +333,14 @@ impl Chat {
                 self.submit(Pending::Goal(line));
                 Local::None
             }
+            // Asked beside the work: never queued, and the core is not busy with it.
+            SlashKind::Core if command.name == "btw" => {
+                match rest.trim() {
+                    "" => self.bottom_pane.fill_composer("/btw "),
+                    question => self.bottom_pane.ask_aside(question),
+                }
+                Local::None
+            }
             SlashKind::Core => {
                 let args = shlex::split(&rest).unwrap_or_else(|| rest.split_whitespace().map(str::to_string).collect());
                 self.submit(Pending::Command { name: command.name, args });
@@ -454,6 +462,15 @@ impl Chat {
 
     pub(crate) fn on_core_event(&mut self, event: &Value) {
         let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        // A side question is not the session's: its events and its result change nothing but its panel.
+        if let Some(notice) = self.bottom_pane.take_aside_event(event) {
+            if let Some(notice) = notice {
+                // Sent as it is: `add_to_history` would move the running calls to the history.
+                self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(history_cell::new_error_event(notice))));
+            }
+            self.request_redraw();
+            return;
+        }
         let kind = text("type");
         if matches!(kind.as_str(), "hello" | "session") {
             self.session_name = text("session");
@@ -539,7 +556,6 @@ impl Chat {
         self.interrupted = false;
         self.bottom_pane.clear_ctrl_c_quit_hint();
         self.bottom_pane.set_task_running(true);
-        self.bottom_pane.set_interrupt_hint_visible(true);
         self.set_status_header(strings().working.to_string());
         self.reasoning.clear();
     }
@@ -884,6 +900,7 @@ impl Chat {
         self.turn_running = false;
         self.awaiting_command = false;
         self.bottom_pane.set_task_running(false);
+        self.bottom_pane.aside.abandon(&strings().core_gone.replace("{why}", why));
         let hint = strings().core_log.replace("{path}", &log.display().to_string());
         self.add_to_history(history_cell::new_error_event(strings().core_gone.replace("{why}", why)));
         self.add_info(hint, None);
@@ -1202,6 +1219,151 @@ mod tests {
         let after = shown(&mut rx);
         assert!(after[0].contains("Done"), "{after:?}");
         assert_eq!(after.last().unwrap(), "✓ noted: b · /memory undo");
+    }
+
+    // -- /btw, asked beside the work --
+
+    fn press(chat: &mut Chat, code: crossterm::event::KeyCode) {
+        chat.handle_key_event(KeyEvent::new(code, crossterm::event::KeyModifiers::NONE));
+    }
+
+    /// A turn is running and the core serves `/btw`.
+    fn working_chat() -> (Chat, Events) {
+        let (mut chat, mut rx) = chat_of(false);
+        chat.on_core_event(&json!({"type": "manifest", "slash_commands": [{"name": "btw", "description": "Ask how the work goes", "via": "core"}]}));
+        chat.on_core_event(&json!({"type": "wake"}));
+        while rx.try_recv().is_ok() {}
+        (chat, rx)
+    }
+
+    fn type_line(chat: &mut Chat, line: &str) {
+        chat.handle_paste(line.to_string());
+        press(chat, crossterm::event::KeyCode::Enter);
+    }
+
+    /// What went to the core, and how many cells to the conversation.
+    fn sent(rx: &mut Events) -> (Vec<Value>, usize) {
+        let (mut messages, mut cells) = (Vec::new(), 0);
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AppEvent::SendToCore(message) => messages.push(message),
+                AppEvent::InsertHistoryCell(_) => cells += 1,
+                _ => {}
+            }
+        }
+        (messages, cells)
+    }
+
+    fn btw_event(chat: &mut Chat, id: &str, state: &str, text: &str) {
+        chat.on_core_event(&json!({"type": "btw", "btw_id": id, "question": "q", "state": state, "text": text}));
+    }
+
+    /// The composer's place and what is above it, as drawn.
+    fn frame(chat: &Chat, width: u16) -> String {
+        let area = Rect::new(0, 0, width, chat.desired_height(width));
+        let mut buf = Buffer::empty(area);
+        chat.render(area, &mut buf);
+        let row = |y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string();
+        (0..area.height).map(row).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn a_question_during_a_turn_opens_a_panel_and_leaves_the_turn_alone() {
+        let (mut chat, mut rx) = working_chat();
+        assert!(frame(&chat, 80).contains("to interrupt"));
+        type_line(&mut chat, "/btw how is  it going");
+        assert_eq!(sent(&mut rx), (vec![json!({"type": "command", "name": "btw", "args": ["how is  it going"]})], 0));
+        assert!(chat.turn_running && chat.queued.is_empty() && !chat.awaiting_command);
+        let asking = frame(&chat, 80);
+        assert!(asking.contains("/btw how is  it going") && asking.contains(strings().thinking), "{asking}");
+        assert!(!asking.contains(strings().placeholder) && !asking.contains("to interrupt"), "{asking}");
+
+        btw_event(&mut chat, "a", "started", "");
+        btw_event(&mut chat, "a", "delta", "I am reading **the parser**");
+        chat.awaiting_command = true;
+        chat.on_core_event(&json!({"type": "command_result", "name": "btw", "ok": true, "message": "I am reading", "effects": {"btw_id": "a"}}));
+        assert!(chat.awaiting_command && chat.turn_running, "nothing else is unlocked");
+        assert_eq!(sent(&mut rx), (vec![], 0), "the answer is no part of the conversation");
+        let shown = frame(&chat, 80);
+        println!("{shown}");
+        assert!(shown.contains("I am reading the parser") && shown.contains(strings().btw_close), "{shown}");
+    }
+
+    #[test]
+    fn esc_and_ctrl_c_close_the_panel_stop_the_answer_and_not_the_turn() {
+        let (mut chat, mut rx) = working_chat();
+        for close in [true, false] {
+            type_line(&mut chat, "/btw status");
+            btw_event(&mut chat, "a", "started", "");
+            press(&mut chat, crossterm::event::KeyCode::Char('x'));
+            sent(&mut rx);
+            if close {
+                press(&mut chat, crossterm::event::KeyCode::Esc);
+            } else {
+                assert!(!chat.on_ctrl_c());
+            }
+            assert_eq!(sent(&mut rx), (vec![json!({"type": "btw_stop", "btw_id": "a"})], 0));
+            assert!(!chat.bottom_pane.aside.is_open() && chat.turn_running && !chat.interrupted);
+            let after = frame(&chat, 80);
+            assert!(after.contains("to interrupt") && !after.contains("/btw status"), "{after}");
+        }
+    }
+
+    #[test]
+    fn a_dialog_of_the_turn_comes_before_the_panel_and_the_panel_after_it() {
+        let (mut chat, mut rx) = working_chat();
+        type_line(&mut chat, "/btw status");
+        sent(&mut rx);
+        chat.on_core_event(&json!({"type": "input_request", "request_id": "r", "kind": "confirm", "title": "Run it?", "body": "rm x"}));
+        let asked = frame(&chat, 80);
+        assert!(asked.contains("Run it?") && !asked.contains("/btw status"), "{asked}");
+        press(&mut chat, crossterm::event::KeyCode::Char('y'));
+        assert_eq!(sent(&mut rx).0, [json!({"request_id": "r", "approved": true, "remember": false})]);
+        assert!(frame(&chat, 80).contains("/btw status"));
+    }
+
+    #[test]
+    fn a_long_answer_scrolls_inside_the_panel_and_c_copies_the_whole_of_it() {
+        let (mut chat, _rx) = working_chat();
+        chat.bottom_pane.aside.set_screen_rows(30);
+        // A test must not write the person's clipboard: this one only says what it was given.
+        chat.bottom_pane.aside.set_copy(|text| Err(format!("{} lines", text.lines().count())));
+        type_line(&mut chat, "/btw status");
+        btw_event(&mut chat, "a", "started", "");
+        let answer: String = (1..=60).map(|n| format!("- line {n}\n")).collect();
+        btw_event(&mut chat, "a", "done", &answer);
+        assert_eq!(chat.bottom_pane.aside.desired_height(80), 30 * 3 / 5);
+        let top = frame(&chat, 80);
+        assert!(top.contains("line 1") && !top.contains("line 60") && top.contains(strings().btw_scroll), "{top}");
+        press(&mut chat, crossterm::event::KeyCode::PageDown);
+        press(&mut chat, crossterm::event::KeyCode::Down);
+        let lower = frame(&chat, 80);
+        assert!(lower.contains("line 12") && !lower.contains("line 1\n"), "{lower}");
+        for _ in 0..9 {
+            press(&mut chat, crossterm::event::KeyCode::PageDown);
+        }
+        assert!(frame(&chat, 80).contains("line 60"), "the end is the last row");
+        press(&mut chat, crossterm::event::KeyCode::Char('c'));
+        assert!(frame(&chat, 80).contains("60 lines · esc"), "what the copy said takes the key's place");
+        for (width, rows) in [(20, 8), (9, 4), (4, 1)] {
+            chat.bottom_pane.aside.set_screen_rows(rows);
+            frame(&chat, width);
+        }
+    }
+
+    #[test]
+    fn a_bare_btw_waits_for_its_question_and_a_failure_before_an_answer_is_a_notice() {
+        let (mut chat, mut rx) = working_chat();
+        type_line(&mut chat, "/btw");
+        assert_eq!(sent(&mut rx), (vec![], 0));
+        assert!(!chat.bottom_pane.aside.is_open() && frame(&chat, 80).contains("› /btw"));
+        type_line(&mut chat, "done?");
+        assert_eq!(sent(&mut rx).0, [json!({"type": "command", "name": "btw", "args": ["done?"]})], "the caret was after the space");
+        chat.on_core_event(&json!({"type": "command_result", "name": "btw", "ok": false, "message": "Not installed. / Не установлена.", "effects": {}}));
+        assert!(!chat.bottom_pane.aside.is_open() && chat.turn_running);
+        let told = shown(&mut rx);
+        let words = crate::core::localized("Not installed. / Не установлена.", strings().ru);
+        assert!(told.len() == 1 && told[0].contains(&words), "{told:?}");
     }
 
     #[test]
