@@ -8,8 +8,10 @@ import { h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import * as native from "./native.js";
 import { mountAttachments } from "./attachments.js";
+import { heldAt, hold, restoreHeld } from "./held.js";
 import { joinDrafts, keepDraft, readDraft } from "/workspace/js/drafts.js";
 import { arrive } from "/workspace/js/states.js";
+import { ownWords } from "./home.js";
 import { bracketSpan } from "./starters.js";
 
 const MAX_ROWS_PX = 160;
@@ -24,13 +26,16 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints,
   const action = h("button", { class: "round", type: "button" });
   const plus = h("button", { class: "plus", type: "button", aria: { label: t("attach") }, onclick: () => onPlus(plus) }, icon("plus", 22));
   const box = h("div", { class: "composer" }, field, h("div", { class: "composer-foot" }, plus, chips, action));
-  const attachments = mountAttachments({ box, field, projectId, onChange: () => { paint(); onAttach(); } });
+  const attachments = mountAttachments({ box, field, projectId, onChange: () => {
+    hold(place, attachments.hold());
+    paint();
+    onAttach();
+  } });
   const nothing = () => ({ images: [], files: [] });
   let mode = "send";
   let busy = false;
   // Where the words in the box belong: a session's id, or the start screen.
   let place = "";
-  const held = new Map();
   let starting = false;
   let asked = false;
 
@@ -71,11 +76,6 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints,
     paint();
   };
 
-  const clear = () => {
-    attachments.clear();
-    write("");
-  };
-
   field.addEventListener("input", () => {
     keepDraft(place, field.value);
     grow();
@@ -93,6 +93,14 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints,
     onSend(text, attachments.hold());
   });
   paint();
+  // What was chosen before the page was loaded again comes back, under whatever was chosen since.
+  restoreHeld().then((found) => {
+    for (const [at, held] of found) {
+      if (at === place) attachments.set({ images: [...held.images, ...attachments.images], files: [...held.files, ...attachments.files] });
+      else if (!heldAt(at)) hold(at, held);
+    }
+    attachments.retry();
+  });
 
   // Keep the keyboard in place for send and attachments.
   for (const button of [plus, action]) button.addEventListener("pointerdown", (event) => {
@@ -117,9 +125,9 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints,
     /** The box now belongs to `next`: what was being written there is in it again. */
     open(next) {
       if (next === place) return;
-      held.set(place, attachments.hold());
+      hold(place, attachments.hold());
       place = next;
-      attachments.set(held.get(next) ?? nothing());
+      attachments.set(heldAt(next) ?? nothing());
       write(readDraft(next));
     },
     /** What was being written at `from` belongs to `to` from now on: the session has got its address. */
@@ -127,17 +135,14 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints,
       const words = place === from ? field.value : readDraft(from);
       keepDraft(from, "");
       keepDraft(to, words);
-      held.set(to, held.get(from) ?? nothing());
-      held.delete(from);
+      hold(to, place === from ? attachments.hold() : heldAt(from) ?? nothing());
+      hold(from, nothing());
       if (place === from) place = to;
     },
-    clear,
-    /** The words written at `from` were sent; the person may be somewhere else by now. */
-    forget(from) {
-      if (place === from) return clear();
-      keepDraft(from, "");
-      held.delete(from);
-      return undefined;
+    /** The words and `held` were sent; what was added to the box while they were on their way stays for the next message. */
+    sent(held) {
+      attachments.remove(held);
+      write("");
     },
     /** A message that could not be sent goes back to where it was written. */
     giveBack(from, text, back) {
@@ -146,15 +151,19 @@ export function createComposer({ mentions, onSend, onStop, chips, onPlus, hints,
         write(joinDrafts(text, field.value));
         return;
       }
-      const there = held.get(from) ?? nothing();
+      const there = heldAt(from) ?? nothing();
       keepDraft(from, joinDrafts(text, readDraft(from)));
-      held.set(from, { images: [...back.images, ...there.images], files: [...back.files, ...there.files] });
+      hold(from, { images: [...back.images, ...there.images], files: [...back.files, ...there.files] });
     },
-    /** Puts words in the box (a starter line) and selects the first [bracketed] part for the person to replace. */
+    /**
+     * Puts words in the box (a starter line) and selects the first [bracketed] part for the person to replace. A line
+     * takes the place of the line before it, never of words the person typed: those stay above it.
+     */
     insert(text) {
-      write(text);
+      const whole = joinDrafts(ownWords(field.value), text);
+      write(whole);
       field.focus();
-      field.setSelectionRange(...bracketSpan(text));
+      field.setSelectionRange(...bracketSpan(text).map((at) => at + whole.length - text.length));
     },
     /** Where the typed words stand: the first message leaves from here (js/flight.js). */
     fieldBox: () => field.getBoundingClientRect(),

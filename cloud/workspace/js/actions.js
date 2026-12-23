@@ -13,10 +13,15 @@ import { toast } from "./views/toast.js";
 
 const ready = new Map();
 let openKeyDialog = () => {};
+let openModelDialog = () => {};
 
 /** The dialogs live in views; this is how an action asks for one without importing the view. */
 export function onNeedKey(open) {
   openKeyDialog = open;
+}
+
+export function onNeedModel(open) {
+  openModelDialog = open;
 }
 
 function newId() {
@@ -43,6 +48,8 @@ export function startListening() {
     const agent = store.agents.get(id);
     // The task list is what the home screen and the dots read; these events change a task's status there.
     if (TASK_CHANGES.has(event.type)) refreshTasksSoon();
+    // A draft with no project picked is in the one the cloud chose for it.
+    if (agent && event.type === "cloud_task") agent.workspace = workspaceOf(event.task);
     // The first message gives the draft its session id: the address becomes the session's own.
     // Only while the task is on screen: the person may already be back home, and that address must stay.
     if (agent && event.type === "cloud_task" && id === store.activeId && store.mode === "chat") syncAddress(agent);
@@ -85,7 +92,6 @@ export async function openSession(workspace, name, title, publicId = "") {
 export function newAgent(workspace) {
   const agent = createAgent(newId(), workspace);
   addAgent(agent);
-  setActive(agent.id);
   startCore(agent, null);
   return agent;
 }
@@ -161,22 +167,20 @@ export function goHome() {
 /**
  * A new task from the home screen: a draft in the chosen project gets the words and comes into focus. False
  * (and the words stay where they were typed) when the account cannot run it yet. No project is a project too: the
- * cloud puts such a task in the default one. `files` are the paths the person uploaded for it.
+ * cloud puts such a task in the default one. `files` are the paths the person uploaded for it. They may have taken a
+ * while: a person who has left the home screen since stays where they are, or their next words would go to this task.
  */
 export async function startTask(workspace, text, files = []) {
   askToNotify();
-  const problem = cannotRun(account);
-  if (problem) {
-    explain(problem);
-    return false;
-  }
-  const draft = [...store.agents.values()].find((agent) => agent.workspace === workspace && !agent.session && !agent.items.length);
+  if (!mayRun()) return false;
+  const here = store.mode === "home";
+  const draft = [...store.agents.values()].find((agent) => agent.workspace === workspace && !agent.session && !agent.items.length && (here || agent.id !== store.activeId));
   const agent = draft ?? newAgent(workspace);
-  await activate(agent.id);
+  if (here) await activate(agent.id);
   const sent = await sendGoal(agent, text, files);
   if (sent) refreshTasks();
   // The words go back into the home field, so that is the screen to be on, unless the person has already left.
-  else if (store.activeId === agent.id && !agent.session) setMode("home");
+  else if (here && store.activeId === agent.id && !agent.session) setMode("home");
   return sent;
 }
 
@@ -187,12 +191,24 @@ export async function closeTab(id) {
   if (agent.state !== "asleep") await bridge.closeAgent(id).catch(() => {});
 }
 
+/** Whether the account can run a message now; what it lacks is said, with the way to it. Asked before files are sent for one. */
+export function mayRun() {
+  const problem = cannotRun(account);
+  if (problem) explain(problem);
+  return !problem;
+}
+
 // What the account lacks, said in the person's words, with the way to fix it.
 function explain(problem) {
-  if (problem === "no_key" || problem === "chatgpt_login") {
-    toast(t(problem), "error");
-    openKeyDialog();
-  } else openPaySheet();
+  if (problem !== "no_hours" && problem !== "no_subscription") toast(t(problem), "error");
+  wayOn(problem);
+}
+
+// The window that fixes what the account lacks; a refusal of another kind has none.
+function wayOn(code) {
+  if (code === "no_key" || code === "chatgpt_login") openKeyDialog();
+  else if (code === "model_unavailable" || code === "no_model_for_remote") openModelDialog();
+  else if (code === "no_hours" || code === "no_subscription") openPaySheet();
 }
 
 // Commands of Kvist's that the page runs itself: the cloud owns what they change (the model key and the model, the
@@ -252,11 +268,7 @@ export async function sendGoal(agent, text, files = []) {
   if (await pageCommand(line, agent)) return true;
   const command = parseCommand(line);
   if (command && kvistCommand(agent, command.name)) return runKvistCommand(agent, command);
-  const problem = cannotRun(account);
-  if (problem) {
-    explain(problem);
-    return false;
-  }
+  if (!mayRun()) return false;
   const goal = parseImageGoal(line);
   const item = addPending(agent, goal.text, goal.images);
   announce({ kind: "agent", id: agent.id });
@@ -266,8 +278,7 @@ export async function sendGoal(agent, text, files = []) {
     dropPending(agent, item);
     announce({ kind: "agent", id: agent.id });
     toast(error.localized ?? String(error), "error");
-    if (error.code === "no_key" || error.code === "chatgpt_login") openKeyDialog();
-    else if (error.code === "no_hours" || error.code === "no_subscription") openPaySheet();
+    wayOn(error.code);
     return false;
   }
   // The cloud's own "task started" news can mark the task running first; the turn's clock starts here all the same.
@@ -345,6 +356,8 @@ export async function runCommand(agent, name) {
     return goHome();
   }
   if (name === "resume" && agent.cloud?.status === "paused") {
+    // With the time out the server would only refuse; the way on is said instead.
+    if (!mayRun()) return undefined;
     return bridge.sendToAgent(agent.id, { type: "command", name: "resume" }).catch((error) => toast(error.localized ?? String(error), "error"));
   }
   return undefined;

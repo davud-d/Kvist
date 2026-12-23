@@ -97,6 +97,9 @@ export function startCountry(config, plan) {
   return order.find(ordinary) ?? order.find(any) ?? "KG";
 }
 
+/** The way and the price the picker opens on, for a price told before it is on screen; undefined when nothing is offered. */
+export const openingOffer = (config, plan) => mainOffer(priced(config, plan, startCountry(config, plan)));
+
 export function paymentPicker(h, config, plan, language, change) {
   const labels = LABELS[language] ?? LABELS.en;
   const countries = h("div", { class: "pay-countries", role: "group", "aria-label": labels.country });

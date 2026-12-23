@@ -16,52 +16,61 @@ const day = (iso) => (iso ? new Date(iso).toLocaleDateString(lang.current === "r
 
 export function openSdkKeys() {
   const body = h("div", { class: "field-stack" });
-  const modal = openModal({ title: t("sdk title"), content: [body, h("div", { class: "dialog-buttons" }, h("button", { class: "btn", type: "button", onclick: () => modal.close() }, t("close")))] });
+  // The keys just made ({name, key}): each is shown until the window is closed by its button, and never again.
+  let fresh = [];
+  const modal = openModal({ title: t("sdk title"), holds: () => fresh.length > 0, content: [body, h("div", { class: "dialog-buttons" }, h("button", { class: "btn", type: "button", onclick: () => modal.close() }, t("close")))] });
   let data = null;
-  // The key just made, shown until the window closes or another is made.
-  let fresh = "";
   let sure = 0;
-  const name = h("input", { class: "field", type: "text", maxlength: 60, spellcheck: "false", placeholder: t("sdk name") });
+  let busy = false;
+  const name = h("input", { class: "field", type: "text", maxlength: 60, spellcheck: "false", placeholder: t("sdk name"), "aria-label": t("sdk name") });
 
   async function load() {
     try {
       [data] = await Promise.all([api("/api/sdk-keys"), refreshModels()]);
     } catch (error) {
-      body.textContent = said(error);
-      return;
+      // A list that did not refresh must not take away a new key, which is shown only this once.
+      if (data) toast(said(error), "error");
+      else fill(body, h("p", { role: "alert" }, said(error)), h("button", { class: "btn", type: "button", onclick: load }, t("retry machine")));
     }
-    paint();
+    if (data) paint();
   }
 
-  async function create() {
-    const label = name.value.trim();
-    if (!label) return name.focus();
+  /** One change at a time: a second press while the first is on its way would make a second key and hide the first. */
+  async function change(run) {
+    if (busy) return;
+    busy = true;
+    paint();
     try {
-      fresh = (await api("/api/sdk-keys", { method: "POST", body: { name: label } })).key;
+      await run();
     } catch (error) {
       toast(said(error), "error");
-      return undefined;
     }
-    name.value = "";
+    busy = false;
     await load();
-    return undefined;
   }
 
-  async function revoke(key) {
+  function create() {
+    const label = name.value.trim();
+    if (!label) return name.focus();
+    return change(async () => {
+      const made = await api("/api/sdk-keys", { method: "POST", body: { name: label } });
+      fresh = [made, ...fresh];
+      name.value = "";
+      data.keys = [made, ...data.keys];
+    });
+  }
+
+  function revoke(key) {
     // Pressed twice: the first press asks, the second does it (a browser's confirm box is not used).
     if (sure !== key.id) {
       sure = key.id;
       paint();
-      return;
+      return undefined;
     }
-    try {
+    return change(async () => {
       await api(`/api/sdk-keys/${key.id}`, { method: "DELETE" });
-    } catch (error) {
-      toast(said(error), "error");
-      return;
-    }
-    sure = 0;
-    await load();
+      sure = 0;
+    });
   }
 
   const copy = (text) => navigator.clipboard.writeText(text).then(() => toast(t("copied")), () => toast(t("copy failed"), "error"));
@@ -70,7 +79,7 @@ export function openSdkKeys() {
     const state = key.revoked ? t("sdk revoked") : key.frozen ? t("sdk frozen") : key.last_used_at ? `${t("sdk used")} ${day(key.last_used_at)}` : t("sdk unused");
     return h("div", { class: `setting${key.revoked ? " locked" : ""}` },
       h("span", { class: "row-label" }, h("b", {}, key.name), " ", h("span", { class: "dim" }, `${key.prefix}… · ${state}`)),
-      key.revoked ? null : h("button", { class: "btn", type: "button", onclick: () => revoke(key) }, sure === key.id ? t("sdk revoke sure") : t("sdk revoke")));
+      key.revoked ? null : h("button", { class: "btn", type: "button", disabled: busy, onclick: () => revoke(key) }, sure === key.id ? t("sdk revoke sure") : t("sdk revoke")));
   }
 
   function paint() {
@@ -80,12 +89,13 @@ export function openSdkKeys() {
       h("p", {}, t("sdk about")),
       open.length ? h("p", { class: "dim" }, `${t("sdk models")}: ${open.join(", ")}.`) : null,
       data.plan_allows_sdk ? null : h("p", {}, t("sdk paid only")),
-      fresh ? h("div", { class: "field-stack" },
-        h("p", {}, t("sdk once")),
-        h("input", { class: "field", type: "text", readonly: true, value: fresh, "aria-label": t("sdk title"), onfocus: (event) => event.target.select() }),
-        h("button", { class: "btn primary", type: "button", onclick: () => copy(fresh) }, icon("copy", 16), h("span", {}, t("copy")))) : null,
+      fresh.length ? h("p", {}, t("sdk once")) : null,
+      ...fresh.map((made) => h("div", { class: "field-stack" },
+        h("span", { class: "dim" }, made.name),
+        h("input", { class: "field", type: "text", readonly: true, value: made.key, "aria-label": made.name, onfocus: (event) => event.target.select() }),
+        h("button", { class: "btn primary", type: "button", onclick: () => copy(made.key) }, icon("copy", 16), h("span", {}, t("copy"))))),
       data.plan_allows_sdk ? h("div", { class: "field-stack" }, name,
-        h("button", { class: "btn", type: "button", disabled: active >= data.max_active_keys, onclick: create }, t("sdk create")),
+        h("button", { class: "btn", type: "button", disabled: busy || active >= data.max_active_keys, onclick: create }, t(busy ? "loading" : "sdk create")),
         active >= data.max_active_keys ? h("p", { class: "dim" }, t("sdk too many").replace("{n}", data.max_active_keys)) : null) : null,
       ...data.keys.map(row),
       h("p", { class: "dim" }, t("sdk addresses")),

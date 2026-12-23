@@ -41,6 +41,18 @@ export async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 
+/** Nothing typed in this tab, here or in the workspace, stays for whoever signs in next. */
+export async function signOut() {
+  await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
+  try {
+    sessionStorage.clear();
+  } catch (error) {
+    // Forbidden storage has kept nothing.
+    if (!(error instanceof DOMException)) throw error;
+  }
+  location.href = "/";
+}
+
 /** The task's live stream; reconnects on its own and resumes after the last stored event. */
 export function openStream(taskId, { onMessage, onState }) {
   let lastSeq = 0;

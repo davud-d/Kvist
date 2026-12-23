@@ -2,10 +2,12 @@
 // (a tablet in split screen, a desktop browser, another app). They show as thumbnails inside the field, with a cross, never as text.
 // Ported from the web workspace (cloud/workspace/js/views/attachments.js): the same limits and the same envelope.
 
+import { account, projectKey } from "./account.js";
 import { fill, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
+import * as native from "./native.js";
 import { toast } from "./sheet.js";
-import { FILE_ACCEPT, MAX_FILES, MAX_FILE_BYTES, isDocument, refusedFile, uploadFile, uploadProblem } from "./uploads.js";
+import { FILE_ACCEPT, MAX_FILES, MAX_FILE_BYTES, isDocument, refusedFile, refusedForGood, uploadFile, uploadProblem } from "./uploads.js";
 
 export { imageGoal, parseImageGoal } from "./envelope.js";
 
@@ -17,7 +19,14 @@ const KINDS = /^image\/(png|jpe?g|webp|gif|heic|heif|bmp)$/;
 const SIDE = 2048;
 const QUALITY = 0.85;
 const THUMB_SIDE = 480;
+// The server works on four files of one person at a time; three leave room for another tab.
+const UPLOADS_AT_ONCE = 3;
 let counter = 0;
+// A phone just unlocked says "no connection" for what the lock cut off: one more try by itself, then the person's tap or a
+// network that comes back.
+const TRY_AGAIN_MS = 2000;
+// Files on their way right now, whichever chat they were chosen in.
+let sending = 0;
 
 async function decode(file) {
   try {
@@ -72,6 +81,15 @@ async function shrink(file) {
   return { name: `photo-${Date.now().toString(36)}-${++counter}.jpg`, data_url, thumb, size: blob.size };
 }
 
+/** Why a file did not go, as far as sending it again by itself is concerned: every try sends all of its bytes. */
+function failure(error) {
+  if (error.status === 0) return "cut";
+  if (error.status === 402) return "no time";
+  return error.code === "machine_waking" || error.code === "no_machine" ? "waking" : "other";
+}
+
+const isImage = (file) => file.type.startsWith("image/") || KINDS.test(file.type);
+
 const hasFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes("Files");
 
 /**
@@ -82,8 +100,8 @@ const hasFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes("Fil
 function catchDrops(box, add, addFiles) {
   const take = (files) => {
     const list = [...files];
-    add(list.filter((f) => !isDocument(f)));
-    addFiles(list.filter(isDocument));
+    add(list.filter(isImage));
+    addFiles(list.filter((f) => !isImage(f)));
   };
   let depth = 0;
   const show = (on) => {
@@ -121,27 +139,40 @@ function catchDrops(box, add, addFiles) {
 /** Mounts the tray and the hidden pickers into `box`; `field` takes pastes, the whole page takes drops. */
 export function mountAttachments({ box, field, onChange, projectId }) {
   let images = [];
-  // Documents: {name, size, file, state: "uploading" | "done", project, path}. They are sent while the person still types.
+  // Documents: {name, size, file, state, project, path, ended, why, balance}. They are sent while the person still types. A state is
+  // "waiting" (its turn has not come), "uploading", "done", "failed" (can be sent again) or "refused" (cannot).
   let files = [];
   const tray = h("div", { class: "tray", hidden: true });
   // Two inputs: the library (any number) and the camera (capture opens the camera app directly on a phone).
   const library = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const camera = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
-  const documents = h("input", { type: "file", accept: FILE_ACCEPT, multiple: true, hidden: true });
+  // Android's WebView asks the system for the first name in `accept` as if it were a MIME type, and ".xlsx" is none: the
+  // app's picker opens on every file, and a file of another kind is refused in words.
+  const documents = h("input", { type: "file", accept: native.platform() === "android" ? null : FILE_ACCEPT, "data-kind": "document", multiple: true, hidden: true });
   box.prepend(tray);
   box.append(library, camera, documents);
 
   const size = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} ${t("kb")}` : `${(bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} ${t("mb")}`);
 
-  function paint() {
-    tray.hidden = images.length === 0 && files.length === 0;
-    fill(tray, files.map((item) => h("div", { class: `filechip${item.state === "uploading" ? " busy" : ""}`, title: item.name },
-      h("span", { class: "filechip-name" }, item.name),
-      h("small", {}, item.state === "uploading" ? t("uploading") : size(item.size)),
+  const isBusy = (item) => item.state === "waiting" || item.state === "uploading";
+
+  function fileChip(item) {
+    const failed = item.state === "failed";
+    return h("div", { class: `filechip${isBusy(item) ? " busy" : ""}${failed ? " failed" : ""}`, title: item.name },
+      h(failed ? "button" : "div", failed ? { class: "filechip-main", type: "button", onclick: () => retry((one) => one === item) } : { class: "filechip-main" },
+        h("span", { class: "filechip-name" }, item.name),
+        h("small", {}, isBusy(item) ? t("uploading") : failed ? t("file again") : size(item.size))),
       h("button", { class: "filechip-x", type: "button", aria: { label: `${t("cancel")} ${item.name}` }, onclick: () => {
         files = files.filter((f) => f !== item);
+        item.stop?.abort();
+        item.end?.();
         paint();
-      } }, icon("close", 12)))), images.map((item) => h("div", { class: "thumb", title: item.name },
+      } }, icon("close", 12)));
+  }
+
+  function paint() {
+    tray.hidden = images.length === 0 && files.length === 0;
+    fill(tray, files.map(fileChip), images.map((item) => h("div", { class: "thumb", title: item.name },
       h("img", { src: item.data_url, alt: "" }),
       h("button", { class: "thumb-x", type: "button", aria: { label: t("cancel") }, onclick: () => {
         images = images.filter((i) => i !== item);
@@ -151,7 +182,7 @@ export function mountAttachments({ box, field, onChange, projectId }) {
   }
 
   async function add(list) {
-    const chosen = [...list].filter((f) => f.type.startsWith("image/") || KINDS.test(f.type));
+    const chosen = [...list].filter(isImage);
     if (!chosen.length) return;
     if (images.length + chosen.length > MAX_IMAGES) return toast(t("images max", { n: MAX_IMAGES }), "error");
     let shrunk;
@@ -167,35 +198,65 @@ export function mountAttachments({ box, field, onChange, projectId }) {
     return undefined;
   }
 
-  /** Sends one document into the project the message will be worked in; the chip says so until it is there. */
-  function send(item) {
+  function queue(item) {
+    item.state = "waiting";
+    item.ended = new Promise((resolve) => (item.end = resolve));
+  }
+
+  /** Sends the documents whose turn has come into the project the message will be worked in; each chip says how its own stands. */
+  function pump() {
+    for (const item of files) if (item.state === "waiting" && sending < UPLOADS_AT_ONCE) upload(item);
+    paint();
+  }
+
+  async function upload(item) {
+    sending += 1;
     item.project = projectId();
     item.state = "uploading";
-    paint();
-    item.sent = (async () => {
-      try {
-        const { path } = await uploadFile(item.project, item.file);
-        item.path = path;
-        item.state = "done";
-      } catch (error) {
-        files = files.filter((f) => f !== item);
-        toast(refusedFile(item.name, t(uploadProblem(error))), "error");
+    item.stop = new AbortController();
+    try {
+      item.path = (await uploadFile(item.project, item.file, item.stop.signal)).path;
+      item.state = "done";
+    } catch (error) {
+      item.state = refusedForGood(error) || item.stop.signal.aborted ? "refused" : "failed";
+      item.why = failure(error);
+      item.balance = balance();
+      if (!item.stop.signal.aborted) toast(refusedFile(item.name, t(uploadProblem(error))), "error");
+      if (error.status === 0 && !item.again) {
+        item.again = true;
+        setTimeout(() => retry((one) => one === item), TRY_AGAIN_MS);
       }
-      paint();
-    })();
-    return item.sent;
+    }
+    sending -= 1;
+    files = files.filter((f) => f.state !== "refused");
+    item.end();
+    pump();
+  }
+
+  const balance = () => account.sub?.balance_seconds ?? 0;
+  const timeIsBack = (item) => item.why === "no time" && balance() > item.balance;
+  const byItself = (item) => item.why === "cut" || item.why === "waking" || timeIsBack(item);
+
+  /** Sends again those of the failed that `picked` chooses: the one the person tapped, or those a second try may help. */
+  function retry(picked) {
+    const again = files.filter((item) => item.state === "failed" && picked(item));
+    if (!again.length) return;
+    again.forEach(queue);
+    pump();
   }
 
   function addFiles(list) {
     const chosen = list.filter(isDocument);
+    const other = list.find((f) => !isDocument(f));
+    if (other) toast(refusedFile(other.name, t("file type")), "error");
     if (!chosen.length) return;
     if (files.length + chosen.length > MAX_FILES) return toast(t("files max", { n: MAX_FILES }), "error");
     const big = chosen.find((f) => f.size > MAX_FILE_BYTES);
     if (big) return toast(refusedFile(big.name, t("file big")), "error");
-    const added = chosen.map((file) => ({ name: file.name, size: file.size, file, state: "uploading", project: "", path: "" }));
+    const added = chosen.map((file) => ({ name: file.name, size: file.size, file, project: "", path: "" }));
+    added.forEach(queue);
     files = [...files, ...added];
-    paint();
-    added.forEach(send);
+    pump();
     return undefined;
   }
 
@@ -206,8 +267,10 @@ export function mountAttachments({ box, field, onChange, projectId }) {
     });
   }
   documents.addEventListener("change", () => {
-    addFiles([...documents.files]);
+    const list = [...documents.files];
     documents.value = "";
+    add(list.filter(isImage));
+    addFiles(list.filter((f) => !isImage(f)));
   });
   field.addEventListener("paste", (event) => {
     const pasted = [...(event.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile());
@@ -216,6 +279,9 @@ export function mountAttachments({ box, field, onChange, projectId }) {
     add(pasted);
   });
   catchDrops(box, add, addFiles);
+  // A phone that was locked or lost its network stops what was on its way: it goes on when the phone is back.
+  window.addEventListener("online", () => retry(byItself));
+  document.addEventListener("visibilitychange", () => document.hidden || retry(byItself));
 
   return {
     get images() {
@@ -225,7 +291,7 @@ export function mountAttachments({ box, field, onChange, projectId }) {
       return files;
     },
     get uploading() {
-      return files.some((item) => item.state === "uploading");
+      return files.some(isBusy);
     },
     pickPhoto: () => library.click(),
     takePhoto: () => camera.click(),
@@ -234,26 +300,30 @@ export function mountAttachments({ box, field, onChange, projectId }) {
     hold: () => ({ images, files }),
     set(next) {
       images = next.images;
-      files = next.files;
-      paint();
+      files = next.files.filter((item) => item.state !== "refused");
+      pump();
     },
-    clear() {
-      images = [];
-      files = [];
+    retry: () => retry(byItself),
+    /** The account changed: a file refused for want of time goes once there is more of it than when it was refused. */
+    retryPaid: () => retry(timeIsBack),
+    remove(sent) {
+      images = images.filter((item) => !sent.images.includes(item));
+      files = files.filter((item) => !sent.files.includes(item));
       paint();
     },
     /**
-     * The paths the server knows these documents by, in `project`: a document sent to another project (the person moved
-     * while it was on its way) is sent again from the phone's own copy.
+     * The paths the server knows these documents by, in `project`, or null when one of them could not be sent (its chip and
+     * a message say why). One sent to another project (the person moved meanwhile) goes again from the phone's own copy.
      */
     async pathsIn(project) {
       const wanted = [...files];
-      for (const item of wanted) {
-        await item.sent;
-        if (files.includes(item) && item.project !== project) await send(item);
+      const missing = wanted.filter((item) => item.state === "failed" || (item.state === "done" && projectKey(item.project) !== projectKey(project)));
+      if (missing.length) {
+        missing.forEach(queue);
+        pump();
       }
-      if (wanted.some((item) => !files.includes(item))) throw new Error("a document was not sent");
-      return wanted.map((item) => item.path);
+      await Promise.all(wanted.map((item) => item.ended));
+      return wanted.every((item) => files.includes(item) && item.state === "done") ? wanted.map((item) => item.path) : null;
     },
   };
 }

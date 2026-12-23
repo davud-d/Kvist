@@ -61,9 +61,20 @@ export function openStream(taskId, feed, hooks) {
   }
   connect();
 
+  // The network is back, or the phone was unlocked: no reason to sit out the rest of a long pause between tries.
+  const hurry = () => {
+    if (document.hidden || socket.readyState !== WebSocket.CLOSED) return;
+    clearTimeout(timer);
+    connect();
+  };
+  window.addEventListener("online", hurry);
+  document.addEventListener("visibilitychange", hurry);
+
   return {
     close() {
       closed = true;
+      window.removeEventListener("online", hurry);
+      document.removeEventListener("visibilitychange", hurry);
       clearTimeout(timer);
       socket?.close();
     },

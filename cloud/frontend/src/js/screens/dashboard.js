@@ -5,12 +5,12 @@ import { choosePayment } from "../paydialog.js";
 import { api } from "../api.js";
 import { h, modal, replace, skeleton } from "../dom.js";
 import { exportButton } from "../exporter.js";
-import { dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate, workTime } from "../format.js";
+import { dateTime, hoursMinutes, percentLeft, runoutForecast, shortDate, workSeconds, workTime } from "../format.js";
 import { workHours } from "../../work.mjs";
 import { locale, t } from "../i18n.js";
 import { emptyBox, errorBox, liveRegion, machinePill, manualAccessBox } from "../ui.js";
 
-function disputeDialog(row, onSent) {
+function disputeDialog(row, coef, onSent) {
   modal((close) => {
     const text = h("textarea.input", { rows: 4, placeholder: t("dashboard.disputePlaceholder"), autofocus: true,
       "aria-label": t("dashboard.disputePlaceholder") });
@@ -30,7 +30,7 @@ function disputeDialog(row, onSent) {
     });
     return h("div.stack", {},
       h("h2.h3", {}, t("dashboard.disputeTitle")),
-      h("p.small", {}, `${row.goal} · ${hoursMinutes(Math.abs(row.seconds), t)}`),
+      h("p.small", {}, `${row.goal} · ${hoursMinutes(workSeconds(Math.abs(row.seconds), coef), t)}`),
       h("p.dim", {}, t("dashboard.disputeBody")),
       text, status,
       h("div.row", {}, send, h("button.btn.ghost", { type: "button", onclick: close, text: t("common.cancel") })));
@@ -192,7 +192,8 @@ function machineCard(machines, own, reload) {
 // Under a minute the shown value is 0, and "−0" would read as a glitch.
 const sign = (seconds) => (Math.abs(seconds) < 60 ? "" : seconds < 0 ? "−" : "+");
 
-function feedCard(feed, refresh) {
+// In work time, like the balance above: the wallet's own seconds are several times larger and would not add up.
+function feedCard(feed, coef, refresh) {
   return h("section.card.charges", { "aria-labelledby": "feed-title" },
     h("h2.h3", { id: "feed-title" }, t("dashboard.feedTitle")),
     feed.length
@@ -201,12 +202,12 @@ function feedCard(feed, refresh) {
             h("span", {}, row.kind === "usage" && row.task_id
               ? h("a.title", { href: `/tasks/${row.task_id}`, "data-link": "" }, row.goal.split("\n")[0] || t("dashboard.kind.usage"))
               : t(`dashboard.kind.${row.kind}`)),
-            h("b", {}, `${sign(row.seconds)}${hoursMinutes(Math.abs(row.seconds), t)}`)),
+            h("b", {}, `${sign(workSeconds(row.seconds, coef))}${hoursMinutes(workSeconds(Math.abs(row.seconds), coef), t)}`)),
           h("p.row.meta", {}, dateTime(row.at, locale()), (row.kind === "refund" || row.kind === "adjustment") && row.reason ? ` · ${row.reason}` : "",
             row.kind === "usage" && row.task_id
               ? row.disputed
                 ? h("span", {}, t("dashboard.disputeSent"))
-                : h("button.linkbtn", { type: "button", onclick: () => disputeDialog(row, refresh), text: t("dashboard.dispute") })
+                : h("button.linkbtn", { type: "button", onclick: () => disputeDialog(row, coef, refresh), text: t("dashboard.dispute") })
               : null))))
       : h("p.dim", {}, t("dashboard.feedEmpty")));
 }
@@ -271,7 +272,7 @@ export async function dashboardScreen(root) {
       view.own_machine ? remoteCard(view, machines, reload) : hoursCard(view, config, reload, announce, forecast),
       searchCard(searches, config, reload, announce),
       machineCard(machines, view.own_machine, reload),
-      feedCard(ledgerView.feed, reload),
+      feedCard(ledgerView.feed, view.coef, reload),
       announce));
   };
   const reload = () => load().catch((error) => replace(root, errorBox(error, reload)));

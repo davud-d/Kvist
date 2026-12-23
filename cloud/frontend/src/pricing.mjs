@@ -82,9 +82,9 @@ export function renderPricing(t, catalog, styles) {
 <section class="offer card chosen" aria-labelledby="trial-title">
 <p class="spread"><span class="h3" id="trial-title">${esc(p.trialName)}</span><span class="price">${esc(p.trialPrice)}</span></p>
 <p>${esc(p.note.replace("{n}", previewWorkMinutes()))}</p>
-<!--cta--><p><a class="btn wide" href="/auth/choose?next=/start">${esc(p.cta)}</a></p><!--/cta-->
+<!--cta--><p><a class="btn wide" href="/auth/choose?next=/workspace/">${esc(p.cta)}</a></p><!--/cta-->
 <!--google-->
-<p class="small"><a href="/auth/github/login?next=/start">${esc(p.githubLink)}</a></p>
+<p class="small"><a href="/auth/github/login?next=/workspace/">${esc(p.githubLink)}</a></p>
 <p class="small">${esc(p.fine)}</p>
 </section>
 <section class="stack" style="margin-top:32px">

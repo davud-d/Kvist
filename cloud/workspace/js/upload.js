@@ -10,6 +10,13 @@ export const LIMITS = { fileBytes: 20 * MiB, perMessage: 50, perHour: 500, perHo
 export const DOCUMENT_EXTENSIONS = ["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "csv", "txt", "png", "jpg", "jpeg"];
 export const DOCUMENT_ACCEPT = DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`).join(",");
 
+/** Why a run stopped, where the page does something about it: the person pressed "cancel", is signed out, or has no time left. */
+export const CANCELLED = "upload cancelled";
+export const SIGNED_OUT = "upload signed out";
+export const NO_TIME = "upload no time";
+const SUSPENDED = "upload machine suspended";
+const MACHINE_CODES = new Set(["no_machine", "machine_waking"]);
+
 const extensionOf = (name) => String(name).toLowerCase().split(".").at(-1);
 export const readable = (name) => name.includes(".") && DOCUMENT_EXTENSIONS.includes(extensionOf(name));
 
@@ -33,15 +40,24 @@ export function planUpload(entries, already = 0) {
 /** The i18n key for why the server said no to a file: its limits and its type check are the ones people meet. */
 export function refusal(status, code) {
   if (code === "runner_update_needed") return "upload runner update";
+  if (code === "bad_path") return "upload bad name";
+  if (code === "disk_full") return "upload disk full";
+  if (code === "upload_failed" || code === "upload_timeout") return "upload not taken";
+  if (code === "machine_suspended") return SUSPENDED;
+  // The first minutes of a new account: nothing is wrong with the file or the person's link.
+  if (MACHINE_CODES.has(code)) return "upload machine waking";
+  if (status === 401) return SIGNED_OUT;
+  if (status === 402) return NO_TIME;
   if (status === 413) return "upload too big";
   if (status === 429) return "upload hour limit";
   if (status === 415) return "upload wrong type";
   return "upload failed";
 }
 
-/** One file to the project; resolves with the server's path for it, rejects with {status, code, key}. */
-export function uploadOne(project, { file, path }, { onBytes = () => {}, request = () => new XMLHttpRequest() } = {}) {
+/** One file to the project; resolves with the server's path for it, rejects with {status, code, key}. `signal` stops it. */
+export function uploadOne(project, { file, path }, { onBytes = () => {}, signal, request = () => new XMLHttpRequest() } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject({ status: 0, code: "cancelled", key: CANCELLED });
     const xhr = request();
     const form = new FormData();
     form.append("path", path);
@@ -50,7 +66,12 @@ export function uploadOne(project, { file, path }, { onBytes = () => {}, request
     xhr.withCredentials = true;
     xhr.setRequestHeader("X-Kvist-Client", "1");
     xhr.upload.onprogress = (event) => onBytes(event.loaded);
-    xhr.onerror = () => reject({ status: 0, code: "network", key: "upload failed" });
+    // The browser says the same of a dead link and of a file it may not read (closed, moved, changed since it was picked).
+    xhr.onerror = () => file.slice(0, 1).arrayBuffer().then(
+      () => reject({ status: 0, code: "network", key: "upload failed" }),
+      () => reject({ code: "unreadable", key: "upload unreadable" }));
+    xhr.onabort = () => reject({ status: 0, code: "cancelled", key: CANCELLED });
+    signal?.addEventListener("abort", () => xhr.abort());
     xhr.onload = () => {
       let body = null;
       try {
@@ -63,13 +84,27 @@ export function uploadOne(project, { file, path }, { onBytes = () => {}, request
       return reject({ status: xhr.status, code, key: refusal(xhr.status, code) });
     };
     xhr.send(form);
+    return undefined;
   });
 }
 
+/** The picked `entries` that are not among the `held` ones: a file chosen twice goes once. */
+export function newEntries(entries, held) {
+  const mark = ({ path, file }) => JSON.stringify([path, file.size, file.lastModified]);
+  const known = new Set(held.map(mark));
+  return entries.filter((entry) => !known.has(mark(entry)));
+}
+
+/**
+ * Whether the message may go after a run: not when it was stopped, and not without a file the person picked by itself
+ * ("read this contract" with no contract). What Kvist cannot read inside a folder is left out, as long as some of it went.
+ */
+export const mayGo = ({ paths, refused, stopped }) => !stopped && paths.length > 0 && refused.every((one) => one.path.includes("/"));
+
 // A refusal that would come back for every other file too: the hour limit, an old runner, no connection, the machine
-// not up yet, the server failing. Anything else (a type, a size, a bad path, a name clash) belongs to that file alone.
-const REPEATS = new Set(["upload hour limit", "upload runner update"]);
-const MACHINE_CODES = new Set(["no_machine", "machine_waking"]);
+// not up yet or stopped, the person signed out or out of time, the server failing. Anything else (a type, a size, a bad path, a name clash)
+// belongs to that file alone.
+const REPEATS = new Set(["upload hour limit", "upload runner update", SIGNED_OUT, NO_TIME, SUSPENDED]);
 export const repeats = (error) => REPEATS.has(error.key) || error.status === 0 || error.status >= 500 || MACHINE_CODES.has(error.code);
 
 /**
@@ -98,15 +133,27 @@ export function refusedLine(refused, say = t) {
   const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} ${say("upload and more").replace("{n}", names.length - 3)}` : names.join(", ");
   const reasons = new Set(refused.map((one) => one.key));
   const why = reasons.size === 1 ? ` ${say([...reasons][0])}` : "";
-  return `${say("upload refused").replace("{files}", shown)}${why}`;
+  return `${say("upload refused").replace("{files}", () => shown)}${why}`;
 }
 
-/** Files let go from a folder: [{file, path}] with each file's path inside the folder dropped (webkitGetAsEntry). */
+/**
+ * Files let go from a folder: `entries` ([{file, path}] with each file's path inside the folder dropped, by webkitGetAsEntry)
+ * and `closed`, how many files and subfolders the computer would not open: those are left out, the rest is taken.
+ */
 export async function entriesFromDrop(dataTransfer) {
   // The entries must be taken while the event is still being handled; reading them takes longer.
   const roots = [...(dataTransfer.items ?? [])].filter((item) => item.kind === "file").map((item) => item.webkitGetAsEntry?.());
   const out = [];
+  let closed = 0;
   const walk = async (entry, prefix) => {
+    try {
+      await open(entry, prefix);
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      closed += 1;
+    }
+  };
+  const open = async (entry, prefix) => {
     if (entry.isFile) {
       const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
       out.push({ file, path: `${prefix}${entry.name}` });
@@ -118,7 +165,7 @@ export async function entriesFromDrop(dataTransfer) {
     }
   };
   for (const root of roots) if (root) await walk(root, "");
-  return out;
+  return { entries: out, closed };
 }
 
 const readBatch = (reader) => new Promise((resolve, reject) => reader.readEntries(resolve, reject));

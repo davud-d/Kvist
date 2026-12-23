@@ -37,7 +37,12 @@ export function builtinModels(close, { coef = false } = {}) {
     const free = account.models.filter((model) => !model.locked);
     const locked = account.models.filter((model) => model.locked);
     fill(list,
-      ...free.map((model) => h("button", { class: `model-row${chosen(model) ? " on" : ""}`, type: "button", onclick: () => choose(model, close) },
+      ...free.map((model) => h("button", { class: `model-row${chosen(model) ? " on" : ""}`, type: "button", onclick: async () => {
+        // One choice at a time: the next one waits for the server's word on this.
+        list.inert = true;
+        await choose(model, close);
+        list.inert = false;
+      } },
         h("span", { class: "model-names" }, h("span", {}, model.label), h("span", { class: "model-id" }, lastsWords(model.work_seconds_left, t))),
         coef ? h("span", { class: "model-id" }, `×${model.coef}`) : null,
         chosen(model) ? icon("check", 16) : null)),

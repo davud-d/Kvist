@@ -108,7 +108,8 @@ const refuse = (page, glob, method, status) => page.route(glob, (route) => route
 // -- probes: return {bug: boolean, saw: string} ------------------------------------------------------------------
 const probes = [];
 const both = (name, fn) => { probes.push({ name: `mobile: ${name}`, kind: "m", fn }); probes.push({ name: `web: ${name}`, kind: "w", fn }); };
-const only = (kind, name, fn) => probes.push({ name: `${kind === "m" ? "mobile" : "web"}: ${name}`, kind, fn });
+// `fresh`: the account is not signed in yet; `init`: [script, argument] put into the page before its own code.
+const only = (kind, name, fn, options = {}) => probes.push({ name: `${kind === "m" ? "mobile" : "web"}: ${name}`, kind, fn, ...options });
 
 both("a double press on send on a slow network", async (page, ui) => {
   await page.goto(page.base + ui.home);
@@ -464,6 +465,663 @@ both("the page is opened in the middle of an answer", async (page, ui) => {
   return { bug: torn.length > 0, saw: `states: ${JSON.stringify(seen.slice(0, 4))}` };
 });
 
+// -- the first path on the phone: consent, files, starters, the time running out, paying ------------------------------
+
+const changing = (page, glob, change) => page.route(glob, async (route) => {
+  const response = await route.fetch();
+  await route.fulfill({ response, json: change(await response.json()) });
+});
+const outOfTime = (sub) => ({ ...sub, status: "trialing", plan: "trial", balance_seconds: 0, work_seconds_left: 0, plan_seconds: 4500, coef: 5,
+  trial_summary: { tasks_done: 3, files_made: 4, work_seconds: 900 } });
+const openSheets = (page) => page.locator(".sheet:not(.leaving)").count();
+const said = (page) => page.locator("#toasts").innerText();
+const comeBack = (page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+const documents = (page) => page.locator("input[type=file][accept*='.xlsx'], input[type=file][data-kind=document]");
+const csv = (name) => ({ name, mimeType: "text/csv", buffer: Buffer.from("a;b\n1;2\n") });
+const isUpload = (request) => /\/api\/projects\/[^/]+\/files$/.test(request.url()) && request.method() === "POST";
+
+/** The phone app around the page: `pay` hands back a wallet's token after `payMs`, everything else is written down. */
+const phoneApp = (payMs) => {
+  window.__host = [];
+  window.KvistHost = { platform: "android", call(id, name, json) {
+    window.__host.push({ name, args: JSON.parse(json) });
+    const answer = name === "wallets" ? ["google_pay"] : name === "pay" ? { token: JSON.stringify({ id: "tok_goodGooglePayToken01", object: "token", type: "card" }) } : null;
+    setTimeout(() => window.__kvistReply(id, JSON.stringify(answer)), name === "pay" ? payMs : 10);
+  } };
+};
+const hostCalls = (page, name) => page.evaluate((n) => window.__host.filter((c) => c.name === n).length, name);
+
+/** Ways to pay as the live server has them: this stand sells through the wallet and the development path only. */
+const PAY_PAGE = "https://pay.test/";
+async function sellByCard(page) {
+  await changing(page, "**/api/billing/config", (config) => ({ ...config, enabled: true, dev: false, suggested_country: "RU",
+    charge: { currency: "RUB", methods: [2, 11, 12, 13], prices: { start: "1290", pro: "3390", max: "8490", hours: "390" } } }));
+  await page.context().route(`${PAY_PAGE}**`, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Bank</h1>" }));
+  const asked = [];
+  await page.route("**/api/billing/checkout", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await new Promise((r) => setTimeout(r, 900));
+    await route.fulfill({ json: { redirect: `${PAY_PAGE}1` } });
+  });
+  return asked;
+}
+
+only("m", "the consent boxes: a slow answer, two presses, an answer lost on the way", async (page, ui) => {
+  await page.goto(`${page.base}/auth/github/login?next=%2Fm%2F`);
+  await page.locator("#t1").check();
+  await page.locator("#t2").check();
+  let posts = 0;
+  await page.route("**/api/me/terms", async (route) => {
+    posts += 1;
+    const response = await route.fetch();
+    await new Promise((r) => setTimeout(r, 900));
+    return posts === 1 ? route.abort("internetdisconnected") : route.fulfill({ response });
+  });
+  const start = page.locator(".gate .btn.primary");
+  await start.dblclick();
+  await page.waitForTimeout(400);
+  const waiting = await start.innerText();
+  await page.waitForTimeout(1200);
+  const problem = await said(page);
+  await start.click();
+  await page.locator(ui.field).waitFor();
+  return { bug: posts !== 2 || waiting === "Start" || !/connection/i.test(problem), saw: `${posts} requests for 2 tries; while waiting the button says ${JSON.stringify(waiting)}; then ${JSON.stringify(problem)}` };
+}, { fresh: true });
+
+only("m", "the sign-in screen when the network drops in the middle", async (page) => {
+  let lost = false;
+  await page.route("**/api/auth/config", (route) => {
+    if (lost) return route.continue();
+    lost = true;
+    return route.abort("internetdisconnected");
+  });
+  await page.goto(`${page.base}/m/`);
+  await page.waitForTimeout(1200);
+  const first = (await page.locator("#screen").innerText()).replace(/\s+/g, " ");
+  const again = page.getByText("Try again", { exact: true });
+  if (await again.count()) await again.click();
+  await page.getByText("Try it free with Google").waitFor({ timeout: 4000 }).catch(() => {});
+  const google = await page.getByText("Try it free with Google").count();
+  return { bug: /GitHub/.test(first) || google !== 1, saw: `${JSON.stringify(first.slice(0, 120))}; Google offered after a second try: ${google}` };
+}, { fresh: true });
+
+only("m", "a slow first load says that it is loading", async (page, ui) => {
+  await slowly(page, "**/api/me", "GET", 3000);
+  await page.goto(page.base + ui.home);
+  await page.waitForTimeout(1500);
+  const words = (await page.locator("body").innerText()).trim();
+  await page.locator(ui.field).waitFor();
+  return { bug: !words, saw: `after 1.5 s the screen says ${JSON.stringify(words)}` };
+});
+
+only("m", "the plan could not be read while loading", async (page, ui) => {
+  let lost = false;
+  await page.route("**/api/billing/subscription", (route) => {
+    if (lost) return route.continue();
+    lost = true;
+    return route.abort("internetdisconnected");
+  });
+  await page.goto(page.base + ui.home);
+  await page.waitForTimeout(1500);
+  const first = (await page.locator("#screen").innerText()).replace(/\s+/g, " ");
+  const again = page.getByText("Try again", { exact: true });
+  if (await again.count()) await again.click();
+  await page.locator(ui.field).waitFor();
+  return { bug: /plan/i.test(first), saw: JSON.stringify(first.slice(0, 160)) };
+});
+
+only("m", "a double press on the banner that opens the time-up sheet", async (page, ui) => {
+  await changing(page, "**/api/billing/subscription", outOfTime);
+  await page.goto(page.base + ui.home);
+  await page.locator(".banner-action").dblclick();
+  await page.waitForTimeout(900);
+  const n = await openSheets(page);
+  const title = n ? await page.locator(".sheet:not(.leaving) .sheet-title").last().innerText() : "";
+  await shot(page, "time-up.png");
+  return { bug: n !== 1 || !/trial time is up/.test(title), saw: `${n} sheets open, ${JSON.stringify(title)}` };
+});
+
+only("m", "a Remote customer works without hours and can buy a pack for Kvist's own models", async (page, ui) => {
+  await changing(page, "**/api/billing/subscription", (sub) => ({ ...sub, status: "active", plan: "remote", unmetered: true, own_machine: true, balance_seconds: 0, work_seconds_left: 0, plan_seconds: 0 }));
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.locator(".sheet .card.hours .btn", { hasText: "Buy hours" }).click({ timeout: 3000 }).catch(() => {});
+  const pack = await page.locator(".sheet-title", { hasText: "Buy hours" }).count();
+  for (let i = 0; i < 3 && await openSheets(page); i += 1) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+  }
+  await page.locator(ui.field).fill("quick");
+  await page.locator(ui.send).click();
+  await page.waitForTimeout(1500);
+  const n = (await call(page, "/api/tasks")).length;
+  return { bug: pack !== 1 || n !== 1, saw: `the pack is on sale: ${pack}; ${n} tasks started, ${await openSheets(page)} sheets open` };
+});
+
+only("m", "the time-up sheet names one price, whichever country is chosen", async (page, ui) => {
+  await changing(page, "**/api/billing/subscription", outOfTime);
+  await changing(page, "**/api/billing/config", (config) => ({ ...config, enabled: true, dev: false, suggested_country: "RU",
+    charge: { currency: "RUB", methods: [2], prices: { start: "1290" } }, finik: { currency: "KGS", prices: { start: "1390" } } }));
+  await page.goto(page.base + ui.home);
+  await page.locator(".banner-action").click();
+  await page.locator(".sheet.in").waitFor();
+  const words = async () => (await page.locator(".sheet.in").innerText()).replace(/\s+/g, " ");
+  const russia = await words();
+  await page.locator(".pay-countries button").first().click();
+  const kyrgyzstan = await words();
+  return { bug: !/1 290 ₽/.test(russia) || /сом/.test(russia) || !/1 390 сом/.test(kyrgyzstan) || /₽/.test(kyrgyzstan), saw: JSON.stringify([russia.slice(-120), kyrgyzstan.slice(-120)]) };
+});
+
+only("m", "the time-up sheet over a task that is finished", async (page, ui) => {
+  const task = await make(page, "quick");
+  await changing(page, "**/api/billing/subscription", (sub) => ({ ...outOfTime(sub), trial_summary: { tasks_done: 0, files_made: 0, work_seconds: 0 } }));
+  await open(page, ui, task);
+  await page.locator(ui.field).fill("and one more thing");
+  await page.locator(ui.send).click();
+  await page.locator(".sheet.in").waitFor();
+  const words = (await page.locator(".sheet.in").innerText()).replace(/\s+/g, " ");
+  const kept = await page.locator(ui.field).inputValue();
+  return { bug: /is paused|did 0 tasks/.test(words) || kept !== "and one more thing", saw: `${JSON.stringify(words.slice(0, 200))}; the box holds ${JSON.stringify(kept)}` };
+});
+
+only("m", "the time-up sheet closed by Back does not come again with a reload, and the way to pay stays", async (page, ui) => {
+  const task = await make(page, "quick");
+  await changing(page, "**/api/billing/subscription", outOfTime);
+  await changing(page, `**/api/sessions/${task.public_id}`, (one) => ({ ...one, status: "paused", reason: "hours_exhausted", paused_at: "2026-12-20T10:00:00Z" }));
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer .session").first().click();
+  await page.locator(".sheet.in").waitFor();
+  await page.goBack();
+  await page.waitForTimeout(500);
+  const closed = await openSheets(page);
+  await page.reload();
+  await page.locator(".banner-action").waitFor();
+  await page.waitForTimeout(1200);
+  const again = await openSheets(page);
+  return { bug: closed !== 0 || again !== 0 || !page.url().includes(task.public_id), saw: `after Back ${closed} sheets, after a reload ${again}, at ${new URL(page.url()).pathname}` };
+});
+
+only("m", "six files picked at once for a sleeping computer all arrive, and the message with them stands once", async (page, ui) => {
+  await make(page, "quick");
+  const [machine] = await call(page, "/api/machines");
+  await call(page, `/api/machines/${machine.id}/sleep`, "POST");
+  for (let i = 0; i < 40 && (await call(page, "/api/machines"))[0].display_status !== "asleep"; i += 1) await page.waitForTimeout(250);
+  await page.goto(page.base + ui.home);
+  // They all wait for the computer to wake, and the server holds four of one person at a time.
+  await documents(page).setInputFiles([1, 2, 3, 4, 5, 6].map((n) => csv(`list${n}.csv`)));
+  await page.waitForFunction(() => !document.querySelector(".filechip.busy"), null, { timeout: 30000 });
+  const chips = await page.locator(".filechip").allInnerTexts();
+  const problem = await said(page);
+  await page.locator(ui.field).fill("say");
+  await page.locator(ui.send).click();
+  await page.waitForURL(/\/s\//);
+  await page.waitForTimeout(1500);
+  const bubbles = await page.locator(".item-user").allInnerTexts();
+  await shot(page, "files-sent.png");
+  return { bug: chips.length !== 6 || chips.some((c) => !/KB/.test(c)) || problem !== "" || bubbles.length !== 1 || !/list6\.csv/.test(bubbles[0]),
+    saw: `${chips.length} chips, ${JSON.stringify(problem)}; bubbles ${JSON.stringify(bubbles)}` };
+});
+
+only("m", "the network is gone for a while, then the phone is back on it", async (page, ui) => {
+  const task = await make(page, "quick");
+  let down = false;
+  await page.routeWebSocket(/\/stream/, (socket) => (down ? socket.close() : socket.connectToServer()));
+  await open(page, ui, task);
+  down = true;
+  await page.evaluate(() => window.__sockets.forEach((s) => s.close()));
+  await page.waitForTimeout(8000);
+  const said = await page.locator(".banner").innerText();
+  down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(1500);
+  const left = await page.locator(".banner").count();
+  return { bug: !/reconnecting/i.test(said) || left !== 0, saw: `${JSON.stringify(said)}; 1.5 s after the network is back ${left} banners` };
+});
+
+only("m", "a file taken back while it is being sent", async (page, ui) => {
+  const ended = [];
+  page.on("requestfailed", (request) => isUpload(request) && ended.push("stopped"));
+  await slowly(page, "**/api/projects/*/files", "POST", 2500);
+  await page.goto(page.base + ui.home);
+  await documents(page).setInputFiles(csv("wrong.csv"));
+  await page.locator(".filechip.busy").waitFor();
+  await shot(page, "file-sending.png");
+  await page.locator(ui.field).fill("quick");
+  const early = await page.locator(ui.send).isEnabled();
+  await page.locator(".filechip-x").click();
+  await page.waitForTimeout(400);
+  const now = await page.locator(ui.send).isEnabled();
+  return { bug: early || !now || ended.length !== 1 || await page.locator(".filechip").count() !== 0, saw: `send before ${early}, after ${now}; the request ${ended[0] ?? "went on"}` };
+});
+
+only("m", "a file too large, a file of another kind and a name the server refuses each say why", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await documents(page).setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 32) });
+  const large = await said(page);
+  await page.evaluate(() => document.getElementById("toasts").replaceChildren());
+  await documents(page).setInputFiles({ name: "contract.doc", mimeType: "application/msword", buffer: Buffer.from("x") });
+  const other = await said(page);
+  await page.evaluate(() => document.getElementById("toasts").replaceChildren());
+  await documents(page).setInputFiles(csv(`${"x".repeat(130)}.csv`));
+  await page.locator(".toast.error").waitFor();
+  const name = await said(page);
+  return { bug: !/20 MB/.test(large) || !/contract\.doc: .*another kind/.test(other) || !/name/i.test(name) || await page.locator(".filechip").count() !== 0,
+    saw: JSON.stringify([large, other, name]) };
+});
+
+only("m", "the link is lost while a file is being sent", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  let tries = 0;
+  await page.route("**/api/projects/*/files", (route) => (tries += 1) === 1 ? route.abort("internetdisconnected") : route.continue());
+  await documents(page).setInputFiles(csv("report.csv"));
+  await page.locator(".toast.error").waitFor();
+  const kept = await page.locator(".filechip").count();
+  const words = await said(page);
+  await shot(page, "file-not-sent.png");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.locator(".filechip small", { hasText: "KB" }).waitFor({ timeout: 5000 }).catch(() => {});
+  const done = await page.locator(".filechip small", { hasText: "KB" }).count();
+  return { bug: kept !== 1 || done !== 1, saw: `the chip stays: ${kept}, ${JSON.stringify(words)}; arrived when the link was back: ${done}` };
+});
+
+only("m", "send pressed over and over while a file is on its way", async (page, ui) => {
+  let uploads = 0;
+  page.on("request", (request) => (uploads += isUpload(request) ? 1 : 0));
+  await slowly(page, "**/api/projects/*/files", "POST", 1500);
+  await page.goto(page.base + ui.home);
+  await documents(page).setInputFiles(csv("report.csv"));
+  await page.locator(ui.field).fill("quick");
+  for (let i = 0; i < 12; i += 1) {
+    await page.locator(ui.send).click({ force: true, timeout: 500 }).catch(() => {});
+    await page.waitForTimeout(200);
+  }
+  await page.waitForTimeout(1500);
+  const n = (await call(page, "/api/tasks")).length;
+  return { bug: n !== 1 || uploads !== 1, saw: `${n} tasks, ${uploads} uploads` };
+});
+
+only("m", "a photo, a file and words, and then the page is loaded again", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  const dot = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.locator("input[type=file]").first().setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: dot });
+  await documents(page).setInputFiles(csv("report.csv"));
+  await page.locator(ui.field).fill("put these together");
+  await page.locator(".thumb").waitFor();
+  await page.locator(".filechip small", { hasText: "KB" }).waitFor();
+  await page.waitForTimeout(700);
+  await page.reload();
+  await page.locator(ui.field).waitFor();
+  await page.waitForTimeout(700);
+  const [photos, files, words] = [await page.locator(".thumb").count(), await page.locator(".filechip").count(), await page.locator(ui.field).inputValue()];
+  return { bug: photos !== 1 || files !== 1 || words !== "put these together", saw: `${photos} photos, ${files} files, ${JSON.stringify(words)}` };
+});
+
+only("m", "a file that fails while another chat is open does not lock the box", async (page, ui) => {
+  const task = await make(page, "quick");
+  await page.goto(page.base + ui.home);
+  await page.route("**/api/projects/*/files", async (route) => {
+    await new Promise((r) => setTimeout(r, 1800));
+    await route.fulfill({ status: 502, json: { error: { code: "upload_failed", message: "No. / Нет." } } }).catch(() => {});
+  });
+  await documents(page).setInputFiles(csv("report.csv"));
+  await page.locator(ui.field).fill("quick");
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer .session").first().click();
+  await page.waitForURL(new RegExp(task.public_id));
+  await page.waitForTimeout(2200);
+  await page.goBack();
+  await page.waitForTimeout(700);
+  const busy = await page.locator(".filechip.busy").count();
+  const can = await page.locator(ui.send).isEnabled();
+  return { bug: busy > 0 || !can, saw: `chips still sending: ${busy}; send works: ${can}` };
+});
+
+only("m", "a starter line never eats the person's own words", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await page.locator(ui.field).fill("my own long words");
+  await page.locator(".starter").first().dblclick();
+  const first = await page.locator(ui.field).inputValue();
+  await page.locator(".starter").nth(1).click();
+  const second = await page.locator(ui.field).inputValue();
+  const line = await page.locator(".starter").nth(1).innerText();
+  await page.locator(ui.field).fill("");
+  await page.locator(".starter").nth(1).click();
+  await page.locator(".starter").first().click();
+  const plain = await page.locator(ui.field).inputValue();
+  const only1 = (await page.locator(".starter").first().innerText()).trim();
+  return { bug: !first.startsWith("my own long words") || second !== `my own long words\n\n${line.trim()}` || plain !== only1, saw: JSON.stringify([first, second, plain]) };
+});
+
+only("m", "a built-in model that is refused, then one that is taken, seen from Advanced", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Advanced", { exact: true }).click();
+  const row = page.locator(".sheet .row", { hasText: "Model" }).first();
+  const before = await row.innerText();
+  await row.click();
+  let refusing = true;
+  await page.route("**/api/model", (route) => refusing ? route.fulfill({ status: 403, json: { error: { code: "region_locked", message: "Not here. / Не здесь." } } }) : route.continue());
+  const pick = page.locator(".model-row:not(.locked)", { hasText: "enough for" }).first();
+  const name = await pick.locator(".model-names > span").innerText();
+  await pick.dblclick();
+  await page.locator(".toast.error").waitFor();
+  const stays = await page.locator(".model-menu").count();
+  refusing = false;
+  await pick.click();
+  await page.locator(".model-menu").waitFor({ state: "detached" });
+  const after = await row.innerText();
+  return { bug: stays !== 1 || !after.includes(name), saw: `${JSON.stringify(before)} -> ${JSON.stringify(after)} after picking ${name}` };
+});
+
+only("m", "the machine's button in Advanced after the server refused it", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await make(page, "quick");
+  await page.reload();
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Advanced", { exact: true }).click();
+  const button = page.locator(".sheet .row.static .btn", { hasText: /sleep|wake/i });
+  await button.waitFor();
+  await refuse(page, "**/api/machines/*/sleep", "POST", 503);
+  await button.click();
+  await page.locator(".toast.error").waitFor();
+  const alive = await button.isEnabled();
+  return { bug: !alive, saw: `the button can be pressed again: ${alive}` };
+});
+
+only("m", "SDK keys: a key made once, a revoke that is refused, a new release while the key is on screen", async (page, ui) => {
+  await changing(page, "**/api/billing/subscription", (sub) => ({ ...sub, status: "active", plan: "start" }));
+  let keys = [{ id: 1, name: "old", prefix: "kvk_aaaaaaaa", last_used_at: null, revoked: false, frozen: false }];
+  let posts = 0;
+  let refusals = 0;
+  await page.route("**/api/sdk-keys**", async (route) => {
+    const method = route.request().method();
+    if (method === "POST") {
+      posts += 1;
+      await new Promise((r) => setTimeout(r, 500));
+      keys = [{ ...keys[0], id: 2, name: "script", prefix: "kvk_bbbbbbbb" }, ...keys];
+      return route.fulfill({ json: { ...keys[0], key: "kvk_bbbbbbbb-the-whole-key" } });
+    }
+    if (method === "DELETE") return route.fulfill((refusals += 1) === 1 ? { status: 503, json: {} } : { json: {} });
+    return route.fulfill({ json: { keys, base_urls: { openai: "https://x/openai", anthropic: "https://x/anthropic" }, plan_allows_sdk: true, max_active_keys: 5 } });
+  });
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.locator(".sheet .row", { hasText: "Keys for your programs" }).click();
+  await page.locator(".sheet input[maxlength='60']").fill("script");
+  await page.getByText("Make a key", { exact: true }).dblclick();
+  await page.getByText("kvk_bbbbbbbb-the-whole-key").waitFor();
+  await shot(page, "sdk-keys.png");
+  const revoke = page.getByText("Revoke", { exact: true }).last();
+  await revoke.click();
+  await page.waitForTimeout(600);
+  const alive = await revoke.isEnabled();
+  await page.route("**/m/build", (route) => route.fulfill({ contentType: "text/plain", body: "another-release" }));
+  await comeBack(page);
+  await page.waitForTimeout(1500);
+  const shown = await page.getByText("kvk_bbbbbbbb-the-whole-key").count();
+  return { bug: posts !== 1 || !alive || shown !== 1, saw: `${posts} keys made; revoke can be pressed again: ${alive}; the key is still on screen: ${shown}` };
+});
+
+only("m", "paying on a page: two presses, the way there and back, the money a little late", async (page, ui) => {
+  let paid = false;
+  await changing(page, "**/api/billing/subscription", (sub) => (paid ? { ...sub, status: "active", plan: "start", balance_seconds: 180000, plan_seconds: 180000, work_seconds_left: 36000 } : outOfTime(sub)));
+  const asked = await sellByCard(page);
+  const task = await make(page, "quick");
+  await open(page, ui, task);
+  await page.locator(ui.field).fill("a draft of mine");
+  await page.locator(".banner-action").click();
+  await page.locator(".sheet .btn.primary", { hasText: "Pay" }).dblclick();
+  await page.waitForURL(`${PAY_PAGE}**`, { timeout: 4000 }).catch(() => {});
+  const there = page.url().startsWith(PAY_PAGE);
+  // Platega sends the person back to the address the page named; Finik and Freedom Pay to the start screen.
+  const named = asked[0]?.next ?? "/workspace/";
+  await page.goto(page.base + ui.home);
+  await page.waitForTimeout(1500);
+  const early = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+  await shot(page, "pay-checking.png");
+  paid = true;
+  await page.getByText(/^Paid\./).waitFor({ timeout: 9000 }).catch(() => {});
+  const late = await said(page);
+  const words = await page.locator(ui.field).inputValue().catch(() => "(no box)");
+  const at = new URL(page.url()).pathname;
+  return { bug: asked.length !== 1 || !there || named !== ui.session(task.public_id) || at !== named || /Paid\./.test(early) || !/checking/i.test(early) || !/^Paid\./.test(late) || words !== "a draft of mine",
+    saw: `${asked.length} checkouts ${JSON.stringify(asked[0])}; opened here: ${there}; back: ${JSON.stringify(early.slice(0, 120))}; then ${JSON.stringify(late)}; ${JSON.stringify(words)} at ${at}` };
+});
+
+only("m", "back from the payment page of the app without paying", async (page, ui) => {
+  await sellByCard(page);
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.locator(".sheet .btn", { hasText: "Buy hours" }).click();
+  await page.locator(".plan-card.pack").click();
+  await page.locator(".sheet .btn.primary", { hasText: "Pay" }).click();
+  await page.waitForFunction(() => window.__host.some((c) => c.name === "open"));
+  await page.waitForTimeout(300);
+  await comeBack(page);
+  await page.waitForTimeout(2500);
+  const words = await said(page);
+  const n = await openSheets(page);
+  return { bug: /Paid/.test(words) || n === 0, saw: `the page says ${JSON.stringify(words)}, ${n} sheets open` };
+}, { init: [phoneApp, 10] });
+
+only("m", "the bank refused: the page it sends back to says so", async (page, ui) => {
+  await page.goto(`${page.base}/m/?payment=failed`);
+  await page.locator(ui.field).waitFor();
+  await page.waitForTimeout(400);
+  const words = await said(page);
+  await page.reload();
+  await page.locator(ui.field).waitFor();
+  await page.waitForTimeout(400);
+  const again = await said(page);
+  return { bug: !/did not go through/.test(words) || again !== "", saw: `${JSON.stringify(words)}, after a reload ${JSON.stringify(again)}` };
+});
+
+only("m", "the phone's wallet: two presses, the answer about the charge lost on the way", async (page, ui) => {
+  await page.route("https://pay.google.com/**", (route) => route.abort());
+  let answers = 0;
+  await page.route("**/api/wallet/pay", async (route) => {
+    const response = await route.fetch();
+    return (answers += 1) === 1 ? route.abort("internetdisconnected") : route.fulfill({ response });
+  });
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.locator(".sheet .btn", { hasText: "Plans" }).click();
+  await page.locator(".plan-card", { hasText: "Start" }).click();
+  await page.locator(".wallet-fallback").dblclick();
+  await page.getByText(/^Paid\./).waitFor({ timeout: 9000 }).catch(() => {});
+  const words = await page.locator("#layer").innerText();
+  const says = await said(page);
+  await page.waitForTimeout(500);
+  const card = (await page.locator(".card.hours").innerText().catch(() => "")).replace(/\s+/g, " ");
+  const { charges } = await (await fetch(`${page.base}/__test/charges`)).json();
+  const opened = await hostCalls(page, "pay");
+  return { bug: charges.length !== 1 || opened !== 1 || !/^Paid\./.test(says) || !/Start/.test(card),
+    saw: `${charges.length} charges, the system's sheet opened ${opened} times; ${JSON.stringify(says)}; ${/did not go/.test(words) ? "said the payment failed" : ""}; the account shows ${JSON.stringify(card.slice(0, 80))}` };
+}, { init: [phoneApp, 300] });
+
+/** Keeps the page's database connections, so a probe can close them the way a phone does behind a page it put away. */
+const holdDatabase = () => {
+  const real = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (...args) {
+    const request = real.apply(this, args);
+    request.addEventListener("success", () => (window.__database = request.result));
+    return request;
+  };
+};
+const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const photo = (page) => page.locator("input[type=file]").first();
+const arrivedFile = (page) => page.locator(".filechip small", { hasText: "KB" }).waitFor();
+
+only("m", "the wallet charged, the network stayed away past the look, and Pay is pressed again", async (page, ui) => {
+  await page.route("https://pay.google.com/**", (route) => route.abort());
+  let offline = false;
+  let pays = 0;
+  await page.route("**/api/**", async (route) => {
+    if (offline) return route.abort("internetdisconnected");
+    if (!route.request().url().endsWith("/api/wallet/pay") || (pays += 1) > 1) return route.continue();
+    offline = true;
+    await route.fetch();
+    return route.abort("internetdisconnected");
+  });
+  await page.goto(page.base + ui.home);
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.locator(".sheet .btn", { hasText: "Buy hours" }).click();
+  await page.locator(".plan-card.pack").click();
+  await page.locator(".wallet-fallback").click();
+  const status = page.locator(".pay-status").last();
+  await page.waitForTimeout(6000);
+  const looking = await status.innerText();
+  // The look takes a minute; then the page says what it knows, and stops saying that it is checking.
+  await status.getByText(/has not come in yet/).waitFor({ timeout: 90_000 });
+  // A banner takes a fifth of a second to sink away.
+  await page.waitForTimeout(500);
+  const checking = await page.locator(".banner", { hasText: "Checking" }).count();
+  await page.locator(".wallet-fallback").click();
+  await page.waitForTimeout(800);
+  const again = await status.innerText();
+  offline = false;
+  await page.locator(".wallet-fallback").click();
+  await page.getByText(/^Paid\./).waitFor({ timeout: 6000 }).catch(() => {});
+  const says = await said(page);
+  const { charges } = await (await fetch(`${page.base}/__test/charges`)).json();
+  const bought = (await call(page, "/api/billing/subscription")).purchased_seconds;
+  return { bug: charges.length !== 1 || bought !== 36_000 || !/Checking/.test(looking) || checking !== 0 || !/not come in yet/.test(again) || !/^Paid\./.test(says),
+    saw: `${charges.length} charges, ${bought} s bought; ${JSON.stringify([looking, again, says])}; still "checking" after the look: ${checking}` };
+}, { init: [phoneApp, 10] });
+
+only("m", "the session ended by itself and another person signs in in the same tab", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await photo(page).setInputFiles({ name: "passport.png", mimeType: "image/png", buffer: DOT });
+  await documents(page).setInputFiles(csv("salary.csv"));
+  await page.locator(ui.field).fill("private words");
+  await page.locator(".thumb").waitFor();
+  await arrivedFile(page);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => localStorage.setItem("kvist.paying", JSON.stringify({ kind: "start", resumes: false, path: "", told: true, at: Date.now(), owner: -1,
+    before: { plan: "", start: "", renew: false, hours: 0, searches: 0 } })));
+  await page.context().clearCookies();
+  await changing(page, "**/api/billing/subscription", (sub) => ({ ...sub, status: "active", plan: "start", period_start: "z" }));
+  await page.goto(page.base + ui.home);
+  await page.locator(".gate h1").waitFor();
+  await page.evaluate(async () => {
+    const send = async (path, body = {}) => (await fetch(path, { method: "POST", headers: { "X-Kvist-Client": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+    const { nonce } = await send("/api/auth/apple/nonce");
+    const token = await (await fetch(`/__test/apple-token?nonce=${encodeURIComponent(nonce)}`)).json();
+    await send("/api/auth/apple", { identity_token: token.identityToken, authorization_code: token.authorizationCode, nonce, name: token.name });
+    await send("/api/me/terms", { terms: true, privacy: true });
+  });
+  await page.goto(page.base + ui.home);
+  await page.locator(ui.field).waitFor();
+  await page.waitForTimeout(1500);
+  const seen = [await page.locator(".thumb").count(), await page.locator(".filechip").count(), await page.locator(ui.field).inputValue(), await said(page)];
+  const name = (await call(page, "/api/me")).name;
+  return { bug: name !== "Ada Lovelace" || seen[0] !== 0 || seen[1] !== 0 || seen[2] !== "" || /Paid/.test(seen[3]), saw: `${name} sees ${JSON.stringify(seen)}` };
+});
+
+only("m", "signing out after the phone closed the page's database", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await documents(page).setInputFiles(csv("salary.csv"));
+  await arrivedFile(page);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => window.__database.close());
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.getByText("Sign out", { exact: true }).click();
+  await page.locator(".gate h1").waitFor();
+  const rows = await page.evaluate(() => new Promise((resolve) => {
+    const request = indexedDB.open("kvist-held", 1);
+    request.onsuccess = () => {
+      const all = request.result.transaction("places").objectStore("places").getAll();
+      all.onsuccess = () => resolve(all.result.flatMap((row) => row.files.map((file) => file.name)));
+    };
+  }));
+  return { bug: rows.length > 0, saw: `left in the browser: ${JSON.stringify(rows)}` };
+}, { init: [holdDatabase] });
+
+only("m", "a file sent after the phone closed the page's database does not come back", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  await documents(page).setInputFiles(csv("report.csv"));
+  await arrivedFile(page);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => window.__database.close());
+  await page.locator(ui.field).fill("quick");
+  await page.locator(ui.send).click();
+  await page.waitForURL(/\/s\//);
+  await page.waitForTimeout(700);
+  await page.goto(page.base + ui.home);
+  await page.locator(ui.field).waitFor();
+  await page.waitForTimeout(800);
+  const n = await page.locator(".filechip").count();
+  return { bug: n !== 0, saw: `${n} files in the box of a new chat` };
+}, { init: [holdDatabase] });
+
+only("m", "a search pack whose money comes after the look, with the page left open", async (page, ui) => {
+  let bought = 0;
+  await page.route("**/api/search/usage", (route) => route.fulfill({ json: { enabled: true, day: 0, per_day: 10, week: 0, per_week: 40, bought } }));
+  await page.goto(page.base + ui.home);
+  const { id } = await call(page, "/api/me");
+  // The person was already told that it has not come: from here on nobody presses anything.
+  await page.evaluate((owner) => localStorage.setItem("kvist.paying", JSON.stringify({ kind: "searches", resumes: false, path: "", told: true, at: Date.now(), owner,
+    before: { plan: "trial", start: "", renew: false, hours: 0, searches: 0 } })), id);
+  await page.reload();
+  await page.locator(ui.field).waitFor();
+  await page.waitForTimeout(1500);
+  const early = await said(page);
+  bought = 100;
+  await page.getByText(/^Paid\./).waitFor({ timeout: 45_000 }).catch(() => {});
+  const late = await said(page);
+  return { bug: early !== "" || !/^Paid\./.test(late), saw: JSON.stringify([early, late]) };
+});
+
+only("m", "a photo added while a file goes again with the message", async (page, ui) => {
+  await page.goto(page.base + ui.home);
+  let tries = 0;
+  await page.route("**/api/projects/*/files", async (route) => {
+    if ((tries += 1) === 1) return route.fulfill({ status: 502, json: { error: { code: "upload_failed", message: "No. / Нет." } } });
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    return route.continue();
+  });
+  await documents(page).setInputFiles(csv("report.csv"));
+  await page.locator(".filechip.failed").waitFor();
+  await page.locator(ui.field).fill("quick");
+  await page.locator(ui.send).click();
+  await page.waitForTimeout(400);
+  await photo(page).setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: DOT });
+  await page.waitForURL(/\/s\//);
+  await page.waitForTimeout(700);
+  const left = [await page.locator(".composer .thumb").count(), await page.locator(".composer .filechip").count(), await page.locator(ui.field).inputValue()];
+  const bubble = (await page.locator(".item-user").first().innerText()).replace(/\s+/g, " ");
+  return { bug: left[0] !== 1 || left[1] !== 0 || left[2] !== "" || !/report\.csv/.test(bubble), saw: `in the box ${JSON.stringify(left)}; sent ${JSON.stringify(bubble)}` };
+});
+
+only("m", "a file refused for want of time is not sent again until there is more", async (page, ui) => {
+  let paid = false;
+  let tries = 0;
+  await changing(page, "**/api/billing/subscription", (sub) => ({ ...sub, balance_seconds: sub.balance_seconds + (paid ? 36_000 : 0) }));
+  await page.route("**/api/projects/*/files", (route) => (tries += 1, paid ? route.continue() : route.fulfill({ status: 402, json: { error: { code: "no_hours", message: "No. / Нет." } } })));
+  await page.goto(page.base + ui.home);
+  await documents(page).setInputFiles(csv("report.csv"));
+  await page.locator(".filechip.failed").waitFor();
+  for (let i = 0; i < 4; i += 1) {
+    await comeBack(page);
+    await page.waitForTimeout(400);
+  }
+  const before = tries;
+  paid = true;
+  await comeBack(page);
+  await arrivedFile(page).catch(() => {});
+  return { bug: before !== 1 || tries !== 2, saw: `${before} uploads over 4 returns to the page, ${tries} once there was time` };
+});
+
 // -- run ------------------------------------------------------------------------------------------------------------
 const ENGINE = process.env.ENGINE || "chromium";
 const browser = await pw[ENGINE].launch(ENGINE === "chromium" && process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {});
@@ -476,12 +1134,13 @@ async function run(probe) {
     server = await startServer();
     context = await browser.newContext(probe.kind === "m" ? { ...pw.devices[ENGINE === "webkit" ? "iPhone 14" : "Pixel 7"], locale: "en-US" } : { viewport: { width: 1280, height: 800 }, locale: "en-US" });
     await context.addInitScript(holdSockets);
+    if (probe.init) await context.addInitScript(...probe.init);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(12000);
     page.base = server.url;
-    await prepare(page, server.url);
+    if (!probe.fresh) await prepare(page, server.url);
     Object.assign(row, await probe.fn(page, UI[probe.kind]));
     if (errors.length) row.errors = [...new Set(errors)];
   } catch (error) {

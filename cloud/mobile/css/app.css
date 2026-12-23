@@ -160,6 +160,7 @@ h1, h2, h3, h4, h5, h6, p { margin: 0; }
 .row:active:not(.static):not(:disabled) { background: var(--s3); }
 .row-main { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
 .row-main small { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-main small.whole { white-space: normal; }
 .row-end { color: var(--text2); font-size: 14px; }
 .row.danger { color: var(--bad); border-radius: var(--r-m); background: var(--s2); }
 /* Quiet on purpose: deleting the account is findable, not one tap away from "sign out". */
@@ -275,8 +276,10 @@ h1, h2, h3, h4, h5, h6, p { margin: 0; }
 .sheet-grab i { width: 36px; height: 4px; border-radius: 2px; background: var(--s3); }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 16px; flex: none; }
 .sheet-title { font-size: 20px; font-weight: 600; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-body { display: grid; align-content: start; gap: 14px; padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
-#toasts { position: fixed; left: 0; right: 0; bottom: calc(132px + env(safe-area-inset-bottom)); display: grid; justify-items: center; pointer-events: none; z-index: 60; padding: 0 16px; }
+.sheet-part { display: contents; }
+/* Rows keep their height and the sheet scrolls: a group clips its corners, and a grid would squash it to nothing instead. */
+.sheet-body { display: grid; grid-auto-rows: max-content; align-content: start; gap: 14px; padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#toasts { position: fixed; left: 0; right: 0; bottom: max(calc(132px + env(safe-area-inset-bottom)), calc(var(--dock-h, 0px) + 8px)); display: grid; justify-items: center; pointer-events: none; z-index: 60; padding: 0 16px; }
 .toast { max-width: 420px; padding: 12px 16px; border-radius: 12px; background: var(--s3); color: var(--text); font-size: 15px; }
 .toast.error { background: #4a1f1a; color: #ffd9d4; }
 
@@ -297,6 +300,7 @@ h1, h2, h3, h4, h5, h6, p { margin: 0; }
 .plan-card.current { background: var(--s2); }
 .plan-card.static:active { background: none; }
 .plan-card.static .btn { justify-self: start; margin-top: 6px; }
+.btn.apple, .btn.google { padding: 0 12px; }
 .btn.apple { background: #fff; color: #000; }
 .btn.apple:active { background: #e8e8e8; }
 .btn.google { background: #fff; border-color: #747775; color: #1f1f1f; }
@@ -351,6 +355,12 @@ body.no-sky #stars { opacity: 0; visibility: hidden; }
   padding: 18px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
 .composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 10px; border-radius: 22px; background: var(--s1); }
 .composer-foot { display: flex; align-items: center; gap: 8px; }
+/* On the right even while the model and the depth between it and the plus are hidden. */
+.composer-foot .round { margin-left: auto; }
+/* Drawn small, pressed with a finger. */
+.plus, .round { position: relative; }
+.plus::after, .round::after { content: ""; position: absolute; inset: -5px; }
+.row .btn.small, .pay-countries button, .sheet .link { min-height: 44px; }
 /* Under the answers only: the start screen has none yet. */
 .dock-note { display: none; margin: -2px 0 -4px; padding: 0 8px; color: var(--text3); font-size: 10.5px; line-height: 1.3; text-align: center; text-wrap: balance; }
 .in-session .dock-note { display: block; }
@@ -485,19 +495,23 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 .github-link { justify-self: center; min-height: 44px; }
 
 .filechip { flex: none; max-width: 220px; display: grid; gap: 1px; align-content: center; position: relative; min-height: 52px; padding: 6px 30px 6px 12px; border-radius: 14px; background: var(--s2); font-size: 14px; line-height: 1.25; }
+.filechip-main { display: grid; gap: 1px; align-content: center; min-width: 0; min-height: 40px; text-align: left; }
 .filechip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filechip small { color: var(--text3); font-size: 12px; }
 .filechip.busy small { animation: filechip-wait 1.1s ease-in-out infinite; }
 @keyframes filechip-wait { 50% { opacity: .4; } }
+.filechip.failed small { color: var(--bad); }
+/* The crosses are drawn small in the corner; a finger has room around them. */
+.filechip-x::after, .thumb-x::after { content: ""; position: absolute; inset: -8px -6px -14px -14px; }
 .filechip-x { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 11px; color: var(--text2); }
 @media (prefers-reduced-motion: reduce) { .filechip.busy small { animation: none; } }
 
 .done-slot:empty { display: none; }
-.done-slot { padding: 8px 16px 0; display: grid; gap: 4px; }
+.done-slot { padding: 8px 16px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .done-line { margin: 0; color: var(--text2); font-size: 14px; line-height: 1.4; }
-.estimate { display: grid; gap: 2px; }
+.estimate { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .estimate-q { color: var(--text2); font-size: 14px; }
-.estimate-row { display: flex; gap: 0 2px; margin: 0 -8px; }
+.estimate-row { display: flex; flex-wrap: wrap; gap: 0 2px; margin: 0 -8px; }
 .estimate-row button { min-height: 44px; flex: 0 1 auto; min-width: 0; padding: 0 8px; color: var(--text); font-size: clamp(12px, 3.6vw, 14px); white-space: nowrap; }
 .estimate-row button:active { color: var(--text3); }
 

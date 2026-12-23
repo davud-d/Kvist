@@ -6,6 +6,9 @@ import { t } from "./i18n.js";
 
 const stack = [];
 const DRAG_CLOSE_PX = 90;
+// The second press of a double tap lands on the sheet the first one opened: it must neither close it nor press what came
+// up under the finger.
+const DOUBLE_TAP_MS = 300;
 
 const layer = () => document.getElementById("layer");
 
@@ -66,6 +69,12 @@ export function openSheet({ title, build, variant = "", onClose = () => {} }) {
   stack.at(-1)?.node.classList.add("under");
   const content = build(close, body);
   if (content !== undefined) body.append(...[content].flat(Infinity).filter(Boolean));
+  const openedAt = performance.now();
+  for (const part of [scrim, panel]) part.addEventListener("click", (event) => {
+    if (event.timeStamp - openedAt >= DOUBLE_TAP_MS) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   layer().append(scrim, panel);
   stack.push(entry);
   // Give the browser the off-screen position before starting the transition.
@@ -95,12 +104,13 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeTop();
 });
 
+const READ_MS = 60;
 let toastTimer = 0;
-/** A short line near the bottom: `kind` "error" stays longer. */
+/** A short line near the bottom: `kind` "error" stays longer, and so does a line that takes longer to read. */
 export function toast(text, kind = "") {
   if (!text) return;
   const host = document.getElementById("toasts");
   host.replaceChildren(h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status" }, text));
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => host.replaceChildren(), kind === "error" ? 6000 : 3000);
+  toastTimer = setTimeout(() => host.replaceChildren(), Math.max(kind === "error" ? 6000 : 3000, text.length * READ_MS));
 }

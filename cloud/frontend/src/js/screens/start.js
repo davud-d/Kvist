@@ -10,11 +10,15 @@ import { nextPath, plansOpen } from "../format.js";
 import { workHours } from "../../work.mjs";
 import { errorBox, liveRegion, manualAccessBox } from "../ui.js";
 
-async function waitForSubscription(tries = 60) {
+const SLOW_LOOK_MS = 10_000;
+
+/** Resolves true once the payment has become a plan, false when the person has left the screen meanwhile (`gone`). */
+async function waitForSubscription(gone, pause = 2000, tries = 60) {
   for (let i = 0; i < tries; i += 1) {
     const view = await syncPayments();
-    if (!plansOpen(view)) return view;
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (gone()) return false;
+    if (!plansOpen(view)) return true;
+    await new Promise((resolve) => setTimeout(resolve, pause));
   }
   throw Object.assign(new Error("timeout"), { code: "billing_unavailable" });
 }
@@ -52,6 +56,8 @@ export async function startScreen(root, { me }) {
       h("p.banner", { text: t("start.terms") }),
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/start" }, "+ GitHub") : null,
       action,
+      // A trial is still running: this page is a look at the plans, and the work is one press away.
+      subscription.status === "none" ? null : h("p", {}, h("a", { href: nextPath(location.search) }, t("accountNav.back"))),
       status));
 
   const done = () => location.replace(nextPath(location.search));
@@ -86,18 +92,13 @@ export async function startScreen(root, { me }) {
         refused = error;
       }
     }
-    if (eligible.payment_pending) {
-      replace(action, h("p.hint.wait", { text: t("start.confirming") }));
-      waitForSubscription().then(done).catch(fail);
-      return null;
-    }
     const problem = h("div", {}, refused ? errorBox(refused) : null);
     const open = (plan) => {
       // Pick how to pay, then the payment page, which returns here.
       choosePayment(config, plan);
       status.textContent = "";
     };
-    replace(action, h("div.stack", {},
+    const showPlans = (paid) => replace(action, h("div.stack", {},
       h("div.row", {}, ...["start", "pro", "max"].map((plan) => {
         const found = config.plans.find((p) => p.id === plan);
         return h("button.btn.ghost", { type: "button", onclick: () => open(plan),
@@ -109,7 +110,29 @@ export async function startScreen(root, { me }) {
             h("button.btn.ghost", { type: "button", onclick: () => open("remote"),
               text: `REMOTE · ${chargeLabel(config, "remote", config.remote.price_usd)}/` + t("start.year") }))
         : null,
+      paid || null,
       problem));
+    if (!eligible.payment_pending) {
+      showPlans();
+      return null;
+    }
+    // A payment page that was opened and left looks the same to us as one just paid on, for two days: the person says which.
+    let waiting = true;
+    let left = false;
+    replace(action, h("div.stack", {},
+      h("p.hint.wait", { text: t("start.confirming") }),
+      h("button.btn.ghost", { type: "button", text: t("start.notPaid"), onclick: () => {
+        waiting = false;
+        showPlans(h("p.hint", { text: t("start.maybePaid") }));
+      } })));
+    const watch = (pause) => waitForSubscription(() => left, pause).then((paid) => paid && done()).catch((error) => {
+      if (left) return;
+      if (waiting) fail(error);
+      // Beside the plans it goes on looking, slowly: a payment that was made after all must show up without the person's help.
+      else setTimeout(watch, SLOW_LOOK_MS, SLOW_LOOK_MS);
+    });
+    watch();
+    return () => { left = true; };
   } else {
     replace(action, manualAccessBox());
   }

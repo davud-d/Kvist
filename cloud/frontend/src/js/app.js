@@ -1,6 +1,6 @@
 // The app shell: header, router, footer. Each screen is a function (root, ctx) → cleanup.
 import { accountNav } from "./account-nav.js";
-import { api } from "./api.js";
+import { api, signOut } from "./api.js";
 import { readBoot } from "./boot.js";
 import { append, h, replace } from "./dom.js";
 import { nextPath } from "./format.js";
@@ -25,11 +25,6 @@ export function navigate(path, { replace: swap = false } = {}) {
   else history.pushState(null, "", path);
   if (matchMedia("(min-width: 900px)").matches) window.scrollTo(0, 0);
   render();
-}
-
-async function signOut() {
-  await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
-  location.href = "/";
 }
 
 function header(active, funnel) {
@@ -92,8 +87,10 @@ async function render() {
     // A new account has nothing but the two boxes until they are ticked; the server refuses everything else too.
     termsScreen(main, async (answer) => {
       await refreshMe();
-      // The trial has started and the machine is being made: straight to the first task, a page of its own.
-      if (answer && answer.trial_started) { location.replace(nextPath(location.search)); return; }
+      // The trial has started and the machine is being made: straight to the first task, a page of its own. Accepted
+      // in another tab, or the first answer lost on a bad network: the plan is there all the same.
+      const started = answer?.trial_started || (await api("/api/billing/subscription")).status !== "none";
+      if (started) { location.replace(nextPath(location.search)); return; }
       navigate("/start" + location.search, { replace: true });
     });
     return;

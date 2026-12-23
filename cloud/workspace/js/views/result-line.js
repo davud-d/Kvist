@@ -2,7 +2,7 @@
 // is left), and, after the third finished task, one question the person answers with one press: how long this would
 // have taken them. The line goes with the next message.
 
-import { account, api, shouldAskEstimate, workedFor, workLeft, workTime } from "../cloud.js";
+import { account, api, leftTime, shouldAskEstimate, timeIsOut, workedFor } from "../cloud.js";
 import { basename, fill, h } from "../dom.js";
 import { counted, lang, t } from "../i18n.js";
 import { toast } from "./toast.js";
@@ -45,12 +45,16 @@ export function mountResult() {
   let shown = null;
   // Asked on this screen and still showing: a redraw must not take the question away, a reload must not bring it back.
   const open = new Set();
+  let drawn = "";
 
   async function estimate(task, bucket) {
+    for (const button of el.querySelectorAll("button")) button.disabled = true;
     try {
       await api(`/api/tasks/${task.id}/estimate`, { method: "POST", body: { bucket } });
     } catch (error) {
       toast(error.localized ?? String(error), "error");
+      drawn = "";
+      paint(shown);
       return;
     }
     task.human_estimate = bucket;
@@ -67,13 +71,20 @@ export function mountResult() {
     const made = (agent.lastMade ?? []).map(basename);
     const count = Math.max(task.files_made ?? 0, made.length);
     const files = made.length ? fileList(made, count - made.length, language) : count ? counted(count, ["файл", "файла", "файлов"], ["file", "files"]) : "";
-    const line = t(files ? "result files" : "result plain").replace("{files}", files).replace("{time}", workedFor(task.used_seconds, account.sub)).replace("{left}", workTime(workLeft(account.sub)));
+    const sub = account.sub;
+    const left = sub?.unmetered ? "" : timeIsOut(sub) ? t("warn no hours") : t("result left").replace("{left}", leftTime(sub));
+    // A file's name goes in as it is: "$&" in it must not mean anything to replace().
+    const line = `${t(files ? "result files" : "result plain").replace("{files}", () => files).replace("{time}", workedFor(task.used_seconds, sub))} ${left}`.trim();
     const before = readAsked();
     const asked = open.has(task.id) ? !task.human_estimate : shouldAskEstimate(account.tasks, task, before);
     if (asked && !open.has(task.id)) {
       open.add(task.id);
       rememberAsked(before.add(String(task.id)));
     }
+    // The account is refreshed every few seconds; buttons made again would slip from under the finger.
+    const shape = [task.id, language, line, asked].join("|");
+    if (shape === drawn) return;
+    drawn = shape;
     fill(el,
       h("p", {}, line),
       asked ? h("div", { class: "estimate" },

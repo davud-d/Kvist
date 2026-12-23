@@ -4,7 +4,7 @@ import { mountMentions } from "../mentions.js";
 // agent asks something, the question takes the field's place, because answering it is the next thing to do.
 // Details (screen, helpers, background commands, a file's changes) open in the side sheet on request.
 
-import { activate, answer, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
+import { activate, answer, mayRun, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
 import { nextEnd, questionCard, stillOpen, takesWords } from "../questions.js";
 import { sessionOp } from "../bridge.js";
 import { account, canResume, onAccount, projectName, workedFor, workSeconds } from "../cloud.js";
@@ -49,8 +49,12 @@ export function mountChat(root) {
   const menus = fieldMenus(input, "0 100%");
   const picks = runPicks(composer, menus);
   foot.append(picks.model, h("span", { class: "spacer" }), picks.effort, send);
-  const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => { send.disabled = !ready(); } });
-  const ready = () => Boolean(input.value.trim() || photos.images.length);
+  const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => {
+    send.disabled = !ready();
+    input.readOnly = photos.sending;
+    if (shownAgent) keepDraft(filesOf(shownAgent), photos.names);
+  } });
+  const ready = () => Boolean(input.value.trim() || photos.images.length) && !photos.sending;
   onAccount(picks.redraw);
   document.addEventListener("kvist:model-picker", () => {
     if (store.mode === "chat") queueMicrotask(picks.openModel);
@@ -80,11 +84,13 @@ export function mountChat(root) {
 
   // What is being written belongs to the task it was written in.
   const placeOf = (agent) => agent.publicId || agent.id;
-  const photosOf = new Map();
+  const filesOf = (agent) => `${placeOf(agent)} files`;
+  const attachedTo = new Map();
   const fit = () => {
     input.style.height = "auto";
     input.style.height = input.value && input.scrollHeight ? `${Math.min(input.scrollHeight, 240)}px` : "";
     send.disabled = !ready();
+    photos.say();
   };
   const write = (text) => {
     input.value = text;
@@ -116,10 +122,12 @@ export function mountChat(root) {
     if (shownAgent) {
       // A new task has got its id since its words were typed.
       keepDraft(placeOf(shownAgent), input.value);
-      photosOf.set(shownAgent.id, photos.images);
+      attachedTo.set(shownAgent.id, photos.hold());
     }
+    const lost = attachedTo.has(agent.id) ? "" : readDraft(filesOf(agent));
     shownAgent = agent;
-    photos.set(photosOf.get(agent.id) ?? []);
+    photos.put(attachedTo.get(agent.id));
+    if (lost) photos.missing(lost);
     write(readDraft(placeOf(agent)));
     dialogFor = null;
     sessionOp(agent.workspace, "input-history").then((reply) => { history = reply.entries ?? []; historyAt = history.length; }).catch(() => {});
@@ -290,37 +298,49 @@ export function mountChat(root) {
     const agent = active();
     if (!agent || !ready()) return;
     const asked = agent.dialogs[0];
-    if (takesWords(asked) && input.value.trim() && !photos.images.length) {
+    if (takesWords(asked) && input.value.trim() && !photos.images.length && !photos.hasFiles) {
       const value = input.value.trim();
       write("");
       answer(agent, asked, { value });
       return;
     }
     const text = input.value;
-    const images = photos.images;
-    // Files go to the task's project first; one that does not arrive stays in the field with the words.
-    const files = photos.hasFiles ? await photos.upload(agent.workspace || "default") : [];
-    if (files === null) return;
-    photos.set([]);
-    write("");
+    const attached = photos.hold();
+    let files = [];
+    if (photos.hasFiles) {
+      // Asked before anything is sent: files must not travel for a message that cannot go.
+      if (!mayRun()) return;
+      // Files go to the task's project first; one that does not arrive stays in the field with the words.
+      files = await photos.upload(agent.workspace || "default");
+      if (files === null) {
+        mayRun();
+        return;
+      }
+    }
+    const taken = photos.take(attached);
+    // The person may be in another task by the time the files have arrived: that one's field is not this message's.
+    if (agent === shownAgent) write("");
+    else [placeOf(agent), filesOf(agent)].forEach((place) => keepDraft(place, ""));
     if (text.trim()) history.push(text);
     historyAt = history.length;
-    // The words and the photos come back if the cloud refuses them (no key, no hours, a bad repository link).
-    sendGoal(agent, imageGoal(text, images), files).then((sent) => {
+    // The words, the photos and the files come back if the cloud refuses them (no key, no hours, a bad repository link).
+    sendGoal(agent, imageGoal(text, taken.images), files).then((sent) => {
       if (sent) return;
       if (agent === shownAgent) {
-        photos.set([...images, ...photos.images]);
+        photos.giveBack(taken);
         write(joinDrafts(text, input.value));
         return;
       }
-      photosOf.set(agent.id, [...images, ...(photosOf.get(agent.id) ?? [])]);
+      photos.giveBack(taken, attached);
       keepDraft(placeOf(agent), joinDrafts(text, readDraft(placeOf(agent))));
     });
-    toBottom();
+    if (agent === shownAgent) toBottom();
   }
 
   input.addEventListener("input", () => write(input.value));
   input.addEventListener("keydown", (event) => {
+    // The words are fixed while their files are on the way; the arrows would put an older message in their place.
+    if (input.readOnly) return;
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       submit();

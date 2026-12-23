@@ -3,6 +3,9 @@
 
 import { localized } from "./format.js";
 
+// What is said when nobody said anything: a proxy's page instead of the server's answer (a release, an overload).
+const NO_ANSWER = "The server did not answer. Try again in a minute. / Сервер не ответил. Попробуйте ещё раз через минуту.";
+
 export class ApiError extends Error {
   constructor(status, code, message, extra = {}) {
     super(code);
@@ -28,7 +31,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
     });
   } catch (error) {
     if (error.name === "AbortError") throw error;
-    throw new ApiError(0, "offline", "No connection. / Нет соединения.");
+    throw new ApiError(0, "offline", "No connection. Check the network and try again. / Нет соединения. Проверьте сеть и попробуйте ещё раз.");
   }
   const text = await response.text();
   let data = null;
@@ -39,7 +42,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   }
   if (!response.ok) {
     const failure = data?.error ?? data?.detail ?? {};
-    throw new ApiError(response.status, failure.code ?? `http_${response.status}`, failure.message ?? "", failure);
+    throw new ApiError(response.status, failure.code ?? `http_${response.status}`, failure.message || NO_ANSWER, failure);
   }
   return data;
 }

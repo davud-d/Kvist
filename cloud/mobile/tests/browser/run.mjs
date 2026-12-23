@@ -309,6 +309,7 @@ scenario("built-in model: nothing about models on the first screen; the list say
   assert.match(await menu.innerText(), /Not available in your country/);
   await menu.getByText("Claude Sonnet 5.5").click();
   assert.match(await menu.innerText(), /Anthropic does not allow its models to be used in Russia/);
+  assert.match(await menu.innerText(), /If you have moved, write to support\./, "the link stands inside its sentence");
   assert.equal(chosen, null, "tapping a locked model chooses nothing");
   await menu.getByText("DeepSeek V4.1 Flash").click();
   await page.waitForFunction(() => !document.querySelector(".model-menu"));
@@ -339,7 +340,7 @@ scenario("a document is sent into the project at once and named in the message; 
   });
   await page.locator(".plus").click();
   await page.locator(".pop-item", { hasText: "File" }).click();
-  const input = page.locator("input[type=file][accept*='.xlsx']");
+  const input = page.locator("input[data-kind=document]");
   await input.setInputFiles({ name: "bad.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
   await page.locator(".toast.error", { hasText: /bad\.xlsx: .*Excel, Word, PDF/ }).waitFor();
   assert.equal(await page.locator(".filechip").count(), 0, "a refused file leaves no chip");
@@ -371,6 +372,52 @@ scenario("the time ran out: one sheet with the work done, the plan to take and a
   assert.match(await sheet.innerText(), /Nothing renews by itself/);
   assert.equal(await page.locator(".composer-input").inputValue(), "one more thing", "the words are still in the box");
   await shot(page, "time-up");
+});
+
+scenario("on a small phone a sheet scrolls instead of squashing its rows, and send is always on the right", async (page) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  let out = false;
+  await page.route("**/api/search/usage", (route) => route.fulfill({ json: { enabled: true, day: 0, per_day: 10, week: 0, per_week: 40, bought: 0 } }));
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: response.ok() ? { ...(await response.json()), estimated_saved_seconds: 10_800 } : await response.json() });
+  });
+  await page.route("**/api/billing/subscription", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), status: "trialing", plan: "trial", plan_seconds: 4500, coef: 5, purchased_seconds: 0,
+      balance_seconds: out ? 0 : 4500, trial_summary: { tasks_done: 3, files_made: 4, work_seconds: 900 } } });
+  });
+  await page.route("**/api/model-key", (route) => route.fulfill({ json: BUILTIN_KEY }));
+  await page.route("**/api/sessions/pausedtask1", (route) => route.fulfill({ json: { ...OLD_TASK, id: 901, public_id: "pausedtask1", status: "paused",
+    reason: "hours_exhausted", paused_at: "2026-12-20T10:00:00Z", finished_at: null, title: "A register of bills to pay: supplier, amount, due date and status, overdue ones in red" } }));
+  await signIn(page);
+  const [box, send] = [await page.locator(".composer").boundingBox(), await page.locator(".composer .round").boundingBox()];
+  assert.ok(box.x + box.width - (send.x + send.width) < 24, `send stands on the right: ${send.x} in ${box.width}`);
+  const squashed = () => page.locator(".sheet.in").evaluate((sheet) => [...sheet.querySelectorAll(".group")]
+    .filter((group) => group.scrollHeight > group.clientHeight + 2).map((group) => group.innerText.replace(/\s+/g, " ")));
+  await page.getByLabel("Chats").first().click();
+  await page.locator(".drawer-account").click();
+  await page.locator(".sheet.in").waitFor();
+  assert.deepEqual(await squashed(), [], "the account");
+  await shot(page, "account-small");
+  out = true;
+  await page.goto(`${page.base}/m/s/pausedtask1`);
+  await page.locator(".sheet.in").waitFor();
+  assert.deepEqual(await squashed(), [], "the time-up sheet");
+  assert.ok((await page.locator(".sheet .group", { hasText: "Start" }).boundingBox()).height >= 44, "the plan and its price are there to read");
+  await shot(page, "time-up-small");
+  // What a finished task did and the one question under it: four answers, none of them past the edge.
+  out = false;
+  const finished = { ...OLD_TASK, used_seconds: 900, human_estimate: "" };
+  await page.route("**/api/tasks", (route) => route.fulfill({ json: [1, 2, 3].map((n) => ({ ...finished, id: 900 + n, public_id: `donetask${n}` })) }));
+  await page.route("**/api/sessions/donetask1", (route) => route.fulfill({ json: { ...finished, id: 901, public_id: "donetask1" } }));
+  await page.routeWebSocket(/tasks\/901\/stream/, (socket) => setTimeout(() => socket.send(JSON.stringify({ type: "history_end" })), 100));
+  await page.goto(`${page.base}/m/s/donetask1`);
+  await page.locator(".estimate-row button").first().waitFor();
+  const edges = await page.locator(".done-line, .estimate-row button").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().right)));
+  assert.equal(edges.length, 5);
+  assert.ok(edges.every((edge) => edge <= 360), `right edges: ${edges}`);
+  await shot(page, "done-small");
 });
 
 scenario("before the first task the question stands still, even on a later visit", async (page) => {
@@ -432,7 +479,7 @@ scenario("a file sent while Kvist's computer is still being made says so", async
   await signIn(page);
   await page.locator(".plus").click();
   await page.locator(".pop-item", { hasText: "File" }).click();
-  await page.locator("input[type=file][accept*='.xlsx']").setInputFiles({ name: "statement.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("PK\x03\x04 x") });
+  await page.locator("input[data-kind=document]").setInputFiles({ name: "statement.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("PK\x03\x04 x") });
   const toast = page.locator(".toast.error");
   await toast.waitFor();
   assert.match(await toast.innerText(), /statement\.xlsx: Kvist's computer is starting up\. Try again in a minute\./);

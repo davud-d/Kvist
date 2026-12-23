@@ -155,15 +155,15 @@ test("the server's one-time switch notice becomes the region banner, and nothing
   assert.equal(warnings({ ready: true, sub: { status: "active", balance_seconds: 9e4, plan_seconds: 1e5 }, key, machine: { display_status: "ready" }, regionSwitch: { vendor: "Anthropic", to: "X" } })[0].action, "model");
 });
 
-test("a terms_required answer sends the person to the consent screen", async () => {
-  const { api, ApiError, TERMS_URL } = await import("../js/cloud.js");
+test("a terms_required answer sends the person to the consent screen, which brings them back to this address", async () => {
+  const { api, ApiError } = await import("../js/cloud.js");
   const sent = [];
   const before = { fetch: globalThis.fetch, location: globalThis.location };
-  globalThis.location = { assign: (to) => sent.push(to), pathname: "/workspace/" };
+  globalThis.location = { assign: (to) => sent.push(to), pathname: "/workspace/s/abc123" };
   globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({ error: { code: "terms_required", message: "x" } }) });
   try {
     await assert.rejects(api("/api/me"), (error) => error instanceof ApiError && error.code === "terms_required");
-    assert.deepEqual(sent, [TERMS_URL]);
+    assert.deepEqual(sent, ["/start?next=%2Fworkspace%2Fs%2Fabc123"]);
   } finally {
     globalThis.fetch = before.fetch;
     globalThis.location = before.location;
@@ -243,4 +243,68 @@ test("a second pause of the same task is a new event for the time-up window", ()
   const second = { id: 3, paused_at: "2026-12-20T15:30:00Z" };
   assert.notEqual(pauseMark(first), pauseMark(second));
   assert.equal(pauseMark(first), pauseMark({ ...first }), "the same pause redrawn is the same event");
+});
+
+test("a paid plan with its time out is sent where time is sold: the plans page would only send it back", async () => {
+  const { timeShop } = await import("../js/cloud.js");
+  const before = globalThis.location;
+  globalThis.location = { pathname: "/workspace/" };
+  try {
+    assert.equal(timeShop({ status: "active", balance_seconds: 0 }), "/dashboard");
+    assert.equal(timeShop({ status: "trialing", balance_seconds: 0 }), "/start?next=%2Fworkspace%2F");
+    assert.equal(timeShop({ status: "none" }), "/start?next=%2Fworkspace%2F");
+    assert.equal(timeShop(null), "/start?next=%2Fworkspace%2F");
+  } finally {
+    globalThis.location = before;
+  }
+});
+
+test("a plan on the person's own machine has no meter: its zero is not 'time is up'", () => {
+  const remote = { status: "active", unmetered: true, balance_seconds: 0, work_seconds_left: 0, plan_seconds: 0 };
+  const state = { ready: true, sub: remote, key: { set: true }, machine: { display_status: "ready" }, projects: [] };
+  assert.equal(cannotRun(state), null);
+  assert.deepEqual(warnings(state).map((item) => item.id), []);
+  assert.equal(cannotRun({ ...state, sub: { ...remote, unmetered: false } }), "no_hours");
+});
+
+test("the wallet's last seconds are 'under 5 min', not 'time is up' while Kvist can still run", () => {
+  const sub = { status: "trialing", coef: 5, balance_seconds: 4, work_seconds_left: 0, plan_seconds: 4500 };
+  const low = warnings({ ready: true, sub, key: { set: true }, machine: { display_status: "ready" } }).find((item) => item.id === "low-hours");
+  assert.match(low.value, /5/);
+});
+
+test("an account that did not load is asked for again, never shown as one with no plan and no key", async () => {
+  const { account, loadAccount } = await import("../js/cloud.js");
+  const before = globalThis.fetch;
+  globalThis.fetch = async (path) => (path === "/api/ledger" ? { ok: false, status: 500, json: async () => ({}) }
+    : { ok: true, status: 200, json: async () => (path === "/api/me" ? { id: 1, terms_accepted: true } : []) });
+  try {
+    await assert.rejects(loadAccount(), (error) => error.status === 0);
+    assert.equal(account.ready, false);
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
+test("every reason the server stops a task for is said in words, not by its code", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { lang, t } = await import("../js/i18n.js");
+  const server = readFileSync(new URL("../../backend/kvist_cloud/tasks.py", import.meta.url), "utf8");
+  const reasons = [...server.match(/PAUSE_REASONS = frozenset\(([^)]*)\)/)[1].matchAll(/"([a-z_]+)"/g)].map((found) => found[1]);
+  assert.ok(reasons.length > 5);
+  const before = lang.current;
+  try {
+    for (lang.current of ["en", "ru"]) {
+      for (const reason of reasons) assert.notEqual(t(`pause: ${reason}`), `pause: ${reason}`, `${lang.current}: ${reason}`);
+    }
+  } finally {
+    lang.current = before;
+  }
+});
+
+test("a built-in model that was switched off asks for another model, never for a key", () => {
+  const state = { ready: true, sub: { status: "active", balance_seconds: 9e4, plan_seconds: 1e5 }, key: { set: false, builtin: true, provider: "kvist", model_id: "gone" }, machine: { display_status: "ready" } };
+  assert.equal(cannotRun(state), "model_unavailable");
+  assert.deepEqual(warnings(state).map((item) => [item.id, item.action]), [["model-unavailable", "model"]]);
+  assert.equal(cannotRun({ ...state, key: { set: false } }), "no_key");
 });

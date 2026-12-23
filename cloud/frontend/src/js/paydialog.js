@@ -63,15 +63,19 @@ export function choosePayment(config, plan) {
       note.textContent = offer ? t(chosen === "finik" ? "pay.finikNote" : "pay.note") : t("pay.selectRussia");
       go.disabled = !offer;
     });
+    const busy = (on) => {
+      go.disabled = on;
+      picker.inert = on;
+    };
     go.addEventListener("click", async () => {
-      go.disabled = true;
-      picker.inert = true;
+      busy(true);
       replace(problem);
+      // "Back" from the payment page brings this very page out of the browser's memory, as it was left: the button works again.
+      window.addEventListener("pageshow", () => busy(false), { once: true });
       try {
         await startCheckout(plan, chosen);
       } catch (error) {
-        go.disabled = false;
-        picker.inert = false;
+        busy(false);
         replace(problem, errorBox(error));
       }
     });

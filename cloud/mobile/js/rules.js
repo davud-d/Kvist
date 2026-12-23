@@ -11,10 +11,13 @@ const LOW_WORK_SECONDS = 10 * 60;
 const LOW_SHARE = 0.1;
 const LOW_TRIAL_SHARE = 0.2;
 
+/** Remote works on the person's own machine and is not counted in hours, except on Kvist's own models: those run on bought packs. */
+const timeIsOut = ({ sub, key }) => sub.balance_seconds <= 0 && (!sub.unmetered || Boolean(key?.builtin));
+
 /** The reason a message cannot be sent yet, from what the account looks like; null when it can. */
 export function cannotRun(account) {
   if (!account.sub || account.sub.status === "none") return "no_subscription";
-  if (account.sub.balance_seconds <= 0) return "no_hours";
+  if (timeIsOut(account)) return "no_hours";
   if (!account.key?.set && !account.key?.builtin) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
   return null;
 }
@@ -88,6 +91,7 @@ const FAILED_REASONS = new Set(["repo_access", "clone_failed"]);
 export function banner({ account, task = null, link = "up", seen = [] }) {
   if (link === "down") return { id: "link", level: "warn", text: "banner reconnecting", params: {}, action: null };
   if (!account.ready) return null;
+  if (account.paying) return { id: "paying", level: "info", text: "pay checking", params: {}, action: "plans" };
   const blocked = cannotRun(account);
   if (blocked === "no_subscription") return { id: "plan", level: "warn", text: "banner no plan", params: {}, action: "plans" };
   if (blocked === "no_hours") return { id: "hours", level: "warn", text: "banner no hours", params: {}, action: "plans" };
@@ -121,9 +125,26 @@ export function switchedNotice(key, seen = []) {
   return { id: "switched", level: "info", text: "banner switched", params: { from: from.label, to: key.label ?? "" }, action: "dismiss", seenKey: id };
 }
 
+/** What of the account a purchase changes. */
+export const holds = ({ sub, searches }) => ({ plan: sub?.plan ?? "", start: sub?.period_start ?? "", renew: Boolean(sub?.can_renew),
+  hours: sub?.purchased_seconds ?? 0, searches: searches?.bought ?? 0 });
+
+/** Whether the account now holds what was being bought (`before`: what it held when the payment began). */
+export function arrived({ kind, before }, now) {
+  const after = holds(now);
+  if (kind === "searches") return after.searches > before.searches;
+  // Packs are counted from the start of the period: one bought as it turned over is the first of the new one.
+  if (kind === "hours") return after.hours > (after.start === before.start ? before.hours : 0);
+  // A plan bought near the end of the current one waits behind it: the account keeps its plan and can no longer renew.
+  return (before.renew && !after.renew && after.plan === before.plan) || (after.plan === kind && (before.plan !== kind || before.start !== after.start));
+}
+
+/** The task the time ran out on; the server carries it on by itself once there is time again. */
+export const stoppedForTime = (task) => task?.status === "paused" && task.reason === "hours_exhausted";
+
 /** The key of a pause that ran out of time (the task and when it paused), or "" for any other task. */
 export function timeUpKey(task) {
-  if (task?.status !== "paused" || task.reason !== "hours_exhausted") return "";
+  if (!stoppedForTime(task)) return "";
   return `${task.id}:${task.paused_at ?? task.finished_at ?? task.started_at ?? ""}`;
 }
 

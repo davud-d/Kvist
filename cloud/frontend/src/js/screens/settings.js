@@ -1,8 +1,8 @@
 // Settings: the plan with a visible one-click cancel, language, account, machine.
-import { api } from "../api.js";
+import { api, signOut } from "../api.js";
 import { choosePayment } from "../paydialog.js";
 import { h, modal, replace, skeleton } from "../dom.js";
-import { shortDate } from "../format.js";
+import { plansOpen, shortDate } from "../format.js";
 import { locale, rememberLocale, setLocale, t } from "../i18n.js";
 import { gmailCard } from "../gmail.js";
 import { resetMachineDialog } from "../machinereset.js";
@@ -112,6 +112,8 @@ export async function settingsScreen(root, { me, navigate }) {
       current.status === "none"
         ? h("p.dim", {}, t("dashboard.noPlan"))
         : h("p", {}, planText(current)),
+      // The trial's texts send the person here to pick a plan: this is the way to them.
+      plansOpen(current) ? h("p", {}, h("a.btn", { href: "/start", "data-link": "" }, t("dashboard.startTrial"))) : null,
       current.status !== "none" && !isCancelled ? h("p", {}, cancel) : null,
       isCancelled ? installOffer() : null);
   };
@@ -147,10 +149,7 @@ export async function settingsScreen(root, { me, navigate }) {
       h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),
       h("a.btn.ghost", { href: "/connections" }, "Telegram · Gmail"),
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/settings" }, "+ GitHub") : null,
-      h("p", {}, h("button.btn.ghost", { type: "button", text: t("common.signOut"), onclick: async () => {
-        await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
-        location.href = "/";
-      } }))),
+      h("p", {}, h("button.btn.ghost", { type: "button", text: t("common.signOut"), onclick: signOut }))),
     h("section.card", { id: "machine" }, h("h2.h3", {}, t("settings.machineTitle")), machineBox)));
   const target = document.getElementById(location.hash.slice(1));
   if (target && root.contains(target)) target.scrollIntoView();

@@ -480,5 +480,7 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .result-line { display: flex; flex-direction: column; gap: var(--s1); padding: 0 var(--s2) var(--s2); font-size: var(--t-sm); color: var(--dim); }
 .result-line p { margin: 0; }
 .result-line .estimate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+/* A list row in a window (the keys): its button is as wide as its word. */
+.dialog .setting .btn { width: auto; }
 .model-row.locked { color: var(--dim); }
 .builtin-models:empty { display: none; }

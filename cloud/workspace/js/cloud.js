@@ -2,14 +2,15 @@
 // the task list. The rest of the page asks this module; only this module and bridge.js talk to the server.
 // Pure helpers sit at the top (no DOM, no fetch) so node --test covers them.
 
+import { claimDrafts, forgetDrafts } from "./drafts.js";
 import { lang, localized } from "./i18n.js";
 
 export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
 /** Sign in, then come back to exactly this address (a session's link works after signing in). */
 export const loginUrl = () => `/auth/choose?next=${encodeURIComponent(location.pathname)}`;
-/** Where an account that has not ticked the two consent boxes goes: the account app shows them before anything else. */
-export const TERMS_URL = "/start";
+/** The account app's first page: the two consent boxes for whoever has not ticked them, else the plans. It then opens this address again. */
+export const startUrl = () => `/start?next=${encodeURIComponent(location.pathname)}`;
 
 // -- pure helpers -------------------------------------------------------------------------
 
@@ -52,6 +53,17 @@ export function workTime(seconds, language = lang.current) {
 
 /** The seconds of work left on the model the account runs on; an older server sends only the wallet. */
 export const workLeft = (sub) => sub?.work_seconds_left ?? sub?.balance_seconds ?? 0;
+
+/** No time to work on. A plan on the person's own machine has no meter, so its zero is not "used up". */
+export const timeIsOut = (sub) => !sub?.unmetered && !(sub?.balance_seconds > 0);
+
+/** What is left in words. The last seconds of the wallet round to no work at all, and are still not "time is up". */
+export const leftTime = (sub) => workTime(timeIsOut(sub) ? 0 : Math.max(1, workLeft(sub)));
+
+export const onPaidPlan = (sub) => Boolean(sub) && sub.status !== "none" && sub.status !== "trialing";
+
+/** Where more time is bought: the plans page sends a paid plan straight back here, and that plan's own page sells more time. */
+export const timeShop = (sub) => (onPaidPlan(sub) ? "/dashboard" : startUrl());
 
 export function share(balance, total) {
   if (!total) return 0;
@@ -142,8 +154,8 @@ export function seesPhotos(key, models) {
 /** The starting lines this account can use: a line that needs a photo only where the model can see it. */
 export const usableLines = (lines, key, models) => (seesPhotos(key, models) ? lines : lines.filter((line) => !line.photo));
 
-/** The trial's welcome line is said once per browser, while the trial still has time. */
-export const trialToastDue = (sub, seen) => !seen && sub?.status === "trialing" && workLeft(sub) > 0;
+/** The trial's welcome line is said once per browser, while the trial still has time worth naming. */
+export const trialToastDue = (sub, seen) => !seen && sub?.status === "trialing" && workLeft(sub) >= 5 * 60;
 
 /** The country that closed a vendor, as a person reads it: the server's name for it (one string, or {ru, en}), never a bare ISO code. */
 export function lockCountry(lock, language = lang.current) {
@@ -190,8 +202,8 @@ export const canResume = (cloud) => cloud?.status === "paused";
 /** The reason a message cannot be sent yet, from what the account looks like; null when it can. */
 export function cannotRun(account) {
   if (!account.sub || account.sub.status === "none") return "no_subscription";
-  if (account.sub.balance_seconds <= 0) return "no_hours";
-  if (!account.key?.set) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
+  if (timeIsOut(account.sub)) return "no_hours";
+  if (!account.key?.set) return account.key?.builtin ? "model_unavailable" : account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
   return null;
 }
 
@@ -206,8 +218,10 @@ export const isPlumbing = (event, announced) =>
 
 const LOW_SECONDS = 10 * 60;
 const LOW_SHARE = 0.2;
+// What the notice about a paused task offers to do about it.
+const PAUSE_ACTIONS = { invalid_key: "key", hours_exhausted: "plan", region_locked: "model", no_model_for_remote: "model" };
 const MACHINE_REASONS = ["create_failed", "wake_failed", "wake_timeout", "sleep_failed", "delete_failed"];
-const PAUSE_REASONS = ["hours_exhausted", "region_locked", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping"];
+const PAUSE_REASONS = ["hours_exhausted", "region_locked", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping", "machine_suspended", "task_frozen", "no_model_for_remote"];
 
 /**
  * What the person should be told before it bites: nothing to run on, hours nearly gone, the server in trouble, a
@@ -222,11 +236,13 @@ export function warnings(state, agent = null, extra = []) {
   // Before the account has loaded there is no plan, key or machine yet; showing "none" would flash false alarms.
   if (!state.ready) return withTask(found, agent);
   if (!sub || sub.status === "none") found.push({ id: "no-plan", level: "warn", text: "warn no plan", action: "start" });
-  else if (sub.balance_seconds <= 0) found.push({ id: "no-hours", level: "error", text: "warn no hours", action: "plan" });
-  else if (workLeft(sub) < LOW_SECONDS || share(sub.balance_seconds, sub.plan_seconds) < LOW_SHARE) {
-    found.push({ id: "low-hours", level: "warn", text: "warn low hours", action: "plan", value: workTime(workLeft(sub)) });
+  else if (timeIsOut(sub)) found.push({ id: "no-hours", level: "error", text: "warn no hours", action: "plan" });
+  else if (!sub.unmetered && (workLeft(sub) < LOW_SECONDS || share(sub.balance_seconds, sub.plan_seconds) < LOW_SHARE)) {
+    found.push({ id: "low-hours", level: "warn", text: "warn low hours", action: "plan", value: leftTime(sub) });
   }
-  if (!key?.set) found.push({ id: "no-key", level: "warn", text: "warn no key", action: "key" });
+  // One of Kvist's own models that was switched off: another is picked, no key is asked for.
+  if (key?.builtin && !key.set) found.push({ id: "model-unavailable", level: "warn", text: "model_unavailable", action: "model" });
+  else if (!key?.set) found.push({ id: "no-key", level: "warn", text: "warn no key", action: "key" });
   if (state.regionSwitch) found.push({ id: `region-${state.regionSwitch.vendor}`, level: "warn", text: "warn region switched", value: state.regionSwitch.vendor, to: state.regionSwitch.to, action: "model" });
   if (machine?.display_status === "creating") {
     found.push({ id: "machine-preparing", level: "warn", text: "warn machine preparing" });
@@ -246,7 +262,7 @@ export function warnings(state, agent = null, extra = []) {
 function withTask(found, agent) {
   const cloud = agent?.cloud;
   if (cloud?.status === "paused" && PAUSE_REASONS.includes(cloud.reason)) {
-    found.push({ id: `paused-${cloud.reason}`, level: "warn", text: "warn paused", reason: `pause: ${cloud.reason}`, action: cloud.reason === "invalid_key" ? "key" : cloud.reason === "hours_exhausted" ? "plan" : cloud.reason === "region_locked" ? "model" : undefined });
+    found.push({ id: `paused-${cloud.reason}`, level: "warn", text: "warn paused", reason: `pause: ${cloud.reason}`, action: PAUSE_ACTIONS[cloud.reason] });
   }
   if (cloud?.status === "failed") found.push({ id: "failed", level: "error", text: "warn failed", reason: cloud.reason ? `pause: ${cloud.reason}` : "" });
   return found;
@@ -328,7 +344,7 @@ export async function api(path, { method = "GET", body } = {}) {
   if (!response.ok) {
     const error = data?.error ?? {};
     // Nothing on this page works before the consent boxes: send the person to them instead of showing "no key" banners.
-    if (response.status === 403 && error.code === "terms_required") location.assign(TERMS_URL);
+    if (response.status === 403 && error.code === "terms_required") location.assign(startUrl());
     throw new ApiError(response.status, error.code ?? "fallback", error.message ?? "");
   }
   return data;
@@ -364,6 +380,22 @@ export async function refreshHours() {
     account.feed = ledger.feed;
   }
   changed();
+  return Boolean(ledger);
+}
+
+/**
+ * Back from the payment page with the time still out: the provider's notice may be on its way or lost, so the server is
+ * asked to look the payment up itself.
+ */
+export async function lookForPayment() {
+  if (!timeIsOut(account.sub)) return;
+  try {
+    await api("/api/billing/sync", { method: "POST" });
+  } catch (error) {
+    console.warn("billing sync", error.code);
+    return;
+  }
+  await Promise.all([refreshHours(), refreshTasks()]);
 }
 
 export async function refreshTasks() {
@@ -417,7 +449,12 @@ export async function refreshKey() {
   const key = await quietly("/api/model-key");
   if (key) account.key = key;
   changed();
+  return Boolean(key);
 }
+
+let known;
+/** Resolves once it is known who is signed in: another person's drafts in this tab are gone by then. */
+export const personKnown = new Promise((resolve) => (known = resolve));
 
 let loaded;
 /** Resolves once the account is known: before that, "no plan" and "no project" only mean "not loaded yet". */
@@ -425,9 +462,18 @@ export const accountLoaded = new Promise((resolve) => (loaded = resolve));
 
 export async function loadAccount() {
   account.me = await api("/api/me");
+  // Everything else would be refused: the account app shows the two boxes, or why the account is blocked.
+  if (account.me.terms_accepted === false || account.me.ban) {
+    location.assign(account.me.ban ? "/dashboard" : startUrl());
+    throw new ApiError(403, account.me.ban ? "banned" : "terms_required");
+  }
+  claimDrafts(account.me.id);
+  known();
   const providers = await quietly("/api/model-providers");
   if (providers) account.providers = providers;
-  await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands(), refreshModels()]);
+  const [hours, key] = await Promise.all([refreshHours(), refreshKey(), refreshMachine(), refreshTasks(), refreshProjects(), refreshCommands(), refreshModels()]);
+  // Not loaded is not "no plan" and "no key": the page would tell a person who has both to go and get them.
+  if (!hours || !key) throw new ApiError(0, "network", "No connection. / Нет связи.");
   account.regionSwitch = regionSwitch(account.key);
   // Shown in this visit; the server stops reporting it from now on, so the next visit does not repeat it.
   if (account.regionSwitch) api("/api/model/switch-seen", { method: "POST" }).catch(() => {});
@@ -461,5 +507,6 @@ export async function machineAction(action) {
 
 export async function signOut() {
   await api("/auth/logout", { method: "POST" }).catch(() => {});
+  forgetDrafts();
   location.assign("/");
 }

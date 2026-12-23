@@ -1,13 +1,15 @@
 // The account: the hours left and when they renew, the machine, the model, the language, the legal pages, sign out.
 // The one place that answers "what am I paying for and what is left".
 
-import { account } from "../account.js";
+import { account, follow } from "../account.js";
+import { forgetVisit } from "../held.js";
+import { endPayment } from "../paying.js";
 import { api, post } from "../api.js";
 import { h, icon } from "../dom.js";
 import { duration, share, workSeconds, workTime } from "../format.js";
 import { lang, setLang, t } from "../i18n.js";
 import * as native from "../native.js";
-import { openSheet } from "../sheet.js";
+import { openSheet, toast } from "../sheet.js";
 import { advancedSheet } from "./advanced.js";
 import { paySheet, plansSheet } from "./billing.js";
 
@@ -18,7 +20,12 @@ export function hoursCard(sub, closeSheet) {
     return h("div", { class: "card hours" }, h("div", { class: "dim" }, t("no plan")),
       sells ? h("button", { class: "btn primary", type: "button", onclick: plansSheet }, t("choose plan")) : null);
   }
-  if (sub.unmetered) return h("div", { class: "card hours" }, h("div", { class: "hours-big" }, t("unmetered")), h("div", { class: "dim" }, t("plan named", { name: t(`plan ${sub.plan}`) })));
+  if (sub.unmetered) {
+    return h("div", { class: "card hours" }, h("div", { class: "hours-big" }, t("unmetered")), h("div", { class: "dim" }, t("plan named", { name: t(`plan ${sub.plan}`) })),
+      // Packs are for Kvist's own models there; what is left of them is said, or a bought one would leave no trace.
+      sub.balance_seconds > 0 ? h("div", { class: "dim" }, t("left of work", { left: workTime(workSeconds(sub)) })) : null,
+      sells ? h("button", { class: "btn", type: "button", onclick: () => paySheet("hours") }, t("buy hours")) : null);
+  }
   const left = Math.max(0, sub.balance_seconds);
   const saved = account.me?.estimated_saved_seconds ?? 0;
   const ratio = share(left, sub.plan_seconds + (sub.purchased_seconds ?? 0));
@@ -52,35 +59,54 @@ function searchesPart(usage, closeSheet, sells) {
         t("buy searches"))) : null);
 }
 
+/** The next person to sign in here meets neither this one's words and files nor a payment that was not theirs. */
+async function leaveNothing() {
+  endPayment();
+  await forgetVisit();
+}
+
 export function accountSheet({ go }) {
+  const hours = h("div");
+  let stop = () => {};
   openSheet({
     title: account.me?.name || account.me?.login || t("account"),
     variant: "tall",
-    build: (close) => [
-      hoursCard(account.sub, close),
-      h("div", { class: "group" },
-        native.inApp() ? null : h("a", { class: "row", href: "/connections?mobile=1" },
-          account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 22, height: 17, alt: "" }) : null,
-          "Telegram · Gmail"),
-        h("button", { class: "row", type: "button", onclick: () => advancedSheet({ go }) },
-          icon("key", 20), h("span", { class: "row-main" }, t("advanced")), icon("chevron-right", 18))),
-      h("div", { class: "group" },
-        h("div", { class: "row static" }, icon("sliders", 20), h("span", { class: "row-main" }, t("language")),
-          h("div", { class: "segments inline" }, ["en", "ru"].map((code) => h("button", { type: "button", class: lang.current === code ? "on" : "",
-            onclick: async () => {
-              setLang(code);
-              api("/api/me", { method: "PATCH", body: { locale: code } }).catch(() => {});
-              close();
-              location.reload();
-            } }, code.toUpperCase())))),
-        h("a", { class: "row", href: "/terms", onclick: (event) => { event.preventDefault(); native.open(`${location.origin}/terms`); } }, icon("file", 20), h("span", { class: "row-main" }, t("terms")), icon("external", 16)),
-        h("a", { class: "row", href: "/privacy", onclick: (event) => { event.preventDefault(); native.open(`${location.origin}/privacy`); } }, icon("lock", 20), h("span", { class: "row-main" }, t("privacy")), icon("external", 16))),
-      h("button", { class: "row danger", type: "button", onclick: async () => {
-        await fetch("/auth/logout", { method: "POST", headers: { "X-Kvist-Client": "1" }, credentials: "same-origin" });
-        location.assign("/m/");
-      } }, icon("logout", 20), h("span", { class: "row-main" }, t("sign out"))),
-      h("button", { class: "link-danger", type: "button", onclick: deleteSheet }, t("delete account")),
-    ],
+    onClose: () => stop(),
+    build: (close) => {
+      // Paying happens in a sheet over this one: what it bought is here when that sheet is gone.
+      stop = follow(hours, () => [account.sub, account.searches], () => hoursCard(account.sub, close));
+      return [
+        hours,
+        h("div", { class: "group" },
+          native.inApp() ? null : h("a", { class: "row", href: "/connections?mobile=1" },
+            account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 22, height: 17, alt: "" }) : null,
+            "Telegram · Gmail"),
+          h("button", { class: "row", type: "button", onclick: () => advancedSheet({ go }) },
+            icon("key", 20), h("span", { class: "row-main" }, t("advanced")), icon("chevron-right", 18))),
+        h("div", { class: "group" },
+          h("div", { class: "row static" }, icon("sliders", 20), h("span", { class: "row-main" }, t("language")),
+            h("div", { class: "segments inline" }, ["en", "ru"].map((code) => h("button", { type: "button", class: lang.current === code ? "on" : "",
+              onclick: async () => {
+                setLang(code);
+                api("/api/me", { method: "PATCH", body: { locale: code } }).catch(() => {});
+                close();
+                location.reload();
+              } }, code.toUpperCase())))),
+          h("a", { class: "row", href: "/terms", onclick: (event) => { event.preventDefault(); native.open(`${location.origin}/terms`); } }, icon("file", 20), h("span", { class: "row-main" }, t("terms")), icon("external", 16)),
+          h("a", { class: "row", href: "/privacy", onclick: (event) => { event.preventDefault(); native.open(`${location.origin}/privacy`); } }, icon("lock", 20), h("span", { class: "row-main" }, t("privacy row")), icon("external", 16))),
+        h("button", { class: "row danger", type: "button", onclick: async () => {
+          try {
+            await post("/auth/logout");
+          } catch (error) {
+            toast(error.localized, "error");
+            return;
+          }
+          await leaveNothing();
+          location.assign("/m/");
+        } }, icon("logout", 20), h("span", { class: "row-main" }, t("sign out"))),
+        h("button", { class: "link-danger", type: "button", onclick: deleteSheet }, t("delete account")),
+      ];
+    },
   });
 }
 
@@ -94,6 +120,7 @@ function deleteSheet() {
         go.disabled = true;
         try {
           const { erase_after: after } = await post("/api/me/delete", { confirm: true });
+          await leaveNothing();
           const date = new Date(after).toLocaleDateString(document.documentElement.lang, { day: "numeric", month: "long", year: "numeric" });
           body.replaceChildren(
             h("p", { class: "lead" }, t("delete account done", { date })),

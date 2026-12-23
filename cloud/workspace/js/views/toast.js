@@ -4,6 +4,8 @@ import { animate, enter, finished } from "../motion.js";
 import { h } from "../dom.js";
 
 const LIFETIME_MS = 3600;
+// A long sentence (which files did not fit, and why) needs longer than a word or two.
+const READ_MS_PER_LETTER = 60;
 
 export function toast(text, tone = "ok") {
   if (!text) return;
@@ -15,5 +17,5 @@ export function toast(text, tone = "ok") {
   setTimeout(async () => {
     await finished(animate(el, [{ opacity: 1 }, { opacity: 0, transform: "translateY(4px)" }], { ms: 180, fill: "forwards" }));
     el.remove();
-  }, LIFETIME_MS);
+  }, Math.max(LIFETIME_MS, text.length * READ_MS_PER_LETTER));
 }

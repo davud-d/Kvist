@@ -9,6 +9,13 @@ import { AFTER_UPLOAD, STARTERS } from "./starters.js";
 
 const ROLE_KEY = "kvist.role";
 const DEFAULT_ROLE = "business";
+const LINES = [...STARTERS.flatMap((group) => group.lines), ...Object.values(AFTER_UPLOAD)].flatMap((line) => [line.ru, line.en]);
+
+/** What the person typed themselves: the box without the starter line at its end. */
+export function ownWords(value) {
+  const line = LINES.find((text) => value === text || value.endsWith(`\n\n${text}`));
+  return line ? value.slice(0, value.length - line.length).trimEnd() : value;
+}
 
 export const chosenRole = () => {
   const stored = localStorage.getItem(ROLE_KEY);

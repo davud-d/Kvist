@@ -2,6 +2,7 @@
 // drawer. It decides what the rest do: open a session, send a message, pause, and which sheet a problem needs.
 
 import { account, changed, currentModel, defaultProject, onAccount, refresh } from "./account.js";
+import { payment } from "./paying.js";
 import { api, post } from "./api.js";
 import { createChat } from "./chat.js";
 import { setPictureTask } from "./web/pictures.js";
@@ -22,12 +23,12 @@ import { homeView } from "./home.js";
 import { lang, t } from "./i18n.js";
 import { mountHints } from "./hints.js";
 import * as native from "./native.js";
-import { banner, cannotRun, machineState, mayJoke, resumeWay, timeUpDue, timeUpKey, WORKING } from "./rules.js";
+import { arrived, banner, cannotRun, machineState, mayJoke, resumeWay, timeUpDue, timeUpKey, WORKING } from "./rules.js";
 import { reportStep, starterLabel } from "./funnel.js";
-import { openSheet, toast } from "./sheet.js";
+import { openSheet, sheetOpen, toast } from "./sheet.js";
 import { openStream } from "./session.js";
 import { accountSheet } from "./sheets/account.js";
-import { plansSheet, timeUpSheet } from "./sheets/billing.js";
+import { plansSheet, settlePayment, timeUpSheet } from "./sheets/billing.js";
 import { keySheet } from "./sheets/key.js";
 import { projectSheet } from "./sheets/project.js";
 import { reloadIfOutdated } from "./update.js";
@@ -111,7 +112,8 @@ export function startShell(root, { go, onAuth }) {
 
   root.replaceChildren(bar, homeEl, feedEl, jump, dock, drawer.node);
   // The bars are glass over the conversation, so the conversation leaves room for the dock by its height.
-  new ResizeObserver(() => root.style.setProperty("--dock-h", `${dock.offsetHeight}px`)).observe(dock);
+  // On the document, not the page: the short messages stand over the dock too, and they are outside of it.
+  new ResizeObserver(() => document.documentElement.style.setProperty("--dock-h", `${dock.offsetHeight}px`)).observe(dock);
 
   /** {kind: "new", projectId} or {kind: "session", publicId, task, feed, stream, link}. */
   let view = { kind: "new", projectId: "" };
@@ -288,6 +290,18 @@ export function startShell(root, { go, onAuth }) {
     onScreen: () => (view.kind === "session" ? view.publicId : "") });
   const lookForQuestions = () => account.ready && left.tasksChanged(account.tasks);
   onAccount(lookForQuestions);
+  const seePayment = () => settlePayment().catch((error) => (error.status === 401 ? onAuth() : console.warn("payment", error.message)));
+  // Money that came later than the page was looking for it is still said.
+  onAccount(() => payment() && !account.paying && arrived(payment(), account) && seePayment());
+  // A file refused because the computer was still being made goes by itself once it is up.
+  const isUp = () => ["ready", "working"].includes(machineState(account.machines));
+  let up = isUp();
+  onAccount(() => {
+    const now = isUp();
+    if (now && !up) composer.attachments.retry();
+    else composer.attachments.retryPaid();
+    up = now;
+  });
 
   // -- showing -----------------------------------------------------------------------------------------
 
@@ -432,7 +446,8 @@ export function startShell(root, { go, onAuth }) {
     const { images } = held;
     const asked = view.feed?.dialogs[0];
     if (takesWords(asked) && !images.length) {
-      composer.clear();
+      // The answer is words only: a file chosen meanwhile stays for the next message.
+      composer.sent({ images: [], files: [] });
       return answer(asked, { value: rawText });
     }
     const blocked = cannotRun(account);
@@ -459,13 +474,10 @@ export function startShell(root, { go, onAuth }) {
   async function startSession(text, rawText, held) {
     const { projectId } = view;
     const { images } = held;
-    const project = currentProject();
-    let files;
-    try {
-      files = await composer.attachments.pathsIn(project);
-    } catch {
-      return toast(t("file failed"), "error");
-    }
+    const here = opening;
+    const files = await composer.attachments.pathsIn(currentProject());
+    // A file that did not go says so itself; a person who left or went on typing meanwhile has not sent this yet.
+    if (!files || here !== opening || composer.value.trim() !== rawText) return undefined;
     // What the letter and the start screen's words leave from, measured before the page changes under them.
     const from = composer.fieldBox();
     const homeWords = homeEl.firstElementChild;
@@ -476,8 +488,8 @@ export function startShell(root, { go, onAuth }) {
     feed.task = { status: "starting" };
     const making = post("/api/tasks", { goal: text, ...(projectId ? { project_id: Number(projectId) } : {}), ...(files.length ? { files } : {}) });
     view = { kind: "session", publicId: "", projectId, feed, task: null, link: "up", making };
-    composer.forget(START);
-    composer.open(MAKING);
+    composer.sent(held);
+    composer.move(START, MAKING);
     homeEl.hidden = true;
     feedEl.hidden = false;
     paint();
@@ -487,12 +499,15 @@ export function startShell(root, { go, onAuth }) {
     try {
       task = await making;
     } catch (error) {
-      if (mine === opening) showNew(projectId);
+      if (mine === opening) {
+        composer.move(MAKING, START);
+        showNew(projectId);
+      }
       composer.giveBack(START, rawText, held);
       return sendFailed(error);
     }
     composer.move(MAKING, task.public_id);
-    refresh("tasks", "machines");
+    refresh("tasks", "machines", "projects");
     // The person went elsewhere while it was being created: it is in the list, the screen they chose stays.
     if (mine !== opening) return undefined;
     history.replaceState(null, "", `/m/s/${task.public_id}`);
@@ -505,14 +520,11 @@ export function startShell(root, { go, onAuth }) {
   async function sendInto(here, text, rawText, held) {
     const { publicId, feed } = here;
     const { images } = held;
-    let files;
-    try {
-      files = await composer.attachments.pathsIn(currentProject());
-    } catch {
-      return toast(t("file failed"), "error");
-    }
+    const now = opening;
+    const files = await composer.attachments.pathsIn(currentProject());
+    if (!files || now !== opening || composer.value.trim() !== rawText) return undefined;
     const from = composer.fieldBox();
-    composer.clear();
+    composer.sent(held);
     // Before the history is in, the message has no place to stand yet: it comes with the history.
     const item = here.task || here.making ? place(feed, rawText, images, from) : null;
     try {
@@ -621,17 +633,21 @@ export function startShell(root, { go, onAuth }) {
     });
   }
 
+  // While a payment is under way the bought searches are read too: they may be what is being waited for.
+  const readAgain = () => refresh("tasks", "sub", "machines", ...(payment() ? ["searches"] : [])).catch(() => {});
   let readAt = Date.now();
   setInterval(() => {
     const busy = account.tasks.some((task) => WORKING.has(task.status) || task.status === "waiting_for_user");
     if (document.hidden || Date.now() - readAt < (busy ? BUSY_REFRESH_MS : TASK_REFRESH_MS)) return;
     readAt = Date.now();
-    refresh("tasks", "sub", "machines").catch(() => {});
+    readAgain();
   }, BUSY_REFRESH_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
-    refresh("tasks", "sub", "machines").catch(() => {});
-    reloadIfOutdated(() => composer.value.trim().length > 0);
+    readAgain();
+    if (payment()) seePayment();
+    const { images, files } = composer.attachments;
+    reloadIfOutdated(() => composer.value.trim().length > 0 || images.length > 0 || files.length > 0 || sheetOpen());
   });
 
   return {

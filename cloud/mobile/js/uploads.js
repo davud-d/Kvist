@@ -21,9 +21,15 @@ export function uploadFile(projectId, file, signal) {
   return api(`/api/projects/${encodeURIComponent(projectId || "default")}/files`, { method: "POST", body: form, signal });
 }
 
+/** The refusal is about the file itself: sending it again would end the same way. Anything else may pass on a second try. */
+export const refusedForGood = (error) => [400, 413, 415].includes(error?.status);
+
 /** The key of the sentence that tells the person why a file did not go. */
 export function uploadProblem(error) {
   switch (error?.status) {
+    case 0: return "file offline";
+    case 400: return error.code === "bad_path" ? "file name" : "file failed";
+    case 402: return "file no time";
     case 413: return "file big";
     case 415: return "file type";
     case 429: return "file many";
@@ -33,6 +39,8 @@ export function uploadProblem(error) {
     case "runner_update_needed": return "file update";
     // The computer is still being made or woken (the first minutes of a new account): say so, do not call it a failure of the file.
     case "no_machine": case "machine_waking": return "file machine waking";
+    case "machine_suspended": return "machine suspended long";
+    case "disk_full": return "file disk full";
     default: return "file failed";
   }
 }

@@ -8,7 +8,9 @@ import { lang, t } from "./i18n.js";
 import * as native from "./native.js";
 import { closePopover } from "./popover.js";
 import { closeTop, toast } from "./sheet.js";
-import { grantTrial } from "./sheets/billing.js";
+import { endPayment, pathBeforePayment } from "./paying.js";
+import { claimDrafts } from "/workspace/js/drafts.js";
+import { grantTrial, settlePayment } from "./sheets/billing.js";
 import { workSeconds, workTime } from "./format.js";
 import { appleFirst } from "./rules.js";
 import { startShell } from "./shell.js";
@@ -122,7 +124,13 @@ function signInWay(provider) {
 }
 
 async function signIn() {
-  const config = await api("/api/auth/config").catch(() => null);
+  let config;
+  try {
+    config = await api("/api/auth/config");
+  } catch {
+    // Without it the page would offer only GitHub, which the people this is for do not have.
+    return problem("offline title", "offline body", signIn);
+  }
   const way = appleWay(config);
   // Apple's rules for its button: the Apple mark and "Continue with Apple", as large as the other ways in.
   const apple = way ? h("button", { class: "btn apple wide", type: "button", onclick: (event) => signInWithApple(way, event.currentTarget) },
@@ -140,6 +148,7 @@ async function signIn() {
     // The people this is for rarely have a GitHub account, so it is a quiet link under the main way in.
     h("a", { class: config?.google ? "link github-link" : "btn wide primary", ...signInWay("github") }, config?.google ? null : icon("github", 20),
       t("continue github")));
+  return undefined;
 }
 
 function terms(then) {
@@ -151,11 +160,13 @@ function terms(then) {
   b.addEventListener("change", sync);
   accept.addEventListener("click", async () => {
     accept.disabled = true;
+    accept.textContent = t("one moment");
     try {
       const reply = await post("/api/me/terms", { terms: true, privacy: true });
       then(Boolean(reply?.trial_started));
     } catch (error) {
       toast(error.localized, "error");
+      accept.textContent = t("begin");
       sync();
     }
   });
@@ -175,12 +186,28 @@ function problem(titleKey, bodyKey, retry) {
   centered(
     h("h1", {}, t(titleKey)),
     h("p", { class: "lead" }, t(bodyKey)),
-    h("button", { class: "btn primary wide", type: "button", onclick: retry }, t("try again")));
+    h("button", { class: "btn primary wide", type: "button", onclick: () => {
+      // The press is answered at once: the screen goes, and on a slow network says that it is loading.
+      screen.replaceChildren();
+      retry();
+    } }, t("try again")));
 }
 
 // -- boot ---------------------------------------------------------------------------------------------------------------
 
-async function boot({ trialStarted = false } = {}) {
+const QUIET_LOAD_MS = 800;
+
+/** Reads the account and shows the page; on a slow network an empty screen says that it is loading. */
+async function boot(options) {
+  const slow = setTimeout(() => screen.childElementCount || centered(h("p", { class: "lead" }, t("loading"))), QUIET_LOAD_MS);
+  try {
+    await start(options);
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+async function start({ trialStarted = false } = {}) {
   let me;
   try {
     me = await api("/api/me");
@@ -188,7 +215,10 @@ async function boot({ trialStarted = false } = {}) {
     if (error.status === 401) return signIn();
     return problem("offline title", "offline body", boot);
   }
+  // Another person signed in on the page that is open: a new load, so that nothing of the last one is left in its memory.
+  if (account.me && account.me.id !== me.id) return location.reload();
   account.me = me;
+  claimDrafts(me.id);
   lang.adopt(me.locale);
   if (me.ban) return problem("banned title", "banned body", boot);
   if (!me.terms_accepted) return terms((started) => boot({ trialStarted: started }));
@@ -202,11 +232,25 @@ async function boot({ trialStarted = false } = {}) {
   }
   screen.replaceChildren();
   shell = startShell(screen, { go, onAuth: signIn });
-  route();
+  comeFromPaying();
   sayIfDeletionCancelled();
   // The trial began with the terms: nothing is asked of the person now, only said once what they have.
   if (trialStarted && account.sub?.status === "trialing") toast(t("trial begun", { time: workTime(workSeconds(account.sub)) }));
   return undefined;
+}
+
+/** Opens the page; after a payment page, where the person was before it, saying what became of the payment. */
+function comeFromPaying() {
+  const failed = new URLSearchParams(location.search).get("payment") === "failed";
+  const path = pathBeforePayment();
+  if (failed || path) history.replaceState(null, "", parsePath(location.pathname).kind === "new" && path ? path : location.pathname);
+  route();
+  if (failed) {
+    endPayment();
+    toast(t("pay back failed"), "error");
+  } else {
+    settlePayment().catch((error) => (error.status === 401 ? signIn() : console.warn("payment", error.message)));
+  }
 }
 
 // Signing in again during the grace period cancels a deletion (the server leaves a notice); say so once, here.

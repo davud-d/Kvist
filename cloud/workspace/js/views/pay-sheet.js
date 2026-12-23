@@ -2,10 +2,10 @@
 // way on. Paying itself happens on the plans page; when the time comes back (the account is refreshed when the person
 // returns to this tab), the window closes and the paused task goes on by itself (the server resumes it).
 
-import { account, duration, onAccount, pauseMark, titleOf, workLeft } from "../cloud.js";
+import { account, duration, onAccount, onPaidPlan, pauseMark, refreshHours, timeIsOut, timeShop, titleOf } from "../cloud.js";
 import { h } from "../dom.js";
 import { paywallReason, reportStep } from "../funnel.js";
-import { t } from "../i18n.js";
+import { counted, t } from "../i18n.js";
 import { openModal } from "./modal.js";
 import { toast } from "./toast.js";
 
@@ -20,10 +20,12 @@ function words() {
   const { sub, me } = account;
   const trial = sub?.status === "trialing";
   const title = !sub || sub.status === "none" ? "pay title plan" : trial ? "pay title trial" : "pay title time";
-  const done = trial && sub.trial_summary ? t("pay trial done").replace("{tasks}", sub.trial_summary.tasks_done ?? 0).replace("{files}", sub.trial_summary.files_made ?? 0) : "";
+  const { tasks_done: tasks = 0, files_made: files = 0 } = (trial && sub.trial_summary) || {};
+  // "0 tasks and 0 files" is no reason to pay: what was not done is not said.
+  const done = tasks && files ? t("pay trial done").replace("{tasks}", counted(tasks, ["задачу", "задачи", "задач"], ["task", "tasks"])).replace("{files}", counted(files, ["файл", "файла", "файлов"], ["file", "files"])) : "";
   const own = me?.estimated_saved_seconds > 0 ? t("pay own estimate").replace("{time}", duration(me.estimated_saved_seconds)) : "";
   const task = pausedForTime();
-  const paused = task ? t("pay paused").replace("{title}", titleOf(task)) : "";
+  const paused = task ? t("pay paused").replace("{title}", () => titleOf(task)) : "";
   return { title: t(title), lines: [done, own, paused].filter(Boolean) };
 }
 
@@ -31,15 +33,17 @@ function words() {
 export function openPaySheet() {
   if (modal) return;
   const { title, lines } = words();
+  // A paid plan buys more time on its own page; the plans page is for a trial and for no plan.
+  const more = onPaidPlan(account.sub);
   reportStep("paywall_shown", paywallReason(account.sub));
-  const go = () => location.assign("/start");
+  const go = () => location.assign(timeShop(account.sub));
   modal = openModal({
     title,
     content: [
       ...lines.map((line) => h("p", {}, line)),
-      h("p", {}, t("pay start line")),
+      h("p", {}, t(more ? "pay more line" : "pay start line")),
       h("div", { class: "dialog-buttons" },
-        h("button", { class: "btn primary", type: "button", onclick: go }, t("pay choose plan")),
+        h("button", { class: "btn primary", type: "button", onclick: go }, t(more ? "buy hours" : "pay choose plan")),
         h("button", { class: "btn", type: "button", onclick: () => modal?.close() }, t("cancel"))),
       h("p", { class: "dim" }, t("pay fine")),
     ],
@@ -49,10 +53,16 @@ export function openPaySheet() {
     },
   });
   // The person pays in another tab and comes back: the account is refreshed, and the time is there again.
+  // The server may have refused a message before this page heard that the time is out: "back" means it was out here first.
+  let out = timeIsOut(account.sub);
+  if (!out) refreshHours();
   const stop = onAccount(() => {
-    if (account.sub?.status === "none" || workLeft(account.sub) <= 0) return;
-    modal?.close();
-    toast(t("pay back at work"));
+    const now = timeIsOut(account.sub);
+    if (out && !now) {
+      modal?.close();
+      toast(t("pay back at work"));
+    }
+    out = now;
   });
 }
 
@@ -70,7 +80,8 @@ function seenBefore() {
 export function watchPause() {
   const look = () => {
     const task = pausedForTime();
-    if (!task || !account.ready) return;
+    // A task may still be waiting when the time is already back (it goes on with the next message).
+    if (!task || !account.ready || !timeIsOut(account.sub)) return;
     const mark = pauseMark(task);
     const seen = seenBefore();
     if (seen.includes(mark)) return;

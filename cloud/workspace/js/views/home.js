@@ -3,8 +3,8 @@ import { mountMentions } from "../mentions.js";
 // task over (the project it goes to sits inside the field). Sessions and projects live in the drawer beside the
 // home button on the rail, so the screen itself stays quiet: just the field and any notices.
 
-import { pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
-import { account, accountLoaded, defaultProject, hintsAllowed, isFirstTask, onAccount, projectName, usableLines } from "../cloud.js";
+import { mayRun, pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
+import { account, accountLoaded, defaultProject, hintsAllowed, isFirstTask, onAccount, personKnown, projectName, usableLines } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { isStarterText, reportStep, starterDetail } from "../funnel.js";
@@ -71,6 +71,7 @@ function paintQuestion(title, line) {
 
 // This screen's place among the drafts; a task's is its own id.
 const HOME = "home";
+const HOME_FILES = "home files";
 
 // The project a new task goes to: the person's last choice while it exists, else the default one, else the newest.
 // "" when there is none yet: the cloud then puts the task in the default project itself.
@@ -104,12 +105,17 @@ export function mountHome(root) {
   const project = h("button", { class: "project-pick", type: "button", "aria-haspopup": "menu", title: t("project") });
   const foot = h("div", { class: "composer-foot" });
   const composer = h("div", { class: "composer home-composer" }, input, foot);
+  let known = false;
   // One menu at a time under the field: the project's, the model's or the effort's.
   const menus = fieldMenus(input);
   const picks = runPicks(composer, menus);
   foot.append(project, picks.model, h("span", { class: "spacer" }), picks.effort, send);
-  const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => { send.disabled = !ready(); } });
-  const ready = () => Boolean(input.value.trim() || photos.images.length);
+  const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => {
+    send.disabled = !ready();
+    input.readOnly = photos.sending;
+    if (known) keepDraft(HOME_FILES, photos.names);
+  } });
+  const ready = () => Boolean(input.value.trim() || photos.images.length) && !photos.sending;
   // Before the field's own keys, so the hint answers Enter and the arrows while it is open.
   // Only what needs no task: the rest of Kvist's commands act on a task's conversation.
   attachCommandHint(input, composer, () => submit(), () =>
@@ -141,8 +147,7 @@ export function mountHome(root) {
     const [from, to] = bracketSpan(text);
     input.focus();
     input.setSelectionRange(from, to);
-    if (photo) photos.choosePhotos();
-    else if (files) photos.chooseFiles();
+    if (photo || files) photos.choose();
   };
   // Occupations in one row of words, three lines of text under them, and the strongest fourth for those with a file.
   function paintStarters() {
@@ -153,8 +158,12 @@ export function mountHome(root) {
     const chosen = STARTERS.find((starter) => starter.id === role);
     const all = [...chosen.lines, { ...AFTER_UPLOAD[role], files: true }];
     const lines = usableLines(all, account.key, account.models);
+    // The account is refreshed every few seconds: lines made again would take the one under the finger away.
+    const shape = [role, language, ...lines.map((entry) => all.indexOf(entry))].join("|");
+    if (shape === paintStarters.shape) return;
+    paintStarters.shape = shape;
     fill(starters,
-      h("div", { class: "roles", role: "tablist" }, STARTERS.map((starter) => h("button", { class: `role${starter.id === role ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(starter.id === role), onclick: () => {
+      h("div", { class: "roles", role: "group", "aria-label": t("your work") }, STARTERS.map((starter) => h("button", { class: `role${starter.id === role ? " on" : ""}`, type: "button", data: { role: starter.id }, "aria-pressed": String(starter.id === role), onclick: () => {
         role = starter.id;
         try {
           localStorage.setItem(ROLE_KEY, role);
@@ -162,6 +171,7 @@ export function mountHome(root) {
           if (!(error instanceof DOMException)) throw error;
         }
         paintStarters();
+        starters.querySelector(`[data-role="${role}"]`).focus();
       } }, starter.label[language]))),
       h("p", { class: "dim starters-title" }, t("try this")),
       lines.map((entry) => h("button", { class: "starter", type: "button", onclick: () => useLine(entry[language], entry, all.indexOf(entry)) }, h("span", {}, entry[language]), icon("chev", 14))));
@@ -169,8 +179,8 @@ export function mountHome(root) {
 
   let waiting = false;
   const submit = async () => {
-    // Pressed again while the account is loading: the first press sends, once it has.
-    if (waiting) return;
+    // Pressed again while the account is loading or the files are on their way: the first press sends, once they are there.
+    if (waiting || photos.sending) return;
     waiting = true;
     await accountLoaded;
     waiting = false;
@@ -182,23 +192,26 @@ export function mountHome(root) {
       write("");
       return;
     }
+    // Asked before anything is sent: files must not travel for a task that cannot start.
+    if (photos.hasFiles && !mayRun()) return;
     const project = chosenProject();
-    send.disabled = true;
     const files = await photos.upload(project || "default");
-    send.disabled = !ready();
     // A file that did not arrive stays where it was put, with the words, and the reason is said.
-    if (files === null) return;
+    if (files === null) {
+      mayRun();
+      return;
+    }
     write("");
-    photos.set([]);
-    // The words and the photos come back if the task could not start (no key, no hours).
+    const taken = photos.take();
+    // The words, the photos and the files come back if the task could not start (no key, no hours).
     const first = firstTask();
-    const sent = await startTask(project, imageGoal(text, images), files);
+    const sent = await startTask(project, imageGoal(text, taken.images), files);
     if (sent) {
       if (first && started && isStarterText(text, started.text)) reportStep("starter_used", started.detail);
       started = null;
       return;
     }
-    photos.set([...images, ...photos.images]);
+    photos.giveBack(taken);
     write(joinDrafts(text, input.value));
   };
   const fit = () => {
@@ -206,16 +219,25 @@ export function mountHome(root) {
     input.style.height = "auto";
     input.style.height = input.value && input.scrollHeight ? `${Math.min(input.scrollHeight, 280)}px` : "";
     send.disabled = !ready();
+    photos.say();
   };
   function write(text) {
     input.value = text;
-    keepDraft(HOME, text);
+    if (known) keepDraft(HOME, text);
     fit();
     paintStarters();
   }
-  write(readDraft(HOME));
+  // What was being written here comes back once it is known whose it is, in front of what has been typed since.
+  personKnown.then(() => {
+    const [words, files] = [readDraft(HOME), readDraft(HOME_FILES)];
+    known = true;
+    write(words ? joinDrafts(words, input.value) : input.value);
+    if (files) photos.missing(files);
+    else keepDraft(HOME_FILES, photos.names);
+  });
+  fit();
   input.addEventListener("input", () => {
-    keepDraft(HOME, input.value);
+    if (known) keepDraft(HOME, input.value);
     fit();
     paintStarters();
   });

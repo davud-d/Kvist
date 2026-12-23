@@ -16,6 +16,8 @@ export function openPopover(anchor, items, { below = false } = {}) {
   closePopover();
   const card = h("div", { class: `popover${below ? " below" : ""}`, role: "menu" }, items.map((item) =>
     item.divider ? h("hr", { class: "pop-rule" }) : h("button", { class: `pop-item${item.on ? " on" : ""}`, type: "button", role: "menuitem", onclick: () => {
+      // The second press of a double tap: the card is still there while it fades.
+      if (open?.close !== close) return;
       close();
       item.onSelect();
     } }, h("span", { class: "pop-icon" }, item.icon), h("span", { class: "pop-label" }, item.label),

@@ -8,8 +8,9 @@ import { duration, money, titleOf, workSeconds, workTime } from "../format.js";
 import { lang, t } from "../i18n.js";
 import * as native from "../native.js";
 import { paywallReason, reportStep } from "../funnel.js";
-import { paymentPicker } from "../paymentpicker.js";
-import { firstPaid, paymentProblem } from "../rules.js";
+import { openingOffer, paymentPicker } from "../paymentpicker.js";
+import { endPayment, lastPayment, lookForPayment, payment, startPayment } from "../paying.js";
+import { firstPaid, paymentProblem, stoppedForTime } from "../rules.js";
 import { openSheet, toast } from "../sheet.js";
 import { walletButton } from "../walletbutton.js";
 
@@ -45,23 +46,24 @@ function whatYouGet(kind) {
 function packGives() {
   const hours = account.billing.hour_pack.hours;
   const work = workOf(hours, false);
+  // On Remote an own connection is not counted at all: a pack is only for Kvist's models.
+  if (work && account.sub?.unmetered) return work;
   return work ? t("pack gives work", { work, n: hours }) : t("hours pack gives", { n: hours });
 }
 
-/** The wallet price when the server offers a wallet here, else the card price the other methods charge. */
+/** The wallet price when the server offers a wallet here, else the one the ways to pay open on, in that country's money. */
 function priceOf(kind) {
   const wallet = account.wallet;
   if (walletToUse() && wallet.prices?.[kind]) return money(wallet.prices[kind], wallet.currency);
-  const { finik, charge } = account.billing;
-  const provider = finik?.prices?.[kind] ? finik : charge;
-  if (provider?.prices?.[kind]) return money(provider.prices[kind], provider.currency);
+  const offer = openingOffer(account.billing, kind);
+  if (offer) return money(offer.price, offer.currency);
   const packs = { hours: account.billing.hour_pack, searches: account.billing.search_pack };
   const plan = packs[kind] ?? account.billing.plans.find((p) => p.id === kind);
   return money(plan.price_usd, "USD");
 }
 
 /** What was waiting for the money: a task the time ran out on. The server carries it on by itself once it is paid. */
-const waitingForTime = () => account.tasks.some((task) => task.status === "paused" && task.reason === "hours_exhausted");
+const waitingForTime = () => account.tasks.some(stoppedForTime);
 
 async function afterPaid(close) {
   const resumes = waitingForTime();
@@ -71,41 +73,110 @@ async function afterPaid(close) {
   close();
 }
 
-/** One purchase from start to finish through the phone's wallet. Resolves true when it was paid. */
+// The sheet the payment under way was started from: {status, say, closeAll}.
+let started = null;
+let settling = null;
+
+/** What became of a payment made elsewhere, said where the person is: in the sheet it was started from, or over the page. */
+export function settlePayment() {
+  settling ??= settle().finally(() => (settling = null));
+  return settling;
+}
+
+async function settle() {
+  const mark = payment();
+  const sheet = started?.status.isConnected ? started : null;
+  if (mark && !mark.told) sheet?.say("pay checking");
+  const found = await lookForPayment();
+  if (found === "paid") {
+    native.haptic("success");
+    sheet?.closeAll();
+    toast(t(mark.resumes ? "pay done resumed" : "pay done"));
+  } else if (found === "waiting") {
+    if (sheet) sheet.say("pay not here yet");
+    else toast(t("pay not here yet"));
+  }
+}
+
+const CHARGE_AGAIN_MS = [1000, 3000];
+
+/** An answer lost on the way says nothing about the charge. Asked again with the same checkout, the server charges once. */
+async function charge(body) {
+  for (const wait of CHARGE_AGAIN_MS) {
+    try {
+      return await post("/api/wallet/pay", body);
+    } catch (error) {
+      if (error.status !== 0) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  return post("/api/wallet/pay", body);
+}
+
+/**
+ * One purchase through the phone's wallet. Resolves "paid", "" when the person closed the sheet, "unsure" (the answer about the
+ * charge is lost), or "unknown" (it was lost earlier, and the server still cannot be asked).
+ */
 async function payWithWallet(kind, wallet) {
+  // A charge whose answer was lost may have gone through: its checkout is closed then, and a new one would charge again.
+  const before = await lastPayment(kind);
+  if (before === "paid" || before === "unknown") return before;
   const checkout = await post("/api/wallet/checkout", { plan: kind, wallet });
   const result = await native.pay(wallet, checkout.request, account.wallet.google_environment);
-  if (result.cancelled) return false;
+  if (result.cancelled) return "";
+  startPayment(kind, waitingForTime());
   try {
-    await post("/api/wallet/pay", { checkout: checkout.checkout, wallet, token: result.token });
+    await charge({ checkout: checkout.checkout, wallet, token: result.token });
   } catch (error) {
     // The sheet is still open (Apple's) and must be told it failed, or it would hang until it gives up by itself.
     await native.payDone(wallet, false);
+    if (error.status === 0 || error.status >= 500) return "unsure";
+    endPayment();
     throw error;
   }
+  endPayment();
   await native.payDone(wallet, true);
-  return true;
+  return "paid";
 }
 
 export function payRows(kind, closeAll) {
   const wallet = walletToUse();
   const status = h("p", { class: "pay-status", role: "status" });
   const say = (key) => status.replaceChildren(key ? t(key) : "");
+  const from = { status, say, closeAll };
   const rows = [];
   if (wallet) {
+    let busy = false;
     const button = walletButton(wallet, async () => {
+      if (busy) return;
+      busy = true;
       say("");
       try {
-        if (await payWithWallet(kind, wallet)) await afterPaid(closeAll);
+        const result = await payWithWallet(kind, wallet);
+        if (result === "paid") await afterPaid(closeAll);
+        if (result === "unknown") say("pay not here yet");
+        if (result === "unsure") {
+          started = from;
+          await settlePayment();
+        }
       } catch (error) {
         native.haptic("warn");
-        say(paymentProblem(error));
-        if (error.localized) status.append(` ${error.localized}`);
+        // Without a network nothing was even asked for: that is not a payment that failed.
+        if (error.status === 0) {
+          status.replaceChildren(error.localized);
+          return;
+        }
+        const problem = paymentProblem(error);
+        say(problem);
+        // The page's own words say it all for a problem it knows; the server's explain the rest.
+        if (problem === "pay failed" && error.localized) status.append(` ${error.localized}`);
+      } finally {
+        busy = false;
       }
     }, account.wallet.google_environment);
     rows.push(h("div", { class: "wallet-slot" }, button));
   }
-  const other = otherWays(kind, say, closeAll);
+  const other = otherWays(kind, from);
   if (other) rows.push(other);
   if (account.billing?.dev) rows.push(devSkip(kind, closeAll));
   if (!rows.length) rows.push(h("p", { class: "dim" }, t("pay unavailable")));
@@ -113,30 +184,35 @@ export function payRows(kind, closeAll) {
   return rows;
 }
 
-/** Opens a hosted payment page in the system browser; when the person comes back, asks the server what became of it. */
-async function payOnPage(path, body, kind, say, closeAll) {
+/**
+ * Opens a hosted payment page. An app opens the system browser and stays; a browser goes there in this very tab: a tab
+ * opened after an answer from the network is a pop-up, which phones block without a word. Coming back, the page asks the
+ * server what became of the payment (settlePayment). Resolves true when this page is being left.
+ */
+async function payOnPage(path, body, kind, from) {
+  from.say("pay opening");
   try {
     const { redirect } = await post(path, body);
+    startPayment(kind, waitingForTime());
+    started = from;
+    if (!native.inApp()) {
+      location.assign(redirect);
+      return true;
+    }
     await native.open(redirect);
-    say("pay opened");
-    const resumes = waitingForTime();
-    const settle = async () => {
-      if (document.hidden) return;
-      document.removeEventListener("visibilitychange", settle);
-      await post("/api/billing/sync");
-      await refresh("sub", "searches", "tasks");
-      if (account.sub?.plan === kind || kind === "hours" || kind === "searches") {
-        toast(t(resumes ? "pay done resumed" : "pay done"));
-        closeAll();
-      }
-    };
-    document.addEventListener("visibilitychange", settle);
+    from.say("pay opened");
   } catch (error) {
-    say(paymentProblem(error));
+    const problem = paymentProblem(error);
+    from.say(problem === "pay failed" ? "pay no page" : problem);
   }
+  return false;
 }
 
-function otherWays(kind, say, closeAll) {
+// The bank's page takes a while to come up; until then a second press would only ask for the same link again.
+const LEAVING_MS = 5000;
+
+function otherWays(kind, from) {
+  const { say } = from;
   const charge = account.billing?.enabled ? account.billing.charge : null;
   const freedom = account.billing?.freedompay;
   const finik = account.billing?.finik;
@@ -152,28 +228,30 @@ function otherWays(kind, say, closeAll) {
       go.textContent = offer ? t("pay amount", { amount: money(offer.price, offer.currency) }) : t("pay unavailable");
     });
     go.addEventListener("click", async () => {
-      picker.inert = true;
-      go.disabled = true;
-      try {
-        if (chosen === "finik") {
-          await payOnPage("/api/finik/checkout", { plan: kind, mobile: true }, kind, say, closeAll);
-        } else {
-          await payOnPage("/api/billing/checkout", { plan: kind, method: chosen }, kind, say, closeAll);
-        }
-      } finally {
-        picker.inert = false;
-        go.disabled = false;
-      }
+      const hold = (on) => {
+        picker.inert = on;
+        go.disabled = on;
+      };
+      hold(true);
+      const leaving = chosen === "finik" ? await payOnPage("/api/finik/checkout", { plan: kind, mobile: true }, kind, from)
+        : await payOnPage("/api/billing/checkout", { plan: kind, method: chosen, next: location.pathname }, kind, from);
+      if (leaving) setTimeout(hold, LEAVING_MS, false);
+      else hold(false);
     });
     rows.push(picker, go);
   }
   // The search pack is optional on a server: offered only where its price is set.
   if (freedom && (kind !== "searches" || freedom.prices?.searches)) {
     // Freedom Pay's own page shows its cards and, where connected, Apple Pay and Google Pay.
-    rows.push(h("button", { class: "row", type: "button", onclick: () => payOnPage("/api/freedompay/checkout", { plan: kind }, kind, say, closeAll) },
+    const freedomRow = h("button", { class: "row", type: "button", onclick: async () => {
+      freedomRow.disabled = true;
+      const leaving = await payOnPage("/api/freedompay/checkout", { plan: kind }, kind, from);
+      setTimeout(() => (freedomRow.disabled = false), leaving ? LEAVING_MS : 0);
+    } },
       icon("card", 20),
       h("span", { class: "row-main" }, t("method freedom")),
-      freedom.prices?.[kind] ? h("span", { class: "row-end" }, money(freedom.prices[kind], freedom.currency)) : null));
+      freedom.prices?.[kind] ? h("span", { class: "row-end" }, money(freedom.prices[kind], freedom.currency)) : null);
+    rows.push(freedomRow);
   }
   return rows.length ? h("div", { class: "payment-options" }, rows) : null;
 }
@@ -190,6 +268,9 @@ function devSkip(kind, closeAll) {
   } }, icon("lock", 20), h("span", { class: "row-main" }, t("pay dev skip")));
 }
 
+/** One price for every way to pay; with countries to choose from only the button names it, for the way that is chosen. */
+const hasOnePrice = (kind) => Boolean(walletToUse()) || !openingOffer(account.billing, kind);
+
 function periodOf(kind) {
   if (kind === "searches") return t("until used");
   if (kind === "hours") return t("one time");
@@ -202,8 +283,7 @@ export function paySheet(kind, parent) {
     title: { hours: t("buy hours"), searches: t("buy searches") }[kind] ?? t("plan named", { name: planName(kind) }),
     build: (close) => [
       h("div", { class: "pay-summary" },
-        walletToUse() || !(account.billing.charge?.prices?.[kind] || account.billing.finik?.prices?.[kind])
-          ? h("div", { class: "pay-price" }, priceOf(kind)) : null,
+        hasOnePrice(kind) ? h("div", { class: "pay-price" }, priceOf(kind)) : null,
         h("div", { class: "dim" }, periodOf(kind)),
         h("p", { class: "pay-gets" }, whatYouGet(kind))),
       payRows(kind, () => {
@@ -284,7 +364,7 @@ export function plansSheet() {
       return [
         ...items,
         note,
-        pack && sub.status !== "none" && !sub.unmetered ? h("button", { class: "plan-card pack", type: "button", onclick: () => paySheet("hours", close) },
+        pack && sub.status !== "none" ? h("button", { class: "plan-card pack", type: "button", onclick: () => paySheet("hours", close) },
           h("div", { class: "plan-top" }, h("strong", {}, t("buy hours")), h("span", { class: "plan-price" }, priceOf("hours"))),
           h("div", { class: "dim" }, packGives())) : null,
       ];
@@ -294,9 +374,12 @@ export function plansSheet() {
 
 /**
  * The time ran out in the middle of a task: one recommended plan, the way to pay under it, and what Kvist did meanwhile.
- * A store app sells nothing, so there it only says so. `task` is the paused one; its work continues by itself after paying.
+ * A store app sells nothing, so there it only says so. `task` is the one on screen: when it is the one the time stopped, its
+ * work continues by itself after paying.
  */
 export function timeUpSheet(task) {
+  // Remote has no hours of its own to run out: what it lacks for Kvist's models is a pack, not another plan.
+  if (account.sub?.unmetered && !native.storeBuild()) return paySheet("hours");
   const trialing = account.sub?.status === "trialing";
   const plan = firstPaid(account.billing?.plans ?? []);
   const summary = account.sub?.trial_summary;
@@ -309,12 +392,12 @@ export function timeUpSheet(task) {
       if (native.storeBuild() || !plan) return [h("p", { class: "lead" }, t("time up store"))];
       const [work] = planGives(plan);
       return [
-        trialing && summary ? h("p", { class: "lead" }, t("time up done", { tasks: summary.tasks_done, files: summary.files_made })) : null,
+        trialing && summary?.tasks_done > 0 ? h("p", { class: "lead" }, t("time up done", { tasks: summary.tasks_done, files: summary.files_made })) : null,
         saved >= 600 ? h("p", { class: "dim" }, t("time up saved", { time: duration(saved) })) : null,
-        task ? h("p", { class: "lead" }, t("time up paused", { title: titleOf(task) || t("session") })) : null,
+        stoppedForTime(task) ? h("p", { class: "lead" }, t("time up paused", { title: titleOf(task) || t("session") })) : null,
         h("div", { class: "group" }, h("div", { class: "row static" },
           h("span", { class: "row-main" }, h("span", {}, planName(plan.id)), h("small", { class: "dim" }, work)),
-          h("span", { class: "row-end" }, priceOf(plan.id)))),
+          hasOnePrice(plan.id) ? h("span", { class: "row-end" }, priceOf(plan.id)) : null)),
         payRows(plan.id, close),
         h("button", { class: "link", type: "button", onclick: () => {
           close();
@@ -324,4 +407,5 @@ export function timeUpSheet(task) {
       ];
     },
   });
+  return undefined;
 }

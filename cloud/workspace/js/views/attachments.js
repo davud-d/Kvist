@@ -3,9 +3,10 @@
 // the field, with a cross, never as "[Image #N]" text, and travel in the `kvist-image-goal` envelope (docs/vision.md) the
 // other interfaces use. The phone page does the same (cloud/mobile/js/attachments.js).
 
+import { account, defaultProject, loginUrl, onAccount, refreshHours } from "../cloud.js";
 import { fill, h, icon } from "../dom.js";
 import { counted, t } from "../i18n.js";
-import { DOCUMENT_ACCEPT, entriesFromDrop, entriesFromInput, LIMITS, MiB, planUpload, refusedLine, uploadAll } from "../upload.js";
+import { CANCELLED, DOCUMENT_ACCEPT, entriesFromDrop, entriesFromInput, LIMITS, mayGo, MiB, newEntries, NO_TIME, planUpload, refusedLine, SIGNED_OUT, uploadAll, uploadOne } from "../upload.js";
 import { toast } from "./toast.js";
 
 export const MAX_IMAGES = 8;
@@ -150,13 +151,37 @@ function catchDrops(composer, drop) {
 
 const isFolderDrop = (dataTransfer) => [...(dataTransfer.items ?? [])].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
 
+/** Resolves once the machine is past its first boot, or the person gave up: a file sent earlier would only be refused. */
+const machineMade = (signal) => new Promise((resolve) => {
+  let stop = () => {};
+  const look = () => {
+    if (account.machine?.display_status === "creating" && !signal.aborted) return;
+    stop();
+    resolve();
+  };
+  stop = onAccount(look);
+  signal.addEventListener("abort", look);
+  look();
+});
+
+// "default" and the default project's own id are one place: a file sent to the one is not sent again to the other.
+const placeOf = (project) => (project === "default" ? String(defaultProject()?.id ?? project) : project);
+
+/**
+ * What is attached to one message: `images`, `docs` ([{name, entries, folder}], one chip each, sent to the project
+ * before the message), `sending` ({cancel}) while they go, `problem` said beside them, `lost` the names of what was
+ * here before a reload took it. A field shows one of these; a session the person leaves keeps its own.
+ */
+const nothing = () => ({ images: [], docs: [], sending: null, problem: "", lost: "" });
+
 /** The tray goes inside `composer` above the field, "+" at the start of `foot`; `field` takes pastes, the whole page drops. */
 export function mountAttachments({ composer, field, foot, menus, onChange }) {
-  let images = [];
-  // What goes to the project before the message: [{name, entries, folder}], one chip each.
-  let docs = [];
+  let held = nothing();
   const tray = h("div", { class: "attach-tray", hidden: true });
-  const status = h("p", { class: "dim attach-status", hidden: true });
+  const progress = h("span", { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" });
+  const cancel = h("button", { class: "btn flat", type: "button", onclick: () => held.sending?.cancel() }, t("cancel"));
+  const going = h("p", { class: "dim attach-status", hidden: true }, progress, cancel);
+  const note = h("p", { class: "dim attach-status", role: "status", hidden: true });
   const picker = h("input", { type: "file", accept: `image/*,${DOCUMENT_ACCEPT}`, multiple: true, hidden: true });
   const folderPicker = h("input", { type: "file", webkitdirectory: true, hidden: true });
   const plus = h("button", { class: "btn flat attach-btn", type: "button", title: t("attach files"), "aria-label": t("attach files"), "aria-haspopup": "menu" }, icon("plus", 18));
@@ -164,30 +189,45 @@ export function mountAttachments({ composer, field, foot, menus, onChange }) {
   composer.append(picker, folderPicker);
   foot.prepend(plus);
 
-  const count = () => docs.reduce((sum, doc) => sum + doc.entries.length, 0);
+  const entriesOf = (one) => one.docs.flatMap((doc) => doc.entries);
+
+  /** The line beside the chips: why the files did not go, what a reload took, or that a file alone says nothing yet about what to do. */
+  function say() {
+    const line = held.problem || (held.lost ? t("files lost").replace("{files}", () => held.lost) : "") || (held.docs.length && !held.sending && !field.value.trim() ? t("files need words") : "");
+    if (note.textContent !== line) note.textContent = line;
+    note.hidden = !line;
+  }
+
+  function change(next) {
+    Object.assign(held, { problem: "", lost: "" }, next);
+    paint();
+  }
 
   function paint() {
-    tray.hidden = images.length === 0 && docs.length === 0;
+    const { images, docs, sending } = held;
+    tray.hidden = images.length === 0 && docs.length === 0 && !held.lost;
+    cancel.textContent = t("cancel");
+    going.hidden = !sending;
+    // What is on its way is fixed: it can be stopped as a whole, not changed.
+    plus.disabled = Boolean(sending);
     fill(tray, ...images.map((item) => h("div", { class: "thumb" },
       h("img", { src: item.data_url, alt: "" }),
-      h("button", { class: "thumb-remove", type: "button", title: t("remove photo"), "aria-label": t("remove photo"), onclick: () => set(images.filter((i) => i !== item)) }, icon("close", 12)))),
+      sending ? null : h("button", { class: "thumb-remove", type: "button", title: t("remove photo"), "aria-label": t("remove photo"), onclick: () => change({ images: held.images.filter((i) => i !== item) }) }, icon("close", 12)))),
     ...docs.map((doc) => h("div", { class: "thumb doc" },
       icon(doc.folder ? "folder" : "file", 18),
       h("span", { class: "doc-name", title: doc.name }, doc.name),
       doc.folder ? h("span", { class: "dim" }, counted(doc.entries.length, ["файл", "файла", "файлов"], ["file", "files"])) : null,
-      h("button", { class: "thumb-remove", type: "button", title: t("remove file"), "aria-label": t("remove file"), onclick: () => { docs = docs.filter((d) => d !== doc); paint(); onChange(); } }, icon("close", 12)))),
-    status);
+      sending ? null : h("button", { class: "thumb-remove", type: "button", title: `${t("remove file")}: ${doc.name}`, "aria-label": `${t("remove file")}: ${doc.name}`, onclick: () => change({ docs: held.docs.filter((d) => d !== doc) }) }, icon("close", 12)))),
+    going, note);
+    say();
     onChange();
   }
 
-  function set(next) {
-    images = next;
-    paint();
-  }
-
   async function addPhotos(files) {
-    if (!files.length) return;
-    if (images.length + files.length > MAX_IMAGES) return toast(t("images max").replace("{n}", MAX_IMAGES), "error");
+    // Reading a photo takes a moment: it belongs to the message it was added to, wherever the person is by then.
+    const mine = held;
+    if (!files.length || mine.sending) return;
+    if (mine.images.length + files.length > MAX_IMAGES) return toast(t("images max").replace("{n}", MAX_IMAGES), "error");
     let shrunk;
     try {
       shrunk = await Promise.all(files.map(shrink));
@@ -195,16 +235,21 @@ export function mountAttachments({ composer, field, foot, menus, onChange }) {
       return toast(t("image unreadable"), "error");
     }
     if (shrunk.some((f) => f.size > MAX_IMAGE_BYTES)) return toast(t("image big"), "error");
-    if ([...images, ...shrunk].reduce((sum, f) => sum + f.size, 0) > MAX_TOTAL_BYTES) return toast(t("images big"), "error");
-    set([...images, ...shrunk]);
+    if ([...mine.images, ...shrunk].reduce((sum, f) => sum + f.size, 0) > MAX_TOTAL_BYTES) return toast(t("images big"), "error");
+    mine.images = [...mine.images, ...shrunk];
+    mine.lost = "";
+    if (mine !== held) return undefined;
+    paint();
     field.focus();
     return undefined;
   }
 
   // A folder is one chip, whatever it holds; a file picked alone is a chip of its own.
-  function addDocuments(entries) {
+  function addDocuments(picked) {
+    if (held.sending) return;
+    const entries = newEntries(picked, entriesOf(held));
     if (!entries.length) return;
-    const plan = planUpload(entries, count());
+    const plan = planUpload(entries, entriesOf(held).length);
     if (plan.wrongType) toast(t("upload skipped type").replace("{n}", plan.wrongType), "error");
     if (plan.tooBig) toast(t("upload skipped big").replace("{n}", plan.tooBig).replace("{mb}", LIMITS.fileBytes / MiB), "error");
     if (plan.tooMany) toast(t("upload too many").replace("{n}", LIMITS.perMessage), "error");
@@ -214,16 +259,15 @@ export function mountAttachments({ composer, field, foot, menus, onChange }) {
       const key = folder ? entry.path.split("/")[0] : entry.path;
       groups.set(key, { name: key, folder, entries: [...(groups.get(key)?.entries ?? []), entry] });
     }
-    docs = [...docs, ...groups.values()];
-    paint();
+    change({ docs: [...held.docs, ...groups.values()] });
     field.focus();
   }
 
   /** Everything picked or dropped: loose pictures are photos for the model to see, the rest goes to the project. */
   async function addEntries(entries) {
     const loose = entries.filter((entry) => !entry.path.includes("/") && entry.file.type.startsWith("image/"));
-    await addPhotos(loose.map((entry) => entry.file));
     addDocuments(entries.filter((entry) => !loose.includes(entry)));
+    await addPhotos(loose.map((entry) => entry.file));
   }
 
   plus.addEventListener("click", () => menus.toggle(plus, () => {
@@ -251,41 +295,116 @@ export function mountAttachments({ composer, field, foot, menus, onChange }) {
   });
   catchDrops(composer, async (dataTransfer) => {
     // A folder can only be read while the drop is being handled; files are read from the same list.
-    addEntries(isFolderDrop(dataTransfer) ? await entriesFromDrop(dataTransfer) : entriesFromInput(dataTransfer.files));
+    if (!isFolderDrop(dataTransfer)) return addEntries(entriesFromInput(dataTransfer.files));
+    const { entries, closed } = await entriesFromDrop(dataTransfer);
+    if (closed) toast(t("upload skipped closed").replace("{n}", closed), "error");
+    return addEntries(entries);
   });
 
-  /** Opens the picker for a starter line that works from a picture or from the person's own file. */
-  const choosePhotos = () => picker.click();
-
-  /** The files to the project, with progress; the paths they have there, or null when they could not all go. */
+  /**
+   * The files to the project, with progress; the paths they have there, or null when they did not go (a limit, the
+   * link, the person's "cancel"): everything then stays beside the words with the reason, and a file that has arrived
+   * is not sent again. The chips stay on success too: the caller takes them once the message itself goes.
+   */
   async function upload(project) {
-    if (!docs.length) return [];
-    const entries = docs.flatMap((doc) => doc.entries);
-    status.hidden = false;
-    const say = (done) => { status.textContent = t("upload progress").replace("{done}", done).replace("{n}", entries.length); };
-    say(0);
-    const result = await uploadAll(project, entries, { onStep: say });
-    status.hidden = true;
-    if (result.stopped) {
-      toast(t(result.stopped), "error");
-      return null;
-    }
-    if (result.refused.length) toast(refusedLine(result.refused), "error");
-    docs = [];
+    const mine = held;
+    const entries = entriesOf(mine);
+    if (!entries.length) return [];
+    const stop = new AbortController();
+    const total = entries.reduce((sum, entry) => sum + entry.file.size, 0) || 1;
+    let done = 0;
+    let before = 0;
+    let waits = true;
+    const show = (bytes) => {
+      if (mine !== held) return;
+      if (waits) {
+        progress.textContent = t("upload waits");
+        return;
+      }
+      // Never "100%" while the last file is still being put in its place.
+      const percent = Math.min(99, Math.floor((100 * (before + bytes)) / total));
+      progress.textContent = t("upload progress").replace("{done}", done).replace("{n}", entries.length).replace("{percent}", percent);
+      progress.setAttribute("aria-valuenow", String(percent));
+    };
+    mine.sending = { cancel: () => stop.abort(), show: () => show(0) };
+    mine.problem = "";
+    // Closing the page now would leave the message unsent and the files behind: the browser asks first.
+    const ask = (event) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    show(0);
     paint();
-    return result.paths;
+    await machineMade(stop.signal);
+    waits = false;
+    show(0);
+    const place = placeOf(project);
+    const send = async (where, entry) => {
+      if (!entry.sent || placeOf(entry.sent.project) !== place) {
+        entry.sent = { project: where, path: await uploadOne(where, entry, { onBytes: show, signal: stop.signal }) };
+      }
+      return entry.sent.path;
+    };
+    const onStep = (count) => {
+      before += entries[done].file.size;
+      done = count;
+      show(0);
+    };
+    const result = await uploadAll(project, entries, { onStep, send });
+    window.removeEventListener("beforeunload", ask);
+    mine.sending = null;
+    if (!mayGo(result)) mine.problem = result.stopped === CANCELLED ? "" : result.stopped ? t(result.stopped) : refusedLine(result.refused);
+    else if (result.refused.length) toast(refusedLine(result.refused), "error");
+    if (mine === held) paint();
+    else if (mine.problem) toast(mine.problem, "error");
+    if (result.stopped === SIGNED_OUT) location.assign(loginUrl());
+    // The time ran out since this page last looked: once it knows, the caller can show the way to more.
+    if (result.stopped === NO_TIME) await refreshHours();
+    return mayGo(result) ? result.paths : null;
   }
+
+  /** What is attached now, as one thing: kept by a session while another one is on screen. */
+  const hold = () => held;
 
   return {
     get images() {
-      return images;
+      return held.images;
     },
     get hasFiles() {
-      return docs.length > 0;
+      return held.docs.length > 0;
     },
-    set,
-    choosePhotos,
-    chooseFiles: choosePhotos,
+    /** The files are on their way to the project: the message is on its way too, and waits for nothing else. */
+    get sending() {
+      return Boolean(held.sending);
+    },
+    /** What is attached, by name: a page keeps it with the draft, because the files themselves do not survive a reload. */
+    get names() {
+      const photos = held.images.length ? [counted(held.images.length, ["фото", "фото", "фото"], ["photo", "photos"])] : [];
+      return [...held.docs.map((doc) => doc.name), ...photos].join(", ") || held.lost;
+    },
+    /** After a reload the words are back and the files are not: sent as they stand, they would ask to read what is not there. */
+    missing(names) {
+      held.lost = names;
+      paint();
+    },
+    hold,
+    put(next = nothing()) {
+      held = next;
+      paint();
+      held.sending?.show();
+    },
+    /** What was attached leaves with the message; it is what `giveBack` puts beside newer things if the message is refused. */
+    take(from = held) {
+      const taken = { images: from.images, docs: from.docs };
+      Object.assign(from, nothing());
+      if (from === held) paint();
+      return taken;
+    },
+    giveBack(taken, to = held) {
+      to.images = [...taken.images, ...to.images];
+      to.docs = [...taken.docs, ...to.docs];
+      if (to === held) paint();
+    },
+    say,
+    choose: () => picker.click(),
     upload,
   };
 }

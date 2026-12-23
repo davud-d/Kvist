@@ -133,6 +133,8 @@ admin and a signed-out visitor all get "not found"). Details and tests: `cloud/d
 `js/cloud.js` the account (hours, server, key, tasks) and the page's pure helpers · `js/bridge.js` the only place
 that talks to the cloud (HTTP and the task's WebSocket) · `js/attention.js`, `js/feed.js` what needs a look and
 how a task's items are grouped (pure) · `js/panels/` what the side sheet shows · `css/cloud.css`
-what the cloud adds · `tests/` the pure logic (`node --test "tests/*.test.mjs"`).
+what the cloud adds · `tests/` the pure logic (`node --test "tests/*.test.mjs"`) · `tests/browser/first-path.mjs` a
+new person's way (the consent boxes, files, "time is up", paying, keys) in a real browser against the phone page's test
+server; build `cloud/frontend` first, the variables are those of `cloud/mobile/tests/browser/impatient.mjs`.
 
 Fonts and KaTeX: see [THIRD_PARTY.md](THIRD_PARTY.md).

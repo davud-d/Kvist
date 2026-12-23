@@ -1,9 +1,9 @@
 // Warnings above the chat: said before the thing bites (hours nearly gone, no key, no project, a task that
 // stopped and why). Each says what to do about it where there is something to do.
 
-import { account, onAccount, retryMachine, warnings } from "../cloud.js";
+import { account, onAccount, retryMachine, startUrl, timeShop, warnings } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
-import { t } from "../i18n.js";
+import { lang, t } from "../i18n.js";
 import { toast } from "./toast.js";
 import { active, subscribe } from "../store.js";
 import { openModelDialog } from "./builtin-models.js";
@@ -22,9 +22,9 @@ export function setNotices(list) {
 
 const ACTIONS = {
   key: ["warn fix key", () => openKeyDialog()],
-  plan: ["extend", () => location.assign("/start")],
+  plan: ["extend", () => location.assign(timeShop(account.sub))],
   model: ["details", () => openModelDialog()],
-  start: ["start trial", () => location.assign("/start")],
+  start: ["pay choose plan", () => location.assign(startUrl())],
   project: ["add project", () => openProjectDialog()],
   machine: ["retry machine", () => retryMachine().catch((error) => toast(error.localized ?? String(error), "error"))],
 };
@@ -43,6 +43,7 @@ function bar(item) {
 
 // The home screen and the open task each have a place for them; both show the same list.
 const roots = new Set();
+let drawn = "";
 
 export function mountNotices(root) {
   roots.add(root);
@@ -52,6 +53,11 @@ export function mountNotices(root) {
   }
   redraw = frameThrottle(() => {
     const shown = warnings(account, active(), found).filter((item) => !dismissed.has(item.id));
+    // The account is refreshed every few seconds: bars made again would take a button from under the finger, move the
+    // focus away and be read aloud once more.
+    const shape = JSON.stringify([roots.size, lang.current, shown]);
+    if (shape === drawn) return;
+    drawn = shape;
     for (const each of roots) fill(each, shown.map(bar));
   });
   subscribe(redraw);

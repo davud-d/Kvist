@@ -9,6 +9,13 @@ import { openSheet, toast } from "../sheet.js";
 
 const dayOf = (iso) => (iso ? new Date(iso).toLocaleDateString(document.documentElement.lang, { day: "numeric", month: "short" }) : "");
 
+/** Why it did not work, in the page's language: the server's words for these two are English only. */
+function problem(error) {
+  if (error.code === "sdk_not_on_plan") return t("sdk paid only");
+  if (error.code === "too_many_keys") return t("sdk too many");
+  return error.localized;
+}
+
 /** A value to copy: its words, and a button that puts it on the clipboard. */
 function copyRow(label, value) {
   return h("div", { class: "row static" },
@@ -35,15 +42,15 @@ export function sdkKeysSheet() {
         const keys = info.keys.filter((key) => !key.revoked);
         fill(list, keys.map((key) => h("div", { class: "row static" },
           h("span", { class: "row-main" }, h("span", {}, key.name),
-            h("small", { class: "dim" }, `${key.prefix}… · ${key.last_used_at ? t("sdk used", { date: dayOf(key.last_used_at) }) : t("sdk unused")}${key.frozen ? ` · ${t("sdk frozen")}` : ""}`)),
-          h("button", { class: "btn small", type: "button", onclick: async (event) => {
-            event.currentTarget.disabled = true;
+            h("small", { class: "dim whole" }, `${key.prefix}… · ${key.last_used_at ? t("sdk used", { date: dayOf(key.last_used_at) }) : t("sdk unused")}${key.frozen ? ` · ${t("sdk frozen")}` : ""}`)),
+          h("button", { class: "btn small", type: "button", onclick: async ({ currentTarget: button }) => {
+            button.disabled = true;
             try {
               await api(`/api/sdk-keys/${key.id}`, { method: "DELETE" });
               await load();
             } catch (error) {
-              toast(error.localized, "error");
-              event.currentTarget.disabled = false;
+              toast(problem(error), "error");
+              button.disabled = false;
             }
           } }, t("sdk revoke")))));
         list.hidden = keys.length === 0;
@@ -72,13 +79,13 @@ export function sdkKeysSheet() {
             h("div", { class: "group" }, copyRow(made.name, made.key)));
           await load();
         } catch (error) {
-          toast(error.localized, "error");
+          toast(problem(error), "error");
           make.disabled = false;
         }
       });
 
       load().then(() => body.append(h("div", { class: "group" }, copyRow("OpenAI", info.base_urls.openai), copyRow("Anthropic", info.base_urls.anthropic))))
-        .catch((error) => toast(error.localized, "error"));
+        .catch((error) => toast(problem(error), "error"));
       return [intro, fresh, list, h("div", { class: "field-group" }, name), make];
     },
   });

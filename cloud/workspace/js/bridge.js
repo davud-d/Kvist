@@ -6,7 +6,7 @@
 // A task has one goal and cannot be given a second one, so an agent in this page is a *draft* until its
 // first goal is sent, and a task from then on. A draft needs no server at all.
 
-import { account, api, ApiError, firstLine, isPlumbing, listItem, loginUrl, refreshHours, refreshTasks, tasksOf, titleOf, WORKING } from "./cloud.js";
+import { account, api, ApiError, firstLine, isPlumbing, listItem, loginUrl, refreshHours, refreshProjects, refreshTasks, tasksOf, titleOf, WORKING, workspaceOf } from "./cloud.js";
 import { t } from "./i18n.js";
 
 const listeners = new Set();
@@ -134,7 +134,7 @@ export function closeAgent(id) {
 // -- what the person can do -----------------------------------------------------------------
 
 function taskEvent(task) {
-  return { type: "cloud_task", task: { id: task.id, public_id: task.public_id, delivery: task.delivery, goal: task.goal, repo_url: task.repo_url, status: task.status, reason: task.reason, used_seconds: task.used_seconds } };
+  return { type: "cloud_task", task: { id: task.id, public_id: task.public_id, delivery: task.delivery, project_id: task.project_id, goal: task.goal, repo_url: task.repo_url, status: task.status, reason: task.reason, used_seconds: task.used_seconds } };
 }
 
 /** Another message in the conversation: the cloud starts the agent again if it had stopped, or queues it if it is busy. */
@@ -150,8 +150,11 @@ async function startTask(id, text, files) {
   const body = { goal: text, project_id: entry.workspace ? Number(entry.workspace) : null, ...(files.length ? { files } : {}) };
   const task = await api("/api/tasks", { method: "POST", body });
   entry.taskId = task.id;
+  entry.workspace = workspaceOf(task);
   seen.set(task.id, 0);
   account.tasks.unshift(task);
+  // The first task makes the default project; without its name the task would stand under "No project" until a reload.
+  if (!account.projects.some((project) => String(project.id) === entry.workspace)) refreshProjects();
   emit(id, { type: "session", session: String(task.id), title: titleOf(task) });
   connect(id, task.id);
   refreshTasks();

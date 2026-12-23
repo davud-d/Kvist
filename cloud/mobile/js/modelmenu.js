@@ -88,7 +88,7 @@ function builtinRows(query, close, redraw, unfolded) {
   const lockedRows = locked.flatMap((m) => {
     // The server names the country by its name in the person's language, never by its code.
     const country = lockCountry(m.lock, lang.current);
-    const why = !m.locked ? h("p", { class: "model-note" }, t("model unavailable")) : h("p", { class: "model-note" }, t(country ? "lock why" : "lock why plain", { vendor: m.lock?.vendor_label || m.vendor_label, country }), " ", supportSentence(t("lock moved"), t("write to support")));
+    const why = !m.locked ? h("p", { class: "model-note" }, t("model unavailable")) : h("p", { class: "model-note" }, t(country ? "lock why" : "lock why plain", { vendor: m.lock?.vendor_label || m.vendor_label, country }), " ", supportSentence(t("lock moved", { link: "{link}" }), t("write to support")));
     return [h("button", { class: "model-row locked", type: "button", role: "treeitem", aria: { expanded: String(unfolded.has(m.id)) }, onclick: () => {
       unfolded.has(m.id) ? unfolded.delete(m.id) : unfolded.add(m.id);
       redraw();

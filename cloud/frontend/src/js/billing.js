@@ -1,11 +1,13 @@
 // The server creates every purchase and names the page to pay on; the browser only goes there.
 // Whatever happens on that page proves nothing: access appears when the provider confirms payment.
 import { api } from "./api.js";
+import { nextPath } from "./format.js";
 
 export async function startCheckout(plan, method) {
   const finik = method === "finik";
   const result = await api(finik ? "/api/finik/checkout" : "/api/billing/checkout", {
-    method: "POST", body: method && !finik ? { plan, method } : { plan },
+    method: "POST", // The payment page brings the person back to where they were going: the task that ran out of time.
+    body: method && !finik ? { plan, method, next: nextPath(location.search) } : { plan },
   });
   // The server answers {"started": "trial"}; callers only need to know that nothing is left to pay.
   if (!result.redirect) return "started";

@@ -34,3 +34,11 @@ test("the landing speaks of work, not of machines, keys or repositories", () => 
   assert.ok(ru.includes("Около 15 минут работы Kvist"), "75 wallet minutes are 15 minutes of work");
   assert.ok(ru.includes("50 ч, если работать со своим подключением"));
 });
+
+test("trying it leads to the work, paying to the plans: a person already on a trial must not land on a price list", () => {
+  const html = renderPricing(locale("en"), catalog, "");
+  const offer = html.slice(html.indexOf("trial-title"), html.indexOf("paid-title"));
+  assert.ok(offer.includes('href="/auth/choose?next=/workspace/"') && offer.includes('href="/auth/github/login?next=/workspace/"'));
+  assert.ok(!offer.includes("next=/start"));
+  assert.ok(html.slice(html.indexOf("paid-title")).includes('href="/auth/choose?next=/start"'));
+});

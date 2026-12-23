@@ -2,10 +2,10 @@
 // Two screens share the stage: home (start work, see what changed) and one task in focus; the rail is the only
 // thing always there, and details open in the side sheet on request.
 
-import { activate, goHome, onNeedKey, openTask, startListening, syncAddress } from "./actions.js";
+import { activate, goHome, onNeedKey, onNeedModel, openTask, startListening, syncAddress } from "./actions.js";
 import { markSeen } from "./attention.js";
 import { openExternal } from "./bridge.js";
-import { account, api, keepFresh, loadAccount, onAccount, parseLocation, refreshHours, refreshTasks, resolveSession, trialToastDue, workLeft, workTime } from "./cloud.js";
+import { account, api, ApiError, keepFresh, loadAccount, lookForPayment, onAccount, parseLocation, refreshHours, refreshTasks, resolveSession, trialToastDue, workLeft, workTime } from "./cloud.js";
 import { $ } from "./dom.js";
 import { detectLanguage, setLanguage, t } from "./i18n.js";
 import { setMathRenderer } from "./markdown.js";
@@ -15,6 +15,7 @@ import { applyPrefs } from "./theme.js";
 import { active, announce, loadPrefs, setMode, setPref, store, subscribe } from "./store.js";
 import { mountChat } from "./views/chat.js";
 import { mountHome } from "./views/home.js";
+import { openModelDialog } from "./views/builtin-models.js";
 import { setNotices } from "./views/notices.js";
 import { openPalette } from "./views/palette.js";
 import { mountRail } from "./views/rail.js";
@@ -97,6 +98,7 @@ async function boot() {
   wireGlobalKeys(home, chat);
   startListening();
   onNeedKey(openKeyDialog);
+  onNeedModel(openModelDialog);
   // The address bar follows the task in focus, and back/forward move between tasks and home.
   let settled = false;
   subscribe((change) => {
@@ -111,12 +113,14 @@ async function boot() {
   onAccount(noteSeen);
   window.addEventListener("popstate", () => openByAddress().catch((error) => console.error(error)));
   // A signed-out visitor is sent to sign in from inside loadAccount.
-  await loadAccount();
+  await loadPatiently();
   sayHowSignInWent();
+  sayHowPaymentWent();
   sayTrialStarted();
   keepFresh();
   // Back from paying in another tab: the time and the paused tasks are looked at again at once.
-  document.addEventListener("visibilitychange", () => !document.hidden && Promise.all([refreshHours(), refreshTasks()]));
+  document.addEventListener("visibilitychange", () => !document.hidden && Promise.all([refreshHours(), refreshTasks()]).then(lookForPayment));
+  lookForPayment();
   watchPause();
   watchTasks(openTask);
   const left = watchLeftQuestions({
@@ -137,6 +141,22 @@ async function boot() {
     openKeyDialog();
   }
   settled = true;
+}
+
+const RETRY_MS = 3000;
+
+/** The account, asked for until it comes: a page that gave up would take the person's message and never send it. */
+async function loadPatiently() {
+  for (;;) {
+    try {
+      return await loadAccount();
+    } catch (error) {
+      // Signed out, blocked, or the consent boxes: the page is already on its way there.
+      if (!(error instanceof ApiError) || error.status === 401 || error.status === 403) throw error;
+      setNotices([{ id: "offline", level: "warn", text: "offline" }]);
+      await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+    }
+  }
 }
 
 const TRIAL_TOAST = "kvist.trial.toast";
@@ -163,6 +183,15 @@ function sayHowSignInWent() {
   history.replaceState(history.state, "", url);
   toast(t(`chatgpt ${result}`), result === "ok" ? "ok" : "error");
   if (result !== "ok") openKeyDialog();
+}
+
+/** The payment page sends a person who did not pay back with `?payment=failed`: said once, then removed. */
+function sayHowPaymentWent() {
+  const url = new URL(location.href);
+  if (url.searchParams.get("payment") !== "failed") return;
+  url.searchParams.delete("payment");
+  history.replaceState(history.state, "", url);
+  toast(t("payment failed"), "error");
 }
 
 boot().catch((error) => console.error(error));
