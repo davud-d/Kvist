@@ -8,6 +8,10 @@ enum Brand {
     MiniMax,
     Qwen,
     MiMo,
+    Grok,
+    Gemini,
+    Mistral,
+    Meta,
 }
 
 fn identify(model: &str, provider: &str) -> Option<Brand> {
@@ -26,6 +30,12 @@ fn identify(model: &str, provider: &str) -> Option<Brand> {
             "minimax" => return Some(Brand::MiniMax),
             "qwen" => return Some(Brand::Qwen),
             "mimo" => return Some(Brand::MiMo),
+            "grok" => return Some(Brand::Grok),
+            "gemini" => return Some(Brand::Gemini),
+            "mistral" | "mixtral" | "codestral" | "ministral" | "magistral" => {
+                return Some(Brand::Mistral);
+            }
+            "llama" => return Some(Brand::Meta),
             _ => {}
         }
     }
@@ -37,6 +47,10 @@ fn identify(model: &str, provider: &str) -> Option<Brand> {
         "minimax" => Some(Brand::MiniMax),
         "qwen" => Some(Brand::Qwen),
         "mimo" => Some(Brand::MiMo),
+        "xai" => Some(Brand::Grok),
+        "gemini" | "google" => Some(Brand::Gemini),
+        "mistral" => Some(Brand::Mistral),
+        "meta" => Some(Brand::Meta),
         _ => None,
     }
 }
@@ -52,7 +66,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use unicode_width::UnicodeWidthStr;
 
 static UPLOADED: AtomicBool = AtomicBool::new(false);
-const BRANDS: [Brand; 7] = [
+const BRANDS: [Brand; 11] = [
     Brand::Gpt,
     Brand::Claude,
     Brand::DeepSeek,
@@ -60,6 +74,10 @@ const BRANDS: [Brand; 7] = [
     Brand::MiniMax,
     Brand::Qwen,
     Brand::MiMo,
+    Brand::Grok,
+    Brand::Gemini,
+    Brand::Mistral,
+    Brand::Meta,
 ];
 
 impl Brand {
@@ -103,6 +121,26 @@ impl Brand {
                 include_bytes!("../assets/models/mimo.png"),
                 "Mi",
                 Color::Rgb(245, 247, 255),
+            ),
+            Self::Grok => (
+                include_bytes!("../assets/models/grok.png"),
+                "✕",
+                Color::Rgb(245, 247, 255),
+            ),
+            Self::Gemini => (
+                include_bytes!("../assets/models/gemini.png"),
+                "✦",
+                Color::Rgb(49, 134, 255),
+            ),
+            Self::Mistral => (
+                include_bytes!("../assets/models/mistral.png"),
+                "M",
+                Color::Rgb(255, 130, 0),
+            ),
+            Self::Meta => (
+                include_bytes!("../assets/models/meta.png"),
+                "∞",
+                Color::Rgb(0, 124, 246),
             ),
         }
     }
@@ -179,19 +217,35 @@ mod tests {
             "MiniMax-M2",
             "Qwen3.5",
             "xiaomi/mimo-v2",
+            "grok-4.1",
+            "gemini-3-pro",
+            "mistral-large-2512",
+            "meta-llama/Llama-3.3-70B-Instruct",
         ]
         .into_iter()
         .zip(BRANDS)
         {
             assert_eq!(identify(name, "chatgpt"), Some(expected));
-            assert_eq!(
-                image::load_from_memory(expected.artwork().0)
-                    .unwrap()
-                    .width(),
-                64
-            );
+            let img = image::load_from_memory(expected.artwork().0).unwrap();
+            assert_eq!((img.width(), img.height()), (64, 64));
         }
         assert_eq!(identify("mimosa", "relay"), None);
+        assert_eq!(identify("grokking", "relay"), None);
+        assert_eq!(identify("llamafactory", "relay"), None);
         assert_eq!(identify("", "chatgpt"), None);
+    }
+
+    #[test]
+    fn provider_fallback_and_aliases() {
+        assert_eq!(identify("custom-fine-tune", "xai"), Some(Brand::Grok));
+        assert_eq!(identify("custom-fine-tune", "gemini"), Some(Brand::Gemini));
+        assert_eq!(identify("mixtral-8x7b", "openrouter"), Some(Brand::Mistral));
+        assert_eq!(identify("codestral-latest", "mistral"), Some(Brand::Mistral));
+        assert_eq!(identify("llama4-scout", "openrouter"), Some(Brand::Meta));
+        assert_eq!(identify("custom-fine-tune", "mistral"), Some(Brand::Mistral));
+        for brand in BRANDS {
+            let symbol = brand.artwork().1;
+            assert!(!symbol.is_empty() && symbol.width() <= 2);
+        }
     }
 }

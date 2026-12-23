@@ -1,4 +1,4 @@
-Model marks from [Lobe Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` 1.107.0: `openai`, `claude-color`, `deepseek-color`, `kimi-color`, `minimax-color`, `qwen-color`, `xiaomimimo`. Rasterized at 64×64 for offline display; currentColor is #f5f7ff, Qwen #9485ff and DeepSeek #608bff for Space's dark backdrop. Trademarks belong to their owners.
+Model marks from [Lobe Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` 1.107.0: `openai`, `claude-color`, `deepseek-color`, `kimi-color`, `minimax-color`, `qwen-color`, `xiaomimimo`, `grok`, `gemini-color`, `mistral-color`, `meta-color`. Rasterized at 64×64 for offline display; currentColor is #f5f7ff, Qwen #9485ff and DeepSeek #608bff for Space's dark backdrop. Trademarks belong to their owners.
 
 MIT License
 
