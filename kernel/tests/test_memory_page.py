@@ -191,6 +191,55 @@ def test_what_is_said_in_a_copy_never_lands_in_an_original_that_was_moved_away(t
     assert [line.id for line in Page(copy).lines()] == [euro.id]
 
 
+def test_a_copy_put_in_the_place_of_the_original_keeps_apart_from_it(tmp_path):
+    shop, old = tmp_path / "shop", tmp_path / "shop-old"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    _outcome, rule = Page(shop).keep(_said("Цены в рублях", "цены тут в рублях"), origin="told")
+    shop.rename(old)
+    shutil.copytree(old, shop)
+    _outcome, euro = Page(shop).keep(_said("Цены в евро", "цены тут в евро", replaces=rule.id), origin="told")
+
+    assert [line.id for line in Page(old).lines()] == [rule.id]
+    assert [line.id for line in Page(shop).lines()] == [euro.id]
+
+
+@pytest.mark.parametrize("first", ["shop", "copy"])
+def test_the_first_rule_ever_said_stays_in_the_folder_it_was_said_in(tmp_path, first):
+    shop, copy = tmp_path / "shop", tmp_path / "copy"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    shutil.copytree(shop, copy)
+    Page(tmp_path / first).keep(_said(), origin="told")
+
+    assert [len(Page(folder).lines()) for folder in (shop, copy)] == ([1, 0] if first == "shop" else [0, 1])
+
+
+def test_a_folder_trusted_anew_can_be_copied_and_renamed_before_anything_more_is_said(tmp_path):
+    shop, copy = tmp_path / "shop", tmp_path / "copy"
+    shop.mkdir()
+    workspace_state.ensure(shop)
+    _outcome, rule = Page(shop).keep(_said("Цены в рублях", "цены тут в рублях"), origin="told")
+    (shop / ".kvist" / "owner").write_text(f"kvist-owner-v1 {'a' * 64} {'b' * 64}\n", encoding="utf-8")
+    workspace_state.adopt(shop)
+    assert [line.id for line in Page(shop).lines()] == [rule.id]
+
+    shutil.copytree(shop, copy)
+    _outcome, euro = Page(copy).keep(_said("Цены в евро", "цены тут в евро", replaces=rule.id), origin="told")
+    shop.rename(tmp_path / "market")
+    assert [line.id for line in Page(tmp_path / "market").lines()] == [rule.id]
+    assert [line.id for line in Page(copy).lines()] == [euro.id]
+
+
+def test_the_home_folder_is_never_marked(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(home / ".kvist"))
+    (home / ".kvist").mkdir(parents=True, mode=0o700)
+    Page(home).keep(_said(), origin="told")
+
+    assert len(Page(home).lines()) == 1 and not (home / ".kvist" / "owner").exists()
+
+
 def test_a_copy_written_to_from_two_windows_gets_one_page(tmp_path):
     shop, copy = tmp_path / "shop", tmp_path / "copy"
     shop.mkdir()
@@ -219,6 +268,9 @@ def test_a_folder_that_lost_its_mark_keeps_what_was_said_in_it(tmp_path, lost):
         folder.mkdir()
         workspace_state.ensure(folder)
         Page(folder).keep(_said(f"Правило {folder.name}", f"слова {folder.name}"), origin="told")
+    # Renamed, and opened once under the new name.
+    project = project.rename(tmp_path / "market")
+    assert len(Page(project).lines()) == 1
     if lost == "git clean took it":
         shutil.rmtree(project / ".kvist")
         workspace_state.ensure(project)

@@ -18,6 +18,8 @@ from kernel.tests.test_chat_compaction import _setup, last_request, make_agent, 
 from kernel.tests.test_native_conversation import _interrupted_run, _run_agent
 from kernel.tests.test_native_tools import _call, _response
 
+# A window with some thousands of tokens beside the coder's instructions, as these tests count them.
+_ROOM = 45_000
 BUFFER = "return sum(item.price for item in itemz)"
 FILE = attached([("cart.py", BUFFER)])
 
@@ -64,6 +66,17 @@ def test_a_stopped_task_goes_on_with_its_file(make_agent, model):  # noqa: F811
     agent.config.fast_model = agent.config.smart_model = model
 
     assert _next_request(agent, "continue").count(BUFFER) == 1
+
+
+def test_a_task_the_core_died_in_leaves_its_file_to_the_turns_after_it(make_agent):  # noqa: F811
+    died = make_agent()
+    died._attached = FILE
+    died._state.attached = FILE
+    died._begin_run("fix the bug in this selection\n\n[attachment 1]", "run-1")
+    agent = make_agent(["Fixed."])
+    agent.run("continue")
+
+    assert _next_request(agent, "what was wrong in it?", "reader").count(BUFFER) == 1
 
 
 def test_a_file_is_sent_once_however_often_the_task_was_stopped_or_the_file_mentioned(make_agent):  # noqa: F811
@@ -123,6 +136,34 @@ def test_the_answer_the_person_agrees_to_outlives_the_file_it_was_about(make_age
     agent.config.max_context_tokens = 9000
 
     assert "The discount is applied twice, in line 40." in _next_request(agent, "yes, fix exactly that", "coder")
+
+
+def test_a_file_just_sent_outlives_what_earlier_tasks_read(make_agent):  # noqa: F811
+    read = json.dumps({"name": "read_file", "arguments": {"path": "big.py"}})
+    agent = make_agent([f"<tool_call>\n{read}\n</tool_call>", "It looks fine.", "There is a typo in it: itemz."])
+    (agent.executor.workspace / "big.py").write_text(rows("big", 1500), encoding="utf-8")
+    agent.run("look through big.py", "coder")
+    _send(agent, "what does this do?", "chat")
+    agent.config.max_context_tokens = _ROOM
+    agent.run("fix the typo you found in it", "coder")
+    # The last one: before it the surgeon was asked to make room.
+    request = last_request(agent)
+
+    assert BUFFER in request and "There is a typo in it: itemz." in request and "look through big.py" in request
+    # Cut to the window, and by what was read before.
+    assert "TRIMMED" in request and request.count("big-row-") < 1500
+
+
+def test_a_file_cut_in_the_middle_leaves_no_frame_open_around_the_request(make_agent):  # noqa: F811
+    agent = make_agent()
+    _send(agent, "what is wrong here?", "chat", attached([("cart.py", rows("cart", 1500))]))
+    agent.config.max_context_tokens = _ROOM
+    agent.run("fix it", "coder")
+    request = last_request(agent)
+    before = request[:request.rindex("fix it")]
+
+    assert "TRIMMED" in request and "cart-row-000" in before
+    assert before.count("<UNTRUSTED_TOOL_OUTPUT") == before.count("</UNTRUSTED_TOOL_OUTPUT>")
 
 
 def test_a_file_the_compaction_cut_does_not_come_back_with_the_next_task(make_agent, surgeon):  # noqa: F811

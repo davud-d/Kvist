@@ -237,7 +237,12 @@ def _folder_id_of(nonce: str) -> str:
 
 
 def mark_anew(workspace: str | Path, prepare: Callable[[str], None]) -> None:
-    """Give a copied folder a mark of its own. ``prepare`` gets its new ``folder_id`` while the old mark still stands."""
+    """Give a folder a mark that no copy of it carries. ``prepare`` gets its new ``folder_id`` while the old one stands.
+
+    Nothing for a folder without a mark (the home folder): it is known by its path, which no copy has.
+    """
+    if _owner_nonce(_state_path(workspace)) is None:
+        return
     nonce = _new_nonce()
     prepare(_folder_id_of(nonce))
     _write_owner_file(_state_path(workspace), _read_or_create_key(), nonce)

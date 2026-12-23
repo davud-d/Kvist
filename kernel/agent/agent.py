@@ -548,9 +548,9 @@ class LocalAgent:
             entry["exchange_records"] = list(self._state.exchange_records)
         if self._state.message_id:
             entry["msg_id"] = self._state.message_id
-        if self._attached:
-            # Of this message alone: the turn that was stopped has the task's earlier files.
-            entry["attached"] = self._attached
+        attached = self._attached if self._session_has_task_files() else self._state.attached
+        if attached:
+            entry["attached"] = attached
         if self._state.outside_chat:
             entry["outside_chat"] = True
         actions = [log for log in self._state.step_logs if "command" in log]
@@ -580,6 +580,11 @@ class LocalAgent:
         elif len(turns) % REVIEW_TURNS == 0:
             review = TitleReview(self._session_title, turns)
             self._start_title_generation(self.current_session, "", "", review)
+
+    def _session_has_task_files(self) -> bool:
+        """Whether an earlier turn already holds the files this task began with: not when the core died during it."""
+        told = [str(entry.get("attached", "")).strip() for entry in self._session_history if isinstance(entry, dict)]
+        return any(files and files in self._state.attached for files in told)
 
     def _request_session_title(self, user_goal: str, agent_reply: str = "") -> None:
         """Start the initial title once, including the early checkpoint path."""
@@ -1914,7 +1919,9 @@ class LocalAgent:
                 history_lines.append(f"    Output: {output}")
         already = [str(message.get("sent", "")) for message in earlier]
         files = earlier_files(entries, shown="\n".join([*already, self._state.attached]))
-        return defang_prompt_boundary_tags("\n".join(history_lines)) + files + "\n\n---\n\n"
+        if files:
+            history_lines.append(files)
+        return defang_prompt_boundary_tags("\n".join(history_lines)) + "\n\n---\n\n"
 
     def _chat_reply(self, messages: list, model: str, *, hold_tag: bool, hold_thought: bool = False) -> str:
         """One chat reply, shown as it arrives; a reply that is the end_session tag is never shown."""

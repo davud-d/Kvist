@@ -11,9 +11,10 @@ mode's classifier is given only the preferences the person confirmed one by one.
 The page lies in the config folder, never in the project: a file there can come with ``git pull``
 and would speak in the person's name. What holds everywhere is in ``page.json``; each project has a
 file of its own in ``pages/``, so no wrong filter can show one project's lines to another. A project
-is known by the mark on its ``.kvist`` folder, which a rename does not change. A copy of the folder
-carries the same mark: it reads the lines of the original, and with the first change made in it gets
-a mark and a page of its own. A folder that lost its mark finds its page by its place on the disk.
+is known by the mark on its ``.kvist`` folder, which a rename does not change. The first change made
+in a folder gives it a mark that no copy of it carries: a copy made later reads the lines of the
+original until something is said in it, one made earlier has nothing to read. A folder that lost its
+mark finds its page by its place on the disk.
 
 Each file also keeps its last changes with the lines they took off (``log``), those made by hand in
 ``/memory`` too: any of them can be a mistake, and taking it back has to give the page as it was.
@@ -39,6 +40,7 @@ from kernel.sandbox.workspace_state import StateKeyError, folder_id, mark_anew
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
+    create_json_object,
     exclusive_storage_lock,
     read_json_object,
     update_json_object,
@@ -357,8 +359,7 @@ class Page:
     def _sheets(self) -> dict[str, _Sheet]:
         """The page's two files by the prefix of the ids they hold."""
         with _storage_errors():
-            return {PROJECT_PREFIX: _sheet(_read(self._file(PROJECT_PREFIX)) or self._left_behind()),
-                    EVERYWHERE_PREFIX: _sheet(_read(self._file(EVERYWHERE_PREFIX)))}
+            return {PROJECT_PREFIX: _sheet(self._project()), EVERYWHERE_PREFIX: _sheet(_read(self._file(EVERYWHERE_PREFIX)))}
 
     def _file(self, line_id: str) -> Path:
         everywhere = line_id.startswith(EVERYWHERE_PREFIX)
@@ -369,7 +370,7 @@ class Page:
         everywhere = line_id.startswith(EVERYWHERE_PREFIX)
 
         def update(document: dict[str, Any]) -> dict[str, Any]:
-            sheet = _sheet(document if document or everywhere else self._left_behind())
+            sheet = _sheet(document)
             change(sheet)
             return {"version": 1, **({} if everywhere else _place(self.workspace)),
                     "lines": [asdict(line) for line in sheet.lines], "gone": sheet.gone[-_KEPT_GONE:],
@@ -377,34 +378,47 @@ class Page:
 
         with _storage_errors():
             if not everywhere:
-                self._part_from_the_original()
+                self._make_own()
             update_json_object(self._file(line_id), update, boundary=_boundary(), empty_as_missing=True)
 
-    def _part_from_the_original(self) -> None:
-        """Before the first change made in a copied folder: a mark of its own, and the lines of the original under it."""
-        if _is_of(_read(self._file(PROJECT_PREFIX)), self.workspace):
+    def _project(self) -> dict[str, Any]:
+        """What is filed under this folder's mark; for a copy that is the page of the original."""
+        path, place = self._file(PROJECT_PREFIX), _place(self.workspace)
+        document = _read(path)
+        if (path, place["folder"]) in _SETTLED:
+            return document
+        _SETTLED.add((path, place["folder"]))
+        # Both at once, not with the next line said: until then the folder may be renamed, copied or cleaned.
+        if not document:
+            earlier = _earlier_page(self.workspace)
+            if earlier is not None:
+                create_json_object(path, _read(earlier), boundary=_boundary())
+        elif not _stands_at(document, place) and _is_of(document, self.workspace):
+            update_json_object(path, lambda current: {**current, **place}, boundary=_boundary())
+        return _read(path)
+
+    def _make_own(self) -> None:
+        """Before a change: a page of this very folder, under a mark that no other folder carries."""
+        if self._has_own():
             return
-        with exclusive_storage_lock(_project_file("copies"), boundary=_boundary()):
-            document = _read(self._file(PROJECT_PREFIX))
+        with exclusive_storage_lock(_project_file("marks"), boundary=_boundary()):
             # Another window may have done it meanwhile.
-            if not _is_of(document, self.workspace):
-                mark_anew(self.workspace, lambda mark: write_json_object(
-                    _project_file(mark), {**document, **_place(self.workspace)}, boundary=_boundary()))
+            if not self._has_own():
+                page = {"version": 1, **self._project(), **_place(self.workspace)}
+                mark_anew(self.workspace, lambda mark: write_json_object(_project_file(mark), page, boundary=_boundary()))
 
-    def _left_behind(self) -> dict[str, Any]:
-        """What was said in this very folder under a mark it has lost: ``git clean`` took it, or a pull brought another."""
-        path = self._file(PROJECT_PREFIX)
-        if path not in _EARLIER:
-            _EARLIER[path] = _earlier_page(self.workspace)
-        earlier = _EARLIER[path]
-        return _read(earlier) if earlier is not None else {}
+    def _has_own(self) -> bool:
+        document = self._project()
+        return bool(document) and _is_of(document, self.workspace)
 
 
-# The file of a project that has none yet -> the one it had under an earlier mark. Looked for once: most never had one.
-_EARLIER: dict[Path, Path | None] = {}
+# (a project's file, its folder) this process has looked after: a page looked for under an earlier mark (most projects
+# never had one), or told where its folder is now.
+_SETTLED: set[tuple[Path, str]] = set()
 
 
 def _earlier_page(workspace: Path) -> Path | None:
+    """The page of this very folder under a mark it has lost: ``git clean`` took it, or a pull brought another."""
     place, found = _place(workspace), []
     for path in _project_file("").parent.glob("*.json"):
         try:
@@ -413,7 +427,7 @@ def _earlier_page(workspace: Path) -> Path | None:
             # Some other project's damaged file says nothing about this one.
             continue
         # By its place alone it could be another project's, moved away from here since.
-        if place["inode"] is not None and all(document.get(key) == value for key, value in place.items()):
+        if place["inode"] is not None and _stands_at(document, place):
             found.append(path)
     return max(found, key=lambda path: path.stat().st_mtime, default=None)
 
@@ -424,19 +438,21 @@ def _place(workspace: Path) -> dict[str, Any]:
     return {"folder": os.path.realpath(workspace), "inode": info.st_ino or None if info is not None else None}
 
 
+def _stands_at(document: dict[str, Any], place: dict[str, Any]) -> bool:
+    return all(document.get(key) == value for key, value in place.items())
+
+
 def _is_of(document: dict[str, Any], workspace: Path) -> bool:
     """Whether a project's file was written in this very folder, renamed since or not, and not in one it is a copy of."""
-    folder = document.get("folder")
-    if not isinstance(folder, str):
+    folder, inode = document.get("folder"), document.get("inode")
+    if inode is not None and inode != _place(workspace)["inode"]:
+        return False
+    there, here = _stat(folder if isinstance(folder, str) else ""), _stat(workspace)
+    if there is None or here is None or os.path.samestat(there, here):
         return True
-    there, here = _stat(folder), _stat(workspace)
-    if there is not None and here is not None:
-        if os.path.samestat(there, here):
-            return True
-        if folder_id(folder) == folder_id(workspace):
-            return False
-    # Nothing of the project stands at the old place: this is it under a new name, or a copy of one that was moved away.
-    return document.get("inode") in (None, _place(workspace)["inode"])
+    # Another folder stands at the old place. It is the original when it has the mark and the number too (they are
+    # counted on each disk anew), or when the version that wrote the file kept no number.
+    return folder_id(folder) != folder_id(workspace) or inode not in (None, there.st_ino)
 
 
 def _stat(folder: str | Path) -> os.stat_result | None:
