@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """"Don't ask again" for scripts: the person's yes is kept command by command, not line by line.
 
-A script made only of commands that were allowed runs without a question, in whatever order they stand. The order can
+A script made only of commands that were allowed, or that run unasked when written alone, runs without a question, in
+whatever order they stand. The order can
 still turn harmless pieces into a dangerous whole, so what they do together is judged anew each time: a script with
 anything to warn about, or with a word only the run knows, is asked about however well its commands are known.
 
@@ -11,6 +12,7 @@ may decide what it does: no text the script itself writes, no input, no variable
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from kernel.sandbox.command_policy import RiskLevel, assess_command, canonical_executable_name
@@ -27,6 +29,8 @@ _QUIET_BUILTINS = frozenset({
     ":", "[", "test", "true", "false", "echo", "printf", "print", "pwd", "cd", "pushd", "popd", "dirs", "shift", "set",
     "return", "exit", "break", "continue", "wait", "read", "let", "type", "whence", "getopts",
 })
+# No option of theirs writes, deletes or starts anything.
+_HARMLESS_WITH_ANY_OPTION = frozenset({"", "ls", "cat", "head", "wc", "grep", "echo", "printf", "print", "[", "test"})
 _NOWHERE = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
 _MAX_RULES = 12
 
@@ -39,17 +43,14 @@ class ScriptMemoryMixin:
     def _script_is_known(self, command: list[str], work_dir: Path) -> bool:
         """Every command of a script line is allowed already, and together they do nothing to warn about."""
         parts = self._script_parts(command, work_dir)
-        if parts is None:
-            return False
-        # The first script of harmless commands is asked about too: a script runs unasked only after some yes.
-        return any(map(self._is_granted, parts)) and all(self._is_free(part) or self._is_granted(part) for part in parts)
+        return parts is not None and all(self._is_free(part) or self._is_granted(part) for part in parts)
 
     def _rules_for_script(self, command: list[str], work_dir: Path) -> tuple[str, ...]:
         """The rules that make this script known; none when no rule can."""
         parts = self._script_parts(command, work_dir)
         if parts is None:
             return ()
-        needed = [part for part in parts if not self._is_free(part)] or parts
+        needed = [part for part in parts if not self._is_free(part)]
         patterns = [literal_pattern(part) for part in needed if not self._is_granted(part)]
         if None in patterns or len(patterns) > _MAX_RULES:
             return ()
@@ -65,8 +66,13 @@ class ScriptMemoryMixin:
             plan = plan_of_line(command)
         except ScriptError:
             return None
-        effects = self._command_effects(command, work_dir)
-        if effects.dangers or effects.code:
+        # Harmless programs have settings of this kind too: FFREPORT makes ffmpeg write a file.
+        if any(name.isupper() for name, _values in plan.variables) or any(item.own_environment for item in plan.invocations):
+            return None
+        if self._command_effects(command, work_dir).warnings():
+            return None
+        # A function that puts itself into the background multiplies without end.
+        if plan.functions and re.search(r"(?<![&>|])&(?![&>\d])", command[2]):
             return None
         parts: list[list[str]] = []
         for item in plan.invocations:
@@ -81,8 +87,6 @@ class ScriptMemoryMixin:
         """Whether something in the script may change what an allowed program in it does."""
         from kernel.sandbox.script_effects import folder_of
 
-        if any(name.isupper() for name, _values in plan.variables) or any(item.own_environment for item in plan.invocations):
-            return True
         # A group or a function that is given input hands it to whatever runs inside.
         if any(item.reads_input and (not item.argv or item.argv[0] in plan.functions) for item in plan.invocations):
             return True
@@ -115,6 +119,8 @@ class ScriptMemoryMixin:
         folder = folder_of(item, work_dir)
         if folder is None or not item.complete or item.home_path or COMPUTED in item.targets:
             return None
+        if self._names_may_be_options(item):
+            return None
         written = [
             [WRITE_RULE, os.path.relpath(path, self.workspace) if Path(path).is_relative_to(self.workspace) else path]
             for path in self._kept_writes(item, work_dir)
@@ -132,6 +138,13 @@ class ScriptMemoryMixin:
                 return None
             parts.append(words)
         return parts + written
+
+    def _names_may_be_options(self, item: Invocation) -> bool:
+        """``sort *`` takes a file named ``-onotes.txt`` for an option; which files there are is known only at run time."""
+        name = canonical_executable_name(item.argv[0]) if item.argv else ""
+        if name == "uniq" and item.globs:
+            return True  # its second file is the one it writes
+        return name not in _HARMLESS_WITH_ANY_OPTION and any(text[:1] in "*?[-" for text in item.globs)
 
     def _is_rememberable(self, words: list[str], folder: Path, *, fed: bool) -> bool:
         assessment = assess_command(words)

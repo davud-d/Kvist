@@ -6,6 +6,9 @@ page or a command's output can push it toward a mistake. Everything it allows
 runs with the person's permissions. What it can never touch: project ``deny``
 rules, the built-in hard blocks, and the per-execution approval of an intrinsic
 DANGEROUS command (the classifier may refuse those, never wave them through).
+What a command was found to do (files lost, new code that deletes or hides) is
+its to judge only while the sandbox holds the harm inside the project; it is
+then shown the code itself (``show_code``).
 
 ``AutoApprovalGate`` wraps whatever gate the executor was built with. While no
 classifier is set it is a pass-through, so the wrapper can stay installed when
@@ -41,7 +44,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, confirm_command_in, offer_script_rules
+from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, confirm_command_in, offer_script_rules, one_line
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, shown_text
@@ -55,6 +58,8 @@ MAX_PREAPPROVED_FILES = 12
 MAX_PREAPPROVED_HOSTS = 5
 # A conversation that grew past this starts over from a fresh opening, so it never outgrows the model's window.
 MAX_CONVERSATION_CHARS = 160_000
+# How much code behind one command it is shown; what does not fit is named as not shown.
+MAX_CODE_CHARS = 100_000
 # How long a command that must ask waits for an answer already being fetched, before it asks itself.
 PREAPPROVAL_WAIT_SECONDS = 60.0
 PREFETCH_WAIT_SECONDS = 60.0
@@ -103,6 +108,9 @@ class Question:
     # What the task's choices are matched against: a skill id or "mcp:<server>" asking for its first
     # approval, "web:<host>" for a fetch, "file:<resolved path>" for an overwrite. "" never matches.
     target: str = ""
+    # What the program found the command to do, and the code that does it. The same command line with other code
+    # behind it is another question, so no pattern and no earlier answer covers it.
+    found: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -490,6 +498,7 @@ class AutoApprovalGate:
         self._granted_command = ""
         # Shown text of a question that closed unanswered -> the command lines it was shown for.
         self._lapsed: dict[str, set[str]] = {}
+        self._lapsed_code: dict[str, str] = {}  # such a command line -> the code that stood behind it
         self._local = threading.local()
 
     def __getattr__(self, name: str):
@@ -611,9 +620,12 @@ class AutoApprovalGate:
         with self._lock:
             self._granted_command = line
 
-    def _take_grant(self, command: list[str], folder: str) -> bool:
+    def _take_grant(self, command: list[str], folder: str, found: str) -> bool:
         line = approval_line(command, folder)
         with self._lock:
+            # A yes given later was given to the code as it was then.
+            if self._lapsed_code.get(line, "") != found:
+                return False
             granted = self._granted_command
             if not granted:
                 return False
@@ -632,14 +644,19 @@ class AutoApprovalGate:
         # A rule outlives the session, so it is offered only when the person answers every question.
         offer_script_rules(self._inner, rules if self.classifier is None else ())
 
+    def show_code(self, warnings: list[str], texts: dict[str, str]) -> None:
+        """What was found about the command this thread asks about next (``approvals.show_code``)."""
+        self._local.found = found_text(warnings, texts)
+
     def confirm_command(
         self, command: list[str], reason: str, timeout: float | None = None, folder: str = "",
     ) -> bool:
-        if self._take_grant(command, folder):
+        found, self._local.found = getattr(self._local, "found", ""), ""
+        if self._take_grant(command, folder, found):
             return True
         if self.classifier is None:
             return confirm_command_in(self._inner, command, reason, folder)
-        question = command_question(command, reason, folder)
+        question = command_question(command, reason, folder, found)
         outcome = self._screen(question, may_allow=not _is_dangerous(command))
         if outcome != "ask":
             return outcome == "allow"
@@ -650,10 +667,12 @@ class AutoApprovalGate:
     def confirm(self, title: str, body: str, question: str, timeout: float | None = None,
                 judged: str | None = None) -> bool:
         """``judged`` stands for ``body`` in what the classifier reads, when the whole of it is for the person."""
+        found, self._local.found = getattr(self._local, "found", ""), ""
         if self.classifier is None:
             return self._inner.confirm(title, body, question)
+        subject = f"{title}\n{judged or body}\n{question}"
         return self._decide(
-            Question("confirm", f"{title}\n{judged or body}\n{question}"),
+            Question("confirm", f"{subject}\n{found}" if found else subject, found=found),
             lambda: self._inner.confirm(title, body, question, timeout=USER_DECISION_SECONDS),
         )
 
@@ -787,7 +806,7 @@ class AutoApprovalGate:
             chosen = self._chosen
         if question.target in chosen:
             return Verdict("allow", f"'{question.target}' was chosen at the start of the task")
-        if question.argv and not any(token in _SHELL_OPERATORS for token in question.argv):
+        if question.argv and not question.found and not any(token in _SHELL_OPERATORS for token in question.argv):
             for pattern in patterns:
                 if grants(pattern, list(question.argv)):
                     return Verdict("allow", f"matches the pattern '{pattern}' chosen at the start of the task")
@@ -802,6 +821,7 @@ class AutoApprovalGate:
             if question.kind == "command":
                 with self._lock:
                     self._lapsed.setdefault(shown_text(question.key), set()).add(question.key)
+                    self._lapsed_code[question.key] = question.found
         except TerminalError:
             # A run nobody watches (no terminal, no frontend): waiting would be pointless.
             self._local.refusal = unanswered_text(None)
@@ -820,9 +840,25 @@ class AutoApprovalGate:
             self.notify({"kind": kind, "decision": decision, "subject": subject, "reason": reason})
 
 
-def command_question(command: list[str], reason: str, folder: str = "") -> Question:
+def command_question(command: list[str], reason: str, folder: str = "", found: str = "") -> Question:
     line = approval_line(command, folder)
-    return Question("command", f"{line}\n(stops for approval because: {reason})", key=line, argv=tuple(command))
+    subject = f"{line}\n(stops for approval because: {one_line(reason)})"
+    return Question("command", f"{subject}\n{found}" if found else subject, key=line, argv=tuple(command), found=found)
+
+
+def found_text(warnings: list[str], texts: dict[str, str]) -> str:
+    """The code behind a command, every line marked, so none of it can pass for what the program says."""
+    parts = [f"(the program found: {one_line('; '.join(warnings))})"] if warnings else []
+    room = MAX_CODE_CHARS
+    for name, text in sorted(texts.items(), key=lambda item: len(item[1])):
+        if len(text) > room:
+            digest = hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+            parts.append(f"(code of {json.dumps(name)} is NOT SHOWN, it is too long; nobody has judged it; version {digest})")
+            continue
+        room -= len(text)
+        marked = "\n".join(f"│ {line}" for line in text.splitlines())
+        parts.append(f"(code of {json.dumps(name)}, new or changed in this session, its lines are marked │):\n{marked}")
+    return "\n".join(parts)
 
 
 def _headline(question: Question) -> str:
@@ -834,7 +870,9 @@ def _headline(question: Question) -> str:
 
 def _key(request: str, question: Question) -> str:
     identity = question.key or question.subject
-    return hashlib.sha1(f"{request}\0{question.kind}\0{identity}".encode("utf-8")).hexdigest()
+    return hashlib.sha1(
+        f"{request}\0{question.kind}\0{identity}\0{question.found}".encode("utf-8", "surrogatepass")
+    ).hexdigest()
 
 
 def _is_dangerous(command: list[str]) -> bool:

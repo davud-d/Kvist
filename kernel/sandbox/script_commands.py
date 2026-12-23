@@ -126,6 +126,8 @@ class Invocation:
     reads_input: bool = False
     # Variables are set for it alone (x=1 command), so it runs in an environment of its own.
     own_environment: bool = False
+    # Its words the shell may replace with file names, as patterns.
+    globs: tuple[str, ...] = ()
 
     def forms(self) -> tuple[tuple[str, ...], ...]:
         """Every way the command may read; a word only the run knows stays COMPUTED."""
@@ -241,7 +243,7 @@ def _plan(text: str, shell: str, depth: int) -> ScriptPlan:
             argv, targets, _names_home(command), folder, values.readings(words, argv),
             tuple((name, append, said) for name, append in values.written(command)),
             complete=all(values.complete(word) for word in words),
-            reads_input=fed, own_environment=sets,
+            reads_input=fed, own_environment=sets, globs=values.globs(words),
         ))
     built_in = SHELL_BUILTINS.intersection(item.argv[0] for item in invocations if item.argv)
     return ScriptPlan(tuple(invocations), frozenset(functions), built_in, variables)
@@ -354,6 +356,11 @@ class _Values:
             )
             for part in variables
         )
+
+    def globs(self, words: list[Word]) -> tuple[str, ...]:
+        """Patterns among the words, those a variable brings included: for f in *; do sort "$f"; done."""
+        found = [text for word in words if word.glob or word.computed for text in self.of(word)]
+        return tuple(dict.fromkeys(text for text in found if any(char in text for char in "*?[")))
 
     def only(self, word: Word) -> str:
         """The one text a word can be, else COMPUTED."""

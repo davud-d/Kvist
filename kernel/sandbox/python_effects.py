@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from kernel.sandbox.command_policy import RiskLevel, assess_command, canonical_executable_name
+from kernel.sandbox.approvals import one_line
 from kernel.sandbox.python_reader import (
     DELETES,
     HIDDEN,
@@ -33,9 +36,14 @@ from kernel.sandbox.script_commands import Invocation, ScriptError, ScriptPlan, 
 from kernel.sandbox.terminal_interpreters import _interpreter_target
 from kernel.sandbox.terminal_types import HardDenyError
 
+if TYPE_CHECKING:
+    from kernel.sandbox.script_effects import Effects
+
 PYTHONS = frozenset({"python", "python3", "py"})
 _TEST_RUNNERS = frozenset({"pytest", "unittest", "py.test"})
 _LAUNCHERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye", "coverage"})
+# What a launcher may start whose code is in a file.
+_STARTERS = frozenset({"bash", "sh", "make", "npm", "npx", "pnpm", "yarn", "bun", "node", "ruby", "perl", "php", "rm", "git", "curl"})
 # Installed modules that read or check the files they are given and do not run them.
 _READING_MODULES = frozenset({
     "ast", "black", "compileall", "flake8", "isort", "json", "mypy", "pip", "py_compile", "pyflakes", "pylint", "pyright",
@@ -91,8 +99,8 @@ class PythonEffectsMixin:
             if not tests and not hidden:
                 linked = linked_files(entries, roots, files)
                 if not self._worth_reading(entries, linked, files):
-                    # What it consists of is still bound to the answer.
-                    yield item, folder, PythonReport(files=linked), False
+                    # What it consists of is still bound to the answer, and a new file it names may be one it starts.
+                    yield item, folder, self._older_program(linked, folder, files), False
                     continue
                 if not any(entry.path is None for entry in entries) and _loads_unnamed(linked, files):
                     entries += self._fresh_code(folder, files)
@@ -103,12 +111,24 @@ class PythonEffectsMixin:
             report.told += hidden
             yield item, folder, report, tests
 
+    def _older_program(self, linked: list[Path], folder: Path, files: CodeFiles) -> PythonReport:
+        from kernel.sandbox.started_code import fresh_scripts
+
+        report = PythonReport(files=linked)
+        fresh = fresh_scripts(folder, self._started, _SKIPPED_FOLDERS, _MAX_LOOKED_AT)
+        for path in linked if fresh else ():
+            for text in files.texts(path) or ():
+                named = [name for name in fresh if name in text and re.search(rf"(?<![\w.-]){re.escape(name)}(?!\w)", text)]
+                report.told += [Told(Finding(HIDDEN, f"it names the new file {name}", 0), path, True) for name in named]
+                report.named += [fresh[name] for name in named if fresh[name] not in report.named]
+        return report
+
     def _python_start(
         self, argv: tuple[str, ...], folder: Path, files: CodeFiles,
     ) -> tuple[list[Entry], list[Path], bool] | None:
         from kernel.sandbox.script_effects import _language, bare, code_file
 
-        words = _launched(bare(argv))
+        words = launched(bare(argv))
         name = canonical_executable_name(words[0])
         if name in _TEST_RUNNERS:
             return self._fresh_code(folder, files), [folder, self.workspace], True
@@ -170,22 +190,39 @@ class PythonEffectsMixin:
         ]
 
     def _python_effects(
-        self, plan: ScriptPlan, work_dir: Path, written: dict[Path, tuple[str, ...] | None],
-    ) -> tuple[list[str], list[str]]:
-        """(what the person has to know, what only informs)."""
-        code: list[str] = []
-        notes: list[str] = []
+        self, plan: ScriptPlan, work_dir: Path, written: dict[Path, tuple[str, ...] | None], depth: int,
+    ) -> Effects:
+        from kernel.sandbox.script_effects import Effects
+
+        effects = Effects()
+        code, notes, texts = effects.code, effects.notes, effects.texts
         for _item, folder, report, tests in self._python_reports(plan, work_dir, written):
             fresh = [told for told in report.told if told.fresh and self._matters(told.finding, folder)]
+            # A program is judged by all its new code: sending files away is no finding here. A test runner's new files
+            # may be the whole project, so of those only the ones with findings are shown, or all when they may send something.
+            texts.update({
+                self._shown_name(path): text for path, text in report.texts.items()
+                if not tests or self._run_network or any(told.path == path for told in fresh)
+            })
             # Tests delete and start things as a matter of course, so what they do informs and is no reason to stop.
             (notes if tests else code).extend(_sentences(fresh))
+            for told in report.told if not tests else ():
+                if told.finding.kind == STARTS and told.finding.what:
+                    where = f"{told.path.name if told.path else '-c'}: "
+                    self._judge_started(effects, told.finding.what, folder, written, where, depth, recent=told.fresh)
+            for path in report.named:
+                line = f"{'bash' if path.suffix == '.sh' else 'python3' if path.suffix == '.py' else 'node'} {shlex.quote(str(path))}"
+                self._judge_started(effects, line, folder, written, "", depth, recent=True)
             older = {told.path.name for told in report.told if not told.fresh and told.path and told.finding.kind == DELETES}
             if older:
                 named = ", ".join(sorted(older)[:_MAX_NAMED])
                 notes.append(f"older code it uses can delete files: {named} / старый код, который он использует, умеет удалять файлы: {named}")
             if report.partly:
                 notes.append("only a part of the older code was read / старый код прочитан не весь")
-        return code, notes
+        return effects
+
+    def _shown_name(self, path: Path) -> str:
+        return str(path.relative_to(self.workspace)) if path.is_relative_to(self.workspace) else str(path)
 
     def _matters(self, finding: Finding, folder: Path) -> bool:
         if finding.kind == STARTS:
@@ -199,7 +236,7 @@ class PythonEffectsMixin:
         return True
 
 
-def _launched(words: list[str]) -> list[str]:
+def launched(words: list[str]) -> list[str]:
     """What ``uv run``, ``poetry run`` or ``coverage run`` starts, written as if it were started alone."""
     name = canonical_executable_name(words[0])
     if not (name in _LAUNCHERS and "run" in words[1:3]):
@@ -207,8 +244,10 @@ def _launched(words: list[str]) -> list[str]:
     rest = words[words.index("run") + 1:]
     for place, word in enumerate(rest):
         known = canonical_executable_name(word)
+        if known in _STARTERS or word.endswith(".sh") or word.startswith("./"):
+            return rest[place:]
         if known in PYTHONS | _TEST_RUNNERS or known in _LAUNCHERS and place + 1 < len(rest):
-            return _launched(rest[place:])
+            return launched(rest[place:])
         if word.endswith(".py"):
             return ["python3", *rest[place:]]
         if word in ("-m", "--module") and place + 1 < len(rest):
@@ -249,7 +288,7 @@ def _commands(text: str) -> list[list[str]]:
     if not text:
         return []
     try:
-        plan = plan_script(text)
+        plan = plan_script(text.replace(COMPUTED, '"$UNKNOWN_VALUE"'))
     except ScriptError:
         return []
     forms = [list(form) for call in plan.invocations if call.argv for form in call.forms()]
@@ -270,5 +309,5 @@ def _sentences(told: list[Told]) -> list[str]:
 
 def _place(told: Told) -> str:
     where = told.path.name if told.path else "-c"
-    what = told.finding.what[:_MAX_SHOWN] or "?"
+    what = one_line(told.finding.what.replace(COMPUTED, "?"))[:_MAX_SHOWN] or "?"
     return f"{where}:{told.finding.line} {what}" if told.finding.line else f"{where} {what}"

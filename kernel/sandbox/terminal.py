@@ -40,6 +40,8 @@ from kernel.sandbox.approvals import (
     TerminalApprovalGate,
     confirm_command_in,
     offer_script_rules,
+    one_line,
+    show_code,
     nobody_answers,
     person_confirms,
     shown_command,
@@ -471,7 +473,7 @@ class TerminalExecutor(
         body = (
             f"Command / Команда: {shown_command(command)}\n"
             f"Directory / Каталог: {context.cwd}\n"
-            f"Reason / Причина: {self._run_justification}\n"
+            f"Reason / Причина: {one_line(self._run_justification)}\n"
         )
         if self._run_home and not self._confirm_home(body):
             return False
@@ -479,7 +481,7 @@ class TerminalExecutor(
             return False
         # A sudo command is asked about once, as a command that runs as root.
         if self._run_sandbox == "host" and not self._host_by_rule and self._sudo_feed is None:
-            approved = self._ask_user and self._approvals.confirm(
+            approved = self._ask_access(
                 "Host execution / Запуск вне песочницы",
                 body + "This command can access and change host files with your permissions and runs "
                 "with your real HOME, so git, gh, ssh and similar tools act under your logins; "
@@ -493,7 +495,7 @@ class TerminalExecutor(
             if approved is not True:
                 return False
         if self._run_network:
-            return self._ask_user and self._approvals.confirm(
+            return self._ask_access(
                 "Network access / Доступ к сети",
                 body + "Allow network access for this command and its child processes only.\n"
                 "Разрешение на сеть только для этой команды и её дочерних процессов.",
@@ -502,19 +504,26 @@ class TerminalExecutor(
         return True
 
     def _person_agrees_first(self, command: list[str], sandbox_mode: SandboxMode, assessment: CommandAssessment) -> bool:
-        """In auto mode, what the classifier may not answer for: a script nothing confines, and what commands do together.
+        """In auto mode, a command found to do something dangerous gets an answer of its own, whatever rule allows it.
 
+        The classifier gives it while the sandbox keeps the harm inside the project. Where nothing confines the command,
+        where it reaches the home folder or other paths, or where it or a new file it runs holds a command dangerous in
+        itself, only the person does.
         Without auto mode the questions that follow reach the person anyway, with the same sentences in them.
         """
-        reasons = self._run_effects.for_person()
-        if sandbox_mode not in (SandboxMode.BUBBLEWRAP, SandboxMode.CONTAINER) and any(
-            is_script(segment) for segment in self._split_pipe_segments(command)
-        ):
+        reasons = self._run_effects.warnings()
+        confined = sandbox_mode in (SandboxMode.BUBBLEWRAP, SandboxMode.CONTAINER)
+        if not confined and any(is_script(segment) for segment in self._split_pipe_segments(command)):
             reasons.append(_UNCONFINED_SCRIPT)
         if not reasons or not getattr(self._approvals, "auto_active", False):
             return True
         # This yes stands for the question about the command's risk as well, so it has to hold all that one would say.
         reasons.append(assessment.reason)
+        beyond = not confined or self._run_home or bool(self._run_granted)
+        if not beyond and not self._run_effects.person_only and assessment.risk is not RiskLevel.DANGEROUS:
+            show_code(self._approvals, self._run_effects.warnings(), self._run_effects.texts)
+            self._person_agreed = self._ask_user and self._request_user_approval(command, "; ".join(reasons))
+            return self._person_agreed
         where = f"Directory / Каталог: {self._run_folder}\n" if self._run_folder else ""
         self._person_agreed = self._ask_user and person_confirms(
             self._approvals,
@@ -524,9 +533,16 @@ class TerminalExecutor(
         )
         return self._person_agreed
 
+    def _ask_access(self, title: str, body: str, question: str) -> bool:
+        """A question about what the command may reach, with the new code that would reach it."""
+        if not self._ask_user:
+            return False
+        show_code(self._approvals, self._run_effects.warnings(), self._run_effects.texts)
+        return self._approvals.confirm(title, body, question)
+
     def _confirm_home(self, body: str) -> bool:
         home = user_home()
-        return self._ask_user and self._approvals.confirm(
+        return self._ask_access(
             "Home folder / Домашняя папка",
             body + f"This command sees and can change your home folder ({home}) and runs with it as "
             "HOME, so tools read their settings from it. Keys and logins stay hidden (~/.ssh, ~/.aws, "
@@ -541,7 +557,7 @@ class TerminalExecutor(
 
     def _confirm_outside_paths(self, body: str) -> bool:
         paths = "\n".join(f"  {path}" for path in sorted(map(str, self._run_granted)))
-        return self._ask_user and self._approvals.confirm(
+        return self._ask_access(
             "Access outside the workspace / Доступ вне рабочей папки",
             body + f"Paths / Пути:\n{paths}\n"
             "The command will see these paths and can change what your account may change there; "
@@ -783,6 +799,12 @@ class TerminalExecutor(
                 offer_rule=assessment.risk is RiskLevel.MODERATE,
             )
 
+        if self._run_effects.warnings():
+            return self._approve_or_deny(
+                command, "The command is harmless by name, not by what it does here",
+                lambda: execute_authorized(initial_context), offer_rule=False,
+            )
+
         return execute_authorized(initial_context, unasked_targets)
 
     def _approve_or_deny(
@@ -806,6 +828,8 @@ class TerminalExecutor(
             reason = f"{SUDO_REASON}. {reason}"
         rules = self._rules_for_script(command, self.workspace / self._run_folder) if offer_rule else ()
         offer_script_rules(self._approvals, rules)
+        if not self._person_agreed:
+            show_code(self._approvals, self._run_effects.warnings(), self._run_effects.texts)
         if not (self._person_agreed or self._ask_user and self._request_user_approval(command, reason)):
             return TerminalResult(
                 command=command,
@@ -908,7 +932,10 @@ class TerminalExecutor(
 
         def _ask(reason: str, risk: str | None = None) -> dict:
             reasons = [reason, *([effects.text()] if effects.text() else [])]
-            return {"verdict": "ask", "reasons": reasons, "risk": risk, "person_only": bool(effects.for_person())}
+            return {
+                "verdict": "ask", "reasons": reasons, "risk": risk, "found": (effects.warnings(), effects.texts),
+                "person_only": effects.person_only,
+            }
 
         def _allow(reason: str, risk: str | None = None) -> dict:
             return {"verdict": "allow", "reasons": [reason], "risk": risk}
@@ -1025,6 +1052,8 @@ class TerminalExecutor(
                 f"risk assessment: {assessment.reason}",
                 assessment.risk.value,
             )
+        if effects.warnings():
+            return _ask("the command is harmless by name, not by what it does here", assessment.risk.value)
         return _allow(f"risk assessment: {assessment.reason}", assessment.risk.value)
 
     def _policy_decision(self, command: list[str]) -> str | None:

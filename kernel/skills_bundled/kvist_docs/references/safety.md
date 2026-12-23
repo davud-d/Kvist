@@ -45,7 +45,7 @@ folder and the filesystem root cannot be opened this way.
   lines) makes the whole text a script. It runs in zsh, else bash, else sh: the system's own,
   without startup files; on Windows in MSYS2 when it is installed, else PowerShell. A script
   asks, showing its text as written. "Don't ask again" (Linux sandbox only) saves a rule for each of its
-  commands and each file it writes; a later script of allowed and harmless commands then runs unasked in any
+  commands and each file it writes; a script of allowed commands and ones that ask nothing alone runs unasked there in any
   order, unless together they give something to warn about. `deny` and `ask` rules hold for every command in it. Each command, also inside loops, functions, `$()` and
   heredocs, meets the checks of a command run alone (`rm`, `sudo`, secret files stay refused),
   and what hides a command is refused: a command name out of a variable, `eval`, `alias`, code
@@ -54,9 +54,9 @@ folder and the filesystem root cannot be opened this way.
   run, a shell file's own dangerous commands, files emptied or moved to the wiped `/tmp`.
   Python is read too, with the project modules it imports: code changed in this session that deletes, starts
   programs, may write over files or hides what it does is named by file and line, no `allow` or `host` rule
-  answers for it, and in auto mode only the person can. For `pytest` it only informs. Installed packages are not read.
-  In auto mode the classifier answers for a script only inside the Linux sandbox; elsewhere the
-  person does. Files a script writes are not in the change journal (`/revert`).
+  answers for it. For `pytest` it only informs. Installed packages are not read.
+  In auto mode the classifier answers for scripts and findings only inside the Linux sandbox and the project, and
+  is shown the new code behind the command; elsewhere, and for `rm` or `git push` inside a new file, the person does. Files a script writes are not in the change journal (`/revert`).
 - An absolute path inside the workspace works like a relative one. A path outside it in a
   sandboxed command is asked about for that one run (by the classifier in auto mode) and,
   once allowed, bound into the sandbox with its secret files masked. `/`, a folder holding the

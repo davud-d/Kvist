@@ -167,7 +167,7 @@ _SUBCOMMAND_RULES: dict[str, dict[str, RiskLevel]] = {
 _ALWAYS_SAFE: frozenset[str] = frozenset({
     "ls", "dir", "pwd", "cat", "head", "tail", "echo", "whoami",
     "which", "where", "file", "uname", "hostname", "wc",
-    "grep", "sort", "uniq", "diff", "test",
+    "grep", "sort", "uniq", "diff", "test", "[",
     "tree", "ver", "findstr", "type",
 })
 
@@ -526,6 +526,14 @@ def assess_command(command: list[str], role: str = "coder") -> CommandAssessment
             requires_approval=True,
         )
 
+    if _asks_a_reader_to_write(executable, command[1:]):
+        return CommandAssessment(
+            command=command,
+            risk=RiskLevel.DANGEROUS,
+            reason=f"'{executable}' is given an option that writes, installs or reaches another machine",
+            requires_approval=True,
+        )
+
     # Unconditionally safe commands
     if executable in _ALWAYS_SAFE and is_bare_executable_token(command[0]):
         return CommandAssessment(
@@ -743,7 +751,7 @@ def _git_read_operation_arguments(command: list[str]) -> list[str] | None:
     if len(command) < 2 or command[1].startswith("-"):
         return None
     subcommand = command[1].casefold()
-    if subcommand in {"diff", "log", "show"}:
+    if subcommand in {"diff", "log", "show", "shortlog", "rev-list"}:
         return command[2:]
     if (
         subcommand == "stash"
@@ -890,6 +898,19 @@ def _git_ref_filter_has_signature_atom(args: list[str]) -> bool:
         if re.search(r"%\(\*?signature", normalized) or normalized.startswith("signature:"):
             return True
         index += 1
+    return False
+
+
+def _asks_a_reader_to_write(executable: str, args: list[str]) -> bool:
+    """Options that turn a command known for reading into something else."""
+    if executable == "ffprobe":
+        return any(arg in ("-o", "-report") for arg in args)
+    if executable in ("pip", "pip3"):
+        return any(arg.startswith("--") and "--log-file".startswith(arg.partition("=")[0]) and len(arg) > 3 for arg in args)
+    if executable == "npm":
+        return args[:1] == ["audit"] and "fix" in args
+    if executable == "systemctl":
+        return any(arg[:2] in ("-H", "-M") or arg.startswith(("--h", "--mac")) and arg != "--help" for arg in args)
     return False
 
 

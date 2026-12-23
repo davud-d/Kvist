@@ -314,6 +314,11 @@ def confirm_command_in(
     return gate.confirm_command(command, reason, folder=folder, **options)
 
 
+def one_line(text: str) -> str:
+    """Text from the agent inside a sentence of the program's: no line of it may stand alone and pass for one."""
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
 def offer_script_rules(gate: object, rules: tuple[str, ...]) -> None:
     """Tell the gate which rules "don't ask again" would save for the script asked about next.
 
@@ -322,6 +327,16 @@ def offer_script_rules(gate: object, rules: tuple[str, ...]) -> None:
     offer = getattr(gate, "offer_script_rules", None)
     if offer is not None:
         offer(rules)
+
+
+def show_code(gate: object, warnings: list[str], texts: dict[str, str]) -> None:
+    """Give the gate what the command asked about next was found to do, and the text of the files that do it.
+
+    Optional for a gate: a person reads the reason and opens the file, auto mode's classifier can do neither.
+    """
+    show = getattr(gate, "show_code", None)
+    if show is not None:
+        show(warnings, texts)
 
 
 def nobody_answers(gate: object) -> bool:

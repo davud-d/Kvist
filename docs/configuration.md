@@ -278,9 +278,9 @@ without startup files. On Windows it is MSYS2 when it is installed, else PowerSh
 few built-in commands and runs no scripts. A script adds syntax and no rights:
 
 - It asks, and the question shows the text as written. "Don't ask again" (inside the Linux sandbox) saves a
-  rule for each of its commands and for each file it writes (`> out.txt`). A later script made only of
-  allowed and harmless commands runs without a question, in any order, as long as at least one of them
-  has such a rule and the whole gives nothing to warn about. Inside a script a rule covers exactly the
+  rule for each of its commands and for each file it writes (`> out.txt`). There a script made only of
+  allowed commands and of ones that ask nothing alone (`ls`, `cat`, `wc`) runs without a question, in any
+  order, when the whole gives nothing to warn about. Inside a script a rule covers exactly the
   command it names. The script is still asked about when something in it could change what an allowed
   program does: another folder (`cd`), input given to it, a variable set for it, a file the script fills
   with text of its own. A `host` rule never covers a script. `deny` and `ask` rules hold for every
@@ -294,24 +294,29 @@ few built-in commands and runs no scripts. A script adds syntax and no rights:
   A file that is written and then run in one line meets the rules of the line itself; one that is
   downloaded, unpacked or copied there is not run in the same line. When your files may be lost
   (written over, emptied, moved into the sandbox's `/tmp`, which is wiped, or into a place known only at
-  run time), the question says so, and in auto mode only you can allow it. What Kvist cannot tell counts
+  run time), the question says so, and in auto mode the classifier is told. What Kvist cannot tell counts
   as a risk: `find $x` is refused when the script does not show what `x` holds.
 - A shell file that is run (`bash x.sh`) is opened, with the files it runs in turn. `deny` and `ask`
   rules hold for the commands in it, and the question names the dangerous ones.
-  In auto mode a file changed since Kvist started is left to you; the project's own goes to the
-  classifier with that list.
+  In auto mode a file changed since Kvist started is left to you when it holds a command that is dangerous
+  alone (`rm`, `git push`) or cannot be read in full; otherwise the classifier answers.
 - Python is read before it runs, in a script or alone: the file or the `-c` code, and the project's own
   modules it imports. If code changed in this session deletes or moves files, starts programs, may write
   over your files or hides what it does (`exec` of a computed string, `ctypes`), the question names the
-  file and the line. An `allow` or `host` rule does not answer for such code, and in auto mode only you can.
+  file and the line. An `allow` or `host` rule does not answer for such code.
   Your older code runs by its rules as before. For `pytest` and `unittest` these findings only inform.
+- Other new files a command runs or builds by (a Makefile, `package.json`, a Node script) are followed as far as
+  their shell text goes: the recipes of the asked target, the asked npm script. The rest nobody here can read; auto
+  mode's classifier is given the text. A dangerous command gets no rights from the files around it.
 - `git add`, `git commit` and the other git writes run as commands of their own.
-- In auto mode the classifier may answer for a script inside the Linux sandbox. Where nothing confines
-  it (host mode, macOS, Windows, Linux without Bubblewrap) only you can.
+- In auto mode the classifier answers for scripts and for what was found, while the Linux sandbox keeps the
+  harm inside the project. It is shown the new code behind the command, and its answer holds for that code
+  only. Where the sandbox does not confine the command (host mode, macOS, Windows, Linux without Bubblewrap),
+  or a finding meets access to your home folder or outside paths, only you answer.
 
 This reading keeps a script honest about what it starts; the sandbox is what limits it. It reads the
 shell and the project's Python: installed packages, Node and compiled programs are not read, and tangled
-Python may pass unnoticed. A value a script takes from a file or a program's output is not known beforehand. A program
+Python may pass unnoticed. In auto mode the classifier reads the text of a new Node script, but not what it imports. A value a script takes from a file or a program's output is not known beforehand. A program
 the script runs can do in the sandbox whatever a program run alone can. Files a script writes are not in the
 change journal, so `/revert` does not bring them back.
 
@@ -442,7 +447,7 @@ a rule is yours to add).
 
 To call the classifier less, two things hold for the session only (nothing is
 written to `permissions.json`) and both are listed in the run log: a command it
-allowed once is allowed again for the same request without a new call, and at the
+allowed once is allowed again for the same request and the same code behind it, without a new call, and at the
 start of a task it names the command patterns the task will certainly need, such
 as `.venv/bin/python -m pytest *` (it is told which interpreter the project uses,
 and a bare `pytest` does not match). Code checks every proposed pattern and drops

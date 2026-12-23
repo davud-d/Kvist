@@ -17,9 +17,12 @@ import os
 import re
 import stat
 import tokenize
+import warnings
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+from kernel.sandbox.script_reader import COMPUTED
 
 DELETES = "deletes"
 MOVES = "moves"
@@ -47,6 +50,9 @@ _STARTING = frozenset({
     "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
     # asyncio.subprocess, by the name _own_name gives it.
     "subprocess.create_subprocess_exec", "subprocess.create_subprocess_shell",
+    "pydoc.pipepager", "pydoc.tempfilepager", "platform.popen", "webbrowser.GenericBrowser",
+    "webbrowser.BackgroundBrowser", "webbrowser.get", "distutils.spawn.spawn", "subprocess.fork_exec",
+    "subprocess._execute_child", "pip.main", "ensurepip.bootstrap", "setuptools.setup",
 })
 _SHELL_TEXT = frozenset({
     "os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "asyncio.create_subprocess_shell",
@@ -57,8 +63,7 @@ _RUNS_TEXT = frozenset({"builtins.exec", "builtins.eval", "builtins.compile"})
 # These take a function or the text of code.
 _MAY_RUN_TEXT = frozenset({
     "timeit.timeit", "timeit.repeat", "timeit.Timer", "cProfile.run", "cProfile.runctx", "profile.run", "profile.runctx",
-    "pdb.run", "pdb.runeval", "bdb.Bdb.run",
-})
+    })
 _HIDING = frozenset({
     "runpy.run_path", "runpy.run_module", "types.FunctionType", "types.CodeType", "marshal.load", "marshal.loads",
     "pickle.load", "pickle.loads", "pickle.Unpickler", "dill.load", "dill.loads", "cloudpickle.load",
@@ -66,14 +71,15 @@ _HIDING = frozenset({
     "gc.get_objects", "importlib.util.spec_from_file_location", "importlib.util.module_from_spec",
     "importlib.util.spec_from_loader", "code.interact", "builtins.globals", "builtins.locals", "sys.modules",
     "operator.attrgetter", "operator.methodcaller", "sys.path.extend", "pkgutil.resolve_name",
+    "cProfile.Profile", "profile.Profile", "trace.Trace", "doctest.testfile", "timeit.main", "logging.config.dictConfig", "logging.config.fileConfig",
 })
-_HIDING_MODULES = frozenset({"ctypes", "_ctypes", "cffi", "imp", "zipimport", "codeop"})
+_HIDING_MODULES = frozenset({"ctypes", "_ctypes", "cffi", "imp", "zipimport", "codeop", "code", "bdb", "pdb"})
 _HIDING_PREFIXES = ("importlib.machinery.", "importlib._", "sys.modules.")
 _HIDING_ATTRIBUTES = frozenset({
     "__subclasses__", "__globals__", "__builtins__", "__getattribute__", "__code__", "__loader__", "f_globals", "f_locals",
     "f_builtins", "exec_module", "load_module",
 })
-_DELETING_ATTRIBUTES = frozenset({"unlink", "rmtree", "rmdir", "removedirs", "truncate"})
+_DELETING_ATTRIBUTES = frozenset({"unlink", "rmtree", "rmdir", "removedirs", "truncate", "_rmtree"})
 _STARTING_ATTRIBUTES = frozenset({"subprocess_exec", "subprocess_shell"})
 # With one argument these are pathlib's; str.replace takes two and pandas' rename takes keywords.
 _MOVING_ATTRIBUTES = frozenset({"rename", "replace"})
@@ -81,11 +87,12 @@ _WRITING_ATTRIBUTES = frozenset({"write_text", "write_bytes"})
 _UNPACKING_ATTRIBUTES = frozenset({"extractall", "extract"})
 _OPENING = frozenset({
     "builtins.open", "io.open", "io.FileIO", "codecs.open", "gzip.open", "bz2.open", "lzma.open", "zipfile.ZipFile",
-    "tarfile.open", "tarfile.TarFile", "gzip.GzipFile", "logging.FileHandler",
+    "tarfile.open", "tarfile.TarFile", "gzip.GzipFile", "logging.FileHandler", "wave.open",
 })
 # Written whatever the arguments say, as far as this reader goes into them.
 _WRITING = frozenset({
-    "shutil.unpack_archive", "fileinput.input", "fileinput.FileInput", "dbm.open", "pathlib.Path.open",
+    "shutil.unpack_archive", "shutil.make_archive", "venv.EnvBuilder", "zipapp.create_archive", "os.pwrite", "urllib.request.urlretrieve", "venv.create", "argparse.FileType",
+    "dbm.dumb.open", "dbm.gnu.open", "dbm.ndbm.open", "dbm.sqlite3.open", "fileinput.input", "fileinput.FileInput", "dbm.open", "pathlib.Path.open",
     "pathlib.Path.write_text", "pathlib.Path.write_bytes",
 })
 _HARMLESS_FLAGS = frozenset({"O_RDONLY", "O_DIRECTORY", "O_CLOEXEC", "O_NOFOLLOW", "O_NONBLOCK", "O_PATH", "O_NOCTTY"})
@@ -261,6 +268,10 @@ class Told:
 class PythonReport:
     told: list[Told] = field(default_factory=list)
     files: list[Path] = field(default_factory=list)
+    # The files of this session, with their text; every text one may hold, when there are several.
+    texts: dict[Path, str] = field(default_factory=dict)
+    # New files an older program names in its text and may start.
+    named: list[Path] = field(default_factory=list)
     # Fresh files are always read; True when some older ones were left out.
     partly: bool = False
 
@@ -420,6 +431,8 @@ class _Program:
             return []
         if path is not None and self._files.has_planted_bytecode(path):
             self._report.told.append(Told(Finding(HIDDEN, "compiled code beside it runs in its place", 0), path, True))
+        if path is not None and is_fresh and _texts_of(entry, self._files):
+            self._report.texts[path] = "\n\n# --- or ---\n\n".join(_texts_of(entry, self._files))
         found: list[Path] = []
         for text in _texts_of(entry, self._files):
             module = _read_module(text, str(path) if path else "")
@@ -581,7 +594,9 @@ def _read_module(text: str, path: str) -> _Module:
     """The result is shared: read only."""
     module = _Module()
     try:
-        tree = ast.parse(text)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # remarks about the person's code belong to its own run
+            tree = ast.parse(text)
         _Reader(module, tree, path, 0).read(tree)
     except SyntaxError:
         # Python will not run it either, but the one that runs may be newer than the one that reads.
@@ -846,13 +861,18 @@ class _Reader:
     def _start(self, name: str, node: ast.Call, unit: _Unit) -> None:
         first = node.args[0] if node.args else _keyword(node, "args")
         shell = _keyword(node, "shell")
-        if _keyword(node, "executable") is not None or _spreads(node):
+        in_shell = name in _SHELL_TEXT or shell is not None and not (isinstance(shell, ast.Constant) and not shell.value)
+        if isinstance(first, ast.Name) and self._values.get(first.id) is not None:
+            first = self._values[first.id]
+        if _spreads(node) or _keyword(node, "executable") is not None and not in_shell:
             text = None  # another program than the first word names
-        elif name in _SHELL_TEXT or shell is not None and not (isinstance(shell, ast.Constant) and not shell.value):
-            text = self._text(first)
         elif isinstance(first, (ast.List, ast.Tuple)):
-            words = [self._word(item) for item in first.elts]
-            text = None if None in words else " ".join(_quoted(word) for word in words if word is not None)
+            # An unknown word leaves the known ones: "rm -rf ?" is still rm.
+            text = " ".join(_quoted(self._word(item) or COMPUTED) for item in first.elts)
+        elif isinstance(first, ast.Call) and isinstance(first.func, ast.Attribute) and first.func.attr == "split":
+            text = self._text(first.func.value)
+        elif isinstance(first, ast.JoinedStr):
+            text = "".join(self._text(ast.JoinedStr([part])) or COMPUTED for part in first.values)
         else:
             text = self._text(first)
         self._tell(unit, STARTS, text or "", node)
@@ -1158,5 +1178,5 @@ def _keyword(node: ast.Call, name: str) -> ast.expr | None:
 
 
 def _quoted(word: str) -> str:
-    return word if re.fullmatch(r"[\w./:=@%+,-]+", word) else "'" + word.replace("'", "'\\''") + "'"
+    return word if word == COMPUTED or re.fullmatch(r"[\w./:=@%+,-]+", word) else "'" + word.replace("'", "'\\''") + "'"
 

@@ -67,7 +67,7 @@ from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
 from kernel.llm.anthropic_wire import THINKING_KEY
 from kernel.agent.agent_state import PLAN_PLANNING, RunCancelled, RunState
-from kernel.sandbox.auto_approval import command_question
+from kernel.sandbox.auto_approval import command_question, found_text
 from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError
 from kernel.agent.call_labels import call_label
 from kernel.agent.native_tools import (
@@ -1551,7 +1551,9 @@ def _prefetch_approvals(self, planned: list[_PlannedCall]) -> None:
         if explained.get("verdict") != "ask" or explained.get("person_only"):
             continue
         folder = self.executor.shell_folder(argv, item.command.action.args.get("cwd"))
-        question = command_question(argv, "; ".join(explained.get("reasons", [])), folder)
+        # Code that changes before the command runs makes another question of it, asked then.
+        found = found_text(*explained.get("found", ([], {})))
+        question = command_question(argv, "; ".join(explained.get("reasons", [])), folder, found)
         if not gate.is_known(question):
             questions.append(question)
     gate.prefetch(questions)

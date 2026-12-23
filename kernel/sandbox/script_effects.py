@@ -26,10 +26,11 @@ from kernel.sandbox.command_policy import (
     is_find_action_token,
     unwrap_command,
 )
-from kernel.sandbox.python_effects import PythonEffectsMixin
+from kernel.sandbox.python_effects import PythonEffectsMixin, launched
 from kernel.sandbox.sandbox import SandboxMode
 from kernel.sandbox.script_commands import COMPUTED, Invocation, ScriptError, ScriptPlan, plan_of_line, plan_script
 from kernel.sandbox.self_info import script_commands
+from kernel.sandbox.started_code import BUILD_INPUTS, StartedCodeMixin
 from kernel.sandbox.terminal_interpreters import _interpreter_target
 from kernel.sandbox.terminal_rules import _FORBIDDEN_EXECUTABLES
 from kernel.sandbox.terminal_types import HardDenyError
@@ -48,11 +49,6 @@ _COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync", "scp"})
 # Programs that write files their command line does not name.
 _UNPACKERS = frozenset({"tar", "unzip", "7z", "7za", "bsdtar", "cpio", "patch"})
 _UNPACKING_GIT = frozenset({"clone", "pull", "checkout", "switch", "merge", "reset", "restore", "apply", "am", "stash"})
-_BUILD_INPUTS = {
-    "make": ("GNUmakefile", "makefile", "Makefile"), "cmake": ("CMakeLists.txt",), "ninja": ("build.ninja",),
-    "cargo": ("Cargo.toml", "build.rs"), "npm": ("package.json",), "npx": ("package.json",), "pnpm": ("package.json",),
-    "yarn": ("package.json",), "pytest": ("conftest.py",),
-}
 # Options by which an archiver or a copier deletes what it read, shortened forms included.
 _REMOVING_OPTIONS = {
     "rsync": re.compile(r"--del|--remove-s"), "tar": re.compile(r"--remove-f"), "bsdtar": re.compile(r"--remove-f"),
@@ -73,17 +69,22 @@ Texts = tuple[str, ...] | None
 
 @dataclass(slots=True)
 class Effects:
-    """Sentences for the question. Auto mode leaves a command with ``dangers`` to the person; ``notes`` only inform.
+    """Sentences for the question. ``dangers`` always need an answer of their own; ``notes`` only inform.
 
     ``code`` holds what a program's own text of this session does: a danger that no allow rule answers for, since the
-    rule was given to a name and the text behind the name is new.
+    rule was given to a name and the text behind the name is new. ``texts`` holds that text, by file, for auto mode's
+    classifier: a name like ``python3 tool.py`` gives it nothing to judge by.
     """
 
     dangers: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     code: list[str] = field(default_factory=list)
+    texts: dict[str, str] = field(default_factory=dict)
+    # New code starts what only the person may allow when it stands alone (rm, git push), or cannot be read: a file
+    # around a command gives it no more rights than it has.
+    person_only: bool = False
 
-    def for_person(self) -> list[str]:
+    def warnings(self) -> list[str]:
         return list(dict.fromkeys([*self.dangers, *self.code]))
 
     def text(self) -> str:
@@ -113,8 +114,8 @@ def _name(argv: tuple[str, ...] | list[str]) -> str:
 
 
 def code_file(argv: tuple[str, ...] | list[str], folder: Path) -> Path | None:
-    """The file whose text ``argv`` runs: ``bash x.sh``, ``. x.sh``, ``python x.py``, ``./x``."""
-    words = bare(argv)
+    """The file whose text ``argv`` runs: ``bash x.sh``, ``. x.sh``, ``python x.py``, ``./x``, ``uv run bash x.sh``."""
+    words = launched(bare(argv))
     executable = canonical_executable_name(words[0])
     name: str | None = None
     if words[0] in SOURCE or executable in _SHELLS and len(words) == 2:
@@ -207,7 +208,7 @@ def _copied_file(argv: tuple[str, ...], folder: Path) -> tuple[Path | None, Path
 
 def _language(argv: tuple[str, ...] | list[str], text: str) -> str:
     """"shell", "python" or "other": who reads the text of the file ``argv`` runs."""
-    words = bare(argv)
+    words = launched(bare(argv))
     executable = canonical_executable_name(words[0])
     if words[0] in SOURCE or executable in _SHELLS:
         return "shell"
@@ -218,7 +219,7 @@ def _language(argv: tuple[str, ...] | list[str], text: str) -> str:
     return "shell" if reader in _SHELLS else "python" if reader in _PYTHONS else "other"
 
 
-class ScriptEffectsMixin(PythonEffectsMixin):
+class ScriptEffectsMixin(StartedCodeMixin, PythonEffectsMixin):
     """Checks of a command line as a whole, for TerminalExecutor.
 
     Instance attributes expected from TerminalExecutor.__init__: ``workspace``, ``sandbox_mode``, ``_run_sandbox`` and
@@ -345,6 +346,15 @@ class ScriptEffectsMixin(PythonEffectsMixin):
         while pending:
             plan, written, depth = pending.pop()
             found += self._python_commands(plan, work_dir, written)
+            for line in self._new_recipes(plan, work_dir, written):
+                try:
+                    inner = plan_script(line)
+                except ScriptError:
+                    found += script_commands(line)
+                    continue
+                found += [list(form) for call in inner.invocations if call.argv for form in call.forms()]
+                if depth < _MAX_FILE_DEPTH:
+                    pending.append((inner, written, depth + 1))
             for item, path, _before in self._code_runs(plan, work_dir):
                 texts = written[path] if path in written else (_text_of(path) or "",)
                 for text in texts or ():
@@ -400,16 +410,19 @@ class ScriptEffectsMixin(PythonEffectsMixin):
                     f"{path.name} ещё не существует, увидеть заранее, что он сделает, нельзя"
                 )
         self._add_build_effects(effects, plan, work_dir, written)
-        code, notes = self._python_effects(plan, work_dir, written)
-        effects.code += [f"{where}{sentence}" for sentence in code]
-        effects.notes += notes
+        self._add_started_code(effects, plan, work_dir, written, where, depth)
+        python = self._python_effects(plan, work_dir, written, depth)
+        effects.texts.update(python.texts)
+        effects.code += [f"{where}{sentence}" for sentence in python.code]
+        effects.notes += python.notes
+        effects.person_only = effects.person_only or python.person_only
 
     def _add_build_effects(self, effects: Effects, plan: ScriptPlan, work_dir: Path, written: dict[Path, Texts]) -> None:
         for item in self._program_calls(plan):
             if item.argv[0] in SOURCE:
                 continue
             folder = folder_of(item, work_dir) or work_dir
-            inputs = [folder / name for name in _BUILD_INPUTS.get(_name(item.argv), ())]
+            inputs = [folder / name for name in BUILD_INPUTS.get(_name(item.argv), ())]
             try:
                 inputs += self._referenced_files_for_segment(bare(item.argv), folder)
             except HardDenyError:
@@ -443,6 +456,9 @@ class ScriptEffectsMixin(PythonEffectsMixin):
                 sources, place = _places(words)
                 yield from self._move_losses(program, sources, place, folder)
                 targets = [name for name in _files_written_by(tuple(words)) if name]
+            elif program == "ffmpeg":
+                # Every file it is given but not to read: outputs, -progress, -passlogfile.
+                targets = [word for before, word in zip(words, words[1:]) if before != "-i" and not word.startswith("-")]
             elif program in _WRITERS:
                 targets = [name for name in _files_written_by(tuple(words)) if name != COMPUTED]
             else:
@@ -507,12 +523,18 @@ class ScriptEffectsMixin(PythonEffectsMixin):
                 self._add_plan_effects(said, plan, work_dir, written, f"{path.name}: ", depth + 1, recent=recent)
         except ScriptError as error:
             commands = script_commands(text)
+            effects.person_only = effects.person_only or recent
             if recent:
                 said.dangers.append(f"{path.name} cannot be read in full ({error}) / {path.name} не удалось прочитать целиком")
         found = [" ".join(words)[:80] for words in commands if words and _is_dangerous(words)]
         if found:
             said.dangers.append(f"{path.name} runs / {path.name} выполняет: {'; '.join(list(dict.fromkeys(found))[:_MAX_NAMED])}")
-        (effects.dangers if recent else effects.notes).extend(said.dangers)
+        # New text is new whatever the name of its file was allowed for, so no rule answers for it.
+        (effects.code if recent else effects.notes).extend(said.dangers)
+        effects.person_only = effects.person_only or said.person_only or recent and bool(found)
+        effects.texts.update(said.texts)
+        if recent or said.dangers or said.code:
+            effects.texts[self._shown_name(path)] = text
         effects.notes.extend(said.notes)
         effects.code.extend(said.code)
 

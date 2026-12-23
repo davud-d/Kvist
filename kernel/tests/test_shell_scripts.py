@@ -324,10 +324,12 @@ def test_dont_ask_again_is_never_offered_for_a_script(tmp_path):
 
 
 class YesClassifier:
-    """A classifier that allows everything."""
+    """A classifier that allows everything, or gives the one ``verdict`` it was made with."""
 
-    def __init__(self) -> None:
+    def __init__(self, verdict: str = "allow") -> None:
         self.asked = 0
+        self.verdict = verdict
+        self.subjects: list[str] = []
 
     def request(self) -> str:
         return "do it"
@@ -339,7 +341,8 @@ class YesClassifier:
         from kernel.sandbox.auto_approval import Verdict
 
         self.asked += len(questions)
-        return [Verdict("allow", "")] * len(questions)
+        self.subjects += [question.subject for question in questions]
+        return [Verdict(self.verdict, "")] * len(questions)
 
 
 @pytest.mark.parametrize("sandbox", ["host", "default"])
@@ -658,16 +661,17 @@ def old_file(executor: TerminalExecutor) -> None:
     executor._started += 3600
 
 
-def judged(tmp_path, text: str) -> tuple[str, Gate]:
-    """What the person reads without auto mode, and the person's gate in auto mode; each says no."""
+def judged(tmp_path, text: str) -> tuple[str, Gate, YesClassifier]:
+    """What the person reads without auto mode, then the person's gate and a classifier that is not sure; nobody allows."""
     person, asked = Gate(answer=False), Gate(answer=False)
     auto = AutoApprovalGate(asked)
-    auto.set_classifier(YesClassifier())
+    classifier = YesClassifier("unsure")
+    auto.set_classifier(classifier)
     for gate in (person, auto):
         executor = TerminalExecutor(tmp_path, approvals=gate)
         old_file(executor)
         executor.run(_command_argv(text))
-    return "; ".join(person.reasons), asked
+    return "; ".join(person.reasons), asked, classifier
 
 
 @needs_bubblewrap
@@ -692,14 +696,17 @@ def judged(tmp_path, text: str) -> tuple[str, Gate]:
     ("make -C . all > o; ./built", "does not exist yet"),
     ("printf 'all:\\n\\trm x\\n' > Makefile; make", "writes into Makefile"),
 ])
-def test_files_that_may_be_lost_are_the_persons_to_decide(tmp_path, text, says):
+def test_files_that_may_be_lost_are_told_to_the_classifier_and_then_to_the_person(tmp_path, text, says):
     for name in ("a.txt", "run.sh", "run.py"):
         (tmp_path / name).write_text("x", encoding="utf-8")
 
-    reason, person = judged(tmp_path, text)
+    reason, person, classifier = judged(tmp_path, text)
 
     assert says in reason
-    assert person.titles[:1] == ["Only you decide this / Это решаешь только ты"] and says in person.bodies[0]
+    if text.startswith("curl"):  # dangerous alone, so the classifier is not asked
+        assert classifier.asked == 0 and says in person.bodies[0]
+    else:
+        assert says in classifier.subjects[0] and says in person.reasons[0]
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "x"
 
 
@@ -708,7 +715,7 @@ def test_files_that_may_be_lost_are_the_persons_to_decide(tmp_path, text, says):
 def test_programs_that_destroy_a_file_are_never_the_classifiers(tmp_path, program):
     (tmp_path / "a.txt").write_text("x", encoding="utf-8")
 
-    _, person = judged(tmp_path, f"{program} a.txt")
+    _, person, _classifier = judged(tmp_path, f"{program} a.txt")
 
     assert len(person.commands) == 1
 
@@ -717,10 +724,9 @@ def test_programs_that_destroy_a_file_are_never_the_classifiers(tmp_path, progra
 @pytest.mark.parametrize(("piece", "says"), [
     ("set -e\nfor d in a b; do rm -rf \"$d\"; done", "clean.sh runs / clean.sh выполняет: rm -rf a"),
     ("bash more.sh", "more.sh runs / more.sh выполняет: rm -rf src"), ("eval 'r''m -rf src'", "cannot be read in full"),
-    ("a=-del; find . ${a}ete", "find . -delete"), ("> b.txt", "clean.sh: it writes over b.txt"),
-    ("for f in *.txt; do : > $f; done", "clean.sh: it writes over b.txt"), ("git push", "git push"),
+    ("a=-del; find . ${a}ete", "find . -delete"), ("git push", "git push"),
 ])
-def test_a_piece_written_earlier_is_shown_when_it_is_run(tmp_path, piece, says):
+def test_a_dangerous_command_gets_no_rights_from_a_file_around_it(tmp_path, piece, says):
     """Two calls, each harmless to look at: the first writes a file, the second only names it."""
     (tmp_path / "b.txt").write_text("x", encoding="utf-8")
     (tmp_path / "more.sh").write_text("rm -rf src\n", encoding="utf-8")
@@ -760,7 +766,8 @@ def test_an_ordinary_script_says_nothing_extra(tmp_path):
     own, _ = ask(tmp_path, "ls > made.txt")
     log, _ = ask(tmp_path, "log() { echo \"[x] $*\"; }; log hi; for i in 1 2 3; do head -n $((i + 1)) log.txt; done")
 
-    assert reason == own == log == "Risk assessment: a shell script is always asked about"
+    assert reason == own == "Risk assessment: a shell script is always asked about"
+    assert log == "", "a script that only reads asks nothing"
 
 
 @needs_bubblewrap
