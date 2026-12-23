@@ -74,8 +74,9 @@ pub fn layout_with(session: &Session, width: u16, block_width: u16, palette: &Pa
     let mut rows = Vec::new();
     let mut previous: Option<&Item> = None;
     for (index, item) in session.items.iter().enumerate() {
-        // A typed command's output hangs right under the person's line.
-        let tight = matches!((previous, item), (Some(Item::Tool(_)), Item::Tool(_)) | (Some(Item::User(_)), Item::Tool(Tool { typed: true, .. })));
+        let stopped = matches!((previous, item), (Some(Item::Tool(_)), Item::Note { tone: Tone::Muted, .. }));
+        // A typed command's output hangs right under the person's line, and the word of a stop under the call it ended.
+        let tight = stopped || matches!((previous, item), (Some(Item::Tool(_)), Item::Tool(_)) | (Some(Item::User(_)), Item::Tool(Tool { typed: true, .. })));
         if previous.is_some() && !tight {
             rows.push(Row::blank());
         }
@@ -90,6 +91,7 @@ pub fn layout_with(session: &Session, width: u16, block_width: u16, palette: &Pa
             Item::Tool(tool) => tool_rows(&mut rows, index, tool, width, block_width, palette, now),
             Item::Agent(agent) => agent_rows(&mut rows, index, agent, width, palette),
             Item::Ended { role, task, state, .. } => ended_row(&mut rows, index, role, task, *state, width, palette),
+            Item::Note { text, .. } if stopped => stop_line(&mut rows, text, width, palette),
             Item::Note { text, tone } => note(&mut rows, text, *tone, width, palette),
             Item::Compaction(block) => crate::compaction::rows(&mut rows, index, block, width, palette, session.reads_context),
             Item::Aside { text, .. } => aside(&mut rows, text, width, palette),
@@ -98,6 +100,15 @@ pub fn layout_with(session: &Session, width: u16, block_width: u16, palette: &Pa
         previous = Some(item);
     }
     rows
+}
+
+/// "Stopped · what instead?" under the call the person stopped.
+fn stop_line(rows: &mut Vec<Row>, text: &str, width: u16, palette: &Palette) {
+    let style = Style::default().fg(palette.gray);
+    let hook = (format!("  {} ", glyphs().hook), style);
+    for line in wrap(&[(text.to_string(), style)], usize::from(width), &[hook], &[("    ".into(), style)]) {
+        rows.push(Row::plain(line));
+    }
 }
 
 /// The person's message: a blue bubble against the right edge, its corners
@@ -457,6 +468,26 @@ mod tests {
 
     fn text(rows: &[Row]) -> Vec<String> {
         rows.iter().map(|r| r.line.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn the_word_of_a_stop_hangs_under_the_call_it_ended() {
+        let palette = Palette::new(Depth::True);
+        let mut session = Session::new();
+        let now = Instant::now();
+        let stop = json!({"type": "final", "message": "Stopped · What now?", "outcome": "incomplete", "paused": true});
+        session.apply(&json!({"type": "step", "step": 1, "call_id": "c1", "tool": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "sleep 30", "input": {"command": "sleep 30"}}, "user_message": ""}), now, false);
+        session.apply(&json!({"type": "action_result", "call_id": "c1", "ok": false, "summary": "Command stopped"}), now, false);
+        session.apply(&stop, now, false);
+        let rows = layout(&session, 60, &palette, now);
+        assert_eq!(rows.len(), 2, "no gap between the call and the word");
+        assert_eq!(text(&rows)[1], format!("  {} Stopped · What now?", glyphs().hook));
+        assert_eq!(rows[1].line.spans.last().unwrap().style.fg, Some(palette.gray));
+
+        let mut session = Session::new();
+        session.apply(&json!({"type": "user", "text": "hi"}), now, false);
+        session.apply(&stop, now, false);
+        assert_eq!(text(&layout(&session, 60, &palette, now)).last().unwrap().trim(), "Stopped · What now?", "with no call it stands alone");
     }
 
     #[test]

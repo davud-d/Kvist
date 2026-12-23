@@ -764,8 +764,8 @@ def _stop_by_user(self) -> str:
 
 def _build_pause_message(self) -> str:
     if self.control.stopped_at_once():
-        return "Остановлено. Что сделать вместо этого?" if self._state.response_language == "ru" else (
-            "Stopped. What should Kvist do instead?")
+        return "Остановлено · Что сделать вместо этого?" if self._state.response_language == "ru" else (
+            "Stopped · What should Kvist do instead?")
     if self._state.response_language == "ru":
         return ("Работа на паузе: Kvist остановилась в безопасной точке, состояние задачи сохранено. "
                 "Напишите уточнение — она учтёт его и продолжит, — или «продолжай».")
@@ -2194,7 +2194,8 @@ def _stopped_by_key(self, command: AgentCommand) -> dict[str, Any]:
     if not self.control.interrupted():
         # The second Escape interrupts too, and it asked for a pause.
         self.control.request_cancel("user_cancelled")
-    feedback = self._build_error_feedback(command.action.type, "Stopped by the person: the action did not complete")
+    feedback = self._build_error_feedback(command.action.type, (
+        "Stopped by the person while it was running: the action did not complete, and what it had printed was not kept"))
     return {**feedback, "data": {"stopped": True}}
 
 
@@ -2219,6 +2220,17 @@ def _finish_action(
 
 def reset_run_state(self) -> None:
     self._state = RunState()
+
+
+def _stopped_command_text(data: dict[str, Any]) -> str:
+    """What the model is told of a command the person stopped: without the reason it reads as a failure to retry."""
+    printed = any(str(data.get(name, "")).strip() for name in ("stdout", "stderr"))
+    output = "stdout and stderr hold what it had printed by then" if printed else "It had printed nothing by then, so there is no output"
+    return (
+        "Stopped by the person: the command did not complete. They stopped it while it was running, so it neither "
+        f"failed nor was refused. {output}. It may have done a part of its work: check what it left before relying on it, "
+        "and run it again only if what the person writes next calls for it."
+    )
 
 
 def execute_command(self, command: AgentCommand) -> dict[str, Any]:
@@ -2272,9 +2284,8 @@ def execute_command(self, command: AgentCommand) -> dict[str, Any]:
             elif stdout:
                 error_text = redact_text(stdout)
         if result.data.get("stopped"):
-            # Not a failure to explain by its stderr: the person may have stopped it for what it had printed.
-            printed = [str(result.data.get(name, "")).strip() for name in ("stdout", "stderr")]
-            error_text = redact_text("\n".join(["Stopped by the person: the command did not complete", *filter(None, printed)]))
+            # Not a failure to explain by its stderr; what it had printed goes beside it (feedback_to_detail).
+            error_text = _stopped_command_text(result.data)
 
     payload = self._build_error_feedback(result.action_type, error_text)
     if isinstance(result.data, dict):
@@ -2790,6 +2801,11 @@ def feedback_to_detail(self, command: AgentCommand, feedback: dict[str, Any]) ->
         if command.action.type in {"run_shell", "delegate_task"}:
             safe_data = _replace_empty_terminal_streams_for_model(safe_data)
         payload["data"] = self._compact_for_prompt(safe_data)
+    elif isinstance(feedback.get("data"), dict) and feedback["data"].get("stopped") and "stdout" in feedback["data"]:
+        # The error as it is: read as a provider's, output that mentions a "503" would replace it.
+        payload["stopped_by_person"] = str(feedback.get("raw_error") or "")
+        printed = {name: feedback["data"].get(name, "") for name in ("stdout", "stderr")}
+        payload.update(self._compact_for_prompt(_replace_empty_terminal_streams_for_model(redact_value(printed))))
     else:
         payload["normalized_error"] = self._feedback_error_for_model(feedback)
 

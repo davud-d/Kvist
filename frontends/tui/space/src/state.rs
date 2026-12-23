@@ -761,6 +761,11 @@ impl Session {
         if event.get("shown").and_then(Value::as_bool) == Some(true) {
             return;
         }
+        // A stop is this interface's word, not the agent's: it stands with what was stopped.
+        if event.get("paused").and_then(Value::as_bool) == Some(true) {
+            self.items.push(Item::Note { text: text_of(event, "message"), tone: Tone::Muted });
+            return;
+        }
         self.say(text_of(event, "message"), Tone::Plain);
     }
 

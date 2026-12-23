@@ -16,6 +16,7 @@ from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.frontend_protocol import FrontendChannel
 from kernel.session.agent_logging import get_btw_path, get_journal_path, get_native_path, get_state_path
 from kernel.session.session_events import JournalingUI
+from kernel.tests.conftest import AllowAllApprovals
 from kernel.tests.test_event_stdio_commands import _Agent, _finish, _serve
 from kernel.tests.test_native_tools import _call, _response
 
@@ -109,7 +110,7 @@ def test_a_cut_answer_stays_in_the_conversation_and_the_next_message_goes_on(liv
 
     assert time.monotonic() - began < 5, "a silent stream does not hold the stop"
     final = next(e for e in events if e["type"] == "final")
-    assert final["paused"] and final["message"] == "Stopped. What should Kvist do instead?"
+    assert final["paused"] and final["message"] == "Stopped · What should Kvist do instead?"
     assert "unsent" not in _kinds(events), "words were shown: this is a stop"
 
     live.ask("shorter")
@@ -139,6 +140,26 @@ def test_the_running_command_ends_and_background_jobs_stay(live):
     jobs = live.agent.executor.jobs
     assert [jobs.get(i).status for i in jobs.ids()] == ["running"]
     jobs.stop_all()
+
+
+@pytest.mark.parametrize(("code", "told"), [
+    ("import time; time.sleep(30)", ["It had printed nothing by then", '"stdout": "no output"']),
+    ("import time; print('3 passed, error 503', flush=True); time.sleep(30)", ["what it had printed by then", "3 passed, error 503"]),
+])
+def test_the_model_is_told_that_the_person_stopped_the_command(live, trusted_python_name, code, told):
+    live.agent.executor._approvals = live.agent.executor._terminal._approvals = AllowAllApprovals()
+    live.agent.config.stream = False
+    command = {"command": [trusted_python_name, "-c", code], "purpose": "wait", "network": True, "justification": "test"}
+    live.agent.client = _Provider(_response(calls=[_call("c1", "run_shell", **command)]), _response("fine"))
+
+    threading.Timer(2.0, lambda: live.session.interrupt()).start()
+    events = live.ask("run it")
+    live.ask("what did it print?")
+
+    result = next(m["content"] for m in live.agent.client.requests[-1]["messages"] if m["role"] == "tool")
+    assert "Stopped by the person: the command did not complete" in result
+    assert "neither failed nor was refused" in result and all(part in result for part in told)
+    assert next(e for e in events if e["type"] == "action_result")["summary"] == "Command stopped"
 
 
 def test_an_open_dialog_closes_and_allows_nothing(live):
