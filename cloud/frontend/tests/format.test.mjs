@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandLine, diffLines, hoursMinutes, percentLeft, runoutForecast, wholeMinutes } from "../src/js/format.js";
+import { commandLine, diffLines, hoursMinutes, percentLeft, plansOpen, runoutForecast, wholeMinutes, workSeconds, workTime } from "../src/js/format.js";
 
 const units = { "units.min": "{m} min", "units.h": "{h} h", "units.hm": "{h} h {m} min" };
 const tr = (key, vars) => units[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
@@ -90,4 +90,40 @@ test("a period that will use under a third suggests a lower plan", () => {
   assert.equal(lower.projected, (3600 * 30) / 25);
   assert.equal(lower.total, 50 * 3600);
   assert.equal(runoutForecast(base).tone, "plenty"); // Start has no cheaper paid plan below it
+});
+
+test("work time is said in rounded-down halves of hours, then minutes", () => {
+  const work = { "units.work.hours": "about {h} h of work", "units.work.minutes": "about {m} min of work", "units.work.under": "under 5 min of work", "units.work.none": "time is up" };
+  const say = (key, vars = {}) => work[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+  assert.equal(workTime(4 * 60, say, "en"), "under 5 min of work");
+  assert.equal(workTime(30, say, "en"), "under 5 min of work");
+  assert.equal(workTime(0, say, "en"), "time is up");
+  assert.equal(workTime(40 * 60 + 59, say, "en"), "about 40 min of work");
+  assert.equal(workTime(2.6 * 3600, say, "en"), "about 2.5 h of work");
+  assert.equal(workTime(2.6 * 3600, say, "ru"), "about 2,5 h of work");
+  assert.equal(workTime(9.9 * 3600, say, "en"), "about 9.5 h of work");
+  assert.equal(workTime(10.9 * 3600, say, "en"), "about 10 h of work");
+});
+
+test("the plans page stays open to a person on a trial, closes for a paid plan", () => {
+  assert.equal(plansOpen({ status: "none" }), true);
+  assert.equal(plansOpen({ status: "trialing" }), true);
+  assert.equal(plansOpen({ status: "active" }), false);
+});
+
+test("the task screen shows work time: wallet seconds divided by the model's coefficient", () => {
+  assert.equal(workSeconds(3000, 5), 600);
+  assert.equal(workSeconds(3000, undefined), 3000);
+  assert.equal(workSeconds(3000, 0), 3000);
+});
+
+test("after the consent boxes the person goes where sign-in was taking them, only inside this site", async () => {
+  const { nextPath } = await import("../src/js/format.js");
+  assert.equal(nextPath("?next=%2Fworkspace%2F%3Ftask%3D7"), "/workspace/?task=7");
+  assert.equal(nextPath("?next=/dashboard"), "/dashboard");
+  assert.equal(nextPath(""), "/workspace/");
+  assert.equal(nextPath("?next=https://evil.example/"), "/workspace/");
+  assert.equal(nextPath("?next=//evil.example/"), "/workspace/");
+  assert.equal(nextPath("?next=/\\evil.example"), "/workspace/");
+  assert.equal(nextPath("?next=/a%0Ab"), "/workspace/");
 });

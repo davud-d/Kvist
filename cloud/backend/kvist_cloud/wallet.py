@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import billing, plans, regions
+from . import billing, limits, plans, regions
 from .auth import app_http_client, current_user
 from .config import Settings, WalletSettings
 from .db import get_db, lock_account, session_scope, utcnow
@@ -268,6 +268,9 @@ async def sync_intent(app: FastAPI, intent_id: str, token: object = None) -> Non
         lock_account(db, checkout.user_id)
         db.refresh(checkout)
         apply_intent(db, checkout, intent)
+        paid_user = checkout.user_id if checkout.status == CheckoutStatus.PAID else None
+    if paid_user is not None:
+        await limits.resume_after_payment(app, paid_user)
 
 
 def reverse_intent(app: FastAPI, intent_id: str) -> None:
@@ -402,6 +405,7 @@ async def wallet_pay(payload: WalletPayIn, request: Request, user: User = Depend
     apply_intent(db, row, intent)
     db.commit()
     if row.status == CheckoutStatus.PAID:
+        await limits.resume_after_payment(app, user.id)
         return billing.subscription_view(db, user)
     if row.status in (CheckoutStatus.NEEDS_REVIEW, CheckoutStatus.MISMATCH):
         raise ApiError(409, "payment_needs_review", "The payment arrived but cannot be applied yet; "

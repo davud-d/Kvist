@@ -1,10 +1,11 @@
-// Pictures for the next message: taken with the camera, picked from the library, pasted, or dropped anywhere on the page
+// Pictures and documents for the next message. Pictures: taken with the camera, picked from the library, pasted, or dropped anywhere on the page
 // (a tablet in split screen, a desktop browser, another app). They show as thumbnails inside the field, with a cross, never as text.
 // Ported from the web workspace (cloud/workspace/js/views/attachments.js): the same limits and the same envelope.
 
 import { fill, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import { toast } from "./sheet.js";
+import { FILE_ACCEPT, MAX_FILES, MAX_FILE_BYTES, isDocument, refusedFile, uploadFile, uploadProblem } from "./uploads.js";
 
 export { imageGoal, parseImageGoal } from "./envelope.js";
 
@@ -78,10 +79,15 @@ const hasFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes("Fil
  * in the chat apps people know: while it is over the page, the whole page says it will take it. The Android app gets a
  * drop itself (a WebView does not pass another app's files to the page) and hands it over through `window.kvistDrop`.
  */
-function catchDrops(box, add) {
+function catchDrops(box, add, addFiles) {
+  const take = (files) => {
+    const list = [...files];
+    add(list.filter((f) => !isDocument(f)));
+    addFiles(list.filter(isDocument));
+  };
   let depth = 0;
   const show = (on) => {
-    document.body.dataset.drop = t("drop photos");
+    document.body.dataset.drop = t("drop files");
     document.body.classList.toggle("dropping", on);
   };
   document.addEventListener("dragenter", (event) => {
@@ -103,28 +109,39 @@ function catchDrops(box, add) {
     depth = 0;
     show(false);
     // The field is not there while a question or a closed session takes its place: a photo then has nowhere to go.
-    if (box.isConnected && box.offsetParent !== null) add(event.dataTransfer.files);
+    if (box.isConnected && box.offsetParent !== null) take(event.dataTransfer.files);
   });
   window.kvistDragging = (on) => show(Boolean(on));
   window.kvistDrop = (items) => {
     show(false);
-    add(items.map(({ name, type, data }) => new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type })));
+    take(items.map(({ name, type, data }) => new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type })));
   };
 }
 
 /** Mounts the tray and the hidden pickers into `box`; `field` takes pastes, the whole page takes drops. */
-export function mountAttachments({ box, field, onChange }) {
+export function mountAttachments({ box, field, onChange, projectId }) {
   let images = [];
+  // Documents: {name, size, file, state: "uploading" | "done", project, path}. They are sent while the person still types.
+  let files = [];
   const tray = h("div", { class: "tray", hidden: true });
   // Two inputs: the library (any number) and the camera (capture opens the camera app directly on a phone).
   const library = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const camera = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+  const documents = h("input", { type: "file", accept: FILE_ACCEPT, multiple: true, hidden: true });
   box.prepend(tray);
-  box.append(library, camera);
+  box.append(library, camera, documents);
+
+  const size = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} ${t("kb")}` : `${(bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} ${t("mb")}`);
 
   function paint() {
-    tray.hidden = images.length === 0;
-    fill(tray, images.map((item) => h("div", { class: "thumb", title: item.name },
+    tray.hidden = images.length === 0 && files.length === 0;
+    fill(tray, files.map((item) => h("div", { class: `filechip${item.state === "uploading" ? " busy" : ""}`, title: item.name },
+      h("span", { class: "filechip-name" }, item.name),
+      h("small", {}, item.state === "uploading" ? t("uploading") : size(item.size)),
+      h("button", { class: "filechip-x", type: "button", aria: { label: `${t("cancel")} ${item.name}` }, onclick: () => {
+        files = files.filter((f) => f !== item);
+        paint();
+      } }, icon("close", 12)))), images.map((item) => h("div", { class: "thumb", title: item.name },
       h("img", { src: item.data_url, alt: "" }),
       h("button", { class: "thumb-x", type: "button", aria: { label: t("cancel") }, onclick: () => {
         images = images.filter((i) => i !== item);
@@ -133,8 +150,8 @@ export function mountAttachments({ box, field, onChange }) {
     onChange();
   }
 
-  async function add(files) {
-    const chosen = [...files].filter((f) => f.type.startsWith("image/") || KINDS.test(f.type));
+  async function add(list) {
+    const chosen = [...list].filter((f) => f.type.startsWith("image/") || KINDS.test(f.type));
     if (!chosen.length) return;
     if (images.length + chosen.length > MAX_IMAGES) return toast(t("images max", { n: MAX_IMAGES }), "error");
     let shrunk;
@@ -150,33 +167,93 @@ export function mountAttachments({ box, field, onChange }) {
     return undefined;
   }
 
+  /** Sends one document into the project the message will be worked in; the chip says so until it is there. */
+  function send(item) {
+    item.project = projectId();
+    item.state = "uploading";
+    paint();
+    item.sent = (async () => {
+      try {
+        const { path } = await uploadFile(item.project, item.file);
+        item.path = path;
+        item.state = "done";
+      } catch (error) {
+        files = files.filter((f) => f !== item);
+        toast(refusedFile(item.name, t(uploadProblem(error))), "error");
+      }
+      paint();
+    })();
+    return item.sent;
+  }
+
+  function addFiles(list) {
+    const chosen = list.filter(isDocument);
+    if (!chosen.length) return;
+    if (files.length + chosen.length > MAX_FILES) return toast(t("files max", { n: MAX_FILES }), "error");
+    const big = chosen.find((f) => f.size > MAX_FILE_BYTES);
+    if (big) return toast(refusedFile(big.name, t("file big")), "error");
+    const added = chosen.map((file) => ({ name: file.name, size: file.size, file, state: "uploading", project: "", path: "" }));
+    files = [...files, ...added];
+    paint();
+    added.forEach(send);
+    return undefined;
+  }
+
   for (const input of [library, camera]) {
     input.addEventListener("change", () => {
       add(input.files);
       input.value = "";
     });
   }
-  field.addEventListener("paste", (event) => {
-    const files = [...(event.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile());
-    if (!files.length) return;
-    event.preventDefault();
-    add(files);
+  documents.addEventListener("change", () => {
+    addFiles([...documents.files]);
+    documents.value = "";
   });
-  catchDrops(box, add);
+  field.addEventListener("paste", (event) => {
+    const pasted = [...(event.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile());
+    if (!pasted.length) return;
+    event.preventDefault();
+    add(pasted);
+  });
+  catchDrops(box, add, addFiles);
 
   return {
     get images() {
       return images;
     },
+    get files() {
+      return files;
+    },
+    get uploading() {
+      return files.some((item) => item.state === "uploading");
+    },
     pickPhoto: () => library.click(),
     takePhoto: () => camera.click(),
+    pickFile: () => documents.click(),
+    /** What is held for the next message, to put back later (the box belongs to a session at a time). */
+    hold: () => ({ images, files }),
     set(next) {
-      images = next;
+      images = next.images;
+      files = next.files;
       paint();
     },
     clear() {
       images = [];
+      files = [];
       paint();
+    },
+    /**
+     * The paths the server knows these documents by, in `project`: a document sent to another project (the person moved
+     * while it was on its way) is sent again from the phone's own copy.
+     */
+    async pathsIn(project) {
+      const wanted = [...files];
+      for (const item of wanted) {
+        await item.sent;
+        if (files.includes(item) && item.project !== project) await send(item);
+      }
+      if (wanted.some((item) => !files.includes(item))) throw new Error("a document was not sent");
+      return wanted.map((item) => item.path);
     },
   };
 }

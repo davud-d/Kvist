@@ -15,6 +15,20 @@ export function hoursMinutes(seconds, tr) {
   return tr("units.hm", { h, m });
 }
 
+/**
+ * Work time as a person says it: "about 9 h of work", "about 40 min of work", "under 5 min of work".
+ * Rounded down (the safety margin can bill more on a huge context); halves of an hour below ten hours.
+ */
+export function workTime(seconds, tr, lang) {
+  const minutes = wholeMinutes(seconds);
+  if (!(Number(seconds) > 0)) return tr("units.work.none");
+  if (minutes < 5) return tr("units.work.under");
+  if (minutes < 60) return tr("units.work.minutes", { m: minutes });
+  const hours = minutes / 60;
+  const shown = hours < 10 ? Math.floor(hours * 2) / 2 : Math.floor(hours);
+  return tr("units.work.hours", { h: lang === "ru" ? String(shown).replace(".", ",") : shown });
+}
+
 // A month-long plan ends "6 November"; a year-long one needs the year, or it reads as the coming one.
 const FAR = 60 * 24 * 3600 * 1000;
 
@@ -95,3 +109,19 @@ export function diffLines(patch) {
       return { kind: "ctx", text: line };
     });
 }
+
+/** The plans page is for a person with no plan and for one on a trial (who may buy Start, Pro or Max any time). */
+export const plansOpen = (subscription) => ["none", "trialing"].includes(subscription?.status);
+
+/**
+ * Where to go after the consent boxes or a plan: the `next` the server put in the address (sign-in keeps where the
+ * person was going), only a path of this site; anything else, or nothing, is the workspace.
+ */
+export function nextPath(search) {
+  const next = new URLSearchParams(search || "").get("next") || "";
+  const local = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !/[\u0000-\u001f]/.test(next);
+  return local ? next : "/workspace/";
+}
+
+/** Work seconds behind wallet seconds: one second of work costs `coef` wallet seconds on the account's model. */
+export const workSeconds = (walletSeconds, coef) => (Number(walletSeconds) || 0) / (coef > 0 ? coef : 1);

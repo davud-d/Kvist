@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { canResume, cannotRun, duration, firstLine, folderOf, isPlumbing, listItem, nameProblem, parseLocation, projectName, projectUrl, repoLabel, sessionUrl, share, suggestedName, tasksOf, warnings, workspaceOf } from "../js/cloud.js";
+import { hintsAllowed, pauseMark, lastsWords, lockCountry, lockSentence, trialToastDue, shouldAskEstimate, seesPhotos, usableLines, isFirstTask, regionSwitch, workedFor, workSeconds, workTime, canResume, cannotRun, duration, firstLine, folderOf, isPlumbing, listItem, nameProblem, parseLocation, projectName, projectUrl, repoLabel, sessionUrl, share, suggestedName, tasksOf, warnings, workspaceOf } from "../js/cloud.js";
 
 const say = (key) => key;
 
@@ -107,10 +107,14 @@ test("warnings come before the trouble: no plan, no hours, few hours, no key, no
   assert.deepEqual(ids(fine), []);
   assert.deepEqual(ids({ ...fine, sub: null }), ["no-plan"]);
   assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 0 } }), ["no-hours"]);
-  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 20 * 60 } }), ["low-hours"]);
+  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 9 * 60 } }), ["low-hours"]);
   assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 0.05 * 5 * 3600 + 4000, plan_seconds: 100 * 3600 } }), ["low-hours"]);
   assert.deepEqual(ids({ ...fine, key: { set: false } }), ["no-key"]);
-  assert.deepEqual(ids({ ...fine, projects: [] }), ["no-projects"]);
+  // The default project is made by the cloud: no project is not a trouble.
+  assert.deepEqual(ids({ ...fine, projects: [] }), []);
+  // Few hours is counted in work time on the account's model, not in wallet minutes.
+  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, work_seconds_left: 9 * 60 } }), ["low-hours"]);
+  assert.deepEqual(ids({ ...fine, sub: { ...fine.sub, balance_seconds: 4 * 3600, work_seconds_left: 3 * 3600 } }), []);
   assert.deepEqual(ids({ ...fine, ready: false, projects: [] }), []);
   assert.deepEqual(ids({ ...fine, machine: { display_status: "error", detail: "x" } }), ["machine-error"]);
   // A machine on its first boot says so, instead of letting the silence look like a fault.
@@ -127,4 +131,116 @@ test("warnings come before the trouble: no plan, no hours, few hours, no key, no
   assert.deepEqual(ids(fine, { cloud: { status: "failed", reason: "agent_error" } }), ["failed"]);
   assert.equal(warnings({ ...fine, sub: { ...fine.sub, balance_seconds: 0 } })[0].level, "error");
   assert.deepEqual(warnings(fine, null, [{ id: "session-missing", level: "error", text: "x" }]).map((item) => item.id), ["session-missing"]);
+});
+
+test("work time is said as a person reads it, rounded down, in both languages", () => {
+  assert.equal(workTime(4 * 60 + 59, "en"), "under 5 min");
+  assert.equal(workTime(40 * 60 + 30, "en"), "about 40 min");
+  assert.equal(workTime(40 * 60, "ru"), "примерно 40 мин");
+  assert.equal(workTime(2.5 * 3600 + 100, "en"), "about 2.5 h");
+  assert.equal(workTime(2.5 * 3600 + 100, "ru"), "примерно 2,5 ч");
+  assert.equal(workTime(9.9 * 3600, "en"), "about 9.5 h");
+  assert.equal(workTime(12.9 * 3600, "en"), "about 12 h");
+  assert.equal(workTime(-5, "ru"), "время закончилось");
+  assert.equal(workTime(0, "en"), "time is up");
+  assert.equal(workTime(30, "ru"), "меньше 5 мин");
+});
+
+test("the server's one-time switch notice becomes the region banner, and nothing without it", () => {
+  const key = { set: true, builtin: true, model_id: "ds", label: "DeepSeek V4.1 Flash", switched_from: { model_id: "claude", label: "Claude Haiku", reason: "region" } };
+  assert.deepEqual(regionSwitch(key), { vendor: "Claude Haiku", to: "DeepSeek V4.1 Flash" });
+  assert.equal(regionSwitch({ ...key, switched_from: undefined }), null);
+  assert.equal(regionSwitch({ ...key, switched_from: { label: "X", reason: "other" } }), null);
+  assert.equal(regionSwitch({ set: true, provider: "openai" }), null);
+  assert.equal(warnings({ ready: true, sub: { status: "active", balance_seconds: 9e4, plan_seconds: 1e5 }, key, machine: { display_status: "ready" }, regionSwitch: { vendor: "Anthropic", to: "X" } })[0].action, "model");
+});
+
+test("a terms_required answer sends the person to the consent screen", async () => {
+  const { api, ApiError, TERMS_URL } = await import("../js/cloud.js");
+  const sent = [];
+  const before = { fetch: globalThis.fetch, location: globalThis.location };
+  globalThis.location = { assign: (to) => sent.push(to), pathname: "/workspace/" };
+  globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({ error: { code: "terms_required", message: "x" } }) });
+  try {
+    await assert.rejects(api("/api/me"), (error) => error instanceof ApiError && error.code === "terms_required");
+    assert.deepEqual(sent, [TERMS_URL]);
+  } finally {
+    globalThis.fetch = before.fetch;
+    globalThis.location = before.location;
+  }
+});
+
+test("how long Kvist worked is work time, not wallet time, and never '0 min'", () => {
+  const sub = { coef: 5 };
+  assert.equal(workSeconds(3000, sub), 600);
+  assert.equal(workedFor(3000, sub, "en"), "10 min");
+  assert.equal(workedFor(1, { coef: 5 }, "ru"), "меньше минуты");
+  assert.equal(workedFor(100, undefined, "en"), "1 min", "an older server without coef is shown as it is");
+});
+
+test("until the first task the field says nothing funny, even on a second visit", () => {
+  assert.equal(isFirstTask({ ready: true, tasks: [] }), true);
+  assert.equal(isFirstTask({ ready: false, tasks: [] }), false, "an account not yet loaded is not a first task");
+  assert.equal(hintsAllowed({ ready: true, tasks: [] }, true), false);
+  assert.equal(hintsAllowed({ ready: true, tasks: [{}] }, true), true);
+  assert.equal(hintsAllowed({ ready: true, tasks: [{}] }, false), false);
+});
+
+test("photo starting lines are offered only where the model can see photos", () => {
+  const models = [{ id: "flash", vision: false }, { id: "sonnet", vision: true }];
+  const lines = [{ ru: "a", photo: true }, { ru: "b", photo: false }];
+  assert.deepEqual(usableLines(lines, { builtin: true, model_id: "flash" }, models).map((line) => line.ru), ["b"]);
+  assert.deepEqual(usableLines(lines, { builtin: true, model_id: "sonnet" }, models).length, 2);
+  assert.equal(seesPhotos({ builtin: true, model_id: "unlisted" }, models), false, "an unknown built-in model is not promised to see");
+  assert.equal(seesPhotos({ set: true, provider: "openai" }, models), true);
+});
+
+test("the estimate question comes after three done tasks, once for each, and never after three answers", () => {
+  const done = (id, human_estimate = "") => ({ id, status: "done", human_estimate });
+  const three = [done(1), done(2), done(3)];
+  assert.equal(shouldAskEstimate([done(1), done(2)], done(2), new Set()), false, "too early");
+  assert.equal(shouldAskEstimate(three, three[2], new Set()), true);
+  assert.equal(shouldAskEstimate(three, three[2], new Set(["3"])), false, "once for a task");
+  const answered = [done(1, "1h"), done(2, "10m"), done(3, "unknown"), done(4)];
+  assert.equal(shouldAskEstimate(answered, answered[3], new Set()), false, "three answers are enough");
+});
+
+test("the trial toast is due once, only on a trial that still has time", () => {
+  assert.equal(trialToastDue({ status: "trialing", balance_seconds: 900 }, null), true);
+  assert.equal(trialToastDue({ status: "trialing", balance_seconds: 900 }, "1"), false);
+  assert.equal(trialToastDue({ status: "trialing", balance_seconds: 0 }, null), false);
+  assert.equal(trialToastDue({ status: "active", balance_seconds: 900 }, null), false);
+});
+
+test("the words on the first path have English, not their Russian keys", async () => {
+  const { lang, t } = await import("../js/i18n.js");
+  const before = lang.current;
+  lang.current = "en";
+  try {
+    for (const key of ["cancel", "settings", "send", "stop", "save", "sign out", "buy hours", "start trial"]) {
+      assert.notEqual(t(key), key, key);
+    }
+  } finally {
+    lang.current = before;
+  }
+});
+
+test("a lock names the country that closed it, by its name, and drops the brackets when it has none", () => {
+  const rule = "{vendor} does not allow this country ({country}). It is {vendor}'s rule.";
+  assert.equal(lockSentence(rule, "Anthropic", { country: "KG", country_name: "Kyrgyzstan" }, "en"), "Anthropic does not allow this country (Kyrgyzstan). It is Anthropic's rule.");
+  assert.equal(lockCountry({ country: "KG", country_name: { ru: "Киргизия", en: "Kyrgyzstan" } }, "ru"), "Киргизия");
+  assert.equal(lockSentence(rule, "Anthropic", { country: "KG" }, "en"), "Anthropic does not allow this country. It is Anthropic's rule.", "never a raw ISO code");
+});
+
+test("a model with no time left says so instead of 'lasts 0 min'", () => {
+  const say = (key) => ({ "model lasts": "lasts {time}", "model lasts none": "time is up" })[key];
+  assert.equal(lastsWords(0, say), "time is up");
+  assert.equal(lastsWords(3 * 3600, say), "lasts about 3 h");
+});
+
+test("a second pause of the same task is a new event for the time-up window", () => {
+  const first = { id: 3, paused_at: "2026-12-20T10:00:00Z" };
+  const second = { id: 3, paused_at: "2026-12-20T15:30:00Z" };
+  assert.notEqual(pauseMark(first), pauseMark(second));
+  assert.equal(pauseMark(first), pauseMark({ ...first }), "the same pause redrawn is the same event");
 });

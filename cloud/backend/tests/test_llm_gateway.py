@@ -665,13 +665,13 @@ def test_a_two_mib_conversation_reaches_the_vendor(rig):
     assert rig.post("anthropic/v1/messages", big).status_code != 413  # the 1 MiB cap is gone here
 
 
-def test_a_region_locked_start_is_paused_as_region_locked_not_no_key(db, monkeypatch):
+def test_a_region_locked_start_is_paused_as_region_locked_not_no_key(db, settings, monkeypatch):
     from kvist_cloud import gateway
-    from kvist_cloud.models import User  # noqa: F401
 
     user = make_user(db)
     task = __import__("conftest").make_task(db, user, make_machine(db, user))
     user.model_provider, user.model_name = gateway.BUILTIN_PROVIDER, "deepseek-flash"
-    assert gateway._start_refusal_reason(db, task) == "no_key"
+    assert gateway._start_refusal_reason(db, task, settings) == "no_key"
+    # Every vendor locked, the default one too: nothing to switch to, so the reason is the region.
     monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: True)
-    assert gateway._start_refusal_reason(db, task) == "region_locked"
+    assert gateway._start_refusal_reason(db, task, settings) == "region_locked"

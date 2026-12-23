@@ -1,12 +1,15 @@
 // The model list scrolls independently below the search field, even with the keyboard open.
 
 import { account, refresh } from "./account.js";
+import { duration } from "./format.js";
 import { api } from "./api.js";
 import { fill, h, icon } from "./dom.js";
-import { t } from "./i18n.js";
+import { lang, t } from "./i18n.js";
 import { providerMark } from "./mark.js";
+import { lockCountry } from "./rules.js";
 import { openSheet, toast } from "./sheet.js";
 import { keySheet } from "./sheets/key.js";
+import { supportSentence } from "./support.js";
 import { modelName } from "./web/models.js";
 
 const labelOf = (provider) => (provider.id === "other" ? t("other") : provider.label);
@@ -16,6 +19,7 @@ const matches = (id, query) => !query || id.toLowerCase().includes(query) || mod
 export function pickedLabel() {
   const key = account.key;
   if (!key?.set) return t("connect model");
+  if (key.builtin) return key.label || key.model_id;
   return key.model ? modelName(key.model) : key.label || key.provider;
 }
 
@@ -56,11 +60,54 @@ async function switchModel(provider, model, close) {
   return close();
 }
 
+async function pickBuiltin(model, close) {
+  // Picking the model already in use still counts when the person never chose: from now on the choice is theirs and shows.
+  if (account.key?.builtin && account.key.model_id === model.id && !account.key.builtin_default) return close();
+  try {
+    const reply = await api("/api/model", { method: "PUT", body: { builtin: model.id } });
+    if (reply.key) account.key = reply.key;
+  } catch (error) {
+    toast(error.localized, "error");
+    return undefined;
+  }
+  await refresh("key", "models");
+  return close();
+}
+
+/** The models Kvist works on by herself: what the time left buys on each, then (muted, at the end) those the country locks. */
+function builtinRows(query, close, redraw, unfolded) {
+  const found = account.models.filter((m) => !query || m.label.toLowerCase().includes(query) || m.id.toLowerCase().includes(query));
+  // "available: false" (a Remote machine the model is not open to) reads like a lock, with its own plain reason.
+  const shut = (m) => m.locked || m.available === false;
+  const open = found.filter((m) => !shut(m));
+  const locked = found.filter(shut);
+  const current = (m) => account.key?.builtin && account.key.model_id === m.id;
+  const rows = open.map((m) => h("button", { class: `model-row${current(m) ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => pickBuiltin(m, close) },
+    h("span", { class: "model-names" }, h("span", {}, m.label), h("small", {}, t("model lasts", { time: duration(m.work_seconds_left) }))),
+    h("span", { class: "model-rate" }, `×${m.coef}`), current(m) ? icon("check", 16) : null));
+  const lockedRows = locked.flatMap((m) => {
+    // The server names the country by its name in the person's language, never by its code.
+    const country = lockCountry(m.lock, lang.current);
+    const why = !m.locked ? h("p", { class: "model-note" }, t("model unavailable")) : h("p", { class: "model-note" }, t(country ? "lock why" : "lock why plain", { vendor: m.lock?.vendor_label || m.vendor_label, country }), " ", supportSentence(t("lock moved"), t("write to support")));
+    return [h("button", { class: "model-row locked", type: "button", role: "treeitem", aria: { expanded: String(unfolded.has(m.id)) }, onclick: () => {
+      unfolded.has(m.id) ? unfolded.delete(m.id) : unfolded.add(m.id);
+      redraw();
+    } }, h("span", { class: "model-names" }, h("span", {}, m.label)), icon("lock", 16)), unfolded.has(m.id) ? why : null];
+  });
+  return [
+    ...rows,
+    lockedRows.length ? h("div", { class: "model-group" }, t("locked group")) : null,
+    ...lockedRows,
+    rows.length || lockedRows.length ? h("div", { class: "model-group" }, t("own connection")) : null,
+  ];
+}
+
 export function openModelMenu() {
   const search = h("input", { class: "model-search", type: "search", placeholder: t("search models"), spellcheck: "false", autocapitalize: "off", "aria-label": t("search models") });
   const list = h("div", { class: "model-tree", role: "tree" });
   const card = h("div", { class: "model-menu" }, h("div", { class: "model-search-row" }, icon("search", 16), search), list);
-  let open = account.key?.set ? account.key.provider : "";
+  let open = account.key?.set && !account.key.builtin ? account.key.provider : "";
+  const unfolded = new Set();
   let close = () => {};
 
   const childrenOf = (provider, query) => {
@@ -122,7 +169,7 @@ export function openModelMenu() {
     const providers = account.providers.filter((p) => !p.sign_in || savedKey(p.id) || isActive(p.id))
       .sort((a, b) => rank(a) - rank(b))
       .filter((provider) => !query || labelOf(provider).toLowerCase().includes(query) || found(provider));
-    fill(list, providers.length ? providers.map((provider) => {
+    const own = providers.length ? providers.map((provider) => {
       const connected = isActive(provider.id);
       const expanded = open === provider.id || found(provider);
       const state = connected ? t("connected") : savedKey(provider.id) ? t("has key") : "";
@@ -133,7 +180,9 @@ export function openModelMenu() {
       return h("div", { class: `provider${expanded ? " open" : ""}` },
         head,
         h("div", { class: "provider-children", role: "group" }, expanded ? childrenOf(provider, query) : null));
-    }) : h("p", { class: "model-note" }, t("nothing found")));
+    }) : null;
+    const built = builtinRows(query, () => close(), paint, unfolded);
+    fill(list, built, own ?? (built.some(Boolean) ? null : h("p", { class: "model-note" }, t("nothing found"))));
   }
   search.addEventListener("input", paint);
   paint();

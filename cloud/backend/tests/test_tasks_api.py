@@ -91,7 +91,7 @@ def test_new_task_wakes_a_sleeping_machine(client_factory, engine, fake_provider
     assert ("wake", "m1") in fake_provider.calls
     with session_scope(make_session_factory(engine)) as db:
         steps = [row.step for row in db.scalars(select(FunnelEvent))]
-    assert steps == ["github_login", "key_valid", "first_task_started"]
+    assert steps == ["signed_in", "terms_accepted", "key_valid", "first_task_started"]
 
 
 def test_task_life_through_the_runner(client_factory, engine, fake_provider):
@@ -246,6 +246,12 @@ def test_pause_and_resume(client_factory, engine, fake_provider):
         assert (again["type"], again["task_id"], again["resume"]) == ("start_task", task_id, True)
 
 
+def legacy(engine, task_id: int) -> None:
+    """Make it a task from before projects (no folder of its own choosing): those still run on their old session."""
+    with session_scope(make_session_factory(engine)) as db:
+        db.get(Task, task_id).project_id = None
+
+
 def test_a_task_is_a_conversation_it_takes_more_messages(client_factory, engine, fake_provider):
     """After the first answer the person writes again: the same task starts a new run that switches back into
     the conversation (by the core's own session name) and takes the new message."""
@@ -254,6 +260,7 @@ def test_a_task_is_a_conversation_it_takes_more_messages(client_factory, engine,
         ws.send_json({"type": "hello", "tasks": []})
         task_id = client.post("/api/tasks", json={"goal": "write app.py", "repo_url": ""}).json()["id"]
         ws.receive_json()
+        legacy(engine, task_id)
         relay(ws, task_id, {"type": "hello", "protocol_version": 1, "session": "chat-1"})
         relay(ws, task_id, {"type": "final", "message": "Wrote app.py", "user_messages": [], "outcome": "done"})
         eventually(lambda: status(engine, task_id) == TaskStatus.DONE)
@@ -328,6 +335,7 @@ def test_a_command_runs_in_the_conversation_and_what_the_cloud_owns_is_refused(c
         assert {"provider", "full-reset", "permissions", "update"} <= set(first["commands_off"])
         assert not {"new", "session", "resume", "memory"} & set(first["commands_off"])
         assert first["command"] is False
+        legacy(engine, task_id)
 
         for name in ("provider", "full-reset", "session", "new", "resume"):
             refused = client.post(f"/api/tasks/{task_id}/commands", json={"name": name})
@@ -456,10 +464,13 @@ def test_messages_written_while_the_agent_starts_wait_and_go_to_it_in_order(clie
         # One written between the agent's hello and its turn stands behind the two that already wait.
         client.post(f"/api/tasks/{task_id}/messages", json={"text": "between"})
         relay(ws, task_id, {"type": "task_state", "state": "running"})
-        assert [ws.receive_json()["text"] for _ in range(3)] == ["second", "third", "between"]
+        # (the folder of the default project may be announced to the machine in between)
+        said = (m for m in iter(ws.receive_json, None) if m["type"] == "message")
+        assert [next(said)["text"] for _ in range(3)] == ["second", "third", "between"]
         relay(ws, task_id, {"type": "task_state", "state": "running"})
         client.post(f"/api/tasks/{task_id}/messages", json={"text": "fourth"})
-        assert ws.receive_json()["text"] == "fourth", "each goes once"
+        fourth = next(m for m in iter(ws.receive_json, None) if m["type"] == "message")
+        assert fourth["text"] == "fourth", "each goes once"
     shown = [e["event"]["text"] for e in client.get(f"/api/tasks/{task_id}/events").json()["events"]
              if e["event"]["type"] == "user"]
     assert shown == ["first", "second", "third", "between", "fourth"]
@@ -479,3 +490,20 @@ def test_only_the_tasks_own_machine_gets_what_waits_and_a_stopped_task_forgets_i
     client.post(f"/api/tasks/{task_id}/cancel")
     with session_scope(make_session_factory(engine)) as db:
         assert db.get(Task, task_id).held_messages == []
+
+
+def test_task_view_carries_paused_at_and_it_changes_with_each_pause(client_factory, engine):
+    from kvist_cloud.models import TaskStatus
+
+    client = signed_in(client_factory, engine)
+    task = client.post("/api/tasks", json={"goal": "x"}).json()
+    assert task["paused_at"] is None
+    with session_scope(make_session_factory(engine)) as db:
+        row = db.get(Task, task["id"])
+        row.status = TaskStatus.PAUSED
+    first = client.get(f"/api/tasks/{task['id']}").json()["paused_at"]
+    assert first
+    with session_scope(make_session_factory(engine)) as db:
+        row = db.get(Task, task["id"])
+        row.status = TaskStatus.RUNNING
+    assert client.get(f"/api/tasks/{task['id']}").json()["paused_at"] is None

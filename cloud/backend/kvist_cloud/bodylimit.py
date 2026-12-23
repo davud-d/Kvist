@@ -20,6 +20,10 @@ MESSAGE_MAX_BYTES = images.MAX_MESSAGE_CHARS + 64 * 1024
 LLM_MAX_BYTES = 32 * 1024 * 1024
 LLM_PATHS = re.compile(r"^/gateway/llm/")
 MESSAGE_PATHS = re.compile(r"^/api/tasks(/\d+/messages)?$")
+# One uploaded file (uploads.MAX_FILE_BYTES, 20 MiB) and the multipart framing around it. Keep the matching location
+# in deploy/nginx at the same number.
+UPLOAD_MAX_BYTES = 20 * 1024 * 1024 + 256 * 1024
+UPLOAD_PATHS = re.compile(r"^/api/projects/[^/]+/files$")
 UNCAPPED_PATHS = re.compile(r"^/gateway/exports/[^/]+$")
 
 
@@ -29,6 +33,8 @@ def limit_for(method: str, path: str) -> int | None:
         return None
     if method == "POST" and LLM_PATHS.match(path):
         return LLM_MAX_BYTES
+    if method == "POST" and UPLOAD_PATHS.match(path):
+        return UPLOAD_MAX_BYTES
     if method == "POST" and MESSAGE_PATHS.match(path):
         return MESSAGE_MAX_BYTES
     return DEFAULT_MAX_BYTES

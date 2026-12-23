@@ -40,7 +40,7 @@ def native(client, **override):
 def test_the_app_sheet_signs_in_a_new_apple_account_without_a_trial(client_factory, apple_env):
     fake = FakeApple()
     client = client_factory(fake, **apple_env)
-    assert client.get("/api/auth/config").json() == {"apple_app": True, "apple_web": True}
+    assert client.get("/api/auth/config").json() == {"apple_app": True, "apple_web": True, "trial_work_minutes": 15}
     assert native(client).status_code == 200
     accept_terms(client)
     me = client.get("/api/me").json()
@@ -169,7 +169,7 @@ def test_the_client_secret_is_a_valid_es256_token(apple_env):
 
 def test_off_unless_configured(client_factory):
     client = client_factory()
-    assert client.get("/api/auth/config").json() == {"apple_app": False, "apple_web": False}
+    assert client.get("/api/auth/config").json() == {"apple_app": False, "apple_web": False, "trial_work_minutes": 15}
     assert client.post("/api/auth/apple/nonce").status_code == 503
 
 

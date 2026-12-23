@@ -48,7 +48,8 @@ def _view(key: ApiKey, now: datetime) -> dict[str, object]:
 @router.get("/api/sdk-keys")
 def list_keys(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     base = request.app.state.settings.public_url
-    keys = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.id.desc())).all()
+    keys = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.machine_id.is_(None))
+                      .order_by(ApiKey.id.desc())).all()
     now = utcnow()
     return {
         "keys": [_view(key, now) for key in keys],
@@ -64,6 +65,7 @@ def create_key(payload: NewKey, user: User = Depends(current_user), db: Session 
     if not account_allows_sdk(db, user.id):
         raise ApiError(403, "sdk_not_on_plan", "API keys come with the paid plans (Start, Pro and Max).")
     active = db.scalar(select(func.count()).select_from(ApiKey).where(ApiKey.user_id == user.id,
+                                                                      ApiKey.machine_id.is_(None),
                                                                       ApiKey.revoked_at.is_(None)))
     if active >= MAX_ACTIVE_KEYS:
         raise ApiError(409, "too_many_keys", f"You already have {MAX_ACTIVE_KEYS} active keys. Revoke one first.")
@@ -77,7 +79,8 @@ def create_key(payload: NewKey, user: User = Depends(current_user), db: Session 
 @router.delete("/api/sdk-keys/{key_id}")
 def revoke_key(key_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     key = db.get(ApiKey, key_id)
-    if key is None or key.user_id != user.id:
+    # A machine's key is the service's to manage, not the person's to revoke here.
+    if key is None or key.user_id != user.id or key.machine_id is not None:
         raise not_found("key")
     if key.revoked_at is None:
         key.revoked_at = utcnow()

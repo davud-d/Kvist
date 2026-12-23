@@ -1,17 +1,21 @@
 // What the account's state means for the person: can a message be sent, what is the machine doing, what to
 // say before it bites. Pure (no DOM, no fetch); the state is whatever account.js has loaded.
 
+import { workSeconds } from "./format.js";
+
 export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
 
-const LOW_SECONDS = 30 * 60;
+// Under ten minutes of work, or what is left of the trial under a fifth (a paid plan: a tenth), is "running out".
+const LOW_WORK_SECONDS = 10 * 60;
 const LOW_SHARE = 0.1;
+const LOW_TRIAL_SHARE = 0.2;
 
 /** The reason a message cannot be sent yet, from what the account looks like; null when it can. */
 export function cannotRun(account) {
   if (!account.sub || account.sub.status === "none") return "no_subscription";
   if (account.sub.balance_seconds <= 0) return "no_hours";
-  if (!account.key?.set) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
+  if (!account.key?.set && !account.key?.builtin) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
   return null;
 }
 
@@ -31,20 +35,13 @@ export function machineState(machines) {
   }
 }
 
-/** Setup the person still owes before the first task: a plan, a model key, a project. In this order. */
-export function setupSteps(account) {
-  return [
-    { id: "plan", done: Boolean(account.sub && account.sub.status !== "none") },
-    { id: "key", done: Boolean(account.key?.set) },
-    { id: "project", done: (account.projects?.length ?? 0) > 0 },
-  ];
-}
-
-/** Hours nearly gone: under half an hour, or a tenth of the plan. */
+/** Work nearly gone: under ten minutes of it, or under a fifth of the trial (a tenth of a paid plan's hours). */
 export function hoursLow(sub) {
   if (!sub || sub.status === "none" || sub.unmetered) return false;
   if (sub.balance_seconds <= 0) return false;
-  return sub.balance_seconds < LOW_SECONDS || sub.balance_seconds < (sub.plan_seconds || 0) * LOW_SHARE;
+  const total = sub.plan_seconds || 0;
+  const share = sub.status === "trialing" ? LOW_TRIAL_SHARE : LOW_SHARE;
+  return workSeconds(sub) < LOW_WORK_SECONDS || sub.balance_seconds < total * share;
 }
 
 /** A session as the list shows it. The id in the address is the opaque public one. */
@@ -78,7 +75,7 @@ export function paymentProblem(error) {
 }
 
 const PAUSE_REASONS = new Set(["hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted",
-  "machine_sleeping", "machine_suspended", "core_updated", "agent_error", "user", "region_locked", "task_frozen"]);
+  "machine_sleeping", "machine_suspended", "core_updated", "agent_error", "user", "region_locked", "task_frozen", "no_model_for_remote"]);
 
 // Failures the person can fix themselves, so the banner says how (the runner's reasons, kvist_runner/workspace.py).
 const FAILED_REASONS = new Set(["repo_access", "clone_failed"]);
@@ -86,9 +83,9 @@ const FAILED_REASONS = new Set(["repo_access", "clone_failed"]);
 /**
  * The one line to show above the composer, or null. Most urgent first: a lost connection, then whatever stops the
  * next message from running (plan, hours, key), then why a task stopped, then the hours running low, then the machine.
- * {id, level: "info" | "warn", text: i18n key, params, action: "plans" | "key" | null}
+ * {id, level: "info" | "warn", text: i18n key, params, action: "plans" | "key" | "dismiss" | null}
  */
-export function banner({ account, task = null, link = "up" }) {
+export function banner({ account, task = null, link = "up", seen = [] }) {
   if (link === "down") return { id: "link", level: "warn", text: "banner reconnecting", params: {}, action: null };
   if (!account.ready) return null;
   const blocked = cannotRun(account);
@@ -103,9 +100,70 @@ export function banner({ account, task = null, link = "up" }) {
     const known = FAILED_REASONS.has(task.reason);
     return { id: "failed", level: "warn", text: known ? `banner failed ${task.reason}` : "banner failed", params: {}, action: null };
   }
-  if (hoursLow(account.sub)) return { id: "low", level: "warn", text: "banner low hours", params: { seconds: account.sub.balance_seconds }, action: "plans" };
+  const moved = switchedNotice(account.key, seen);
+  if (moved) return moved;
+  if (hoursLow(account.sub)) return { id: "low", level: "warn", text: "banner low hours", params: { seconds: workSeconds(account.sub) }, action: "plans" };
   const machine = machineState(account.machines);
   if (machine === "waking" || machine === "creating") return { id: "machine", level: "info", text: `machine ${machine} long`, params: {}, action: null };
   if (machine === "suspended") return { id: "suspended", level: "warn", text: "machine suspended long", params: {}, action: null };
   return null;
 }
+
+/**
+ * The server moved the account's built-in model to the default one because the chosen vendor does not allow the person's
+ * country (key.switched_from). Said once: `seen` holds the keys already read. The words name both models.
+ */
+export function switchedNotice(key, seen = []) {
+  const from = key?.switched_from;
+  if (!from?.label || from.reason !== "region") return null;
+  const id = `${from.model_id}>${key.model_id ?? ""}`;
+  if (seen.includes(id)) return null;
+  return { id: "switched", level: "info", text: "banner switched", params: { from: from.label, to: key.label ?? "" }, action: "dismiss", seenKey: id };
+}
+
+/** The key of a pause that ran out of time (the task and when it paused), or "" for any other task. */
+export function timeUpKey(task) {
+  if (task?.status !== "paused" || task.reason !== "hours_exhausted") return "";
+  return `${task.id}:${task.paused_at ?? task.finished_at ?? task.started_at ?? ""}`;
+}
+
+/**
+ * The key of a time-up pause the person has not been told about, or "". The balance on the page lags the task by moments
+ * (the task says "paused" first), so it is read again before deciding that the time is really gone.
+ */
+export async function timeUpDue(task, account, reread, seen) {
+  const key = timeUpKey(task);
+  if (!key || seen.includes(key)) return "";
+  await reread();
+  return cannotRun(account) === "no_hours" ? key : "";
+}
+
+/** What "Continue" on a paused task does: "pay" while the time is still out (the server would answer 402), else "resume". */
+export function resumeWay(task, account) {
+  if (task?.status !== "paused") return "";
+  return cannotRun(account) === "no_hours" ? "pay" : "resume";
+}
+
+/** The work time left for the drawer's strip, or null when there is no meter (no plan, or unmetered). */
+export function leftSeconds(sub) {
+  if (!sub || sub.status === "none" || sub.unmetered) return null;
+  return workSeconds(sub);
+}
+
+/** Starter lines the current model can do: a line that works from a photo needs a model that sees (vision), unknown = no. */
+export function visibleStarters(lines, model) {
+  return model?.vision === true ? lines : lines.filter((line) => !line.photo);
+}
+
+/** The first path keeps its fixed question until the first task: the changing lines speak to people who have tasks. */
+export const mayJoke = (account) => account.tasks.length > 0;
+
+/** The country a model's lock names, as the server says it in the page's language; "" when it says none. */
+export function lockCountry(lock, language) {
+  const name = lock?.country_name;
+  if (name && typeof name === "object") return name[language] ?? name.en ?? "";
+  return typeof name === "string" ? name : "";
+}
+
+/** Apple's button goes first on Apple's own platform (the iOS app, or any browser on an iPhone or iPad); elsewhere Google is first. */
+export const appleFirst = (platform, userAgent = "") => platform === "ios" || /iPhone|iPad|iPod/.test(userAgent);

@@ -100,10 +100,6 @@ export const CONDITIONS = [
     line("Friday the 13th. I'm not superstitious", "Пятница, 13-е. Я не суеверная"),
     line("Everything will go smoothly today. Probably", "Сегодня всё пройдёт гладко. Наверное"),
     line("Black cats don't affect code", "Чёрные кошки на код не влияют")] },
-  { id: "first visit", when: (f) => f.firstVisit, lines: [
-    line("Hi! I'm Kvist. Give me your first task", "Привет! Я Kvist. Дайте мне первую задачу"),
-    line("Nice to meet you. Where do we start?", "Рада знакомству. С чего начнём?"),
-    line("The first task is the most interesting one", "Первая задача — самая интересная")] },
   { id: "back after a week", when: (f) => f.awayDays >= 7, lines: [
     line("Long time no see", "Давно не виделись"),
     line("I missed you. A little", "Я скучала. Немного"),
@@ -301,6 +297,7 @@ const ON_PLACEHOLDER = { target: null, prop: "placeholder", rows: 1 };
  * heading above it (the phone page), which may wrap to `rows` rows. `field` is the box the person types in: touching
  * it or typing stops the lines. `account()` gives {tasks, sub, createdAt}; `language()` "en" or "ru".
  * Returns {start, stop}: the page starts it on the start screen and stops it elsewhere (then it writes its own text back).
+ * On the very first visit of this browser it says nothing: the page's own question stands.
  */
 export function mountHints(field, { account, language, ...where }) {
   const { target, prop, rows } = { ...ON_PLACEHOLDER, ...where };
@@ -434,7 +431,8 @@ export function mountHints(field, { account, language, ...where }) {
       // The page's own words are erased like any line before the first one is typed.
       fallback = read();
       shown = fallback;
-      if (quiet()) return;
+      // A first visit gets the plain question and nothing else: the jokes come from the second one on.
+      if (visit.firstVisit || quiet()) return;
       speak(0);
     },
     stop() {

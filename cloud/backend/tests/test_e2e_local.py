@@ -23,8 +23,9 @@ from kvist_cloud.db import utcnow
 from kvist_cloud.models import FunnelEvent, Task, TaskStatus, User
 
 KEY = "dev-key-e2e-0123456789"
-FUNNEL = ["pricing_view", "github_login", "checkout_open", "card_added", "key_valid", "first_task_started",
-          "first_task_done"]
+# What this path leaves behind, in the order of funnel.STEPS: no starter line, paywall, payment or resume in it.
+FUNNEL = ["pricing_view", "signed_in", "terms_accepted", "trial_started", "first_task_started", "first_task_done",
+          "key_valid", "checkout_open"]
 
 
 @pytest.fixture
@@ -83,6 +84,7 @@ def walk_the_funnel(stack, fake_model: str, goal: str) -> int:
                                                  "model": "fake-model"}).json()
     assert checked["key"].pop("saved")[0]["last4"] == KEY[-4:]
     assert checked == {"ok": True, "code": "", "key": {"provider": "other", "label": "Other", "last4": KEY[-4:],
+                                                       "builtin": False, "model_id": "", "builtin_default": False,
                                                        "base_url": fake_model, "model": "fake-model", "headers": [],
                                                        "stream": True, "effort": "", "set": True, "chatgpt_state": "",
                                                        "chatgpt_email": ""}}
@@ -117,7 +119,7 @@ def check_the_outcome(stack, task_id: int, received: list[dict], written: str) -
     assert steps == FUNNEL
     assert KEY[:-4] not in stored, "the model key reached the stored events"
     admin = stack.http.get("/api/admin/funnel").json()["steps"]
-    assert [row["people"] for row in admin] == [1] * 7
+    assert {row["step"]: row["people"] for row in admin if row["people"]} == dict.fromkeys(FUNNEL, 1)
 
 
 def test_end_to_end_with_the_scripted_kvist(live_stack, fake_model, dist):
@@ -138,7 +140,8 @@ def test_end_to_end_with_the_real_kvist_core(live_stack, fake_model, dist):
     received = stream_until_done(stack, task_id, timeout=120)
     check_the_outcome(stack, task_id, received, "CLOUD_NOTES.md")
     eventually(lambda: stack.http.get(f"/api/tasks/{task_id}").json()["title"] == "Kvist Cloud task")
-    folder = Path(stack.app.state.settings.data_dir) / "machines" / "m1" / "work" / f"task-{task_id}"
+    # Without a project or a repository a task works in the person's everyday folder.
+    folder = Path(stack.app.state.settings.data_dir) / "machines" / "m1" / "work" / "My-files"
     assert "Written by the fake model." in (folder / "CLOUD_NOTES.md").read_text()
 
 

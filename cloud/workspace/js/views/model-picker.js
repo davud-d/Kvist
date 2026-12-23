@@ -11,6 +11,7 @@ import { t } from "../i18n.js";
 import { animate } from "../motion.js";
 import { modelName } from "../models.js";
 import { PROVIDER_MARKS } from "../provider-icons.js";
+import { builtinModels } from "./builtin-models.js";
 import { openKeyDialog } from "./settings-dialogs.js";
 import { toast } from "./toast.js";
 
@@ -53,11 +54,12 @@ const labelOf = (provider) => (provider.id === "other" ? t("other") : provider.l
 export function pickedLabel() {
   const key = account.key;
   if (!key?.set) return t("connect model");
+  if (key.builtin) return key.label;
   return key.model ? modelName(key.model) : key.label || key.provider;
 }
 
 const savedKey = (id) => account.key?.saved?.find((entry) => entry.provider === id);
-const isActive = (id) => Boolean(account.key?.set) && account.key.provider === id;
+const isActive = (id) => Boolean(account.key?.set) && !account.key.builtin && account.key.provider === id;
 
 // Each saved key's models, asked once per page (and again after that key changes). null while on the way.
 const catalogs = new Map();
@@ -97,8 +99,9 @@ async function switchModel(provider, model, close) {
 export function openModelMenu(host, close) {
   const search = h("input", { class: "model-search", type: "search", placeholder: t("search models"), spellcheck: "false", "aria-label": t("search models") });
   const list = h("div", { class: "model-tree", role: "tree" });
-  const menu = h("div", { class: "menu model-menu", role: "dialog", "aria-label": t("model") }, h("div", { class: "model-search-row" }, icon("search", 16), search), list);
-  let open = account.key?.set ? account.key.provider : "";
+  const own = account.models.length ? h("p", { class: "model-note" }, t("own connection")) : null;
+  const menu = h("div", { class: "menu model-menu", role: "dialog", "aria-label": t("model") }, h("div", { class: "model-search-row" }, icon("search", 16), search), builtinModels(close), own, list);
+  let open = isActive(account.key?.provider) ? account.key.provider : "";
   // The provider the person just opened: its children unroll from under it once.
   let unroll = "";
 

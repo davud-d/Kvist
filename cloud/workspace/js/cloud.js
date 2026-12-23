@@ -8,6 +8,8 @@ export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
 /** Sign in, then come back to exactly this address (a session's link works after signing in). */
 export const loginUrl = () => `/auth/choose?next=${encodeURIComponent(location.pathname)}`;
+/** Where an account that has not ticked the two consent boxes goes: the account app shows them before anything else. */
+export const TERMS_URL = "/start";
 
 // -- pure helpers -------------------------------------------------------------------------
 
@@ -22,6 +24,34 @@ export function duration(seconds, language = lang.current) {
   if (hours === 0) return `${rest} ${m}`;
   return rest === 0 ? `${hours} ${h}` : `${hours} ${h} ${rest} ${m}`;
 }
+
+/** The seconds of work behind wallet seconds: one work second costs `coef` wallet seconds on the account's model. */
+export const workSeconds = (walletSeconds, sub) => (Number(walletSeconds) || 0) / (sub?.coef > 0 ? sub.coef : 1);
+
+/** How long Kvist worked, from the wallet seconds a task cost: "under a minute" instead of "0 min". */
+export function workedFor(walletSeconds, sub, language = lang.current) {
+  const seconds = workSeconds(walletSeconds, sub);
+  if (seconds < 60) return language === "ru" ? "меньше минуты" : "under a minute";
+  return duration(seconds, language);
+}
+
+/**
+ * What is left, as a person reads it: "about 40 min", "about 2.5 h", "under 5 min"; nothing left says so. Down, never up: the cloud may
+ * spend more than the estimate when the context is huge, so the number must not promise more than there is.
+ */
+export function workTime(seconds, language = lang.current) {
+  const minutes = wholeMinutes(seconds);
+  const ru = language === "ru";
+  if (!(Number(seconds) > 0)) return ru ? "время закончилось" : "time is up";
+  if (minutes < 5) return ru ? "меньше 5 мин" : "under 5 min";
+  if (minutes < 60) return ru ? `примерно ${minutes} мин` : `about ${minutes} min`;
+  const hours = minutes < 600 ? Math.floor(minutes / 30) / 2 : Math.floor(minutes / 60);
+  const shown = ru ? String(hours).replace(".", ",") : String(hours);
+  return ru ? `примерно ${shown} ч` : `about ${shown} h`;
+}
+
+/** The seconds of work left on the model the account runs on; an older server sends only the wallet. */
+export const workLeft = (sub) => sub?.work_seconds_left ?? sub?.balance_seconds ?? 0;
 
 export function share(balance, total) {
   if (!total) return 0;
@@ -100,6 +130,60 @@ export function nameProblem(name, projects) {
 /** "owner/repo" or "repo" from a clone link, to suggest as a project name. */
 export const suggestedName = (repoName) => String(repoName).split("/").at(-1).replace(/\.git$/, "");
 
+/**
+ * Whether the model the next task runs on can read a picture. A built-in model says so in GET /api/models; a model on
+ * the person's own key is not listed, so it is taken as able (they chose it).
+ */
+export function seesPhotos(key, models) {
+  if (!key?.builtin) return true;
+  return models.find((model) => model.id === key.model_id)?.vision === true;
+}
+
+/** The starting lines this account can use: a line that needs a photo only where the model can see it. */
+export const usableLines = (lines, key, models) => (seesPhotos(key, models) ? lines : lines.filter((line) => !line.photo));
+
+/** The trial's welcome line is said once per browser, while the trial still has time. */
+export const trialToastDue = (sub, seen) => !seen && sub?.status === "trialing" && workLeft(sub) > 0;
+
+/** The country that closed a vendor, as a person reads it: the server's name for it (one string, or {ru, en}), never a bare ISO code. */
+export function lockCountry(lock, language = lang.current) {
+  const name = lock?.country_name;
+  const text = name && typeof name === "object" ? name[language] ?? name.en ?? "" : name ?? "";
+  return String(text).trim();
+}
+
+/** The rule's sentence with the vendor and the country filled in; with no country name the brackets go too. */
+export function lockSentence(template, vendor, lock, language = lang.current) {
+  const country = lockCountry(lock, language);
+  const filled = country ? template.replace("{country}", country) : template.replace(/\s*\(\{country\}\)/, "");
+  return filled.replaceAll("{vendor}", vendor);
+}
+
+/** How long a model lasts on the time left; at zero it is not "lasts 0 min". */
+export const lastsWords = (seconds, say) => (seconds > 0 ? say("model lasts").replace("{time}", workTime(seconds)) : say("model lasts none"));
+
+/** One pause of one task: the window opens again for a second pause of the same task, which has its own `paused_at`. */
+export const pauseMark = (task) => `${task.id}:${task.paused_at ?? task.finished_at ?? ""}`;
+
+const ESTIMATE_AFTER = 3;
+const ESTIMATE_ANSWERS = 3;
+
+/**
+ * Whether to ask how long this finished task would have taken the person: only after three finished tasks, never
+ * again once three answers are given, and once for each task (`asked` holds the ids that were already put to them).
+ */
+export function shouldAskEstimate(tasks, task, asked) {
+  if (task.human_estimate || asked.has(String(task.id))) return false;
+  if (tasks.filter((item) => item.status === "done").length < ESTIMATE_AFTER) return false;
+  return tasks.filter((item) => item.human_estimate).length < ESTIMATE_ANSWERS;
+}
+
+/** No task yet and the account known: the first path, where the plain question stays and the field says nothing funny. */
+export const isFirstTask = (state) => Boolean(state.ready) && state.tasks.length === 0;
+
+/** The field's running lines are for people who come back and already did something. */
+export const hintsAllowed = (state, returning) => returning && !isFirstTask(state);
+
 /** A paused task is continued by a button; any message continues it too, with the message. */
 export const canResume = (cloud) => cloud?.status === "paused";
 
@@ -120,10 +204,10 @@ export const isPlumbing = (event, announced) =>
 
 // -- warnings ---------------------------------------------------------------------------------------------------
 
-const LOW_SECONDS = 30 * 60;
-const LOW_SHARE = 0.1;
+const LOW_SECONDS = 10 * 60;
+const LOW_SHARE = 0.2;
 const MACHINE_REASONS = ["create_failed", "wake_failed", "wake_timeout", "sleep_failed", "delete_failed"];
-const PAUSE_REASONS = ["hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping"];
+const PAUSE_REASONS = ["hours_exhausted", "region_locked", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping"];
 
 /**
  * What the person should be told before it bites: nothing to run on, hours nearly gone, the server in trouble, a
@@ -137,13 +221,13 @@ export function warnings(state, agent = null, extra = []) {
   if (state.updating) return [{ id: "updating", level: "warn", text: "warn updating" }, ...found];
   // Before the account has loaded there is no plan, key or machine yet; showing "none" would flash false alarms.
   if (!state.ready) return withTask(found, agent);
-  if (!state.projects?.length) found.push({ id: "no-projects", level: "warn", text: "warn no projects", action: "project" });
   if (!sub || sub.status === "none") found.push({ id: "no-plan", level: "warn", text: "warn no plan", action: "start" });
   else if (sub.balance_seconds <= 0) found.push({ id: "no-hours", level: "error", text: "warn no hours", action: "plan" });
-  else if (sub.balance_seconds < LOW_SECONDS || share(sub.balance_seconds, sub.plan_seconds) < LOW_SHARE) {
-    found.push({ id: "low-hours", level: "warn", text: "warn low hours", action: "plan", value: duration(sub.balance_seconds) });
+  else if (workLeft(sub) < LOW_SECONDS || share(sub.balance_seconds, sub.plan_seconds) < LOW_SHARE) {
+    found.push({ id: "low-hours", level: "warn", text: "warn low hours", action: "plan", value: workTime(workLeft(sub)) });
   }
   if (!key?.set) found.push({ id: "no-key", level: "warn", text: "warn no key", action: "key" });
+  if (state.regionSwitch) found.push({ id: `region-${state.regionSwitch.vendor}`, level: "warn", text: "warn region switched", value: state.regionSwitch.vendor, to: state.regionSwitch.to, action: "model" });
   if (machine?.display_status === "creating") {
     found.push({ id: "machine-preparing", level: "warn", text: "warn machine preparing" });
   }
@@ -162,15 +246,22 @@ export function warnings(state, agent = null, extra = []) {
 function withTask(found, agent) {
   const cloud = agent?.cloud;
   if (cloud?.status === "paused" && PAUSE_REASONS.includes(cloud.reason)) {
-    found.push({ id: `paused-${cloud.reason}`, level: "warn", text: "warn paused", reason: `pause: ${cloud.reason}`, action: cloud.reason === "invalid_key" ? "key" : cloud.reason === "hours_exhausted" ? "plan" : undefined });
+    found.push({ id: `paused-${cloud.reason}`, level: "warn", text: "warn paused", reason: `pause: ${cloud.reason}`, action: cloud.reason === "invalid_key" ? "key" : cloud.reason === "hours_exhausted" ? "plan" : cloud.reason === "region_locked" ? "model" : undefined });
   }
   if (cloud?.status === "failed") found.push({ id: "failed", level: "error", text: "warn failed", reason: cloud.reason ? `pause: ${cloud.reason}` : "" });
   return found;
 }
 
+/** The server moved the account off a model that became locked in its region and says so once: `key.switched_from`. */
+export function regionSwitch(key) {
+  const from = key?.switched_from;
+  if (!from?.label || from.reason !== "region") return null;
+  return { vendor: from.label, to: key.label };
+}
+
 // -- the account ----------------------------------------------------------------------------
 
-export const account = { me: null, machine: null, sub: null, feed: [], key: { set: false }, providers: [], tasks: [], projects: [], ready: false, updating: false,
+export const account = { me: null, machine: null, sub: null, feed: [], key: { set: false }, providers: [], models: [], tasks: [], projects: [], ready: false, updating: false, regionSwitch: null,
   // What "/" offers: Kvist's own list (its last manifest the cloud kept) and what the cloud takes away from it.
   commands: { hidden: [], manifest: null } };
 
@@ -236,6 +327,8 @@ export async function api(path, { method = "GET", body } = {}) {
   }
   if (!response.ok) {
     const error = data?.error ?? {};
+    // Nothing on this page works before the consent boxes: send the person to them instead of showing "no key" banners.
+    if (response.status === 403 && error.code === "terms_required") location.assign(TERMS_URL);
     throw new ApiError(response.status, error.code ?? "fallback", error.message ?? "");
   }
   return data;
@@ -309,6 +402,17 @@ export async function refreshCommands() {
   if (commands) account.commands = { hidden: commands.hidden ?? [], manifest: commands.manifest ?? null };
 }
 
+/** The built-in models: what each lasts for on the wallet, which are locked for the person's country, which serve SDK keys. */
+export async function refreshModels() {
+  const reply = await quietly("/api/models");
+  if (reply) account.models = Array.isArray(reply) ? reply : reply.models ?? [];
+  changed();
+  return account.models;
+}
+
+/** The project a task goes to when none was picked: the default one. */
+export const defaultProject = () => account.projects.find((project) => project.default) ?? null;
+
 export async function refreshKey() {
   const key = await quietly("/api/model-key");
   if (key) account.key = key;
@@ -323,7 +427,10 @@ export async function loadAccount() {
   account.me = await api("/api/me");
   const providers = await quietly("/api/model-providers");
   if (providers) account.providers = providers;
-  await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands()]);
+  await Promise.all([refreshMachine(), refreshHours(), refreshTasks(), refreshKey(), refreshProjects(), refreshCommands(), refreshModels()]);
+  account.regionSwitch = regionSwitch(account.key);
+  // Shown in this visit; the server stops reporting it from now on, so the next visit does not repeat it.
+  if (account.regionSwitch) api("/api/model/switch-seen", { method: "POST" }).catch(() => {});
   account.ready = true;
   loaded();
   changed();

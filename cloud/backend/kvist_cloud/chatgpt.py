@@ -248,6 +248,8 @@ async def complete_login(
     # One model per account, as with a key: the plan replaces whatever was chosen before.
     user.model_provider = PROVIDER_ID
     user.model_key_enc = user.model_key_last4 = user.model_base_url = user.model_name = ""
+    # The person chose this themselves: the interface stops hiding the model choice.
+    user.builtin_default = False
     db.commit()
     return "ok"
 

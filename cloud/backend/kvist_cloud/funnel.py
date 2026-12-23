@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import secrets
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import Field
-from sqlalchemy import select
+from pydantic import Field, model_validator
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import ledger
-from .auth import admin_user
+from .auth import admin_user, current_user
 from .db import get_db, lock_account, utcnow
 from .errors import ApiError, not_found
 from .models import Dispute, FunnelEvent, User
@@ -23,21 +24,47 @@ from .validation import InputModel, RowId
 
 STEPS = (
     "pricing_view",
-    "github_login",
-    "checkout_open",
-    "card_added",
-    "key_valid",
+    "signed_in",
+    "terms_accepted",
+    "trial_started",
+    "starter_used",
     "first_task_started",
     "first_task_done",
+    "key_valid",
+    "paywall_shown",
+    "checkout_open",
+    "paid",
+    "resumed_after_pay",
 )
+# The step an older caller still writes, and the one it is now: the sign-in hook says "github_login" for every
+# sign-in, and the detail (which way) is worked out here from the account.
+LEGACY = {"github_login": "signed_in"}
+# The page may report these two: it alone knows when the sheet opened and which starter line was used. Every other
+# step is written by the server from what it did, so the page cannot paint a conversion.
+PAGE_STEPS = ("paywall_shown", "starter_used")
+DETAIL_MAX = 40
+PAYWALL_REASONS = ("trial_out", "hours_out", "trial_days")
+OCCUPATIONS = ("accounting", "clinic", "shop", "business")
+# A person's page reports a handful of events a day; more is a script filling the table.
+PAGE_STEPS_PER_DAY = 200
 VISITOR_COOKIE = "kc_visitor"
 router = APIRouter()
 
 
-def record_step(db: Session, step: str, user_id: int | None = None, visitor_id: str = "") -> None:
+def _sign_in_way(db: Session, user_id: int | None) -> str:
+    user = db.get(User, user_id) if user_id is not None else None
+    if user is None:
+        return ""
+    return "google" if user.google_sub else "apple" if user.apple_sub else "github"
+
+
+def record_step(db: Session, step: str, user_id: int | None = None, visitor_id: str = "", detail: str = "") -> None:
+    step = LEGACY.get(step, step)
     if step not in STEPS:
         raise ValueError(f"unknown funnel step: {step}")
-    db.add(FunnelEvent(step=step, user_id=user_id, visitor_id=visitor_id[:64]))
+    if step == "signed_in" and not detail:
+        detail = _sign_in_way(db, user_id)
+    db.add(FunnelEvent(step=step, user_id=user_id, visitor_id=visitor_id[:64], detail=detail[:DETAIL_MAX]))
 
 
 def record_pricing_view(db: Session, request: Request, response: Response) -> None:
@@ -78,6 +105,36 @@ def conversion(db: Session, days: int | None = None) -> list[dict[str, object]]:
         rows.append({"step": step, "people": count, "from_previous": share})
         previous = count
     return rows
+
+
+class StepIn(InputModel):
+    step: Literal["paywall_shown", "starter_used"]
+    # A sheet's reason or a starter line ("accounting.2"): a label, never text of the person's.
+    detail: str = Field(max_length=DETAIL_MAX, pattern=r"^[a-z_]+(\.[0-9]{1,2})?$")
+
+    @model_validator(mode="after")
+    def _detail_fits_step(self):
+        # A fixed vocabulary: whatever else is written here would be the person's own text in an analytics table.
+        if self.step == "paywall_shown" and self.detail not in PAYWALL_REASONS:
+            raise ValueError("unknown paywall reason")
+        if self.step == "starter_used" and self.detail.partition(".")[0] not in OCCUPATIONS:
+            raise ValueError("unknown starter")
+        return self
+
+
+@router.post("/api/funnel/step")
+def page_step(payload: StepIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The page reports what only it sees; the same report within a minute is one row (a redraw is no new event)."""
+    seen = db.scalar(select(FunnelEvent.id).where(
+        FunnelEvent.user_id == user.id, FunnelEvent.step == payload.step, FunnelEvent.detail == payload.detail,
+        FunnelEvent.created_at >= utcnow() - timedelta(minutes=1)).limit(1))
+    today = db.scalar(select(func.count()).select_from(FunnelEvent).where(
+        FunnelEvent.user_id == user.id, FunnelEvent.step == payload.step,
+        FunnelEvent.created_at >= utcnow() - timedelta(days=1)))
+    if seen is None and today < PAGE_STEPS_PER_DAY:
+        record_step(db, payload.step, user_id=user.id, detail=payload.detail)
+        db.commit()
+    return {"ok": True}
 
 
 @router.get("/api/admin/funnel")

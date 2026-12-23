@@ -1,7 +1,7 @@
 .pay-toolbar, .pay-countries, .pay-countries button, .pay-plate {
   display: flex; align-items: center; justify-content: center;
 }
-.pay-toolbar { justify-content: space-between; gap: 8px; margin-bottom: 14px; color: var(--faint, var(--text2)); font-size: 13px; }
+.pay-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; color: var(--faint, var(--text2)); font-size: 13px; }
 .pay-countries { padding: 3px; background: #101012; border: 1px solid #38383a; border-radius: 13px; }
 .pay-countries button {
   gap: 7px; padding: 0 10px; height: 36px; border: 1px solid transparent; border-radius: 9px;

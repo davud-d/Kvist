@@ -7,7 +7,8 @@ import json
 
 import pytest
 
-from kvist_cloud import gateway, llm_auth, regions
+from kvist_cloud import gateway, keys, llm_auth, regions
+from kvist_cloud.db import utcnow
 from kvist_cloud.keys import ensure_default, has_model_access
 from kvist_cloud.llm_catalog import catalog
 from kvist_cloud.models import User
@@ -126,14 +127,24 @@ def test_an_own_key_task_snapshots_nothing(app, db, seeded):
     assert (task.model_id, task.model_coef) == ("", 1)
 
 
-def test_a_locked_region_blocks_the_start(app, db, seeded, monkeypatch, caplog):
+def test_a_locked_region_switches_to_the_default_and_the_task_starts(app, db, seeded, monkeypatch):
     user, task = seeded
     monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
     user.model_provider, user.model_name = "kvist", "claude-fable-5-2"
+    user.builtin_default = False
+    message = _start(app, db, task)
+    assert message is not None and message["env"]["AGENT_SMART_MODEL"] == "deepseek-flash"
+    assert (user.model_name, user.builtin_default) == ("deepseek-flash", False)
+    notice = keys.key_summary(user)["switched_from"]
+    assert notice == {"model_id": "claude-fable-5-2", "label": "Claude Fable 5.2", "reason": "region"}
+
+
+def test_a_locked_default_model_still_blocks_the_start(app, db, seeded, monkeypatch, caplog):
+    user, task = seeded
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: True)
+    user.model_provider, user.model_name = "kvist", "claude-fable-5-2"
     assert _start(app, db, task) is None
     assert "not served" in caplog.text
-    user.model_name = "deepseek-flash"
-    assert _start(app, db, task) is not None
 
 
 def test_a_disabled_model_blocks_the_start(app, db, seeded):
@@ -148,34 +159,127 @@ def _signed_in(client_factory):
     return client
 
 
-def test_listing_shows_hours_left_and_the_selection(client_factory, engine):
+def _listed(client):
+    return {m["id"]: m for m in client.get("/api/models").json()}
+
+
+def test_listing_has_every_field_for_the_enabled_models(client_factory, engine):
     client = _signed_in(client_factory)
     from kvist_cloud.db import make_session_factory, session_scope
 
     with session_scope(make_session_factory(engine)) as db:
         user = db.query(User).one()
         make_subscription(db, user, hours=30)
-    body = client.get("/api/builtin-models").json()
-    # A fresh account is on the default.
-    assert body["selected"] == "deepseek-flash"
-    by_id = {m["id"]: m for m in body["models"]}
-    spec = catalog().model("claude-fable-5-2")
-    assert by_id["claude-fable-5-2"]["hours_left"] == round(30 / spec.coef, 1)
-    assert by_id["claude-fable-5-2"]["coef"] == spec.coef and by_id["claude-fable-5-2"]["locked"] is False
-    assert set(by_id["claude-fable-5-2"]) == {"id", "label", "vendor", "coef", "context_cap", "locked", "hours_left"}
+    by_id = _listed(client)
+    fable, flash = catalog().model("claude-fable-5-2"), catalog().model("deepseek-flash")
+    assert set(by_id["claude-fable-5-2"]) == {"id", "label", "vendor", "vendor_label", "coef", "default", "vision",
+                                              "locked", "lock", "work_seconds_left", "sdk_open", "available"}
+    assert by_id["claude-fable-5-2"]["work_seconds_left"] == 30 * 3600 // fable.coef
+    assert by_id["deepseek-flash"]["work_seconds_left"] == 30 * 3600 // flash.coef
+    assert by_id["claude-fable-5-2"]["vendor_label"] == "Anthropic" and by_id["claude-fable-5-2"]["vision"] is True
+    assert by_id["claude-fable-5-2"]["locked"] is False and by_id["claude-fable-5-2"]["lock"] is None
+    assert [m for m, v in by_id.items() if v["default"]] == ["deepseek-flash"]
+    assert client.get("/api/builtin-models").status_code == 404
 
 
-def test_selecting_locked_unknown_and_valid_models(client_factory, monkeypatch):
+def test_listing_skips_disabled_models_and_never_goes_negative(client_factory, monkeypatch):
     client = _signed_in(client_factory)
+    spec = catalog().model("deepseek-v4-pro")
+    monkeypatch.setitem(catalog().models, spec.id, dataclasses.replace(spec, enabled=False))
+    by_id = _listed(client)
+    assert "deepseek-v4-pro" not in by_id and "deepseek-flash" in by_id
+    assert all(m["work_seconds_left"] >= 0 for m in by_id.values())
+
+
+def test_listing_says_which_models_are_open_to_sdk_keys(client_factory, monkeypatch):
+    client = _signed_in(client_factory)
+    assert not any(m["sdk_open"] for m in _listed(client).values())
+    monkeypatch.setattr(llm_auth, "sdk_models", lambda db, settings: frozenset({"deepseek-flash"}))
+    assert {i for i, m in _listed(client).items() if m["sdk_open"]} == {"deepseek-flash"}
+
+
+def test_a_locked_vendor_is_marked_with_its_lock(client_factory, engine, monkeypatch):
+    client = _signed_in(client_factory)
+    from kvist_cloud.db import make_session_factory, session_scope
+    from kvist_cloud.models import RegionSignal
+
+    with session_scope(make_session_factory(engine)) as db:
+        db.add(RegionSignal(user_id=db.query(User).one().id, kind="ip", country="RU", created_at=utcnow()))
     monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
-    locked = client.post("/api/builtin-model", json={"model_id": "claude-fable-5-2"})
+    by_id = _listed(client)
+    assert by_id["claude-fable-5-2"]["locked"] is True
+    assert by_id["claude-fable-5-2"]["lock"] == {
+        "reason": "region", "vendor_label": "Anthropic", "country": "RU", "country_name": "Russia"}
+    assert by_id["deepseek-flash"]["locked"] is False and by_id["deepseek-flash"]["lock"] is None
+
+
+def test_selecting_locked_unknown_disabled_and_valid_models(client_factory, monkeypatch):
+    client = _signed_in(client_factory)
+    spec = catalog().model("deepseek-v4-pro")
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
+    locked = client.put("/api/model", json={"builtin": "claude-fable-5-2"})
     assert (locked.status_code, locked.json()["error"]["code"]) == (403, "region_locked")
-    unknown = client.post("/api/builtin-model", json={"model_id": "nope"})
-    assert unknown.status_code == 404
-    listed = {m["id"]: m for m in client.get("/api/builtin-models").json()["models"]}
-    assert listed["claude-fable-5-2"]["locked"] is True
-    ok = client.post("/api/builtin-model", json={"model_id": "deepseek-flash"})
-    assert ok.status_code == 200 and ok.json()["provider"] == "kvist" and ok.json()["model"] == "deepseek-flash"
+    assert client.put("/api/model", json={"builtin": "nope"}).status_code == 404
+    monkeypatch.setitem(catalog().models, spec.id, dataclasses.replace(spec, enabled=False))
+    assert client.put("/api/model", json={"builtin": spec.id}).status_code == 404
+    assert client.get("/api/model-key").json()["builtin_default"] is True
+    ok = client.put("/api/model", json={"builtin": "deepseek-flash"})
+    assert ok.status_code == 200 and ok.json()["ok"] is True
+    assert ok.json()["key"]["provider"] == "kvist" and ok.json()["key"]["model"] == "deepseek-flash"
+    assert client.post("/api/builtin-model", json={"model_id": "deepseek-flash"}).status_code in (404, 405)
+
+
+def test_the_summary_describes_the_built_in_model(client_factory, engine):
+    client = _signed_in(client_factory)
+    from kvist_cloud.db import make_session_factory, session_scope
+
+    with session_scope(make_session_factory(engine)) as db:
+        make_subscription(db, db.query(User).one(), hours=30)
+    first = client.get("/api/model-key").json()
+    assert (first["provider"], first["builtin"], first["model_id"], first["set"]) == (
+        "kvist", True, "deepseek-flash", True)
+    assert first["label"] == catalog().model("deepseek-flash").label and first["builtin_default"] is True
+    picked = client.put("/api/model", json={"builtin": "claude-fable-5-2"}).json()["key"]
+    assert (picked["model_id"], picked["builtin"], picked["builtin_default"]) == ("claude-fable-5-2", True, False)
+    assert picked["label"] == "Claude Fable 5.2"
+
+
+def test_picking_even_the_default_model_ends_builtin_default(client_factory):
+    client = _signed_in(client_factory)
+    key = client.put("/api/model", json={"builtin": "deepseek-flash"}).json()["key"]
+    assert key["builtin_default"] is False
+
+
+def test_an_own_key_is_not_a_default_and_has_no_builtin_fields(client_factory, engine):
+    client = _signed_in(client_factory)
+    from kvist_cloud.db import make_session_factory, session_scope
+
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.query(User).one()
+        user.model_provider, user.model_key_enc = "deepseek", client.app.state.vault.encrypt(OWN_KEY)
+    key = client.get("/api/model-key").json()
+    assert (key["builtin"], key["model_id"], key["builtin_default"], key["provider"]) == (False, "", False, "deepseek")
+
+
+def test_connecting_an_own_key_flips_builtin_default(client_factory, monkeypatch):
+    client = _signed_in(client_factory)
+    assert client.get("/api/model-key").json()["builtin_default"] is True
+
+    async def fine(*args, **kwargs):
+        return keys.KeyCheck(True, "") if hasattr(keys, "KeyCheck") else type("R", (), {"ok": True, "code": ""})()
+
+    monkeypatch.setattr(keys, "check_key", fine)
+    saved = client.post("/api/model-key", json={"provider": "deepseek", "key": OWN_KEY}).json()
+    assert saved["ok"] is True and saved["key"]["builtin_default"] is False
+    # Back to a built-in model through the same endpoint, then the saved key through PUT /api/model.
+    assert client.put("/api/model", json={"builtin": "deepseek-flash"}).json()["key"]["provider"] == "kvist"
+
+    async def served(*args, **kwargs):
+        return {"m1"}
+
+    monkeypatch.setattr(keys, "_list_models", served)
+    back = client.put("/api/model", json={"provider": "deepseek", "model": "m1"}).json()
+    assert back["ok"] is True and back["key"]["builtin"] is False and back["key"]["builtin_default"] is False
 
 
 def test_switching_to_a_built_in_model_keeps_the_saved_key(client_factory, engine):
@@ -189,9 +293,15 @@ def test_switching_to_a_built_in_model_keeps_the_saved_key(client_factory, engin
                                         last4="cdef"))
         user.model_provider, user.model_key_enc = "deepseek", user.saved_keys[0].key_enc
     assert client.get("/api/model-key").json()["provider"] == "deepseek"
-    assert client.post("/api/builtin-model", json={"model_id": "deepseek-flash"}).json()["provider"] == "kvist"
+    assert client.put("/api/model", json={"builtin": "deepseek-flash"}).json()["key"]["provider"] == "kvist"
     saved = client.get("/api/model-key").json()["saved"]
     assert [row["provider"] for row in saved] == ["deepseek"]
+
+
+def test_the_own_key_path_of_put_model_still_works(client_factory):
+    client = _signed_in(client_factory)
+    # Without a saved key the old path answers as before, and an empty body is not a built-in switch.
+    assert client.put("/api/model", json={"model": "m1"}).json() == {"ok": False, "code": "model_fixed"}
 
 
 @pytest.mark.parametrize(("public", "extra", "warns"), [
@@ -209,3 +319,39 @@ def test_a_public_server_with_the_private_task_networks_warns(env, caplog, publi
     with caplog.at_level(logging.WARNING, logger="kvist_cloud.config"):
         load_settings({**env, "PUBLIC_URL": public, **extra})
     assert ("KVIST_CLOUD_LLM_TASK_NETWORKS" in caplog.text) is warns
+
+
+def test_the_lock_names_the_country_that_locked_it_not_the_latest_signal(client_factory, engine):
+    from datetime import timedelta
+
+    from kvist_cloud.db import make_session_factory, session_scope
+    from kvist_cloud.models import RegionSignal
+
+    client = _signed_in(client_factory)
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.query(User).one()
+        user.locale = "ru"
+        db.add(RegionSignal(user_id=user.id, kind="payment", country="RU", created_at=utcnow() - timedelta(days=2)))
+        db.add(RegionSignal(user_id=user.id, kind="ip", country="KG", created_at=utcnow()))
+    lock = _listed(client)["claude-fable-5-2"]["lock"]
+    assert (lock["country"], lock["country_name"]) == ("RU", "Россия")
+
+
+def test_the_switch_notice_clears_when_the_person_picks_or_has_seen_it(client_factory, engine, monkeypatch):
+    from kvist_cloud.db import make_session_factory, session_scope
+
+    client = _signed_in(client_factory)
+    assert client.put("/api/model", json={"builtin": "claude-fable-5-2"}).status_code == 200
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
+    summary = client.get("/api/model-key").json()
+    assert summary["model_id"] == "deepseek-flash" and summary["switched_from"]["model_id"] == "claude-fable-5-2"
+    assert client.get("/api/notifications").json()["items"] == []
+    assert "switched_from" not in client.post("/api/model/switch-seen").json()
+    assert "switched_from" not in client.get("/api/model-key").json()
+    with session_scope(make_session_factory(engine)) as db:
+        user = db.query(User).one()
+        user.model_name = "claude-fable-5-2"
+    client.get("/api/model-key")
+    assert "switched_from" in client.get("/api/model-key").json()
+    assert client.put("/api/model", json={"builtin": "deepseek-flash"}).status_code == 200
+    assert "switched_from" not in client.get("/api/model-key").json()

@@ -8,10 +8,14 @@ import { active, setPref } from "../store.js";
 import { THEMES, switchTheme, themeOf } from "../theme.js";
 import { modelName } from "../models.js";
 import { effortDial } from "./effort.js";
+import { openModelDialog } from "./builtin-models.js";
+import { openProjectDialog } from "./project-dialog.js";
+import { openSdkKeys } from "./sdk-keys.js";
 import { openKeyDialog, openRename } from "./settings-dialogs.js";
 
 function keyLabel() {
   const key = account.key;
+  if (key?.builtin) return t("own key");
   if (!key?.set) return `${t("model key")}: ${t("key not set")}`;
   if (key.provider === "chatgpt") return `${t("model key")}: ${key.label}${key.chatgpt_email ? ` · ${key.chatgpt_email}` : ""}`;
   const name = key.provider === "other" ? (key.model ? modelName(key.model) : t("model key")) : key.label;
@@ -23,8 +27,6 @@ export const SETTINGS = [
   {
     section: "account",
     rows: [
-      { id: "key", label: keyLabel, kind: "action", set: () => openKeyDialog(), local: true },
-      { id: "effort", label: "effort", kind: "dial", build: () => effortDial(), local: true },
       { id: "rename", label: "rename", kind: "action", set: () => openRename(active()), local: true, when: () => Boolean(active()?.session) },
       { id: "connections", label: () => [
         account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 18, height: 14, alt: "" }) : null,
@@ -32,6 +34,16 @@ export const SETTINGS = [
         set: () => location.assign("/connections?chat=" + encodeURIComponent(location.pathname.split("/").pop())) },
       { id: "plan", label: "manage plan", kind: "action", set: () => location.assign("/dashboard"), local: true },
       { id: "signout", label: "sign out", kind: "action", set: () => signOut(), local: true },
+    ],
+  },
+  {
+    section: "advanced",
+    rows: [
+      { id: "model", label: () => `${t("model")}: ${account.key?.builtin ? account.key.label : t("own connection")}`, kind: "action", set: () => openModelDialog(), local: true },
+      { id: "key", label: keyLabel, kind: "action", set: () => openKeyDialog(), local: true },
+      { id: "effort", label: "effort", kind: "dial", build: () => effortDial(), local: true },
+      { id: "project", label: "new project", kind: "action", set: () => openProjectDialog(), local: true },
+      { id: "sdk", label: "sdk title", kind: "action", set: () => openSdkKeys(), local: true },
     ],
   },
   {

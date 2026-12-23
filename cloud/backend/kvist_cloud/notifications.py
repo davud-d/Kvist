@@ -16,6 +16,8 @@ from .models import Notification, User
 
 router = APIRouter()
 LIST_LIMIT = 30
+# Kept in this table for want of a better place, shown by the model screen and not by the bell (keys.SWITCHED).
+HIDDEN = "model_switched"
 
 
 def notify(db: Session, user_id: int, kind: str, **params: object) -> None:
@@ -24,12 +26,12 @@ def notify(db: Session, user_id: int, kind: str, **params: object) -> None:
 
 def _unread(db: Session, user_id: int) -> int:
     return int(db.scalar(select(func.count()).select_from(Notification).where(
-        Notification.user_id == user_id, Notification.read_at.is_(None))) or 0)
+        Notification.user_id == user_id, Notification.read_at.is_(None), Notification.kind != HIDDEN)) or 0)
 
 
 @router.get("/api/notifications")
 def list_notifications(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
-    rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
+    rows = db.scalars(select(Notification).where(Notification.user_id == user.id, Notification.kind != HIDDEN)
                       .order_by(Notification.id.desc()).limit(LIST_LIMIT))
     return {
         "unread": _unread(db, user.id),
@@ -40,7 +42,8 @@ def list_notifications(user: User = Depends(current_user), db: Session = Depends
 
 @router.post("/api/notifications/read")
 def mark_read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
-    db.execute(update(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))
+    db.execute(update(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None),
+                                  Notification.kind != HIDDEN)
                .values(read_at=utcnow()))
     db.commit()
     return {"unread": 0}

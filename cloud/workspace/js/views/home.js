@@ -4,10 +4,12 @@ import { mountMentions } from "../mentions.js";
 // home button on the rail, so the screen itself stays quiet: just the field and any notices.
 
 import { pageCommand, pageCommandWithoutTask, startTask } from "../actions.js";
-import { account, accountLoaded, onAccount, projectName } from "../cloud.js";
+import { account, accountLoaded, defaultProject, hintsAllowed, isFirstTask, onAccount, projectName, usableLines } from "../cloud.js";
 import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
+import { isStarterText, reportStep, starterDetail } from "../funnel.js";
 import { mountHints } from "../hints.js";
+import { AFTER_UPLOAD, bracketSpan, STARTERS } from "../starters.js";
 import { arrive } from "../states.js";
 import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { setPref, store, subscribe } from "../store.js";
@@ -23,13 +25,45 @@ const KVIST_PICKS = new Set(["anthropic", "deepseek"]);
 const KVIST_PICKS_LINES = ["model line kvist picks 1", "model line kvist picks 2"];
 // One pick per page load: the line changes between visits, never while the screen redraws.
 const VISIT = Math.floor(Math.random() * 1000);
+const ROLE_KEY = "kvist.role";
+const VISITED_KEY = "kvist.workspace.visited";
 
-/** The home question names the model the task will run on, and a line under it says what that model is for. */
+// No task yet, and the account known: the first path, with its plain question and its starting lines.
+const firstTask = () => isFirstTask(account);
+
+function storedRole() {
+  try {
+    const role = localStorage.getItem(ROLE_KEY);
+    return STARTERS.some((starter) => starter.id === role) ? role : "business";
+  } catch (error) {
+    // Storage blocked: the last occupation is only a convenience.
+    if (error instanceof DOMException) return "business";
+    throw error;
+  }
+}
+
+// The running lines are for people who come back: the first visit gets the plain placeholder.
+function returningVisit() {
+  try {
+    const was = localStorage.getItem(VISITED_KEY) === "1";
+    localStorage.setItem(VISITED_KEY, "1");
+    return was;
+  } catch (error) {
+    if (error instanceof DOMException) return false;
+    throw error;
+  }
+}
+
+/**
+ * One plain question, never naming a model: the person who has not chosen one (the default is Kvist's own pick)
+ * has nothing to read in a name. After the first task, a line under it says what the chosen model is for.
+ */
 function paintQuestion(title, line) {
   const key = account.key;
-  const family = key?.set ? modelFamily(key.model) : null;
-  title.textContent = family ? t("home title for").replace("{name}", family.short) : t("home title");
-  const lines = family ? family.lines : key?.set && !key.model && KVIST_PICKS.has(key.provider) ? KVIST_PICKS_LINES : [];
+  const id = key?.builtin ? key.model_id : key?.model;
+  const family = !firstTask() && key?.set && !key.builtin_default ? modelFamily(id) : null;
+  title.textContent = firstTask() ? t("home title first") : t("home title");
+  const lines = family ? family.lines : !firstTask() && key?.set && !key.model && KVIST_PICKS.has(key.provider) ? KVIST_PICKS_LINES : [];
   const words = lines.length ? t(lines[VISIT % lines.length]) : "";
   line.textContent = words;
   line.hidden = !words;
@@ -38,10 +72,13 @@ function paintQuestion(title, line) {
 // This screen's place among the drafts; a task's is its own id.
 const HOME = "home";
 
-// The project a new task goes to: the person's last choice while it exists, else the newest project.
+// The project a new task goes to: the person's last choice while it exists, else the default one, else the newest.
+// "" when there is none yet: the cloud then puts the task in the default project itself.
 function chosenProject() {
   const ids = account.projects.map((project) => String(project.id));
-  return ids.includes(store.prefs.project) ? store.prefs.project : ids[0] ?? "";
+  if (ids.includes(store.prefs.project)) return store.prefs.project;
+  const fallback = defaultProject();
+  return fallback ? String(fallback.id) : ids[0] ?? "";
 }
 
 function projectMenu(close) {
@@ -58,6 +95,7 @@ function projectMenu(close) {
 export function mountHome(root) {
   const input = h("textarea", { class: "composer-input", rows: "1", spellcheck: "true", placeholder: t("write your task"), "aria-label": t("write your task") });
   mountMentions(input, () => account.commands.manifest?.mentions);
+  const returning = returningVisit();
   const hints = mountHints(input, {
     account: () => ({ tasks: account.tasks, sub: account.sub, createdAt: account.me?.created_at }),
     language: () => lang.current,
@@ -70,7 +108,7 @@ export function mountHome(root) {
   const menus = fieldMenus(input);
   const picks = runPicks(composer, menus);
   foot.append(project, picks.model, h("span", { class: "spacer" }), picks.effort, send);
-  const photos = mountAttachments({ composer, field: input, foot, onChange: () => { send.disabled = !ready(); } });
+  const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => { send.disabled = !ready(); } });
   const ready = () => Boolean(input.value.trim() || photos.images.length);
   // Before the field's own keys, so the hint answers Enter and the arrows while it is open.
   // Only what needs no task: the rest of Kvist's commands act on a task's conversation.
@@ -79,7 +117,8 @@ export function mountHome(root) {
   const notices = h("div", { class: "notices" });
   const title = h("h1", { class: "home-title", id: "home-title" }, t("home title"));
   const line = h("p", { class: "home-line" });
-  const inner = h("div", { class: "home-inner quiet" }, title, line, composer, notices);
+  const starters = h("div", { class: "starters" });
+  const inner = h("div", { class: "home-inner quiet" }, title, line, composer, starters, notices);
   root.append(inner);
   mountNotices(notices);
 
@@ -93,6 +132,41 @@ export function mountHome(root) {
     if (store.mode === "home") queueMicrotask(picks.openModel);
   });
 
+  let role = storedRole();
+  // The starting line the field began from, until the person sends or clears it: told to the funnel with the first task.
+  let started = null;
+  const useLine = (text, { photo, files }, index) => {
+    started = { detail: starterDetail(role, index), text };
+    write(text);
+    const [from, to] = bracketSpan(text);
+    input.focus();
+    input.setSelectionRange(from, to);
+    if (photo) photos.choosePhotos();
+    else if (files) photos.chooseFiles();
+  };
+  // Occupations in one row of words, three lines of text under them, and the strongest fourth for those with a file.
+  function paintStarters() {
+    const show = firstTask() && !input.value.trim();
+    starters.hidden = !show;
+    if (!show) return;
+    const language = lang.current;
+    const chosen = STARTERS.find((starter) => starter.id === role);
+    const all = [...chosen.lines, { ...AFTER_UPLOAD[role], files: true }];
+    const lines = usableLines(all, account.key, account.models);
+    fill(starters,
+      h("div", { class: "roles", role: "tablist" }, STARTERS.map((starter) => h("button", { class: `role${starter.id === role ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(starter.id === role), onclick: () => {
+        role = starter.id;
+        try {
+          localStorage.setItem(ROLE_KEY, role);
+        } catch (error) {
+          if (!(error instanceof DOMException)) throw error;
+        }
+        paintStarters();
+      } }, starter.label[language]))),
+      h("p", { class: "dim starters-title" }, t("try this")),
+      lines.map((entry) => h("button", { class: "starter", type: "button", onclick: () => useLine(entry[language], entry, all.indexOf(entry)) }, h("span", {}, entry[language]), icon("chev", 14))));
+  }
+
   let waiting = false;
   const submit = async () => {
     // Pressed again while the account is loading: the first press sends, once it has.
@@ -104,15 +178,26 @@ export function mountHome(root) {
     const images = photos.images;
     if (!text && !images.length) return;
     // A command about the account does not start a task.
-    if (!images.length && await pageCommand(text)) {
+    if (!images.length && !photos.hasFiles && await pageCommand(text)) {
       write("");
       return;
     }
+    const project = chosenProject();
+    send.disabled = true;
+    const files = await photos.upload(project || "default");
+    send.disabled = !ready();
+    // A file that did not arrive stays where it was put, with the words, and the reason is said.
+    if (files === null) return;
     write("");
     photos.set([]);
-    // The words and the photos come back if the task could not start (no key, no hours, no project).
-    const sent = await startTask(chosenProject(), imageGoal(text, images));
-    if (sent) return;
+    // The words and the photos come back if the task could not start (no key, no hours).
+    const first = firstTask();
+    const sent = await startTask(project, imageGoal(text, images), files);
+    if (sent) {
+      if (first && started && isStarterText(text, started.text)) reportStep("starter_used", started.detail);
+      started = null;
+      return;
+    }
     photos.set([...images, ...photos.images]);
     write(joinDrafts(text, input.value));
   };
@@ -126,11 +211,13 @@ export function mountHome(root) {
     input.value = text;
     keepDraft(HOME, text);
     fit();
+    paintStarters();
   }
   write(readDraft(HOME));
   input.addEventListener("input", () => {
     keepDraft(HOME, input.value);
     fit();
+    paintStarters();
   });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -148,7 +235,14 @@ export function mountHome(root) {
       input.placeholder = t("write your task");
       return;
     }
-    hints.start();
+    if (hintsAllowed(account, returning)) hints.start();
+    else {
+      hints.stop();
+      input.placeholder = t("write your task");
+    }
+    paintStarters();
+    // One project is no choice to make: the picker comes with the second.
+    project.hidden = account.projects.length < 2;
     const workspace = chosenProject();
     fill(project, icon("folder", 16), h("span", {}, workspace ? projectName(workspace, account.projects, t("no project")) : t("pick project")), icon("chev", 14));
     paintQuestion(title, line);

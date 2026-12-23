@@ -1,7 +1,7 @@
 // The hours: what is left of the plan, what this task has used, and where they went.
 // Hours run only while the agent works (cloud/docs/ARCHITECTURE.md, "Hours ledger rules").
 
-import { account, duration, share } from "../cloud.js";
+import { account, duration, share, workedFor, workSeconds, workLeft, workTime } from "../cloud.js";
 import { fill, h, meterTrack } from "../dom.js";
 import { lang, t } from "../i18n.js";
 
@@ -37,13 +37,13 @@ export const hours = {
     fill(
       el,
       h("h3", { class: "sheet-heading" }, t("agent hours left")),
-      h("div", { class: "hours-big" }, duration(sub.balance_seconds)),
+      h("div", { class: "hours-big" }, workTime(workLeft(sub))),
       meterTrack(share(sub.balance_seconds, sub.plan_seconds), { big: true, warnBelow: 0.2 }),
       h("dl", { class: "spec" },
-        h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("in the plan")), h("dd", { class: "kv-value" }, duration(sub.plan_seconds))),
+        h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("in the plan")), h("dd", { class: "kv-value" }, duration(workSeconds(sub.plan_seconds, sub)))),
         h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("period ends")), h("dd", { class: "kv-value" }, when(sub.period_end).split(",")[0])),
-        sub.purchased_seconds > 0 ? h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("purchased")), h("dd", { class: "kv-value" }, duration(sub.purchased_seconds))) : null,
-        agent?.cloud ? h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("this task")), h("dd", { class: "kv-value" }, duration(agent.cloud.used_seconds))) : null),
+        sub.purchased_seconds > 0 ? h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("purchased")), h("dd", { class: "kv-value" }, duration(workSeconds(sub.purchased_seconds, sub)))) : null,
+        agent?.cloud ? h("div", { class: "kv" }, h("dt", { class: "kv-key" }, t("this task")), h("dd", { class: "kv-value" }, workedFor(agent.cloud.used_seconds, sub))) : null),
       h("p", { class: "dim" }, t("hours run note")),
       h("a", { class: "btn", href: "/dashboard" }, h("span", {}, t("manage plan"))),
       h("h3", { class: "sheet-heading" }, t("history")),

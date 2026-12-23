@@ -1,9 +1,11 @@
-// Pictures attached to the next message: picked with "+", pasted or dropped on the field. They show as thumbnails inside
+// Pictures, files and whole folders attached to the next message: picked with "+", pasted (pictures) or dropped on the page.
+// Pictures travel inside the message; files and folders go to the project first, one by one (upload.js), and the message names them. They show as thumbnails inside
 // the field, with a cross, never as "[Image #N]" text, and travel in the `kvist-image-goal` envelope (docs/vision.md) the
 // other interfaces use. The phone page does the same (cloud/mobile/js/attachments.js).
 
 import { fill, h, icon } from "../dom.js";
-import { t } from "../i18n.js";
+import { counted, t } from "../i18n.js";
+import { DOCUMENT_ACCEPT, entriesFromDrop, entriesFromInput, LIMITS, MiB, planUpload, refusedLine, uploadAll } from "../upload.js";
 import { toast } from "./toast.js";
 
 export const MAX_IMAGES = 8;
@@ -115,13 +117,13 @@ const fields = new Set();
 let depth = 0;
 
 function showDrop(on) {
-  document.body.dataset.drop = t("drop photos");
+  document.body.dataset.drop = t("drop files");
   document.body.classList.toggle("dropping", on);
 }
 
 /** A photo dragged from another window may be let go anywhere on the page, as in the chat apps people know. */
-function catchDrops(composer, add) {
-  fields.add({ composer, add });
+function catchDrops(composer, drop) {
+  fields.add({ composer, drop });
   if (fields.size > 1) return;
   document.addEventListener("dragenter", (event) => {
     if (!hasFiles(event)) return;
@@ -142,36 +144,53 @@ function catchDrops(composer, add) {
     depth = 0;
     showDrop(false);
     const shown = [...fields].find((target) => target.composer.isConnected && target.composer.offsetParent !== null);
-    shown?.add(event.dataTransfer.files);
+    shown?.drop(event.dataTransfer);
   });
 }
 
+const isFolderDrop = (dataTransfer) => [...(dataTransfer.items ?? [])].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
+
 /** The tray goes inside `composer` above the field, "+" at the start of `foot`; `field` takes pastes, the whole page drops. */
-export function mountAttachments({ composer, field, foot, onChange }) {
+export function mountAttachments({ composer, field, foot, menus, onChange }) {
   let images = [];
+  // What goes to the project before the message: [{name, entries, folder}], one chip each.
+  let docs = [];
   const tray = h("div", { class: "attach-tray", hidden: true });
-  const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
-  const plus = h("button", { class: "btn flat attach-btn", type: "button", title: t("attach photos"), "aria-label": t("attach photos") }, icon("plus", 18));
+  const status = h("p", { class: "dim attach-status", hidden: true });
+  const picker = h("input", { type: "file", accept: `image/*,${DOCUMENT_ACCEPT}`, multiple: true, hidden: true });
+  const folderPicker = h("input", { type: "file", webkitdirectory: true, hidden: true });
+  const plus = h("button", { class: "btn flat attach-btn", type: "button", title: t("attach files"), "aria-label": t("attach files"), "aria-haspopup": "menu" }, icon("plus", 18));
   composer.prepend(tray);
-  composer.append(picker);
+  composer.append(picker, folderPicker);
   foot.prepend(plus);
 
-  function set(next) {
-    images = next;
-    tray.hidden = images.length === 0;
+  const count = () => docs.reduce((sum, doc) => sum + doc.entries.length, 0);
+
+  function paint() {
+    tray.hidden = images.length === 0 && docs.length === 0;
     fill(tray, ...images.map((item) => h("div", { class: "thumb" },
       h("img", { src: item.data_url, alt: "" }),
-      h("button", { class: "thumb-remove", type: "button", title: t("remove photo"), "aria-label": t("remove photo"), onclick: () => set(images.filter((i) => i !== item)) }, icon("close", 12)))));
+      h("button", { class: "thumb-remove", type: "button", title: t("remove photo"), "aria-label": t("remove photo"), onclick: () => set(images.filter((i) => i !== item)) }, icon("close", 12)))),
+    ...docs.map((doc) => h("div", { class: "thumb doc" },
+      icon(doc.folder ? "folder" : "file", 18),
+      h("span", { class: "doc-name", title: doc.name }, doc.name),
+      doc.folder ? h("span", { class: "dim" }, counted(doc.entries.length, ["файл", "файла", "файлов"], ["file", "files"])) : null,
+      h("button", { class: "thumb-remove", type: "button", title: t("remove file"), "aria-label": t("remove file"), onclick: () => { docs = docs.filter((d) => d !== doc); paint(); onChange(); } }, icon("close", 12)))),
+    status);
     onChange();
   }
 
-  async function add(files) {
-    const chosen = [...files].filter((f) => f.type.startsWith("image/"));
-    if (!chosen.length) return;
-    if (images.length + chosen.length > MAX_IMAGES) return toast(t("images max").replace("{n}", MAX_IMAGES), "error");
+  function set(next) {
+    images = next;
+    paint();
+  }
+
+  async function addPhotos(files) {
+    if (!files.length) return;
+    if (images.length + files.length > MAX_IMAGES) return toast(t("images max").replace("{n}", MAX_IMAGES), "error");
     let shrunk;
     try {
-      shrunk = await Promise.all(chosen.map(shrink));
+      shrunk = await Promise.all(files.map(shrink));
     } catch {
       return toast(t("image unreadable"), "error");
     }
@@ -182,23 +201,91 @@ export function mountAttachments({ composer, field, foot, onChange }) {
     return undefined;
   }
 
-  plus.addEventListener("click", () => picker.click());
-  picker.addEventListener("change", () => {
-    add(picker.files);
-    picker.value = "";
-  });
+  // A folder is one chip, whatever it holds; a file picked alone is a chip of its own.
+  function addDocuments(entries) {
+    if (!entries.length) return;
+    const plan = planUpload(entries, count());
+    if (plan.wrongType) toast(t("upload skipped type").replace("{n}", plan.wrongType), "error");
+    if (plan.tooBig) toast(t("upload skipped big").replace("{n}", plan.tooBig).replace("{mb}", LIMITS.fileBytes / MiB), "error");
+    if (plan.tooMany) toast(t("upload too many").replace("{n}", LIMITS.perMessage), "error");
+    const groups = new Map();
+    for (const entry of plan.ok) {
+      const folder = entry.path.includes("/");
+      const key = folder ? entry.path.split("/")[0] : entry.path;
+      groups.set(key, { name: key, folder, entries: [...(groups.get(key)?.entries ?? []), entry] });
+    }
+    docs = [...docs, ...groups.values()];
+    paint();
+    field.focus();
+  }
+
+  /** Everything picked or dropped: loose pictures are photos for the model to see, the rest goes to the project. */
+  async function addEntries(entries) {
+    const loose = entries.filter((entry) => !entry.path.includes("/") && entry.file.type.startsWith("image/"));
+    await addPhotos(loose.map((entry) => entry.file));
+    addDocuments(entries.filter((entry) => !loose.includes(entry)));
+  }
+
+  plus.addEventListener("click", () => menus.toggle(plus, () => {
+    const pick = (input) => () => {
+      menus.close();
+      input.click();
+    };
+    const built = h("div", { class: "menu", role: "menu" },
+      h("button", { class: "menu-item", type: "button", role: "menuitem", onclick: pick(picker) }, icon("file", 16), h("span", {}, t("attach files item"))),
+      h("button", { class: "menu-item", type: "button", role: "menuitem", onclick: pick(folderPicker) }, icon("folder", 16), h("span", {}, t("attach folder item"))));
+    composer.append(built);
+    return built;
+  }));
+  for (const input of [picker, folderPicker]) {
+    input.addEventListener("change", () => {
+      addEntries(entriesFromInput(input.files));
+      input.value = "";
+    });
+  }
   field.addEventListener("paste", (event) => {
     const files = [...(event.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile());
     if (!files.length) return;
     event.preventDefault();
-    add(files);
+    addPhotos(files);
   });
-  catchDrops(composer, add);
+  catchDrops(composer, async (dataTransfer) => {
+    // A folder can only be read while the drop is being handled; files are read from the same list.
+    addEntries(isFolderDrop(dataTransfer) ? await entriesFromDrop(dataTransfer) : entriesFromInput(dataTransfer.files));
+  });
+
+  /** Opens the picker for a starter line that works from a picture or from the person's own file. */
+  const choosePhotos = () => picker.click();
+
+  /** The files to the project, with progress; the paths they have there, or null when they could not all go. */
+  async function upload(project) {
+    if (!docs.length) return [];
+    const entries = docs.flatMap((doc) => doc.entries);
+    status.hidden = false;
+    const say = (done) => { status.textContent = t("upload progress").replace("{done}", done).replace("{n}", entries.length); };
+    say(0);
+    const result = await uploadAll(project, entries, { onStep: say });
+    status.hidden = true;
+    if (result.stopped) {
+      toast(t(result.stopped), "error");
+      return null;
+    }
+    if (result.refused.length) toast(refusedLine(result.refused), "error");
+    docs = [];
+    paint();
+    return result.paths;
+  }
 
   return {
     get images() {
       return images;
     },
+    get hasFiles() {
+      return docs.length > 0;
+    },
     set,
+    choosePhotos,
+    chooseFiles: choosePhotos,
+    upload,
   };
 }

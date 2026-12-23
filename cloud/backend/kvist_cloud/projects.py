@@ -62,6 +62,7 @@ def project_view(db: Session, project: Project) -> dict[str, object]:
         "name": project.name,
         "folder": project.folder,
         "repo_url": project.repo_url,
+        "default": project.is_default,
         "tasks": count,
         "created_at": project.created_at.isoformat(),
     }
@@ -71,6 +72,29 @@ def owned_project(db: Session, user: User, project_id: int) -> Project:
     project = db.get(Project, project_id)
     if project is None or project.user_id != user.id:
         raise not_found("project")
+    return project
+
+
+DEFAULT_NAMES = {"ru": "Мои файлы", "en": "My files"}
+
+
+def default_project(db: Session, user: User) -> Project:
+    """The person's everyday project, made the first time anything needs it. Named once, in the language they
+    have then; a later change of language does not rename a folder that already holds their files."""
+    found = db.scalar(select(Project).where(Project.user_id == user.id, Project.is_default.is_(True)))
+    if found is not None:
+        return found
+    base = DEFAULT_NAMES.get(user.locale, DEFAULT_NAMES["en"])
+    taken = set(db.scalars(select(Project.folder_key).where(Project.user_id == user.id)))
+    name, number = base, 1
+    # The person may already have a project of that name: theirs stays theirs, the default takes the next free one.
+    while folder_of(name).casefold() in taken:
+        number += 1
+        name = f"{base} {number}"
+    project = Project(user_id=user.id, name=name, folder=folder_of(name), folder_key=folder_of(name).casefold(),
+                      is_default=True)
+    db.add(project)
+    db.flush()
     return project
 
 

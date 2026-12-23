@@ -138,16 +138,16 @@ function taskEvent(task) {
 }
 
 /** Another message in the conversation: the cloud starts the agent again if it had stopped, or queues it if it is busy. */
-async function sendMessage(id, taskId, text) {
-  const task = await api(`/api/tasks/${taskId}/messages`, { method: "POST", body: { text } });
+async function sendMessage(id, taskId, text, files) {
+  const task = await api(`/api/tasks/${taskId}/messages`, { method: "POST", body: files.length ? { text, files } : { text } });
   emit(id, taskEvent(task));
   refreshHours();
 }
 
-async function startTask(id, text) {
+async function startTask(id, text, files) {
   const entry = agents.get(id);
-  // `workspace` is the project's id; "" is a task outside any project (only the older tasks are).
-  const body = { goal: text, project_id: entry.workspace ? Number(entry.workspace) : null };
+  // `workspace` is the project's id; "" is no project picked: the cloud puts the task in the default one.
+  const body = { goal: text, project_id: entry.workspace ? Number(entry.workspace) : null, ...(files.length ? { files } : {}) };
   const task = await api("/api/tasks", { method: "POST", body });
   entry.taskId = task.id;
   seen.set(task.id, 0);
@@ -168,7 +168,10 @@ function answerRequest(taskId, message) {
 export async function sendToAgent(id, message) {
   const entry = agents.get(id);
   if (!entry) return;
-  if (message.type === "goal") return entry.taskId ? sendMessage(id, entry.taskId, message.text) : startTask(id, message.text);
+  if (message.type === "goal") {
+    const files = message.files ?? [];
+    return entry.taskId ? sendMessage(id, entry.taskId, message.text, files) : startTask(id, message.text, files);
+  }
   if (!entry.taskId) return undefined;
   if (message.request_id) return answerRequest(entry.taskId, message);
   if (message.type === "pause") return api(`/api/tasks/${entry.taskId}/pause`, { method: "POST" });

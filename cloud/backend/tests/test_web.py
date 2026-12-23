@@ -35,7 +35,7 @@ def test_app_screens_need_a_session(client_factory, dist):
     assert client.get("/dashboard", follow_redirects=False).headers["location"] == "/"
     dev_login(client)
     assert "app.en" in client.get("/tasks/12").text
-    assert client.get("/", follow_redirects=False).headers["location"] == "/dashboard"
+    assert client.get("/", follow_redirects=False).headers["location"] == "/workspace/"
     assert "pricing.en" in client.get("/pricing").text
 
 

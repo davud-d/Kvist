@@ -135,12 +135,14 @@ FIELDS = [
     *[("POST", "/api/model-key", {"provider": "deepseek", "key": "test-key-12345678"}, k)
       for k in ("provider", "key", "base_url", "model", "headers", "stream")],
     ("PUT", "/api/effort", {"level": "medium"}, "level"),
-    ("POST", "/api/builtin-model", {"model_id": "deepseek-flash"}, "model_id"),
+    ("PUT", "/api/model", {"builtin": "deepseek-flash"}, "builtin"),
     ("PUT", "/api/model", {"model": "m1"}, "model"),
     ("PUT", "/api/model", {"model": "m1"}, "provider"),
     ("PATCH", "/api/tasks/1", {"title": "safe"}, "title"),
-    *[("POST", "/api/tasks", {"goal": "safe"}, k) for k in ("goal", "repo_url", "project_id")],
-    ("POST", "/api/tasks/1/messages", {"text": "safe"}, "text"),
+    *[("POST", "/api/tasks", {"goal": "safe"}, k) for k in ("goal", "repo_url", "project_id", "files")],
+    *[("POST", "/api/tasks/1/messages", {"text": "safe"}, k) for k in ("text", "files")],
+    ("POST", "/api/tasks/1/estimate", {}, "bucket"),
+    *[("POST", "/api/funnel/step", {"step": "starter_used", "detail": "accounting.2"}, k) for k in ("step", "detail")],
     ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "slides"),
     ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "paths"),
     *[("POST", "/api/tasks/1/commands", {"name": "memory"}, k) for k in ("name", "args")],
@@ -154,7 +156,7 @@ FIELDS = [
     *[("POST", "/api/admin/users/1/searches", {"searches": 5, "note": "gift"}, k) for k in ("searches", "note")],
     ("POST", "/api/admin/users/1/admin", {"value": True}, "value"),
     *[("POST", "/api/admin/users/1/ban", {"days": 1, "reason": "abuse"}, k) for k in ("permanent", "days", "reason")],
-    *[("POST", "/api/billing/checkout", {"plan": "trial"}, k) for k in ("plan", "method")],
+    *[("POST", "/api/billing/checkout", {"plan": "trial"}, k) for k in ("plan", "method", "next")],
     *[("POST", "/api/wallet/checkout", {"plan": "start", "wallet": "google_pay"}, k) for k in ("plan", "wallet")],
     *[("POST", "/api/wallet/pay", {"checkout": "0" * 48, "wallet": "google_pay", "token": "{}"}, k)
       for k in ("checkout", "wallet", "token")],
@@ -184,6 +186,10 @@ REFUSED = [
     ("POST", "/api/finik/checkout", {}, "plan", "trial"),
     ("POST", "/api/finik/checkout", {"plan": "start"}, "mobile", "maybe"),
     *[("POST", "/api/sdk-keys", {}, "name", v) for v in ("", "x" * 61)],
+    *[("POST", "/api/tasks", {"goal": "safe"}, "files", v) for v in ("a.txt", ["a"] * 51)],
+    ("POST", "/api/tasks/1/estimate", {}, "bucket", "nope"),
+    *[("POST", "/api/funnel/step", {"step": "starter_used"}, "detail", v) for v in ("nobody.1", "my own words")],
+    ("POST", "/api/billing/checkout", {"plan": "trial"}, "next", "/" + "x" * 300),
 ]
 
 

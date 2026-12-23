@@ -4,7 +4,7 @@ import { api, openStream } from "../api.js";
 import { h, modal, replace, skeleton } from "../dom.js";
 import { apply, initialFeed, isEmpty } from "../events.js";
 import { exportButton } from "../exporter.js";
-import { hoursMinutes } from "../format.js";
+import { hoursMinutes, workSeconds } from "../format.js";
 import { t } from "../i18n.js";
 import { diff, groupNode, markdown } from "../render.js";
 import { errorBox, liveRegion, taskPill } from "../ui.js";
@@ -45,6 +45,8 @@ export async function taskScreen(root, { params, navigate }) {
   replace(root, skeleton(5));
   let task = await api(`/api/tasks/${id}`);
   const feed = initialFeed();
+  // Time on this screen is work time on the account's model, like everywhere else; an older server sends no coef.
+  const coef = (await api("/api/billing/subscription").catch(() => null))?.coef;
   let synced = { at: Date.now(), used: task.used_seconds };
 
   const announce = liveRegion();
@@ -82,8 +84,8 @@ export async function taskScreen(root, { params, navigate }) {
   const drawMeter = () => {
     const running = task.status === "running";
     replace(meter,
-      h("span", {}, `${t("task.thisTask")}: `, h("b", {}, hoursMinutes(shownSeconds(), t))),
-      h("span", {}, `${t("task.left")}: `, h("b", {}, hoursMinutes(task.balance_seconds, t))),
+      h("span", {}, `${t("task.thisTask")}: `, h("b", {}, hoursMinutes(workSeconds(shownSeconds(), coef), t))),
+      h("span", {}, `${t("task.left")}: `, h("b", {}, hoursMinutes(workSeconds(task.balance_seconds, coef), t))),
       h(`span${running ? ".ticking" : ""}`, {}, running ? t("task.meterRunning") : t("task.meterStopped")));
   };
 

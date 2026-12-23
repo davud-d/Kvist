@@ -4,24 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from pydantic import Field
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 from sqlalchemy.orm import Session
 
 from . import images, ledger
 from .auth import ban_active, current_user, session_value, user_from_cookie
+from .config import Settings
 from .db import get_db, lock_account, session_scope, utcnow
 from .errors import ApiError, not_found
 from .events import PIECES
 from .funnel import record_step
 from .keys import BUILTIN_PROVIDER, ensure_default, has_model_access
-from .models import Machine, MachineStatus, Task, TaskEvent, TaskStatus, User
+from .models import Machine, MachineStatus, Project, Task, TaskEvent, TaskStatus, User
 from .secrets import redact_obj
 from .validation import InputModel, Offset, RowId
 
@@ -49,10 +51,22 @@ MANIFEST_KEPT = ("slash_commands", "plugin_commands")
 # Reasons the runner gives for stopping a task that can be continued later.
 PAUSE_REASONS = frozenset(
     {"hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted",
-     "machine_sleeping", "machine_suspended", "core_updated", "region_locked", "task_frozen"}
+     "machine_sleeping", "machine_suspended", "core_updated", "region_locked", "task_frozen",
+     "no_model_for_remote"}
 )
 # The core's own words when the model's provider answered with a client error (400-499) again and again.
 MODEL_REFUSED = re.compile(r"Failed to get model response: Error code: 4\d\d")
+
+
+@event.listens_for(Task.status, "set")
+def _stamp_pause(task: Task, value: str, old: object, _initiator: object) -> None:
+    """The moment a task is paused, whoever pauses it (events, limits, abuse, the gateway): `resume_after_payment`
+    resumes only what waited less than a day. Set here, not at each call site, so no path can forget it."""
+    if value == TaskStatus.PAUSED:
+        if old != TaskStatus.PAUSED:  # a task already paused keeps the time it was paused at
+            task.paused_at = utcnow()
+    elif task.paused_at is not None:
+        task.paused_at = None
 
 
 def _finish(task: Task, status: str, reason: str = "") -> None:
@@ -178,6 +192,10 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
         "repo_url": task.repo_url,
         "status": task.status,
         "reason": task.status_reason,
+        "files_made": task.files_made,
+        # When the task last stopped to wait for the person: a window that opens once per pause keys on it.
+        "paused_at": task.paused_at.isoformat() if task.paused_at else None,
+        "human_estimate": task.human_estimate,
         "outcome": task.outcome,
         "final_message": task.final_message,
         "used_seconds": used,
@@ -254,6 +272,8 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
         task.next_seq += 1
         db.add(TaskEvent(task_id=task.id, seq=seq, type=kind[:40], payload=event, created_at=at))
     apply_event(task, event)
+    if kind in ("final", "turn_end"):
+        task.files_made = count_files_made(db, task.id)
     db.flush()
     app.state.hub.publish(task.id, event_message(seq, event, at))
     if task.status != before and task.status in TaskStatus.FINISHED:
@@ -291,12 +311,42 @@ class TaskIn(InputModel):
     goal: str = Field(min_length=1, max_length=images.MAX_MESSAGE_CHARS)
     # A task belongs to a project (a folder on the machine). Without one it gets a folder of its own, as it
     # did before projects: the older screens still start tasks that way.
-    project_id: int | None = None
+    # The id, or "default" for the person's everyday folder; none means the same.
+    project_id: int | Literal["default"] | None = None
     repo_url: str = Field(default="", max_length=500)
+    # Paths the person uploaded into the task's project (uploads.py); the message names them as data.
+    files: list[str] = Field(default_factory=list, max_length=50)
 
 
 class MessageIn(InputModel):
     text: str = Field(min_length=1, max_length=images.MAX_MESSAGE_CHARS)
+    files: list[str] = Field(default_factory=list, max_length=50)
+
+
+def _append_to_words(text: str, extra: str) -> str:
+    """`extra` after the person's words; a message with photos is an envelope, so it goes into the envelope's text."""
+    envelope = images.envelope_of(text)
+    if envelope is None:
+        return f"{text}\n\n{extra}"
+    envelope["text"] = f"{envelope.get('text', '')}\n\n{extra}"
+    return json.dumps(envelope, separators=(",", ":"))
+
+
+def prepare_with_files(
+    db: Session, user: User, project: Project | None, text: str, files: list[str]
+) -> images.Prepared:
+    """The message for a person who attached uploads. Kvist gets the server's note naming them as data; the person's
+    own bubble, the history and the title get their words and a plain list of names (never the note, never a path)."""
+    if not files:
+        return prepare_text(text)
+    if project is None:
+        raise ApiError(400, "bad_files", "This task has no folder for files. / У этой задачи нет папки для файлов.")
+    from . import uploads
+
+    note = uploads.files_note(db, user, project, files, user.locale)
+    sent = prepare_text(_append_to_words(text, note))
+    shown = prepare_text(_append_to_words(text, uploads.files_line(files, user.locale)))
+    return images.Prepared(sent.forward, shown.stored, shown.shown, shown.count)
 
 
 class CommandIn(InputModel):
@@ -333,7 +383,7 @@ def repo_problem(url: str, allow_local: bool) -> str:
     return "bad_repo"
 
 
-def can_run(db: Session, user: User) -> None:
+def can_run(db: Session, user: User, settings: Settings | None = None) -> None:
     """Raise the reason a task cannot start now, in words the person can act on."""
     if ledger.current_subscription(db, user.id) is None:
         raise ApiError(402, "no_subscription", "Start the trial first. / Сначала начните пробный период.")
@@ -355,6 +405,16 @@ def can_run(db: Session, user: User) -> None:
     if machine is not None and machine.suspended:
         raise ApiError(409, "machine_suspended", "The machine is stopped by the administrator. "
                        "/ Машина остановлена администратором.")
+    if settings is None:
+        return
+    from .machines import remote_builtin_refusal
+
+    reason = remote_builtin_refusal(db, settings, user)
+    if reason == "no_model_for_remote":
+        raise ApiError(400, reason, "This model does not run on your own machine; pick another. "
+                       "/ Эта модель не работает на вашей машине, выберите другую.")
+    if reason:
+        raise ApiError(402, reason, "The hours you bought are used up. / Купленные часы закончились.")
 
 
 def _machine_for_task(app: FastAPI, db: Session, user: User) -> Machine:
@@ -390,15 +450,20 @@ async def create_task(
     # First of all and cheapest: a photo that is not one is refused before a machine is woken for it.
     prepared = prepare_text(payload.goal.strip())
     lock_account(db, user.id)
-    can_run(db, user)
-    project = None
-    if payload.project_id is not None:
-        from .projects import owned_project
+    can_run(db, user, app.state.settings)
+    from .projects import default_project, owned_project
 
-        project = owned_project(db, user, payload.project_id)
-        repo_url = project.repo_url
-    else:
+    if payload.project_id is None and payload.repo_url.strip():
+        project = None  # a task that clones its own repository keeps a folder of its own
         repo_url = payload.repo_url.strip()
+    else:
+        if payload.project_id is None or payload.project_id == "default":
+            project = default_project(db, user)
+        else:
+            project = owned_project(db, user, payload.project_id)
+        repo_url = project.repo_url
+    if payload.files:
+        prepared = prepare_with_files(db, user, project, payload.goal.strip(), payload.files)
     if repo_problem(repo_url, app.state.settings.allow_local_endpoints):
         raise ApiError(400, "bad_repo", "That is not a repository link. / Это не ссылка на репозиторий.")
     machine = _machine_for_task(app, db, user)
@@ -409,7 +474,7 @@ async def create_task(
         machine_id=machine.id,
         # What names the task: the words; with photos only, a word for the photos.
         goal=prepared.shown or "Photo",
-        start_envelope=prepared.forward if prepared.count else "",
+        start_envelope=prepared.forward if prepared.count or payload.files else "",
         repo_url=repo_url,
         project_id=project.id if project is not None else None,
     )
@@ -485,11 +550,8 @@ def get_events(
     return {"events": events, "more": len(rows) == HISTORY_PAGE}
 
 
-@router.get("/api/tasks/{task_id}/changes")
-def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
-    """Files the task changed, from the writes' own diffs, in the order they were first touched."""
-    owned_task(db, user, task_id)
-    files: dict[str, dict] = {}
+def _file_writes(db: Session, task_id: int):
+    """The task's successful writes (those with a diff), in order."""
     rows = db.scalars(
         select(TaskEvent)
         .where(TaskEvent.task_id == task_id, TaskEvent.type == "action_result")
@@ -497,13 +559,50 @@ def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session 
     )
     for row in rows:
         event = row.payload
-        path = event.get("path")
-        if not path or not event.get("ok") or not event.get("patch"):
-            continue
+        if event.get("path") and event.get("ok") and event.get("patch"):
+            yield event
+
+
+def count_files_made(db: Session, task_id: int) -> int:
+    """How many different files the task has written so far: the same number the changes list shows."""
+    return len({event["path"] for event in _file_writes(db, task_id)})
+
+
+# What a person's own guess of the time a task would have cost them is worth, as a lower bound (spec 2.3): "under
+# 10 minutes" counts 5, "about an hour" 45 minutes, "half a day or more" 3 hours; "not sure" counts nothing.
+ESTIMATE_SECONDS = {"10m": 300, "1h": 2700, "4h": 10800, "unknown": 0}
+
+
+class EstimateIn(InputModel):
+    bucket: Literal["10m", "1h", "4h", "unknown"]
+
+
+@router.post("/api/tasks/{task_id}/estimate")
+def estimate_task(
+    task_id: RowId, payload: EstimateIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    task = owned_task(db, user, task_id)
+    task.human_estimate = payload.bucket
+    db.commit()
+    return task_payload(db, task)
+
+
+def estimated_saved_seconds(db: Session, user_id: int) -> int:
+    rows = db.scalars(select(Task.human_estimate).where(Task.user_id == user_id, Task.human_estimate != ""))
+    return sum(ESTIMATE_SECONDS.get(bucket, 0) for bucket in rows)
+
+
+@router.get("/api/tasks/{task_id}/changes")
+def get_changes(task_id: RowId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    """Files the task changed, from the writes' own diffs, in the order they were first touched."""
+    owned_task(db, user, task_id)
+    files: dict[str, dict] = {}
+    for write in _file_writes(db, task_id):
+        path = write["path"]
         entry = files.setdefault(path, {"path": path, "lines_added": 0, "lines_removed": 0, "patches": []})
-        entry["lines_added"] += int(event.get("lines_added") or 0)
-        entry["lines_removed"] += int(event.get("lines_removed") or 0)
-        entry["patches"].append(event["patch"])
+        entry["lines_added"] += int(write.get("lines_added") or 0)
+        entry["lines_removed"] += int(write.get("lines_removed") or 0)
+        entry["patches"].append(write["patch"])
     return list(files.values())
 
 
@@ -607,7 +706,8 @@ async def post_message(
     text = payload.text.strip()
     if not text:
         raise ApiError(400, "empty", "Write something first. / Сначала напишите что-нибудь.")
-    return await deliver(request.app, db, user, task, prepare_text(text))
+    project = db.get(Project, task.project_id) if task.project_id is not None else None
+    return await deliver(request.app, db, user, task, prepare_with_files(db, user, project, text, payload.files))
 
 
 @router.post("/api/tasks/{task_id}/commands")
@@ -661,7 +761,7 @@ async def deliver(
     app: FastAPI, db: Session, user: User, task: Task, prepared: images.Prepared, command: bool = False
 ) -> dict[str, object]:
     """Gives the running Kvist the message (or command), or starts it again in the conversation to take it."""
-    can_run(db, user)
+    can_run(db, user, app.state.settings)
     # While older ones wait, a new one waits behind them.
     if task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) or (
         task.held_messages and task.status == TaskStatus.RUNNING

@@ -1,6 +1,8 @@
 // The pricing page, rendered at build time per locale. No script: the button is a link, so the
 // page works the moment its HTML arrives, also on a slow phone with JavaScript blocked.
 
+import { previewWorkMinutes, workHours } from "./work.mjs";
+
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 function duration(minutes, t) {
@@ -24,7 +26,7 @@ function table(t, plans) {
   const rows = plans.map((plan) => `<tr>
 <th scope="row">${esc(p.planNames[plan.id])}</th>
 <td${plan.id === "trial" ? ' class="now"' : ""}>${plan.id === "trial" ? esc(p.trialPerWeek) : price(t, plan)}</td>
-<td>${plan.hours}</td>
+<td>${workHours(plan.hours)}</td>
 <td>${plan.vcpu} vCPU (shared) · ${plan.memory_gb} GB</td>
 <td>${plan.disk_gb} GB</td>
 <td>${plan.max_parallel_tasks}</td>
@@ -42,7 +44,7 @@ function paidCards(t, plans) {
   const p = t.pricing;
   const cards = plans.filter((plan) => plan.id !== "trial").map((plan) => `<div class="card">
 <p class="spread"><span class="h3">${esc(p.planNames[plan.id])}</span><span class="price">${price(t, plan)}</span></p>
-<ul class="facts"><li>${esc(p.paidHours.replace("{h}", plan.hours))}</li><li>${plan.vcpu} vCPU (shared) · ${plan.memory_gb} GB RAM · ${plan.disk_gb} GB</li></ul>
+<ul class="facts"><li>${esc(p.paidHours.replace("{h}", workHours(plan.hours)))}<br><span class="small">${esc(p.paidOwn.replace("{h}", plan.hours))}</span></li></ul>
 <p><a class="btn ghost wide" href="/auth/choose?next=/start">${esc(p.pay)}</a></p>
 </div>`).join("\n");
   return `<h2 class="section-title" id="paid-title">${esc(p.paidTitle)}</h2>
@@ -74,17 +76,16 @@ export function renderPricing(t, catalog, styles) {
 </div></header>
 <main class="wrap" id="main">
 <section class="hero">
-<p class="kicker">${esc(p.kicker)}</p>
 <h1 class="h1">${esc(p.title)}</h1>
 <p class="lede">${esc(p.lede)}</p>
 </section>
 <section class="offer card chosen" aria-labelledby="trial-title">
 <p class="spread"><span class="h3" id="trial-title">${esc(p.trialName)}</span><span class="price">${esc(p.trialPrice)}</span></p>
-<ul class="facts">${p.facts.map((fact) => `<li>${esc(fact)}</li>`).join("")}</ul>
-<p><a class="btn wide" href="/auth/choose?next=/start">${esc(p.cta)}</a></p>
+<p>${esc(p.note.replace("{n}", previewWorkMinutes()))}</p>
+<!--cta--><p><a class="btn wide" href="/auth/choose?next=/start">${esc(p.cta)}</a></p><!--/cta-->
 <!--google-->
-<p class="terms">${esc(p.terms)}</p>
-<p class="small">${esc(p.github)}</p>
+<p class="small"><a href="/auth/github/login?next=/start">${esc(p.githubLink)}</a></p>
+<p class="small">${esc(p.fine)}</p>
 </section>
 <section class="stack" style="margin-top:32px">
 ${paidCards(t, catalog.plans)}

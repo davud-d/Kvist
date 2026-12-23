@@ -62,13 +62,13 @@ def test_paying_gives_a_year_and_no_hours(client_factory, engine):
     assert PRICES["remote"] == "4000.00"
 
 
-def test_hour_packs_are_not_sold_to_a_plan_with_no_hours(client_factory):
+def test_hour_packs_are_sold_to_remote_and_a_second_plan_is_not(client_factory):
     client, platega = paid_client(client_factory)
     pay_and_notify(client, platega, "remote")
-    calls = len(platega.requests)
-    assert client.post("/api/billing/checkout", json={"plan": "hours"}).status_code == 409
+    pay_and_notify(client, platega, "hours")
+    with session_scope(client.app.state.session_factory) as db:
+        assert ledger.balance_seconds(db, 1) == plans.HOUR_PACK_HOURS * 3600
     assert client.post("/api/billing/checkout", json={"plan": "start"}).status_code == 409
-    assert len(platega.requests) == calls
 
 
 def test_connect_needs_the_remote_plan(client_factory):

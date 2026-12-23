@@ -38,7 +38,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import regions
-from .auth import _serializer, app_http_client, cancel_pending_deletion, request_locale, safe_next, set_session
+from .auth import (
+    _serializer,
+    app_http_client,
+    cancel_pending_deletion,
+    landing_after_sign_in,
+    request_locale,
+    safe_next,
+    set_session,
+)
+from .billing import backfill_preview_hash, preview_fingerprint, spent_preview_at, trial_work_minutes
 from .config import AppleSettings, Settings
 from .db import get_db
 from .errors import ApiError
@@ -200,10 +209,14 @@ def _upsert(request: Request, db: Session, claims: dict, name: str) -> User:
     user = db.scalars(select(User).where(User.apple_sub == claims["sub"])).first()
     if user is None:
         # Apple tells the name once, on the first sign-in; the email may be a private relay address.
+        # The fingerprint outlives the account: signing in again after deleting it is not a second preview.
+        fingerprint = preview_fingerprint("apple", claims["sub"])
         user = User(apple_sub=claims["sub"], github_login="", name=name.strip()[:200],
-                    email=str(claims.get("email") or "")[:320], locale=request_locale(request))
+                    email=str(claims.get("email") or "")[:320], locale=request_locale(request),
+                    preview_hash=fingerprint, preview_at=spent_preview_at(db, fingerprint))
         db.add(user)
         db.flush()
+    backfill_preview_hash(user)
     cancel_pending_deletion(db, user)
     return user
 
@@ -223,12 +236,13 @@ async def _signed_in(request: Request, db: Session, user: User, apple: AppleSett
 # -- the iOS app's sheet ----------------------------------------------------------------------------------------------
 
 @router.get("/api/auth/config")
-def auth_config(request: Request) -> dict[str, bool]:
+def auth_config(request: Request) -> dict[str, object]:
     """Which ways to sign in the page should offer, before anyone is signed in."""
     apple = request.app.state.settings.apple
     return {**({"google": True} if request.app.state.settings.google_client_id and
                request.app.state.settings.google_client_secret else {}),
-            "apple_app": apple is not None, "apple_web": apple is not None and bool(apple.services_id)}
+            "apple_app": apple is not None, "apple_web": apple is not None and bool(apple.services_id),
+            "trial_work_minutes": trial_work_minutes()}
 
 
 @router.post("/api/auth/apple/nonce")
@@ -311,7 +325,7 @@ async def web_callback(request: Request, db: Session = Depends(get_db)) -> Redir
     name = " ".join(str(name_parts.get(part, "")) for part in ("firstName", "lastName")).strip()
     user = _upsert(request, db, claims, name)
     await _signed_in(request, db, user, apple, form.get("code", ""), apple.services_id, _callback_url(settings))
-    response = RedirectResponse(safe_next(saved.get("next")), status_code=303)
+    response = RedirectResponse(landing_after_sign_in(user, saved.get("next")), status_code=303)
     response.delete_cookie(STATE_COOKIE, path="/auth/apple", samesite="none", secure=True)
     set_session(response, settings, user)
     return response

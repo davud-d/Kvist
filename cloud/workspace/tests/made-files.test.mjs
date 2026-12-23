@@ -65,3 +65,12 @@ test("preview rejects active content and excessive JPEG dimensions", async () =>
   assert.equal(validSlide("<svg onload='alert(1)'></svg>"), false);
   assert.equal(validSlide("data:text/html;base64,AAAA"), false);
 });
+
+test("the paths of the finished turn stay known for the 'Done' line after the cards are made", () => {
+  const agent = createAgent("d", "1");
+  write(agent, "write_file", "выписка.xlsx", { added: 1, removed: 0, created: true, changed: true });
+  reduce(agent, { type: "turn_end" });
+  assert.deepEqual(agent.lastMade, ["выписка.xlsx"]);
+  reduce(agent, { type: "turn_end" });
+  assert.deepEqual(agent.lastMade, [], "a turn that made nothing names nothing");
+});

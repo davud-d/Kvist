@@ -3,6 +3,7 @@ import { accountNav } from "./account-nav.js";
 import { api } from "./api.js";
 import { readBoot } from "./boot.js";
 import { append, h, replace } from "./dom.js";
+import { nextPath } from "./format.js";
 import { detectLocale, locale, rememberLocale, setLocale, t } from "./i18n.js";
 import { banScreen, bellButton } from "./notifications.js";
 import { termsScreen } from "./screens/terms.js";
@@ -89,7 +90,12 @@ async function render() {
   }
   if (needTerms) {
     // A new account has nothing but the two boxes until they are ticked; the server refuses everything else too.
-    termsScreen(main, async () => { await refreshMe(); render(); });
+    termsScreen(main, async (answer) => {
+      await refreshMe();
+      // The trial has started and the machine is being made: straight to the first task, a page of its own.
+      if (answer && answer.trial_started) { location.replace(nextPath(location.search)); return; }
+      navigate("/start" + location.search, { replace: true });
+    });
     return;
   }
   if (!found) {
