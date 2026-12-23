@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, start_approval_reminder
-from kernel.sandbox.terminal_rules import approval_line, is_chain
+from kernel.sandbox.terminal_rules import approval_line, is_chain, is_script
 from kernel.protocol.frontend_protocol import PURPOSE_BESTOF_DECISION, ErrorEvent, FrontendChannel, InputResponse
 from kernel.protocol.unified_diff import OVERWRITE_INTRO
 from kernel.sandbox.redaction import shown_text
@@ -52,11 +52,11 @@ class EventApprovalGate:
         command_str = approval_line(command, folder)
         # Intrinsic DANGEROUS commands must never be saved; the remember option
         # is shown only when the pattern is eligible. A rule matches one command,
-        # so a chain gets none: the policy judges each of its parts apart.
+        # so a chain or a script gets none: the policy judges each of its parts apart.
         from kernel.sandbox.command_policy import RiskLevel, assess_command
         from kernel.sandbox.permission_policy import literal_pattern
         assessment = assess_command(command, role="coder")
-        eligible = assessment.risk != RiskLevel.DANGEROUS and not is_chain(command)
+        eligible = assessment.risk != RiskLevel.DANGEROUS and not is_chain(command) and not is_script(command)
         remember_pattern = literal_pattern(command) if eligible else None
 
         response = self._channel.request(

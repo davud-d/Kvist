@@ -197,7 +197,7 @@ Movement on stills: `references/motion.md`.
 
 ## Long filter graphs
 
-A `run_shell` line holds at most 2000 characters and no shell syntax. Put a graph in a
+A `run_shell` line holds at most 2000 characters. Put a graph in a
 file and read it with `-/filter_complex video/build/graph.txt` (FFmpeg 7.1 and newer;
 older builds: `-filter_complex_script`). Inside the file, newlines between filters are
 fine and nothing needs shell quoting.

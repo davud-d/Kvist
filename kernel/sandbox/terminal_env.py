@@ -13,7 +13,7 @@ from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.sandbox import validated_external_tool_path
 from kernel.sandbox.terminal_paths import _is_relative_to
-from kernel.sandbox.terminal_rules import split_chain
+from kernel.sandbox.script_commands import commands_of
 from kernel.sandbox.terminal_trust import _is_trusted_system_directory
 from kernel.sandbox.terminal_types import HardDenyError
 
@@ -154,6 +154,11 @@ def _system_exec_dirs() -> list[Path]:
     return [*base, *packages]
 
 
+def system_exec_path() -> str:
+    """The system's own program folders: where the shell that runs a script is looked for."""
+    return os.pathsep.join(str(path) for path in _system_exec_dirs()) or os.defpath
+
+
 def _controlled_child_path(
     workspace: Path | None = None, tool_paths: tuple[Path, ...] = ()
 ) -> str:
@@ -184,8 +189,7 @@ def git_identity_env(command: list[str], work_dir: Path, workspace: Path) -> dic
     folder, answers as it would in their shell (repository, ``includeIf``, global config).
     A chain counts when any of its commands authors: ``git checkout -b x && git commit`` commits too.
     """
-    segments, _operators = split_chain(command)
-    authoring_dirs = [d for d in (_git_authoring_dir(s, work_dir) for s in segments) if d is not None]
+    authoring_dirs = [d for d in (_git_authoring_dir(s, work_dir) for s in commands_of(command)) if d is not None]
     if not authoring_dirs:
         return {}
     work_dir = authoring_dirs[0]

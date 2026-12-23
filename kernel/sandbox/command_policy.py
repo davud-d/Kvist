@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass, replace
 from enum import Enum
 
+from kernel.sandbox.script_commands import COMPUTED, commands_of
+from kernel.sandbox.terminal_rules import is_script
 
 class RiskLevel(Enum):
     """Command risk level."""
@@ -210,7 +212,7 @@ VERSION_PROBES: dict[str, frozenset[tuple[str, ...]]] = {
 }
 
 _ALWAYS_DANGEROUS: frozenset[str] = frozenset({
-    "rm", "rmdir", "del",
+    "rm", "rmdir", "del", "unlink", "shred", "truncate",
     "sudo", "su", "runas",
     "chmod", "chown",
     "mkfs", "format", "dd",
@@ -344,6 +346,9 @@ def assess_command(command: list[str], role: str = "coder") -> CommandAssessment
             reason="Empty command",
             requires_approval=True,
         )
+
+    if is_script(command):
+        return _assess_script(command, role)
 
     executable = canonical_executable_name(command[0])
 
@@ -587,6 +592,20 @@ def assess_command(command: list[str], role: str = "coder") -> CommandAssessment
         reason=reason,
         requires_approval=_requires_approval(risk),
     )
+
+
+def _assess_script(command: list[str], role: str) -> CommandAssessment:
+    """A script is as risky as its worst command, and never runs without a question."""
+    parts = commands_of(command)
+    unreadable = parts == [command]
+    for part in parts if not unreadable else ():
+        found = assess_command(part, role)
+        hidden = COMPUTED in part and canonical_executable_name(part[0]) in _SUBCOMMAND_RULES.keys() - {"git"}
+        if found.risk is RiskLevel.DANGEROUS or hidden:
+            reason = found.reason if not hidden else f"what '{part[0]}' does is known only at run time"
+            return CommandAssessment(command, RiskLevel.DANGEROUS, f"in a script: {reason}", requires_approval=True)
+    risk = RiskLevel.DANGEROUS if unreadable else RiskLevel.MODERATE
+    return CommandAssessment(command, risk, "a shell script is always asked about", requires_approval=True)
 
 
 def _assess_find(command: list[str]) -> CommandAssessment:

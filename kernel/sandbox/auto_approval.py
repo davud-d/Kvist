@@ -45,7 +45,7 @@ from kernel.sandbox.approvals import ApprovalTimedOut, FetchDecision, confirm_co
 from kernel.sandbox.command_policy import canonical_executable_name
 from kernel.sandbox.permission_policy import grants, pattern_is_specific
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, redact_text, shown_text
-from kernel.sandbox.terminal_rules import approval_line, split_chain
+from kernel.sandbox.terminal_rules import approval_line, is_script, split_chain
 from kernel.sandbox.terminal_types import TerminalError
 
 USER_DECISION_SECONDS = 120.0
@@ -790,7 +790,7 @@ class AutoApprovalGate:
         return None
 
     def _ask_person(self, question: Question, ask, on_timeout):
-        subject = question.subject.splitlines()[0]
+        subject = _headline(question)
         try:
             answer = ask()
         except ApprovalTimedOut:
@@ -809,7 +809,7 @@ class AutoApprovalGate:
         return on_timeout
 
     def _report(self, question: Question, verdict: Verdict) -> None:
-        self._note(question.kind, verdict.decision, question.subject.splitlines()[0], verdict.reason)
+        self._note(question.kind, verdict.decision, _headline(question), verdict.reason)
 
     def _note(self, kind: str, decision: str, subject: str, reason: str) -> None:
         if self.notify is not None:
@@ -819,6 +819,13 @@ class AutoApprovalGate:
 def command_question(command: list[str], reason: str, folder: str = "") -> Question:
     line = approval_line(command, folder)
     return Question("command", f"{line}\n(stops for approval because: {reason})", key=line, argv=tuple(command))
+
+
+def _headline(question: Question) -> str:
+    """The question in one line, for the run log: a script whole, anything else by its first line."""
+    if is_script(question.argv):
+        return " ⏎ ".join(question.key.splitlines())
+    return question.subject.splitlines()[0]
 
 
 def _key(request: str, question: Question) -> str:

@@ -24,6 +24,7 @@ from kernel.memory.schema import OPERATIONS as MEMORY_OPERATIONS
 from kernel.memory.schema import RELATIONS as MEMORY_RELATIONS
 from kernel.agent.feedback import MAX_BODY_CHARS as FEEDBACK_MAX_BODY, MAX_TITLE_CHARS as FEEDBACK_MAX_TITLE, not_english
 from kernel.agent.scheduler import MAX_WAIT_SECONDS, WEEKDAYS
+from kernel.sandbox.terminal_rules import SCRIPT_SHELLS
 
 ALLOWED_ACTIONS = {
     "refuse",
@@ -677,26 +678,38 @@ _SHELL_ESCAPE = "" if os.name == "nt" else "\\"
 
 
 def _command_argv(value: Any) -> list[str]:
-    """Split a command line the model writes as one string into argv.
+    """Turn a command line the model writes as one string into argv.
 
-    Operators become tokens of their own ("a&&b" -> "a", "&&", "b") so the
-    terminal's operator checks see them exactly as they did in the argv form;
-    nothing is ever handed to a shell as the raw string. "#" is not a comment:
-    a URL fragment or a commit message must survive. An argv list (an older
-    session, a caller inside the core) passes through unchanged.
+    A line of commands joined with | && || ; is split into words, operators as
+    tokens of their own ("a&&b" -> "a", "&&", "b"), and no shell reads it raw. "#" is
+    not a comment there: a URL fragment or a commit message must survive. A line
+    with any other shell syntax stays whole, as ``[shell, "-c", line]``: the
+    terminal reads every command in it and always asks (sandbox/terminal_script.py).
+    An argv list (an older session, a caller inside the core) passes through unchanged.
     """
     if isinstance(value, list):
         return value
     if not isinstance(value, str):
         raise CommandValidationError("'command' must be a command line string")
+    # Imported here: only a command needs it, and every frontend's start loads this module.
+    from kernel.sandbox.sandbox import running_in_container
+    from kernel.sandbox.script_shells import is_script_line, script_shell
+
+    shell = script_shell()
+    if shell is not None and is_script_line(value, shell):
+        return shell.argv(value.strip())
     lexer = shlex.shlex(value, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     lexer.escape = _SHELL_ESCAPE
     try:
-        return list(lexer)
+        argv = list(lexer)
     except ValueError as error:
         raise CommandValidationError(f"'command' could not be split into arguments: {error}") from error
+    if len(argv) == 3 and argv[0] in SCRIPT_SHELLS and argv[1] == "-lc" and not running_in_container():
+        # A login shell only adds the person's startup files, which no script runs with. A container's belong to its task.
+        argv[1] = "-c"
+    return argv
 
 
 def _validate_skills(args: dict[str, Any]) -> None:

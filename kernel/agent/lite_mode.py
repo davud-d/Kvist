@@ -87,7 +87,7 @@ _TOOLS: dict[str, tuple[str, dict[str, Any], tuple[str, ...]]] = {
     ),
     "run_shell": (
         "run one command and get its output. use it to run programs and tests. "
-        "do not use > or < or $(). do not start programs that never stop, like servers.",
+        "write one plain command, not a script. do not start programs that never stop, like servers.",
         {"command": _text("the command, for example python app.py"),
          "purpose": _text("why you run it, a few words for the user"),
          "network": {"type": "boolean", "description": "true only if the command needs the internet, like pip install"}},

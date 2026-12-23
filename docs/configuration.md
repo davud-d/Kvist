@@ -267,8 +267,41 @@ answers), and once allowed it is bound into the sandbox with its secret files
 masked like the workspace's. `/dev/null` and the other standard streams, the
 system runtime (`/usr`, `/bin`, `/lib`) and the scratchpad need no question. Never
 grantable: `/` itself, a folder holding your whole home (use `home: true`) and
-Kvist's own settings folder. No shell expands `~`, so such a path is refused with
-a request to write it in full. In host mode outside paths need no separate question.
+Kvist's own settings folder. `~` in the sandbox would be an empty folder, so such a path is
+refused with a request to write it in full. In host mode outside paths need no separate question.
+
+**Shell scripts.** The agent has a whole shell: redirects, variables, loops, functions, heredocs.
+A line of plain commands joined with `|`, `&&`, `||`, `;` still runs without one; any other
+syntax makes the text a script. It runs in zsh, else bash, else sh, always the system's own and
+without startup files. On Windows it is MSYS2 when it is installed, else PowerShell; `cmd` keeps its
+few built-in commands and runs no scripts. A script adds syntax and no rights:
+
+- It always asks, and the question shows the text as written. No `allow` or `host` rule covers a
+  script, and "don't ask again" is not offered for one. `deny` and `ask` rules hold for every command in it.
+- Kvist lists every command in the script, also inside loops, functions, `$( )` and heredocs, and
+  holds each to the rules of a command run alone: `rm`, `sudo`, secret files and the rest stay refused.
+- What would hide a command is refused: a command name out of a variable, `eval`, `alias`, code piped
+  into a shell, a changed `PATH`, syntax that only one of the shells knows.
+- Commands are also judged by what they do together, in a script and in a chain of plain commands.
+  Words put together from variables are checked as the whole they make (`x=-del; find . ${x}ete`).
+  A file that is written and then run in one line meets the rules of the line itself; one that is
+  downloaded, unpacked or copied there is not run in the same line. When your files may be lost
+  (written over, emptied, moved into the sandbox's `/tmp`, which is wiped, or into a place known only at
+  run time), the question says so, and in auto mode only you can allow it. What Kvist cannot tell counts
+  as a risk: `find $x` is refused when the script does not show what `x` holds.
+- A shell file that is run (`bash x.sh`) is opened, with the files it runs in turn. `deny` and `ask`
+  rules hold for the commands in it, and the question names the dangerous ones.
+  In auto mode a file changed since Kvist started is left to you; the project's own goes to the
+  classifier with that list.
+- `git add`, `git commit` and the other git writes run as commands of their own.
+- In auto mode the classifier may answer for a script inside the Linux sandbox. Where nothing confines
+  it (host mode, macOS, Windows, Linux without Bubblewrap) only you can.
+
+This reading keeps a script honest about what it starts; the sandbox is what limits it. It reads the
+shell, not other languages: what Python, Node or a compiled program does is seen only as its text in the
+question, and a value a script takes from a file or a program's output is not known beforehand. A program
+the script runs can do in the sandbox whatever a program run alone can. Files a script writes are not in the
+change journal, so `/revert` does not bring them back.
 
 When the workspace is your home directory, every command runs in host mode and
 asks each time. A sandbox over the whole home would bind it writable anyway, and
@@ -346,7 +379,9 @@ Git output leaves such files out too, and so it does for secret files (`.env`, k
 none of its text, also into a pipe, and `git show <revision>:<path>` of a closed path is refused. Not
 covered: a blob named by its id (`git show <id>`) and whatever reads `.git` itself; git run by a script or
 a build tool whose command line does not name it; `--text`, `--binary`, or a `diff` attribute in the
-repository's `.gitattributes` when the output then goes into a pipe; `git archive`. In a command that sees
+repository's `.gitattributes` when the output then goes into a pipe. `git grep` and `git archive` leave
+such files out; `git archive --remote`, and either of the two run by another git command (`submodule foreach`,
+`bisect run`, `rebase --exec`), is refused. In a command that sees
 your home folder your global git attributes file stays in effect; a `core.attributesFile` set in the
 repository's own config is replaced for that command.
 
@@ -467,7 +502,8 @@ the coder, reader, devops and universal prompts before `KVIST.md`, with the same
 bounds. Where the two disagree, `AGENTS.md` wins and Kvist says so. Other people
 and agents may be using it at the same time, so Kvist keeps her own notes in
 `KVIST.md` and does not edit `AGENTS.md`: a write or deletion of it goes through
-only when your own latest message names the file.
+only when your own latest message names the file. In a task you paused, what you asked for
+earlier in it still counts until you take it back.
 
 The files are part of the project, so Kvist treats them as untrusted: they are
 quoted into the prompt as delimited data, with instructions around them that

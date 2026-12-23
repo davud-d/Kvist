@@ -437,3 +437,20 @@ def test_a_header_quoted_in_a_commit_message_does_not_open_the_diff_after_it(tmp
     )
 
     assert "PLACEHOLDER" not in _filtered(tmp_path, ["git", "log", "-p", "--graph"], text)
+
+
+def test_a_script_that_enters_a_nested_repository_prints_nothing_closed_there(tmp_path):
+    _write(tmp_path, "KVIST-IGNORE.md", "nested/notes.md\n")
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "nested").mkdir()
+    _git(tmp_path / "nested", "init", "-q")
+    _commit(tmp_path / "nested", {"notes.md": "PLACEHOLDER\n", "open.md": "visible\n"})
+    script = ["bash", "-c", "cd nested && git log -p && git archive HEAD"]
+    hiding = patch_hiding(script, tmp_path, tmp_path, ([], []))
+    env = {**os.environ, **hiding.environment({}, tmp_path / "home", keep_own=False)}
+
+    out = subprocess.run(script, cwd=tmp_path, env=env, capture_output=True, check=True).stdout.decode()
+
+    assert "visible" in out and "PLACEHOLDER" not in out
+    text = b"diff --git a/notes.md b/notes.md\n+PLACEHOLDER\n"
+    assert b"PLACEHOLDER" not in hiding.patch_filter().feed(text)

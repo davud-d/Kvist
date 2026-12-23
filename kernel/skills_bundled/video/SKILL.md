@@ -150,8 +150,8 @@ or the material. Spend boldness in one place and keep the rest quiet.
 ## Working in Kvist
 
 - **Commands.** `ffmpeg`, `ffprobe`, `mkdir` and `fc-list` run without a question.
-  A `run_shell` line is split into arguments without a shell: no `>`, `2>&1`,
-  `$(…)` or `${…}`, at most 2000 characters. So the pipeline lives in scripts:
+  A `run_shell` line with other shell syntax (`>`, `$(…)`, variables, loops) is a script
+  that waits for an approval every time, at most 2000 characters. So the pipeline lives in files:
   `video/render.sh` run as `bash video/render.sh` (one approval, or the classifier
   in auto mode; inside the script all of bash works; `bash` takes the script and no
   arguments), helpers in `video/tools/*.py` run as `python3 video/tools/x.py ARGS`,

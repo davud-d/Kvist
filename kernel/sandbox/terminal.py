@@ -41,6 +41,7 @@ from kernel.sandbox.approvals import (
     confirm_command_in,
     nobody_answers,
     person_confirms,
+    shown_command,
 )
 from kernel.sandbox.git_ownership import GitReview, writes_git
 from kernel.sandbox.auto_approval import refusal_note
@@ -72,6 +73,8 @@ from kernel.sandbox.sandbox import (
     wrap_command_for_sandbox,
 )
 from kernel.sandbox.scratchpad import Scratchpad
+from kernel.sandbox.script_commands import commands_of
+from kernel.sandbox.script_effects import Effects
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, enumerate_secret_targets
 from kernel.sandbox.self_info import ancestor_chain, detect_host
 from kernel.sandbox.terminal_bindings import ExecutableBindingMixin
@@ -86,7 +89,7 @@ from kernel.sandbox.terminal_env import (
     _validate_windows_private_directory,
     git_identity_env,
 )
-from kernel.sandbox.terminal_git import GitValidationMixin
+from kernel.sandbox.terminal_git import GitValidationMixin, hardened_git_env
 from kernel.sandbox.terminal_hitl import _alt_screen, _enter_hitl, _exit_hitl, is_hitl_active  # noqa: F401  is_hitl_active is re-exported
 from kernel.sandbox.terminal_interpreters import InterpreterValidationMixin
 from kernel.config.system_workspace import is_system_workspace, is_system_workspace_project
@@ -116,6 +119,7 @@ from kernel.sandbox.terminal_rules import (
     _WINDOWS_ALLOWED,
     chain_line,
     is_chain,
+    is_script,
 )
 from kernel.sandbox.terminal_sudo import (
     PASSWORD_HELP,
@@ -152,6 +156,10 @@ _GIT_DECLINED = (
     "Not run: it would include or discard changes made outside this task, and the person did not approve that. "
     "Do not retry or work around it. Continue with this task's own files, or tell the person what is in the way. / "
     "Не выполнено: команда затронула бы чужие правки, и человек этого не разрешил."
+)
+_UNCONFINED_SCRIPT = (
+    "nothing limits what this script reads or changes: it runs outside the sandbox with your rights / "
+    "скрипт ничем не ограничен: он работает вне песочницы и с твоими правами"
 )
 _HOME_WORKSPACE_REASON = (
     "Kvist works in your home directory, so every command runs outside the sandbox / "
@@ -262,6 +270,11 @@ class TerminalExecutor(
         # The graphics card for this run, and what the model is told about it.
         self._run_gpu = False
         self._run_gpu_note = ""
+        # A shell file changed after this may hold a piece of what the session is doing.
+        self._started = time.time()
+        # What the run's commands do together, and whether the person already said yes to exactly that.
+        self._run_effects = Effects()
+        self._person_agreed = False
         # Paths outside the workspace: gathered by the run's first validation, then the
         # ones the person or the classifier allowed, which every later check requires.
         self._run_outside: set[Path] | None = None
@@ -412,6 +425,8 @@ class TerminalExecutor(
                 self._run_network = None
                 self._run_network_unenforced = False
                 self._run_justification = ""
+                self._run_effects = Effects()
+                self._person_agreed = False
                 self._host_by_rule = False
                 self._run_home = False
                 self._run_heavy = False
@@ -453,7 +468,7 @@ class TerminalExecutor(
             # both belong to the container, not to a person.
             return True
         body = (
-            f"Argv: {json.dumps(command, ensure_ascii=False)}\n"
+            f"Command / Команда: {shown_command(command)}\n"
             f"Directory / Каталог: {context.cwd}\n"
             f"Reason / Причина: {self._run_justification}\n"
         )
@@ -484,6 +499,29 @@ class TerminalExecutor(
                 "Allow network access once? / Разрешить сеть для этого запуска?",
             ) is True
         return True
+
+    def _person_agrees_first(self, command: list[str], sandbox_mode: SandboxMode, assessment: CommandAssessment) -> bool:
+        """In auto mode, what the classifier may not answer for: a script nothing confines, and what commands do together.
+
+        Without auto mode the questions that follow reach the person anyway, with the same sentences in them.
+        """
+        reasons = list(dict.fromkeys(self._run_effects.dangers))
+        if sandbox_mode not in (SandboxMode.BUBBLEWRAP, SandboxMode.CONTAINER) and any(
+            is_script(segment) for segment in self._split_pipe_segments(command)
+        ):
+            reasons.append(_UNCONFINED_SCRIPT)
+        if not reasons or not getattr(self._approvals, "auto_active", False):
+            return True
+        # This yes stands for the question about the command's risk as well, so it has to hold all that one would say.
+        reasons.append(assessment.reason)
+        where = f"Directory / Каталог: {self._run_folder}\n" if self._run_folder else ""
+        self._person_agreed = self._ask_user and person_confirms(
+            self._approvals,
+            "Only you decide this / Это решаешь только ты",
+            f"{shown_command(command)}\n{where}\n" + "\n".join(f"• {reason}" for reason in reasons),
+            "Run this once? / Выполнить один раз?",
+        )
+        return self._person_agreed
 
     def _confirm_home(self, body: str) -> bool:
         home = user_home()
@@ -560,7 +598,7 @@ class TerminalExecutor(
             raise HardDenyError(
                 "Hard security denial: mandatory Bubblewrap sandbox is unavailable"
             )
-        environment = self._build_env(env_overrides)
+        environment = self._command_env(command, env_overrides)
         sandbox_mode, network_allowed, launcher = self._effective_sandbox()
         bindings = self._resolve_executable_bindings(command, work_dir, environment)
         if self._host_by_rule and not self._host_rule_covers_programs(command, bindings, work_dir, environment):
@@ -588,6 +626,7 @@ class TerminalExecutor(
             self._deny_unseen_git(command)
         finally:
             requested, self._run_outside = self._run_outside, None
+        decision = self._decision_with_files(command, work_dir, decision)
         # Bound into the approved context now; nothing runs unless the question below allows them.
         self._run_granted = frozenset(requested)
         initial_targets = self._validation_secret_targets(sandbox_mode)
@@ -612,7 +651,11 @@ class TerminalExecutor(
             else None
         )
         assessment = self._assess_risk(command, role)
-        if not self._confirm_run_capabilities(command, initial_context):
+        self._run_effects = self._command_effects(command, work_dir)
+        # A rule the person wrote for this very command already answered for what it does.
+        if decision != "allow" and not self._person_agrees_first(command, sandbox_mode, assessment) or not self._confirm_run_capabilities(
+            command, initial_context
+        ):
             return TerminalResult(
                 command=command, returncode=-1, stdout="",
                 stderr=refusal_note(self._approvals)
@@ -747,11 +790,13 @@ class TerminalExecutor(
         to persist a project allow-rule. Never offered for hard validation
         failures: those are non-interactive hard denials.
         """
+        if effects := self._run_effects.text():
+            reason = f"{reason}. {effects}"
         if self._run_network_unenforced:
             reason = f"{reason}. {NETWORK_UNENFORCED_NOTE}"
         if self._sudo_feed is not None:
             reason = f"{SUDO_REASON}. {reason}"
-        if not (self._ask_user and self._request_user_approval(command, reason)):
+        if not (self._person_agreed or self._ask_user and self._request_user_approval(command, reason)):
             return TerminalResult(
                 command=command,
                 returncode=-1,
@@ -849,8 +894,11 @@ class TerminalExecutor(
         def _deny(reason: str) -> dict:
             return {"verdict": "deny", "reasons": [reason], "risk": None}
 
+        effects = Effects()
+
         def _ask(reason: str, risk: str | None = None) -> dict:
-            return {"verdict": "ask", "reasons": [reason], "risk": risk}
+            reasons = [reason, *([effects.text()] if effects.text() else [])]
+            return {"verdict": "ask", "reasons": reasons, "risk": risk, "person_only": bool(effects.dangers)}
 
         def _allow(reason: str, risk: str | None = None) -> dict:
             return {"verdict": "allow", "reasons": [reason], "risk": risk}
@@ -889,7 +937,7 @@ class TerminalExecutor(
             return _deny("mandatory Bubblewrap sandbox is unavailable")
 
         try:
-            environment = self._build_env(None)
+            environment = self._command_env(command, None)
             bindings = self._resolve_executable_bindings(command, work_dir, environment)
         except HardDenyError as error:
             return _deny(str(error))
@@ -911,10 +959,12 @@ class TerminalExecutor(
                 self._validate_executable_boundaries(command, work_dir, bindings)
                 self._hard_validate(command, work_dir, bindings)
                 self._deny_unseen_git(command)
+                decision = self._decision_with_files(command, work_dir, decision)
             except HardDenyError as error:
                 return _deny(str(error))
             finally:
                 outside, self._run_outside = self._run_outside, None
+        effects = self._command_effects(command, work_dir)
         if outside:
             return _ask(
                 "paths outside the workspace are asked about for each run: "
@@ -981,6 +1031,9 @@ class TerminalExecutor(
             return None
         decisions: list[str | None] = []
         for segment in segments:
+            if is_script(segment):
+                decisions.append(self._script_decision(segment))
+                continue
             normalized = [canonical_executable_name(segment[0]), *segment[1:]]
             candidates = {self._policy.decide(segment), self._policy.decide(normalized)}
             inner = unwrap_command(segment)
@@ -1002,6 +1055,31 @@ class TerminalExecutor(
         if all(item == "allow" for item in decisions):
             return "allow"
         return None
+
+    def _script_decision(self, script: list[str]) -> str | None:
+        """What deny and ask rules say about a script's commands. An allow rule names one command, never a script."""
+        verdicts = {self._policy.limits(script)}
+        for part in commands_of(script):
+            verdicts.add(self._limits(part))
+        return "deny" if "deny" in verdicts else "ask" if "ask" in verdicts else None
+
+    def _limits(self, part: list[str]) -> str | None:
+        """What deny and ask rules say about one command, ``timeout`` and the like in front of it or not."""
+        verdicts: set[str | None] = set()
+        while part:
+            verdicts |= {self._policy.limits(part), self._policy.limits([canonical_executable_name(part[0]), *part[1:]])}
+            part = unwrap_command(part)
+        return "deny" if "deny" in verdicts else "ask" if "ask" in verdicts else None
+
+    def _decision_with_files(self, command: list[str], work_dir: Path, decision: str | None) -> str | None:
+        """``decision`` after the deny and ask rules have seen the shell files the line runs, too."""
+        verdicts = {self._limits(part) for part in self._commands_inside(command, work_dir)}
+        if "deny" in verdicts:
+            raise HardDenyError(
+                "Hard security denial: a shell file this command runs holds a command blocked by the project permission "
+                "policy (deny rule)"
+            )
+        return "ask" if "ask" in verdicts else decision
 
     def program_rule(self, command: list[str]) -> str | None:
         """``deny``, ``ask``, ``allow`` or None for a program started outside ``run``, judged as ``run`` judges a command."""
@@ -1079,7 +1157,7 @@ class TerminalExecutor(
         """After an interactive approval, offer "always allow in this repo"."""
         # In auto mode the classifier would answer it, and a rule is the person's to add, never its.
         # A rule matches one command, never a line of them (_policy_decision judges each part apart).
-        if not sys.stdin.isatty() or is_chain(command) or getattr(self._approvals, "auto_active", False):
+        if not sys.stdin.isatty() or is_chain(command) or is_script(command) or getattr(self._approvals, "auto_active", False):
             return
         pattern = _suggest_allow_pattern(command)
         if pattern is None:
@@ -1223,7 +1301,7 @@ class TerminalExecutor(
             effective_timeout = self._timeout_ceiling
         else:
             effective_timeout = self._clamp_timeout(timeout)
-        env = self._build_env(env_overrides)
+        env = self._command_env(command_snapshot, env_overrides)
         bindings = self._resolve_executable_bindings(command_snapshot, work_dir, env)
         self._validate_executable_boundaries(command_snapshot, work_dir, bindings)
         self._hard_validate(command_snapshot, work_dir, bindings)
@@ -1288,6 +1366,8 @@ class TerminalExecutor(
             expose is not None and sandbox_mode is SandboxMode.BUBBLEWRAP and not network_allowed
         )
         tool_paths = self._external_tool_paths + venv_interpreter_roots(bindings)
+        if any(is_script(segment) for segment in self._split_pipe_segments(command_snapshot)):
+            env = {**env, **hardened_git_env()}
         git_env: dict[str, str] = {}
         if hides_by_file:
             # The blank HOME made for this run; a command that keeps the person's own HOME keeps their attributes.

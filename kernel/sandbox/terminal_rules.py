@@ -19,6 +19,19 @@ def is_chain(command: list[str]) -> bool:
     return any(token in CHAIN_OPERATORS for token in command)
 
 
+# In the order they are looked for; the person's own "!" commands use the same order (agent/shell_mode.py).
+SCRIPT_SHELLS = ("zsh", "bash", "sh")
+# On Windows without MSYS2 (sandbox/script_shells.py).
+POWERSHELLS = ("pwsh", "powershell")
+
+
+def is_script(command: list[str] | tuple[str, ...]) -> bool:
+    """An argv that hands a shell the text of a script: ``[shell, "-c", text]``, PowerShell's with ``-Command``."""
+    return len(command) == 3 and (
+        command[0] in SCRIPT_SHELLS and command[1] == "-c" or command[0] in POWERSHELLS and command[1] == "-Command"
+    )
+
+
 def split_chain(command: list[str]) -> tuple[list[list[str]], list[str]]:
     """The commands of a line and the operators between them; one command and none when it is no chain.
 
@@ -70,16 +83,47 @@ def _redirect_at(command: list[str], index: int, forms: tuple[tuple[str, ...], .
     return 0
 
 
+# ``-m`` alone or after argument-less ``git commit`` letters (``-am``): the message is the next argument.
+_GIT_MESSAGE_FLAG_RE = re.compile(r"-[aeqsvn]*m")
+
+
+def git_message_values(args: list[str]) -> frozenset[int]:
+    """Indexes of ``git commit`` arguments that are the message: prose git stores, never a path or shell text."""
+    if args[:1] != ["commit"]:
+        return frozenset()
+    found: set[int] = set()
+    index = 1
+    while index < len(args) and args[index] != "--":
+        token = args[index]
+        if token == "--message" or _GIT_MESSAGE_FLAG_RE.fullmatch(token):
+            found.add(index + 1)
+            index += 2
+            continue
+        if token.startswith(("--message=", "-m")):
+            found.add(index)
+        index += 1
+    return frozenset(found)
+
+
 def chain_line(command: list[str]) -> str:
     """The line as sh runs it, and as the person and the classifier are shown it: operators bare, the rest quoted."""
     return " ".join(token if token in CHAIN_OPERATORS else shlex.quote(token) for token in command)
+
+
+_SCRIPT_MARK = "│ "
 
 
 def approval_line(command: list[str], folder: str) -> str:
     """What one approval is for: the line, and the folder it runs in when that is not the workspace's root.
 
     No argument can imitate the suffix: ``chain_line`` quotes a ``#``.
+    A script is shown as it is written, not as one quoted argument nobody can read. Every line of it carries a mark
+    only Kvist puts there, so no line of the script can pass for what Kvist says before or after it.
     """
+    if is_script(command):
+        where = f" in folder / в папке {shlex.quote(folder)}" if folder else ""
+        text = "".join(f"\n{_SCRIPT_MARK}{line}" for line in re.split(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", command[2]))
+        return f"{command[0]} script{where}, its lines are marked │ / скрипт {command[0]}, его строки отмечены │:{text}"
     line = chain_line(command)
     return f"{line}  # in folder / в папке: {shlex.quote(folder)}" if folder else line
 

@@ -98,7 +98,7 @@ from kernel.protocol.parser import (
 )
 from kernel.protocol.protocol import Action, AgentCommand, ModelResponse, ToolCallRequest
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text, redact_text, redact_value
-from kernel.sandbox.terminal_rules import chain_line, split_chain
+from kernel.sandbox.terminal_rules import approval_line, split_chain
 from kernel.agent import aside, image_generation, lite_mode, trajectory
 from kernel.agent.feminine import feminine
 from kernel.plan import end_session
@@ -1546,8 +1546,9 @@ def _prefetch_approvals(self, planned: list[_PlannedCall]) -> None:
         argv = item.command.action.args.get("command")
         if not isinstance(argv, list) or not argv or not all(isinstance(part, str) for part in argv):
             continue
+        argv = self.executor.shell_command(argv, item.command.action.args.get("cwd"))
         explained = self.executor.explain_shell_command(argv, role=self.executor.active_role)
-        if explained.get("verdict") != "ask":
+        if explained.get("verdict") != "ask" or explained.get("person_only"):
             continue
         folder = self.executor.shell_folder(argv, item.command.action.args.get("cwd"))
         question = command_question(argv, "; ".join(explained.get("reasons", [])), folder)
@@ -2232,7 +2233,7 @@ def _journal_call(command: AgentCommand, summary_line: str, detail_line: str) ->
     argv = command.action.args.get("command")
     if command.action.type == "run_shell" and isinstance(argv, list):
         # Outside "arguments", so it stays when a large result is left out.
-        record["command"] = chain_line([str(part) for part in argv])
+        record["command"] = approval_line([str(part) for part in argv], "")
     return {**record, "arguments": redact_value(command.action.args), "result": detail_line}
 
 
@@ -2929,7 +2930,7 @@ def _is_read_only_violation(self, command: AgentCommand) -> bool:
         )
         return read_only_phase and not _skill_call_readonly(self, command)
     if self._state.plan_phase == PLAN_PLANNING:
-        return not _allowed_while_planning(command)
+        return not _allowed_while_planning(self, command)
     if not self._state.read_only_goal:
         return False
 
@@ -2949,16 +2950,20 @@ def _is_read_only_violation(self, command: AgentCommand) -> bool:
         return True
 
     if command.action.type == "run_shell":
-        command_parts = command.action.args.get("command", [])
-        return not _is_safe_read_only_shell_command(command_parts)
+        return not _only_reads(self, command)
 
     return False
 
 
-def _allowed_while_planning(command: AgentCommand) -> bool:
+def _only_reads(self, command: AgentCommand) -> bool:
+    args = command.action.args
+    return _is_safe_read_only_shell_command(self.executor.shell_command(args.get("command", []), args.get("cwd")))
+
+
+def _allowed_while_planning(self, command: AgentCommand) -> bool:
     action_type = command.action.type
     if action_type == "run_shell":
-        return _is_safe_read_only_shell_command(command.action.args.get("command", []))
+        return _only_reads(self, command)
     return (
         action_type in _READ_ONLY_ACTIONS
         or action_type in _PLANNING_EXTRA_ACTIONS

@@ -923,7 +923,8 @@ def test_git_spawn_argv_disables_implicit_hooks_and_helpers(
         ["php", "-nr", "echo 1;"],
         ["php", "-c", "fixture.ini", "safe.php"],
         ["php", "-S", "127.0.0.1:8000", "safe.php"],
-        ["zsh", "-c", "echo bad"],
+        ["zsh", "-c", "eval bad"],
+        ["zsh", "-ic", "echo bad"],
         ["dash", "-c", "echo bad"],
     ],
 )

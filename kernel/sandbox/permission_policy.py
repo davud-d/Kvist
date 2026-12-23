@@ -50,6 +50,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from kernel.sandbox import workspace_trust
+from kernel.sandbox.script_reader import COMPUTED
 from kernel.session.durable_json import JsonStorageCorruptError, JsonStorageError
 
 POLICY_RELATIVE_PATH = ".kvist/permissions.json"
@@ -83,6 +84,17 @@ class PermissionPolicy:
             return "allow"
         return None
 
+    def limits(self, command: list[str]) -> str | None:
+        """"deny" | "ask" | None for one command of a script, whose words may be known only at run time.
+
+        Such a word counts as the one the rule names: a rule must not end where the text stops saying what runs.
+        Nothing here allows: a script is always asked about.
+        """
+        for verdict, patterns in (("deny", self.deny), ("ask", self.ask)):
+            if any(_may_match(pattern, command) for pattern in patterns):
+                return verdict
+        return None
+
     def runs_on_host(self, command: list[str]) -> bool:
         return any(grants(pattern, command) for pattern in self.host)
 
@@ -99,6 +111,15 @@ def _matches(pattern: str, command: list[str]) -> bool:
         if not fnmatch(command[index], pattern_token):
             return False
     return True
+
+
+def _may_match(pattern: str, command: list[str]) -> bool:
+    if COMPUTED not in command:
+        return _matches(pattern, command)
+    # One such word may stand for several, so everything from it on is unknown.
+    known = command[:command.index(COMPUTED)]
+    tokens = pattern.split()
+    return len(tokens) > len(known) and _matches(" ".join(tokens[:len(known)]), known) or _matches(pattern, known)
 
 
 def grants(pattern: str, command: list[str]) -> bool:

@@ -90,20 +90,31 @@ def _archives_remotely(args: list[str]) -> bool:
     return any(option.startswith("--r") and "--remote".startswith(option.partition("=")[0]) for option in options)
 
 
+_HARDENED_SETTINGS = (
+    ("core.fsmonitor", "false"),
+    ("log.showSignature", "false"),
+    ("format.pretty", "medium"),
+    ("log.diffMerges", "off"),
+    ("diff.submodule", "short"),
+    ("diff.ignoreSubmodules", "all"),
+    ("core.alternateRefsCommand", ""),
+    ("branch.sort", "refname"),
+    ("tag.sort", "refname"),
+)
+
+
+def hardened_git_env() -> dict[str, str]:
+    """The settings of ``_harden_git_arguments`` for git inside a script, where no argument can be added."""
+    env = {"GIT_CONFIG_COUNT": str(len(_HARDENED_SETTINGS)), "GIT_OPTIONAL_LOCKS": "0"}
+    for index, (key, value) in enumerate(_HARDENED_SETTINGS):
+        env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"] = key, value
+    return env
+
+
 def _harden_git_arguments(args: list[str]) -> list[str]:
     """Disable repository-configured hooks/helpers for approved Git reads."""
-    hardened = [
-        "-c", "core.fsmonitor=false",
-        "-c", "log.showSignature=false",
-        "-c", "format.pretty=medium",
-        "-c", "log.diffMerges=off",
-        "-c", "diff.submodule=short",
-        "-c", "diff.ignoreSubmodules=all",
-        "-c", "core.alternateRefsCommand=",
-        "-c", "branch.sort=refname",
-        "-c", "tag.sort=refname",
-        "--no-optional-locks",
-    ]
+    hardened = [part for key, value in _HARDENED_SETTINGS for part in ("-c", f"{key}={value}")]
+    hardened.append("--no-optional-locks")
     if not args:
         return hardened
     subcommand = args[0].casefold()

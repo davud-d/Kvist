@@ -32,7 +32,17 @@ from kernel.sandbox.terminal_paths import (
     _path_identity,
     _sha256_file,
 )
-from kernel.sandbox.terminal_rules import _SCRIPT_EXTENSIONS, _WINDOWS_CMD_BUILTINS, is_chain, split_chain
+from kernel.sandbox.script_shells import script_shell
+from kernel.sandbox.terminal_env import system_exec_path
+from kernel.sandbox.terminal_rules import (
+    _SCRIPT_EXTENSIONS,
+    _WINDOWS_CMD_BUILTINS,
+    POWERSHELLS,
+    is_chain,
+    is_script,
+    split_chain,
+)
+from kernel.sandbox.terminal_script import ScriptValidationMixin
 from kernel.sandbox.terminal_trust import (
     _env_interpreter_name,
     _is_trusted_system_executable,
@@ -49,14 +59,22 @@ from kernel.sandbox.terminal_types import (
 )
 
 
-class ExecutableBindingMixin:
+# No startup files, so nothing but the approved text decides what a script does. zsh would also replace "=ls" with
+# a program's path and stop at the "==" of a plain [ a == b ].
+_CLEAN_SHELL_FLAGS = {"zsh": ("-f", "-o", "no_equals"), "bash": ("--norc", "--noprofile"), "sh": ()}
+# Windows PowerShell prints in the console's old code page otherwise.
+_POWERSHELL_UTF8 = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)"
+
+
+class ExecutableBindingMixin(ScriptValidationMixin):
     """Executable resolution, origin approval and execution-context binding for TerminalExecutor.
 
     Instance attributes expected from TerminalExecutor.__init__: ``workspace``,
-    ``profile``, ``_allowed``, ``_policy``, ``_policy_note``, ``_is_windows`` and
+    ``profile``, ``_allowed``, ``_policy``, ``_policy_note``, ``_child_home``, ``_is_windows`` and
     ``_external_tool_paths``. Calls ``_split_pipe_segments``,
     ``_resolve_workspace_reference``, ``_looks_like_relative_script`` and the
-    hardlink and sensitive-path checks from ArgumentValidationMixin, and
+    hardlink and sensitive-path checks from ArgumentValidationMixin, ``_script_programs`` and
+    ``_script_referenced_files`` from ScriptValidationMixin, and
     ``_git_metadata_directory``, ``_git_common_directory`` and
     ``_git_configuration_paths`` from GitValidationMixin.
     """
@@ -159,11 +177,46 @@ class ExecutableBindingMixin:
                     identity_mismatch=False,
                 )
             else:
-                binding = self._resolve_executable_binding(token, work_dir, env)
+                binding = self._resolve_executable_binding(token, work_dir, self._shell_env(segment, env))
             bindings.append(binding)
+        bindings.extend(self._script_bindings(command, work_dir, env))
         if is_chain(command):
             bindings.append(self._resolve_executable_binding("sh", work_dir, env))
         return tuple(bindings)
+
+    def _shell_env(self, segment: list[str], env: dict[str, str]) -> dict[str, str]:
+        """A script's shell comes from the system alone, never from the project's or the person's PATH."""
+        if not is_script(segment) or self.sandbox_mode is SandboxMode.CONTAINER:
+            return env
+        shell = script_shell()
+        return {**env, "PATH": str(shell.folder) if self._is_windows and shell is not None else system_exec_path()}
+
+    def _is_script_shell(self, binding: ExecutableBinding) -> bool:
+        """MSYS2 lies in a folder its owner may write to, so its shell is bound by content instead of trusted by place."""
+        if not binding.resolved_path or binding.lookup_in_workspace or binding.target_in_workspace:
+            return False
+        shell = script_shell()
+        return binding.trusted_system or self._is_windows and shell is not None and shell.msys2 is not None
+
+    def _script_arguments(self, script: list[str]) -> list[str]:
+        name, _flag, text = script
+        if name in POWERSHELLS:
+            return ["-NoProfile", "-NonInteractive", "-Command", f"{_POWERSHELL_UTF8}\n{text}"]
+        if not self._is_windows:
+            return [*_CLEAN_SHELL_FLAGS[name], "-c", text]
+        # MSYS2 takes a Windows command line apart by rules of its own (quotes, patterns), so the text goes by file.
+        path = self._child_home / "kvist-script"
+        path.write_text(f"{text}\n", encoding="utf-8", newline="\n")
+        return [*_CLEAN_SHELL_FLAGS[name], path.as_posix()]
+
+    def _script_bindings(self, command: list[str], work_dir: Path, env: dict[str, str]) -> list[ExecutableBinding]:
+        """The programs named inside the scripts of a line, bound to the approval like a command of their own."""
+        bindings: list[ExecutableBinding] = []
+        for segment in self._split_pipe_segments(command):
+            bindings += [
+                self._resolve_executable_binding(name, folder, env) for name, folder in self._script_programs(segment, work_dir)
+            ]
+        return bindings
 
     def _resolve_executable_binding(
         self, token: str, work_dir: Path, env: dict[str, str], *, attest_shebang: bool = True
@@ -391,9 +444,15 @@ class ExecutableBindingMixin:
             # Programs a task builds in its workspace are exactly what it has to run.
             return
         segments = self._split_pipe_segments(command)
-        for index, segment in enumerate(segments):
-            token = segment[0]
-            binding = bindings[index]
+        for segment, binding in zip(segments, bindings):
+            if is_script(segment) and not self._is_script_shell(binding):
+                raise HardDenyError(f"Hard security denial: the system's own '{segment[0]}' for scripts is unavailable")
+        # The segments' own programs, then those their scripts name; a chain's sh is last and checked below.
+        for index, binding in enumerate(bindings[:-1] if is_chain(command) else bindings):
+            token = binding.token
+            if index >= len(segments) and not binding.resolved_path and not os.path.lexists(binding.lookup_path or ""):
+                # A script may write the program first. One that appears from elsewhere before the start changes the binding.
+                continue
             if binding.lookup_in_workspace and binding.lookup_path:
                 lookup = Path(binding.lookup_path)
                 try:
@@ -498,6 +557,8 @@ class ExecutableBindingMixin:
             )
             materialized.append(self._materialized_argv0(segment[0], binding, is_builtin))
             args = list(segment[1:])
+            if is_script(segment):
+                args = self._script_arguments(segment)
             if canonical_executable_name(segment[0]) == "git" and not is_exact_version_probe(segment):
                 args = _harden_git_arguments(args)
             materialized.extend(args)
@@ -524,8 +585,9 @@ class ExecutableBindingMixin:
 
     def _hash_referenced_files(self, command: list[str], work_dir: Path) -> list[tuple[str, str]]:
         paths: dict[str, Path] = {}
+        copied = self._copied_code(command, work_dir)
         for segment in self._split_pipe_segments(command):
-            for path in self._referenced_files_for_segment(segment, work_dir):
+            for path in [*self._referenced_files_for_segment(segment, work_dir), *copied]:
                 if not path.exists():
                     continue
                 try:
@@ -568,6 +630,8 @@ class ExecutableBindingMixin:
 
         if is_exact_version_probe(command):
             return found
+        if is_script(command):
+            return self._script_referenced_files(command, work_dir)
 
         if executable in {"bash", "sh"} and len(command) == 2:
             found.append(self._resolve_workspace_reference(command[1], work_dir, "script"))

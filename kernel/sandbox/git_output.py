@@ -33,7 +33,8 @@ from kernel.sandbox.command_policy import canonical_executable_name, unwrap_comm
 from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored, load_ignore_list
 from kernel.sandbox.secret_paths import is_env_name, is_secret_path, secret_name_globs
-from kernel.sandbox.terminal_rules import split_chain
+from kernel.sandbox.script_commands import commands_of
+from kernel.sandbox.terminal_rules import is_script, split_chain
 from kernel.sandbox.terminal_types import HardDenyError
 
 HIDDEN_LINE = "[hidden by Kvist: a secret or closed file / скрыто Kvist: секретный или закрытый файл]\n"
@@ -376,8 +377,13 @@ def patch_hiding(
     return GitHiding(
         tuple(words), work_dir, workspace, targets, prints_patches=not _PATCHLESS.issuperset(subcommands),
         archives="archive" in subcommands, trees=tuple(_named_trees(words, work_dir)),
-        elsewhere="submodule" in words,
+        elsewhere="submodule" in words or _holds_script(command),
     )
+
+
+def _holds_script(command: list[str]) -> bool:
+    """Whether a shell reads any of it: a script can change its folder before it runs Git."""
+    return any(is_script(segment) for segment in split_chain(command)[0])
 
 
 def _grep_position(segment: list[str]) -> int | None:
@@ -400,7 +406,8 @@ def _has_pattern(grep: list[str]) -> bool:
 def deny_unseen_git(command: list[str]) -> None:
     """Refuse a ``git grep`` that another program would start: its arguments are not Kvist's to add to."""
     for segment in split_chain(command)[0]:
-        if canonical_executable_name(segment[0]) in _TEXT_PROGRAMS or _is_git(segment[0]):
+        # A script is refused for a git grep by its own check (terminal_script.py).
+        if canonical_executable_name(segment[0]) in _TEXT_PROGRAMS or _is_git(segment[0]) or is_script(segment):
             continue
         if _grep_position(segment) is None and any(found == "grep" for found, _rest in _git_subcommands(segment)):
             raise HardDenyError(_RUN_DIRECTLY.format("git grep"))
@@ -444,6 +451,8 @@ def _named_trees(words: list[str], work_dir: Path) -> set[Path]:
 
 def _words(command: list[str]) -> list[str]:
     """The arguments, with a script such as the one of ``bash -c`` split into its words."""
+    if _holds_script(command):
+        return [word for part in commands_of(command) for word in (*part, ";")]
     words: list[str] = []
     for token in command:
         if not (_GIT_WORD.search(token) and any(char.isspace() for char in token)):

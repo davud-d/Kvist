@@ -24,6 +24,7 @@ import subprocess
 from kernel.config.system_workspace import is_system_workspace
 from kernel.sandbox.host_programs import host_program
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, quote_outside_text
+from kernel.sandbox.script_shells import script_shell
 
 
 _PROJECT_MARKERS = (
@@ -173,6 +174,10 @@ def current_project_context(workspace) -> str | None:
 def current_sandbox_context(sandbox_mode: str, network_allowed: bool, workspace_is_home: bool = False) -> str:
     """One compact line describing the active sandbox mode and network policy."""
     line = f"{sandbox_mode}, net {'allowed' if network_allowed else 'denied'}"
+    shell = script_shell()
+    if shell is not None:
+        # Not the person's login shell, which the "shell" line names: a fish user's scripts would come in fish.
+        line += f"; run_shell runs scripts in {shell.label()}"
     if workspace_is_home and sandbox_mode != "container":
         # Said here so the model does not plan around a sandbox that is not there.
         line += (

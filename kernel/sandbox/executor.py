@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import functools
+import glob
 import hashlib
 import ipaddress
 import json
@@ -73,7 +74,8 @@ from kernel.sandbox.delete_intent import asks_to_delete, names_file
 from kernel.sandbox.workspace_state import require_decided
 from kernel.sandbox.git_guard import GitGuard
 from kernel.sandbox.git_ownership import review_git_write, writes_git
-from kernel.sandbox.terminal_rules import strip_stderr_redirects
+from kernel.sandbox.script_commands import ScriptError, expand_globs, plan_of
+from kernel.sandbox.terminal_rules import POWERSHELLS, is_script, strip_stderr_redirects
 from kernel.sandbox.auto_approval import AutoApprovalGate, Classifier, refusal_note
 from kernel.sandbox.scratchpad import Scratchpad, ScratchpadFull
 from kernel.sandbox import workspace_trust
@@ -305,6 +307,22 @@ def no_one_to_ask(path: str) -> str:
         f"Changing '{path}' needs the person's approval and there is no one to ask here, so it did not "
         "happen. Report it as undone, with what you would have changed and why."
     )
+
+# More names than this is a job for the shell itself, which then asks.
+MAX_EXPANDED_WORDS = 200
+
+
+def _script_words(script: list[str], folder: Path) -> list[str]:
+    """Every argument and redirect target of a script, and the files its patterns match in ``folder``."""
+    try:
+        invocations = plan_of(script).invocations
+    except ScriptError:
+        return []  # the terminal refuses it
+    words = [word for item in invocations for word in (*item.argv[1:], *item.targets)]
+    matched = [name for word in words if any(char in word for char in "*?[") and not os.path.isabs(word) and "\0" not in word
+               for name in glob.glob(word, root_dir=folder)]
+    return [*words, *matched]
+
 
 class SafeExecutor:
     def __init__(
@@ -581,7 +599,7 @@ class SafeExecutor:
         """
         base = (self.workspace / cwd) if cwd else self.workspace
         line = " ".join(command)
-        for token in command[1:]:
+        for token in _script_words(command, base) if is_script(command) else command[1:]:
             if token.startswith("-"):
                 continue
             try:
@@ -629,6 +647,14 @@ class SafeExecutor:
         """What the project's rules say about starting this program somewhere other than run_shell."""
         return self._terminal.program_rule(command)
 
+    def shell_command(self, command: list[str], cwd: object) -> list[str]:
+        """The argv that runs: a line that needs a shell only for ``*.py`` gets the names filled in instead."""
+        if not is_script(command) or command[0] in POWERSHELLS or not isinstance(cwd, (str, type(None))):
+            return command
+        folder = Path(os.path.normpath(self.workspace / (cwd or ".")))
+        roots = (self.workspace, Path("/usr"), *([self.scratchpad.path] if self.scratchpad is not None else []))
+        return expand_globs(command[2], folder, roots, MAX_EXPANDED_WORDS) or command
+
     def shell_folder(self, command: list[str], cwd: object) -> str:
         """The folder an approval of this ``run_shell`` will name; "" for the workspace root."""
         if isinstance(cwd, str) or cwd is None:
@@ -643,9 +669,10 @@ class SafeExecutor:
             return False
         if args.get("background") or args.get("network") or args.get("sandbox", "default") != "default":
             return False
-        if writes_git(args.get("command") or []):
+        shell_command = self.shell_command(args.get("command") or [], args.get("cwd"))
+        if writes_git(shell_command):
             return False
-        return self.explain_shell_command(args.get("command"), role=self.active_role).get("verdict") == "allow"
+        return self.explain_shell_command(shell_command, role=self.active_role).get("verdict") == "allow"
 
     @contextmanager
     def parallel_shell_slot(self, sink: Callable[[str], None] | None, cancel: threading.Event):
@@ -1367,11 +1394,14 @@ class SafeExecutor:
         The whole-string test sees only the last one. Only an existing file counts here, so ``process.env``
         as a search pattern or a commit message is not refused; ``.env*`` names are the terminal's own rule.
         """
-        try:
-            words = shlex.split(command[0]) if len(command) == 1 else command
-        except ValueError:
-            words = command
         base = self.workspace / (cwd or "")
+        if is_script(command):
+            words = ["", *_script_words(command, base)]
+        else:
+            try:
+                words = shlex.split(command[0]) if len(command) == 1 else command
+            except ValueError:
+                words = command
         values = (re.split(r"[=:]", word)[-1] for word in words[1:])
         return any(value.casefold().endswith(".env") and os.path.isfile(base / value) for value in values)
 
@@ -3378,6 +3408,7 @@ class SafeExecutor:
         if timeout is not None and not isinstance(timeout, (int, float)):
             raise ExecutorError("run_shell.timeout must be a number")
 
+        command = self.shell_command(command, cwd)
         command, drop_stderr = strip_stderr_redirects(command)
         command, cwd, rewrites = self._relativize_workspace_paths(command, cwd)
         path_note = _path_rewrite_note(rewrites)
@@ -3573,6 +3604,9 @@ class SafeExecutor:
                 rewrites.append((f"git -C {command[2]}", f"cwd {relative}"))
                 command, cwd = ["git", *command[3:]], relative
         base = self.workspace / (cwd or ".")
+        if is_script(command):
+            # Its text is no path, whatever it begins with.
+            return command, cwd, rewrites
         rewritten = [command[0]]
         for token in command[1:]:
             relative = self._workspace_relative(token, base) if os.path.isabs(token) else None

@@ -18,6 +18,7 @@ import threading
 from typing import Callable, Literal, Protocol, runtime_checkable
 
 from kernel.sandbox.host_programs import host_program
+from kernel.sandbox.terminal_rules import approval_line, is_script
 
 FetchDecision = Literal["once", "always", "deny"]
 
@@ -217,9 +218,7 @@ class TerminalApprovalGate:
         _enter_hitl()
         try:
             console = Console()
-            command_text = sanitize_display_text(
-                json.dumps(command, ensure_ascii=False)
-            )
+            command_text = sanitize_display_text(shown_command(command))
             parts = (command_text, sanitize_display_text(folder) if folder else "", sanitize_display_text(reason))
 
             def show(fit: bool) -> bool:
@@ -243,6 +242,11 @@ class TerminalApprovalGate:
                 TerminalExecutor._hitl_resume_fn()
 
 
+def shown_command(command: list[str]) -> str:
+    """The argv as it is, or a script as it is written: nobody can judge a script by one escaped line."""
+    return approval_line(command, "") if is_script(command) else json.dumps(command, ensure_ascii=False)
+
+
 def _command_panel(console, command: str, folder: str, reason: str, fit: bool):
     """The command question's panel and whether anything was cut to fit it into the window."""
     from rich.panel import Panel
@@ -259,10 +263,10 @@ def _command_panel(console, command: str, folder: str, reason: str, fit: bool):
     heading = Text("⚠️  DANGEROUS COMMAND DETECTED\n\n", style="bold red")
     footer = Text(
         "\n\nThis command requires explicit authorization. "
-        "Proceed only if every argv element and the reason are expected.",
+        "Proceed only if every part of the command and the reason are expected.",
         style="dim",
     )
-    argv = Text.assemble(("Argv: ", "bold"), (command, "yellow"))
+    argv = Text.assemble(("Command / Команда: ", "bold"), (command, "yellow"))
     where = Text.assemble(("Directory / Каталог: ", "bold"), (folder, "yellow")) if folder else None
     why = Text.assemble(("Reason: ", "bold"), reason)
     cut = False

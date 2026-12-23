@@ -25,11 +25,15 @@ from kernel.sandbox.outside_paths import covered, grant_problem, grant_target, k
 from kernel.sandbox.redaction import redact_text
 from kernel.sandbox.sandbox import SandboxMode
 from kernel.sandbox.ignore_file import IGNORE_FILE_NAME, IgnoreFileError, is_ignored
+from kernel.sandbox.script_commands import plan_of_line
 from kernel.sandbox.secret_paths import UnsafeSecretPathError, count_workspace_inode_aliases
 from kernel.sandbox.self_info import self_termination_denial
 from kernel.sandbox.terminal_limits import _MAX_COMMAND_CHARS, _MAX_COMMAND_ITEMS
 from kernel.sandbox.terminal_paths import _is_relative_to
 from kernel.sandbox.terminal_rules import (
+    git_message_values,
+    is_chain,
+    is_script,
     split_chain,
     _CMD_DANGEROUS_INLINE_RE,
     _FORBIDDEN_OPERATORS,
@@ -48,8 +52,6 @@ from kernel.sandbox.terminal_rules import (
 from kernel.sandbox.terminal_sudo import sudo_inner_command
 from kernel.sandbox.terminal_types import CommandNotAllowedError, ExecutableBinding, HardDenyError
 
-# ``-m`` alone or after argument-less ``git commit`` letters (``-am``): the message is the next argument.
-_GIT_MESSAGE_FLAG_RE = re.compile(r"-[aeqsvn]*m")
 # Their arguments are refspecs, ``<source>:<name of a branch or tag>``.
 _GIT_REFSPEC_SUBCOMMANDS = frozenset({"push", "fetch", "pull"})
 
@@ -90,24 +92,6 @@ def _docker_path_is_risk_graded(tokens: list[str], index: int) -> bool:
         and not previous.startswith("--")
         and "v" in previous[1:]
     )
-
-
-def _git_message_values(args: list[str]) -> frozenset[int]:
-    """Indexes of ``git commit`` arguments that are the message: prose git stores, never a path or shell text."""
-    if args[:1] != ["commit"]:
-        return frozenset()
-    found: set[int] = set()
-    index = 1
-    while index < len(args) and args[index] != "--":
-        token = args[index]
-        if token == "--message" or _GIT_MESSAGE_FLAG_RE.fullmatch(token):
-            found.add(index + 1)
-            index += 2
-            continue
-        if token.startswith(("--message=", "-m")):
-            found.add(index)
-        index += 1
-    return frozenset(found)
 
 
 class ArgumentValidationMixin:
@@ -164,6 +148,9 @@ class ArgumentValidationMixin:
         for index, segment in enumerate(self._split_pipe_segments(command)):
             trusted_probe = bindings is None or bindings[index].trusted_system
             self._hard_validate_single(segment, work_dir, trusted_probe=trusted_probe)
+        if is_chain(command):
+            # What no single command shows: one brings or writes a file, the next one runs it.
+            self._validate_written_code(plan_of_line(command), work_dir)
 
     def _validate_allowlist(
         self,
@@ -280,6 +267,12 @@ class ArgumentValidationMixin:
             raise HardDenyError(
                 f"Hard security denial: this option of '{command[0]}' hides what it runs; "
                 "write the command out plainly"
+            )
+        if is_script(inner):
+            # Behind a wrapper it would miss every rule kept for scripts: who is asked, what its files are bound to.
+            raise HardDenyError(
+                f"Hard security denial: a script is a command of its own, not one started by '{command[0]}'; run_shell "
+                "has a timeout and an environment of its own"
             )
         own_arguments = command[1:len(command) - len(inner)]
         self._validate_common_tokens(own_arguments, executable, work_dir=work_dir)
@@ -433,6 +426,9 @@ class ArgumentValidationMixin:
                 )
 
     def _validate_shell_command(self, command: list[str], executable: str, work_dir: Path) -> None:
+        if is_script(command):
+            self._validate_script(command, work_dir)
+            return
         if executable in {"bash", "sh"}:
             if len(command) != 2:
                 raise HardDenyError(
@@ -526,7 +522,7 @@ class ArgumentValidationMixin:
             raise HardDenyError(
                 "Hard security denial: credential-bearing command arguments are forbidden"
             )
-        prose = _git_message_values(tokens) if executable == "git" else frozenset()
+        prose = git_message_values(tokens) if executable == "git" else frozenset()
         refspecs = executable == "git" and not _GIT_REFSPEC_SUBCOMMANDS.isdisjoint(tokens[:1])
         # A secret anywhere in the command is the reason given, before any path's question.
         for token_index, token in enumerate(tokens):
@@ -544,12 +540,13 @@ class ArgumentValidationMixin:
                 )
             if token_index in prose:
                 continue
+            # In a script such a word stood in quotes: what the shell expands was read as syntax.
             # Exact match only with shell operator (not substring!)
-            if token in _FORBIDDEN_OPERATORS:
+            if token in _FORBIDDEN_OPERATORS and not self._in_script:
                 raise HardDenyError(f"Hard security denial: shell operator '{token}' is forbidden")
 
             # Detect command substitution inside arguments: $(…), `…`, ${…}
-            if _SUBST_RE.search(token):
+            if _SUBST_RE.search(token) and not self._in_script:
                 raise HardDenyError(
                     "Hard security denial: Command substitution ($(), ``, ${}) is forbidden"
                 )
@@ -830,7 +827,7 @@ class ArgumentValidationMixin:
         only recorded; every later validation requires the grant the person or
         the classifier gave for it.
         """
-        if visible_in_sandbox(path, self._run_home) or self._names_scratch_path(str(path)):
+        if visible_in_sandbox(path, self._run_home) or self._names_scratch_path(str(path)) or self._is_private_tmp(path):
             return
         self._check_resolved_sensitive_path(path, kind)
         target = grant_target(path)
@@ -879,7 +876,7 @@ class ArgumentValidationMixin:
             raise HardDenyError(
                 f"Hard security denial: cannot resolve {kind}: {error}"
             ) from error
-        if self.scratch is not None and self.scratch.owns(candidate):
+        if self.scratch is not None and self.scratch.owns(candidate) or self._is_private_tmp(candidate):
             return candidate
         if not _is_relative_to(candidate, self.workspace) and covered(candidate, self._run_granted | self._mentioned()):
             self._check_resolved_sensitive_path(candidate, kind)

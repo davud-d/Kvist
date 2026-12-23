@@ -9,7 +9,7 @@
   "dive": {"version": "0.2.2", "digest": "sha256:ced01a2a2bfd22be077372b599cbf7a63f24fd63b692178ec2a700fec0509eb3"},
   "documents": {"version": "0.1.2", "digest": "sha256:2942831e8fdfdfb31f84ce969a9c89182b04d01aa57fed177ecc4ae74a2a81b0"},
   "gmail": {"version": "0.4.0", "digest": "sha256:8d091b814822d155b46b3d600c5e5ad946218dc8be309f469c65b6869273736b"},
-  "kvist_docs": {"version": "0.1.27", "digest": "sha256:4ec4771314c20f0e6b627c49762bec354ae29bbef77fcd9bfbfc53d0e47c782e"},
+  "kvist_docs": {"version": "0.1.28", "digest": "sha256:27bef3fbf98d4c79094197e3d6d58c2124af503beeb7a91b97eebf3786d36349"},
   "presentations": {"version": "0.1.0", "digest": "sha256:5ef7487a85ead0576ed5a1762359ae8ddba42570b4f3819ff430cb678eb0cbcc"},
   "project_overview": {"version": "0.1.1", "digest": "sha256:727b1a3e7a6d0833b58e3b6b9672a23389a2e28f2dee924e43a609b2c7d7fc6f"},
   "self_review": {"version": "0.1.0", "digest": "sha256:4831eb3be42c90080555c8c6cb126636c630e4930565688bd79d9a81d4624176"},
@@ -17,7 +17,7 @@
   "static_checks": {"version": "0.1.1", "digest": "sha256:e7b37ee76aec6af8bcb2ae4a87661794c2bbefb45015990f3451340b3aef8db6"},
   "telegram": {"version": "0.3.1", "digest": "sha256:c13d3ef0d2bd24b689fdad91dc51fdf079e18f53236c0cd2dc230294e0da0f3a"},
   "test_runner": {"version": "0.1.1", "digest": "sha256:be22609221c2e129b21832de9455c4ac18d0c43053f7ee819645fe608dedc2db"},
-  "video": {"version": "0.1.1", "digest": "sha256:7e637c38af6ff1046b6c0704b830276195480347a316e7247bb3c0e5a5f6563a"},
+  "video": {"version": "0.1.2", "digest": "sha256:0f1a5cbeecdabdb839a7fda22d9e79961169428e0ad4b21a1080a456095940c4"},
   "visualize": {"version": "0.1.2", "digest": "sha256:7812c1bff7b71e275fc13b08c35c7466d97a0460982160dd4547bc67273bd9f3"},
   "website": {"version": "0.1.0", "digest": "sha256:96362129daf190f5588ba705a624aa1c023ffaddca506e9c97657b576b3deb10"}
 }

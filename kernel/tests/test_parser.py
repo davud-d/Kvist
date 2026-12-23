@@ -250,6 +250,7 @@ def test_run_shell_keeps_windows_backslashes(monkeypatch):
     from kernel.protocol import parser
 
     monkeypatch.setattr(parser, "_SHELL_ESCAPE", "")
+    monkeypatch.setattr("kernel.sandbox.script_shells.script_shell", lambda: None)
     plain = command_for("run_shell", {"command": r"type C:\Users\me\a.txt"}).action.args["command"]
     quoted = command_for("run_shell", {"command": r'dir "C:\Program Files\Kvist"'}).action.args["command"]
     assert plain == ["type", r"C:\Users\me\a.txt"]

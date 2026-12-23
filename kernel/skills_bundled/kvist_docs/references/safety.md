@@ -40,14 +40,24 @@ folder and the filesystem root cannot be opened this way.
 - A command line may join commands with `|`, `&&`, `||` and `;`. Each command of the line is
   validated, risk-graded and matched against the rules as if it ran alone: the line runs
   without asking only when every command would, and the riskiest one decides the approval.
-  No other shell syntax reaches the shell: redirects (`>`, `>>`, `<`), `&`, `$()` and
-  variables are refused, every other token is quoted, and each command starts in the
-  command's `cwd` (`cd` does not carry over). On Windows such a line needs a trusted `sh`,
-  and a cmd built-in (`dir`, `cd`, ...) cannot be part of it.
+  `2>&1` and `2>/dev/null` belong to such a line, and `*.py` is filled in with file names.
+- Any other shell syntax (redirects, `$()`, variables, loops, functions, heredocs, `cd`, several
+  lines) makes the whole text a script. It runs in zsh, else bash, else sh: the system's own,
+  without startup files; on Windows in MSYS2 when it is installed, else PowerShell. A script
+  always asks, showing its text as written; no `allow` or `host` rule covers it, `deny` and `ask`
+  rules hold for every command in it. Each command, also inside loops, functions, `$()` and
+  heredocs, meets the checks of a command run alone (`rm`, `sudo`, secret files stay refused),
+  and what hides a command is refused: a command name out of a variable, `eval`, `alias`, code
+  piped into a shell, a changed `PATH`. Git writes and `git grep` run as commands of their own.
+  Commands of a line are judged together: words put together from variables, a file written and then
+  run, a shell file's own dangerous commands, files emptied or moved to the wiped `/tmp`.
+  In auto mode the classifier answers for a script only inside the Linux sandbox; elsewhere the
+  person does. Files a script writes are not in the change journal (`/revert`).
 - An absolute path inside the workspace works like a relative one. A path outside it in a
   sandboxed command is asked about for that one run (by the classifier in auto mode) and,
   once allowed, bound into the sandbox with its secret files masked. `/`, a folder holding the
-  whole home and Kvist's settings folder are never granted; `~` is not expanded.
+  whole home and Kvist's settings folder are never granted; `~` is refused there: it would be an
+  empty folder.
 - `ssh`, `scp` and `sftp` run in host mode with network, with the person's keys and
   `~/.ssh/config`, and ask every time. Host mode with network runs without Bubblewrap, so
   root's files keep their real owner. Nothing in Kvist types a password or passphrase.
@@ -64,7 +74,7 @@ folder and the filesystem root cannot be opened this way.
 - A dangerous command, an overwrite of an existing file, or a command outside the rules
   opens an approval: run once, "don't ask again" (saves a rule), or refuse. "Don't ask
   again" is never offered for an intrinsically dangerous command, nor for a line of several
-  commands (a rule matches one command).
+  commands or a script (a rule matches one command).
 - With no terminal or interface to answer (headless, `--approval-mode deny`) approvals are refused.
 - `fetch_url` opens well-known documentation hosts without asking. Any other host asks once:
   yes, always for this host (saved as `web_domains`), or no. Local and private addresses

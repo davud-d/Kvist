@@ -114,6 +114,7 @@ _KILLALL_FLAG_LONG = {"--ignore-case": "I", "--regexp": "r", "--exact": "e"}
 _SIGNAL_OPTION_RE = re.compile(r"^-(?:\d+|[A-Z][A-Z0-9+-]+)$")
 
 from kernel.sandbox.command_policy import unwrap_command
+from kernel.sandbox.script_commands import ScriptError, plan_script
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,22 +305,32 @@ def _shell_script_stops(
 def _read_script_stops(script: str | None, chain, depth: int, script_resolver=None) -> str | None:
     if depth >= 3 or script is None:
         return None
+    for command in script_commands(script):
+        what = _what_segment_stops(command, chain, depth + 1, script_resolver)
+        if what is not None:
+            return what
+    return None
+
+
+def script_commands(script: str) -> list[list[str]]:
+    """The commands of a script; split at its operators when the reader cannot follow it."""
+    try:
+        return [list(item.argv) for item in plan_script(script).invocations if item.argv]
+    except ScriptError:
+        pass
     lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
     except ValueError:
-        return None
-    command: list[str] = []
-    for token in [*tokens, ";"]:
-        if token not in _SHELL_OPERATORS:
-            command.append(token)
-            continue
-        what = _what_segment_stops(command, chain, depth + 1, script_resolver)
-        if what is not None:
-            return what
-        command = []
-    return None
+        return []
+    commands: list[list[str]] = [[]]
+    for token in tokens:
+        if token in _SHELL_OPERATORS:
+            commands.append([])
+        else:
+            commands[-1].append(token)
+    return [command for command in commands if command]
 
 
 def _shell_script(args: list[str]) -> str | None:
