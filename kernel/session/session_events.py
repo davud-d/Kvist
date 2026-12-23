@@ -35,6 +35,7 @@ from kernel.session.durable_json import (
     append_private_bytes,
     delete_private_file,
     read_private_bytes,
+    read_private_tail,
     update_private_bytes,
 )
 from kernel.protocol.event_stream_ui import EventStreamUI
@@ -186,6 +187,40 @@ def read_history(
         "skipped_lines": skipped,
         "journal_bytes": len(raw),
     }
+
+
+def read_last_event(path: Path, workspace: Path) -> dict[str, Any] | None:
+    """The newest valid journal entry, read from the tail instead of the whole file.
+
+    A session picker asks every session for its last event to show unread marks;
+    parsing each complete journal for one number makes opening a folder with a
+    year of history take seconds. A torn last line or trailing garbage is
+    scanned past, as ``read_history`` skips it. None means no valid entry.
+    """
+    length = 64 * 1024
+    while True:
+        raw = read_private_tail(path, boundary=workspace, max_bytes=length) or b""
+        if not raw:
+            return None
+        complete = len(raw) < length
+        lines = raw.splitlines()
+        if not complete and lines:
+            # The tail may begin in the middle of a record; its first line is not a whole one.
+            lines = lines[1:]
+        for line in reversed(lines):
+            if not line.strip():
+                continue
+            entry = _parse_entry(line)
+            if entry is not None:
+                return {
+                    "seq": entry.seq,
+                    "turn": entry.turn,
+                    "ts": entry.ts,
+                    "event": entry.event,
+                }
+        if complete:
+            return None
+        length *= 2
 
 
 def journal_size(path: Path) -> int:

@@ -560,21 +560,27 @@ def discard_session_if_empty(self, session: str) -> bool:
     return delete_session(self, session)
 
 
-def find_resumable_session(self) -> str | None:
+def find_resumable_session(
+    self, documents: dict[str, dict[str, Any]] | None = None
+) -> str | None:
     """Name the session holding the most recent resumable checkpoint.
 
     A launch opens its own session, so an interrupted run's checkpoint is
     usually not in the active one any more. Scanning is what keeps ``/resume``
     reachable without pinning a launch to the previous conversation. Damaged
     sessions are skipped rather than reported as resumable, and so are sessions
-    end_session closed: nobody continues those.
+    end_session closed: nobody continues those. ``documents`` lets a caller that
+    just read every document (the listing) pass them on instead of reading twice.
     """
+    if documents is None:
+        documents = {}
+        for session in list_sessions(self):
+            try:
+                documents[session] = read_session_document(self, session)
+            except JsonStorageCorruptError:
+                continue
     newest: tuple[float, str] | None = None
-    for session in list_sessions(self):
-        try:
-            document = read_session_document(self, session)
-        except JsonStorageCorruptError:
-            continue
+    for session, document in documents.items():
         if not document or _session_checkpoint(document) is None or document.get("closed") is True:
             continue
         if isinstance(document.get("service"), dict):

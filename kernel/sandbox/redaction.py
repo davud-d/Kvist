@@ -1,6 +1,7 @@
 """Central secret redaction for persistence, diagnostics, UI, and model input."""
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import unicodedata
@@ -134,6 +135,7 @@ _DANGEROUS_UNICODE_FORMAT_CONTROLS = frozenset({
 })
 
 
+@functools.lru_cache(maxsize=65536)
 def _is_sensitive_key(key: str) -> bool:
     normalized = re.sub(r"[^a-z0-9]", "", key.casefold())
     return any(normalized.endswith(suffix) for suffix in _SENSITIVE_KEY_SUFFIXES)

@@ -107,6 +107,23 @@ class _FakeProcess:
         return ProcessSnapshot("local", self.workspace, self.session, state="running", pid=42)
 
 
+def test_sessions_take_the_last_journal_event_without_reading_the_whole_history(tmp_path):
+    store = SessionStore(tmp_path)
+    store.create("one")
+    journal = tmp_path / ".kvist" / "sessions" / "one.events.jsonl"
+    journal.write_text(
+        json.dumps({"seq": 1, "turn": 1, "ts": 1.0, "event": {"type": "user", "text": "go"}}) + "\n"
+        + json.dumps({"seq": 2, "turn": 1, "ts": 2.0, "event": {"type": "message", "markdown": "done"}}) + "\n"
+        + '{"seq": 3, "turn": 1, "event": {"type": "turn_',
+        encoding="utf-8",
+    )
+
+    item = LocalRuntime("local", [str(tmp_path)], EventBroker()).sessions(str(tmp_path))["session_items"][0]
+
+    assert item["last_event_id"] == 2
+    assert item["last_event_type"] == "message"
+
+
 def test_agent_start_is_lazy_and_sessions_are_independent(tmp_path, monkeypatch):
     store = SessionStore(tmp_path)
     store.create("alpha")

@@ -907,6 +907,28 @@ def test_turn_without_any_priced_call_has_no_cost_rather_than_zero(tmp_path):
     assert "cost_usd" not in usage and "cost_approx" not in usage
 
 
+def test_last_event_reads_the_tail_past_torn_lines_and_garbage(tmp_path):
+    path = tmp_path / "s.events.jsonl"
+    records = [
+        json.dumps({"seq": i, "turn": 1, "ts": 1.0, "event": {"type": "message", "markdown": "x" * 4096}})
+        for i in range(1, 60)
+    ]
+    path.write_text("\n".join(records) + '\n{"seq": 60, "turn": 1, "event": {"ty', encoding="utf-8")
+
+    last = session_events.read_last_event(path, tmp_path)
+
+    assert last is not None and last["seq"] == 59
+    assert last["event"] == {"type": "message", "markdown": "x" * 4096}
+    assert session_events.read_last_event(tmp_path / "absent.events.jsonl", tmp_path) is None
+
+
+def test_last_event_with_no_valid_record_is_none(tmp_path):
+    path = tmp_path / "bad.events.jsonl"
+    path.write_bytes(b"not json\n" + b"{" * 70_000 + b"\n")
+
+    assert session_events.read_last_event(path, tmp_path) is None
+
+
 def test_cost_does_not_leak_into_the_next_turn(tmp_path):
     path = tmp_path / ".kvist" / "sessions" / "u.events.jsonl"
     journal = SessionJournal(tmp_path, lambda: path, print)

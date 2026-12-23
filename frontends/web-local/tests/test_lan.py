@@ -618,6 +618,25 @@ def test_the_live_stream_of_a_forgotten_phone_ends_and_carries_nothing_more(scop
 
 # ---- a controller that lost its interface files ----------------------------------------------------------------
 
+def test_a_client_that_closes_early_does_not_print_a_crash(capsys):
+    server = ControllerHTTPServer(("127.0.0.1", 0), SimpleNamespace(), admin_token="test-admin")
+    try:
+        for error in (BrokenPipeError(32, "Broken pipe"), ConnectionResetError(104, "reset")):
+            try:
+                raise error
+            except OSError:
+                server.handle_error(None, ("127.0.0.1", 12345))
+        assert capsys.readouterr().err == ""
+
+        try:
+            raise RuntimeError("real failure")
+        except RuntimeError:
+            server.handle_error(None, ("127.0.0.1", 12345))
+        assert "real failure" in capsys.readouterr().err
+    finally:
+        server.server_close()
+
+
 def test_lost_interface_files_answer_500_and_never_drop_the_connection(lan_server, monkeypatch):
     token = pair(lan_server)["token"]
 

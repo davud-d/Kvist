@@ -511,6 +511,20 @@ def read_private_bytes(
     return _read_regular_bytes(validate_storage_path(path, boundary), max_bytes)
 
 
+def read_private_tail(
+    path: Path,
+    *,
+    boundary: Path,
+    max_bytes: int,
+) -> bytes | None:
+    """Read up to the last ``max_bytes`` of a private file, or None when it does not exist."""
+    if max_bytes <= 0:
+        raise JsonStorageError("Invalid tail length")
+    return _read_regular_bytes(
+        validate_storage_path(path, boundary), max_bytes, tail=True
+    )
+
+
 def read_backup_bytes(
     path: Path,
     *,
@@ -839,7 +853,9 @@ def read_private_range(path: Path, *, boundary: Path, offset: int, length: int) 
     return _read_regular_bytes(validate_storage_path(path, boundary), length, offset=offset)
 
 
-def _read_regular_bytes(path: Path, max_bytes: int, *, offset: int | None = None) -> bytes | None:
+def _read_regular_bytes(
+    path: Path, max_bytes: int, *, offset: int | None = None, tail: bool = False
+) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -857,7 +873,7 @@ def _read_regular_bytes(path: Path, max_bytes: int, *, offset: int | None = None
     try:
         _validate_open_file(descriptor, path)
         size = os.fstat(descriptor).st_size
-        if offset is None and size > max_bytes:
+        if offset is None and not tail and size > max_bytes:
             raise JsonStorageError(
                 f"JSON storage {path.name!r} exceeds {max_bytes} bytes"
             )
@@ -868,6 +884,9 @@ def _read_regular_bytes(path: Path, max_bytes: int, *, offset: int | None = None
                 if offset + max_bytes > size:
                     raise JsonStorageError("Incomplete indexed record")
                 handle.seek(offset)
+                return handle.read(max_bytes)
+            if tail:
+                handle.seek(max(0, size - max_bytes))
                 return handle.read(max_bytes)
             raw = handle.read(max_bytes + 1)
         if len(raw) > max_bytes:

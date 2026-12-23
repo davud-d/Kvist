@@ -7,6 +7,7 @@ import json
 import logging
 import mimetypes
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -142,6 +143,13 @@ class ControllerHTTPServer(ThreadingHTTPServer):
             else {address[0]}
         )
         super().__init__(address, ControllerHandler)
+
+    def handle_error(self, request, client_address) -> None:
+        # A browser that reloads or closes a tab before the response is written is normal, not a
+        # server failure; a traceback per reset from several threads buries the real errors.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
 
     def phone_scope(self) -> set[str] | None:
         """The folders a phone may use, or None when this server is not serving phones."""

@@ -48,6 +48,7 @@ from kernel.session.session_events import (
     MAX_HISTORY_LIMIT,
     journal_size,
     read_history,
+    read_last_event,
 )
 from kernel.session.session_titler import session_display_title
 from kernel.session.session_usage import UsageTotals, family_totals
@@ -87,15 +88,8 @@ class SessionStore:
         self._storage_warnings: list[str] = []
         self.current_session = load_active_session(self)
 
-    def _session_items(
-        self,
-        sessions: list[str],
-        *,
-        with_histories: bool = True,
-    ) -> list[dict[str, Any]]:
-        # Every document is read before any item is built: a session's total needs its children's.
+    def _documents(self, sessions: list[str]) -> dict[str, dict[str, Any]]:
         documents: dict[str, dict[str, Any]] = {}
-        journal_bytes: dict[str, int] = {}
         for name in sessions:
             try:
                 documents[name] = read_session_document(self, name)
@@ -103,8 +97,19 @@ class SessionStore:
                 self._storage_warnings.append(
                     f"Session {name!r} is damaged and was hidden from the session list."
                 )
-                continue
-            journal_bytes[name] = self._journal_bytes(name)
+        return documents
+
+    def _session_items(
+        self,
+        sessions: list[str],
+        *,
+        with_histories: bool = True,
+        documents: dict[str, dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        # Every document is read before any item is built: a session's total needs its children's.
+        if documents is None:
+            documents = self._documents(sessions)
+        journal_bytes = {name: self._journal_bytes(name) for name in documents}
         family = family_totals(documents)
 
         items: list[dict[str, Any]] = []
@@ -158,14 +163,15 @@ class SessionStore:
 
     def _overview(self, *, with_histories: bool) -> dict[str, Any]:
         sessions = list_sessions(self)
+        documents = self._documents(sessions)
         return {
             "active_session": self.current_session,
             "sessions": sessions,
             "session_items": self._session_items(
-                sessions, with_histories=with_histories
+                sessions, with_histories=with_histories, documents=documents
             ),
             "checkpoint": peek_checkpoint(self),
-            "resumable_session": find_resumable_session(self),
+            "resumable_session": find_resumable_session(self, documents),
             "warnings": list(self._storage_warnings),
         }
 
@@ -205,6 +211,12 @@ class SessionStore:
         )
         # A frontend reads this: tool calls in the person's words, never the journal's action names.
         return {"session": name, **present_history(page), **end_session.notice_fields(document)}
+
+    def last_event(self, name: str) -> dict[str, Any] | None:
+        """The newest valid journal record of a session, read from the tail alone."""
+        if not is_valid_session_name(name):
+            raise ValueError(f"Invalid session name: {name!r}")
+        return read_last_event(get_journal_path(self, name), self.executor.workspace)
 
     def create(self, name: str) -> dict[str, Any]:
         if not is_valid_session_name(name):

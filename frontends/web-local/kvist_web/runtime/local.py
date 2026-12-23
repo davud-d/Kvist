@@ -55,7 +55,8 @@ class LocalRuntime(Runtime):
         path = self._workspace(workspace)
         from kernel.protocol.mentions import workspace_choices
 
-        payload = SessionStore(path).listing()
+        store = SessionStore(path)
+        payload = store.listing()
         if path not in self._mentions:
             self._mentions[path] = workspace_choices(path)
         payload["mentions"] = self._mentions[path]
@@ -65,10 +66,9 @@ class LocalRuntime(Runtime):
             if item["workspace"] == str(path)
         }
         for item in payload["session_items"]:
-            history = SessionStore(path).history(item["name"], limit=1)
-            events = history["events"]
-            item["last_event_id"] = events[-1]["seq"] if events else 0
-            item["last_event_type"] = events[-1]["event"].get("type", "") if events else ""
+            last = store.last_event(item["name"])
+            item["last_event_id"] = last["seq"] if last else 0
+            item["last_event_type"] = last["event"].get("type", "") if last else ""
             item["execution"] = processes.get(item["name"], {}).get("state", "idle")
             item["pending_input"] = processes.get(item["name"], {}).get("pending_input")
         return payload
