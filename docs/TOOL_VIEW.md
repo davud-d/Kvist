@@ -42,7 +42,7 @@ the core and by `--session-op history`, which translates what it returns.
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | Which card to draw. One of the `kinds` of the table: `terminal`, `read`, `write`, `edit`, `delete`, `list`, `search`, `web`, `git`, `skill`, `plan`, `question`, `wait`, `helper`, `memory`, `conversations`, `schedule`, `image`, `variants`, `handoff`, `feedback`, `answer`, `other`. A frontend that does not know a kind draws it as `other`: name and target on one line. |
+| `kind` | Which card to draw. One of the `kinds` of the table: `terminal`, `read`, `write`, `edit`, `delete`, `list`, `search`, `web`, `git`, `skill`, `plan`, `question`, `wait`, `helper`, `memory`, `conversations`, `schedule`, `image`, `variants`, `handoff`, `feedback`, `tasks`, `answer`, `other`. A frontend that does not know a kind draws it as `other`: name and target on one line. |
 | `name` | The call's name, `{"en", "ru"}`. Show the one of the interface's language. |
 | `target` | What the call touches, as plain text in no language: a path, a command, `"query"`, a URL. May be `""`. |
 | `skill` | Only for a skill's own tool: the skill's name, `{"en", "ru"}` (Browser / Браузер), shown before the tool's name. A call that is *about* a skill (loading it, reading its guide) names it in `name` instead: Load skill Browser / Подключение навыка Браузер. |
@@ -52,7 +52,8 @@ the core and by `--session-op history`, which translates what it returns.
 `input` keys by kind: `terminal`: `command` (one string), `background`, `job_id`; `read`: `path`,
 `start_line`, `end_line` or `paths`; `write`: `path`, `content`; `edit`: `path`, `old_text` (absent when the
 text is appended), `new_text`; `delete`, `list`, `git`: `path`; `search`: `query`, `path`; `web`: `query` or
-`url`; `wait`: `seconds`. Other kinds carry no `input` keys: `name` and `target` say everything.
+`url`; `wait`: `seconds`; `tasks`: `items`, the whole task list as it now stands, each
+`{"title", "status"}` with the status `pending`, `in_progress` or `done`. Other kinds carry no `input` keys: `name` and `target` say everything.
 
 A frontend shows a call as `name` followed by `target` (and for a skill, `skill · name target`). It never
 builds a name of its own from anything else.
@@ -112,6 +113,7 @@ Given an event's `action_type` *t*, arguments *a* (`action_args`, `{}` when abse
    | `role` | `a.target_role` |
    | `schedule_id` | `a.id` |
    | `executor` | `a.executor_id` |
+   | `active_task` | the `title` of the first of `a.items` whose `status` is `in_progress` |
 
    A missing or non-string argument counts as `""`. Surrounding whitespace is stripped.
 5. For `skill_call`: `name` is *v*`.name`, or `a.tool` made readable (below); `skill` is *v*`.skill`, or

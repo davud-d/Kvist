@@ -1,7 +1,7 @@
 {
   "_doc": "How each core action is shown to the person. Read by kernel/protocol/tool_view.py and kernel/session-rs/src/tool_view.rs, which must give the same answer (test_tool_view_native.py). 'kind' decides the card a frontend draws; 'target' names the rule that picks the thing the call touches; 'input' maps the call's argument keys to the keys a frontend reads; 'by' names the argument whose value picks an entry of 'ops' (default 'op'); 'hidden' marks a call the person never sees (what it says reaches them as the core's own messages); '{duration}' in a name is the argument named by 'duration', in seconds; '{skill}' in a name is the skill the call is about, by its own name. Names say what the tool really does (see its description in kernel/agent/native_tools.py); Russian names are the words a person would use, not a word-for-word translation. See docs/TOOL_VIEW.md.",
   "version": 4,
-  "kinds": ["terminal", "read", "write", "edit", "delete", "list", "search", "web", "git", "skill", "plan", "question", "wait", "helper", "memory", "conversations", "schedule", "image", "variants", "handoff", "feedback", "answer", "other"],
+  "kinds": ["terminal", "read", "write", "edit", "delete", "list", "search", "web", "git", "skill", "plan", "question", "wait", "helper", "memory", "conversations", "schedule", "image", "variants", "handoff", "feedback", "tasks", "answer", "other"],
   "actions": {
     "run_shell": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "command", "input": {"command": "command", "background": "background"}, "by": "background", "ops": {
       "true": {"name": {"en": "Background command", "ru": "Фоновая команда"}}
@@ -29,6 +29,7 @@
     "ask_user": {"kind": "question", "name": {"en": "Question for you", "ru": "Вопрос вам"}, "target": "question", "input": {}},
     "wait": {"kind": "wait", "name": {"en": "Wait {duration}", "ru": "Ожидание {duration}"}, "duration": "seconds", "target": "none", "input": {"seconds": "seconds"}},
     "feedback": {"kind": "feedback", "name": {"en": "Feedback draft", "ru": "Черновик отзыва"}, "target": "title", "input": {}},
+    "tasks": {"kind": "tasks", "name": {"en": "Tasks", "ru": "Задачи"}, "target": "active_task", "input": {"items": "items"}},
     "offer_plan": {"kind": "plan", "name": {"en": "Offer a plan first", "ru": "Предложение сначала составить план"}, "target": "none", "input": {}},
     "propose_plan": {"kind": "plan", "name": {"en": "Plan for approval", "ru": "План на утверждение"}, "target": "none", "input": {}},
     "edit_plan": {"kind": "plan", "name": {"en": "Revised plan", "ru": "Обновлённый план"}, "target": "none", "input": {}},

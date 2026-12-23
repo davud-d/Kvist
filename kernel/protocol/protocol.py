@@ -43,6 +43,7 @@ ActionType = Literal[
     "wait",
     "schedule",
     "feedback",
+    "tasks",
     # Offered only to the reviewer role of a best-of run (kernel/bestof/judge.py).
     "executor",
     "verdict",

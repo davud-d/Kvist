@@ -33,7 +33,7 @@ from kernel.memory.extractor import ModelAccess
 from kernel.memory.schema import KINDS
 from kernel.memory.store import take_foreign_notice
 
-AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "generate_image", "skill_call"})
+AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "tasks", "generate_image", "skill_call"})
 SKILL_OPS = ("list", "attach", "detach", "read", "status")
 SESSION_OPS = ("list", "active", "notify", "search", "read")
 HELPER_OPS = ("start", "message", "update", "status", "wait", "inspect", "result", "stop")
@@ -335,6 +335,12 @@ def _feedback(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _tasks(agent: Any, args: dict[str, Any]) -> dict[str, Any]:
+    items = args["items"]
+    agent._state.tasks = [dict(item) for item in items]
+    return {"done": sum(item["status"] == "done" for item in items), "total": len(items)}
+
+
 def _record_answer(agent: Any, question: str, answer: str, *, typed: bool) -> None:
     """The person's words go on the user channel (task follow-ups), never only into tool output."""
     agent._state.task_updates.append(f"Answer to your question «{question}»: {answer}")
@@ -352,6 +358,7 @@ _HANDLERS = {
     "wait": _wait,
     "schedule": _schedule,
     "feedback": _feedback,
+    "tasks": _tasks,
     "generate_image": generate_image,
 }
 

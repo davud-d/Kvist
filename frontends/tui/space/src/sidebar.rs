@@ -1,7 +1,7 @@
 // The side panel, as OpenCode keeps one on the right of a session: the
 // session's title and model, what the session has cost so far (every call,
 // cache included), how full the context is, what was looked up (searches,
-// pages, the browser), the files made or changed with their +/− lines, and the
+// pages, the browser), the task list while there is one, the files made or changed with their +/− lines, and the
 // squirrel in the lower right corner.
 
 use std::time::Duration;
@@ -15,41 +15,48 @@ use crate::glyphs::glyphs;
 use crate::markdown::wrap;
 use crate::mascot;
 use crate::palette::Palette;
-use crate::state::{Session, SourceKind, Spend};
+use crate::state::{Session, SourceKind, Spend, TaskState};
 use crate::strings::strings;
 use crate::view::{Hit, Hits, put};
 
 pub const WIDTH: u16 = 42;
 const LIST_ROWS: usize = 3;
+/// What the task list leaves below itself: a gap, then sources and files with a heading and a row each.
+const LISTS_LEAST: usize = 6;
+/// How long one frame of the current task's mark stays.
+const TURN_MS: u128 = 160;
 
 #[derive(Default)]
 struct ListWindow {
     area: Rect,
-    start: Option<usize>, // None follows the default: newest sources, first files.
+    start: Option<usize>, // None follows `home`.
+    home: usize, // Where the list stands by itself: newest sources, first files, the task in progress.
     first: usize,
     last_start: usize,
 }
 
 impl ListWindow {
-    fn layout(&mut self, pen: &Pen, len: usize, capacity: usize, newest: bool) -> std::ops::Range<usize> {
-        let rows = capacity.min(LIST_ROWS).min(len);
+    fn layout(&mut self, pen: &Pen, len: usize, rows: usize, home: usize) -> std::ops::Range<usize> {
+        let rows = rows.min(len);
         self.last_start = len - rows;
-        self.first = self.start.unwrap_or(if newest { self.last_start } else { 0 }).min(self.last_start);
+        self.home = home.min(self.last_start);
+        self.first = self.start.unwrap_or(self.home).min(self.last_start);
         self.area = Rect::new(pen.x - 2, pen.y, pen.width + 4, 1 + rows.max(1) as u16);
         self.first..self.first + rows
     }
 
-    fn wheel(&mut self, at: ratatui::layout::Position, up: bool, newest: bool) -> bool {
+    fn wheel(&mut self, at: ratatui::layout::Position, up: bool) -> bool {
         if !self.area.contains(at) { return false; }
         let next = if up { self.first.saturating_sub(1) } else { (self.first + 1).min(self.last_start) };
         self.first = next;
-        self.start = (next != if newest { self.last_start } else { 0 }).then_some(next);
+        self.start = (next != self.home).then_some(next);
         true
     }
 }
 
 #[derive(Default)]
 pub struct Scroll {
+    tasks: ListWindow,
     sources: ListWindow,
     files: ListWindow,
 }
@@ -57,7 +64,7 @@ pub struct Scroll {
 impl Scroll {
     pub fn wheel(&mut self, x: u16, y: u16, up: bool) -> bool {
         let at = ratatui::layout::Position { x, y };
-        self.sources.wheel(at, up, true) || self.files.wheel(at, up, false)
+        self.tasks.wheel(at, up) || self.sources.wheel(at, up) || self.files.wheel(at, up)
     }
 }
 
@@ -167,14 +174,21 @@ impl Panel<'_> {
         }
         let squirrel = mascot::squirrel();
         let (sq_w, sq_h) = squirrel.size();
+        // The list needs its rows more than the figures need theirs: on a middling screen they shrink first,
+        // and on a short one the squirrel leaves.
+        let listed = match &self.session.tasks {
+            tasks if tasks.items.is_empty() => 0,
+            tasks if tasks.folded => 2,
+            tasks => 2 + tasks.items.len().min(6) as u16,
+        };
         // Keep the mascot independent of list length. On short screens use a one-row
         // spend/context summary and give each list at least one scrollable row.
-        let show_squirrel = sq_h > 0 && area.height >= sq_h + 10 && area.width >= sq_w + 4;
+        let show_squirrel = sq_h > 0 && area.height >= sq_h + 10 + listed.min(4) && area.width >= sq_w + 4;
         let idle = self.idle_for >= mascot::IDLE_AFTER;
         let wanted = show_squirrel && area.height >= sq_h + 23 && squirrel.heist;
         let reserved = if show_squirrel { sq_h + if wanted { 4 } else { 1 } } else { 1 };
         let mut pen = Pen { buf, x: area.x + 3, y: area.y + 1, width: area.width.saturating_sub(5), bottom: area.bottom().saturating_sub(reserved) };
-        if pen.bottom.saturating_sub(pen.y) >= 22 {
+        if pen.bottom.saturating_sub(pen.y) >= 22 + listed {
             self.header(&mut pen);
             pen.gap();
             self.spent(&mut pen);
@@ -184,6 +198,7 @@ impl Panel<'_> {
         } else {
             self.compact_header(&mut pen);
         }
+        self.tasks(&mut pen, hits, &mut scroll.tasks);
         // Split scarce rows fairly; an empty or short list gives its spare rows to the other.
         let available = usize::from(pen.bottom.saturating_sub(pen.y)).saturating_sub(2);
         let sources = self.session.sources.len().clamp(1, LIST_ROWS);
@@ -323,11 +338,56 @@ impl Panel<'_> {
         pen.text(&detail, Style::default().fg(p.gray));
     }
 
+    /// The stages of the work: done ones struck through, the current one with a turning mark.
+    fn tasks(&self, pen: &mut Pen, hits: &mut Hits, window: &mut ListWindow) {
+        let tasks = &self.session.tasks;
+        if tasks.items.is_empty() {
+            *window = ListWindow::default();
+            return;
+        }
+        let p = self.palette;
+        let g = glyphs();
+        let running = tasks.live && self.session.busy;
+        let mark = if running { g.turning[(self.elapsed.as_millis() / TURN_MS) as usize % g.turning.len()] } else { g.bullet };
+        let orange = Style::default().fg(p.orange);
+        let count = format!("{}/{}", tasks.done(), tasks.items.len());
+        let title = format!("{} {}", if tasks.folded { g.closed } else { g.opened }, strings().tasks);
+        let y = pen.y;
+        pen.pair(&title, Style::default().fg(p.white).add_modifier(Modifier::BOLD), &count, Style::default().fg(p.gray));
+        hits.push((Rect::new(pen.x - 1, y, pen.width + 2, 1), Hit::Tasks));
+        if tasks.folded {
+            *window = ListWindow::default();
+            if running && tasks.active().is_some() {
+                put(pen.buf, pen.x + pen.width - count.width() as u16 - 2, y, mark, 1, orange);
+            }
+            pen.gap();
+            return;
+        }
+        let rows = usize::from(pen.bottom.saturating_sub(pen.y)).saturating_sub(LISTS_LEAST);
+        let next = tasks.active().or_else(|| tasks.items.iter().position(|(_, state)| *state == TaskState::Waiting));
+        pen.y = y; // The heading belongs to the area the wheel scrolls.
+        let range = window.layout(pen, tasks.items.len(), rows, next.unwrap_or(tasks.items.len()).saturating_sub(1));
+        pen.y = y + 1;
+        for (text, state) in &tasks.items[range] {
+            let white = Style::default().fg(p.white);
+            let (mark, mark_style, style) = match state {
+                TaskState::Done => (g.done, Style::default().fg(p.added), Style::default().fg(p.gray).add_modifier(Modifier::CROSSED_OUT)),
+                TaskState::Active => (mark, orange, white.add_modifier(Modifier::BOLD)),
+                TaskState::Waiting => (g.waiting, Style::default().fg(p.gray), white),
+            };
+            let room = usize::from(pen.width).saturating_sub(2);
+            put(pen.buf, pen.x, pen.y, mark, 1, mark_style);
+            put(pen.buf, pen.x + 2, pen.y, &fit(text, room, false), room, style);
+            pen.y += 1;
+        }
+        pen.gap();
+    }
+
     fn sources(&self, pen: &mut Pen, window: &mut ListWindow, capacity: usize) {
         let s = strings();
         let p = self.palette;
         let all = &self.session.sources;
-        let range = window.layout(pen, all.len(), capacity, true);
+        let range = window.layout(pen, all.len(), capacity.min(LIST_ROWS), all.len());
         self.list_heading(pen, s.sources, all.len(), &range);
         let gray = Style::default().fg(p.gray);
         if all.is_empty() {
@@ -350,7 +410,7 @@ impl Panel<'_> {
         let s = strings();
         let p = self.palette;
         let files = &self.session.files;
-        let range = window.layout(pen, files.len(), capacity, false);
+        let range = window.layout(pen, files.len(), capacity.min(LIST_ROWS), 0);
         self.list_heading(pen, s.files, files.len(), &range);
         if files.is_empty() {
             pen.text(s.no_files, Style::default().fg(p.faint));
@@ -423,6 +483,90 @@ mod tests {
         assert!(text[at + 1].contains("in 3.0k") && text[at + 1].contains("cached 9.0k"));
         assert!(text[at + 2].contains("≈ $0.042 at API prices"), "{:?}", &text[at..at + 3]);
         assert!(!text.iter().any(|row| row.contains("no price")));
+    }
+
+    fn panel_rows(session: &Session, height: u16, elapsed: u64, scroll: &mut Scroll) -> (Vec<String>, Hits) {
+        use crate::palette::Depth;
+        let palette = Palette::new(Depth::True);
+        let panel = Panel { session, palette: &palette, elapsed: Duration::from_millis(elapsed), idle_for: Duration::ZERO };
+        let area = Rect::new(0, 0, WIDTH, height);
+        let mut buf = Buffer::empty(area);
+        let mut hits = Vec::new();
+        panel.draw(&mut buf, area, &mut hits, scroll);
+        let rows = (0..height).map(|y| (0..WIDTH).map(|x| buf[(x, y)].symbol()).collect()).collect();
+        (rows, hits)
+    }
+
+    fn tasks_step(states: &[&str]) -> serde_json::Value {
+        let items: Vec<_> = states.iter().enumerate().map(|(i, s)| serde_json::json!({"title": format!("stage {i}"), "status": s})).collect();
+        serde_json::json!({"type": "step", "call_id": "t", "tool": {"kind": "tasks", "name": {"en": "Tasks", "ru": "Задачи"}, "target": "", "input": {"items": items}}})
+    }
+
+    #[test]
+    fn the_task_list_turns_folds_and_stays_out_of_the_conversation() {
+        let now = std::time::Instant::now();
+        let mut session = Session::new();
+        session.apply(&serde_json::json!({"type": "user", "text": "do three things"}), now, false);
+        session.apply(&tasks_step(&["done", "in_progress", "pending"]), now, false);
+        assert_eq!(session.items.len(), 1, "only the person's message");
+        let g = glyphs();
+        let row = |rows: &[String], what: &str| rows.iter().find(|r| r.contains(what)).cloned();
+        let (rows, hits) = panel_rows(&session, 50, 0, &mut Scroll::default());
+        assert!(row(&rows, "Tasks").or_else(|| row(&rows, "Задачи")).unwrap().contains("1/3"));
+        assert!(row(&rows, "stage 0").unwrap().contains(g.done));
+        assert!(row(&rows, "stage 1").unwrap().contains(g.turning[0]));
+        assert!(row(&rows, "stage 2").unwrap().contains(g.waiting));
+        assert!(hits.iter().any(|(_, hit)| *hit == Hit::Tasks));
+        let (later, _) = panel_rows(&session, 50, TURN_MS as u64, &mut Scroll::default());
+        assert!(row(&later, "stage 1").unwrap().contains(g.turning[1]), "the mark turns");
+        session.tasks.folded = true;
+        let (folded, _) = panel_rows(&session, 50, 0, &mut Scroll::default());
+        assert!(row(&folded, "stage").is_none() && folded.iter().any(|r| r.contains("1/3")));
+        session.tasks.folded = false;
+        session.apply(&serde_json::json!({"type": "turn_end"}), now, false);
+        let (stopped, _) = panel_rows(&session, 50, 0, &mut Scroll::default());
+        assert!(row(&stopped, "stage 1").unwrap().contains(g.bullet), "nothing turns once the turn is over");
+    }
+
+    #[test]
+    fn a_long_task_list_keeps_the_current_one_in_sight_on_any_screen() {
+        let now = std::time::Instant::now();
+        let mut session = Session::new();
+        session.apply(&serde_json::json!({"type": "user", "text": "much"}), now, false);
+        let mut states = vec!["done"; 14];
+        states.push("in_progress");
+        states.extend(["pending"; 5]);
+        session.apply(&tasks_step(&states), now, false);
+        for height in 16..70 {
+            let mut scroll = Scroll::default();
+            let (rows, hits) = panel_rows(&session, height, 0, &mut scroll);
+            assert!(rows.iter().any(|r| r.contains("stage 14")), "{height} rows");
+            let (heading, _) = hits.iter().find(|(_, hit)| *hit == Hit::Tasks).unwrap();
+            assert!(rows.iter().any(|r| r.contains(strings().files)), "{height} rows: the files keep their place");
+            if height == 16 {
+                assert!(scroll.wheel(heading.x + 2, heading.y + 1, true));
+                let (moved, _) = panel_rows(&session, height, 0, &mut scroll);
+                assert_ne!(rows, moved, "the wheel shows the rest");
+            }
+        }
+    }
+
+    #[test]
+    fn a_finished_list_goes_with_the_next_request_and_an_unfinished_one_a_request_later() {
+        let now = std::time::Instant::now();
+        let user = serde_json::json!({"type": "user", "text": "next"});
+        let end = serde_json::json!({"type": "turn_end"});
+        let mut session = Session::new();
+        session.apply(&tasks_step(&["done", "done"]), now, false);
+        session.apply(&user, now, false);
+        assert!(session.tasks.items.is_empty());
+        session.apply(&tasks_step(&["done", "in_progress"]), now, false);
+        session.apply(&end, now, false);
+        session.apply(&user, now, false);
+        assert!(!session.tasks.items.is_empty() && !session.tasks.live);
+        session.apply(&end, now, false);
+        session.apply(&user, now, false);
+        assert!(session.tasks.items.is_empty());
     }
 
     #[test]

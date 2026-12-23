@@ -52,6 +52,8 @@ pub struct Palette {
     pub code: Color,
     /// The warmer flame accent for text between backticks. Basic ANSI has no orange.
     pub inline_code: Color,
+    /// The orange of the task in progress. Basic ANSI's yellow is brown on the console: its nearest to orange.
+    pub orange: Color,
     pub depth: Depth,
 }
 
@@ -72,6 +74,7 @@ impl Palette {
                 shell: Color::Rgb(214, 51, 140),
                 code: Color::Rgb(255, 164, 90),
                 inline_code: Color::Rgb(255, 151, 55),
+                orange: Color::Rgb(255, 140, 40),
                 depth,
             },
             Depth::Indexed => Palette {
@@ -88,6 +91,7 @@ impl Palette {
                 shell: Color::Indexed(162),
                 code: Color::Indexed(215),
                 inline_code: Color::Indexed(208),
+                orange: Color::Indexed(208),
                 depth,
             },
             Depth::Basic => Palette {
@@ -104,6 +108,7 @@ impl Palette {
                 shell: Color::Magenta,
                 code: Color::LightYellow,
                 inline_code: Color::LightYellow,
+                orange: Color::Yellow,
                 depth,
             },
         }

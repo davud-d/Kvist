@@ -164,6 +164,8 @@ class RunState:
     # The accepted plan, kept whole: it is model-visible input, so it is also
     # in the checkpoint and the prompt.
     approved_plan: str = ""
+    # The task list as the model last sent it (the tasks tool): {"title", "status"} each.
+    tasks: list[dict[str, str]] = field(default_factory=list)
     # User clarifications remain part of the task across stops and resumes.
     task_updates: list[str] = field(default_factory=list)
     task_cancelled: bool = False

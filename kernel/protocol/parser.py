@@ -63,6 +63,7 @@ ALLOWED_ACTIONS = {
     "wait",
     "schedule",
     "feedback",
+    "tasks",
     # The reviewer of a best-of run; only its role prompt lists them, and the runtime refuses them elsewhere.
     "executor",
     "verdict",
@@ -72,6 +73,7 @@ _SKILL_OPS = ("list", "attach", "detach", "read", "status", "scaffold", "check",
 _MEMORY_OPS = MEMORY_OPERATIONS
 _MEMORY_BASES = ("observed", "inferred", "person")
 _SESSION_OPS = ("list", "active", "notify", "search", "read")
+_TASK_STATUSES = ("pending", "in_progress", "done")
 _HELPER_OPS = ("start", "message", "update", "status", "wait", "inspect", "result", "stop")
 _HELPER_ROLES = ("reader", "coder", "devops", "universal")
 _SCHEDULE_OPS = ("add", "list", "update", "cancel", "pause", "resume")
@@ -554,6 +556,9 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
         if len(args["body"]) > FEEDBACK_MAX_BODY:
             raise CommandValidationError(f"'body' is {len(args['body'])} characters; at most {FEEDBACK_MAX_BODY}")
 
+    elif action_type == "tasks":
+        _validate_tasks(args)
+
     elif action_type == "executor":
         _validate_executor(args)
 
@@ -565,6 +570,24 @@ def validate_action_args(action_type: str, args: dict[str, Any]) -> None:
         require_only_allowed_keys(args, {"skill", "tool", "arguments"})
         if not isinstance(args.get("arguments", {}), dict):
             raise CommandValidationError("'arguments' must be an object")
+
+
+def _validate_tasks(args: dict[str, Any]) -> None:
+    require_keys(args, {"items"})
+    require_only_allowed_keys(args, {"items"})
+    items = args["items"]
+    if not isinstance(items, list) or len(items) < 2:
+        raise CommandValidationError("'items' must be a list of at least 2 tasks; a single piece of work needs no list")
+    for item in items:
+        if not isinstance(item, dict):
+            raise CommandValidationError("each item must be an object with 'title' and 'status'")
+        require_keys(item, {"title", "status"})
+        require_only_allowed_keys(item, {"title", "status"})
+        require_str(item, "title")
+        if item["status"] not in _TASK_STATUSES:
+            raise CommandValidationError(f"'status' must be one of: {', '.join(_TASK_STATUSES)}")
+        # One row of a panel, and one line of the prompt.
+        item["title"] = " ".join(item["title"].split())
 
 
 def _require_op(args: dict[str, Any], ops: tuple[str, ...]) -> str:

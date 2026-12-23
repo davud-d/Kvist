@@ -55,6 +55,14 @@ def _query(a: dict, v: dict) -> str:
     return f'"{text}"' if text else ""
 
 
+def _active_task(a: dict, v: dict) -> str:
+    items = a.get("items")
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get("status") == "in_progress":
+            return _text(item.get("title"))
+    return ""
+
+
 _TARGET_RULES: dict[str, Callable[[dict, dict], str]] = {
     "none": lambda a, v: "",
     "path": _arg("path"),
@@ -75,6 +83,7 @@ _TARGET_RULES: dict[str, Callable[[dict, dict], str]] = {
     "role": _arg("target_role"),
     "schedule_id": _arg("id"),
     "executor": _arg("executor_id"),
+    "active_task": _active_task,
 }
 
 _UNITS = ((3600, "h", "ч"), (60, "min", "мин"), (1, "s", "с"))

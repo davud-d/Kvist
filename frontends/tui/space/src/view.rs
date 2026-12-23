@@ -34,6 +34,8 @@ pub enum Hit {
     Item(usize),
     /// Take back the remembered line at this conversation item: its word only.
     Undo(usize),
+    /// Fold or unfold the side panel's task list.
+    Tasks,
     /// Show a file's changes.
     File(usize),
     /// Open the text the context holds after the compaction at this conversation item.
@@ -269,7 +271,7 @@ impl App {
             let header = Rect::new(areas.chat.x, areas.main.y, areas.chat.width, 1.min(areas.main.height));
             helpers::draw_header(frame.buffer_mut(), header, child, &self.session, &palette, &mut self.hits);
         }
-        self.status_line(frame.buffer_mut(), areas.status, now);
+        self.status_line(frame.buffer_mut(), areas.status, areas.sidebar.is_none(), now);
         self.attachment_strip(frame.buffer_mut(), areas.strip);
         let cursor = match &self.helpers {
             Some(picker) => {
@@ -515,7 +517,8 @@ impl App {
         }
     }
 
-    fn status_line(&mut self, buf: &mut Buffer, area: Rect, now: Instant) {
+    /// `alone`: there is no side panel, so the task in progress is named here.
+    fn status_line(&mut self, buf: &mut Buffer, area: Rect, alone: bool, now: Instant) {
         let p = self.palette;
         let s = strings();
         // Over a helper's session the line is about that helper, and Esc leads back instead of stopping.
@@ -540,6 +543,11 @@ impl App {
             let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
             format!("{} {}{}  {}", fx::spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since))
         };
+        let tasks = &self.session.tasks;
+        if alone && tasks.live && !text.is_empty() {
+            let title = tasks.active().map(|at| format!(" {}", tasks.items[at].0)).unwrap_or_default();
+            text.push_str(&format!("  ·  {}/{}{title}", tasks.done(), tasks.items.len()));
+        }
         let nearby = strings::nearby(self.session.neighbors.0, self.session.neighbors.1);
         if !text.is_empty() && !nearby.is_empty() {
             text.push_str(&format!("  ·  {nearby}"));
@@ -996,13 +1004,13 @@ mod tests {
         app.queued.extend(["one".to_string(), "two".to_string()]);
         let area = Rect::new(0, 0, 40, 1);
         let mut buf = Buffer::empty(area);
-        app.status_line(&mut buf, area, now);
+        app.status_line(&mut buf, area, true, now);
         let text: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(text.contains(&format!("2 {}", strings().queued_count)), "{text}");
         app.session.talking = false;
         let area = Rect::new(0, 0, 10, 1);
         let mut buf = Buffer::empty(area);
-        app.status_line(&mut buf, area, now);
+        app.status_line(&mut buf, area, true, now);
         assert!(!app.hits.iter().any(|(_, hit)| *hit == Hit::Stop));
     }
 

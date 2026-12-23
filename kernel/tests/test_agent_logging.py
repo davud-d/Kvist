@@ -53,6 +53,7 @@ def test_checkpoint_roundtrip_and_clear(agent_factory):
     agent._state.last_web_thought = "check durable write"
     agent._state.plan_phase = "approved"
     agent._state.approved_plan = "Goal: fix the parser"
+    agent._state.tasks = [{"title": "Fix the parser", "status": "in_progress"}]
     agent._session_history = [{"goal": "earlier", "role": "chat", "result": "done"}]
     agent._chat_history = [
         {"role": "system", "content": "prompt"},
@@ -61,10 +62,12 @@ def test_checkpoint_roundtrip_and_clear(agent_factory):
 
     agent._save_checkpoint("goal", 3)
     agent._state.progress = 0
+    agent._state.tasks = []
     result = agent._load_checkpoint()
 
     assert result == ("goal", 3)
     assert agent._state.progress == 42
+    assert agent._state.tasks == [{"title": "Fix the parser", "status": "in_progress"}]
     assert agent._state.plan_phase == "approved"
     assert agent._state.approved_plan == "Goal: fix the parser"
     assert agent._state.recent_result_details == [

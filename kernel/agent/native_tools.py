@@ -415,6 +415,29 @@ ACTION_TOOLS.update({
         },
         ("title", "body"),
     ),
+    "tasks": ToolSpec(
+        "The task list the person watches beside the conversation while you work. For medium and large work that "
+        "falls into several real stages, or when one message asks for several separate things; never for a "
+        "question, a small fix or anything done in a couple of calls. Each call sends the whole list and replaces "
+        "the last one. Send it together with the calls of the work itself, not as a response of its own.",
+        {
+            "items": {
+                "type": "array",
+                "minItems": 2,
+                "description": "Every task in order, finished ones included; usually 3 to 7.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "A few words in the person's language: the outcome, not the tool."},
+                        "status": {"type": "string", "enum": ["pending", "in_progress", "done"]},
+                    },
+                    "required": ["title", "status"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ("items",),
+    ),
     "schedule": ToolSpec(
         "Wake yourself later to carry out a task, once or repeatedly, in local time. add: 'at' (ISO local time, "
         "one time) or 'time' HH:MM with optional 'weekdays' or 'every_days' (recurring; no weekdays means every "

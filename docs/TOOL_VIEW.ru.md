@@ -43,7 +43,7 @@
 
 | Поле | Смысл |
 | --- | --- |
-| `kind` | Какую карточку рисовать. Один из `kinds` таблицы: `terminal`, `read`, `write`, `edit`, `delete`, `list`, `search`, `web`, `git`, `skill`, `plan`, `question`, `wait`, `helper`, `memory`, `conversations`, `schedule`, `image`, `variants`, `handoff`, `feedback`, `answer`, `other`. Фронтенд, не знающий вида, рисует его как `other`: имя и цель в одной строке. |
+| `kind` | Какую карточку рисовать. Один из `kinds` таблицы: `terminal`, `read`, `write`, `edit`, `delete`, `list`, `search`, `web`, `git`, `skill`, `plan`, `question`, `wait`, `helper`, `memory`, `conversations`, `schedule`, `image`, `variants`, `handoff`, `feedback`, `tasks`, `answer`, `other`. Фронтенд, не знающий вида, рисует его как `other`: имя и цель в одной строке. |
 | `name` | Название вызова, `{"en", "ru"}`. Показывайте то, что соответствует языку интерфейса. |
 | `target` | К чему обращается вызов, простым текстом без языка: путь, команда, `"запрос"`, URL. Может быть `""`. |
 | `skill` | Только у собственного инструмента навыка: имя навыка, `{"en", "ru"}` (Browser / Браузер), показывается перед именем инструмента. Вызов, который *касается* навыка (подключение, справка), называет навык в `name`: Load skill Browser / Подключение навыка Браузер. |
@@ -53,7 +53,8 @@
 Ключи `input` по видам: `terminal`: `command` (одна строка), `background`, `job_id`; `read`: `path`,
 `start_line`, `end_line` или `paths`; `write`: `path`, `content`; `edit`: `path`, `old_text` (отсутствует,
 если текст дописывается), `new_text`; `delete`, `list`, `git`: `path`; `search`: `query`, `path`; `web`:
-`query` или `url`; `wait`: `seconds`. Остальные виды ключей `input` не несут: `name` и `target` говорят всё.
+`query` или `url`; `wait`: `seconds`; `tasks`: `items` — весь список задач в его нынешнем виде, каждая
+`{"title", "status"}` со статусом `pending`, `in_progress` или `done`. Остальные виды ключей `input` не несут: `name` и `target` говорят всё.
 
 Фронтенд показывает вызов как `name`, за которым идёт `target` (а для навыка — `skill · name target`). Своё
 имя из чего-либо другого он не строит никогда.
@@ -113,6 +114,7 @@
    | `role` | `a.target_role` |
    | `schedule_id` | `a.id` |
    | `executor` | `a.executor_id` |
+   | `active_task` | `title` первой из `a.items` со `status` `in_progress` |
 
    Отсутствующий или нестроковый аргумент считается `""`. Пробелы по краям убираются.
 5. Для `skill_call`: `name` — это *v*`.name` или `a.tool`, «сделанное читаемым» (ниже); `skill` — это

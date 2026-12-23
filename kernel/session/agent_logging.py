@@ -1105,6 +1105,7 @@ def save_checkpoint(
         "phase": "executing",
         "plan_phase": self._state.plan_phase,
         "approved_plan": self._state.approved_plan,
+        "tasks": self._state.tasks,
         "attached": self._state.attached,
         "task_updates": self._state.task_updates,
         "paused_by_user": self._state.paused_by_user,
@@ -1203,6 +1204,7 @@ def load_checkpoint(self) -> tuple[str, int] | None:
 
     self._state.plan_phase = str(data.get("plan_phase") or "")
     self._state.approved_plan = str(data.get("approved_plan") or "")
+    self._state.tasks = list(data.get("tasks") or [])
     self._state.attached = str(data.get("attached") or "")
     self._state.task_updates = list(data.get("task_updates") or [])
     self._state.paused_by_user = bool(data.get("paused_by_user"))

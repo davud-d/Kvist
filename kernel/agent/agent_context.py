@@ -33,6 +33,7 @@ SECTION_PRIORITIES: dict[str, int] = {
     "user task:": 0,
     "plan mode:": 0,
     "approved plan:": 0,
+    "task list:": 0,
     "allowed next actions now:": 0,
     "known dependency versions:": 3,
     "user-facing language:": 0,
@@ -196,6 +197,14 @@ _PLAN_OUTCOME_STATUS = {
     "not_accepted": "the person did not accept the plan this turn ended with; nothing was changed",
     "approved": "the person approved a plan for this turn",
 }
+
+
+def _tasks_block(state: Any) -> str:
+    """The task list as it stands, so it outlives the call that set it (compaction, a resumed run)."""
+    if not state.tasks:
+        return ""
+    rows = "\n".join(f"- [{item['status']}] {item['title']}" for item in state.tasks)
+    return f"task list:\n{rows}\nThe person sees this list; keep it true with the tasks tool.\n\n"
 
 
 def _message_tag(entry: dict[str, Any], key: str, with_ids: bool) -> str:
@@ -472,6 +481,7 @@ def build_runtime_prompt(self, user_goal: str, step: int, *, include_history: bo
     dynamic = (
         f"{text['step']}: {step}\n\n"
         f"{_plan_mode_block(self._state)}"
+        f"{_tasks_block(self._state)}"
         f"{text['web_facts']}:\n{web_facts}\n\n"
         f"{extensions}"
         f"{text['step_summaries']}:\n{rolling_summaries_text}\n\n"

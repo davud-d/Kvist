@@ -180,9 +180,22 @@ fn target(rule: &str, args: &Object) -> String {
         "role" => text(args, "target_role"),
         "schedule_id" => text(args, "id"),
         "executor" => text(args, "executor_id"),
+        "active_task" => active_task(args),
         _ => String::new(),
     };
     found.trim().to_string()
+}
+
+/// The title of the first task in progress.
+fn active_task(args: &Object) -> String {
+    let items = args.get("items").and_then(Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .find(|item| item.get("status").and_then(Value::as_str) == Some("in_progress"))
+        .map(|item| text(item, "title"))
+        .unwrap_or_default()
 }
 
 fn input(entry: &Object, args: &Object) -> Object {

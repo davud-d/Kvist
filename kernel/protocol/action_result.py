@@ -124,6 +124,8 @@ def _ok_summary(action_type: str, args: dict[str, Any], data: dict[str, Any]) ->
         return f"Draft saved: {data.get('title', '')}".strip()
     if action_type == "schedule":
         return _schedule_summary(data)
+    if action_type == "tasks":
+        return f"{data.get('done', 0)}/{data.get('total', 0)} done"
     if action_type == "skills" and data.get("attached") and not isinstance(data.get("attached"), list):
         return f"Attached {data['attached']} {data.get('version', '')}".strip()
     if action_type == "skills" and data.get("detached"):

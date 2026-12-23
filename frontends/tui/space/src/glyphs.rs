@@ -8,6 +8,10 @@ pub struct Glyphs {
     /// The spinner's families, one after another every few seconds: braille dots, a block
     /// pulse, an orbit, arrows, moon phases. The console gets the plain set alone.
     pub spinners: &'static [&'static [&'static str]],
+    /// The task in progress in the side panel: one round spinner, always the same.
+    pub turning: &'static [&'static str],
+    /// A task not started yet.
+    pub waiting: &'static str,
     /// Sparks of the burst that ends a turn.
     pub spark: &'static [&'static str],
     /// The scanner's cell under its trail, and at rest.
@@ -59,6 +63,8 @@ const UNICODE: Glyphs = Glyphs {
         &["◐", "◓", "◑", "◒"],
         &["←", "↖", "↑", "↗", "→", "↘", "↓", "↙"],
     ],
+    turning: &["◐", "◓", "◑", "◒"],
+    waiting: "○",
     spark: &["✦", "✧", "*", "+", "·"],
     scan_on: "■",
     scan_off: "⬝",
@@ -100,6 +106,8 @@ const UNICODE: Glyphs = Glyphs {
 
 const CONSOLE: Glyphs = Glyphs {
     spinners: &[&["|", "/", "-", "\\"]],
+    turning: &["|", "/", "-", "\\"],
+    waiting: "·",
     spark: &["*", "+", ".", "·"],
     scan_on: "■",
     scan_off: "·",
@@ -170,11 +178,12 @@ mod tests {
         let mut all: Vec<&str> = vec![
             g.done, g.failed, g.nested, g.read, g.write, g.shell, g.search, g.web_search, g.page, g.browser,
             g.other, g.thought, g.error, g.bullet, g.ellipsis, g.rule, g.bar_full, g.bar_empty, g.meteor, g.meteor_tail,
-            g.wanted, g.minus, g.approx, g.dash, g.scan_on, g.scan_off, g.line_v, g.closed, g.opened, g.pointer, g.image,
+            g.wanted, g.minus, g.approx, g.dash, g.scan_on, g.scan_off, g.line_v, g.closed, g.opened, g.pointer, g.image, g.waiting,
         ];
         for family in g.spinners {
             all.extend(*family);
         }
+        all.extend(g.turning);
         all.extend(g.spark);
         all.extend(g.corners);
         all.extend(g.star_far.iter().chain(g.star_mid).chain(g.star_near));

@@ -184,6 +184,57 @@ pub struct Ask {
     pub remember: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskState {
+    Waiting,
+    Active,
+    Done,
+}
+
+/// The task list the model keeps for the person (the `tasks` tool): each call sends it whole.
+#[derive(Default)]
+pub struct Tasks {
+    pub items: Vec<(String, TaskState)>,
+    /// The list was sent for the request being worked on, so its active task really is under way.
+    pub live: bool,
+    pub folded: bool,
+}
+
+impl Tasks {
+    fn set(&mut self, tool: &Value) {
+        let Some(items) = tool.pointer("/input/items").and_then(Value::as_array) else { return };
+        self.items = items
+            .iter()
+            .map(|item| {
+                let state = match text_of(item, "status").as_str() {
+                    "done" => TaskState::Done,
+                    "in_progress" => TaskState::Active,
+                    _ => TaskState::Waiting,
+                };
+                (text_of(item, "title"), state)
+            })
+            .collect();
+        self.live = true;
+    }
+
+    pub fn done(&self) -> usize {
+        self.items.iter().filter(|(_, state)| *state == TaskState::Done).count()
+    }
+
+    pub fn active(&self) -> Option<usize> {
+        self.items.iter().position(|(_, state)| *state == TaskState::Active)
+    }
+
+    /// A new request: a finished list goes, and an unfinished one stays for one request more, in case
+    /// that request continues it.
+    pub fn next_request(&mut self) {
+        if !self.live || self.done() == self.items.len() {
+            self.items.clear();
+        }
+        self.live = false;
+    }
+}
+
 #[derive(Default)]
 pub struct Session {
     pub items: Vec<Item>,
@@ -191,6 +242,7 @@ pub struct Session {
     pub context: (u64, u64),
     /// Other Kvist sessions in this workspace, and how many of them changed the same files.
     pub neighbors: (u64, u64),
+    pub tasks: Tasks,
     pub sources: Vec<Source>,
     pub files: Vec<FileStat>,
     pub asks: VecDeque<Ask>,
@@ -305,6 +357,7 @@ impl Session {
         self.items.clear();
         self.spend = Spend::default();
         self.context = (0, 0);
+        self.tasks.items.clear();
         self.sources.clear();
         self.files.clear();
         self.closed = None;
@@ -322,6 +375,7 @@ impl Session {
             "compaction" => self.compaction(event, now),
             "user" if !text("text").is_empty() => {
                 self.items.push(Item::User(text("text")));
+                self.tasks.next_request();
                 self.start_turn(now);
             }
             "wake" => self.start_turn(now),
@@ -363,7 +417,7 @@ impl Session {
             "aside" => self.aside(&text("aside_id"), &text("text"), event.get("done").and_then(Value::as_bool) == Some(true)),
             "final" => self.final_answer(event),
             "step" => self.step(event, russian),
-            "call_begin" if event.get("tool").is_some_and(|tool| kind_of(tool) != "helper") => self.call_begin(event, russian),
+            "call_begin" if event.get("tool").is_some_and(|tool| !matches!(kind_of(tool).as_str(), "helper" | "tasks")) => self.call_begin(event, russian),
             "call_stream" => self.call_stream(event, now, russian),
             "action_output" => {
                 if let Some(tool) = self.tool_mut(&call_id(event)) {
@@ -589,6 +643,9 @@ impl Session {
         }
         let tool = event.get("tool").cloned().unwrap_or(Value::Null);
         let kind = kind_of(&tool);
+        if kind == "tasks" {
+            return;
+        }
         let path = text_of(event, "path");
         let workspace = self.workspace.clone();
         if self.tool_mut(&call).is_none() {
@@ -698,6 +755,10 @@ impl Session {
         // A helper appears with its own `helper` event, as a Task.
         if kind_of(tool) == "helper" {
             return;
+        }
+        // The list lives in the side panel, not in the conversation.
+        if kind_of(tool) == "tasks" {
+            return self.tasks.set(tool);
         }
         self.note_source(tool, russian);
         let call = call_id(event);

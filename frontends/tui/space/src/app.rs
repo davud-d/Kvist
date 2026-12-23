@@ -865,6 +865,7 @@ impl App {
             Hit::Helper(row) => self.open_listed(row, now),
             Hit::Helpers => self.toggle_helpers(),
             Hit::Leave => self.leave_helpers(),
+            Hit::Tasks => self.fold_tasks(),
             Hit::File(index) => self.show_file(index),
             Hit::Choice(index) => {
                 self.dialog_selected = index;
@@ -905,6 +906,10 @@ impl App {
                 self.input.delete_selection();
             }
         }
+    }
+
+    fn fold_tasks(&mut self) {
+        self.session.tasks.folded = !self.session.tasks.folded;
     }
 
     /// A click in the conversation: a call or a thought opens in place, a helper's rows open its session.
@@ -1026,6 +1031,7 @@ impl App {
             KeyCode::Home if ctrl => self.scroll = usize::MAX / 2,
             KeyCode::Char('d') if ctrl && self.input.is_empty() => self.quit = true,
             KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
+            KeyCode::Char('t') if ctrl => self.fold_tasks(),
             // As in OpenCode: ↓ with nowhere to go in the message opens the helpers.
             KeyCode::Down if !(ctrl || alt) && self.input.at_end() => self.toggle_helpers(),
             _ => self.write_key(key, now),
@@ -1368,6 +1374,7 @@ impl App {
     fn send_goal(&mut self, text: String, now: Instant) {
         let goal = attach::pack(&text, &self.attached_in(&text));
         self.session.items.push(Item::User(text));
+        self.session.tasks.next_request();
         self.session.start_turn(now);
         self.session.revision += 1;
         self.send(&json!({"type": "goal", "text": goal}), now);

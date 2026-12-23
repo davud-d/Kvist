@@ -131,7 +131,7 @@ _WRITE_ACTIONS = {"write_file", "append_file", "replace_in_file", "delete_file",
 _READ_ONLY_ROLES = frozenset({"reader", JUDGE_ROLE})
 # The agent's own tools never change the workspace, except a skill tool not
 # declared read-only (checked per call).
-_AGENT_STATE_ACTIONS = {"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback"}
+_AGENT_STATE_ACTIONS = {"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "tasks"}
 # Beyond the file reads, what plan mode still allows: it asks the person and
 # looks things up, and never changes the workspace.
 _PLANNING_EXTRA_ACTIONS = {
@@ -822,8 +822,8 @@ def _run_tool_defs(self, role: str) -> list[dict[str, Any]]:
         tools.append(image_generation.tool_definition_for(tool_definition(image_generation.ACTION), self.images.setup(self)))
     if self.is_helper:
         # A helper never manages helpers and never asks the person directly:
-        # its questions go through the main agent.
-        tools = [tool for tool in tools if tool["function"]["name"] not in ("helper", "ask_user", "wait", "schedule", "feedback")]
+        # its questions go through the main agent. The task list on the screen is the main agent's too.
+        tools = [tool for tool in tools if tool["function"]["name"] not in ("helper", "ask_user", "wait", "schedule", "feedback", "tasks")]
     if self.unattended:
         # A calendar run has nobody to ask, no conversation to wait in, and must not breed schedules of its own.
         tools = [tool for tool in tools if tool["function"]["name"] not in ("ask_user", "wait", "schedule")]

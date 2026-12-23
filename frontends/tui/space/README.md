@@ -125,11 +125,18 @@ editing the text or pressing Esc takes that Enter back.
   priced at its own rate (`≈` when a call was estimated or had no price), and
   the tokens in, from the cache and out (on a ChatGPT subscription, which has no
   bill and whose allowance no API reports, the plan's name, the tokens Kvist spent
-  from it and in grey what they would cost at OpenAI's API prices); how full the context is; the sources
+  from it and in grey what they would cost at OpenAI's API prices); how full the context is; the task
+  list (below) while there is one; the sources
   (web searches, pages, the browser); the files made (`new`) or changed with
   their net line changes since the start of the request (a click shows the edits).
   Sources and files each show up to three rows. Scroll the wheel over a list to
   see the rest; the range in its heading tells you where you are.
+- **The task list**: when a request falls into several stages, Kvist lists them in the
+  side panel (its `tasks` tool): `✓` struck through is done, the orange round spinner is the
+  one under way, `○` waits, and the heading counts them. A click on the heading or
+  Ctrl+T folds the list to that one row; the wheel scrolls one that does not fit. A finished
+  list goes with the next request. Without the side panel the line above the input names the
+  current task. The Linux console draws the same with `√`, `| / - \` and `·`.
 - **The squirrel** in the panel's lower right corner, the Claude-style skin's,
   with all its habits: the greeting, the winter blanket (December to the end of
   February; `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and
@@ -245,6 +252,7 @@ because the console's backgrounds are the 8 dark colours only.
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |
 | Ctrl+N | new session |
+| Ctrl+T | fold or unfold the task list |
 | `/tui` | another interface |
 
 Dialogs: ↑↓ or ←→ and Enter, `y` / `a` (always) / `n` for approvals, digits for
