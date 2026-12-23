@@ -405,3 +405,68 @@ def test_a_cancelled_run_that_ended_with_its_machine_stays_cancelled(world):
     assert here.state()[0] == TaskStatus.CANCELLED
     here.pay()
     assert here.state()[0] == TaskStatus.CANCELLED and "start_task" not in here.types()
+
+
+# -- other ends of a run ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mark", ["machine_sleeping", "core_updated", "invalid_key"])
+def test_work_finished_before_any_pause_came_is_done(world, mark):
+    """Continued later, it would find no checkpoint of its own."""
+    here = world(hours=2)
+    here.runner_says({"type": "task_reason", "reason": mark},
+                     {"type": "event", "event": {"type": "final", "message": "All done.", "outcome": "done"}},
+                     exit_message(mark))
+    assert here.state() == (TaskStatus.DONE, "")
+
+
+def test_the_hours_running_out_leave_the_persons_pause_theirs(world):
+    here = world(hours=2)
+    here.client.post(f"/api/tasks/{here.task}/pause")
+    here.hours_over()
+    # The runner is still told: the hours are over for the command that keeps the pause waiting too.
+    assert here.sent[-1] == {"type": "control", "task_id": here.task, "action": "hours_exhausted"}
+    assert here.state() == (TaskStatus.RUNNING, "user")
+    here.runner_says(exit_message())
+    assert here.state() == (TaskStatus.PAUSED, "user")
+    here.pay()
+    assert here.state() == (TaskStatus.PAUSED, "user")
+
+
+def test_a_release_switch_does_not_go_on_with_what_the_person_paused(world):
+    here = world(hours=2)
+    here.client.post(f"/api/tasks/{here.task}/pause")
+    here.app.state.updates.applying[here.machine] = utcnow()
+    here.runner_says({**exit_message("core_updated"), "said_hello": True})
+    assert here.state() == (TaskStatus.PAUSED, "user")
+
+
+def test_a_release_switch_that_failed_starts_what_it_stopped(world):
+    here = world(hours=2)
+    here.app.state.updates.applying[here.machine] = utcnow()
+    here.runner_says({**exit_message("core_updated"), "said_hello": True})
+    assert here.state() == STARTED and "start_task" not in here.types()
+    here.runner_says({"type": "update_failed", "release": "r2", "reason": "disk"})
+    assert here.types().count("start_task") == 1
+
+
+@pytest.mark.parametrize("status", [TaskStatus.STARTING, TaskStatus.CANCELLED])
+@pytest.mark.parametrize("wrote", ["", "do this instead"])
+def test_a_stopped_task_the_runner_came_back_without_is_settled(world, status, wrote):
+    here = world(hours=2)
+    with here.scope() as db:
+        task = db.get(Task, here.task)
+        task.status, task.status_reason, task.started_at, task.pending_text = status, "cancelled", utcnow(), wrote
+    here.runner_says({"type": "hello", "tasks": []})
+    started = [message["goal"] for message in here.sent if message["type"] == "start_task"]
+    assert started == ([wrote] if wrote else [])
+    assert here.state() == (STARTED if wrote else (TaskStatus.CANCELLED, "cancelled"))
+
+
+def test_a_stopped_run_that_is_still_ending_is_left_to_its_exit(world):
+    here = world(hours=2)
+    with here.scope() as db:
+        task = db.get(Task, here.task)
+        task.status, task.status_reason, task.pending_text = TaskStatus.CANCELLED, "cancelled", "do this instead"
+    here.runner_says({"type": "hello", "tasks": [{"task_id": here.task, "running": True}]})
+    assert here.state()[0] == TaskStatus.CANCELLED and "start_task" not in here.types()

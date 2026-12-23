@@ -249,7 +249,8 @@ async def _pause_for_hours(app: FastAPI, *which: ColumnElement[bool]) -> None:
             *which, Task.status_reason.not_in(("hours_exhausted", "cancelled")),
             or_(Task.status != TaskStatus.STARTING, Task.started_at.is_not(None)))))
         for task in running:
-            task.status_reason = "hours_exhausted"
+            if task.status_reason != "user":  # a pause the person asked for stays theirs: a payment does not end it
+                task.status_reason = "hours_exhausted"
         targets = [(task.machine_id, task.id) for task in running]
     for machine_id, task_id in targets:
         log.info("task %s: hours are over, pausing", task_id)

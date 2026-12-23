@@ -60,6 +60,8 @@ PAUSE_REASONS = frozenset(
 HOURS_OUT, HOURS_PAID = "hours_exhausted", "hours_paid"
 HOURS_MARKS = frozenset({HOURS_OUT, HOURS_PAID})
 STOPPING = PAUSE_REASONS | HOURS_MARKS
+# A pause the person made stays theirs when the hours run out as well, or a release is switched: only they end it.
+LEAVES_A_PAUSE = (HOURS_OUT, "core_updated")
 # The core's own words when the model's provider answered with a client error (400-499) again and again.
 MODEL_REFUSED = re.compile(r"Failed to get model response: Error code: 4\d\d")
 
@@ -81,8 +83,8 @@ def _finish(task: Task, status: str, reason: str = "") -> None:
         task.status_reason = reason
     if status in TaskStatus.FINISHED:
         task.finished_at = utcnow()
-        if task.status_reason in HOURS_MARKS:
-            task.status_reason = ""  # it ended before the pause came: there is nothing left to pay for
+        if task.status_reason in STOPPING:
+            task.status_reason = ""  # it ended before the pause came: there is nothing left to go on with
     if status == TaskStatus.CANCELLED and not task.pending_text:
         # What waited for the work goes with the work the person stopped (not what they wrote after that, `keep`).
         task.held_messages = []
@@ -122,7 +124,7 @@ def apply_event(task: Task, event: dict) -> None:
         out_of_hours = task.status_reason in HOURS_MARKS
         if task.status_reason == "cancelled":
             _finish(task, TaskStatus.CANCELLED)
-        elif out_of_hours and task.outcome != "incomplete" and not event.get("paused"):
+        elif task.status_reason in STOPPING and task.outcome != "incomplete" and not event.get("paused"):
             # Kvist finished the work before it saw the pause. Resumed later, it would find nothing to go on with.
             _finish(task, TaskStatus.DONE)
         elif not out_of_hours and task.outcome == "incomplete" and MODEL_REFUSED.search(task.final_message):
@@ -188,14 +190,14 @@ def apply_exit(task: Task, reason: str) -> None:
         _finish(task, TaskStatus.CANCELLED)
         return
     if task.status == TaskStatus.PAUSED:
-        # A pause the person made stays theirs when the hours run out as well: only they end it.
         if reason in PAUSE_REASONS and (not task.status_reason
-                                        or (task.status_reason == "user" and reason != HOURS_OUT)):
+                                        or (task.status_reason == "user" and reason not in LEAVES_A_PAUSE)):
             task.status_reason = reason
         return
     if reason in PAUSE_REASONS:
         # With a mark on it, the hours are why it stopped, whatever ended the process (a restart, a machine asleep).
-        _finish(task, TaskStatus.PAUSED, "" if task.status_reason in HOURS_MARKS else reason)
+        theirs = task.status_reason == "user" and reason in LEAVES_A_PAUSE
+        _finish(task, TaskStatus.PAUSED, "" if theirs or task.status_reason in HOURS_MARKS else reason)
     elif reason == "cancelled":
         _finish(task, TaskStatus.CANCELLED)
     elif reason == "finished" and task.outcome:

@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from kvist_runner import guard
+from kvist_runner import task as task_module
 from kvist_runner.config import RunnerConfig
 from kvist_runner.runner import Runner
 
@@ -28,11 +29,14 @@ for line in sys.stdin:
     note(" ".join([kind, str(name or message.get("text", "")), *args]))
     if name in ("new", "session"):
         emit(type="command_result", name=name, ok=args[-1] != "task-404")
+        if args[-1] != "task-404": emit(type="session", session=args[-1])
     elif name == "resume" and "busy" in sys.argv and not refused:
         refused = True
         emit(type="command_result", name=name, ok=False,
              message="A turn or another command is running; wait for it to finish.")
     elif name == "resume":
+        if "here" in sys.argv: emit(type="session", session="task-2")
+        if "elsewhere" in sys.argv: emit(type="session", session="task-1")  # the newest checkpoint of the folder
         emit(type="task_state", state="running")
         time.sleep(0.5)
         emit(type="final", message="went on", outcome="done")
@@ -158,3 +162,53 @@ async def test_a_kvist_that_never_came_up_is_told_apart(tmp_path):
     await machine.start(resume=True)
     await machine.until(lambda: machine.sent("task_exit"))
     assert (machine.sent("task_exit")[0]["reason"], machine.sent("task_exit")[0]["said_hello"]) == ("crashed", False)
+
+
+@pytest.mark.parametrize("action, reason", [("cancel", "cancelled"), ("hours_exhausted", "hours_exhausted")])
+@pytest.mark.parametrize("step", ["prepare", "_child_env"])
+async def test_a_stop_while_the_run_is_being_started_starts_nothing(tmp_path, monkeypatch, action, reason, step):
+    machine = Machine(tmp_path)
+    prepare, child_env = task_module.prepare, task_module.TaskProcess._child_env
+    reached, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow_prepare(*args):
+        folder = await prepare(*args)
+        if step == "prepare":
+            reached.set()
+            await go_on.wait()
+        return folder
+
+    def stopped_env(task):  # the last thing before the process: the stop comes while it is being spawned
+        if step == "_child_env":
+            asyncio.get_running_loop().call_soon(machine.runner._spawn, machine.control(action))
+        return child_env(task)
+
+    monkeypatch.setattr(task_module, "prepare", slow_prepare)
+    monkeypatch.setattr(task_module.TaskProcess, "_child_env", stopped_env)
+    await machine.start()
+    if step == "prepare":
+        await reached.wait()
+        await machine.control(action)
+        go_on.set()
+    await machine.until(lambda: machine.sent("task_exit") and not machine.runner.tasks)
+    (ended,) = machine.sent("task_exit")
+    # Not a word reached Kvist, so whatever the run was asked for with is still to be done.
+    assert (ended["reason"], ended["said_hello"]) == (reason, False)
+    assert not [line for line in machine.told() if line != "RUN"] and machine.sent("hello") == []
+
+
+async def test_another_tasks_checkpoint_is_never_gone_on_with(tmp_path):
+    machine = Machine(tmp_path, "elsewhere")
+    await machine.start(resume=True)
+    await machine.until(lambda: machine.sent("task_exit") and not machine.runner.tasks)
+    assert machine.sent("task_exit")[0]["reason"] == "resume_failed"
+    assert "Could not reopen this task's conversation" in machine.sent("message")[0]["markdown"]
+    # Killed before any work, and not cancelled: the checkpoint is still there for its own task.
+    assert machine.sent("final") == [] and "cancel " not in machine.told()
+
+
+async def test_the_tasks_own_session_named_again_is_no_reason_to_stop(tmp_path):
+    machine = Machine(tmp_path, "here")
+    await machine.start(resume=True)
+    await machine.until(lambda: machine.sent("task_exit"))
+    assert machine.sent("final")[0]["message"] == "went on"

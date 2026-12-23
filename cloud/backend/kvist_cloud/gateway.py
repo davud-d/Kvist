@@ -13,7 +13,7 @@ import logging
 import secrets
 
 from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from . import (
@@ -355,7 +355,9 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
         lost = db.scalars(
             select(Task).where(
                 Task.machine_id == machine_id,
-                Task.status.in_((TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER)),
+                or_(Task.status.in_((TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER)),
+                    and_(Task.status == TaskStatus.STARTING, Task.status_reason == "cancelled"),
+                    and_(Task.status == TaskStatus.CANCELLED, Task.pending_text != "")),
             )
         )
         for task in lost:
@@ -532,8 +534,8 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
                 spawn(app, dispatch(app, machine_id))
             return None
         before = task.status
-        if (message.get("reason") == "core_updated" and task.status in TaskStatus.ACTIVE and not cancelled
-                and updates.is_applying(app, machine_id)):
+        if (message.get("reason") == "core_updated" and task.status in TaskStatus.ACTIVE
+                and task.status_reason not in ("cancelled", "user") and updates.is_applying(app, machine_id)):
             # Stopped to switch Kvist's release, not paused: it goes on in the same session once the runner is back.
             # Only while this server has a switch under way: otherwise the claim is just a pause (PAUSE_REASONS).
             # Kvist may have been stopped before it saw the task: then there is nothing to resume.
@@ -603,6 +605,7 @@ async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
         await updates.on_ready(app, machine_id, message)
     elif kind == "update_failed":
         updates.on_failed(app, machine_id, message)
+        await dispatch(app, machine_id)  # what was stopped for the switch goes on without it
     else:
         log.warning("machine %s sent an unknown message type %r", machine_id, kind)
 

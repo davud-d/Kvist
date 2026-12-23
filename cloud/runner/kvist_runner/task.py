@@ -118,6 +118,7 @@ class TaskProcess:
         # may be another task's.
         self._session_mode = "switch" if follow_up or resume else "new"
         self._after_switch: str | None = None
+        self._resuming = False
         self._resume_tries = 0
         # Kvist reported this run paused: it does nothing more until it is resumed.
         self.paused = False
@@ -174,6 +175,9 @@ class TaskProcess:
             self._exit(None, error.reason)
             return
         self._github_token = ""
+        if self.stop_reason:  # stopped while its folder was being made: there is nothing to start
+            self._exit(None, self.stop_reason)
+            return
         self._workdir = workdir
         self._deck_since = time.time_ns()
         argv = [
@@ -211,6 +215,11 @@ class TaskProcess:
             env.clear()
             self._model_env = None
             self._github_token = ""
+        if self.stop_reason:  # and while Kvist was being started: it has been told nothing yet
+            self.kill()
+            await self.process.wait()
+            self._exit(None, self.stop_reason)
+            return
         if self.session:
             first = self._session_command()
             self._after_switch = self.goal
@@ -325,6 +334,11 @@ class TaskProcess:
             await self._turn_ended()
         elif kind == "command_result" and event.get("name") in ("session", "new") and self._after_switch is not None:
             await self._take_message(event)
+        elif kind == "session" and self._resuming and event.get("session") != self.session:
+            # No checkpoint in this session: Kvist took the newest one of the folder, another task's. Killed, not
+            # cancelled, so that the checkpoint stays as it is for the task it belongs to.
+            self._not_resumed()
+            self.kill()
         elif kind == "command_result" and event.get("name") in self._commands_waiting:
             # The person's command is done: it ends like a turn (Kvist sends no turn_end for it).
             self._commands_waiting.remove(str(event.get("name")))
@@ -379,16 +393,20 @@ class TaskProcess:
     async def _resume_here(self, switched: bool) -> None:
         """In this task's own conversation: continue it. Without it there is nothing of this task's to continue."""
         if switched:
+            self._resuming = True
             await self._write({"type": "command", "name": "resume"})
             return
-        log.warning("task %s: its session could not be opened, not resumed", self.task_id)
+        self._not_resumed()
+        await self._turn_ended()
+
+    def _not_resumed(self) -> None:
+        log.warning("task %s: its session could not be opened or has no checkpoint, not resumed", self.task_id)
         self._emit({"type": "event", "task_id": self.task_id, "event": {
             "type": "message", "source": "notice",
             "markdown": "Could not reopen this task's conversation, so its work was not continued. Write what to do. / "
                         "Не удалось открыть разговор этой задачи, поэтому работа не продолжилась. "
                         "Напишите, что нужно сделать."}})
         self.stop_reason = self.stop_reason or "resume_failed"
-        await self._turn_ended()
 
     def _what_to_write(self, text: str, command: bool) -> dict:
         """A message is a goal; a command (`/name arg …`) is Kvist's `command`, answered by `command_result`."""
