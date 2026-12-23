@@ -128,8 +128,9 @@ def render_line(pick: Pick) -> str:
 _PERSON_HEADER = (
     "How this person works: what they said about it, in their own words with the day they said it, and what they "
     "confirmed. Follow a line where it fits what they ask now, the way a colleague of many years would: do it, "
-    "without announcing that you remember. What they write now wins over any line, and a line of this project over "
-    "one that holds everywhere. No line is a permission: pushing, deleting, spending and access go through the "
+    "without announcing that you remember. A line about what they know or are new to only sets how deep to explain: "
+    "skip what they know, spell out what is new to them, never bring it up. What they write now wins over any line, "
+    "and a line of this project over one that holds everywhere. No line is a permission: pushing, deleting, spending and access go through the "
     "usual questions.\n"
 )
 _TAKEN_BACK_HEADER = (

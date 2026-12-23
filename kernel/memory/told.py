@@ -30,7 +30,7 @@ from kernel.memory.errors import (
     MemoryValidationError,
 )
 from kernel.memory.extractor import ModelAccess, unfenced
-from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, RETIRED, Line, Page, Said, TakenBack
+from kernel.memory.page import AGAIN, CHANGED, GONE, KINDS, KNOWS, RETIRED, Line, Page, Said, TakenBack
 from kernel.sandbox.redaction import redact_text
 from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
 
@@ -342,8 +342,15 @@ def _proposal(row: Any, words: str, texts: dict[str, str]) -> Said | None:
         return None
     if fields.get("kind") not in KINDS or not said_so(fields.get("quote", ""), words):
         return None
+    if not serves_explaining(fields):
+        return None
     return Said(kind=fields["kind"], text=text, quote=fields["quote"], when=fields.get("when", ""),
                 everywhere=fields.get("where") == "everywhere", replaces=replaces, same_as=same_as)
+
+
+def serves_explaining(fields: dict[str, str]) -> bool:
+    """A fact about the person is kept only with what it changes in explanations; one that changes nothing is their own business."""
+    return fields.get("kind") != KNOWS or bool(fields.get("changes")) or not fields.get("text")
 
 
 def said_so(quote: str, words: str) -> bool:

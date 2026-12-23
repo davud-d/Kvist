@@ -25,7 +25,7 @@ from kernel.memory.commands import Stoppable, refused_text
 from kernel.memory.extractor import MAX_BATCH_TOKENS, WITHHELD, ModelAccess, unfenced, without_private_lines
 from kernel.memory.page import KINDS, Page, Said, check, clean, new_change
 from kernel.memory.text import content_hash, normalized
-from kernel.memory.told import own_words, said_so
+from kernel.memory.told import own_words, said_so, serves_explaining
 from kernel.session.durable_json import JsonStorageError
 from kernel.session_import import SOURCES, SourceUnreadable, aider, find_sessions
 from kernel.session_import.model import SessionSummary, Source, is_inside
@@ -564,7 +564,7 @@ def _checked_row(row: Any, by_id: dict[str, _Message]) -> tuple[Said, list[_Mess
     said = Said(kind=fields.get("kind", ""), text=fields.get("text", ""), quote=fields.get("quote", ""),
                 when=fields.get("when", ""), everywhere=True, same_as=fields.get("same_as", ""))
     messages = [by_id[ref] for ref in dict.fromkeys(cited)]
-    if said.kind not in KINDS or not any(said_so(said.quote, message.text) for message in messages):
+    if not serves_explaining(fields) or said.kind not in KINDS or not any(said_so(said.quote, message.text) for message in messages):
         return None
     try:
         check(said, "meet")

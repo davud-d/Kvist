@@ -32,7 +32,8 @@ from your files; Kvist says so at start.
 
 ## What she remembers about you
 
-Only how you want the work done, in your own words, and nothing about your life. While you talk, a small request to
+Only how you want the work done, in your own words, and your experience as far as it changes how to explain things to
+you ("new to Rust"). Nothing about your life, health or habits. While you talk, a small request to
 the same provider that is answering you looks for such words in the message you just typed, never in files, attached
 ones included, in command output or in what other agents wrote. Known keys and passwords are masked first, as in every
 other request. Every line shows up on the screen, `/memory page` lists them all and `/memory undo` takes the last

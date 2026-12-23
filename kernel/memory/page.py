@@ -49,8 +49,10 @@ from kernel.session.durable_json import (
 
 EVERYWHERE_FILENAME = "page.json"
 PROJECTS_FOLDER = "pages"
-# rule: how to work; no: what they turned down and will again; name: their own word for a thing.
-KINDS = ("rule", "no", "name")
+# rule: how to work; no: what they turned down and will again; name: their own word for a thing;
+# knows: their experience, kept only as far as it changes how things are explained to them.
+KNOWS = "knows"
+KINDS = ("rule", "no", "name", KNOWS)
 ORIGINS = ("told", "meet")
 PROJECT_PREFIX = "w_"
 EVERYWHERE_PREFIX = "e_"

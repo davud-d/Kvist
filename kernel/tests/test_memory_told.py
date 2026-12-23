@@ -89,6 +89,17 @@ def test_a_line_that_does_not_rest_on_their_words_is_not_kept(tmp_path, row):
     assert Page(tmp_path).lines() == [] and told == []
 
 
+def test_experience_is_kept_only_with_what_it_changes_in_explanations(tmp_path):
+    words = "я на Go пишу 10 лет, а Rust вижу впервые, и ещё я пью три литра воды в день"
+    listener, told, _debug = _listener(tmp_path, _Model(
+        _row(kind="knows", text="на Go пишет 10 лет, Rust видит впервые", quote="на Go пишу 10 лет, а Rust вижу впервые",
+             changes="объяснять Rust через сравнение с Go"),
+        _row(kind="knows", text="пьёт три литра воды в день", quote="пью три литра воды в день", changes="")))
+    _read(listener, words)
+
+    assert told == [("kept", "на Go пишет 10 лет, Rust видит впервые")]
+
+
 @pytest.mark.parametrize("private", ["builds@acme-shop.ru", "+7 912 345-67-89", "4242 4242 4242 4242"])
 def test_a_line_with_an_address_in_it_does_not_cost_the_rules_said_after_it(tmp_path, private):
     words = f"запомни: подписывай коммиты {private}, без спроса не пушь"
