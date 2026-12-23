@@ -4,7 +4,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
@@ -173,6 +173,8 @@ pub struct App {
     /// Rows from the bottom of the conversation.
     pub scroll: usize,
     pub sidebar_scroll: crate::sidebar::Scroll,
+    /// The mark of the task in progress; it moves by chance, so it keeps its own state.
+    pub ring: crate::ring::Ring,
     pub dialog_selected: usize,
     pub dialog_scroll: usize,
     pub dialog_area: Option<Rect>,
@@ -250,6 +252,7 @@ impl App {
             typewriter: Typewriter::default(),
             scroll: 0,
             sidebar_scroll: crate::sidebar::Scroll::default(),
+            ring: crate::ring::Ring::new(SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |since| since.as_nanos() as u64)),
             dialog_selected: 0,
             dialog_scroll: 0,
             dialog_area: None,

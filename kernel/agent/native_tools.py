@@ -430,6 +430,7 @@ ACTION_TOOLS.update({
                     "properties": {
                         "title": {"type": "string", "description": "A few words in the person's language: the outcome, not the tool."},
                         "status": {"type": "string", "enum": ["pending", "in_progress", "done"]},
+                        "doing": {"type": "string", "description": "Only on the task in progress: the same as what you are doing now, shown while you work (title «Панель в Space», doing «Рисую панель в Space»)."},
                     },
                     "required": ["title", "status"],
                     "additionalProperties": False,

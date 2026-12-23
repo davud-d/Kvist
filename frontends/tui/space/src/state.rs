@@ -195,6 +195,8 @@ pub enum TaskState {
 #[derive(Default)]
 pub struct Tasks {
     pub items: Vec<(String, TaskState)>,
+    /// The active task said as an action, when the model gave it.
+    doing: String,
     /// The list was sent for the request being worked on, so its active task really is under way.
     pub live: bool,
     pub folded: bool,
@@ -214,7 +216,15 @@ impl Tasks {
                 (text_of(item, "title"), state)
             })
             .collect();
+        let current = items.iter().find(|item| text_of(item, "status") == "in_progress");
+        self.doing = current.map(|item| text_of(item, "doing")).unwrap_or_default();
         self.live = true;
+    }
+
+    /// What is being done right now, for the status line in place of "Working".
+    pub fn now_doing(&self) -> Option<&str> {
+        let (title, _) = &self.items[self.active().filter(|_| self.live)?];
+        Some(if self.doing.is_empty() { title } else { &self.doing })
     }
 
     pub fn done(&self) -> usize {

@@ -54,6 +54,8 @@ pub struct Palette {
     pub inline_code: Color,
     /// The orange of the task in progress. Basic ANSI's yellow is brown on the console: its nearest to orange.
     pub orange: Color,
+    /// `orange` cooled down: the other end of `glow`.
+    pub ember: Color,
     pub depth: Depth,
 }
 
@@ -75,6 +77,7 @@ impl Palette {
                 code: Color::Rgb(255, 164, 90),
                 inline_code: Color::Rgb(255, 151, 55),
                 orange: Color::Rgb(255, 140, 40),
+                ember: Color::Rgb(120, 56, 14),
                 depth,
             },
             Depth::Indexed => Palette {
@@ -92,6 +95,7 @@ impl Palette {
                 code: Color::Indexed(215),
                 inline_code: Color::Indexed(208),
                 orange: Color::Indexed(208),
+                ember: Color::Indexed(166),
                 depth,
             },
             Depth::Basic => Palette {
@@ -109,6 +113,7 @@ impl Palette {
                 code: Color::LightYellow,
                 inline_code: Color::LightYellow,
                 orange: Color::Yellow,
+                ember: Color::Yellow,
                 depth,
             },
         }
@@ -137,6 +142,17 @@ impl Palette {
                 141..=210 => Color::Gray,
                 _ => Color::White,
             },
+        }
+    }
+
+    /// Between `ember` (0) and `orange` (1); a terminal without 24-bit colour has the two alone.
+    pub fn glow(&self, heat: f32) -> Color {
+        match (self.ember, self.orange) {
+            (Color::Rgb(r0, g0, b0), Color::Rgb(r1, g1, b1)) => {
+                let mix = |from: u8, to: u8| (f32::from(from) + (f32::from(to) - f32::from(from)) * heat.clamp(0.0, 1.0)) as u8;
+                Color::Rgb(mix(r0, r1), mix(g0, g1), mix(b0, b1))
+            }
+            (ember, orange) => if heat < 0.5 { ember } else { orange },
         }
     }
 

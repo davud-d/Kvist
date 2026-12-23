@@ -15,6 +15,7 @@ use crate::glyphs::glyphs;
 use crate::markdown::wrap;
 use crate::mascot;
 use crate::palette::Palette;
+use crate::ring::Ring;
 use crate::state::{Session, SourceKind, Spend, TaskState};
 use crate::strings::strings;
 use crate::view::{Hit, Hits, put};
@@ -23,8 +24,8 @@ pub const WIDTH: u16 = 42;
 const LIST_ROWS: usize = 3;
 /// What the task list leaves below itself: a gap, then sources and files with a heading and a row each.
 const LISTS_LEAST: usize = 6;
-/// How long one frame of the current task's mark stays.
-const TURN_MS: u128 = 160;
+/// The column of marks before the tasks: the ring's two cells and a space.
+const MARK: u16 = 3;
 
 #[derive(Default)]
 struct ListWindow {
@@ -157,6 +158,7 @@ pub struct Panel<'a> {
     pub session: &'a Session,
     pub palette: &'a Palette,
     pub elapsed: Duration,
+    pub ring: &'a Ring,
     pub idle_for: Duration,
 }
 
@@ -348,8 +350,6 @@ impl Panel<'_> {
         let p = self.palette;
         let g = glyphs();
         let running = tasks.live && self.session.busy;
-        let mark = if running { g.turning[(self.elapsed.as_millis() / TURN_MS) as usize % g.turning.len()] } else { g.bullet };
-        let orange = Style::default().fg(p.orange);
         let count = format!("{}/{}", tasks.done(), tasks.items.len());
         let title = format!("{} {}", if tasks.folded { g.closed } else { g.opened }, strings().tasks);
         let y = pen.y;
@@ -358,7 +358,7 @@ impl Panel<'_> {
         if tasks.folded {
             *window = ListWindow::default();
             if running && tasks.active().is_some() {
-                put(pen.buf, pen.x + pen.width - count.width() as u16 - 2, y, mark, 1, orange);
+                self.ring.draw(pen.buf, pen.x + pen.width - count.width() as u16 - MARK, y, p);
             }
             pen.gap();
             return;
@@ -372,12 +372,16 @@ impl Panel<'_> {
             let white = Style::default().fg(p.white);
             let (mark, mark_style, style) = match state {
                 TaskState::Done => (g.done, Style::default().fg(p.added), Style::default().fg(p.gray).add_modifier(Modifier::CROSSED_OUT)),
-                TaskState::Active => (mark, orange, white.add_modifier(Modifier::BOLD)),
+                TaskState::Active => (g.bullet, Style::default().fg(p.orange), white.add_modifier(Modifier::BOLD)),
                 TaskState::Waiting => (g.waiting, Style::default().fg(p.gray), white),
             };
-            let room = usize::from(pen.width).saturating_sub(2);
-            put(pen.buf, pen.x, pen.y, mark, 1, mark_style);
-            put(pen.buf, pen.x + 2, pen.y, &fit(text, room, false), room, style);
+            let room = usize::from(pen.width.saturating_sub(MARK));
+            if running && *state == TaskState::Active {
+                self.ring.draw(pen.buf, pen.x, pen.y, p);
+            } else {
+                put(pen.buf, pen.x, pen.y, mark, 1, mark_style);
+            }
+            put(pen.buf, pen.x + MARK, pen.y, &fit(text, room, false), room, style);
             pen.y += 1;
         }
         pen.gap();
@@ -474,7 +478,7 @@ mod tests {
         session.apply(&serde_json::json!({"type": "usage", "input_tokens": 12000, "output_tokens": 400, "cache_read_tokens": 9000,
             "plan": "chatgpt", "api_equivalent_usd": 0.0421}), Instant::now(), false);
         let palette = Palette::new(Depth::True);
-        let panel = Panel { session: &session, palette: &palette, elapsed: Duration::ZERO, idle_for: Duration::ZERO };
+        let panel = Panel { session: &session, palette: &palette, elapsed: Duration::ZERO, ring: &Ring::new(1), idle_for: Duration::ZERO };
         let area = Rect::new(0, 0, WIDTH, 40);
         let mut buf = Buffer::empty(area);
         panel.draw(&mut buf, area, &mut Vec::new(), &mut Scroll::default());
@@ -485,10 +489,10 @@ mod tests {
         assert!(!text.iter().any(|row| row.contains("no price")));
     }
 
-    fn panel_rows(session: &Session, height: u16, elapsed: u64, scroll: &mut Scroll) -> (Vec<String>, Hits) {
+    fn panel_rows(session: &Session, height: u16, ring: &Ring, scroll: &mut Scroll) -> (Vec<String>, Hits) {
         use crate::palette::Depth;
         let palette = Palette::new(Depth::True);
-        let panel = Panel { session, palette: &palette, elapsed: Duration::from_millis(elapsed), idle_for: Duration::ZERO };
+        let panel = Panel { session, palette: &palette, elapsed: Duration::ZERO, ring, idle_for: Duration::ZERO };
         let area = Rect::new(0, 0, WIDTH, height);
         let mut buf = Buffer::empty(area);
         let mut hits = Vec::new();
@@ -510,21 +514,28 @@ mod tests {
         session.apply(&tasks_step(&["done", "in_progress", "pending"]), now, false);
         assert_eq!(session.items.len(), 1, "only the person's message");
         let g = glyphs();
+        let mut ring = Ring::new(1);
         let row = |rows: &[String], what: &str| rows.iter().find(|r| r.contains(what)).cloned();
-        let (rows, hits) = panel_rows(&session, 50, 0, &mut Scroll::default());
+        let (rows, hits) = panel_rows(&session, 50, &ring, &mut Scroll::default());
         assert!(row(&rows, "Tasks").or_else(|| row(&rows, "Задачи")).unwrap().contains("1/3"));
         assert!(row(&rows, "stage 0").unwrap().contains(g.done));
-        assert!(row(&rows, "stage 1").unwrap().contains(g.turning[0]));
+        let current = row(&rows, "stage 1").unwrap();
+        assert!(!current.contains(g.bullet) && !current.contains(g.waiting));
         assert!(row(&rows, "stage 2").unwrap().contains(g.waiting));
         assert!(hits.iter().any(|(_, hit)| *hit == Hit::Tasks));
-        let (later, _) = panel_rows(&session, 50, TURN_MS as u64, &mut Scroll::default());
-        assert!(row(&later, "stage 1").unwrap().contains(g.turning[1]), "the mark turns");
+        let mut now_at = now;
+        let moved = (0..60).any(|_| {
+            now_at += Duration::from_millis(66);
+            ring.advance(now_at);
+            row(&panel_rows(&session, 50, &ring, &mut Scroll::default()).0, "stage 1").unwrap() != current
+        });
+        assert!(moved, "the arc runs along the ring");
         session.tasks.folded = true;
-        let (folded, _) = panel_rows(&session, 50, 0, &mut Scroll::default());
+        let (folded, _) = panel_rows(&session, 50, &ring, &mut Scroll::default());
         assert!(row(&folded, "stage").is_none() && folded.iter().any(|r| r.contains("1/3")));
         session.tasks.folded = false;
         session.apply(&serde_json::json!({"type": "turn_end"}), now, false);
-        let (stopped, _) = panel_rows(&session, 50, 0, &mut Scroll::default());
+        let (stopped, _) = panel_rows(&session, 50, &ring, &mut Scroll::default());
         assert!(row(&stopped, "stage 1").unwrap().contains(g.bullet), "nothing turns once the turn is over");
     }
 
@@ -539,13 +550,13 @@ mod tests {
         session.apply(&tasks_step(&states), now, false);
         for height in 16..70 {
             let mut scroll = Scroll::default();
-            let (rows, hits) = panel_rows(&session, height, 0, &mut scroll);
+            let (rows, hits) = panel_rows(&session, height, &Ring::new(1), &mut scroll);
             assert!(rows.iter().any(|r| r.contains("stage 14")), "{height} rows");
             let (heading, _) = hits.iter().find(|(_, hit)| *hit == Hit::Tasks).unwrap();
             assert!(rows.iter().any(|r| r.contains(strings().files)), "{height} rows: the files keep their place");
             if height == 16 {
                 assert!(scroll.wheel(heading.x + 2, heading.y + 1, true));
-                let (moved, _) = panel_rows(&session, height, 0, &mut scroll);
+                let (moved, _) = panel_rows(&session, height, &Ring::new(1), &mut scroll);
                 assert_ne!(rows, moved, "the wheel shows the rest");
             }
         }

@@ -271,6 +271,7 @@ impl App {
             let header = Rect::new(areas.chat.x, areas.main.y, areas.chat.width, 1.min(areas.main.height));
             helpers::draw_header(frame.buffer_mut(), header, child, &self.session, &palette, &mut self.hits);
         }
+        self.ring.advance(now);
         self.status_line(frame.buffer_mut(), areas.status, areas.sidebar.is_none(), now);
         self.attachment_strip(frame.buffer_mut(), areas.strip);
         let cursor = match &self.helpers {
@@ -290,6 +291,7 @@ impl App {
                 session: &self.session,
                 palette: &palette,
                 elapsed: now.saturating_duration_since(self.start),
+                ring: &self.ring,
                 idle_for: now.saturating_duration_since(self.last_key),
             };
             panel.draw(frame.buffer_mut(), area, &mut self.hits, &mut self.sidebar_scroll);
@@ -517,7 +519,7 @@ impl App {
         }
     }
 
-    /// `alone`: there is no side panel, so the task in progress is named here.
+    /// `alone`: there is no side panel, so the task's ring and the count of tasks are here.
     fn status_line(&mut self, buf: &mut Buffer, area: Rect, alone: bool, now: Instant) {
         let p = self.palette;
         let s = strings();
@@ -536,17 +538,22 @@ impl App {
         if !self.can_stop() {
             return;
         }
+        let tasks = &self.session.tasks;
+        let ringed = alone && !self.session.talking && self.session.busy && tasks.now_doing().is_some();
         // A compaction between turns shows its own life in the conversation: here only how to stop it.
         let mut text = if self.session.talking || !self.session.busy {
             String::new()
         } else {
             let since = self.session.busy_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
-            format!("{} {}{}  {}", fx::spinner(now, self.start), s.working, glyphs().ellipsis, chat::duration(since))
+            let time = chat::duration(since);
+            let doing = tasks.now_doing().unwrap_or(s.working).trim_end_matches(['.', '…']);
+            // A long task gives way to the clock and the way to stop.
+            let room = usize::from(area.width).saturating_sub(time.width() + s.stop_hint.width() + 16);
+            let mark = if ringed { "  " } else { fx::spinner(now, self.start) };
+            format!("{mark} {}{}  {time}", fit(doing, room.max(s.working.width()), false), glyphs().ellipsis)
         };
-        let tasks = &self.session.tasks;
         if alone && tasks.live && !text.is_empty() {
-            let title = tasks.active().map(|at| format!(" {}", tasks.items[at].0)).unwrap_or_default();
-            text.push_str(&format!("  ·  {}/{}{title}", tasks.done(), tasks.items.len()));
+            text.push_str(&format!("  ·  {}/{}", tasks.done(), tasks.items.len()));
         }
         let nearby = strings::nearby(self.session.neighbors.0, self.session.neighbors.1);
         if !text.is_empty() && !nearby.is_empty() {
@@ -564,6 +571,9 @@ impl App {
         let text_width = area.width.saturating_sub(if show_hint { hint_width } else { 0 });
         if !text.is_empty() {
             put_band(buf, area.x, area.y, &text, text_width, &p, now.saturating_duration_since(self.start).as_secs_f32());
+        }
+        if ringed && text_width >= 2 {
+            self.ring.draw(buf, area.x, area.y, &p);
         }
         if show_hint {
             let x = area.right() - hint_width;
@@ -1012,6 +1022,36 @@ mod tests {
         let mut buf = Buffer::empty(area);
         app.status_line(&mut buf, area, true, now);
         assert!(!app.hits.iter().any(|(_, hit)| *hit == Hit::Stop));
+    }
+
+    #[test]
+    fn the_task_in_progress_takes_the_place_of_working() {
+        let now = Instant::now();
+        let mut app = App::new(Palette::new(crate::palette::Depth::True), now);
+        app.session.busy = true;
+        let line = |app: &mut App, width: u16, alone: bool| {
+            let area = Rect::new(0, 0, width, 1);
+            let mut buf = Buffer::empty(area);
+            app.hits.clear();
+            app.status_line(&mut buf, area, alone, now);
+            (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>()
+        };
+        let step = |doing: &str, status: &str| {
+            serde_json::json!({"type": "step", "call_id": "t", "tool": {"kind": "tasks", "input": {"items": [
+                {"title": "Panel", "status": status, "doing": doing}, {"title": "Tests", "status": "pending"}]}}})
+        };
+        assert!(line(&mut app, 90, false).contains(strings().working));
+        app.session.apply(&step("Drawing the panel", "in_progress"), now, false);
+        let wide = line(&mut app, 90, false);
+        assert!(wide.contains("Drawing the panel") && !wide.contains(strings().working) && !wide.contains("0/2"), "{wide}");
+        assert!(line(&mut app, 90, true).contains("0/2"));
+        app.session.apply(&step(&"very long words ".repeat(9), "in_progress"), now, false);
+        line(&mut app, 70, true);
+        assert!(app.hits.iter().any(|(_, hit)| *hit == Hit::Stop), "a long task leaves the way to stop");
+        app.session.apply(&step("", "in_progress"), now, false);
+        assert!(line(&mut app, 90, false).contains("Panel"), "the title stands in");
+        app.session.apply(&step("", "done"), now, false);
+        assert!(line(&mut app, 90, false).contains(strings().working), "between tasks it just works");
     }
 
     #[test]

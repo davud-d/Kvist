@@ -54,7 +54,8 @@
 `start_line`, `end_line` или `paths`; `write`: `path`, `content`; `edit`: `path`, `old_text` (отсутствует,
 если текст дописывается), `new_text`; `delete`, `list`, `git`: `path`; `search`: `query`, `path`; `web`:
 `query` или `url`; `wait`: `seconds`; `tasks`: `items` — весь список задач в его нынешнем виде, каждая
-`{"title", "status"}` со статусом `pending`, `in_progress` или `done`. Остальные виды ключей `input` не несут: `name` и `target` говорят всё.
+`{"title", "status"}` со статусом `pending`, `in_progress` или `done` и, может быть,
+`doing` — текущая задача как действие, для строки статуса. Остальные виды ключей `input` не несут: `name` и `target` говорят всё.
 
 Фронтенд показывает вызов как `name`, за которым идёт `target` (а для навыка — `skill · name target`). Своё
 имя из чего-либо другого он не строит никогда.

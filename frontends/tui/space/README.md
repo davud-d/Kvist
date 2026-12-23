@@ -132,11 +132,11 @@ editing the text or pressing Esc takes that Enter back.
   Sources and files each show up to three rows. Scroll the wheel over a list to
   see the rest; the range in its heading tells you where you are.
 - **The task list**: when a request falls into several stages, Kvist lists them in the
-  side panel (its `tasks` tool): `✓` struck through is done, the orange round spinner is the
-  one under way, `○` waits, and the heading counts them. A click on the heading or
+  side panel (its `tasks` tool): `✓` struck through is done, the orange ring with an arc running round its edge (it
+  speeds up, rests and turns back as chance has it) is the one under way, `○` waits, and the heading counts them. A click on the heading or
   Ctrl+T folds the list to that one row; the wheel scrolls one that does not fit. A finished
-  list goes with the next request. Without the side panel the line above the input names the
-  current task. The Linux console draws the same with `√`, `| / - \` and `·`.
+  list goes with the next request. The line above the input says what is being done now
+  in place of `Working`; without the side panel it has the ring and the count too. The Linux console draws the same with `√`, a ring of `°`, `.` and `:`, and `·`.
 - **The squirrel** in the panel's lower right corner, the Claude-style skin's,
   with all its habits: the greeting, the winter blanket (December to the end of
   February; `KVIST_WINTER=1/0`), the heist day (19 November; `KVIST_HEIST=1/0`), and

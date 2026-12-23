@@ -40,9 +40,10 @@ def test_a_list_that_is_none_is_refused(items):
 
 
 def test_a_title_is_one_line():
-    args = {"items": [{"title": "read\n the  code", "status": "done"}, *_items("pending")]}
+    args = {"items": [{"title": "read\n the  code", "status": "in_progress", "doing": "reading\nit"}, *_items("pending")]}
     validate_action_args("tasks", args)
     assert args["items"][0]["title"] == "read the code"
+    assert args["items"][0]["doing"] == "reading it"
 
 
 def test_a_helper_has_no_list_of_its_own(agent_factory):

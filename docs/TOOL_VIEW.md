@@ -53,7 +53,8 @@ the core and by `--session-op history`, which translates what it returns.
 `start_line`, `end_line` or `paths`; `write`: `path`, `content`; `edit`: `path`, `old_text` (absent when the
 text is appended), `new_text`; `delete`, `list`, `git`: `path`; `search`: `query`, `path`; `web`: `query` or
 `url`; `wait`: `seconds`; `tasks`: `items`, the whole task list as it now stands, each
-`{"title", "status"}` with the status `pending`, `in_progress` or `done`. Other kinds carry no `input` keys: `name` and `target` say everything.
+`{"title", "status"}` with the status `pending`, `in_progress` or `done`, and maybe
+`doing`, the task in progress said as an action, for a status line. Other kinds carry no `input` keys: `name` and `target` say everything.
 
 A frontend shows a call as `name` followed by `target` (and for a skill, `skill · name target`). It never
 builds a name of its own from anything else.

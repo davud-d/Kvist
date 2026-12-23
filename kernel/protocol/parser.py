@@ -582,8 +582,11 @@ def _validate_tasks(args: dict[str, Any]) -> None:
         if not isinstance(item, dict):
             raise CommandValidationError("each item must be an object with 'title' and 'status'")
         require_keys(item, {"title", "status"})
-        require_only_allowed_keys(item, {"title", "status"})
+        require_only_allowed_keys(item, {"title", "status", "doing"})
         require_str(item, "title")
+        if "doing" in item:
+            require_str(item, "doing")
+            item["doing"] = " ".join(item["doing"].split())
         if item["status"] not in _TASK_STATUSES:
             raise CommandValidationError(f"'status' must be one of: {', '.join(_TASK_STATUSES)}")
         # One row of a panel, and one line of the prompt.

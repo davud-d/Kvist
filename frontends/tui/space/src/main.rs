@@ -34,6 +34,7 @@ mod logo;
 mod markdown;
 mod mascot;
 mod palette;
+mod ring;
 mod scanner;
 mod sidebar;
 mod sixel;
