@@ -1188,7 +1188,9 @@ def _run_turn(
         aside.note_words(self)
     if not response.calls:
         if not response.text:
-            return _register_empty_response(self), step + 1
+            return _register_empty_response(self, turn.cut_off), step + 1
+        if turn.cut_off and self._state.consecutive_errors < _CUT_ANSWERS_CONTINUED:
+            return _continue_cut_answer(self, response.text), step + 1
         return _finish_turn(self, user_goal, step, response.text), step + 1
     if response.text:
         _note_response_text(self, response.text)
@@ -1233,8 +1235,32 @@ def _warn_unparsed_history_arguments(self, turn: NativeTurn) -> None:
             )
 
 
-def _register_empty_response(self) -> _ActionOutcome:
+# After so many answers in a row that end on the output limit, the last one is taken as it is.
+_CUT_ANSWERS_CONTINUED = 3
+
+
+def _continue_cut_answer(self, text: str) -> _ActionOutcome:
+    """An answer that ends on the output limit is a piece of one: the person keeps it, and the model writes the rest."""
+    _note_response_text(self, text)
+    self._record_user_message(text)
     self._state.consecutive_errors += 1
+    self._record_error("The model's answer was cut at the output limit.")
+    self._state.pending_instruction = (
+        "Your last response ended on the output limit, in the middle. The person has what you wrote up to there. "
+        "Go on from exactly that place, without repeating it: only the rest is missing."
+    )
+    return _BLOCKED
+
+
+def _register_empty_response(self, cut_off: bool) -> _ActionOutcome:
+    self._state.consecutive_errors += 1
+    if cut_off:
+        self._record_error("The model reached the output limit before any text or tool call.")
+        self._state.pending_instruction = (
+            "Your last response reached the output limit while you were still thinking, so no text and no tool call "
+            "came out and nothing ran. The limit is the same for the next one: think less and take a smaller step."
+        )
+        return _BLOCKED
     self._record_error("The model returned neither a tool call nor text.")
     # A fact, not a nudge: "or finish with final_answer" was once taken
     # literally, and a progress line went out as the final answer.

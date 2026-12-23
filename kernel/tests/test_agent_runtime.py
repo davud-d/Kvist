@@ -2082,3 +2082,44 @@ def test_the_output_of_a_failed_action_is_not_repeated_outside_its_result(agent_
     agent._build_early_stop_message(3)
     assert "MARKER-FROM-REPO" not in agent._state.pending_instruction
     assert "y" * 500 not in agent._state.pending_instruction
+
+
+def _cut_turn(agent, text: str, cut_off: bool = True):
+    from kernel.agent import agent_runtime
+    from kernel.agent.native_tools import NativeTurn
+    from kernel.protocol.protocol import ModelResponse
+
+    turn = NativeTurn(text, cut_off=cut_off)
+    return agent_runtime._run_turn(agent, "Explain it", 1, ModelResponse(text=text, calls=[]), turn)[0]
+
+
+def test_an_answer_cut_at_the_output_limit_is_continued_and_not_taken_as_the_whole(agent_factory):
+    agent = agent_factory(max_steps=10)
+    agent._state.step_budget = 10
+    shown: list[str] = []
+    agent._record_user_message = shown.append
+
+    outcome = _cut_turn(agent, "The first half of the")
+
+    assert not outcome.proceed and not outcome.finished
+    assert shown == ["The first half of the"]
+    assert "Go on from exactly that place" in agent._state.pending_instruction
+    assert _cut_turn(agent, " answer.", cut_off=False).finished
+
+
+def test_answers_that_keep_hitting_the_limit_end_the_turn_with_what_there_is(agent_factory):
+    agent = agent_factory(max_steps=10)
+    agent._state.step_budget = 10
+
+    outcomes = [_cut_turn(agent, f"piece {number}") for number in range(4)]
+
+    assert [outcome.finished for outcome in outcomes] == [False, False, False, True]
+
+
+def test_thinking_that_used_up_the_limit_is_not_called_a_lost_call(agent_factory):
+    agent = agent_factory(max_steps=10)
+
+    _cut_turn(agent, "")
+
+    assert "output limit" in agent._state.pending_instruction
+    assert "lost on the way" not in agent._state.pending_instruction
