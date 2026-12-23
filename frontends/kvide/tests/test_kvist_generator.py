@@ -33,6 +33,15 @@ def test_split_diff_cuts_git_sections_and_untracked_blocks():
     assert patches[2]["patch"] == "New file: notes.md\n# Todo"
 
 
+def test_a_name_git_quotes_and_text_that_reads_as_a_header_stay_with_their_own_file():
+    closed = ['diff --git "a/\\321\\204.env" "b/\\321\\204.env"', "@@ -1 +1 @@", "+KEY=1\rdiff --git a/a.py b/a.py"]
+    moved = ["diff --git a/old.txt b/x b/new.txt", "rename from old.txt", "rename to x b/new.txt"]
+    diff = "\n".join(["diff --git a/a.py b/a.py", "+a", *closed, *moved, "diff --git a/x b/c.py b/x b/c.py", "+c", ""])
+    patches = kvist_generator.split_diff(diff, [])
+    assert [patch["path"] for patch in patches] == ["a.py", "ф.env", "x b/new.txt", "x b/c.py"]
+    assert patches[1]["patch"] == "\n".join(closed)
+
+
 def test_new_file_marker_for_an_unselected_path_stays_in_the_patch():
     patches = kvist_generator.split_diff(
         "diff --git a/a b/a\n+New file: other", ["a"]

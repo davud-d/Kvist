@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 MAX_RECENT_SUBJECTS = 15
-_DIFF_HEADER_RE = re.compile(r"^diff --git a/.+? b/(?P<path>.+)$")
+_HEADER = "diff --git "
 _NEW_FILE_PREFIX = "New file: "
 
 
@@ -31,32 +31,38 @@ def fail(code: str, message: str) -> None:
     sys.exit(1)
 
 
+def _unquoted(name: str) -> str:
+    """git puts a name with unusual characters (any non-ASCII one by default) in quotes, its bytes in octal."""
+    if not name.startswith('"'):
+        return name
+    return name[1:-1].encode().decode("unicode_escape").encode("latin-1").decode("utf-8", errors="replace")
+
+
+def _new_name(section: list[str]) -> str:
+    moved = next((line for line in section if re.match(r"(?:rename|copy) to ", line)), None)
+    if moved is not None:
+        return _unquoted(moved.split(" to ", 1)[1])
+    # Both sides name one file then, so the second half is the name, whatever " b/" stands inside it.
+    sides = section[0].removeprefix(_HEADER)
+    return _unquoted(sides[(len(sides) + 1) // 2:]).removeprefix("b/")
+
+
 def split_diff(diff: str, files: list[str]) -> list[dict[str, str]]:
     """Cut kvide's diff into one patch per file.
 
     kvide appends ``New file: <path>`` blocks for untracked files after the
     ``git diff`` output, so both kinds of section header start a new patch.
     """
-    patches: list[dict[str, str]] = []
-    path: str | None = None
-    lines: list[str] = []
-
-    def close() -> None:
-        if path is not None:
-            patches.append({"path": path, "patch": "\n".join(lines)})
-
-    for line in diff.splitlines():
-        header = _DIFF_HEADER_RE.match(line)
-        if header is not None:
-            close()
-            path, lines = header.group("path"), [line]
+    sections: list[tuple[str | None, list[str]]] = []
+    # Only "\n" ends a line for git: a "\r" inside a file's text must not start another file.
+    for line in diff.removesuffix("\n").split("\n"):
+        if line.startswith(_HEADER):
+            sections.append((None, [line]))
         elif line.startswith(_NEW_FILE_PREFIX) and line[len(_NEW_FILE_PREFIX):] in files:
-            close()
-            path, lines = line[len(_NEW_FILE_PREFIX):], [line]
-        elif path is not None:
-            lines.append(line)
-    close()
-    return patches
+            sections.append((line[len(_NEW_FILE_PREFIX):], [line]))
+        elif sections:
+            sections[-1][1].append(line)
+    return [{"path": path or _new_name(lines), "patch": "\n".join(lines)} for path, lines in sections]
 
 
 def _git_outside(folder: Path) -> tuple[str | None, str]:
