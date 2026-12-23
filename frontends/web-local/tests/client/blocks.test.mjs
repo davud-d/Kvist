@@ -216,7 +216,7 @@ test('notices: error, sandbox_notice, journal_notice, session_ended, connection.
 
 test('meta: usage sums, context replaces, route, title, status, hello and session stay out of the feed', () => {
     const usage = (i, o, c) => ({ type: 'usage', input_tokens: i, output_tokens: o, model: 'm1', kind: 'step', step: 1, context_tokens: c, context_limit: 100 });
-    const s = fold([env(usage(5, 2, 10)), env(usage(3, 1, 0)), env({ type: 'route', role: 'coder', source: 'llm' }),
+    const s = fold([env(usage(5, 2, 10)), env(usage(3, 1, 12)), env({ type: 'route', role: 'coder', source: 'llm' }),
         env({ type: 'session_title', session: 's1', title: 'T' }),
         env({ type: 'status', user_message: 'u', status: 'x', step: 2, progress: 0, plan_step: 'edit', is_error: false }),
         env({ type: 'hello', protocol_version: 1, models: { fast: 'fm' } }),
@@ -224,7 +224,7 @@ test('meta: usage sums, context replaces, route, title, status, hello and sessio
         env({ type: 'live_start' }), env({ type: 'debug', message: 'd' })]);
     assert.equal(s.blocks.length, 0);
     assert.deepEqual(s.meta.usage, { input: 8, output: 3, calls: 2 });
-    assert.deepEqual(s.meta.context, { context_tokens: 10, context_limit: 100 });
+    assert.deepEqual(s.meta.context, { context_tokens: 12, context_limit: 100 });
     assert.deepEqual([s.meta.model, s.meta.route, s.meta.session_title, s.meta.closed], ['fm', { role: 'coder', source: 'llm' }, { session: 's1', title: 'T' }, 'read only']);
     assert.equal(s.meta.status.step, 2);
     assert.deepEqual(s.meta.unknown, {});

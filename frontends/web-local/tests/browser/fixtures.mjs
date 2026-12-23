@@ -15,7 +15,7 @@ export function fixture() {
             { type: 'step', step: 3, call_id: 'test-1', tool: toolOf('run_shell', { command: 'npm test' }) },
             { type: 'action_result', step: 3, call_id: 'test-1', tool: toolRef('run_shell'), ok: true, summary: '24 tests passed', output: 'PASS session recovery\n24 tests passed\n0 failed' },
             { type: 'usage', input_tokens: 1200, output_tokens: 350, context_tokens: 69120, context_limit: 128000, model: 'test-model' },
-            { type: 'usage', input_tokens: 100, output_tokens: 50, context_tokens: 0, context_limit: 0, model: 'test-model', kind: 'report' },
+            { type: 'usage', input_tokens: 100, output_tokens: 50, context_tokens: 69120, context_limit: 128000, model: 'test-model', kind: 'report' },
             { type: 'final', message: '## Session recovery is now consistent\n\nThe event cursor is preserved before reconnecting, so the conversation resumes from the last confirmed event.\n\n- Recover missed events without duplicating messages.\n- Keep background sessions running when switching workspaces.\n- Verify reconnect, cancellation and unread state.\n\nUpdated `src/recovery.ts`. All **24 tests** passed.' },
             { type: 'turn_end' },
         ]),
