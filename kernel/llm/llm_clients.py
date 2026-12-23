@@ -1134,12 +1134,9 @@ SESSION_HEADER_PLACEHOLDER = "{session}"
 
 # OpenCode Go routes by this header and rejects a request without it (HTTP 400 MissingSessionID; see
 # opencode.ai/docs/go). Zen's docs do not ask for it, so Zen gets none.
-# Its prompt cache lives behind the value, not behind the account (measured Dec 20 2026: one 66k-token prefix
-# came back 98% cached under the same value and 0% under a new one), and requests sharing a value still run in
-# parallel. So the value is one per account (``_cache_route``), not one per conversation: a new session, a
-# helper, the classifier and vision then reuse the constitution and role prompt earlier requests cached.
+# It rides on each request, not on the client: the main agent, every helper and the auto-mode classifier
+# share one client but must each look like their own conversation to the gateway.
 _REQUEST_SESSION_HEADERS = {OPENCODE_GO_PROVIDER: "x-opencode-session"}
-_ROUTED_ACCOUNT_KEYS = {OPENCODE_GO_PROVIDER: "opencode_go_api_key"}
 
 
 def takes_request_headers(provider: str) -> bool:
@@ -1153,9 +1150,8 @@ def takes_request_headers(provider: str) -> bool:
 def request_session_headers(provider: str, session_id: str) -> dict[str, str]:
     """Per-request headers for ``provider``: the one its gateway is known to require, then the person's ``/headers``.
 
-    The required header carries the account's cache route (``_cache_route``); ``session_id`` only when no key is
-    saved. ``{session}`` in a configured value becomes ``session_id``. Empty for a provider whose client does not
-    take per-request headers.
+    ``{session}`` in a configured value becomes ``session_id``. Empty for a provider whose client does not take
+    per-request headers.
     """
     from kernel.llm.provider_headers import SESSION_PLACEHOLDER, configured_headers
 
@@ -1164,29 +1160,12 @@ def request_session_headers(provider: str, session_id: str) -> dict[str, str]:
         return {}
     headers: dict[str, str] = {}
     if key in _REQUEST_SESSION_HEADERS:
-        headers[_REQUEST_SESSION_HEADERS[key]] = _cache_route(key) or session_id
+        headers[_REQUEST_SESSION_HEADERS[key]] = session_id
     for name, value in configured_headers(key).items():
         for known in [known for known in headers if known.lower() == name.lower()]:
             del headers[known]
         headers[name] = value.replace(SESSION_PLACEHOLDER, session_id)
     return headers
-
-
-@functools.lru_cache(maxsize=None)
-def _cache_route(provider: str) -> str | None:
-    """One stable routing value per account of ``provider``, or None without a key.
-
-    Derived from a hash of the API key, so two people never share a gateway route and the key itself never
-    leaves in a header. Kept for the life of the process: a key changed meanwhile still gets a valid route.
-    """
-    from kernel.config.user_config import load_available_credentials
-
-    key_name = _ROUTED_ACCOUNT_KEYS[provider]
-    api_key = load_available_credentials((key_name,)).get(key_name)
-    if not api_key:
-        return None
-    account = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"kvist:{provider}:{account}"))
 
 
 def _expand_session_headers(headers: dict[str, str]) -> dict[str, str]:
