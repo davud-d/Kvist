@@ -820,6 +820,29 @@ try {
         assert.equal(await row.evaluate(n => getComputedStyle(n, '::before').color), await appToken('err'));
     });
 
+    await check('input pending, a long overwrite: opens at its title, the answer in view, signs instead of hues, no line twice in one column', async () => {
+        const rows = Array.from({ length: 60 }, (_, i) => `+row ${i}`);
+        const diff = ['--- a/src/app.py', '+++ b/src/app.py', '@@ -1,3 +1,62 @@', ' import os', '-check_token(user)', ...rows, ' run()'].join('\n');
+        for (const [width, height, columns] of [[1440, 900, 2], [390, 844, 1]]) {
+            await app.setViewportSize({ width, height });
+            await ask(confirmEvent(`o${width}`, { title: 'File overwrite', subject: { kind: 'overwrite', path: 'src/app.py', diff }, remember_pattern: null }));
+            await settled(app);
+            assert.equal(await focusedId(), 'Deny');
+            const look = await panel.evaluate(box => {
+                const seen = node => { const r = node.getBoundingClientRect(), b = box.getBoundingClientRect(); return r.height > 0 && r.top >= b.top && r.bottom <= b.bottom + 1; };
+                const cells = [...box.querySelectorAll('.diff-cell')].filter(cell => cell.getBoundingClientRect().height > 0 && cell.textContent);
+                const signed = cell => getComputedStyle(cell.querySelector('.diff-text'), '::before').content.replaceAll('"', '') + cell.querySelector('.diff-text').textContent;
+                return { title: seen(box.querySelector('h3')), path: seen(box.querySelector('summary')), actions: [...box.querySelectorAll('.pending-actions button')].map(seen), below: Math.round(box.getBoundingClientRect().bottom - box.querySelector('.pending-actions').getBoundingClientRect().bottom), top: box.scrollTop, cells: cells.map(signed).filter(text => !text.includes('row')) };
+            });
+            const kept = columns === 2 ? ['  import os', '  import os'] : ['  import os'];
+            assert.deepEqual(look, { title: true, path: true, actions: [true, true], below: 0, top: 0, cells: [...kept, '- check_token(user)'] }, `${width}`);
+            await app.screenshot({ path: `${inputShots}/input-overwrite-${width}.png` });
+            await app.getByRole('button', { name: 'Deny', exact: true }).click();
+            await panel.waitFor({ state: 'hidden' });
+        }
+        await app.setViewportSize({ width: 1440, height: 900 });
+    });
+
     await check('input choice: a radio list with the current value checked, Continue sends the choice', async () => {
         await ask(request('k1', 'choice', { title: 'Pick a model', options: ['fast', { value: 's', label: 'smart' }, 'slow'], current_value: 's' }));
         assert.equal(await panel.getByRole('radio').count(), 3);

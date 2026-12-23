@@ -3,6 +3,7 @@ import { callSeconds, formatDuration, toolLabel, toolStatus, toolTarget } from '
 import { el } from '/assets/utils/ui.js';
 import { lang, t } from './i18n.js';
 import { stateWord } from './home.js';
+import { appendRows } from './request.js';
 
 // The tablet's desk: what a phone has no room for. Beside the conversation it keeps the request that waits for
 // the person (a command or a diff to read at full size, not in a sheet over the composer), the other
@@ -36,11 +37,10 @@ function drawCall(row, call) {
 function reportView(report) {
     const box = el('div', 'diff');
     const lines = String(report).replace(/\r\n?/g, '\n').split('\n');
-    for (const line of lines.slice(0, REPORT_LINES)) {
+    appendRows(box, lines, REPORT_LINES, line => {
         const kind = line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'del' : 'ctx';
-        box.append(el('div', `diff-row ${kind}`, line));
-    }
-    if (lines.length > REPORT_LINES) box.append(el('div', 'diff-more', t('moreLines', lines.length - REPORT_LINES)));
+        return el('div', `diff-row ${kind}`, line);
+    });
     return box;
 }
 

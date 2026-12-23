@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from typing import Any, Iterator
 
@@ -14,6 +14,7 @@ import banner
 
 from rich import box
 from rich.align import Align
+from rich.cells import cell_len
 from rich.console import Console, Group
 from rich.live import Live
 try:
@@ -378,6 +379,31 @@ class TerminalBannerUI:
         when the console is already on the alternate screen (an enclosing
         wizard owns it) the ownership stays with the outer context.
         """
+        with self._turn_display_paused():
+            with self._alternate_buffer():
+                yield
+
+    @contextmanager
+    def _turn_display_paused(self) -> Iterator[None]:
+        """What a turn draws steps aside for a dialog: the pinned screen reads the same keys and takes some of them."""
+        screen, live = self._screen, self._live
+        pinned = getattr(screen, "is_running", False)
+        try:
+            if pinned:
+                screen.suspend()
+            if live is not None:
+                self._live = None
+                live.stop()
+            yield
+        finally:
+            if live is not None:
+                self._live = live
+                live.start()
+            if pinned:
+                screen.resume()
+
+    @contextmanager
+    def _alternate_buffer(self) -> Iterator[None]:
         use_alt = (
             sys.stdin.isatty()
             and self.console.is_terminal
@@ -969,11 +995,51 @@ class TerminalBannerUI:
                     continue
 
     def confirm(self, title: str, body: str = "") -> bool:
-        """A yes or no about what ``body`` says; Esc and nobody to ask are a no."""
-        return self.choose_option(
-            title, [{"value": "no", "label": "No / Нет"}, {"value": "yes", "label": "Yes / Да"}],
-            current_value="no", help_text=body,
-        ) == "yes"
+        """A yes or no about what ``body`` says; Esc and nobody to ask are a no.
+
+        A body taller than the window is read page by page: the dialog's screen has no scrollback.
+        """
+        # The page's first row: a line of the text and a row of that line. It stays the place when the window changes.
+        place, answer = (-1, 0), "no"
+        with self._bounded_screen():
+            while True:
+                size = self.console.size
+                rows = self._confirm_rows(title, body)
+                # Around the text: its panel's border and padding, the panel of three answers and the row under it.
+                room = max(1, size.height - 10)
+                start = next((i for i, (at, _) in enumerate(rows) if at >= place), 0) if len(rows) > room else 0
+                page = rows[start:start + room]
+                options = [{"value": "no", "label": "No / Нет"}, {"value": "yes", "label": "Yes / Да"}]
+                if len(rows) > room:
+                    options.append({"value": "more", "label": f"Read on / Читать дальше ({start + len(page)}/{len(rows)})"})
+                answer = self.choose_option(title, options, current_value=answer, help_text="\n".join(row for _, row in page))
+                if answer not in ("yes", "more"):
+                    return False
+                now = self.console.size
+                if now.width < size.width or now.height < size.height:
+                    # The smaller window cut this page, so it is shown again and asked about again.
+                    place, answer = (page[0][0][0], 0), "no"
+                    continue
+                if answer == "yes":
+                    return True
+                following = start + room
+                place = rows[following if following < len(rows) else 0][0]
+                if now.width != size.width:
+                    place = (place[0], 0)
+
+    def _confirm_rows(self, title: str, body: str) -> list[tuple[tuple[int, int], str]]:
+        """The rows of the question in the window's width, each with the number of its line and its row in that line."""
+        width = max(1, self.console.width - 6)
+        lines = list(enumerate(sanitize_display_text(body).split("\n")))
+        # The panel cuts a title wider than itself, and a skill's question stands there.
+        shown_title = sanitize_display_text(title)
+        if cell_len(shown_title) > width:
+            lines.insert(0, (-1, f"{shown_title}\n"))
+        return [
+            ((number, index), row.plain)
+            for number, line in lines
+            for index, row in enumerate(Text(line).wrap(self.console, width, overflow="fold") or [Text()])
+        ]
 
     def prompt_text(
         self,
@@ -1142,11 +1208,20 @@ class TerminalBannerUI:
         import tty
 
         fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)
         try:
+            old_settings = termios.tcgetattr(fd)
             tty.setraw(fd)
+        except termios.error:
+            return "interrupt"  # the terminal is gone, and nobody is there to press anything
+        try:
             while True:
-                key = os.read(fd, 1).decode("utf-8", errors="ignore")
+                try:
+                    pressed = os.read(fd, 1)
+                except OSError:
+                    pressed = b""
+                if not pressed:
+                    return "interrupt"
+                key = pressed.decode("utf-8", errors="ignore")
                 if key in {"\r", "\n"}:
                     return "enter"
                 if key == "\x03":
@@ -1175,7 +1250,9 @@ class TerminalBannerUI:
                 if key and key.isprintable():
                     return f"char:{key}"
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+            # A terminal that is gone has no settings to give back.
+            with suppress(termios.error):
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
     def _render_live_panel(
         self,

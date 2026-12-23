@@ -1759,11 +1759,16 @@ details[open] > summary > .chevron {
   overflow-wrap: anywhere;
 }
 
+/* The answer stays in view while what it is about scrolls behind it, down to the panel's own edge. */
 .pending-actions {
+  position: sticky;
+  bottom: -16px; /* the panel's padding, which would show a strip of the text below the buttons */
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 14px;
+  margin: 4px 0 -16px;
+  padding: 10px 0 16px;
+  background: var(--bg-0);
 }
 
 .pending-actions button {
@@ -2464,8 +2469,8 @@ details[open] > summary > .chevron {
 .diff-cell {
   display: flex;
   min-width: 0;
-  white-space: pre;
-  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text-2);
 }
 
@@ -2488,19 +2493,37 @@ details[open] > summary > .chevron {
 
 .diff-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* The page has no hues, so a sign tells a removed line from a kept one. */
+.diff-text::before {
+  content: '  ';
+}
+
+.diff-cell.add .diff-text::before {
+  content: '+ ';
+}
+
+.diff-cell.remove .diff-text::before {
+  content: '- ';
 }
 
 .diff-more {
   grid-column: 1 / -1;
-  padding: 2px 12px;
-  color: var(--text-3);
+  justify-content: flex-start;
+  padding: 4px 12px;
+  color: var(--text);
+  text-decoration: underline;
 }
 
 @media (max-width: 700px) {
   .diff-split {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* One column: the left cell of a kept line says what the right one does. */
+  .diff-cell.ctx:nth-child(odd) {
+    display: none;
   }
 }
 

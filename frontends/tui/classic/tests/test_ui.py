@@ -490,6 +490,114 @@ def test_choose_option_ctrl_c_raises_only_while_setup_runs(monkeypatch):
     assert ui.choose_option("Title", ["a", "b"]) is None
 
 
+def test_confirm_is_a_no_without_a_terminal_on_escape_and_by_default(monkeypatch):
+    ui = AgentUI(verbose=False)
+    assert ui.confirm("Allow this send?", "mail.send") is False  # pytest's stdin is no terminal
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    for key in ("escape", "interrupt", "enter"):
+        monkeypatch.setattr(ui, "_read_menu_key", lambda key=key: key)
+        assert ui.confirm("Allow this send?", "mail.send") is False
+    keys = iter(["down", "enter"])
+    monkeypatch.setattr(ui, "_read_menu_key", lambda: next(keys))
+    assert ui.confirm("Allow this send?", "mail.send") is True
+
+
+def test_confirm_shows_every_line_and_a_question_wider_than_the_window(monkeypatch, capsys):
+    ui = AgentUI(console=Console(width=60, height=20, force_terminal=False), verbose=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    body = "\n".join(f"line {index:02d}" for index in range(25))
+    keys = iter(["down", "down", "enter", "enter", "down", "down", "enter"])  # read on twice, then round to "yes"
+    monkeypatch.setattr(ui, "_read_menu_key", lambda: next(keys))
+    assert ui.confirm("Mail: " + "send it to everyone " * 5 + "now?", body) is True
+    shown = capsys.readouterr().out
+    assert all(f"line {index:02d}" in shown for index in range(25))
+    assert "now?" in shown
+
+
+def test_confirm_asks_again_about_a_page_the_shrunk_window_cut(monkeypatch, capsys):
+    ui = AgentUI(console=Console(width=100, height=40, force_terminal=False), verbose=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    # The whole text fits at first, one line of it alone is longer than a page of the small window.
+    body = "\n".join([*(f"line {index:02d}" for index in range(8)), "word " * 90 + "LAST", *(f"line {index:02d}" for index in range(8, 20))])
+    shown = []
+
+    def pages(seen=[0]):
+        """Shrinks the window over the first page and says yes to it, then reads on to the end and says yes."""
+        seen[0] += 1
+        if seen[0] == 1:
+            return "down"
+        if seen[0] == 2:
+            ui.console.size = (50, 16)
+            return "enter"
+        shown.append(capsys.readouterr().out)
+        return "down" if seen[0] in (3, 4) else "enter" if "line 19" not in shown[-1] else "up" if "❯ Read on" in shown[-1] else "enter"
+
+    monkeypatch.setattr(ui, "_read_menu_key", pages)
+    assert ui.confirm("Allow this send?", body) is True
+    assert "❯ Yes" in shown[-1]
+    # The first page of the small window begins at the first line, and every row was on some page of six.
+    first = shown[1][shown[1].rindex("Allow this send?"):]
+    assert "line 00" in first and "line 05" in first and "line 06" not in first
+    small = "".join(shown[1:])
+    assert all(f"line {index:02d}" in small for index in range(20)) and "LAST" in small
+
+
+def test_a_dialog_interrupted_while_the_screen_steps_aside_brings_it_back(monkeypatch):
+    class Screen(_ScreenRecorder):
+        is_running = True
+
+        def suspend(self):
+            self.is_running = False
+            raise KeyboardInterrupt
+
+        def resume(self):
+            self.is_running = True
+
+    ui = AgentUI(verbose=False)
+    screen = Screen()
+    ui.attach_screen(screen)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    with pytest.raises(KeyboardInterrupt):
+        ui.confirm("Allow this send?", "mail.send")
+    assert screen.is_running
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX terminal")
+def test_a_menu_whose_terminal_is_gone_is_cancelled(monkeypatch):
+    import os
+    import pty
+
+    master, slave = pty.openpty()
+    monkeypatch.setattr(sys, "stdin", os.fdopen(slave, closefd=True))
+    os.close(master)
+    assert AgentUI._read_menu_key() == "interrupt"
+
+
+def test_a_dialog_during_a_turn_has_the_terminal_to_itself(monkeypatch):
+    class PinnedScreen(_ScreenRecorder):
+        is_running = True
+
+        def suspend(self):
+            self.is_running = False
+
+        def resume(self):
+            self.is_running = True
+
+    ui = AgentUI(verbose=False)
+    screen = PinnedScreen()
+    ui.attach_screen(screen)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    running = []
+
+    def escape():
+        running.append(screen.is_running)
+        return "escape"
+
+    monkeypatch.setattr(ui, "_read_menu_key", escape)
+    assert ui.confirm("Allow this send?", "mail.send") is False
+    assert running == [False] and screen.is_running
+
+
 def _many_options(n: int) -> list[dict[str, str]]:
     return [{"value": f"v{i}", "label": f"Provider {i}"} for i in range(n)]
 

@@ -33,7 +33,11 @@ class _OfflineAgent(LocalAgent):
             time.sleep(30)
             raise AssertionError("cancelled PTY task unexpectedly completed")
 
-        if "long unicode response" in user_goal.casefold():
+        if "call the tool server" in user_goal.casefold():
+            arguments = "\n".join(f"argument {index:03d}" for index in range(60))
+            allowed = self.confirm_action("Allow this send?", f"mail.send\n{arguments}")
+            response = f"TOOL-CALL-{'ALLOWED' if allowed else 'REFUSED'}"
+        elif "long unicode response" in user_goal.casefold():
             lines = [
                 f"строка {index:03d} — café — 🙂 — 界 — " + ("x" * 90)
                 for index in range(80)

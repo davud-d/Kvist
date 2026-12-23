@@ -773,6 +773,45 @@ def test_live_ui_escape_at_the_prompt_does_not_stop_kvist(tmp_path):
         child.close()
 
 
+def test_live_ui_question_during_a_turn_is_read_to_its_end_and_gets_every_key(tmp_path):
+    """Manual mode, a tool server's call: the pinned screen steps aside, and no page of the call is out of reach."""
+    child = _spawn(tmp_path / "workspace", tmp_path / "home", extra_env=_LIVE_UI_ENV)
+
+    def press(key: str) -> None:
+        child.send(key)
+        child.settle()  # a menu drops what is typed ahead of it
+
+    try:
+        child.wait_for("❯", timeout=20)
+
+        start = child.mark()
+        child.send("call the tool server\r")
+        child.wait_for("argument 000", start=start, timeout=15)
+        child.settle()
+        assert "argument 059" not in child.visible(start)
+        for key in ("\x1b[B", "\x1b[B", "\r"):
+            press(key)
+        child.wait_for("argument 030", start=start)
+        press("\r")
+        child.wait_for("argument 059", start=start)
+        press("\x1b[A")
+        child.send("\r")
+        child.wait_for("TOOL-CALL-ALLOWED", start=start)
+
+        start = child.mark()
+        child.send("call the tool server\r")
+        child.wait_for("argument 000", start=start, timeout=15)
+        child.settle()
+        child.send("\x1b")
+        child.wait_for("TOOL-CALL-REFUSED", start=start)
+
+        child.send("/bye\r")
+        assert child.wait(timeout=20) == 0
+        assert "Traceback (most recent call last)" not in child.visible()
+    finally:
+        child.close()
+
+
 def test_live_ui_ctrl_c_byte_at_prompt_exits_130(tmp_path):
     child = _live_ui_child(tmp_path)
     try:

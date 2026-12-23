@@ -8,6 +8,20 @@ import { t } from './i18n.js';
 
 const DIFF_ROWS = 40;
 
+// Appends a row per line of a diff; those past `limit` come at a tap, so none is out of the person's reach.
+export function appendRows(box, rows, limit, draw) {
+    const add = some => { for (const row of some) box.append(draw(row)); };
+    add(rows.slice(0, limit));
+    if (rows.length <= limit) return;
+    const more = el('button', 'diff-more', t('moreLines', rows.length - limit));
+    more.type = 'button';
+    more.onclick = () => {
+        more.remove();
+        add(rows.slice(limit));
+    };
+    box.append(more);
+}
+
 function button(cls, text, onclick) {
     const node = el('button', `btn ${cls}`, text);
     node.type = 'button';
@@ -19,11 +33,10 @@ function diffView(diff) {
     const rows = parseUnifiedDiff(diff);
     if (!rows.length) return el('pre', 'subject-code', diff || '');
     const box = el('div', 'diff');
-    for (const row of rows.slice(0, DIFF_ROWS)) {
+    appendRows(box, rows, DIFF_ROWS, row => {
         const mark = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' ';
-        box.append(el('div', `diff-row ${row.kind}`, `${mark} ${row.text}`));
-    }
-    if (rows.length > DIFF_ROWS) box.append(el('div', 'diff-more', t('moreLines', rows.length - DIFF_ROWS)));
+        return el('div', `diff-row ${row.kind}`, `${mark} ${row.text}`);
+    });
     return box;
 }
 

@@ -323,7 +323,7 @@ a.btn { text-decoration: none; }
 .diff-row { padding: 0 6px; white-space: pre-wrap; }
 .diff-row.add { background: var(--add); }
 .diff-row.del { background: var(--del); }
-.diff-more { color: var(--dim); padding: 2px 6px; }
+.diff-more { display: block; width: 100%; min-height: 36px; padding: 2px 6px; border: 0; background: none; color: var(--accent); text-align: left; }
 .actions { display: flex; gap: 14px; margin-top: 12px; }
 .actions .btn { flex: 1; }
 .remember { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); margin-top: 8px; }

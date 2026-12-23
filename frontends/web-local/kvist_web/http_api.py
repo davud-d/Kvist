@@ -31,6 +31,9 @@ MAX_BODY = 30 * 1024 * 1024
 # A phone that is not trusted yet may send this much, no more.
 MAX_PAIR_BODY = 4096
 PRESENCE_BEAT_SECONDS = 5.0
+HEARTBEAT_SECONDS = 20.0
+# How long a forgotten phone may still hold a live stream, silent.
+PHONE_CHECK_SECONDS = 1.0
 # A phone works inside the folders where an agent runs, nowhere else: it cannot add a folder or another
 # computer, and it cannot reach the settings that copy credentials to one.
 PHONE_FORBIDDEN = frozenset({"/api/workspaces", "/api/servers", "/api/servers/connect", "/api/config-sync", "/api/ssh-aliases"})
@@ -406,11 +409,16 @@ class ControllerHandler(BaseHTTPRequestHandler):
         self.end_headers()
         # The stream ends with its session: the page's reconnect is then refused and it takes a new one.
         self.close_connection = True
+        # Phones are forgotten by another process (`--forget-phones`), so a stream one may hold looks at the list itself.
+        wait = PHONE_CHECK_SECONDS if self.server.devices is not None else HEARTBEAT_SECONDS
+        written = time.monotonic()
         try:
-            while self._browser_session() is not None:
+            while self._stream_allowed():
                 replay = self.server.controller.events.read_after(
-                    cursor, epoch=epoch, timeout=20
+                    cursor, epoch=epoch, timeout=wait
                 )
+                if not self._stream_allowed():
+                    return
                 if replay.reset:
                     # Broker ids are intentionally transient and bounded.  A
                     # stale/evicted cursor must trigger durable journal
@@ -435,9 +443,12 @@ class ControllerHandler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     continue
                 if not replay.events:
-                    self.wfile.write(b": heartbeat\n\n")
-                    self.wfile.flush()
+                    if time.monotonic() - written >= HEARTBEAT_SECONDS:
+                        self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                        written = time.monotonic()
                     continue
+                written = time.monotonic()
                 scope = self.server.phone_scope()
                 for envelope in replay.events:
                     cursor = envelope.id
@@ -505,7 +516,7 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 return ""
         return ""
 
-    def _external_authorized(self) -> bool:
+    def _token_accepted(self) -> bool:
         expected = self.server.external_token
         devices = self.server.devices
         if not expected and devices is None:
@@ -513,7 +524,13 @@ class ControllerHandler(BaseHTTPRequestHandler):
         supplied = self._supplied_token()
         if expected and hmac.compare_digest(supplied, expected):
             return True
-        if devices is not None and supplied and devices.verify(supplied) is not None:
+        return devices is not None and bool(supplied) and devices.verify(supplied) is not None
+
+    def _stream_allowed(self) -> bool:
+        return self._browser_session() is not None and self._token_accepted()
+
+    def _external_authorized(self) -> bool:
+        if self._token_accepted():
             return True
         body = b'{"ok":false,"error":"Access token required."}'
         self.send_response(HTTPStatus.UNAUTHORIZED)

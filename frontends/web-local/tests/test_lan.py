@@ -16,6 +16,7 @@ import pytest
 from kvist_web import http_api, lan
 from kvist_web.ask import ask
 from kvist_web.devices import DeviceStore
+from kvist_web.events import EventBroker
 from kvist_web.http_api import ControllerHTTPServer
 from kvist_web.pairing import Pairing, clean_name
 
@@ -588,6 +589,31 @@ def test_the_live_stream_ends_with_its_browser_session(scoped):
     while stream.fp.readline():
         assert time.monotonic() < deadline, "the server keeps the stream open"
     connection.close()
+
+
+def test_the_live_stream_of_a_forgotten_phone_ends_and_carries_nothing_more(scoped):
+    open_to_phones(scoped, scoped.here)
+    events = scoped.controller.events = EventBroker()
+    port = scoped.server_address[1]
+    host = f"192.168.1.20:{port}"
+    basic = "Basic " + base64.b64encode(f"kvist:{scoped.token}".encode()).decode()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    connection.request("GET", "/m/", headers={"Host": host, "Authorization": basic})
+    page = connection.getresponse()
+    page.read()
+    cookie = page.getheader("Set-Cookie").split(";")[0]
+    connection.request("GET", "/api/v1/events?after=0", headers={"Host": host, "Authorization": basic, "Cookie": cookie})
+    stream = connection.getresponse()
+    events.publish("local", scoped.here, "a", {"type": "before"})
+    assert stream.fp.readline().startswith(b"id:")
+    # As `kvist-web --forget-phones` does it: from another process, through the file.
+    DeviceStore(scoped.devices._path).forget_all()
+    events.publish("local", scoped.here, "a", {"type": "after"})
+    started = time.monotonic()
+    rest = stream.fp.read()
+    connection.close()
+    assert time.monotonic() - started < 3, "the server keeps the stream open"
+    assert b"before" in rest and b"after" not in rest
 
 
 # ---- a controller that lost its interface files ----------------------------------------------------------------

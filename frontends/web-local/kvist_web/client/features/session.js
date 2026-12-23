@@ -510,7 +510,8 @@ function showPending(event) {
         // A person who is typing a message keeps the focus; the panel waits for Tab.
         if (document.querySelector('.overlay:not([hidden])') || (document.activeElement === prompt && prompt.value))
             return;
-        first.focus();
+        // Deny is always in view; scrolling to it would hide what the question is about.
+        first.focus({ preventScroll: event.kind === 'confirm' });
     });
 }
 async function respond(event, response) {

@@ -1,7 +1,7 @@
 import { el } from '/assets/utils/ui.js';
 import { choiceOptions, pairRows, parseUnifiedDiff } from '/assets/features/format.js';
 
-const DIFF_PAIRS = 30;
+const FIRST_PAIRS = 30;
 
 // The panel of an unanswered input_request, pinned above the input field: a heading, the text, the subject
 // of the request and the controls of its kind. Tab goes through the controls in DOM order, then on to the
@@ -19,8 +19,17 @@ function diffSplit(rows) {
         }
         return node;
     };
-    for (const pair of pairs.slice(0, DIFF_PAIRS)) grid.append(cell(pair.left, 'left'), cell(pair.right, 'right'));
-    if (pairs.length > DIFF_PAIRS) grid.append(el('div', 'diff-more', `… ${pairs.length - DIFF_PAIRS} more lines`));
+    const draw = some => {
+        for (const pair of some) grid.append(cell(pair.left, 'left'), cell(pair.right, 'right'));
+    };
+    draw(pairs.slice(0, FIRST_PAIRS));
+    if (pairs.length > FIRST_PAIRS) {
+        const more = button('diff-more', `Show ${pairs.length - FIRST_PAIRS} more lines`, () => {
+            more.remove();
+            draw(pairs.slice(FIRST_PAIRS));
+        });
+        grid.append(more);
+    }
     return grid;
 }
 
