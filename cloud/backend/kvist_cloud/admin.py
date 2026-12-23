@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import billing, ledger, limits, machines, plans, search, tasks
 from .auth import admin_user, ban_view, is_admin, is_owner
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError, not_found
 from .models import AdminAction, LedgerEntry, Machine, MachineStatus, Task, TaskStatus, User
 from .notifications import notify
@@ -149,6 +149,7 @@ def get_user(user_id: RowId, request: Request, _admin: User = Depends(admin_user
 
 
 @router.post("/api/admin/users/{user_id}/plan")
+@releases_lock
 def give_plan(user_id: RowId, payload: PlanIn, request: Request, background: BackgroundTasks,
               admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
     user = _target(db, user_id)
@@ -167,6 +168,7 @@ def give_plan(user_id: RowId, payload: PlanIn, request: Request, background: Bac
 
 
 @router.post("/api/admin/users/{user_id}/hours")
+@releases_lock
 def give_hours(user_id: RowId, payload: HoursIn, request: Request, background: BackgroundTasks,
                admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
     if payload.minutes == 0:
@@ -282,6 +284,7 @@ async def suspend_machine(user_id: RowId, request: Request, admin: User = Depend
 
 
 @router.post("/api/admin/users/{user_id}/machine/resume")
+@releases_lock
 def resume_machine(user_id: RowId, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     user = _target(db, user_id)
     lock_account(db, user.id)
@@ -326,6 +329,7 @@ async def ban(user_id: RowId, payload: BanIn, request: Request, admin: User = De
 
 
 @router.post("/api/admin/users/{user_id}/unban")
+@releases_lock
 def unban(user_id: RowId, admin: User = Depends(admin_user), db: Session = Depends(get_db)) -> dict[str, object]:
     user = _target(db, user_id)
     if not (user.ban_permanent or user.ban_until):

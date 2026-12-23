@@ -31,6 +31,8 @@ class Caller:
     task_id: int | None
     api_key_id: int | None
     models: frozenset[str]
+    # Set for the service's own key of a Remote machine: the caller is Kvist at work there, not the person's own tool.
+    machine_id: int | None = None
 
     @property
     def is_sdk(self) -> bool:
@@ -66,9 +68,12 @@ def remote_balance_open(db: Session, user_id: int) -> bool:
 
 
 def machine_key_allowed(db: Session, key: ApiKey) -> bool:
-    """A Remote machine's key works while the machine is the person's live one and their Remote plan runs."""
+    """A Remote machine's key works while the machine is the person's live one, no admin has stopped it, and their
+    Remote plan runs."""
     machine = db.get(Machine, key.machine_id) if key.machine_id is not None else None
     if machine is None or machine.user_id != key.user_id or machine.status == MachineStatus.DELETED:
+        return False
+    if machine.suspended:
         return False
     subscription = ledger.current_subscription(db, key.user_id)
     return subscription is not None and plans.get_plan(subscription.plan).own_machine
@@ -137,7 +142,8 @@ def _sdk_caller(db: Session, settings: Settings, raw_key: str) -> Caller | None:
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_EVERY:
         key.last_used_at = now
         db.commit()
-    return Caller(user_id=key.user_id, task_id=None, api_key_id=key.id, models=sdk_models(db, settings))
+    return Caller(user_id=key.user_id, task_id=None, api_key_id=key.id, models=sdk_models(db, settings),
+                  machine_id=key.machine_id)
 
 
 def _task_caller(db: Session, settings: Settings, raw_token: str, peer_ip: str) -> Caller | None:

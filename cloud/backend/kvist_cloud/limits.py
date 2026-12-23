@@ -10,14 +10,17 @@ import logging
 from datetime import timedelta
 
 from fastapi import FastAPI
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import ledger, plans
+from .config import Settings
 from .db import lock_account, session_scope, utcnow
 from .errors import ApiError
 from .funnel import record_step
-from .models import Task, TaskStatus, User
+from .llm_auth import Caller
+from .llm_catalog import catalog
+from .models import Machine, Task, TaskEvent, TaskStatus, User
 
 log = logging.getLogger("kvist_cloud.limits")
 
@@ -97,7 +100,6 @@ def promote(db: Session, user_id: int) -> list[int]:
 async def admit_queued(app: FastAPI, machine_id: int) -> None:
     """A slot may have freed up on this machine's account; start what is waiting."""
     from .gateway import dispatch
-    from .models import Machine
 
     with session_scope(app.state.session_factory) as db:
         machine = db.get(Machine, machine_id)
@@ -123,32 +125,53 @@ async def start_queued(app: FastAPI, user_id: int) -> None:
 RESUME_WINDOW = timedelta(hours=24)
 
 
-def resume_paused_for_hours(db: Session, user_id: int) -> list[int]:
+def _has_run(db: Session, task: Task) -> bool:
+    """Whether Kvist on the machine has a checkpoint to continue from, with everything the person wrote in it.
+
+    A task that waited for a slot was paused before Kvist ever saw it: told to resume, it finds nothing and fails.
+    """
+    if task.pending_text:
+        return False
+    return db.scalar(select(TaskEvent.id).where(TaskEvent.task_id == task.id, TaskEvent.type == "hello")
+                     .limit(1)) is not None
+
+
+def resume_paused_for_hours(db: Session, user_id: int, settings: Settings) -> list[int]:
     """Continue the account's tasks paused for hours within RESUME_WINDOW; the machines to start them on.
 
     The same steps the person's own "continue" takes (tasks.resume_task): can_run's refusals end it, admit decides
     whether the task starts or waits for a slot. Under the account's lock.
     """
-    from .tasks import can_run
+    from .machines import machines_of, remote_builtin_refusal
+    from .tasks import HOURS_MARKS, HOURS_OUT, HOURS_PAID, can_run
 
     lock_account(db, user_id)
     user = db.get(User, user_id)
+    # Only on the machine the plan runs on: with Remote paid, a machine of ours left from before would work uncounted.
+    usable = machines_of(db, user_id).with_only_columns(Machine.id)
     waiting = list(db.scalars(select(Task).where(
-        Task.user_id == user_id, Task.status == TaskStatus.PAUSED, Task.status_reason == "hours_exhausted",
+        Task.user_id == user_id, Task.machine_id.in_(usable),
+        Task.status == TaskStatus.PAUSED, Task.status_reason.in_(HOURS_MARKS),
         Task.paused_at >= utcnow() - RESUME_WINDOW).order_by(Task.id)))
-    if ledger.has_hours(db, user_id):
-        # A pause that was on its way when the payment landed is no longer owed: its mark would also stop the next one.
+    if ledger.has_hours(db, user_id) and remote_builtin_refusal(db, settings, user) != HOURS_OUT:
+        # A pause already asked for still comes, or ends in a cancel when its grace is over: the task goes on when the
+        # run has ended (gateway._exit).
         for task in db.scalars(select(Task).where(
-                Task.user_id == user_id, Task.status.in_(TaskStatus.ACTIVE), Task.status_reason == "hours_exhausted")):
-            task.status_reason = ""
+                Task.user_id == user_id, Task.status.in_(TaskStatus.ACTIVE), Task.status_reason == HOURS_OUT)):
+            task.status_reason = HOURS_PAID
     machines: set[int] = set()
     for task in waiting:
         try:
-            can_run(db, user)
+            can_run(db, user, settings)
         except ApiError:
-            break  # the same answer for every task: no hours yet, no model, a stopped machine
+            # The same answer for every task: no hours yet, no model, a stopped machine. What was marked as paid waits
+            # like the rest, under the reason the person can see.
+            for left in waiting:
+                if left.status_reason == HOURS_PAID:
+                    left.status_reason = HOURS_OUT
+            break
         task.status_reason = ""
-        task.resume_requested = True
+        task.resume_requested = _has_run(db, task)
         task.started_at = None
         admit(db, task)
         if task.status == TaskStatus.PAUSED:
@@ -163,26 +186,71 @@ async def resume_after_payment(app: FastAPI, user_id: int) -> None:
     from .gateway import dispatch
 
     with session_scope(app.state.session_factory) as db:
-        machines = resume_paused_for_hours(db, user_id)
+        machines = resume_paused_for_hours(db, user_id, app.state.settings)
     for machine_id in machines:
         await dispatch(app, machine_id)
 
 
 async def on_hours_exhausted(app: FastAPI, machine_id: int) -> None:
     """Hours are over: every running task gets a pause with the grace for its current command."""
+    await _pause_for_hours(app, Task.machine_id == machine_id, Task.status.in_(TaskStatus.ACTIVE))
+
+
+async def on_call_refused(app: FastAPI, caller: Caller) -> None:
+    """Kvist asked for a model call the hours left cannot pay: its task waits for hours, like at zero.
+
+    Unpaused, the core reports the refusal as its answer: the task ends as done and no payment brings it back.
+    A Remote machine's key names no task, so it stands for what works on a built-in model on that machine.
+    """
+    if caller.task_id is not None:
+        await _pause_for_hours(app, Task.id == caller.task_id, Task.status.in_(TaskStatus.ACTIVE))
+    elif caller.machine_id is not None:
+        with session_scope(app.state.session_factory) as db:
+            task_ids = [task_id for task_id in db.scalars(select(Task.id).where(
+                Task.machine_id == caller.machine_id, Task.status.in_(SLOT_HOLDERS))) if _may_be_built_in(db, task_id)]
+        await _pause_for_hours(app, Task.id.in_(task_ids))
+
+
+def _may_be_built_in(db: Session, task_id: int) -> bool:
+    """Whether a Remote task may be the one on a built-in model, by what its Kvist said at hello. A task on the
+    person's own DeepSeek or Anthropic key with a model of the same name looks the same."""
+    hello = db.scalar(select(TaskEvent.payload).where(TaskEvent.task_id == task_id, TaskEvent.type == "hello")
+                      .order_by(TaskEvent.seq.desc()).limit(1))
+    models = hello.get("models") if hello else None
+    return not isinstance(models, dict) or not models or any(name in catalog().models for name in models.values())
+
+
+async def on_runner_back(app: FastAPI, machine_id: int) -> None:
+    """A runner has said hello: a pause asked for while it was away is asked for again, and a task whose run ended
+    with it, paid for meanwhile, goes on."""
+    from .tasks import HOURS_MARKS, HOURS_OUT, HOURS_PAID
+
     with session_scope(app.state.session_factory) as db:
-        running = list(
-            db.scalars(
-                select(Task).where(
-                    Task.machine_id == machine_id,
-                    Task.status.in_(TaskStatus.ACTIVE),
-                    Task.status_reason != "hours_exhausted",
-                )
-            )
-        )
+        marked = db.execute(select(Task.id, Task.user_id, Task.status, Task.status_reason).where(
+            Task.machine_id == machine_id, Task.status_reason.in_(HOURS_MARKS))).all()
+    for task_id, _user_id, status, mark in marked:
+        if status in TaskStatus.ACTIVE and mark == HOURS_OUT:
+            await _ask_to_pause(app, machine_id, task_id)
+    paid = {user_id for _task_id, user_id, status, mark in marked if status == TaskStatus.PAUSED and mark == HOURS_PAID}
+    for user_id in paid:
+        await resume_after_payment(app, user_id)
+
+
+async def _ask_to_pause(app: FastAPI, machine_id: int, task_id: int) -> None:
+    await app.state.gateway.send(machine_id, {"type": "control", "task_id": task_id, "action": "hours_exhausted"})
+
+
+async def _pause_for_hours(app: FastAPI, *which: ColumnElement[bool]) -> None:
+    with session_scope(app.state.session_factory) as db:
+        # A task the person is cancelling stays cancelled: marked, it would come back with the next payment.
+        # One that has not been sent to its machine has no run to pause: the dispatch looks at the hours itself, and a
+        # mark left on it would keep the pause it needs later from being asked for.
+        running = list(db.scalars(select(Task).where(
+            *which, Task.status_reason.not_in(("hours_exhausted", "cancelled")),
+            or_(Task.status != TaskStatus.STARTING, Task.started_at.is_not(None)))))
         for task in running:
             task.status_reason = "hours_exhausted"
-        task_ids = [task.id for task in running]
-    for task_id in task_ids:
+        targets = [(task.machine_id, task.id) for task in running]
+    for machine_id, task_id in targets:
         log.info("task %s: hours are over, pausing", task_id)
-        await app.state.gateway.send(machine_id, {"type": "control", "task_id": task_id, "action": "hours_exhausted"})
+        await _ask_to_pause(app, machine_id, task_id)

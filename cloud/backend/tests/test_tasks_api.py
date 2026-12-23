@@ -507,3 +507,219 @@ def test_task_view_carries_paused_at_and_it_changes_with_each_pause(client_facto
         row = db.get(Task, task["id"])
         row.status = TaskStatus.RUNNING
     assert client.get(f"/api/tasks/{task['id']}").json()["paused_at"] is None
+
+
+def _paused_before_it_ran(client, engine, goal: str) -> int:
+    """A task that waited for a slot when the hours ran out: paused, and Kvist has never seen it."""
+    task_id = client.post("/api/tasks", json={"goal": goal}).json()["id"]
+    with session_scope(make_session_factory(engine)) as db:
+        task = db.get(Task, task_id)
+        task.status, task.status_reason, task.started_at = TaskStatus.PAUSED, "hours_exhausted", None
+    return task_id
+
+
+def _next(ws, kind: str) -> dict:
+    return next(message for message in iter(ws.receive_json, None) if message["type"] == kind)
+
+
+def test_continue_starts_a_task_kvist_never_saw_from_its_own_words(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    task_id = _paused_before_it_ran(client, engine, "count the invoices")
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        assert client.post(f"/api/tasks/{task_id}/resume").status_code == 200
+        start = _next(ws, "start_task")
+        # Told to resume, Kvist would find no checkpoint and the task would fail.
+        assert (start["goal"], start["resume"]) == ("count the invoices", False)
+        relay(ws, task_id, {"type": "hello", "session": "s1"})
+        relay(ws, task_id, {"type": "task_state", "state": "paused"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.PAUSED)
+        ws.send_json({"type": "task_exit", "task_id": task_id, "exit_code": 0, "reason": "finished"})
+        client.post(f"/api/tasks/{task_id}/resume")
+        assert _next(ws, "start_task")["resume"] is True  # now there is one
+
+
+def test_a_message_to_a_task_kvist_never_saw_does_not_replace_the_task(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    task_id = _paused_before_it_ran(client, engine, "count the invoices")
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        assert client.post(f"/api/tasks/{task_id}/messages", json={"text": "in euros"}).status_code == 200
+        start = _next(ws, "start_task")
+        assert (start["goal"], start["follow_up"]) == ("count the invoices", False)
+        relay(ws, task_id, {"type": "hello", "session": "s1"})
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        assert _next(ws, "message")["text"] == "in euros"
+
+
+@pytest.mark.parametrize("path, body, waiting", [
+    ("messages", {"text": "and this"}, False),
+    ("input", {"request_id": "q1", "value": "yes"}, True),
+])
+def test_events_that_come_while_a_message_travels_do_not_break_it(
+    client_factory, engine, fake_provider, path, body, waiting
+):
+    """The machine's connection can be busy (a file on its way), so sending waits and the task goes on meanwhile."""
+    client = signed_in(client_factory, engine)
+    task_id = client.post("/api/tasks", json={"goal": "go"}).json()["id"]
+    app = client.app
+    with session_scope(make_session_factory(engine)) as db:
+        db.get(Task, task_id).status = TaskStatus.WAITING_FOR_USER if waiting else TaskStatus.RUNNING
+
+    async def slow_send(_machine_id, _message):
+        with session_scope(app.state.session_factory) as db:
+            tasks.ingest_event(app, db, db.get(Task, task_id), {"type": "notice", "text": "meanwhile"})
+        return True
+
+    app.state.gateway.send = slow_send
+    assert client.post(f"/api/tasks/{task_id}/{path}", json=body).status_code == 200
+    kinds = [e["event"]["type"] for e in client.get(f"/api/tasks/{task_id}/events").json()["events"]]
+    assert kinds == ["user", "notice", "input_closed" if waiting else "user"]
+
+
+def _heard(client, ws, task_id: int) -> None:
+    """Everything the machine has said so far is dealt with."""
+    relay(ws, task_id, {"type": "sandbox_notice"})
+    eventually(lambda: [e for e in client.get(f"/api/tasks/{task_id}/events").json()["events"]
+                        if e["event"]["type"] == "sandbox_notice"])
+
+
+def _running(client, ws, engine, goal: str = "long work") -> int:
+    task_id = client.post("/api/tasks", json={"goal": goal}).json()["id"]
+    _next(ws, "start_task")
+    relay(ws, task_id, {"type": "hello", "session": "s1"})
+    relay(ws, task_id, {"type": "task_state", "state": "running"})
+    eventually(lambda: status(engine, task_id) == TaskStatus.RUNNING)
+    return task_id
+
+
+def _exits(ws, task_id: int, reason: str, **more) -> None:
+    ws.send_json({"type": "task_exit", "task_id": task_id, "exit_code": 0, "reason": reason, **more})
+
+
+def _task(engine, task_id: int) -> Task:
+    with session_scope(make_session_factory(engine)) as db:
+        task = db.get(Task, task_id)
+        db.expunge(task)
+        return task
+
+
+@pytest.mark.parametrize("more", [{"said_hello": True}, {}], ids=["runner", "older runner"])
+def test_continue_right_after_a_pause_is_not_ended_by_the_run_before(client_factory, engine, fake_provider, more):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = _running(client, ws, engine)
+        client.post(f"/api/tasks/{task_id}/pause")
+        relay(ws, task_id, {"type": "task_state", "state": "paused"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.PAUSED)
+        assert client.post(f"/api/tasks/{task_id}/resume").status_code == 200
+        assert _next(ws, "start_task")["resume"] is True
+        # The paused run is still saying its last words.
+        relay(ws, task_id, {"type": "final", "message": "Paused.", "outcome": "incomplete", "paused": True})
+        relay(ws, task_id, {"type": "turn_end"})
+        _exits(ws, task_id, "finished", **more)
+        _heard(client, ws, task_id)
+        assert client.get(f"/api/tasks/{task_id}").json()["status"] == "starting"
+        if not more:
+            assert _next(ws, "start_task")["resume"] is True  # that one may have dropped the first
+        relay(ws, task_id, {"type": "hello", "session": "s2"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.RUNNING)
+
+
+@pytest.mark.parametrize("reason", ["start_failed", "crashed", "clone_failed"])
+@pytest.mark.parametrize("path, body", [("resume", {}), ("messages", {"text": "go on"})])
+def test_a_next_run_that_cannot_start_is_reported(client_factory, engine, fake_provider, reason, path, body):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = _running(client, ws, engine)
+        relay(ws, task_id, {"type": "task_state", "state": "paused"})
+        _exits(ws, task_id, "finished", said_hello=True)
+        eventually(lambda: status(engine, task_id) == TaskStatus.PAUSED)
+        client.post(f"/api/tasks/{task_id}/{path}", json=body)
+        _next(ws, "start_task")
+        _exits(ws, task_id, reason, said_hello=False)
+        eventually(lambda: status(engine, task_id) == TaskStatus.FAILED)
+        assert client.get(f"/api/tasks/{task_id}").json()["reason"] == reason
+
+
+@pytest.mark.parametrize("text, waiting", [("try again", ["try again"]), ("count the invoices", [])])
+def test_a_message_after_a_start_that_failed_keeps_the_task(client_factory, engine, fake_provider, text, waiting):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = client.post("/api/tasks", json={"goal": "count the invoices"}).json()["id"]
+        _next(ws, "start_task")
+        _exits(ws, task_id, "repo_access", said_hello=False)
+        eventually(lambda: status(engine, task_id) == TaskStatus.FAILED)
+        assert client.post(f"/api/tasks/{task_id}/messages", json={"text": text}).status_code == 200
+        assert _next(ws, "start_task")["goal"] == "count the invoices"
+        # The same words sent again, as the page asks, are not the work asked for twice.
+        assert [message["text"] for message in _task(engine, task_id).held_messages] == waiting
+
+
+def test_a_message_after_a_stop_begins_a_run_of_its_own(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = _running(client, ws, engine)
+        client.post(f"/api/tasks/{task_id}/cancel")
+        assert _next(ws, "control")["action"] == "cancel"
+        for text in ("do this instead", "and that"):
+            assert client.post(f"/api/tasks/{task_id}/messages", json={"text": text}).status_code == 200
+        relay(ws, task_id, {"type": "task_state", "state": "cancelled"})
+        relay(ws, task_id, {"type": "turn_end"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.CANCELLED)
+        _exits(ws, task_id, "cancelled", said_hello=True)
+        # The stopped run got neither: the next thing the machine hears is the start.
+        start = ws.receive_json()
+        assert (start["type"], start["goal"], start["follow_up"]) == ("start_task", "do this instead", True)
+        relay(ws, task_id, {"type": "hello", "session": "s2"})
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        assert _next(ws, "message")["text"] == "and that"
+        assert status(engine, task_id) == TaskStatus.RUNNING
+
+
+def test_a_stop_takes_back_the_run_that_was_asked_for(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = _running(client, ws, engine)
+        relay(ws, task_id, {"type": "task_state", "state": "paused"})
+        eventually(lambda: status(engine, task_id) == TaskStatus.PAUSED)
+        client.post(f"/api/tasks/{task_id}/messages", json={"text": "go on"})
+        _next(ws, "start_task")
+        client.post(f"/api/tasks/{task_id}/cancel")
+        _exits(ws, task_id, "finished", said_hello=True)
+        eventually(lambda: status(engine, task_id) == TaskStatus.CANCELLED)
+        assert _task(engine, task_id).pending_text == ""
+
+
+def test_two_messages_the_ended_run_did_not_take_are_both_kept(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = _running(client, ws, engine)
+        for text in ("one", "two"):
+            ws.send_json({"type": "message_undelivered", "task_id": task_id, "text": text})
+        assert _next(ws, "start_task")["goal"] == "one"
+        relay(ws, task_id, {"type": "hello", "session": "s2"})
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        assert _next(ws, "message")["text"] == "two"
+
+
+def test_a_new_message_goes_behind_the_ones_that_wait(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        task_id = _running(client, ws, engine)
+        _heard(client, ws, task_id)
+        with session_scope(make_session_factory(engine)) as db:
+            task = db.get(Task, task_id)
+            task.held_messages = [{"text": "second", "command": False}]
+            task.status, task.status_reason = TaskStatus.PAUSED, "machine_restarted"
+        client.post(f"/api/tasks/{task_id}/messages", json={"text": "third"})
+        assert _next(ws, "start_task")["goal"] == "second"
+        relay(ws, task_id, {"type": "task_state", "state": "running"})
+        assert _next(ws, "message")["text"] == "third"

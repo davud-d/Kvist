@@ -20,7 +20,7 @@ from .db import get_db, lock_account, utcnow
 from .errors import ApiError
 from .images import Prepared
 from .models import Task, TaskEvent, TaskStatus, User
-from .tasks import deliver, ingest_event, owned_task
+from .tasks import _catch_up, deliver, ingest_event, owned_task
 from .validation import InputModel, RowId
 
 router = APIRouter()
@@ -102,6 +102,7 @@ async def answer_late(
         raise ApiError(409, "not_waiting", "This question is already closed. / Этот вопрос уже закрыт.")
     if payload.approved:
         await deliver(request.app, db, user, task, _allowing(asked, user.locale))
+        _catch_up(db, task)  # events of the run it started may be stored already
     closed = {"type": "input_closed", "request_id": request_id,
               "reason": "allowed_later" if payload.approved else "refused_later"}
     ingest_event(request.app, db, task, closed)

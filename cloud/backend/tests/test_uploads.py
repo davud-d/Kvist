@@ -3,17 +3,23 @@
 under the project's incoming folder, and named to Kvist by a note built from metadata alone."""
 from __future__ import annotations
 
+import asyncio
 import io
+import sqlite3
 import struct
 import threading
+import time
 import zipfile
 
+import httpx
 import pytest
+from conftest import LOOPBACK_PEER, dev_login, make_subscription
 from sqlalchemy import select
 from test_screens import sign_in_as
 from test_tasks_api import runner, signed_in
 
-from kvist_cloud import projects, uploads
+from kvist_cloud import uploads
+from kvist_cloud.config import Settings
 from kvist_cloud.db import make_session_factory, session_scope
 from kvist_cloud.errors import ApiError
 from kvist_cloud.models import Machine, MachineStatus, Project, Upload, User
@@ -25,20 +31,6 @@ PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"
 def fast_waits(monkeypatch):
     monkeypatch.setattr(uploads, "WAKE_WAIT_SECONDS", 0.3)
     monkeypatch.setattr(uploads, "ACK_TIMEOUT_SECONDS", 1.0)
-
-
-@pytest.fixture(autouse=True)
-def default_project(monkeypatch):
-    """UB-TASKS' helper is not in this tree: the default project is a plain project made on first use."""
-    def make(db, user):
-        found = db.scalars(select(Project).where(Project.user_id == user.id, Project.is_default.is_(True))).first()
-        if found is None:
-            found = Project(user_id=user.id, name="My files", folder="My-files", folder_key="my-files", is_default=True)
-            db.add(found)
-            db.commit()
-        return found
-
-    monkeypatch.setattr(projects, "default_project", make, raising=False)
 
 
 def docx(names=("[Content_Types].xml", "word/document.xml")) -> bytes:
@@ -214,6 +206,41 @@ def test_a_zip_bomb_renamed_docx_is_refused_from_its_central_directory(monkeypat
     assert refused.value.status == 415
 
 
+def test_a_zip_of_nothing_but_entries_is_refused_without_reading_them(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the central directory was parsed")
+
+    monkeypatch.setattr(zipfile, "ZipFile", forbidden)
+    with pytest.raises(ApiError) as refused:
+        uploads.check_content("a.docx", b"PK\x03\x04" + b"PK\x01\x02" * (uploads.MAX_ZIP_ENTRIES + 1))
+    assert refused.value.status == 415
+
+
+def _damage(at: bytes, offset: int, value: int) -> bytes:
+    data = bytearray(odf(b"application/vnd.oasis.opendocument.text"))
+    data[data.find(at) + offset] = value
+    return bytes(data)
+
+
+@pytest.mark.parametrize("data", [
+    _damage(b"PK\x01\x02", 8, 1),          # says it is encrypted
+    _damage(b"PK\x01\x02", 6, 99),         # says it needs a zip reader from the future
+    _damage(b"application", 0, 0x41),       # the bytes do not match their checksum
+    _damage(b"PK\x03\x04", 3, 9),          # no entry where the directory points
+], ids=["encrypted", "version", "checksum", "header"])
+def test_a_damaged_zip_is_refused_not_an_error(data):
+    with pytest.raises(ApiError) as refused:
+        uploads.check_content("a.odt", data)
+    assert refused.value.status == 415
+
+
+def test_a_path_of_a_megabyte_is_refused_before_it_is_looked_at(monkeypatch):
+    monkeypatch.setattr(uploads, "unicodedata", None)  # any use of it would raise
+    with pytest.raises(ApiError) as refused:
+        uploads.safe_path("\ufdfa" * 1_000_000)
+    assert refused.value.status == 400
+
+
 def test_an_office_file_is_never_unpacked(monkeypatch):
     word, sheet = docx(), docx(("[Content_Types].xml", "xl/workbook.xml"))
 
@@ -245,6 +272,32 @@ def test_an_upload_reaches_the_runner_and_is_remembered(client_factory, engine, 
     assert (row.path, row.size) == ("Incoming/Reports/2026/a.pdf", len(data))
 
 
+def test_files_sent_together_land_on_the_disk_through_a_real_runner(live_stack, engine, monkeypatch):
+    """A new person's first files, all at once and to a machine that is only now dialling in; two share a name."""
+    monkeypatch.setattr(uploads, "WAKE_WAIT_SECONDS", 30.0)
+    monkeypatch.setattr(uploads, "ACK_TIMEOUT_SECONDS", 30.0)
+    stack = live_stack()
+    dev_login(stack.http)
+    with session_scope(make_session_factory(engine)) as db:
+        make_subscription(db, db.scalars(select(User)).one(), "trial")
+    names = ["a.pdf", "a.pdf", *(f"Reports/{number}.pdf" for number in range(6))]
+    big = PDF + b"x" * (uploads.CHUNK_BYTES + 1)
+    answers = []
+    requests = [threading.Thread(target=lambda name=name: answers.append(post(stack.http, big, name)))
+                for name in names]
+    for request in requests:
+        request.start()
+    for request in requests:
+        request.join(60)
+    assert [answer.status_code for answer in answers] == [200] * len(names), [answer.text for answer in answers]
+    paths = sorted(answer.json()["path"] for answer in answers)
+    assert paths == sorted(["Incoming/a.pdf", "Incoming/a (2).pdf", *(f"Incoming/{name}" for name in names[2:])])
+    assert sorted(row.path for row in stored(engine)) == paths
+    (folder,) = stack.app.state.settings.data_dir.rglob("work/My-files")
+    assert all((folder / path).read_bytes() == big for path in paths)
+    assert list((folder.parent / ".kvist-incoming").iterdir()) == []
+
+
 def test_the_runner_decides_the_final_name(client_factory, engine, fake_provider):
     client = signed_in(client_factory, engine)
     with runner(client, fake_provider) as ws:
@@ -255,7 +308,29 @@ def test_the_runner_decides_the_final_name(client_factory, engine, fake_provider
     assert [row.path for row in stored(engine)] == ["Incoming/a (2).pdf"]
 
 
-@pytest.mark.parametrize("returned", ["../x.pdf", "Incoming/../../x.pdf", "/etc/x", "Other/x.pdf",
+def test_a_long_name_that_got_a_number_is_still_remembered(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    name = "x" * (uploads.MAX_SEGMENT_CHARS - 4)
+    numbered = f"Incoming/{name} (2).pdf"
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": [], "features": ["upload"]})
+        answer = Machine_(client, ws).upload(PDF, f"{name}.pdf", answer={"ok": True, "path": numbered, "size": 3})
+    assert (answer.status_code, answer.json()["path"]) == (200, numbered)
+    assert [row.path for row in stored(engine)] == [numbered]
+
+
+@pytest.mark.parametrize("claimed", [-10**9, 1, 10**30, "many"])
+def test_the_size_is_the_bytes_sent_not_what_the_machine_says(client_factory, engine, fake_provider, claimed):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": [], "features": ["upload"]})
+        answer = Machine_(client, ws).upload(
+            PDF, "a.pdf", answer={"ok": True, "path": "Incoming/a.pdf", "size": claimed})
+    assert (answer.status_code, answer.json()["size"]) == (200, len(PDF))
+    assert [row.size for row in stored(engine)] == [len(PDF)]
+
+
+@pytest.mark.parametrize("returned", ["Incoming/b.pdf", "../x.pdf", "Incoming/../../x.pdf", "/etc/x", "Other/x.pdf",
                                       "Incoming/a/../b.pdf"])
 def test_a_path_the_runner_returns_is_checked_again(client_factory, engine, fake_provider, returned):
     client = signed_in(client_factory, engine)
@@ -407,6 +482,13 @@ def test_a_request_without_a_file_is_refused(client_factory, engine, body):
     assert client.post("/api/projects/default/files", data=body).status_code == 400
 
 
+def test_one_request_carries_one_file(client_factory, engine):
+    client = signed_in(client_factory, engine)
+    answer = client.post("/api/projects/default/files", data={"path": "a.pdf"},
+                         files=[("file", ("a.pdf", PDF)), ("file", ("b.pdf", PDF))])
+    assert (answer.status_code, answer.json()["error"]["code"]) == (400, "bad_upload")
+
+
 def test_an_old_runner_gets_runner_update_needed_not_a_hang(client_factory, engine, fake_provider):
     client = signed_in(client_factory, engine)
     with runner(client, fake_provider) as ws:
@@ -424,6 +506,185 @@ def test_a_sleeping_machine_is_woken_and_a_slow_one_is_409(client_factory, engin
         machine.connected = False
     answer = post(client, PDF, "a.pdf")
     assert (answer.status_code, answer.json()["error"]["code"]) == (409, "machine_waking")
+
+
+def test_a_machine_that_has_just_dialled_in_is_waited_for_until_its_hello(
+    client_factory, engine, fake_provider, monkeypatch
+):
+    monkeypatch.setattr(uploads, "WAKE_WAIT_SECONDS", 5.0)
+    client = signed_in(client_factory, engine)
+    answers = []
+    with runner(client, fake_provider) as ws:
+        request = threading.Thread(target=lambda: answers.append(post(client, PDF, "a.pdf")))
+        request.start()
+        time.sleep(0.5)
+        assert answers == []  # connected, and what it can do is not known yet
+        ws.send_json({"type": "hello", "tasks": []})
+        request.join(10)
+    assert answers[0].json()["error"]["code"] == "runner_update_needed"
+
+
+def test_a_machine_that_will_not_wake_is_said_at_once(client_factory, engine, fake_provider, monkeypatch):
+    monkeypatch.setattr(uploads, "WAKE_WAIT_SECONDS", 30.0)
+    client = signed_in(client_factory, engine, subscription=False)
+    # The local development server wakes machines without a plan; the real one does not.
+    monkeypatch.setattr(Settings, "dev_billing", property(lambda _settings: False))
+    began = time.monotonic()
+    answer = post(client, PDF, "a.pdf")
+    assert (answer.status_code, answer.json()["error"]["code"]) == (402, "no_hours")
+    with session_scope(make_session_factory(engine)) as db:
+        db.scalars(select(Machine)).one().suspended = True
+    answer = post(client, PDF, "a.pdf")
+    assert (answer.status_code, answer.json()["error"]["code"]) == (409, "machine_suspended")
+    assert time.monotonic() - began < 15
+
+
+def test_a_machine_that_leaves_halfway_is_a_try_again(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    answers = []
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": [], "features": ["upload"]})
+        request = threading.Thread(target=lambda: answers.append(post(client, PDF, "a.pdf")))
+        request.start()
+        while ws.receive_json()["type"] != "upload_chunk":
+            pass
+    request.join(10)
+    assert (answers[0].status_code, answers[0].json()["error"]["code"]) == (409, "machine_waking")
+    assert stored(engine) == [] and client.app.state.gateway.upload_waiters == {}
+
+
+@pytest.mark.parametrize("reason, status, code", [
+    ("disk_full", 507, "disk_full"),
+    ("unknown_upload", 409, "machine_waking"),  # it dialled in again halfway through the file
+])
+def test_what_the_machine_ran_into_is_said_in_words(client_factory, engine, fake_provider, reason, status, code):
+    client = signed_in(client_factory, engine)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": [], "features": ["upload"]})
+        answer = Machine_(client, ws).upload(PDF, "a.pdf", answer={"ok": False, "error": reason})
+    assert (answer.status_code, answer.json()["error"]["code"]) == (status, code)
+
+
+def test_a_machine_taking_a_file_is_not_idle(client_factory, engine, fake_provider):
+    from datetime import timedelta
+
+    from kvist_cloud.db import utcnow
+
+    client = signed_in(client_factory, engine)
+    long_ago = utcnow() - timedelta(days=1)
+    with runner(client, fake_provider) as ws:
+        ws.send_json({"type": "hello", "tasks": [], "features": ["upload"]})
+        with session_scope(make_session_factory(engine)) as db:
+            db.scalars(select(Machine)).one().last_active_at = long_ago
+        assert Machine_(client, ws).upload(PDF, "a.pdf").status_code == 200
+        with session_scope(make_session_factory(engine)) as db:
+            assert db.scalars(select(Machine)).one().last_active_at > long_ago + timedelta(hours=23)
+
+
+# -- several files at once ---------------------------------------------------------------
+
+def test_nothing_is_locked_while_a_file_is_still_arriving(client_factory, engine):
+    """A new person's first files come together. The first request makes their default project; while its body was on
+    the way that row stayed uncommitted, and the second request waited for it on the event loop: the server stood still.
+    """
+    client = signed_in(client_factory, engine)
+    head = (b'--b\r\nContent-Disposition: form-data; name="path"\r\n\r\na.pdf\r\n'
+            b'--b\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n\r\n%PDF-')
+    tail = b"1.7\r\n--b--\r\n"
+    locked = []
+
+    async def body():
+        yield head
+        other = sqlite3.connect(engine.url.database, timeout=0.2)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            locked.append(str(error))
+        finally:
+            other.close()
+        yield tail
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=client.app, client=LOOPBACK_PEER)
+        browser = httpx.AsyncClient(transport=transport, base_url=str(client.base_url), cookies=client.cookies)
+        async with browser as http:
+            return await http.post("/api/projects/default/files", content=body(), headers={
+                "X-Kvist-Client": "1", "Content-Type": "multipart/form-data; boundary=b",
+                "Content-Length": str(len(head) + len(tail))})
+
+    answer = client.portal.call(scenario)
+    assert answer.json()["error"]["code"] == "machine_waking"  # the whole body was read and checked
+    assert locked == []
+
+
+def test_more_files_than_go_at_once_wait_their_turn(monkeypatch):
+    monkeypatch.setattr(uploads, "MAX_OPEN_PER_PERSON", 10)
+    inside, most = 0, 0
+
+    async def one():
+        nonlocal inside, most
+        async with uploads._in_line(1):
+            inside += 1
+            most = max(most, inside)
+            await asyncio.sleep(0.01)
+            inside -= 1
+
+    async def scenario():
+        await asyncio.gather(*(one() for _ in range(10)))
+        ten = [asyncio.create_task(one()) for _ in range(10)]
+        await asyncio.sleep(0)
+        with pytest.raises(ApiError) as refused:
+            await one()
+        assert refused.value.status == 429
+        await asyncio.gather(*ten)
+
+    asyncio.run(scenario())
+    assert most == uploads.MAX_ACTIVE_PER_PERSON
+    assert uploads._lines == {}
+
+
+def test_a_browser_that_leaves_halfway_is_not_an_error_of_ours():
+    from starlette.requests import Request
+
+    messages = [{"type": "http.request", "body": b"--b\r\n", "more_body": True}, {"type": "http.disconnect"}]
+
+    async def receive():
+        return messages.pop(0)
+
+    scope = {"type": "http", "method": "POST", "headers": [(b"content-type", b"multipart/form-data; boundary=b")]}
+    with pytest.raises(ApiError) as refused:
+        asyncio.run(uploads._read_file(Request(scope, receive)))
+    assert refused.value.status == 400
+
+
+@pytest.mark.parametrize("found", [MachineStatus.ASLEEP, MachineStatus.ERROR, MachineStatus.SLEEPING])
+def test_a_machine_that_is_down_is_woken_once(client_factory, engine, fake_provider, monkeypatch, found):
+    monkeypatch.setattr(uploads, "WAKE_WAIT_SECONDS", 1.2)
+    client = signed_in(client_factory, engine)
+
+    def set_status(status):
+        with session_scope(make_session_factory(engine)) as db:
+            machine = db.scalars(select(Machine)).one()
+            machine.status, machine.connected = status, False
+
+    set_status(found)
+    fake_provider.calls.clear()
+    if found == MachineStatus.SLEEPING:  # it has just been told to sleep, and is down a moment later
+        threading.Timer(0.4, set_status, [MachineStatus.ASLEEP]).start()
+    assert post(client, PDF, "a.pdf").json()["error"]["code"] == "machine_waking"
+    assert fake_provider.calls == [("wake", "m1")]
+
+
+def test_the_content_is_checked_off_the_event_loop(client_factory, engine, monkeypatch):
+    client = signed_in(client_factory, engine)
+    where = []
+    monkeypatch.setattr(uploads, "check_content", lambda *_: where.append(threading.current_thread()))
+    post(client, PDF, "a.pdf")
+
+    async def loop_thread():
+        return threading.current_thread()
+
+    assert len(where) == 1 and where[0] is not client.portal.call(loop_thread)
 
 
 def test_a_runner_that_does_not_answer_is_a_504(client_factory, engine, fake_provider):

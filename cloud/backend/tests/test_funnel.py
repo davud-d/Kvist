@@ -102,3 +102,12 @@ def test_admin_refund_is_a_new_ledger_row(client_factory, engine):
     assert refund["reason"].startswith("dispute #") and refund["seconds"] == 60
     with session_scope(make_session_factory(engine)) as db:
         assert db.scalars(select(Dispute)).one().status == "refunded"
+
+
+def test_sign_ins_recorded_before_the_rename_still_count(db):
+    user = User(github_id=6, github_login="old")
+    db.add(user)
+    db.flush()
+    db.add(FunnelEvent(step="github_login", user_id=user.id, visitor_id="v"))
+    db.flush()
+    assert {row["step"]: row["people"] for row in funnel.conversion(db)}["signed_in"] == 1

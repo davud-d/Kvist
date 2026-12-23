@@ -28,7 +28,8 @@ from kvist_cloud import billing, google, ledger, limits, plans
 from kvist_cloud.db import session_scope, utcnow
 from kvist_cloud.keys import DEFAULT_BUILTIN_MODEL
 from kvist_cloud.llm_catalog import catalog
-from kvist_cloud.models import FunnelEvent, Machine, RegionSignal, Subscription, Task, TaskStatus, User
+from kvist_cloud.models import FunnelEvent, Machine, RegionSignal, Subscription, Task, TaskEvent, TaskStatus, User
+from kvist_cloud.tasks import HOURS_PAID
 
 TERMS = {"terms": True, "privacy": True}
 PREVIEW = 75 * 60
@@ -257,13 +258,15 @@ def test_the_config_is_public_and_suggests_nothing_to_a_stranger(client_factory)
 # -- B9: the tasks that were waiting for hours go on ------------------------------------------------
 
 
-def paused(client, age=timedelta(hours=1), reason="hours_exhausted", stamp=True) -> int:
+def paused(client, age=timedelta(hours=1), reason="hours_exhausted", stamp=True, begun=True) -> int:
     with session_scope(client.app.state.session_factory) as db:
         user = db.get(User, 1)
         machine = db.scalar(select(Machine).where(Machine.user_id == 1)) or make_machine(db, user)
         task = make_task(db, user, machine, status=TaskStatus.PAUSED)
         task.status_reason = reason
         task.paused_at = utcnow() - age if stamp else None
+        if begun:  # Kvist on the machine has said hello, so there is something to continue
+            db.add(TaskEvent(task_id=task.id, seq=1, type="hello", payload={"type": "hello"}, created_at=utcnow()))
         return task.id
 
 
@@ -536,6 +539,7 @@ def running_with_pending_pause(client) -> tuple[int, int]:
         machine = db.scalar(select(Machine).where(Machine.user_id == 1)) or make_machine(db, user)
         task = make_task(db, user, machine, status=TaskStatus.RUNNING)
         task.status_reason = "hours_exhausted"
+        db.add(TaskEvent(task_id=task.id, seq=1, type="hello", payload={"type": "hello"}, created_at=utcnow()))
         return task.id, machine.id
 
 
@@ -545,7 +549,8 @@ def test_a_payment_clears_the_pause_that_was_on_its_way(client_factory):
     transaction = platega_checkout(client, "start")
     platega.pay(transaction)
     platega_callback(client, transaction)
-    assert state(client, task)[:2] == (TaskStatus.RUNNING, "")
+    assert state(client, task)[:2] == (TaskStatus.RUNNING, HOURS_PAID)
+    assert client.get(f"/api/tasks/{task}").json()["reason"] == ""  # the mark is the server's own, not a word to show
 
 
 def test_the_pause_that_arrives_after_the_payment_resumes_at_once(client_factory):
@@ -571,3 +576,40 @@ def test_one_account_cannot_fill_the_funnel_table(client_factory, monkeypatch):
         assert client.post("/api/funnel/step", json={"step": "starter_used", "detail": f"shop.{number}"}
                            ).status_code == 200
     assert len([row for row in steps(client) if row[0] == "starter_used"]) == 3
+
+
+# -- what a payment must not lose, and what it must not bring back --------------------------------------------
+
+
+def pay_start(client, platega) -> None:
+    transaction = platega_checkout(client, "start")
+    platega.pay(transaction)
+    assert platega_callback(client, transaction).status_code == 200
+
+
+def test_a_task_that_never_began_starts_from_its_goal_after_the_payment(client_factory):
+    """It waited for the only slot when the hours ran out. "Resume" would find no checkpoint and fail the task."""
+    client, platega = paid_client(client_factory)
+    task = paused(client, begun=False)
+    pay_start(client, platega)
+    assert state(client, task) == (TaskStatus.STARTING, "", False)
+
+
+def test_a_message_kvist_has_not_seen_is_not_dropped_by_the_resume(client_factory):
+    client, platega = paid_client(client_factory)
+    task = paused(client)
+    with session_scope(client.app.state.session_factory) as db:
+        db.get(Task, task).pending_text = "and now the second quarter"
+    pay_start(client, platega)
+    assert state(client, task) == (TaskStatus.STARTING, "", False)
+    with session_scope(client.app.state.session_factory) as db:
+        assert db.get(Task, task).pending_text == "and now the second quarter"
+
+
+def test_a_task_being_cancelled_does_not_come_back_with_the_payment(client_factory):
+    client, platega = paid_client(client_factory)
+    task, machine = running_with_pending_pause(client)
+    with session_scope(client.app.state.session_factory) as db:
+        db.get(Task, task).status_reason = "cancelled"
+    client.portal.call(limits.on_hours_exhausted, client.app, machine)
+    assert state(client, task)[:2] == (TaskStatus.RUNNING, "cancelled")

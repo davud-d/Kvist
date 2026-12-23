@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .auth import current_user
-from .db import get_db, lock_account, utcnow
+from .db import get_db, lock_account, releases_lock, utcnow
 from .errors import ApiError, not_found
 from .llm_auth import KEY_PREFIX, account_allows_sdk, key_hash
 from .models import ApiKey, User
@@ -60,6 +60,7 @@ def list_keys(request: Request, user: User = Depends(current_user), db: Session 
 
 
 @router.post("/api/sdk-keys")
+@releases_lock
 def create_key(payload: NewKey, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     lock_account(db, user.id)
     if not account_allows_sdk(db, user.id):

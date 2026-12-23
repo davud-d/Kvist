@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 from . import ledger, limits, plans, regions, search
 from .auth import app_http_client, current_user, optional_user, require_loopback_peer, safe_next
 from .config import Settings
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError
 from .funnel import record_step
 from .models import (
@@ -834,6 +834,7 @@ def checkout_opened(request: Request, user: User = Depends(current_user), db: Se
 
 
 @router.post("/api/billing/dev/skip-checkout", dependencies=[Depends(_dev_only)])
+@releases_lock
 def dev_skip_checkout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The stub's "skip (dev)": the trial starts as if the payment had gone through."""
     lock_account(db, user.id)
@@ -851,6 +852,7 @@ def dev_skip_checkout(request: Request, user: User = Depends(current_user), db: 
 
 
 @router.post("/api/billing/dev/buy-hours", dependencies=[Depends(_dev_only)])
+@releases_lock
 def dev_buy_hours(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     lock_account(db, user.id)
     try:

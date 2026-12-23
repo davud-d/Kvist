@@ -47,6 +47,8 @@ class Runner:
         self._chatgpt_token = ""
         self._jobs: set[asyncio.Task] = set()
         self._runs: dict[int, asyncio.Task] = {}
+        # The start that waits for the task's run before it to end; the last one asked for counts.
+        self._next: dict[int, dict] = {}
         self._outbox: deque[dict] = deque(maxlen=OUTBOX_LIMIT)
         self._wakeup = asyncio.Event()
         self._connected = False
@@ -118,6 +120,7 @@ class Runner:
             delay = min(delay * 2, RECONNECT_MAX_SECONDS)
 
     async def _session(self, socket: ClientConnection) -> None:
+        await asyncio.to_thread(self.incoming.reset)
         self._connected = True
         # Whatever was queued for the old connection that is a heartbeat is stale now.
         self._outbox = deque((m for m in self._outbox if m.get("type") != "heartbeat"), maxlen=OUTBOX_LIMIT)
@@ -191,6 +194,8 @@ class Runner:
         elif kind == "input_response" and task is not None:
             await task.answer(message.get("response") or {})
         elif kind == "control" and task is not None:
+            if message.get("action") == "cancel":
+                self._next.pop(task.task_id, None)
             await task.control(str(message.get("action", "")))
         elif kind == "prepare_project":
             self._spawn(self._prepare_project(message))
@@ -291,7 +296,8 @@ class Runner:
 
     async def _message(self, task_id: int, text: str, command: bool = False) -> None:
         task = self.tasks.get(task_id)
-        if task is not None and await task.follow_up(text, command):
+        # A run that is being stopped would take it into the work the person stopped.
+        if task is not None and not task.stop_reason and await task.follow_up(text, command):
             return
         # Nobody to take it: the run ended a moment ago. The server starts the next run with this message.
         self.emit({"type": "message_undelivered", "task_id": task_id, "text": text, "command": command})
@@ -339,22 +345,40 @@ class Runner:
             self.heartbeat_now()
 
     def _start_again(self, existing: TaskProcess, message: dict) -> None:
-        """A start for a task this runner already has: the same start twice, or the conversation's next message."""
-        if existing.accepts_goals:
+        """A start for a task this runner already has: the same start twice, the conversation's next message, or the
+        person's "continue" to a run that has paused and not left yet."""
+        if message.get("resume"):
+            # Of a run at work it is a repeated start; the next run would do the same work again.
+            if existing.over:
+                self._spawn(existing.leave())
+                self._start_after(existing, message)
+            return
+        if existing.accepts_goals and not existing.stop_reason:
             message.pop("env", None)  # not needed: the running process already holds the key
             if message.get("follow_up"):
                 # Still up (its turn is finishing, or background work keeps it): it takes the message itself.
                 text = str(message.get("goal") or "")
                 self._spawn(self._message(existing.task_id, text, bool(message.get("command"))))
             return
-        run = self._runs.get(existing.task_id)
-        if run is not None and not run.done():
-            # On its way out: the next run begins when this one has ended, so the two never overlap.
-            self._spawn(self._start_after(run, message))
+        # On its way out: the next run begins when this one has ended, so the two never overlap. One that is only
+        # starting has this very message already.
+        if existing.over:
+            self._start_after(existing, message)
 
-    async def _start_after(self, run: asyncio.Task, message: dict) -> None:
+    def _start_after(self, existing: TaskProcess, message: dict) -> None:
+        run = self._runs.get(existing.task_id)
+        if run is None or run.done():
+            return
+        waiting = existing.task_id in self._next
+        self._next[existing.task_id] = message
+        if not waiting:
+            self._spawn(self._start_next(run, existing.task_id))
+
+    async def _start_next(self, run: asyncio.Task, task_id: int) -> None:
         await asyncio.wait({run})
-        self._start(message)
+        message = self._next.pop(task_id, None)
+        if message is not None:
+            self._start(message)
 
     def _spawn(self, coroutine) -> asyncio.Task:
         job = asyncio.create_task(coroutine)

@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from . import billing, limits
 from .auth import app_http_client, current_user
 from .config import FreedomPaySettings
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError
 from .models import BillingCheckout, CheckoutStatus, User
 from .validation import InputModel
@@ -152,6 +152,7 @@ def _reusable(db: Session, user: User, plan: str) -> BillingCheckout | None:
 
 
 @router.post("/api/freedompay/checkout")
+@releases_lock
 async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(current_user),
                    db: Session = Depends(get_db)) -> dict[str, str]:
     fp = _settings(request)

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import ledger
 from .auth import admin_user, current_user
-from .db import get_db, lock_account, utcnow
+from .db import get_db, lock_account, releases_lock, utcnow
 from .errors import ApiError, not_found
 from .models import Dispute, FunnelEvent, User
 from .validation import InputModel, RowId
@@ -95,8 +95,9 @@ def conversion(db: Session, days: int | None = None) -> list[dict[str, object]]:
 
     people: dict[str, set[str]] = {step: set() for step in STEPS}
     for event in events:
-        if event.step in people:
-            people[event.step].add(person(event))
+        step = LEGACY.get(event.step, event.step)  # rows from before the step was renamed
+        if step in people:
+            people[step].add(person(event))
     rows: list[dict[str, object]] = []
     previous: int | None = None
     for step in STEPS:
@@ -176,6 +177,7 @@ def _open_dispute(db: Session, dispute_id: int) -> Dispute:
 
 
 @router.post("/api/admin/disputes/{dispute_id}/refund")
+@releases_lock
 def admin_refund(dispute_id: RowId, payload: RefundIn, admin: User = Depends(admin_user),
                  db: Session = Depends(get_db)):
     """The correction is a new refund row with the reason; the charge itself is never edited."""
@@ -192,6 +194,7 @@ def admin_refund(dispute_id: RowId, payload: RefundIn, admin: User = Depends(adm
 
 
 @router.post("/api/admin/disputes/{dispute_id}/close")
+@releases_lock
 def admin_close(dispute_id: RowId, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     dispute = _open_dispute(db, dispute_id)
     dispute.status = "closed"

@@ -6,10 +6,11 @@ import asyncio
 import base64
 import os
 import stat
+import threading
 
 import pytest
 
-from kvist_runner.incoming import MAX_FILE_BYTES, Incoming
+from kvist_runner.incoming import MAX_FILE_BYTES, MAX_UPLOADS_AT_ONCE, Incoming
 
 
 def upload(box: Incoming, data: bytes, path: str, folder: str = "site", chunk: int = 1000, **extra) -> dict:
@@ -114,6 +115,113 @@ def test_a_dangling_symlink_where_the_file_would_go_is_not_followed(work, tmp_pa
     os.symlink(tmp_path / "nowhere", base / "a.txt")
     assert upload(Incoming(work), b"new", "a.txt")["path"] == "Incoming/a (2).txt"
     assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_folder_swapped_for_a_link_after_its_check_changes_nothing(work, tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    docs = work / "site" / "Incoming" / "docs"
+    docs.mkdir(parents=True)
+    link, seen = os.link, []
+
+    def swapped(source, target, **kwargs):
+        docs.rename(docs.with_name("moved"))
+        os.symlink(outside, docs)
+        link(source, target, **kwargs)
+        seen.extend(outside.iterdir())
+
+    monkeypatch.setattr(os, "link", swapped)
+    upload(Incoming(work), b"data", "docs/a.txt")
+    # Not even for a moment: the file is in the folder that was checked, whatever its name is now.
+    assert seen == []
+    assert (docs.with_name("moved") / "a.txt").read_bytes() == b"data"
+
+
+def test_a_file_in_the_place_of_a_folder_is_refused(work):
+    base = work / "site" / "Incoming"
+    base.mkdir(parents=True)
+    (base / "docs").write_text("a file")
+    assert upload(Incoming(work), b"data", "docs/a.txt")["error"] == "not_a_folder"
+
+
+def _part(upload_id: str, seq: int = 0, data: bytes = b"ab", last: bool = False) -> dict:
+    return {"type": "upload_chunk", "upload_id": upload_id, "seq": seq, "last": last, "folder": "site",
+            "incoming": "Incoming", "path": "a.txt", "size": 4, "make_folder": True,
+            "data": base64.b64encode(data).decode()}
+
+
+def test_what_a_lost_connection_left_half_received_goes_with_it(tmp_path):
+    from kvist_runner.config import RunnerConfig
+    from kvist_runner.runner import Runner
+
+    class Socket:
+        """A connection that says hello and ends."""
+
+        async def send(self, _raw):
+            return None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    config = RunnerConfig(machine_id=1, gateway_url="ws://unused", token="t" * 20, root=tmp_path,
+                          kvist_command=("unused",), heartbeat_seconds=1.0)
+    runner = Runner(config)
+    for number in range(MAX_UPLOADS_AT_ONCE):
+        assert runner.incoming.chunk(_part(f"lost{number}")) is None
+    assert runner.incoming.chunk(_part("next"))["error"] == "busy"
+    temp = config.work_dir / ".kvist-incoming"
+    (temp / "1-killed.part").write_bytes(b"left by a runner that was killed")
+
+    asyncio.run(runner._session(Socket()))
+    assert list(temp.iterdir()) == []
+    assert upload(runner.incoming, b"data", "a.txt")["ok"]
+
+
+def test_a_new_connection_waits_for_the_chunk_still_being_written(work, monkeypatch):
+    """The lost connection's last chunk goes on in its thread: its file must not be taken away under it."""
+    incoming = Incoming(work)
+    writing, go_on, order = threading.Event(), threading.Event(), []
+
+    def slow_place(*_args):
+        writing.set()
+        go_on.wait(10)
+        order.append("placed")
+        return "Incoming/a.txt", 4
+
+    monkeypatch.setattr("kvist_runner.incoming.place", slow_place)
+    chunk = threading.Thread(target=incoming.chunk, args=[_part("u1", data=b"abcd", last=True)])
+    chunk.start()
+    assert writing.wait(10)
+    reset = threading.Thread(target=lambda: (incoming.reset(), order.append("reset")))
+    reset.start()
+    reset.join(0.3)
+    assert reset.is_alive() and order == []
+    go_on.set()
+    chunk.join(10)
+    reset.join(10)
+    assert order == ["placed", "reset"]
+
+
+def test_a_full_disk_is_said_and_leaves_nothing_behind(work):
+    incoming = Incoming(work)
+    incoming.chunk(_part("u1", data=b""))
+    incoming.pending["u1"].handle.close()
+    incoming.pending["u1"].handle = open("/dev/full", "wb")
+    assert incoming.chunk(_part("u1", seq=1, data=b"abcd", last=True))["error"] == "disk_full"
+    # Dropping an upload whose bytes cannot be flushed answers too, instead of breaking the runner's connection.
+    incoming.chunk(_part("u2", data=b""))
+    incoming.pending["u2"].handle.close()
+    incoming.pending["u2"].handle = open("/dev/full", "wb")
+    incoming.chunk(_part("u2", seq=1))
+    assert incoming.chunk(_part("u2", seq=7))["error"] == "out_of_order"
+    assert not incoming.pending and list((work / ".kvist-incoming").iterdir()) == []
+
+
+def test_a_name_the_disk_cannot_hold_is_refused_not_raised(work):
+    assert upload(Incoming(work), b"data", "a\ud800.txt")["ok"] is False
 
 
 def test_a_project_without_a_folder_waits_for_its_clone(work):

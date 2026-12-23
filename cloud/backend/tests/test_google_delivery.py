@@ -336,6 +336,12 @@ def test_mail_is_read_during_a_queued_turn_and_only_then(cloud):
     set_status(client, task_id, TaskStatus.CANCELLED)
     assert answer() == 403
     set_status(client, task_id, TaskStatus.DONE)
+    assert answer() == 200
+    # An administrator stopped the machine: its unfinished tasks are paused, this one already counts as finished.
+    for stopped, expected in ((True, 403), (False, 200)):
+        with session_scope(client.app.state.session_factory) as db:
+            db.get(Machine, machine_id).suspended = stopped
+        assert answer() == expected
     with session_scope(client.app.state.session_factory) as db:
         db.get(Machine, machine_id).status = MachineStatus.DELETED
     assert answer() == 403

@@ -26,7 +26,7 @@ from . import ledger, llm_auth, plans, regions
 from .auth import current_user, http_client
 from .chatgpt import require_enabled
 from .config import Settings
-from .db import get_db, utcnow
+from .db import get_db, lock_account, releases_lock, utcnow
 from .errors import ApiError
 from .funnel import record_step
 from .llm_auth import task_token
@@ -582,6 +582,7 @@ def _switch_to_chatgpt(
 
 
 @router.get("/api/model-key")
+@releases_lock
 def get_key(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     if settle_region(db, user):
         db.commit()
@@ -637,6 +638,7 @@ async def save_key(
 
 
 @router.get("/api/models")
+@releases_lock
 def list_models(
     request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> list[dict[str, object]]:
@@ -696,6 +698,12 @@ def settle_region(db: Session, user: User) -> bool:
         return False
     fallback = catalog().model(DEFAULT_BUILTIN_MODEL)
     if fallback is None or regions.locked(db, user.id, fallback.vendor, now):
+        return False
+    # The page asks for its models and its key at the same moment: only the first of the two switches and says so.
+    db.flush()  # the refresh must not drop what this session has changed
+    lock_account(db, user.id)
+    db.refresh(user, ["model_provider", "model_name"])
+    if user.model_provider != BUILTIN_PROVIDER or user.model_name != spec.id:
         return False
     if _pending_switch(db, user.id) is None:
         db.add(Notification(user_id=user.id, kind=SWITCHED,

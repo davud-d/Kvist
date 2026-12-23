@@ -255,3 +255,49 @@ def test_a_remote_task_refused_at_start_pauses_with_the_clear_reason(app, db, wo
     db.query(VendorKey).delete()
     db.commit()
     assert _start_refusal_reason(db, task, app.state.settings) == "no_model_for_remote"
+
+
+def test_the_machine_key_stops_with_a_suspended_machine(db, settings, world):
+    _user, machine = world
+    raw = llm_auth.issue_machine_key(db, settings, machine)
+    machine.suspended = True
+    db.commit()
+    assert llm_auth.resolve(db, settings, raw, "8.8.8.8") is None
+    machine.suspended = False
+    db.commit()
+    assert llm_auth.resolve(db, settings, raw, "8.8.8.8").machine_id == machine.id
+
+
+@pytest.mark.parametrize("pack", [False, True])
+def test_a_remote_task_goes_on_only_once_there_are_bought_hours(client_factory, pack):
+    """Remote always "has hours" of its own machine; a built-in model runs on the pack, so the pack decides."""
+    from kvist_cloud import limits
+    from kvist_cloud.db import session_scope, utcnow
+    from kvist_cloud.models import Machine, Task, User
+
+    client = _remote_client(client_factory, vendor_key=True, pack=pack)
+    with session_scope(client.app.state.session_factory) as db:
+        machine = db.scalars(select(Machine).where(Machine.provider == "remote")).one()
+        task = make_task(db, db.get(User, 1), machine, status="paused")
+        task.status_reason, task.paused_at = "hours_exhausted", utcnow()
+        task_id = task.id
+    client.portal.call(limits.resume_after_payment, client.app, 1)
+    with session_scope(client.app.state.session_factory) as db:
+        assert db.get(Task, task_id).status == ("starting" if pack else "paused")
+
+
+def test_a_task_on_our_machine_does_not_go_on_under_remote(client_factory):
+    """Paused on the preview, then Remote and a pack: Remote's time is not counted, so our machine would be free."""
+    from kvist_cloud import limits
+    from kvist_cloud.db import session_scope, utcnow
+    from kvist_cloud.models import Task, User
+
+    client = _remote_client(client_factory, vendor_key=True, pack=True)
+    with session_scope(client.app.state.session_factory) as db:
+        user = db.get(User, 1)
+        task = make_task(db, user, make_machine(db, user), status="paused")
+        task.status_reason, task.paused_at = "hours_exhausted", utcnow()
+        task_id = task.id
+    client.portal.call(limits.resume_after_payment, client.app, 1)
+    with session_scope(client.app.state.session_factory) as db:
+        assert db.get(Task, task_id).status == "paused"

@@ -17,7 +17,7 @@ from starlette.status import WS_1008_POLICY_VIOLATION
 from . import ledger, llm_auth, plans
 from .auth import ban_active, current_user
 from .config import Settings
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError, not_found
 from .funnel import record_step
 from .keys import BUILTIN_WIRES, builtin_environment_for
@@ -376,6 +376,7 @@ def list_machines(
 
 
 @router.post("/api/machines", status_code=201)
+@releases_lock
 async def create_machine(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     lock_account(db, user.id)
     _require_hours(request.app, db, user.id)

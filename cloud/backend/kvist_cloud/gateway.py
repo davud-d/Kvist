@@ -362,6 +362,7 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
             if task.id not in known:
                 # The runner restarted and its Kvist process with it; the checkpoint is on disk.
                 tasks.apply_exit(task, "machine_restarted")
+                tasks.start_what_followed_the_stop(db, task)
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
         # A runner that no longer has a task ended its process, queued turns and all.
         app.state.queued_turns -= set(db.scalars(select(Task.id).where(
@@ -372,6 +373,8 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
             limits.promote(db, machine.user_id)
     await updates.on_hello(app, machine_id, message)
     await dispatch(app, machine_id, known)
+    # After dispatch, which would send a second start for what this one starts.
+    await limits.on_runner_back(app, machine_id)
     await exports.send_pending(app, machine_id)
     await _send_projects(app, machine_id)
 
@@ -475,12 +478,20 @@ async def _undelivered(app: FastAPI, machine_id: int, message: dict) -> None:
         text = str(message.get("text") or "")
         if task is None or not text:
             return
-        tasks.restart_with(db, task, text, bool(message.get("command")))
+        command = bool(message.get("command"))
+        if task.pending_text or task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) or tasks.stopping(task):
+            tasks.keep(task, {"text": text, "command": command})  # another one already begins the next run
+        else:
+            tasks.restart_with(db, task, text, command)
         app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
     await dispatch(app, machine_id)
 
 
 def _reason(app: FastAPI, machine_id: int, message: dict) -> None:
+    if message.get("reason") in tasks.HOURS_MARKS:
+        # The server's own mark (limits._pause_for_hours), set before it asked for the pause. Writing it again here
+        # could undo a payment that has changed it since.
+        return
     with session_scope(app.state.session_factory) as db:
         task = _owned_task(db, machine_id, int(message.get("task_id") or 0))
         if task is not None and task.status not in TaskStatus.FINISHED:
@@ -490,6 +501,22 @@ def _reason(app: FastAPI, machine_id: int, message: dict) -> None:
 # The runner's reasons for a task whose project folder could not be made (kvist_runner/workspace.py).
 WORKSPACE_REASONS = frozenset({"clone_failed", "repo_access", "repo_not_allowed", "bad_folder"})
 
+
+def _was_the_run_before(task: Task, message: dict) -> bool:
+    """Whether the run that ended is the one before the run asked for by a message or "continue" that came meanwhile.
+
+    The next run's hello clears what it was asked for with, so while that stands, a run that had said hello is the
+    earlier one, and one that had not is this very run failing: waiting for it would leave the task starting for ever.
+    """
+    if task.status not in (TaskStatus.QUEUED, TaskStatus.STARTING) or not (task.pending_text or task.resume_requested):
+        return False
+    if "said_hello" in message:
+        return bool(message["said_hello"])
+    # A runner from before it said so. A run that pauses at once ends as "finished"; a new one cannot, unseen.
+    reason = message.get("reason")
+    return reason not in WORKSPACE_REASONS if task.pending_text else reason == "finished"
+
+
 def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
     """Settles a task whose Kvist ended. The account to resume when it paused for hours it has since been paid."""
     with session_scope(app.state.session_factory) as db:
@@ -497,34 +524,44 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
         if task is None:
             return None
         app.state.queued_turns.discard(task.id)
-        if (task.pending_text and task.status in (TaskStatus.QUEUED, TaskStatus.STARTING)
-                and message.get("reason") not in WORKSPACE_REASONS):
-            # The previous run of this session ending: the next one is already waiting for the machine. A folder
-            # that could not be prepared is never that: Kvist did not start, so it is this very run failing, and
-            # waiting for it would leave the task starting for ever.
+        cancelled = task.status_reason == "cancelled"
+        if not cancelled and _was_the_run_before(task, message):
+            if task.resume_requested and "said_hello" not in message:
+                # An older runner drops a "continue" that reaches it before the paused run has left: asked again.
+                task.started_at = None
+                spawn(app, dispatch(app, machine_id))
             return None
         before = task.status
-        if (message.get("reason") == "core_updated" and task.status in TaskStatus.ACTIVE
+        if (message.get("reason") == "core_updated" and task.status in TaskStatus.ACTIVE and not cancelled
                 and updates.is_applying(app, machine_id)):
             # Stopped to switch Kvist's release, not paused: it goes on in the same session once the runner is back.
             # Only while this server has a switch under way: otherwise the claim is just a pause (PAUSE_REASONS).
-            task.resume_requested = True
+            # Kvist may have been stopped before it saw the task: then there is nothing to resume.
+            task.resume_requested = before != TaskStatus.STARTING or limits._has_run(db, task)
             task.started_at = None
             task.status_reason = ""
             limits.admit(db, task)
             app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
             return None
+        if (message.get("reason") == tasks.HOURS_OUT and before in (TaskStatus.QUEUED, TaskStatus.STARTING)
+                and not task.status_reason):
+            # The paused run ending after the next one was already asked for. The runner drops a start that reaches it
+            # while the old process still listens, so it is asked for again.
+            task.status_reason = tasks.HOURS_PAID
         if getattr(app.state, "shutting_down", False):
             reason = "machine_restarted"
         else:
-            reason = str(message.get("reason", "crashed"))[:60]
+            reason = "cancelled" if cancelled else str(message.get("reason", "crashed"))[:60]
         tasks.apply_exit(task, reason)
+        if tasks.start_what_followed_the_stop(db, task):
+            spawn(app, dispatch(app, machine_id))
         if task.status in TaskStatus.FINISHED:
             app.state.screens.forget_task(task.id)
         if task.status != before:
             app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
-        # A payment that landed while the pause was on its way found nothing paused to resume: do it now.
-        if task.status == TaskStatus.PAUSED and task.status_reason == "hours_exhausted":
+        # A payment that landed while the pause was on its way found nothing paused to resume: do it now. Only then:
+        # hours left but too few for a call would run into the same refusal again and again.
+        if task.status == TaskStatus.PAUSED and task.status_reason == tasks.HOURS_PAID:
             return task.user_id
     return None
 

@@ -76,7 +76,9 @@ def _reader(db: Session, task_id: int, queued_turn: bool) -> str:
     db.refresh(task)
     # The token is as old as the task and never changes: it reads only while Kvist can be working on the task.
     working = task.status in TaskStatus.ACTIVE or (queued_turn and task.status == TaskStatus.DONE)
-    if not working or db.get(Machine, task.machine_id).status == MachineStatus.DELETED:
+    machine = db.get(Machine, task.machine_id)
+    # Stopping a machine pauses its unfinished tasks; a queued message's turn belongs to a finished one.
+    if not working or machine.suspended or machine.status == MachineStatus.DELETED:
         raise ApiError(403, "forbidden", "Not allowed.")
     user = db.get(User, task.user_id)
     if ban_active(user) or user.delete_requested_at or not (user.gmail_read and user.gmail_token_enc):

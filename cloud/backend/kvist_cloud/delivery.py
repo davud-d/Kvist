@@ -19,7 +19,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, load_only
 
 from .auth import app_http_client, ban_active, current_user
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError, not_found
 from .google import access_token, grant_to_revoke, revoke
 from .models import Task, TelegramPair, User
@@ -72,6 +72,7 @@ class Route(InputModel):
 
 
 @router.put("/api/connections/{task_id}")
+@releases_lock
 def configure(task_id: RowId, payload: Route, user: User = Depends(current_user), db: Session = Depends(get_db)):
     lock_account(db, user.id)
     db.refresh(user)
@@ -108,6 +109,7 @@ def clear(db, user, service):
 
 
 @router.delete("/api/connections/{service}")
+@releases_lock
 def disconnect(
     service: Literal["gmail", "telegram"],
     request: Request,
@@ -181,6 +183,7 @@ class Pair(InputModel):
 
 
 @router.post("/api/connections/telegram")
+@releases_lock
 def pair(payload: Pair, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     settings = request.app.state.settings
     digest = hashlib.sha256(payload.code.strip().encode()).hexdigest()

@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from . import billing, limits, plans, regions
 from .auth import app_http_client, current_user
 from .config import Settings, WalletSettings
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError
 from .models import BillingCheckout, CheckoutStatus, User
 from .validation import InputModel
@@ -312,6 +312,7 @@ def _reusable(db: Session, user: User, plan: str) -> BillingCheckout | None:
 
 
 @router.post("/api/wallet/checkout")
+@releases_lock
 def wallet_checkout(payload: WalletCheckoutIn, request: Request, user: User = Depends(current_user),
                     db: Session = Depends(get_db)) -> dict[str, object]:
     wallet = _settings(request)
@@ -347,6 +348,7 @@ def _own_checkout(db: Session, user: User, token: str) -> BillingCheckout:
 
 
 @router.post("/api/wallet/pay")
+@releases_lock
 async def wallet_pay(payload: WalletPayIn, request: Request, user: User = Depends(current_user),
                      db: Session = Depends(get_db)) -> dict[str, object]:
     """The wallet's token for a checkout this server made: charge it, and credit only what Stripe confirms."""

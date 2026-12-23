@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from . import billing, limits, regions
 from .auth import app_http_client, current_user
 from .config import FinikSettings
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError
 from .models import BillingCheckout, CheckoutStatus, User
 from .validation import InputModel
@@ -63,6 +63,7 @@ def canonical(path: str, host: str, headers, body: dict) -> bytes:
     return f"post\n{path}\n{'&'.join(parts)}\n{data}".encode()
 
 
+@releases_lock
 def _prepare(db: Session, user: User, fp: FinikSettings, plan: str) -> BillingCheckout | str:
     lock_account(db, user.id)
     db.refresh(user)

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from . import images, ledger
 from .auth import ban_active, current_user, session_value, user_from_cookie
 from .config import Settings
-from .db import get_db, lock_account, session_scope, utcnow
+from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError, not_found
 from .events import PIECES
 from .funnel import record_step
@@ -54,6 +54,12 @@ PAUSE_REASONS = frozenset(
      "machine_sleeping", "machine_suspended", "core_updated", "region_locked", "task_frozen",
      "no_model_for_remote"}
 )
+# The server's marks on a task it has asked to pause because the hours ran out (limits.py): asked, and paid for before
+# the pause has come. Kept until the run has ended (gateway._exit), so whichever way it ends, the task goes on after a
+# payment and never without one. Only the first is a reason the pages have words for; the second stays inside.
+HOURS_OUT, HOURS_PAID = "hours_exhausted", "hours_paid"
+HOURS_MARKS = frozenset({HOURS_OUT, HOURS_PAID})
+STOPPING = PAUSE_REASONS | HOURS_MARKS
 # The core's own words when the model's provider answered with a client error (400-499) again and again.
 MODEL_REFUSED = re.compile(r"Failed to get model response: Error code: 4\d\d")
 
@@ -75,8 +81,10 @@ def _finish(task: Task, status: str, reason: str = "") -> None:
         task.status_reason = reason
     if status in TaskStatus.FINISHED:
         task.finished_at = utcnow()
-    if status == TaskStatus.CANCELLED:
-        # What waited for the work goes with the work the person stopped.
+        if task.status_reason in HOURS_MARKS:
+            task.status_reason = ""  # it ended before the pause came: there is nothing left to pay for
+    if status == TaskStatus.CANCELLED and not task.pending_text:
+        # What waited for the work goes with the work the person stopped (not what they wrote after that, `keep`).
         task.held_messages = []
 
 
@@ -96,6 +104,9 @@ def apply_event(task: Task, event: dict) -> None:
         return
     if task.status in TaskStatus.FINISHED:
         return
+    if (task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) and (task.pending_text or task.resume_requested)
+            and kind != "hello" and event.get("state") not in ("running", "resuming")):
+        return  # the last words of the run before: the one asked for begins with its hello
     if kind == "hello":
         if task.status in (TaskStatus.STARTING, TaskStatus.PAUSED):
             task.status = TaskStatus.RUNNING
@@ -108,13 +119,18 @@ def apply_event(task: Task, event: dict) -> None:
     if kind == "final":
         task.final_message = str(event.get("message", ""))
         task.outcome = str(event.get("outcome", "")) or "done"
-        if task.outcome == "incomplete" and MODEL_REFUSED.search(task.final_message):
+        out_of_hours = task.status_reason in HOURS_MARKS
+        if task.status_reason == "cancelled":
+            _finish(task, TaskStatus.CANCELLED)
+        elif out_of_hours and task.outcome != "incomplete" and not event.get("paused"):
+            # Kvist finished the work before it saw the pause. Resumed later, it would find nothing to go on with.
+            _finish(task, TaskStatus.DONE)
+        elif not out_of_hours and task.outcome == "incomplete" and MODEL_REFUSED.search(task.final_message):
             # The agent gave up because the model's provider kept refusing: a setting to fix, not a task to retry.
             _finish(task, TaskStatus.FAILED, "model_refused")
-        elif task.status_reason in PAUSE_REASONS or event.get("paused"):
+        elif (task.status_reason in STOPPING or event.get("paused")
+              or (task.status == TaskStatus.PAUSED and task.outcome == "incomplete")):
             _finish(task, TaskStatus.PAUSED, task.status_reason or "user")
-        elif task.status_reason == "cancelled":
-            _finish(task, TaskStatus.CANCELLED)
         else:
             _finish(task, TaskStatus.DONE)
         return
@@ -133,7 +149,9 @@ def apply_event(task: Task, event: dict) -> None:
         task.outcome = ""
         return
     if kind == "turn_end" and task.status in (TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER):
-        if task.status_reason in PAUSE_REASONS:
+        if task.status_reason in HOURS_MARKS and task.outcome:
+            _finish(task, TaskStatus.DONE)  # a chat reply that came whole before the pause did
+        elif task.status_reason in STOPPING:
             # The runner stopped it on purpose (a wrong key, hours out, ...): it can continue later.
             _finish(task, TaskStatus.PAUSED)
         elif task.outcome:
@@ -151,7 +169,9 @@ def _apply_task_state(task: Task, state: str) -> None:
     elif state == "paused":
         _finish(task, TaskStatus.PAUSED, task.status_reason or "user")
     elif state == "cancelled":
-        if task.status_reason in PAUSE_REASONS:
+        # The person's own cancel is marked "cancelled". Under any other mark it is the runner's: the pause asked for,
+        # by the server or by the person, did not come in its time.
+        if task.status_reason in STOPPING or task.status_reason == "user":
             _finish(task, TaskStatus.PAUSED)
         else:
             _finish(task, TaskStatus.CANCELLED)
@@ -163,12 +183,19 @@ def apply_exit(task: Task, reason: str) -> None:
     """The Kvist process ended; settle a status the events did not."""
     if task.status in TaskStatus.FINISHED:
         return
+    if task.status_reason == "cancelled" and (task.status == TaskStatus.PAUSED or reason in PAUSE_REASONS):
+        # The person cancelled while a pause was already on its way: a payment must not bring the task back.
+        _finish(task, TaskStatus.CANCELLED)
+        return
     if task.status == TaskStatus.PAUSED:
-        if reason in PAUSE_REASONS and task.status_reason in ("", "user"):
+        # A pause the person made stays theirs when the hours run out as well: only they end it.
+        if reason in PAUSE_REASONS and (not task.status_reason
+                                        or (task.status_reason == "user" and reason != HOURS_OUT)):
             task.status_reason = reason
         return
     if reason in PAUSE_REASONS:
-        _finish(task, TaskStatus.PAUSED, reason)
+        # With a mark on it, the hours are why it stopped, whatever ended the process (a restart, a machine asleep).
+        _finish(task, TaskStatus.PAUSED, "" if task.status_reason in HOURS_MARKS else reason)
     elif reason == "cancelled":
         _finish(task, TaskStatus.CANCELLED)
     elif reason == "finished" and task.outcome:
@@ -191,7 +218,7 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
         "title": task.title,
         "repo_url": task.repo_url,
         "status": task.status,
-        "reason": task.status_reason,
+        "reason": "" if task.status_reason == HOURS_PAID else task.status_reason,
         "files_made": task.files_made,
         # When the task last stopped to wait for the person: a window that opens once per pause keys on it.
         "paused_at": task.paused_at.isoformat() if task.paused_at else None,
@@ -257,7 +284,7 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
         if view is not None:
             app.state.hub.publish(task.id, {"type": "event", "seq": None, "event": view})
         return task.status
-    if kind == "hello" or (kind == "task_state" and event.get("state") == "running"):
+    if (kind == "hello" or (kind == "task_state" and event.get("state") == "running")) and not stopping(task):
         # Kvist on the machine is up and working, so it has the message that started this turn.
         task.pending_text = ""
         task.start_envelope = ""
@@ -333,20 +360,23 @@ def _append_to_words(text: str, extra: str) -> str:
 
 
 def prepare_with_files(
-    db: Session, user: User, project: Project | None, text: str, files: list[str]
+    db: Session, user: User, project: Project | None, prepared: images.Prepared, files: list[str]
 ) -> images.Prepared:
     """The message for a person who attached uploads. Kvist gets the server's note naming them as data; the person's
-    own bubble, the history and the title get their words and a plain list of names (never the note, never a path)."""
+    own bubble, the history and the title get their words and a plain list of names (never the note, never a path).
+
+    The words were measured and the photos rewritten before: the lines added here are ours, not the person's length.
+    """
     if not files:
-        return prepare_text(text)
+        return prepared
     if project is None:
         raise ApiError(400, "bad_files", "This task has no folder for files. / У этой задачи нет папки для файлов.")
     from . import uploads
 
     note = uploads.files_note(db, user, project, files, user.locale)
-    sent = prepare_text(_append_to_words(text, note))
-    shown = prepare_text(_append_to_words(text, uploads.files_line(files, user.locale)))
-    return images.Prepared(sent.forward, shown.stored, shown.shown, shown.count)
+    line = uploads.files_line(files, user.locale)
+    return images.Prepared(_append_to_words(prepared.forward, note), _append_to_words(prepared.stored, line),
+                           f"{prepared.shown}\n\n{line}".strip(), prepared.count)
 
 
 class CommandIn(InputModel):
@@ -462,8 +492,7 @@ async def create_task(
         else:
             project = owned_project(db, user, payload.project_id)
         repo_url = project.repo_url
-    if payload.files:
-        prepared = prepare_with_files(db, user, project, payload.goal.strip(), payload.files)
+    prepared = prepare_with_files(db, user, project, prepared, payload.files)
     if repo_problem(repo_url, app.state.settings.allow_local_endpoints):
         raise ApiError(400, "bad_repo", "That is not a repository link. / Это не ссылка на репозиторий.")
     machine = _machine_for_task(app, db, user)
@@ -518,6 +547,7 @@ def get_task(task_id: RowId, user: User = Depends(current_user), db: Session = D
 
 
 @router.patch("/api/tasks/{task_id}")
+@releases_lock
 def rename_task(
     task_id: RowId, payload: TitleIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
@@ -611,6 +641,7 @@ async def _control(app: FastAPI, task: Task, action: str) -> bool:
 
 
 @router.post("/api/tasks/{task_id}/cancel")
+@releases_lock
 async def cancel_task(
     task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
@@ -618,6 +649,7 @@ async def cancel_task(
     task = owned_task(db, user, task_id)
     if task.status in TaskStatus.FINISHED:
         return task_payload(db, task)
+    task.pending_text, task.pending_command, task.held_messages = "", False, []
     if task.status in (TaskStatus.QUEUED, TaskStatus.PAUSED) or (
         task.status == TaskStatus.STARTING and task.started_at is None
     ):
@@ -660,20 +692,25 @@ async def pause_task(
 async def resume_task(
     task_id: RowId, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
-    from .limits import admit
-
     lock_account(db, user.id)
     task = owned_task(db, user, task_id)
     if task.status != TaskStatus.PAUSED:
         raise ApiError(409, "not_paused", "Only a paused task can continue. / Продолжить можно только задачу на паузе.")
     can_run(db, user)
-    task.status_reason = ""
-    task.resume_requested = True
-    task.started_at = None
-    admit(db, task)
+    _go_on(db, task)
     db.commit()
     await _dispatch(request.app, task.machine_id)
     return task_payload(db, task)
+
+
+def _go_on(db: Session, task: Task) -> None:
+    """A paused task continues: from its checkpoint, or from its own words when Kvist never got them."""
+    from .limits import _has_run, admit
+
+    task.status_reason = ""
+    task.resume_requested = _has_run(db, task)
+    task.started_at = None
+    admit(db, task)
 
 
 def restart_with(db: Session, task: Task, text: str, command: bool = False) -> None:
@@ -707,7 +744,8 @@ async def post_message(
     if not text:
         raise ApiError(400, "empty", "Write something first. / Сначала напишите что-нибудь.")
     project = db.get(Project, task.project_id) if task.project_id is not None else None
-    return await deliver(request.app, db, user, task, prepare_with_files(db, user, project, text, payload.files))
+    prepared = prepare_with_files(db, user, project, prepare_text(text), payload.files)
+    return await deliver(request.app, db, user, task, prepared)
 
 
 @router.post("/api/tasks/{task_id}/commands")
@@ -757,23 +795,62 @@ async def send_held(app: FastAPI, machine_id: int, task_id: int) -> None:
         return
 
 
+def stopping(task: Task) -> bool:
+    """The person stopped the work and its run has not ended yet."""
+    return task.status in TaskStatus.ACTIVE and task.status_reason == "cancelled"
+
+
+def keep(task: Task, message: dict) -> None:
+    """Words nobody can take now. After a stop they begin the next run (gateway._exit), else they wait their turn."""
+    if stopping(task) and not task.pending_text:
+        task.pending_text, task.pending_command = message["text"], message["command"]
+    else:
+        task.held_messages = [*task.held_messages, message]
+
+
+def start_what_followed_the_stop(db: Session, task: Task) -> bool:
+    """The stopped run has ended: what the person wrote after the stop begins the next one."""
+    if task.status != TaskStatus.CANCELLED or not task.pending_text:
+        return False
+    restart_with(db, task, task.pending_text, task.pending_command)
+    return True
+
+
+def _take_up(db: Session, task: Task, message: dict) -> None:
+    """A new run begins: with the words Kvist never got, if there are any, and `message` after them."""
+    from .limits import _has_run
+
+    unseen = task.pending_text
+    if not unseen and task.status in (TaskStatus.PAUSED, TaskStatus.FAILED) and not _has_run(db, task):
+        unseen = task.start_envelope or task.goal
+    if unseen:
+        if message["text"] != unseen:  # after a failed start the pages ask to send it again: once is enough
+            keep(task, message)
+        task.outcome, task.final_message, task.finished_at = "", "", None
+        _go_on(db, task)
+        return
+    first, *task.held_messages = [*task.held_messages, message]
+    restart_with(db, task, first["text"], bool(first.get("command")))
+
+
 async def deliver(
     app: FastAPI, db: Session, user: User, task: Task, prepared: images.Prepared, command: bool = False
 ) -> dict[str, object]:
     """Gives the running Kvist the message (or command), or starts it again in the conversation to take it."""
     can_run(db, user, app.state.settings)
-    # While older ones wait, a new one waits behind them.
-    if task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) or (
-        task.held_messages and task.status == TaskStatus.RUNNING
+    words = {"text": prepared.forward, "command": command}
+    if len(task.held_messages) >= MAX_HELD:
+        raise ApiError(
+            409,
+            "not_ready",
+            "The agent is still starting, and many messages already wait for it. "
+            "/ Агент ещё запускается, и его уже ждёт много сообщений.",
+        )
+    # While older ones wait, a new one waits behind them; and a run that is being stopped takes nothing more.
+    if task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) or stopping(task) or (
+        task.held_messages and task.status in (TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER)
     ):
-        if len(task.held_messages) >= MAX_HELD:
-            raise ApiError(
-                409,
-                "not_ready",
-                "The agent is still starting, and many messages already wait for it. "
-                "/ Агент ещё запускается, и его уже ждёт много сообщений.",
-            )
-        task.held_messages = [*task.held_messages, {"text": prepared.forward, "command": command}]
+        keep(task, words)
         record_user(app, db, task, prepared.stored)
         db.commit()
         return task_payload(db, task)
@@ -786,14 +863,22 @@ async def deliver(
         delivered = await app.state.gateway.send(task.machine_id, message)
         if not delivered:
             raise ApiError(503, "machine_offline", "The machine is not reachable. / Машина недоступна.")
+        _catch_up(db, task)
         record_user(app, db, task, prepared.stored)
         db.commit()
         return task_payload(db, task)
-    restart_with(db, task, prepared.forward, command)
+    _take_up(db, task, words)
     record_user(app, db, task, prepared.stored)
     db.commit()
     await _dispatch(app, task.machine_id)
     return task_payload(db, task)
+
+
+def _catch_up(db: Session, task: Task) -> None:
+    """After a wait for the machine: its events were stored meanwhile, so the task read before is out of date, and
+    the next event would take a number that is already used."""
+    lock_account(db, task.user_id)
+    db.refresh(task)
 
 
 @router.post("/api/tasks/{task_id}/input")
@@ -813,6 +898,7 @@ async def answer_input(
         response["approved"] = payload.approved
     else:
         response["value"] = payload.value
+    db.commit()
     delivered = await request.app.state.gateway.send(
         task.machine_id, {"type": "input_response", "task_id": task.id, "response": response}
     )
@@ -820,6 +906,7 @@ async def answer_input(
         raise ApiError(503, "machine_offline", "The machine is not reachable. / Машина недоступна.")
     # The core closes a request itself only on a timeout or a cancel. Without this line an answered one stays "open"
     # in the stored history and every page that reloads it asks the person the same question again.
+    _catch_up(db, task)
     closed = {"type": "input_closed", "request_id": payload.request_id, "reason": "answered"}
     ingest_event(request.app, db, task, closed)
     db.commit()

@@ -33,6 +33,10 @@ EXIT_WAIT_SECONDS = 30.0
 WATCH_SECONDS = 0.25
 # Kvist commands that are whole turns: their events, turn_end, then command_result (docs/UI_API.md, §8c).
 TURN_COMMANDS = frozenset({"best-of", "council"})
+# Kvist says a command is done a moment before it takes the next one, and refuses a `resume` that comes in between.
+STILL_BUSY = "wait for it to finish"
+RESUME_TRIES = 20
+RESUME_RETRY_SECONDS = 0.25
 # Variables a Kvist process may inherit from the runner; the rest is built here.
 PASSED_ENV = ("PATH", "TZ", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 
@@ -110,8 +114,15 @@ class TaskProcess:
         self.folder = folder
         # A project's tasks share one folder, so a run opens its session by name (`new`) the first time and
         # switches back into it afterwards; a run that found the name already taken switches too.
-        self._session_mode = "switch" if follow_up else "new"
+        # So does a run that continues a paused one: a bare `resume` takes the newest checkpoint of the folder, which
+        # may be another task's.
+        self._session_mode = "switch" if follow_up or resume else "new"
         self._after_switch: str | None = None
+        self._resume_tries = 0
+        # Kvist reported this run paused: it does nothing more until it is resumed.
+        self.paused = False
+        self._leaving = False
+        self._said_hello = False
         # Goals written to Kvist whose turn has not ended yet. A message that comes in while a turn is
         # finishing is one of them: the stdin stays open until its turn has been taken too.
         self._goals_waiting = 0
@@ -200,11 +211,11 @@ class TaskProcess:
             env.clear()
             self._model_env = None
             self._github_token = ""
-        if self.resume:
-            first = {"type": "command", "name": "resume"}
-        elif self.session:
+        if self.session:
             first = self._session_command()
             self._after_switch = self.goal
+        elif self.resume:
+            first = {"type": "command", "name": "resume"}
         else:
             first = self._what_to_write(self.goal, self.command)
         await self._write(first)
@@ -253,7 +264,8 @@ class TaskProcess:
         return env
 
     def _exit(self, code: int | None, reason: str) -> None:
-        self._emit({"type": "task_exit", "task_id": self.task_id, "exit_code": code, "reason": reason})
+        self._emit({"type": "task_exit", "task_id": self.task_id, "exit_code": code, "reason": reason,
+                    "said_hello": self._said_hello})
 
     # -- Kvist's output -------------------------------------------------------------------
 
@@ -295,9 +307,11 @@ class TaskProcess:
         kind = event.get("type")
         now = time.monotonic()
         if kind == "hello":
+            self._said_hello = True
             self._set_running(True)
         elif kind == "task_state":
             state = str(event.get("state", ""))
+            self.paused = state == "paused"
             if state in WORKING_STATES:
                 self._set_running(True)
             elif state in STOPPED_STATES:
@@ -316,6 +330,11 @@ class TaskProcess:
             self._commands_waiting.remove(str(event.get("name")))
             await self._turn_ended()
         elif kind == "command_result" and event.get("name") == "resume" and not event.get("ok"):
+            if STILL_BUSY in str(event.get("message", "")) and self._resume_tries < RESUME_TRIES:
+                self._resume_tries += 1
+                await asyncio.sleep(RESUME_RETRY_SECONDS)
+                await self._write({"type": "command", "name": "resume"})
+                return
             self.stop_reason = self.stop_reason or "resume_failed"
             await self._turn_ended()
         elif kind == "step" and event.get("action_type") == "run_shell":
@@ -346,6 +365,9 @@ class TaskProcess:
             await self._write(self._session_command())
             return
         text, self._after_switch = self._after_switch or "", None
+        if self.resume:
+            await self._resume_here(bool(switched.get("ok")))
+            return
         if not switched.get("ok"):
             log.warning("task %s: could not switch back into the session", self.task_id)
             self._emit({"type": "event", "task_id": self.task_id, "event": {
@@ -353,6 +375,20 @@ class TaskProcess:
                 "markdown": "Could not reopen the earlier conversation, so this message starts a new one. / "
                             "Не удалось открыть прежний разговор: это сообщение начнёт новый."}})
         await self._write(self._what_to_write(text, self.command))
+
+    async def _resume_here(self, switched: bool) -> None:
+        """In this task's own conversation: continue it. Without it there is nothing of this task's to continue."""
+        if switched:
+            await self._write({"type": "command", "name": "resume"})
+            return
+        log.warning("task %s: its session could not be opened, not resumed", self.task_id)
+        self._emit({"type": "event", "task_id": self.task_id, "event": {
+            "type": "message", "source": "notice",
+            "markdown": "Could not reopen this task's conversation, so its work was not continued. Write what to do. / "
+                        "Не удалось открыть разговор этой задачи, поэтому работа не продолжилась. "
+                        "Напишите, что нужно сделать."}})
+        self.stop_reason = self.stop_reason or "resume_failed"
+        await self._turn_ended()
 
     def _what_to_write(self, text: str, command: bool) -> dict:
         """A message is a goal; a command (`/name arg …`) is Kvist's `command`, answered by `command_result`."""
@@ -413,7 +449,7 @@ class TaskProcess:
         self.commands.clear()
         self.pause_deadline = None
         self._set_running(False)
-        if self.stop_reason or self.limits.background_seconds <= 0 or not self.jobs:
+        if self.stop_reason or self._leaving or self.limits.background_seconds <= 0 or not self.jobs:
             await self.close_stdin()
             return
         self.background_deadline = time.monotonic() + self.limits.background_seconds
@@ -489,6 +525,18 @@ class TaskProcess:
             await process.stdin.drain()
         except (BrokenPipeError, ConnectionResetError):
             log.warning("task %s: Kvist's stdin is closed", self.task_id)
+
+    @property
+    def over(self) -> bool:
+        """This run will not do its work any further: paused, being stopped, or Kvist is on its way out."""
+        ended = self.process is not None and self.process.returncode is not None
+        return self.paused or bool(self.stop_reason) or self._leaving or self._stdin_closed or ended
+
+    async def leave(self) -> None:
+        """Make room for the run that continues this one: Kvist ends with its turn, background work or not."""
+        self._leaving = True
+        if not self.turn_open:
+            await self.close_stdin()
 
     async def close_stdin(self) -> None:
         """End of the task: Kvist exits on EOF. A process that ignores it is killed."""

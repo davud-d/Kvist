@@ -355,3 +355,59 @@ def test_the_switch_notice_clears_when_the_person_picks_or_has_seen_it(client_fa
     assert "switched_from" in client.get("/api/model-key").json()
     assert client.put("/api/model", json={"builtin": "deepseek-flash"}).status_code == 200
     assert "switched_from" not in client.get("/api/model-key").json()
+
+
+def test_two_requests_at_once_say_a_switch_once(db, engine, monkeypatch):
+    """The page asks for the models and the key together: both read the locked model before either has switched."""
+    from kvist_cloud.db import make_session_factory
+    from kvist_cloud.models import Notification
+
+    user = make_user(db)
+    user.model_provider, user.model_name = "kvist", "claude-fable-5-2"
+    db.commit()
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
+    with make_session_factory(engine)() as other:
+        late = other.get(User, user.id)
+        assert late.model_name == "claude-fable-5-2"
+        other.commit()  # keeps what it has read (expire_on_commit is off), lets go of the connection
+        assert keys.settle_region(db, user) is True
+        db.commit()
+        assert keys.settle_region(other, late) is False
+        other.commit()
+        assert late.model_name == "deepseek-flash"
+    assert db.query(Notification).count() == 1
+
+
+def test_the_second_of_two_requests_waits_for_the_first_to_say_it(db, engine, monkeypatch):
+    """The first has switched but not committed yet: only the account's lock keeps the second from saying it too."""
+    import threading
+
+    from kvist_cloud.db import make_session_factory
+    from kvist_cloud.models import Notification
+
+    user = make_user(db)
+    user.model_provider, user.model_name = "kvist", "claude-fable-5-2"
+    db.commit()
+    monkeypatch.setattr(regions, "locked", lambda db, user_id, vendor, now: vendor == "anthropic")
+    make, switched, answers = make_session_factory(engine), threading.Event(), []
+
+    def first() -> None:
+        with make() as mine:
+            answers.append(keys.settle_region(mine, mine.get(User, user.id)))
+            switched.set()
+            threading.Event().wait(0.3)  # the rest of the request
+            mine.commit()
+
+    def second() -> None:
+        with make() as mine:
+            late = mine.get(User, user.id)
+            switched.wait(5)
+            answers.append(keys.settle_region(mine, late))
+            mine.commit()
+
+    threads = [threading.Thread(target=run) for run in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert answers == [True, False] and db.query(Notification).count() == 1

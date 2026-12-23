@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import logging
+import os
 import re
 import secrets
 import unicodedata
 import zipfile
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -25,12 +29,13 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
+from starlette.requests import ClientDisconnect
 
 from .auth import current_user
 from .db import get_db, session_scope, utcnow
 from .errors import ApiError
-from .machines import live_machine, spawn, wake
-from .models import MachineStatus, Project, Upload, User
+from .machines import _require_hours, _require_not_suspended, live_machine, spawn, wake
+from .models import Machine, MachineStatus, Project, Upload, User
 
 log = logging.getLogger("kvist_cloud.uploads")
 router = APIRouter()
@@ -43,11 +48,15 @@ MAX_SEGMENT_CHARS = 120
 # A file name is at most 255 bytes on the machine's disk, and 120 characters can be 480 bytes.
 MAX_SEGMENT_BYTES = 240
 MAX_PATH_CHARS = 440
+# Longer than any path that could still come out clean (decomposed letters, dropped characters): not even looked at.
+MAX_RAW_PATH_CHARS = 4 * MAX_PATH_CHARS
 MAX_FILES_IN_NOTE = 50
 CHUNK_BYTES = 512 * 1024
 ACK_TIMEOUT_SECONDS = 60.0
 WAKE_WAIT_SECONDS = 45.0
+# The phone page sends every chosen file at once: this many hold their bytes in memory, the others wait their turn.
 MAX_ACTIVE_PER_PERSON = 4
+MAX_OPEN_PER_PERSON = 50
 FEATURE = "upload"
 INCOMING = {"ru": "Входящие", "en": "Incoming"}
 # What `\ / : * ? " < > |` and the backtick (it would end the inline code of the note) are replaced by: nothing.
@@ -55,8 +64,18 @@ STRIPPED = frozenset('\\/:*?"<>|`')
 # A zip that says it holds more than this once unpacked is a bomb, whatever its name.
 MAX_UNPACKED_BYTES = 2 * 1024 ** 3
 MAX_ZIP_ENTRIES = 20_000
+ZIP_ENTRY = b"PK\x01\x02"
 
-_active: dict[int, int] = {}
+
+@dataclass(slots=True)
+class _Line:
+    """One person's requests, the ones being handled and the ones waiting."""
+
+    open: int = 0
+    slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(MAX_ACTIVE_PER_PERSON))
+
+
+_lines: dict[int, _Line] = {}
 # Files accepted and not yet stored, per person: (count, bytes).
 _reserved: dict[int, tuple[int, int]] = {}
 
@@ -87,7 +106,7 @@ def _is_dots(segment: str) -> bool:
 
 def safe_path(raw: str) -> str:
     """The relative path inside the incoming folder; ApiError 400 when no safe path can be made of it."""
-    if not isinstance(raw, str) or not raw or "\0" in raw:
+    if not isinstance(raw, str) or not raw or len(raw) > MAX_RAW_PATH_CHARS or "\0" in raw:
         raise _bad_path()
     folded = unicodedata.normalize("NFKC", raw)
     # Absolute paths and drive letters are refused outright, not turned into relative ones: they are an attack.
@@ -159,17 +178,19 @@ def _is_text(data: bytes) -> bool:
 
 def _zip_names(data: bytes, extension: str) -> list[str]:
     """The entry names of a zip, from its central directory only: nothing is decompressed."""
+    # Counted before the directory is read: a full-size file of nothing but entries takes seconds to parse.
+    if data.count(ZIP_ENTRY) > MAX_ZIP_ENTRIES:
+        raise _unsupported()
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except (zipfile.BadZipFile, OSError, ValueError) as error:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES:
+                raise _unsupported()
+            if extension in ODF:
+                _check_mimetype(archive, entries, ODF[extension])
+            return [entry.filename for entry in entries]
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError) as error:  # RuntimeError: encrypted, a newer format
         raise _unsupported() from error
-    with archive:
-        entries = archive.infolist()
-        if len(entries) > MAX_ZIP_ENTRIES or sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES:
-            raise _unsupported()
-        if extension in ODF:
-            _check_mimetype(archive, entries, ODF[extension])
-        return [entry.filename for entry in entries]
 
 
 def _check_mimetype(archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo], expected: bytes) -> None:
@@ -262,20 +283,37 @@ def on_upload_done(app: FastAPI, machine_id: int, message: dict) -> None:
     waiter[1].set_result(message)
 
 
+def _sleeps(app: FastAPI, machine_id: int) -> bool:
+    with session_scope(app.state.session_factory) as db:
+        machine = db.get(Machine, machine_id)
+        return (machine is not None and bool(machine.provider_ref)
+                and machine.status in (MachineStatus.ASLEEP, MachineStatus.ERROR))
+
+
 async def _machine_ready(app: FastAPI, user_id: int) -> int:
     """The id of the person's machine once its runner is connected and knows the upload message."""
     with session_scope(app.state.session_factory) as db:
         machine = live_machine(db, user_id)
         if machine is None:
             raise ApiError(409, "no_machine", "Your machine is not made yet. / Машина ещё не создана.")
-        machine_id, asleep = machine.id, machine.status == MachineStatus.ASLEEP
-    gateway = app.state.gateway
-    if not gateway.connected(machine_id):
-        if asleep:
-            spawn(app, wake(app, machine_id))
+        gateway = app.state.gateway
+        # A machine that will not be woken is said at once, not after a wait that promises it is on its way.
+        _require_not_suspended(machine)
+        if gateway.connected(machine.id):
+            machine.last_active_at = utcnow()  # not idle: the sweep must not put it to sleep under this file
+        else:
+            _require_hours(app, db, user_id)
+        machine_id = machine.id
+    # Its hello, not its connection: what the runner can do is known a moment after it dials in.
+    if machine_id not in gateway.features:
+        woken = False
         try:
             async with asyncio.timeout(WAKE_WAIT_SECONDS):
-                while not gateway.connected(machine_id):
+                while machine_id not in gateway.features:
+                    # Looked at each time: one that is only now falling asleep can be woken when it has.
+                    if not woken and not gateway.connected(machine_id) and _sleeps(app, machine_id):
+                        woken = True
+                        spawn(app, wake(app, machine_id))
                     await asyncio.sleep(0.2)
         except TimeoutError as error:
             raise ApiError(409, "machine_waking", "The machine is waking up, try again in a minute. "
@@ -299,8 +337,7 @@ async def _send(app: FastAPI, machine_id: int, upload_id: str, meta: dict, data:
             if seq == 0:
                 message.update(meta)
             if not await gateway.send(machine_id, message):
-                raise ApiError(409, "machine_waking", "The machine disconnected, try again. "
-                                                      "/ Машина отключилась, повторите.")
+                raise _disconnected()
         try:
             async with asyncio.timeout(ACK_TIMEOUT_SECONDS):
                 return await waiter
@@ -311,12 +348,16 @@ async def _send(app: FastAPI, machine_id: int, upload_id: str, meta: dict, data:
         gateway.upload_waiters.pop(upload_id, None)
 
 
-def _stored_path(prefix: str, acknowledged: object) -> str:
-    """The path the runner wrote, checked again: it must stay under the incoming folder and be a plain relative path."""
+def _stored_path(prefix: str, path: str, acknowledged: object) -> str:
+    """The path the runner wrote: the one it was given, or the same with the number it adds to a name already taken.
+
+    Nothing else is believed. The number may take a long name past what ``safe_path`` allows: the file is there.
+    """
     text = str(acknowledged or "")
-    if not text.startswith(prefix + "/"):
+    stem, extension = os.path.splitext(f"{prefix}/{path}")
+    if not re.fullmatch(rf"{re.escape(stem)}(?: \([0-9]{{1,3}}\))?{re.escape(extension)}", text):
         raise ApiError(502, "upload_failed", "The machine returned an unexpected path. / Машина вернула странный путь.")
-    return prefix + "/" + safe_path(text[len(prefix) + 1:])
+    return text
 
 
 def _reserve(db: Session, user_id: int, size: int) -> None:
@@ -356,7 +397,7 @@ async def _read_file(request: Request) -> tuple[bytes, str]:
     """The one file of a multipart body and the path the person gave it. The body is already capped by bodylimit."""
     try:
         form = await request.form(max_files=1, max_fields=4)
-    except (MultiPartException, HTTPException) as error:
+    except (MultiPartException, HTTPException, ClientDisconnect) as error:
         raise ApiError(400, "bad_upload", "The upload is malformed. / Загрузка повреждена.") from error
     try:
         file = form.get("file")
@@ -374,6 +415,22 @@ async def _read_file(request: Request) -> tuple[bytes, str]:
     return data, raw_path
 
 
+@contextlib.asynccontextmanager
+async def _in_line(user_id: int) -> AsyncIterator[None]:
+    """The person's turn: the body of a request that waits here is not read yet, so it holds no memory."""
+    line = _lines.setdefault(user_id, _Line())
+    if line.open >= MAX_OPEN_PER_PERSON:
+        raise ApiError(429, "upload_limit", "Too many uploads at once. / Слишком много загрузок одновременно.")
+    line.open += 1
+    try:
+        async with line.slots:
+            yield
+    finally:
+        line.open -= 1
+        if not line.open:
+            del _lines[user_id]
+
+
 @router.post("/api/projects/{project_id}/files")
 async def upload_file(
     project_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
@@ -381,13 +438,13 @@ async def upload_file(
     project = _resolve_project(db, user, project_id)
     folder, project_pk, user_pk = project.folder, project.id, user.id
     make_folder, prefix = not project.repo_url, incoming_folder(user)
-    if _active.get(user_pk, 0) >= MAX_ACTIVE_PER_PERSON:
-        raise ApiError(429, "upload_limit", "Too many uploads at once. / Слишком много загрузок одновременно.")
-    _active[user_pk] = _active.get(user_pk, 0) + 1
-    try:
+    # Before the first await. The project may have just been made: with its row uncommitted, a second file of the same
+    # person would wait for it on the event loop, which this request needs to go on, and the whole server would stop.
+    db.commit()
+    async with _in_line(user_pk):
         data, raw_path = await _read_file(request)
         path = safe_path(raw_path)
-        check_content(path, data)
+        await asyncio.to_thread(check_content, path, data)
         _reserve(db, user_pk, len(data))
         try:
             db.commit()  # no database connection is held while the machine wakes and the bytes travel
@@ -397,22 +454,28 @@ async def upload_file(
             answer = await _send(app, machine_id, secrets.token_hex(8), meta, data)
             if not answer.get("ok"):
                 raise _runner_error(str(answer.get("error") or ""))
-            stored = _stored_path(prefix, answer.get("path"))
-            size = int(answer.get("size") or len(data))
+            stored = _stored_path(prefix, path, answer.get("path"))
             with session_scope(app.state.session_factory) as session:
-                session.add(Upload(user_id=user_pk, project_id=project_pk, path=stored, size=size))
+                # The size is what was sent: the hour's allowance is not the machine's to report.
+                session.add(Upload(user_id=user_pk, project_id=project_pk, path=stored, size=len(data)))
         finally:
             _release(user_pk, len(data))
-        return {"path": stored, "size": size}
-    finally:
-        _active[user_pk] -= 1
-        if not _active[user_pk]:
-            del _active[user_pk]
+        return {"path": stored, "size": len(data)}
+
+
+def _disconnected() -> ApiError:
+    return ApiError(409, "machine_waking", "The machine disconnected, try again. / Машина отключилась, повторите.")
 
 
 def _runner_error(reason: str) -> ApiError:
     if reason == "no_project_folder":
         return ApiError(409, "machine_waking", "The project folder is not ready yet, try again in a minute. "
                                                "/ Папка проекта ещё не готова, повторите через минуту.")
+    # gateway.detach; or the machine dialled in again halfway, and its new connection knows nothing of the file.
+    if reason in ("disconnected", "unknown_upload"):
+        return _disconnected()
+    if reason == "disk_full":
+        return ApiError(507, "disk_full", "There is no room left on the machine's disk. "
+                                          "/ На диске машины не осталось места.")
     log.warning("the runner refused an upload: %s", reason[:60])
     return ApiError(502, "upload_failed", "The machine could not save the file. / Машина не смогла сохранить файл.")

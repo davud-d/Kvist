@@ -49,6 +49,7 @@ from .models import (
     Task,
     TaskEvent,
     TaskStatus,
+    Upload,
     User,
 )
 from .providers.base import ProviderError
@@ -128,7 +129,8 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
         pending_command=False, resume_requested=False, held_messages=[]))
     for export in db.scalars(select(Export).where(Export.user_id == user_id)):
         archive_path(app, export).unlink(missing_ok=True)
-    for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey, ApiKey, RegionSignal):
+    for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey, ApiKey, RegionSignal,
+                  Upload):
         db.execute(delete(table).where(table.user_id == user_id))
     # The calls stay for the vendors' bills; the address and the prompt fingerprint were the person's own.
     db.execute(update(ModelCall).where(ModelCall.user_id == user_id).values(client_ip="", prefix_hash=""))

@@ -2,6 +2,7 @@
 """Reservations, settlement and overage of built-in model calls."""
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 
 import pytest
@@ -12,7 +13,17 @@ from kvist_cloud import db as dbmod
 from kvist_cloud import ledger
 from kvist_cloud.errors import ApiError
 from kvist_cloud.llm_auth import Caller
-from kvist_cloud.llm_billing import CallMeta, apply_overage, drop_dead_reservations, reserve, reserved_seconds, settle
+from kvist_cloud.llm_billing import (
+    MIN_OUTPUT_TOKENS,
+    MIN_THINKING_OUTPUT_TOKENS,
+    CallMeta,
+    apply_overage,
+    drop_dead_reservations,
+    fit_output,
+    reserve,
+    reserved_seconds,
+    settle,
+)
 from kvist_cloud.llm_catalog import Usage, catalog, micros_for_seconds
 from kvist_cloud.llm_wire import Prepared
 from kvist_cloud.models import LedgerEntry, LedgerKind, LlmReservation, ModelCall, Subscription
@@ -443,3 +454,127 @@ def test_startup_drops_reservations_left_by_a_dead_process(app_factory, engine):
         pass
     with session_scope(factory) as db:
         assert db.scalar(select(LlmReservation)) is None
+
+
+# -- fit_output: a call asks for no longer an answer than the hours pay ------------------------------------------
+
+FLASH = catalog().models["deepseek-flash"]
+
+
+def core_call(spec=FLASH, input_estimate=72_000, **body) -> Prepared:
+    """What Kvist's core sends first (measured): no limit of its own, so the model's whole ceiling, and 72 000 tokens
+    of prompt and tools by the gateway's estimate."""
+    return Prepared(body={"max_tokens": spec.max_output, **body}, model_id=spec.id, stream=True,
+                    max_tokens=spec.max_output, input_estimate=input_estimate, prefix_hash="")
+
+
+def ask(db, caller, spec=FLASH, call=None):
+    call, now = call or core_call(spec), dbmod.utcnow()
+    fit_output(db, caller, spec, call, now)
+    return reserve(db, caller, spec, call, now), call
+
+
+def flash_world(db, plan="trial", hours=None):
+    user = make_user(db)
+    make_subscription(db, user, plan, hours=hours)
+    task = make_task(db, user, make_machine(db, user))
+    task.model_id, task.model_coef = FLASH.id, FLASH.coef
+    db.flush()
+    return user, task
+
+
+def test_a_preview_pays_for_calls_side_by_side(db):
+    """75 minutes of wallet: the model's whole ceiling would hold 55 of them for one call and refuse the second."""
+    user, task = flash_world(db, hours=1.25)
+    for _ in range(3):
+        held, call = ask(db, task_caller(user, task))
+        assert isinstance(held, int) and call.max_tokens >= MIN_OUTPUT_TOKENS
+        assert call.body["max_tokens"] == call.max_tokens  # the vendor is given the limit that was held for
+    assert reserved_seconds(db, user.id, dbmod.utcnow()) <= 4500
+
+
+def test_the_hours_left_are_usable_almost_to_the_end(db):
+    user, task = flash_world(db, hours=700 / 3600)
+    held, call = ask(db, task_caller(user, task))
+    assert isinstance(held, int) and call.max_tokens == MIN_OUTPUT_TOKENS
+
+
+def test_too_little_for_a_useful_answer_is_still_a_refusal(db):
+    user, task = flash_world(db, hours=600 / 3600)
+    refused, _ = ask(db, task_caller(user, task))
+    assert isinstance(refused, ApiError) and refused.code == "hours_exhausted"
+
+
+def test_an_expensive_model_works_on_the_trial_and_on_a_new_payers_first_day(db):
+    user, task = flash_world(db)
+    assert isinstance(ask(db, task_caller(user, task), SPEC)[0], int)
+    payer = make_user(db, "payer", 2)
+    make_subscription(db, payer, "start")  # its first grant is a moment old: a third of the hours a day
+    fable = catalog().models["claude-fable-5-2"]
+    caller = task_caller(payer, make_task(db, payer, make_machine(db, payer)))
+    assert isinstance(ask(db, caller, fable, core_call(fable, thinking={"type": "adaptive"}))[0], int)
+
+
+def test_a_thinking_budget_keeps_room_for_the_answer(db):
+    user, task = flash_world(db, hours=3)
+    call = core_call(SPEC, thinking={"type": "enabled", "budget_tokens": 10_000})
+    held, call = ask(db, task_caller(user, task), SPEC, call)
+    assert isinstance(held, int) and call.max_tokens == 10_000 + MIN_OUTPUT_TOKENS
+
+
+def test_a_remote_machines_key_is_fitted_and_a_persons_own_tool_is_not(db):
+    user = make_user(db)
+    make_subscription(db, user, "remote")
+    ledger.purchase(db, user.id, 8000, "Hour pack (test)")
+    tool = sdk_caller(user)
+    refused, call = ask(db, tool)
+    assert isinstance(refused, ApiError) and call.max_tokens == FLASH.max_output
+    machine = Caller(user_id=user.id, task_id=None, api_key_id=7, models=tool.models, machine_id=1)
+    held, call = ask(db, machine)
+    assert isinstance(held, int) and call.max_tokens < FLASH.max_output
+
+
+@pytest.mark.parametrize(("body", "least"), [
+    ({"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}, MIN_THINKING_OUTPUT_TOKENS),
+    ({"thinking": {"type": "enabled"}, "reasoning_effort": "high"}, MIN_THINKING_OUTPUT_TOKENS),  # what DeepSeek gets
+    ({"reasoning_effort": "low"}, MIN_THINKING_OUTPUT_TOKENS),
+    ({"thinking": {"type": "disabled"}}, MIN_OUTPUT_TOKENS),
+    ({"reasoning_effort": "none"}, MIN_OUTPUT_TOKENS),
+    ({}, MIN_OUTPUT_TOKENS),
+])
+def test_a_thought_without_a_budget_does_not_take_the_answers_room(db, body, least):
+    """With 8192 for both, a thought can fill the limit: the core asks again and the person pays twice."""
+    user, task = flash_world(db, hours=1000 / 3600)
+    held, call = ask(db, task_caller(user, task), call=core_call(**body))
+    assert isinstance(held, int) and call.max_tokens == least
+
+
+def test_the_same_code_says_whether_the_refusal_passes_by_itself(db):
+    user, task = flash_world(db, hours=1.25)
+    caller = task_caller(user, task)
+    while isinstance(refusal := ask(db, caller)[0], int):
+        pass
+    assert (refusal.status, refusal.code) == (429, "hours_exhausted")
+    spend(db, user, ledger.current_subscription(db, user.id), LedgerKind.USAGE, 4000, dbmod.utcnow())
+    refusal, _ = ask(db, caller)
+    assert (refusal.status, refusal.code) == (402, "hours_exhausted")
+
+
+def test_the_daily_limit_says_so_too(db, payer):
+    user, sub = payer
+    now = dbmod.utcnow()
+    big = prepared(129_627)  # about 80 000 s with the SDK penalty, of 180 000 s a day
+    for _ in range(2):
+        reserve(db, sdk_caller(user), SPEC, big, now)
+    refusal = reserve(db, sdk_caller(user), SPEC, big, now)
+    assert (refusal.status, refusal.code) == (429, "new_account_daily_limit")
+    spend(db, user, sub, LedgerKind.SDK, 110_000, now)
+    refusal = reserve(db, sdk_caller(user), SPEC, big, now)
+    assert (refusal.status, refusal.code) == (402, "new_account_daily_limit")
+
+
+def test_a_model_whose_answers_cost_nothing_is_left_alone(db):
+    user, task = flash_world(db)
+    free = dataclasses.replace(FLASH, prices=dataclasses.replace(FLASH.prices, output=0))
+    held, call = ask(db, task_caller(user, task), free)
+    assert isinstance(held, int) and call.max_tokens == FLASH.max_output

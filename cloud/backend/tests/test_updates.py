@@ -206,6 +206,24 @@ def test_a_task_stopped_for_the_switch_continues_in_the_same_session_and_costs_n
         assert db.scalar(select(func.count()).select_from(LedgerEntry).where(LedgerEntry.task_id == task_id)) == 0
 
 
+def test_a_task_kvist_never_saw_starts_from_its_own_words_after_the_switch(client_factory, tmp_path, engine):
+    task_id = seed(engine, status=TaskStatus.STARTING)
+    client = client_factory(WHEELS_DIR=str(wheels(tmp_path)))
+    release = updates.current_release(client.app).id
+    with connect(client) as ws:
+        ws.send_json({"type": "hello", "tasks": [{"task_id": task_id, "running": True}], "release": ""})
+        asked(client)
+        ws.send_json({"type": "update_ready", "release": release})
+        next_of(ws, "apply_release")
+        exit_for_update(ws, task_id)
+        ws.send_json({"type": "heartbeat", "running": [], "background": []})
+        eventually(lambda: read(engine, Machine, 1).last_beat_second is not None)
+    with connect(client) as ws:
+        ws.send_json({"type": "hello", "tasks": [], "release": release})
+        start = next_of(ws, "start_task")
+        assert start["task_id"] == task_id and start["resume"] is False
+
+
 def test_the_wheels_are_served_only_to_a_machine_and_only_the_current_release(client_factory, tmp_path, engine):
     seed(engine, status=TaskStatus.DONE)
     client = client_factory(WHEELS_DIR=str(wheels(tmp_path)))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 
 from kvist_cloud.bodylimit import DEFAULT_MAX_BYTES, MESSAGE_MAX_BYTES, BodyLimit, limit_for
 
@@ -14,6 +16,18 @@ def test_limits_follow_the_endpoint():
     assert limit_for("POST", "/api/tasks/12/cancel") == DEFAULT_MAX_BYTES
     assert limit_for("PUT", "/gateway/exports/abc") is None
     assert MESSAGE_MAX_BYTES > DEFAULT_MAX_BYTES
+
+
+def test_nginx_lets_through_what_the_app_accepts():
+    """A smaller number in front of the app answers 413 to photos the app would have taken."""
+    units = {"k": 1024, "m": 1024 * 1024}
+    for config in (Path(__file__).parents[2] / "deploy" / "nginx").glob("*.conf"):
+        text = config.read_text(encoding="utf-8")
+        patterns = {pattern: int(size) * units[unit] for pattern, size, unit in re.findall(
+            r"location ~ (\S+) \{[^}]*?client_max_body_size (\d+)([km]);", text)}
+        for path in ("/api/tasks", "/api/tasks/12/messages", "/api/projects/3/files", "/gateway/llm/v1/messages"):
+            sizes = [size for pattern, size in patterns.items() if re.search(pattern, path)]
+            assert sizes and sizes[0] >= limit_for("POST", path), (config.name, path)
 
 
 def run(chunks: list[bytes], headers=(), path="/api/me", method="PATCH"):

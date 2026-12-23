@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from . import billing, machines
 from .auth import request_locale, set_session
 from .config import ConfigError, Settings, load_settings, read_env_file
-from .db import get_db, lock_account, utcnow
+from .db import get_db, lock_account, releases_lock, utcnow
 from .errors import ApiError
 from .models import User
 
@@ -59,6 +59,7 @@ def _review_user(db: Session, locale: str) -> User:
 
 
 @router.get("/auth/review", include_in_schema=False)
+@releases_lock
 def review_login(request: Request, background: BackgroundTasks, t: str = "",
                  db: Session = Depends(get_db)) -> RedirectResponse:
     settings: Settings = request.app.state.settings

@@ -22,6 +22,7 @@ from kvist_cloud.models import (
     Subscription,
     Task,
     TaskEvent,
+    Upload,
     User,
 )
 
@@ -175,6 +176,21 @@ def test_erasure_removes_the_exports_and_their_files(client_factory, fake_provid
     with session_scope(client.app.state.session_factory) as db:
         assert db.get(User, 1).deleted_at is not None
         assert db.scalar(select(func.count()).select_from(Export)) == 0
+
+
+def test_erasure_removes_the_names_of_uploaded_files(client_factory, fake_provider):
+    client = client_factory(AUTH_DEV_LOGIN="true")
+    dev_login(client)
+    _with_work(client)
+    with session_scope(client.app.state.session_factory) as db:
+        db.add(Upload(user_id=1, project_id=1, path="Diagnosis Ivanova.pdf", size=5))
+    _ask(client)
+    settle(client)
+    _past_grace(client)
+    client.portal.call(account.purge_due, client.app)
+    with session_scope(client.app.state.session_factory) as db:
+        assert db.get(User, 1).deleted_at is not None
+        assert db.scalar(select(func.count()).select_from(Upload)) == 0
 
 
 def test_an_account_that_cannot_be_erased_does_not_stop_the_others(client_factory, monkeypatch, caplog):

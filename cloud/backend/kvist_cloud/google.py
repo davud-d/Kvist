@@ -30,7 +30,7 @@ from .auth import (
     set_session,
 )
 from .billing import backfill_preview_hash, preview_fingerprint, spent_preview_at
-from .db import get_db, lock_account
+from .db import get_db, lock_account, releases_lock
 from .errors import ApiError
 from .models import User
 
@@ -228,6 +228,7 @@ def gmail_declined() -> RedirectResponse:
 
 
 @router.get("/auth/google/callback")
+@releases_lock
 async def callback(
     request: Request,
     code: str = "",

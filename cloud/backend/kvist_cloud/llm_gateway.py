@@ -22,7 +22,7 @@ import httpx
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import abuse, ledger, llm_billing, llm_wire, regions, vendor_keys
+from . import abuse, ledger, limits, llm_billing, llm_wire, regions, vendor_keys
 from .auth import app_http_client
 from .db import session_scope, utcnow
 from .errors import ApiError
@@ -45,6 +45,11 @@ VENDOR_OPERATOR_STATUSES = frozenset({401, 402, 403})
 VENDOR_BILLING_WORDS = ("credit balance", "billing", "insufficient_quota", "insufficient balance", "out of credits")
 # Why 30 minutes: no honest answer streams longer; a stream that never ends would hold a slot and a reservation.
 MAX_STREAM_SECONDS = 30 * 60
+# How long a call of Kvist's waits here for the hours that calls in flight hold. The core tries a 429 again for about
+# 25 seconds in all (28 requests) and then ends the task, and an answer often streams longer than that; each request
+# waiting this long gives it some nine minutes. Well under the core's 60-second read timeout.
+IN_FLIGHT_WAIT_SECONDS = 20.0
+IN_FLIGHT_LOOK_SECONDS = 1.0
 ERROR_TYPE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
@@ -198,7 +203,26 @@ class _Call:
 
 def _reserve(app: FastAPI, caller: Caller, spec: ModelSpec, prepared: Prepared) -> int | ApiError:
     with session_scope(app.state.session_factory) as db:
-        return llm_billing.reserve(db, caller, spec, prepared, utcnow())
+        now = utcnow()
+        llm_billing.fit_output(db, caller, spec, prepared, now)
+        return llm_billing.reserve(db, caller, spec, prepared, now)
+
+
+async def _reserve_or_wait(request: Request, caller: Caller, spec: ModelSpec, prepared: Prepared) -> int | ApiError:
+    """The reservation; while only calls in flight are in its way, a call of Kvist's waits for them for a while."""
+    asked = prepared.max_tokens
+    deadline = time.monotonic() + IN_FLIGHT_WAIT_SECONDS
+    while True:
+        reservation = _reserve(request.app, caller, spec, prepared)
+        if not isinstance(reservation, ApiError) or reservation.status != 429:
+            return reservation
+        if (caller.task_id is None and caller.machine_id is None) or time.monotonic() >= deadline:
+            return reservation
+        await asyncio.sleep(IN_FLIGHT_LOOK_SECONDS)
+        if await request.is_disconnected():
+            return reservation
+        # The next look fits the answer to the room there is then, not to what was left now.
+        prepared.max_tokens = prepared.body["max_tokens"] = asked
 
 
 def _vendor_error_type(body: bytes) -> str:
@@ -342,12 +366,15 @@ async def _handle(request: Request, wire: str) -> Response:
     if not abuse.enter(caller, admitted.plan_id):
         return _error(wire, 429, "too_many_requests", "Too many calls in flight; wait for one to finish.")
     try:
-        reservation = _reserve(app, caller, admitted.spec, prepared)
+        reservation = await _reserve_or_wait(request, caller, admitted.spec, prepared)
     except BaseException:
         abuse.leave(caller)
         raise
     if isinstance(reservation, ApiError):
         abuse.leave(caller)
+        if (reservation.status, reservation.code) == (402, "hours_exhausted"):
+            # Before the answer: the core ends its run on it, and that end must read as a pause for hours.
+            await limits.on_call_refused(app, caller)
         return _api_error(wire, reservation)
     held = reservation_micros(admitted.spec, prepared.input_estimate, prepared.max_tokens)
     abuse.hold(admitted.spec.vendor, held)

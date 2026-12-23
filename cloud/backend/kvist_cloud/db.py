@@ -2,10 +2,12 @@
 """Engine, sessions and schema upgrades. SQLite by default, PostgreSQL through DATABASE_URL."""
 from __future__ import annotations
 
+import inspect
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
 
 from alembic import command
@@ -82,7 +84,8 @@ def make_engine(database_url: str) -> Engine:
             cursor.execute("PRAGMA busy_timeout=30000")
             cursor.close()
     else:
-        engine = create_engine(database_url, pool_pre_ping=True)
+        # The last line of defence: a lock somebody forgot to release costs one request ten seconds, not the server.
+        engine = create_engine(database_url, pool_pre_ping=True, connect_args={"options": "-c lock_timeout=10s"})
 
     @event.listens_for(engine, "before_cursor_execute")
     def _guard_ledger(_conn, _cursor, statement, _params, _context, _executemany) -> None:
@@ -109,14 +112,47 @@ def session_scope(factory: sessionmaker[Session]) -> Iterator[Session]:
         session.close()
 
 
-def get_db(request: Request) -> Iterator[Session]:
-    """FastAPI dependency. Endpoints commit explicitly; anything left uncommitted is rolled back."""
+async def get_db(request: Request) -> AsyncIterator[Session]:
+    """FastAPI dependency. Endpoints commit explicitly; anything left uncommitted is rolled back.
+
+    A coroutine, so that a refusal lets go of the account's lock before the event loop does anything else. Rolled back
+    in a worker thread, it waited for its turn on a loop that could already be waiting for that very lock.
+    """
     session = request.app.state.session_factory()
     try:
         yield session
     finally:
         session.rollback()
         session.close()
+
+
+def releases_lock(endpoint: Callable) -> Callable:
+    """For what takes ``lock_account`` on the request's session and can end without a commit.
+
+    ``get_db`` ends after the answer is sent, and a plain ``def`` ends in a worker thread with the event loop still to
+    hear about it. A machine's event for the same account can come in between: handled on the loop, it would wait for
+    the lock there, and nothing could release it any more. So the lock goes with the function itself.
+    """
+    signature = inspect.signature(endpoint, eval_str=True)
+
+    if inspect.iscoroutinefunction(endpoint):
+        @wraps(endpoint)
+        async def released(*args, **kwargs):
+            try:
+                return await endpoint(*args, **kwargs)
+            finally:
+                signature.bind(*args, **kwargs).arguments["db"].rollback()
+    else:
+        @wraps(endpoint)
+        def released(*args, **kwargs):
+            try:
+                return endpoint(*args, **kwargs)
+            finally:
+                signature.bind(*args, **kwargs).arguments["db"].rollback()
+
+    # FastAPI reads the parameters from here: resolved, since their names mean nothing in this module.
+    released.__signature__ = signature
+    return released
 
 
 def alembic_config(database_url: str) -> Config:

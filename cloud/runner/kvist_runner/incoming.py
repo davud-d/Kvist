@@ -4,16 +4,22 @@
 The server sends each file as chunks of base64 (``upload_chunk``) and waits for one ``upload_done``. The bytes are
 collected in a temporary file outside every project, then linked into place without overwriting anything, so the
 agent never sees a half-written file. The server already made the path safe; this module does not trust that: it
-re-checks every segment, refuses symlinks along the way and verifies that the final real path is inside the incoming
-folder.
+re-checks every segment and refuses symlinks along the way. The agent works in the same folders at the same time, so
+every folder is opened from the one before it and the file is linked into the opened folder: a folder swapped for a
+link after its check changes nothing.
 """
 from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
+import errno
 import logging
 import os
+import stat
+import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,29 +64,43 @@ def _segments(path: object) -> list[str]:
     return parts
 
 
-def _enter_dir(parent: Path, name: str) -> Path:
-    """A real directory ``name`` inside ``parent``, made when missing; a symlink or a file in its place is refused."""
-    child = parent / name
-    if child.is_symlink():
-        raise UploadError("symlink")
-    if not child.exists():
-        child.mkdir(mode=0o755)
-    if not child.is_dir():
-        raise UploadError("not_a_folder")
-    return child
+def _open_dir(parent: int, name: str) -> int:
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError as error:
+        if error.errno not in (errno.ENOTDIR, errno.ELOOP):
+            raise
+        linked = stat.S_ISLNK(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode)
+        raise UploadError("symlink" if linked else "not_a_folder") from error
 
 
-def _inside(path: Path, root: Path) -> bool:
-    return path.resolve().is_relative_to(root.resolve())
+@contextlib.contextmanager
+def _folder(work_dir: Path, names: list[str], make: bool) -> Iterator[int]:
+    """The folder ``work_dir/names[0]/names[1]/...`` opened step by step; a symlink or a file on the way is refused.
+
+    What is missing is made, except the first one (the project's own folder) unless ``make``.
+    """
+    current = os.open(work_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for index, name in enumerate(names):
+            if index or make:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(name, 0o755, dir_fd=current)
+            entered = _open_dir(current, name)
+            os.close(current)
+            current = entered
+        yield current
+    finally:
+        os.close(current)
 
 
-def _free_name(parent: Path, name: str, temp: Path) -> Path:
+def _link_free_name(parent: int, name: str, temp: Path) -> str:
     """Link the temporary file in as ``name``, or ``name (2)`` and so on when taken. Never replaces a file or a link."""
     stem, extension = os.path.splitext(name)
     for number in range(1, 1000):
-        candidate = parent / (name if number == 1 else f"{stem} ({number}){extension}")
+        candidate = name if number == 1 else f"{stem} ({number}){extension}"
         try:
-            os.link(temp, candidate)
+            os.link(temp, candidate, dst_dir_fd=parent)
         except FileExistsError:
             continue
         return candidate
@@ -92,29 +112,18 @@ def place(work_dir: Path, meta: dict, temp: Path) -> tuple[str, int]:
     incoming_name = str(meta.get("incoming") or "")
     if incoming_name not in INCOMING_NAMES:
         raise UploadError("bad_folder")
-    parts = _segments(meta.get("path"))
+    *folders, name = _segments(meta.get("path"))
     try:
         project = project_dir(work_dir, str(meta.get("folder") or ""))
     except WorkspaceError as error:
         raise UploadError("bad_folder") from error
-    if project.is_symlink():
-        raise UploadError("symlink")
-    if not project.exists():
-        if not meta.get("make_folder"):
-            raise UploadError("no_project_folder")
-        project.mkdir(parents=True, mode=0o755)
-    incoming = _enter_dir(project, incoming_name)
-    parent = incoming
-    for part in parts[:-1]:
-        parent = _enter_dir(parent, part)
-    if not _inside(parent, incoming):
-        raise UploadError("outside")
-    final = _free_name(parent, parts[-1], temp)
-    if not _inside(final.parent, incoming) or final.is_symlink():
-        final.unlink(missing_ok=True)
-        raise UploadError("outside")
-    final.chmod(0o644)
-    return f"{incoming_name}/{final.relative_to(incoming).as_posix()}", final.stat().st_size
+    if not meta.get("make_folder") and not os.path.lexists(project):
+        raise UploadError("no_project_folder")
+    # Before it is linked in: afterwards the name is the agent's to replace, and a chmod would follow a link.
+    temp.chmod(0o644)
+    with _folder(work_dir, [project.name, incoming_name, *folders], bool(meta.get("make_folder"))) as parent:
+        final = _link_free_name(parent, name, temp)
+    return "/".join([incoming_name, *folders, final]), temp.stat().st_size
 
 
 class Incoming:
@@ -123,6 +132,20 @@ class Incoming:
     def __init__(self, work_dir: Path) -> None:
         self.work_dir = work_dir
         self.pending: dict[str, _Pending] = {}
+        # A chunk still being written when its connection ends goes on in its thread while the next one starts.
+        self._lock = threading.Lock()
+
+    def reset(self) -> None:
+        """A new connection: the server has given up on every upload of the old one, so nothing half-received can go
+        on. What a runner that was killed left on the disk goes too."""
+        with self._lock:
+            for upload_id in list(self.pending):
+                self._drop(upload_id)
+            try:
+                for leftover in (self.work_dir / TEMP_NAME).glob("*.part"):
+                    leftover.unlink(missing_ok=True)
+            except OSError as error:
+                log.warning("half-received uploads were not removed: %s", type(error).__name__)
 
     def _temp_dir(self) -> Path:
         directory = self.work_dir / TEMP_NAME
@@ -132,7 +155,9 @@ class Incoming:
     def _drop(self, upload_id: str) -> None:
         pending = self.pending.pop(upload_id, None)
         if pending is not None:
-            pending.handle.close()
+            # On a full disk close() fails again on the bytes it still holds; the file must go all the same.
+            with contextlib.suppress(OSError):
+                pending.handle.close()
             pending.temp.unlink(missing_ok=True)
 
     def _sweep(self) -> None:
@@ -155,6 +180,10 @@ class Incoming:
 
     def chunk(self, message: dict) -> dict | None:
         """Take one chunk (blocking: run in a thread). The acknowledgement when done or failed, else None."""
+        with self._lock:
+            return self._chunk(message)
+
+    def _chunk(self, message: dict) -> dict | None:
         upload_id = str(message.get("upload_id") or "")
         try:
             if not upload_id or not upload_id.isalnum():
@@ -164,10 +193,12 @@ class Incoming:
             self._drop(upload_id)
             log.warning("upload refused: %s", error.reason)
             return {"type": "upload_done", "upload_id": upload_id, "ok": False, "error": error.reason}
-        except OSError as error:
+        except (OSError, ValueError) as error:  # ValueError: a name the disk cannot hold (a lone surrogate)
             self._drop(upload_id)
             log.warning("upload failed: %s", type(error).__name__)
-            return {"type": "upload_done", "upload_id": upload_id, "ok": False, "error": "io_error"}
+            full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+            return {"type": "upload_done", "upload_id": upload_id, "ok": False,
+                    "error": "disk_full" if full else "io_error"}
 
     def _take(self, upload_id: str, message: dict) -> dict | None:
         pending = self.pending.get(upload_id)
