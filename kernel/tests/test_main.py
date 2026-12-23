@@ -11,6 +11,7 @@ import pytest
 from rich.console import Console
 
 from kernel import main
+from kernel.protocol import leave_signals
 from kernel.sandbox.executor import SafeExecutor
 
 
@@ -981,6 +982,7 @@ def test_bye_and_interrupt_share_one_shutdown_path(tmp_path, monkeypatch):
 
 
 class _WindowAgent:
+    control = SimpleNamespace(abandon=lambda: None)
     current_session = "default"
     _ui = _ShutdownUI()
     client = object()
@@ -1020,6 +1022,10 @@ def test_a_closed_terminal_window_ends_the_turn_and_then_kvist(tmp_path, monkeyp
     main.main()
 
     assert ended == ["run the tests", "app_closed"]
+    # A dialog that takes Ctrl+C for "cancelled" must not answer for somebody who is gone.
+    with pytest.raises(KeyboardInterrupt):
+        leave_signals.raise_if_leaving()
+    leave_signals.leaving.clear()
     assert signal.getsignal(number) is signal.SIG_DFL
 
 

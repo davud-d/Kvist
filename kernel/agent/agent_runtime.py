@@ -465,6 +465,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
         # interrupted action left half-written is a partial commit the journal
         # already records as unconfirmed for /resume to reconcile.
         final_message = _stop_by_user(self)
+        _settle_cut_off_action(self, user_goal)
     finally:
         cleanup = _end_of_turn_resources(self, answered=task_completed)
         trajectory.note_run_end(
@@ -1667,7 +1668,8 @@ def _execute_shells_together(self, calls: list[tuple[int, AgentCommand]]) -> lis
                     cancel.set()
         except KeyboardInterrupt:
             # As in _stopped_by_key; here each command still says what it had printed.
-            self.control.request_cancel("user_cancelled")
+            if not self.control.interrupted():
+                self.control.request_cancel("user_cancelled")
             cancel.set()
         except BaseException:
             cancel.set()
@@ -2003,12 +2005,28 @@ def _execute_action(
     return outcome
 
 
+def _settle_cut_off_action(self, user_goal: str) -> None:
+    """A side effect still on record when Ctrl+C ended the run beside it (a second press, or one just before the command).
+
+    The process lives and has ended the command, so this is no crash: the model is told, and the task can go on.
+    """
+    checkpoint = self._read_session_document(self.current_session).get("checkpoint") or {}
+    pending = checkpoint.get("pending_action")
+    if not isinstance(pending, dict) or pending.get("action_kind") != "side_effect":
+        return
+    self._state.pending_instruction = (
+        f"The person stopped the task at {pending.get('action_type')}: it may have done a part of its work or nothing.")
+    self._save_checkpoint(user_goal, self._current_step)
+
+
 def _stopped_by_key(self, command: AgentCommand) -> dict[str, Any]:
     """Ctrl+C landed in the action and has ended it: the task stops as it does on "stop all" from a window.
 
     Left on record as in flight, the action would read as one that a crash cut off, and the task could not go on.
     """
-    self.control.request_cancel("user_cancelled")
+    if not self.control.interrupted():
+        # The second Escape interrupts too, and it asked for a pause.
+        self.control.request_cancel("user_cancelled")
     feedback = self._build_error_feedback(command.action.type, "Stopped by the person: the action did not complete")
     return {**feedback, "data": {"stopped": True}}
 
@@ -2086,6 +2104,10 @@ def execute_command(self, command: AgentCommand) -> dict[str, Any]:
                 error_text = redact_text(stderr)
             elif stdout:
                 error_text = redact_text(stdout)
+        if result.data.get("stopped"):
+            # Not a failure to explain by its stderr: the person may have stopped it for what it had printed.
+            printed = [str(result.data.get(name, "")).strip() for name in ("stdout", "stderr")]
+            error_text = redact_text("\n".join(["Stopped by the person: the command did not complete", *filter(None, printed)]))
 
     payload = self._build_error_feedback(result.action_type, error_text)
     if isinstance(result.data, dict):
@@ -2196,6 +2218,7 @@ def register_feedback(
 ) -> None:
     ok = bool(feedback.get("ok"))
     shell_result = feedback.get("data") or {}
+    stopped = not ok and shell_result.get("stopped") is True
     if command.action.type == "run_shell" and "returncode" in shell_result:
         self._state.last_shell_returncode = shell_result["returncode"]
     summary_line = self._feedback_to_line(command, feedback)
@@ -2214,6 +2237,9 @@ def register_feedback(
         else:
             self._state.read_only_streak = 0
             self._state.inspection_note_streak = 0
+    elif stopped:
+        # The person's doing, not a failed step: nothing about it to avoid or to count.
+        self._state.pending_instruction = ""
     else:
         error_text = self._feedback_error_for_model(feedback)
 
@@ -2270,7 +2296,7 @@ def register_feedback(
             )
 
     self._update_progress(command, ok)
-    if not ok and not (
+    if not ok and not stopped and not (
         self._state.current_agent_role == "devops"
         and command.action.type == "run_shell"
         and _is_service_not_found_error(self._feedback_error_for_model(feedback))

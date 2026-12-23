@@ -36,7 +36,7 @@ from kernel.memory import privacy
 from kernel.memory.errors import MemoryNotFound, MemoryStorageError, MemoryValidationError
 from kernel.memory.text import content_hash, normalized
 from kernel.sandbox.redaction import quote_outside_text
-from kernel.sandbox.workspace_state import StateKeyError, folder_id, mark_anew
+from kernel.sandbox.workspace_state import OWNED, StateKeyError, classify, folder_id, mark_anew
 from kernel.session.durable_json import (
     JsonStorageCorruptError,
     JsonStorageError,
@@ -362,8 +362,13 @@ class Page:
             return {PROJECT_PREFIX: _sheet(self._project()), EVERYWHERE_PREFIX: _sheet(_read(self._file(EVERYWHERE_PREFIX)))}
 
     def _file(self, line_id: str) -> Path:
-        everywhere = line_id.startswith(EVERYWHERE_PREFIX)
-        return config_sibling(EVERYWHERE_FILENAME)[0] if everywhere else _project_file(folder_id(self.workspace))
+        if line_id.startswith(EVERYWHERE_PREFIX):
+            return config_sibling(EVERYWHERE_FILENAME)[0]
+        by_name = _project_file(folder_id(self.workspace))
+        if classify(self.workspace) == OWNED:
+            return by_name
+        # The mark is gone while a window is open (git clean): the page goes on in the file it has.
+        return _earlier_page(self.workspace) or by_name
 
     def _update(self, line_id: str, change: Callable[[_Sheet], None]) -> None:
         """Change the file that holds ids like ``line_id``."""
@@ -384,18 +389,23 @@ class Page:
     def _project(self) -> dict[str, Any]:
         """What is filed under this folder's mark; for a copy that is the page of the original."""
         path, place = self._file(PROJECT_PREFIX), _place(self.workspace)
-        document = _read(path)
         if (path, place["folder"]) in _SETTLED:
+            return _read(path)
+        document = _read(path)
+        # At once, not with the next line said: until then the folder may be renamed, copied or cleaned.
+        try:
+            if not document:
+                earlier = _earlier_page(self.workspace)
+                document = _read(earlier) if earlier is not None else {}
+                if document:
+                    create_json_object(path, document, boundary=_boundary())
+            elif not _stands_at(document, place) and _is_of(document, self.workspace):
+                update_json_object(path, lambda current: {**current, **place}, boundary=_boundary())
+        except (JsonStorageError, OSError):
+            # Reading asks for no room on the disk: it is filed at the next look.
             return document
         _SETTLED.add((path, place["folder"]))
-        # Both at once, not with the next line said: until then the folder may be renamed, copied or cleaned.
-        if not document:
-            earlier = _earlier_page(self.workspace)
-            if earlier is not None:
-                create_json_object(path, _read(earlier), boundary=_boundary())
-        elif not _stands_at(document, place) and _is_of(document, self.workspace):
-            update_json_object(path, lambda current: {**current, **place}, boundary=_boundary())
-        return _read(path)
+        return _read(path) or document
 
     def _make_own(self) -> None:
         """Before a change: a page of this very folder, under a mark that no other folder carries."""

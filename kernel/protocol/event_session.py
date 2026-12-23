@@ -152,6 +152,8 @@ class EventSession:
         # Read through self so a rebuilt agent (replace_agent) is the one that reports.
         channel.on_waiting = lambda waiting: self._agent.control.awaiting_input(waiting)
         self._worker: threading.Thread | None = None
+        # A worker is seen only once it runs: ``close`` on another thread joins it.
+        self._starting = threading.Lock()
         self._worker_done = threading.Event()
         self.result: str | None = None
         self.error: Exception | None = None
@@ -236,9 +238,10 @@ class EventSession:
                 self._channel.wake()
 
         worker = threading.Thread(target=work, daemon=True)
-        self._worker = worker
-        self._worker_done = done
-        worker.start()
+        with self._starting:
+            self._worker = worker
+            self._worker_done = done
+            worker.start()
 
     def _run(self, user_goal: str, routed_role: str | None, beside: dict[str, str]) -> None:
         try:
@@ -329,7 +332,8 @@ class EventSession:
         stop_listening = getattr(self._agent, "stop_listening", None)
         if stop_listening is not None:
             stop_listening()
-        worker = self._worker
+        with self._starting:
+            worker = self._worker
         if worker is not None:
             worker.join(timeout=timeout)
         # The frontend is gone: everything the session's tasks own stops; a

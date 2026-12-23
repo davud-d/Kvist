@@ -60,7 +60,10 @@ def run_scheduled(agent: Any, fired: Fired) -> str:
             text = "The run ended without a report."
     finally:
         agent.unattended = False
-        _deliver(agent, fired, previous, scheduled, status, text, at)
+        if agent._state.stopped_by_user:
+            _keep_stopped(agent, fired, previous, scheduled)
+        else:
+            _deliver(agent, fired, previous, scheduled, status, text, at)
     return text
 
 
@@ -90,6 +93,17 @@ def _deliver(agent: Any, fired: Fired, previous: str, scheduled: str, status: st
     if previous != origin and _exists(agent, previous):
         agent.switch_session(previous)
     agent._delete_session(scheduled)
+
+
+def _keep_stopped(agent: Any, fired: Fired, previous: str, scheduled: str) -> None:
+    """A run the person stopped, or left, is no report: its session stays, and /resume there finishes it."""
+    if agent._state.response_language == "ru":
+        note = f"Расписание {fired.id} остановлено. Продолжить можно в сессии {scheduled}: /resume."
+    else:
+        note = f"Schedule {fired.id} was stopped. It can be continued in session {scheduled}: /resume."
+    if _exists(agent, previous):
+        agent.switch_session(previous)
+    agent._ui.print_result(note)
 
 
 def _exists(agent: Any, session: str) -> bool:

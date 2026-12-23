@@ -36,6 +36,7 @@ _KILL_POLL_INTERVAL = 0.02
 _KILL_DEADLINE = 2.0
 _READER_JOIN_GRACE = 2.0
 _REAP_DEADLINE = 2.0
+_ASKED_TO_END_SECONDS = 1.0
 _CHUNK = 65536
 _DESCENDANT_POLL_INTERVAL = 0.01
 _CANCEL_POLL_INTERVAL = 0.1
@@ -428,6 +429,23 @@ def _text_observer(
     return observe
 
 
+def _ask_to_end(proc: subprocess.Popen[bytes]) -> None:
+    """SIGTERM and a moment before the kill: git, stopped in the middle of a commit, takes its index.lock away."""
+    snapshot = _linux_descendant_snapshot if sys.platform.startswith("linux") else _ps_descendant_snapshot
+    for pid in [*snapshot(proc.pid), proc.pid]:
+        try:
+            # The sandbox itself would go first and take the command with it.
+            if sys.platform.startswith("linux") and Path(f"/proc/{pid}/comm").read_text().strip() == "bwrap":
+                continue
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue
+    try:
+        proc.wait(timeout=_ASKED_TO_END_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _wait_unless_cancelled(
     proc: subprocess.Popen[bytes], timeout: float, cancel: threading.Event
 ) -> bool:
@@ -541,6 +559,8 @@ def run_supervised(
             proc.wait(timeout=timeout)
         else:
             cancelled = _wait_unless_cancelled(proc, timeout, cancel)
+            if cancelled and not is_windows:
+                _ask_to_end(proc)
     except subprocess.TimeoutExpired:
         timed_out = True
     except BaseException as error:

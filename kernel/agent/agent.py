@@ -928,8 +928,11 @@ class LocalAgent:
         answer = self._wake_conversation() if self._has_news_for_this_conversation() else None
         # After the news for this conversation: a run's new session would take it along, and wait timers with it.
         runs = self.scheduler.take_runs() if self.scheduler is not None else []
-        for fired in runs:
+        for index, fired in enumerate(runs):
             answer = run_scheduled(self, fired)
+            if self.control.interrupted():
+                self.scheduler.give_back(runs[index + 1:])
+                break
         return answer
 
     def _wake_conversation(self) -> str:

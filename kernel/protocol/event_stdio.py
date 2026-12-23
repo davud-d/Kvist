@@ -434,7 +434,14 @@ def _read_multi(
             with gate.lock:
                 _queue_turn(session, goal_queue, gate, stripped)
     finally:
-        _leave(session, goal_queue, gate)
+        if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
+            # The runner ends the input when nothing more will be said, reads on, and sends `cancel` when it means a stop.
+            try:
+                session.close()
+            finally:
+                goal_queue.put(_STDIN_EOF)
+        else:
+            _leave(session, goal_queue, gate)
 
 
 def _leave(session: EventSession, goal_queue: queue.Queue, gate: _Gate) -> None:
@@ -444,8 +451,10 @@ def _leave(session: EventSession, goal_queue: queue.Queue, gate: _Gate) -> None:
             return
         gate.left = True
         session.abandon_turn()
-    session.close()
-    goal_queue.put(_STDIN_EOF)
+    try:
+        session.close()
+    finally:
+        goal_queue.put(_STDIN_EOF)
 
 
 def _queue_turn(session: EventSession, goal_queue: queue.Queue, gate: _Gate, item: object) -> None:

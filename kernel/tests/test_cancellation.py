@@ -205,7 +205,37 @@ def test_ctrl_c_in_a_command_is_a_stop_and_not_a_crash(agent_factory, monkeypatc
     agent.run("run the checks", routed_role="coder")
 
     assert agent.control.state == "cancelled" and agent._state.stopped_by_user
+    assert agent._state.pending_instruction == "" and agent._state.consecutive_errors == 0
     assert agent.run("go on without the tests") == "All right."
+
+
+def test_the_interrupt_of_a_pause_does_not_make_it_a_stop(agent_factory, monkeypatch):
+    """Escape pressed twice: the pause is asked for first, then the terminal interrupts the command."""
+    agent = _prepare_loop_agent(agent_factory)
+    agent._call_action_model = lambda prompt: json.dumps({"action": {"type": "run_shell", "args": {"command": ["pytest"]}}})
+    monkeypatch.setattr(agent.executor, "execute", lambda command: agent.request_pause() and None or _interrupt())
+    agent.run("run the checks", routed_role="coder")
+    assert agent.control.state == "paused"
+
+
+def test_ctrl_c_beside_a_command_leaves_a_task_that_goes_on(agent_factory, monkeypatch):
+    agent = _prepare_loop_agent(agent_factory)
+    answers = iter([json.dumps({"action": {"type": "run_shell", "args": {"command": ["pytest"]}}}), "All right."])
+    agent._call_action_model = lambda prompt: next(answers)
+    monkeypatch.setattr(agent.executor, "set_job_context", _interrupt)
+    agent.run("run the checks", routed_role="coder")
+    assert agent.run("go on without the tests") == "All right."
+
+
+@requires_posix
+def test_a_stopped_command_ends_politely_and_what_it_printed_reaches_the_model(agent_factory, tmp_path):
+    code = ("import pathlib,signal,sys,time;signal.signal(signal.SIGTERM,lambda *_:(pathlib.Path('lock').unlink(),sys.exit(1)));"
+            "pathlib.Path('lock').write_text('');print('test_login FAILED',flush=True);time.sleep(30)")
+    agent = _agent_that_runs(agent_factory, code)
+    agent._ui.print_action_output = lambda *_args, **_kwargs: agent.request_cancel()
+    agent.run("run the checks", routed_role="coder")
+    assert "test_login FAILED" in agent._last_result_detail
+    assert not (agent.executor.workspace / "lock").exists()
 
 
 @requires_posix

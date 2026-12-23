@@ -308,6 +308,20 @@ def test_an_interface_that_goes_ends_the_turn_that_runs_and_the_one_behind_it(se
     assert stdio.agent._session_history[-1]["goal"] == "explain the project to me"
 
 
+def test_in_the_cloud_the_end_of_the_input_is_no_stop(served, monkeypatch):
+    """Its runner ends the input as a background job ends, and reads the turn that reports it."""
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    hold = hold_all()
+    client = CouncilClient(hold=hold)
+    stdio = served(client)
+    stdio.command("council", QUESTION)
+    wait_until(lambda: client.requests)
+    stdio.reader.eof()
+    for event in hold.values():
+        event.set()
+    assert stdio.result()["ok"] is True
+
+
 def test_an_interface_that_goes_after_a_chat_reply_stops_nothing(served):
     """The cloud ends the input at ``turn_end`` and reads on: the conversation must not look stopped."""
     stdio = served()

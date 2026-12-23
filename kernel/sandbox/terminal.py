@@ -1377,9 +1377,6 @@ class TerminalExecutor(
                 f"Timeout: command did not complete within {effective_timeout} sec\n"
                 + stderr
             )
-        elif outcome.cancelled:
-            # The exit code alone reads as a crash of the command.
-            stderr = "Stopped by the person: the command did not complete\n" + stderr
         return TerminalResult(
             command=command_snapshot,
             returncode=outcome.returncode,

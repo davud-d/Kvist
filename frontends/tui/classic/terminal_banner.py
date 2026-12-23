@@ -24,6 +24,7 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
 
+from kernel.protocol import leave_signals
 from kernel.sandbox.redaction import redact_value, sanitize_display_text
 from kernel.sandbox.terminal import is_hitl_active
 from math_text import replace_math
@@ -841,6 +842,7 @@ class TerminalBannerUI:
         current_value: str = "",
         help_text: str = "↑/↓ — select, Enter — confirm, Esc — cancel",
     ) -> str | None:
+        leave_signals.raise_if_leaving()
         if not options:
             return None
 
@@ -984,6 +986,7 @@ class TerminalBannerUI:
         Uses prompt_toolkit for full line editing (arrow keys, Ctrl+A/E, etc.)
         when available; falls back to built-in input().
         """
+        leave_signals.raise_if_leaving()
         if not sys.stdin.isatty():
             default = current_value if current_value else None
             if self._plain:
@@ -1037,6 +1040,7 @@ class TerminalBannerUI:
             except SetupCancelled:
                 raise
             except (KeyboardInterrupt, EOFError):
+                leave_signals.raise_if_leaving()
                 return None
 
     def prompt_secret(
@@ -1051,6 +1055,7 @@ class TerminalBannerUI:
         while preserving full line editing (arrow keys, etc.).
         Returns None if stdin is not TTY or user cancelled.
         """
+        leave_signals.raise_if_leaving()
         if not sys.stdin.isatty():
             if self._plain:
                 print(f"[warn] no TTY: '{sanitize_display_text(title)}' -> no secret input")
@@ -1097,6 +1102,7 @@ class TerminalBannerUI:
             except SetupCancelled:
                 raise
             except (KeyboardInterrupt, EOFError):
+                leave_signals.raise_if_leaving()
                 return None
 
     @staticmethod

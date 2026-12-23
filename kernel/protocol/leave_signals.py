@@ -11,6 +11,16 @@ import threading
 from collections.abc import Callable
 
 
+# Set once the terminal of an in-process interface is gone or Kvist was told to end.
+leaving = threading.Event()
+
+
+def raise_if_leaving() -> None:
+    """For the dialogs: a cancelled field is an answer, and nobody is there to give one."""
+    if leaving.is_set():
+        raise KeyboardInterrupt
+
+
 def take(handle: Callable[[int, object], None]) -> Callable[[], None]:
     """Both signals go to ``handle`` until the returned function is called.
 

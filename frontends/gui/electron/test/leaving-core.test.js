@@ -44,7 +44,7 @@ class BrowserWindow {
 }
 
 const electron = {
-  app: { whenReady: () => Promise.resolve(), on: (name, handler) => { appEvents[name] = handler }, quit() {}, getPath: () => folder, isPackaged: false },
+  app: { whenReady: () => Promise.resolve(), on: (name, handler) => { appEvents[name] = handler }, quit() {}, requestSingleInstanceLock: () => true, releaseSingleInstanceLock() {}, getPath: () => folder, isPackaged: false },
   BrowserWindow,
   Menu: { setApplicationMenu() {} },
   dialog: { showErrorBox: (_title, message) => { throw new Error(message) } },

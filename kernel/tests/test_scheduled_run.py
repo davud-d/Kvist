@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 from kernel.agent import scheduled_report
+from kernel.agent.agent_state import RunCancelled
 from kernel.agent.agent_context import render_session_history
 from kernel.agent.scheduler import Scheduler
 from kernel.sandbox.approvals import DenyApprovalGate
@@ -104,6 +105,27 @@ def test_the_session_is_kept_when_the_conversation_is_gone(agent_factory, clock)
     finally:
         agent.wake_listener = None
     assert any(name.startswith(scheduled_report.SESSION_PREFIX) for name in agent._list_sessions())
+
+
+def test_a_run_the_person_leaves_can_be_continued_and_the_next_one_waits(agent_factory, clock):
+    agent = _agent_with_conversation(agent_factory, clock)
+    agent.scheduler._due.append(agent.scheduler._due[0])
+    asked = []
+
+    def model(prompt):
+        asked.append(agent.current_session)
+        agent.control.abandon()
+        raise RunCancelled
+
+    agent._call_action_model = model
+    try:
+        agent.wake()
+    finally:
+        agent.wake_listener = None
+    assert len(asked) == 1 and len(agent.scheduler._due) == 1
+    assert agent.current_session == "morning-chat"
+    assert agent._peek_checkpoint(asked[0]) is not None
+    assert not [entry for entry in agent._session_history if "scheduled_report" in entry]
 
 
 def test_a_run_that_fails_still_reports_back(agent_factory, clock):

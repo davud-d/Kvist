@@ -315,6 +315,11 @@ class Scheduler:
             self._due = [item for item in self._due if not item.isolated]
         return runs
 
+    def give_back(self, runs: list[Fired]) -> None:
+        """Occurrences that were taken and not begun are due again."""
+        with self._cond:
+            self._due = [*runs, *self._due]
+
     def take_note(self) -> str:
         """The occurrences that came due since the last note, as facts for the next request; empty when none."""
         with self._cond:

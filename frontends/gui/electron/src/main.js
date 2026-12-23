@@ -24,6 +24,8 @@ let runner = null
 let workspace = null
 let lastDiagnostic = ""
 let projectStore = null
+// Nobody reads the window any more, and it must not notify of a task that ends because the app goes.
+let leavingApp = false
 
 function argumentValue(name) {
   const index = process.argv.indexOf(name)
@@ -207,7 +209,7 @@ async function resolveInitialWorkspace() {
 // --- the running task -----------------------------------------------------------
 
 function send(channel, payload) {
-  if (!windowRef || windowRef.isDestroyed()) return
+  if (leavingApp || !windowRef || windowRef.isDestroyed()) return
   windowRef.webContents.send(channel, payload)
 }
 
@@ -241,6 +243,7 @@ async function requireIdle() {
     await leaving.gone
     leaving = null
   }
+  if (runner?.stopping) await stopRunner()
   if (runner) throw new Error(BUSY_MESSAGE)
 }
 
@@ -253,7 +256,10 @@ function attachRunner(active) {
   })
   active.on("diagnostic", (diagnostic) => { lastDiagnostic = diagnostic })
   active.on("protocol-error", (error) => send("kvist:protocol-error", { message: error.message }))
-  active.on("process-error", (error) => send("kvist:process-error", { message: error.message }))
+  active.on("process-error", (error) => {
+    send("kvist:process-error", { message: error.message })
+    if (runner === active && !active.child) runner = null
+  })
   active.on("exit", ({ code, signal, expected }) => {
     // `idle`: its turn was over, so the window may be in the next one already, and this must not end it.
     const idle = leaving?.active === active
@@ -578,6 +584,7 @@ function createWindow() {
   })
   windowRef.on("closed", () => {
     windowRef = null
+    for (const start of starting) start.told = "cancel"
     void stopRunner()
   })
 
@@ -592,6 +599,11 @@ function createWindow() {
     })
   }
 }
+
+// One that was just closed may still wait for its core, out of sight: the folder and the window's storage are its own until
+// then. Before `ready`, when Chromium opens that storage, so this waits in place.
+while (!app.requestSingleInstanceLock()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+app.releaseSingleInstanceLock()
 
 app.whenReady().then(async () => {
   projectStore = new ProjectStore(path.join(app.getPath("userData"), "projects.json"))
@@ -621,6 +633,8 @@ app.on("before-quit", (event) => {
   if (!runner) return
   // The timers that end a core which does not go by itself die with the app, so the app waits for it, out of sight.
   event.preventDefault()
+  app.requestSingleInstanceLock()
+  leavingApp = true
   windowRef?.hide()
   void stopRunner().finally(() => app.quit())
 })

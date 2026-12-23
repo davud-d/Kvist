@@ -5898,12 +5898,16 @@ def main() -> None:
     # This loop starts the best-of turn the person agreed to right after the turn that offered it
     # (run_follow_up_turn below), so the model may offer it here.
     agent.bestof_follow_up = True
-    leaving = threading.Event()
+    leaving = leave_signals.leaving
+    leaving.clear()
 
     def leave(_number: int, _frame: object) -> None:
         # Ctrl+C that also ends this loop; what follows a closed window (a second SIGHUP) finds it on its way out.
         if not leaving.is_set():
             leaving.set()
+            # Whoever takes the Ctrl+C for their own, the turn ends at its next safe point. Not on this thread: it may
+            # hold the locks that needs.
+            threading.Thread(target=agent.control.abandon, daemon=True).start()
             raise KeyboardInterrupt
 
     give_back_signals = leave_signals.take(leave)
